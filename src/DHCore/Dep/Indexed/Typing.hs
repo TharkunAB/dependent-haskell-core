@@ -59,11 +59,11 @@ preserveClosed ::
     HasType sig Empty e a -> Step sig [] (I.forgetE e) (I.forgetE target) -> HasType sig Empty target a
 preserveClosed sig _ (I.EFix annotation body) _ result typing@(R.TyFix _ bodyTyping) SFix =
     termSubstitution sig annotation (I.EFix annotation body) body result typing bodyTyping
-preserveClosed sig _ (I.ELet annotation value body) _ result (R.TyLet _ valueTyping bodyTyping fresh) SLet =
+preserveClosed sig _ (I.ELet _ annotation value body) _ result (R.TyLet _ _ valueTyping bodyTyping fresh _) SLet =
     case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
         Is b -> case lowerFresh b fresh of
             Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
-preserveClosed sig _ (I.EApp (I.ELam annotation body) value) _ result (R.TyApp (R.TyLam _ bodyTyping fresh) valueTyping) SBeta =
+preserveClosed sig _ (I.EApp (I.ELam _ annotation body) value) _ result (R.TyApp (R.TyLam _ _ bodyTyping fresh) valueTyping) SBeta =
     case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
         Is b -> case lowerFresh b fresh of
             Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping

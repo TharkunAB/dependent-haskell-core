@@ -487,6 +487,7 @@ skelToDescCon _ _ (_ : _) = Nothing
 -- | Map an erased Level-0 type shape 'SkelTy' into a 'SysTTyDesc', failing closed outside the fragment.
 skelToDesc :: SysTSigTable -> SkelTy -> Maybe SysTTyDesc
 skelToDesc _ SKMatch = Just TDMatch
+skelToDesc _ SKMult = Nothing
 skelToDesc _ (SKPrim _) = Nothing
 skelToDesc tbl (SKArr a b) = skelToDescArr tbl b (skelToDesc tbl a)
 skelToDesc tbl (SKBox b) = skelToDescBox (skelToDesc tbl b)
@@ -499,7 +500,7 @@ wrapSlotDesc :: Slot -> SysTTyDesc -> SysTTyDesc
 wrapSlotDesc (SEx _) r = TDBox r
 wrapSlotDesc (SEq _) r = TDCoArr r
 wrapSlotDesc (SEqR _) r = TDCoArrR r
-wrapSlotDesc (SField _) r = r
+wrapSlotDesc (SField _ _) r = r
 wrapSlotDesc (SPrimField _) r = r
 
 -- | Wrap a result descriptor with the erased slot binders of an enum constructor telescope.
@@ -512,7 +513,7 @@ wrapOneFieldSlot :: Slot -> List Slot -> SysTTyDesc -> SysTTyDesc -> SysTTyDesc
 wrapOneFieldSlot (SEx _) slots inner r = TDBox (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEq _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEqR _) slots inner r = TDCoArrR (wrapOneFieldDesc slots inner r)
-wrapOneFieldSlot (SField _) slots inner r = TDArr inner (wrapSlotsDesc slots r)
+wrapOneFieldSlot (SField _ _) slots inner r = TDArr inner (wrapSlotsDesc slots r)
 wrapOneFieldSlot (SPrimField _) slots inner r = wrapOneFieldDesc slots inner r
 
 -- | Wrap a result descriptor with erased slots and one 'SField' of descriptor @inner@.

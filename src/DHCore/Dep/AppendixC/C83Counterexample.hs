@@ -78,11 +78,11 @@ and 'eraseTerm':
 
 -- | Ill-typed term whose irrelevant type binder occurs at runtime index @1@.
 c83BadExpr :: Expr
-c83BadExpr = ETApp (ETLam KType (ELam TMatchability (EVar (Succ Zero)))) (TTm (EMatch Matchable))
+c83BadExpr = ETApp (ETLam KType (ELam TMultMany TMatchability (EVar (Succ Zero)))) (TTm (EMatch Matchable))
 
 -- | Reduct of 'c83BadExpr' under untyped 'STBeta'.
 c83BadExpr' :: Expr
-c83BadExpr' = ELam TMatchability (EMatch Matchable)
+c83BadExpr' = ELam TMultMany TMatchability (EMatch Matchable)
 
 -- | Untyped 'STBeta' reduces 'c83BadExpr' to 'c83BadExpr'' in every signature and context.
 c83UntypedStep :: Step sig g c83BadExpr c83BadExpr'
@@ -90,7 +90,7 @@ c83UntypedStep = STBeta
 
 -- | 'c83BadExpr' has no typing derivation in the empty context.
 c83IllTyped :: HasType sig [] c83BadExpr a -> Absurd
-c83IllTyped (TyTApp (TyTLam _ _ (TyLam _ dv _)) _) = case dv of
+c83IllTyped (TyTApp (TyTLam _ _ (TyLam _ _ dv _)) _) = case dv of
     TyVar (EThere l) -> case l of {}
     TyVarR (EThere l) -> case l of {}
     TyVarTR (EThere l) -> case l of {}

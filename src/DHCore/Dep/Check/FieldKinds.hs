@@ -59,7 +59,7 @@ coerBinder :: foreach (l :: Ty) (r :: Ty) -> HasKind sig ps l k1 -> HasKind sig 
 coerBinder l r kl kr (Schema body h) = Schema (TCoArr l r body) (KCoArr kl kr h)
 
 termBinder :: foreach (a :: Ty) -> HasKind sig ps a KType -> Schema sig (ERet a : ps) -> Schema sig ps
-termBinder a ka (Schema body h) = Schema (TPi Specified a body) (KPi Refl ka h)
+termBinder a ka (Schema body h) = Schema (TPi Specified TMultMany a body) (KPi Refl KMultMany ka h)
 
 -- | Close only the type, nominal equality, and retained term slots before the requested field.
 slotSchema :: foreach (slots :: List Slot) -> SlotAt slots k f r -> WfSlots sig ps slots -> Schema sig ps
@@ -73,7 +73,7 @@ slotSchema (SEx k : slots) sa (WfSlotsEx wk _ rest) = case sa of
         KTy a -> case wk of
             WfKTy ka -> selectType a ka
             WfKPrimIndex -> selectType a KPrim
-    SAExArrHere _ -> selectType (TAll (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))))
+    SAExArrHere _ -> selectType (TAll (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
 slotSchema (SEq (MkEqn l r) : slots) sa (WfSlotsEq kl kr _ _ rest) = case sa of
     SAEqL -> selectType l kl
     SAEqR -> selectType r kr
@@ -83,7 +83,7 @@ slotSchema (SEqR (MkEqn l r) : slots) sa (WfSlotsEqR kl kr _ _ rest) = case sa o
     SAEqRRep -> selectType r kr
     SAEqThereRep s -> slotSchema slots s rest
 slotSchema (SPrimField _ : slots) (SAPrimThere s) (WfSlotsPrim rest) = slotSchema slots s rest
-slotSchema (SField f : slots) sa (WfSlotsField kf _ rest) = case sa of
+slotSchema (SField _ f : slots) sa (WfSlotsField _ _ kf _ rest) = case sa of
     SAFieldHere -> selectType f kf
     SAFieldThere s -> termBinder f kf (slotSchema slots s rest)
 
@@ -132,7 +132,7 @@ prefix sig g (SEqR _ : slots) env xs (RARep _ : kos) es sa (SlotsEqR _ rest) at 
     SAEqRRep -> EndInputs
     SAEqThereRep s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ (Succ i)) r (SAEqThereRep p))
 prefix sig g (SPrimField _ : slots) env xs kos (_ : es) (SAPrimThere s) (SlotsPrim _ rest) at = prefix sig g slots env xs kos es s rest (\i r p -> at (Succ i) r (SAPrimThere p))
-prefix sig g (SField f : slots) env xs kos (e : es) sa (SlotsField de rest) at = case sa of
+prefix sig g (SField _ f : slots) env xs kos (e : es) sa (SlotsField de rest) at = case sa of
     SAFieldHere -> EndInputs
     SAFieldThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldHere) (prefix sig g slots (ArgTy (reflect e) : env) xs kos es s rest (\i r p -> at (Succ i) r (SAFieldThere p)))
 
@@ -238,7 +238,7 @@ pushPrefix sig g (TCoArr sl sr a) (TCoArr dl dr b) want (KCoArr _ _ hsa) (KCoArr
         eqTy sr r >>=? \Refl ->
             castCoer sl sr dl dr c dc castL castR >>=? \(CoAt c' dc') ->
                 pushPrefix sig g (instCo a c) (instCo b c') want (openCoer sig g sl sr a c hsa dc) (openCoer sig g dl dr b c' hdb dc') rest
-pushPrefix sig g (TPi _ s a) (TPi _ d b) want (KPi _ _ hsa) (KPi _ kd hdb) (TermInput e t de cast rest) =
+pushPrefix sig g (TPi _ _ s a) (TPi _ _ d b) want (KPi _ _ _ hsa) (KPi _ _ kd hdb) (TermInput e t de cast rest) =
     eqTy s t >>=? \Refl ->
         castValue s d e de kd cast >>=? \(ValueAt f df) ->
             pushPrefix sig g (instTm a e) (instTm b f) want (openTerm sig g s a e hsa de) (openTerm sig g d b f hdb df) rest
@@ -253,7 +253,7 @@ applyPrefix sig g (TCoArr dl dr b) want (KCoArr _ _ kb) (CoInput c l r dc _ _ re
     eqTy dl l >>=? \Refl ->
         eqTy dr r >>=? \Refl ->
             applyPrefix sig g (instCo b c) want (openCoer sig g dl dr b c kb dc) rest
-applyPrefix sig g (TPi _ dom b) want (KPi _ _ kb) (TermInput e a de _ rest) =
+applyPrefix sig g (TPi _ _ dom b) want (KPi _ _ _ kb) (TermInput e a de _ rest) =
     eqTy dom a >>=? \Refl ->
         applyPrefix sig g (instTm b e) want (openTerm sig g dom b e kb de) rest
 applyPrefix _ _ _ _ _ _ = Nothing

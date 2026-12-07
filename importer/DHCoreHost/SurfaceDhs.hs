@@ -3,7 +3,7 @@
 
 {- | GHC-free lossless @.ohs -> .dhs@ renderer for Surface Dependent Haskell.
 
-Converts any standalone or bundled @.ohs@ v8 artifact ('OhsModule') into
+Converts any standalone or bundled @.ohs@ v9 artifact ('OhsModule') into
 explicit-delimiter @.dhs@ source text that parses inside the 100%-total kernel
 parser ("DHCore.Dep.Surface.Parse") and elaborates back to an equivalent
 verified @.ohs@ artifact.
@@ -26,7 +26,7 @@ import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagTy)
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..), galtTy)
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..), caseFieldMult, galtTy)
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
@@ -40,6 +40,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    SubMultCo (..),
     Ty (..),
     reflect,
     revTys,
@@ -85,6 +86,10 @@ reservedUpper =
         , "Matchability"
         , "Matchable"
         , "Unmatchable"
+        , "Multiplicity"
+        , "One"
+        , "Many"
+        , "MultMul"
         , "IntRep"
         , "WordRep"
         , "FloatRep"
@@ -135,6 +140,7 @@ reservedLower =
         , "absurd"
         , "cast"
         , "castR"
+        , "submult"
         , "wrap"
         , "unwrap"
         , -- Haskell keywords / Prelude error (for clean --emit-hs)
@@ -229,6 +235,24 @@ coKeywords =
         , "rcoArrL"
         , "rcoArrR"
         , "rcoInst"
+        , "multMul"
+        , "selMult"
+        , "selMultR"
+        , "arrMult"
+        , "arrFlagMult"
+        , "piMult"
+        , "piDMult"
+        , "caseMultCo"
+        , "caseRMultCo"
+        , "lamMultCo"
+        , "lamRMultCo"
+        , "letMultCo"
+        , "smRefl"
+        , "smOne"
+        , "smArr"
+        , "smAll"
+        , "smPi"
+        , "smTrans"
         , "open"
         , "closed"
         , "explicit"
@@ -394,11 +418,14 @@ inferExprTy env sc = \case
                 then fmap (shiftTyN (i + 1)) (leType (sc !! i))
                 else Nothing
     EMatch _ -> Just TMatchability
+    EMultOne -> Just TMultiplicity
+    EMultMany -> Just TMultiplicity
+    EMultMul _ _ -> Just TMultiplicity
     ELit lit -> Just (TPrim (litPrimTy lit))
     ECon d _ ts _ _ _ _ -> Just (tConApp d ts)
     EApp f a -> case inferExprTy env sc f of
-        Just (TArr _ _ cod) -> Just cod
-        Just (TPi _ _ cod) -> Just (substTy Zero (termRepl a) cod)
+        Just (TArr _ _ _ cod) -> Just cod
+        Just (TPi _ _ _ cod) -> Just (substTy Zero (termRepl a) cod)
         _ -> Nothing
     ETApp f t -> case inferExprTy env sc f of
         Just (TAll _ _ body) -> Just (substTy Zero (typeRepl t) body)
@@ -409,25 +436,26 @@ inferExprTy env sc = \case
     ECoAppR f _ -> case inferExprTy env sc f of
         Just (TCoArrR _ _ cod) -> Just (shiftTyMinus1 cod)
         _ -> Nothing
-    ECase _ resTy _ -> Just resTy
-    ECaseR _ _ _ resTy _ -> Just resTy
+    ECase _ _ resTy _ -> Just resTy
+    ECaseR _ _ _ _ resTy _ -> Just resTy
     ECaseMatch _ resTy _ _ -> Just resTy
     ECaseLit _ resTy _ _ _ -> Just resTy
-    EUnpack _ _ resTy _ -> Just resTy
+    EUnpack _ _ _ resTy _ -> Just resTy
     EUnpackCase _ _ resTy _ -> Just resTy
     EUnpackNested _ _ resTy _ -> Just resTy
     EObservedCase _ _ _ resTy _ -> Just resTy
     EAbsurd resTy _ -> Just resTy
     EPack schema _ _ -> Just schema
-    ELet a _ body ->
+    ELet _ a _ body ->
         fmap shiftTyMinus1 (inferExprTy env (pushLocal "_" (Just a) sc) body)
     EFix a _ -> Just a
     ECast _ co -> inferCoRhs env sc co
     ECastR e rco -> inferRCoRhs env sc e rco
-    ELam a body ->
-        fmap (TArr (TTm (EMatch Unmatchable)) a . shiftTyMinus1) (inferExprTy env (pushLocal "_" (Just a) sc) body)
-    ELamR vis a body ->
-        fmap (TPi vis a) (inferExprTy env (pushLocal "_" (Just a) sc) body)
+    ESubMult _ sc' -> inferSubMultCoRhs sc'
+    ELam mp a body ->
+        fmap (TArr (TTm (EMatch Unmatchable)) mp a . shiftTyMinus1) (inferExprTy env (pushLocal "_" (Just a) sc) body)
+    ELamR vis mp a body ->
+        fmap (TPi vis mp a) (inferExprTy env (pushLocal "_" (Just a) sc) body)
     ETLam k body ->
         fmap (TAll (TTm (EMatch Unmatchable)) k) (inferExprTy env (pushLocal "_" Nothing sc) body)
     ECoLam l r body ->
@@ -481,6 +509,24 @@ inferRCoRhs env sc e = \case
     RCoTrans _ r2 -> inferRCoRhs env sc e r2
     _ -> Nothing
 
+inferSubMultCoLhs :: SubMultCo -> Maybe Ty
+inferSubMultCoLhs = \case
+    SMCoRefl t -> Just t
+    SMCoOne mf _ a b -> Just (TArr mf TMultOne a b)
+    SMCoArr mf mp sc1 sc2 -> TArr mf mp <$> inferSubMultCoRhs sc1 <*> inferSubMultCoLhs sc2
+    SMCoAll mf k sc -> TAll mf k <$> inferSubMultCoLhs sc
+    SMCoPi vis mp a sc -> TPi vis mp a <$> inferSubMultCoLhs sc
+    SMCoTrans sc1 _ -> inferSubMultCoLhs sc1
+
+inferSubMultCoRhs :: SubMultCo -> Maybe Ty
+inferSubMultCoRhs = \case
+    SMCoRefl t -> Just t
+    SMCoOne mf w a b -> Just (TArr mf w a b)
+    SMCoArr mf mp sc1 sc2 -> TArr mf mp <$> inferSubMultCoLhs sc1 <*> inferSubMultCoRhs sc2
+    SMCoAll mf k sc -> TAll mf k <$> inferSubMultCoRhs sc
+    SMCoPi vis mp a sc -> TPi vis mp a <$> inferSubMultCoRhs sc
+    SMCoTrans _ sc2 -> inferSubMultCoRhs sc2
+
 --------------------------------------------------------------------------------
 -- Free-variable helpers (using DHCoreHost.Traverse)
 --------------------------------------------------------------------------------
@@ -501,7 +547,7 @@ varFreeInSlots target (slot : rest) = case slot of
     SEx k -> varFreeInKind target k || varFreeInSlots (target + 1) rest
     SEq (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots (target + 1) rest
     SEqR (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots target rest
-    SField f -> varFreeInTy target f || varFreeInSlots (target + 1) rest
+    SField mp f -> varFreeInTy target mp || varFreeInTy target f || varFreeInSlots (target + 1) rest
     SPrimField _ -> varFreeInSlots target rest
 
 --------------------------------------------------------------------------------
@@ -560,12 +606,29 @@ isUnmatchableTy :: Ty -> Bool
 isUnmatchableTy (TTm (EMatch Unmatchable)) = True
 isUnmatchableTy _ = False
 
+isManyTy :: Ty -> Bool
+isManyTy TMultMany = True
+isManyTy _ = False
+
+renderMultSuffix :: RenderEnv -> Scope -> Ty -> Either String String
+renderMultSuffix _ _ TMultMany = Right ""
+renderMultSuffix _ _ TMultOne = Right " %1"
+renderMultSuffix env sc mp = (" %" ++) <$> renderTyAtom env sc mp
+
+renderOptMultPrefix :: RenderEnv -> Scope -> Ty -> Either String String
+renderOptMultPrefix _ _ TMultMany = Right ""
+renderOptMultPrefix _ _ TMultOne = Right "%1 "
+renderOptMultPrefix env sc mp = (\s -> "%" ++ s ++ " ") <$> renderTyAtom env sc mp
+
 -- | True when a type renders cleanly as an unparenthesized kind-position type.
 isSimpleKindTy :: Ty -> Bool
 isSimpleKindTy = \case
     TVar _ -> True
     TCon _ -> True
     TMatchability -> True
+    TMultiplicity -> True
+    TMultOne -> True
+    TMultMany -> True
     TApp f a -> isSimpleKindTy f && isSimpleKindAtom a
     _ -> False
 
@@ -574,6 +637,9 @@ isSimpleKindAtom = \case
     TVar _ -> True
     TCon _ -> True
     TMatchability -> True
+    TMultiplicity -> True
+    TMultOne -> True
+    TMultMany -> True
     _ -> False
 
 renderKind :: RenderEnv -> Scope -> Kind -> Either String String
@@ -652,23 +718,39 @@ renderTy :: RenderEnv -> Scope -> Ty -> Either String String
 renderTy env sc = \case
     TVar n -> lookupScope sc n
     TMatchability -> Right "Matchability"
+    TMultiplicity -> Right "Multiplicity"
+    TMultOne -> Right "One"
+    TMultMany -> Right "Many"
+    TMultMul p q -> do
+        sp <- renderTyAtom env sc p
+        sq <- renderTyAtom env sc q
+        Right ("MultMul " ++ sp ++ " " ++ sq)
     TPrim p -> Right (renderPrimTy p)
     TCon d -> diName <$> lookupDeclInfo env d
     TApp f a -> do
         fs <- renderTyApp env sc f
         as <- renderTyAtom env sc a
         Right (fs ++ " " ++ as)
-    TArr mf a b -> do
+    TArr mf mp a b -> do
         sa <- renderTyApp env sc a
         sb <- renderTy env sc b
-        if isUnmatchableTy mf
-            then Right (sa ++ " -> " ++ sb)
-            else
-                if isMatchableTy mf
-                    then Right (sa ++ " ->M " ++ sb)
+        if isManyTy mp
+            then
+                if isUnmatchableTy mf
+                    then Right (sa ++ " -> " ++ sb)
+                    else
+                        if isMatchableTy mf
+                            then Right (sa ++ " ->M " ++ sb)
+                            else do
+                                smf <- renderTyAtom env sc mf
+                                Right (sa ++ " ->@ " ++ smf ++ " " ++ sb)
+            else do
+                ms <- renderMultSuffix env sc mp
+                if isUnmatchableTy mf
+                    then Right (sa ++ ms ++ " -> " ++ sb)
                     else do
                         smf <- renderTyAtom env sc mf
-                        Right (sa ++ " ->@ " ++ smf ++ " " ++ sb)
+                        Right (sa ++ ms ++ " ->@ " ++ smf ++ " " ++ sb)
     TAll mf k b -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
@@ -678,14 +760,15 @@ renderTy env sc = \case
             else do
                 smf <- renderTy env sc mf
                 Right ("forall [" ++ smf ++ "] (" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
-    TPi vis a b -> do
+    TPi vis mp a b -> do
         let nm = freshLocal "x" sc
+        ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderTy env (pushLocal nm (Just a) sc) b
         case vis of
-            Required -> Right ("foreach (" ++ nm ++ " :: " ++ sa ++ ") -> " ++ sb)
-            Specified -> Right ("foreach {" ++ nm ++ " :: " ++ sa ++ "} -> " ++ sb)
-            _ -> Right ("foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Required -> Right ("foreach (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Specified -> Right ("foreach {" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
+            _ -> Right ("foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
     TCoArr l r b -> do
         let nm = if varFreeInTy 0 b then freshLocal "c" sc else "_"
         sl <- renderTy env sc l
@@ -733,6 +816,9 @@ renderTyApp :: RenderEnv -> Scope -> Ty -> Either String String
 renderTyApp env sc t = case t of
     TVar{} -> renderTy env sc t
     TMatchability -> Right "Matchability"
+    TMultiplicity -> Right "Multiplicity"
+    TMultOne -> Right "One"
+    TMultMany -> Right "Many"
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TApp{} -> renderTy env sc t
@@ -745,6 +831,9 @@ renderTyAtom :: RenderEnv -> Scope -> Ty -> Either String String
 renderTyAtom env sc t = case t of
     TVar{} -> renderTy env sc t
     TMatchability -> Right "Matchability"
+    TMultiplicity -> Right "Multiplicity"
+    TMultOne -> Right "One"
+    TMultMany -> Right "Many"
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TPro d j [] [] -> ("'" ++) <$> lookupConName env d j
@@ -840,19 +929,27 @@ renderCo env sc = \case
         sfn <- renderExprAtom env sc fn
         scs <- traverse (renderCoAtom env sc) cs
         Right (unwords ("call" : sfn : scs))
-    CoCase cr cs cks -> do
+    CoCase q cr cs cks -> do
         sr <- renderCoAtom env sc cr
         ss <- renderCoAtom env sc cs
         sks <- traverse (renderCo env sc) cks
-        Right ("caseCo " ++ sr ++ " " ++ ss ++ " " ++ renderBraceList sks)
-    CoCaseR ci ck1 ck2 cr cs cks -> do
+        if isManyTy q
+            then Right ("caseCo " ++ sr ++ " " ++ ss ++ " " ++ renderBraceList sks)
+            else do
+                sq <- renderTyAtom env sc q
+                Right ("caseMultCo " ++ sq ++ " " ++ sr ++ " " ++ ss ++ " " ++ renderBraceList sks)
+    CoCaseR q ci ck1 ck2 cr cs cks -> do
         si <- renderCoAtom env sc ci
         sk1 <- renderCoAtom env sc ck1
         sk2 <- renderCoAtom env sc ck2
         sr <- renderCoAtom env sc cr
         ss <- renderCoAtom env sc cs
         sks <- traverse (renderCo env sc) cks
-        Right ("caseRCo " ++ unwords [si, sk1, sk2, sr, ss, renderBraceList sks])
+        if isManyTy q
+            then Right ("caseRCo " ++ unwords [si, sk1, sk2, sr, ss, renderBraceList sks])
+            else do
+                sq <- renderTyAtom env sc q
+                Right ("caseRMultCo " ++ unwords [sq, si, sk1, sk2, sr, ss, renderBraceList sks])
     CoFieldR j k xs kos es rco -> do
         sxs <- traverse (renderTy env sc) xs
         skos <- traverse (renderRArg env sc) kos
@@ -875,14 +972,29 @@ renderCo env sc = \case
     CoCoArrL r -> ("coArrL " ++) <$> renderRCoAtom env sc r
     CoCoArrR r -> ("coArrR " ++) <$> renderRCoAtom env sc r
     CoKindDom k -> ("kindDom " ++) <$> renderKCoAtom env sc k
-    CoArr mf c1 c2 -> do
+    CoMultMul c1 c2 -> do
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
-        if isUnmatchableTy mf
-            then Right ("arr " ++ s1 ++ " " ++ s2)
+        Right ("multMul " ++ s1 ++ " " ++ s2)
+    CoSelMult c -> ("selMult " ++) <$> renderCoAtom env sc c
+    CoSelMultR r -> ("selMultR " ++) <$> renderRCoAtom env sc r
+    CoArr mf cpi c1 c2 -> do
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        if cpi == CoRefl TMultMany
+            then
+                if isUnmatchableTy mf
+                    then Right ("arr " ++ s1 ++ " " ++ s2)
+                    else do
+                        smf <- renderTyAtom env sc mf
+                        Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
             else do
-                smf <- renderTyAtom env sc mf
-                Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
+                spi <- renderCoAtom env sc cpi
+                if isUnmatchableTy mf
+                    then Right ("arrMult " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+                    else do
+                        smf <- renderTyAtom env sc mf
+                        Right ("arrFlagMult " ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
     CoAll mf k c -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
@@ -901,16 +1013,24 @@ renderCo env sc = \case
     CoExists fl c -> do
         sc' <- renderCoAtom env sc c
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sc')
-    CoPi vl vr a c -> do
+    CoPi vl vr mp a c -> do
         let nm = freshLocal "x" sc
         sa <- renderTy env sc a
         sc' <- renderCoAtom env (pushLocal nm (Just a) sc) c
-        Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
-    CoPiD vl vr c1 c2 -> do
+        if isManyTy mp
+            then Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
+            else do
+                smp <- renderTyAtom env sc mp
+                Right ("piMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sc')
+    CoPiD vl vr cpi c1 c2 -> do
         let nm = freshLocal "x" sc
         s1 <- renderCo env sc c1
         s2 <- renderCoAtom env (pushLocal nm Nothing sc) c2
-        Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+        if cpi == CoRefl TMultMany
+            then Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+            else do
+                spi <- renderCoAtom env sc cpi
+                Right ("piDMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
     CoCoArr e1 e2 b -> do
         let nm = freshLocal "c" sc
         s1 <- renderCo env sc e1
@@ -941,16 +1061,24 @@ renderCo env sc = \case
         st <- renderTyAtom env sc t
         sk <- renderKCoAtom env sc kco
         Right ("greflFun " ++ st ++ " " ++ sk)
-    CoLam ca cb -> do
+    CoLam mp ca cb -> do
         let nm = freshLocal "x" sc
         sa <- renderCo env sc ca
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
-        Right ("lamCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
-    CoLamR vl vr ca cb -> do
+        if isManyTy mp
+            then Right ("lamCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+            else do
+                smp <- renderTyAtom env sc mp
+                Right ("lamMultCo " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoLamR vl vr mp ca cb -> do
         let nm = freshLocal "x" sc
         sa <- renderCo env sc ca
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
-        Right ("lamRCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+        if isManyTy mp
+            then Right ("lamRCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+            else do
+                smp <- renderTyAtom env sc mp
+                Right ("lamRMultCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
     CoTLam kco cb -> do
         let nm = freshLocal "a" sc
         sk <- renderKCo env sc kco
@@ -967,12 +1095,16 @@ renderCo env sc = \case
         sa <- renderCo env sc ca
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
         Right ("fixCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
-    CoLet ca ce cb -> do
+    CoLet mp ca ce cb -> do
         let nm = freshLocal "x" sc
         sa <- renderCo env sc ca
         se <- renderCoAtom env sc ce
         sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
-        Right ("letCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ se ++ " " ++ sb)
+        if isManyTy mp
+            then Right ("letCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ se ++ " " ++ sb)
+            else do
+                smp <- renderTyAtom env sc mp
+                Right ("letMultCo " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ se ++ " " ++ sb)
     CoAbsurd dr c1 c2 -> do
         sr <- renderCoAtom env sc dr
         s1 <- renderCoAtom env sc c1
@@ -1033,14 +1165,23 @@ renderRCo env sc = \case
         sr <- renderRCoAtom env sc r
         sc' <- renderCoAtom env sc c
         Right ("app " ++ sr ++ " " ++ sc')
-    RCoArr mf r1 r2 -> do
+    RCoArr mf cpi r1 r2 -> do
         s1 <- renderRCoAtom env sc r1
         s2 <- renderRCoAtom env sc r2
-        if isUnmatchableTy mf
-            then Right ("arr " ++ s1 ++ " " ++ s2)
+        if cpi == CoRefl TMultMany
+            then
+                if isUnmatchableTy mf
+                    then Right ("arr " ++ s1 ++ " " ++ s2)
+                    else do
+                        smf <- renderTyAtom env sc mf
+                        Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
             else do
-                smf <- renderTyAtom env sc mf
-                Right ("arrFlag " ++ smf ++ " " ++ s1 ++ " " ++ s2)
+                spi <- renderCoAtom env sc cpi
+                if isUnmatchableTy mf
+                    then Right ("arrMult " ++ spi ++ " " ++ s1 ++ " " ++ s2)
+                    else do
+                        smf <- renderTyAtom env sc mf
+                        Right ("arrFlagMult " ++ smf ++ " " ++ spi ++ " " ++ s1 ++ " " ++ s2)
     RCoAll mf k r -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
@@ -1059,16 +1200,24 @@ renderRCo env sc = \case
     RCoExists fl r -> do
         sr <- renderRCoAtom env sc r
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sr)
-    RCoPi vl vr a r -> do
+    RCoPi vl vr mp a r -> do
         let nm = freshLocal "x" sc
         sa <- renderTy env sc a
         sr <- renderRCoAtom env (pushLocal nm (Just a) sc) r
-        Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
-    RCoPiD vl vr c r -> do
+        if isManyTy mp
+            then Right ("pi " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
+            else do
+                smp <- renderTyAtom env sc mp
+                Right ("piMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sr)
+    RCoPiD vl vr cpi c r -> do
         let nm = freshLocal "x" sc
         sc' <- renderCo env sc c
         sr <- renderRCoAtom env (pushLocal nm Nothing sc) r
-        Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
+        if cpi == CoRefl TMultMany
+            then Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
+            else do
+                spi <- renderCoAtom env sc cpi
+                Right ("piDMult " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " " ++ spi ++ " (" ++ nm ++ " :: " ++ sc' ++ ") " ++ sr)
     RCoDom r -> ("dom " ++) <$> renderRCoAtom env sc r
     RCoCod r -> ("cod " ++) <$> renderRCoAtom env sc r
     RCoInst r t -> do
@@ -1130,76 +1279,130 @@ renderRCoAtom env sc = \case
         s <- renderRCo env sc other
         Right ("(" ++ s ++ ")")
 
+renderSubMultCo :: RenderEnv -> Scope -> SubMultCo -> Either String String
+renderSubMultCo env sc = \case
+    SMCoRefl t -> ("smRefl " ++) <$> renderTyAtom env sc t
+    SMCoOne mf w a b -> do
+        smf <- renderTyAtom env sc mf
+        sw <- renderTyAtom env sc w
+        sa <- renderTyAtom env sc a
+        sb <- renderTyAtom env sc b
+        Right ("smOne " ++ unwords [smf, sw, sa, sb])
+    SMCoArr mf mp sc1 sc2 -> do
+        smf <- renderTyAtom env sc mf
+        smp <- renderTyAtom env sc mp
+        s1 <- renderSubMultCoAtom env sc sc1
+        s2 <- renderSubMultCoAtom env sc sc2
+        Right ("smArr " ++ unwords [smf, smp, s1, s2])
+    SMCoAll mf k body -> do
+        let nm = freshLocal "a" sc
+        smf <- renderTyAtom env sc mf
+        sk <- renderKind env sc k
+        sb <- renderSubMultCoAtom env (pushLocal nm Nothing sc) body
+        Right ("smAll " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
+    SMCoPi vis mp a body -> do
+        let nm = freshLocal "x" sc
+        smp <- renderTyAtom env sc mp
+        sa <- renderTy env sc a
+        sb <- renderSubMultCoAtom env (pushLocal nm (Just a) sc) body
+        Right ("smPi " ++ renderRetVis vis ++ " " ++ smp ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    SMCoTrans sc1 sc2 -> do
+        s1 <- renderSubMultCoAtom env sc sc1
+        s2 <- renderSubMultCoAtom env sc sc2
+        Right ("smTrans " ++ s1 ++ " " ++ s2)
+
+renderSubMultCoAtom :: RenderEnv -> Scope -> SubMultCo -> Either String String
+renderSubMultCoAtom env sc smc = do
+    s <- renderSubMultCo env sc smc
+    Right ("(" ++ s ++ ")")
+
 --------------------------------------------------------------------------------
 -- Idiomatic case / caseR peeling (exact-match verification before unwrapping)
 --------------------------------------------------------------------------------
 
-peelCaseAlt :: [Slot] -> [Arg] -> Ty -> Scope -> Expr -> Maybe ([String], Scope, Expr)
-peelCaseAlt [] _ _ sc body = Just ([], sc, body)
-peelCaseAlt (SEx k : slots) argEnv r sc (ETLam kGot inner)
+slotFieldPis :: Ty -> [Slot] -> [Arg] -> [Ty]
+slotFieldPis _ [] _ = []
+slotFieldPis q (SEx _ : slots) argEnv =
+    slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+slotFieldPis q (SEq _ : slots) argEnv =
+    slotFieldPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero argEnv)
+slotFieldPis q (SEqR _ : slots) argEnv =
+    slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
+slotFieldPis q (SPrimField _ : slots) argEnv =
+    slotFieldPis q slots argEnv
+slotFieldPis q (SField fieldPi _ : slots) argEnv =
+    caseFieldMult q (substParamsD Zero argEnv fieldPi)
+        : slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
+
+peelCaseAlt :: Ty -> [Slot] -> [Arg] -> Ty -> Scope -> Expr -> Maybe ([String], Scope, Expr)
+peelCaseAlt _ [] _ _ sc body = Just ([], sc, body)
+peelCaseAlt q (SEx k : slots) argEnv r sc (ETLam kGot inner)
     | kGot == substParamsKindD Zero argEnv k =
         let nm = freshLocal "e" sc
             argEnv' = ArgTy (TVar Zero) : shiftArgs Zero argEnv
          in do
-                (nms, sc', body) <- peelCaseAlt slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
+                (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
                 Just (nm : nms, sc', body)
-peelCaseAlt (SEq (MkEqn l rt) : slots) argEnv r sc (ECoLam lGot rtGot inner)
+peelCaseAlt q (SEq (MkEqn l rt) : slots) argEnv r sc (ECoLam lGot rtGot inner)
     | lGot == substParamsD Zero argEnv l && rtGot == substParamsD Zero argEnv rt =
         let nm = freshLocal "c" sc
             argEnv' = ArgCo (CoVar Zero) : shiftArgs Zero argEnv
          in do
-                (nms, sc', body) <- peelCaseAlt slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
+                (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
                 Just (nm : nms, sc', body)
-peelCaseAlt (SEqR (MkEqn l rt) : slots) argEnv r sc (ECoLamR lGot rtGot inner)
+peelCaseAlt q (SEqR (MkEqn l rt) : slots) argEnv r sc (ECoLamR lGot rtGot inner)
     | lGot == substParamsD Zero argEnv l && rtGot == substParamsD Zero argEnv rt =
         let nm = freshLocal "c" sc
             argEnv' = shiftArgs Zero argEnv
          in do
-                (nms, sc', body) <- peelCaseAlt slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
+                (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm Nothing sc) inner
                 Just (nm : nms, sc', body)
-peelCaseAlt (SPrimField p : slots) argEnv r sc (ELam argTyGot inner)
-    | argTyGot == TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p) =
+peelCaseAlt q (SPrimField p : slots) argEnv r sc (ELam mpGot argTyGot inner)
+    | mpGot == TMultMany && argTyGot == TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p) =
         let nm = freshLocal "p" sc
             argEnv' = shiftArgs Zero argEnv
          in do
-                (nms, sc', body) <- peelCaseAlt slots argEnv' (shiftTy Zero r) (pushLocal nm (Just argTyGot) sc) inner
+                (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm (Just argTyGot) sc) inner
                 Just (nm : nms, sc', body)
-peelCaseAlt (SField f : slots) argEnv r sc alt =
-    let f' = substParamsD Zero argEnv f
+peelCaseAlt q (SField fieldPi f : slots) argEnv r sc alt =
+    let mp' = caseFieldMult q (substParamsD Zero argEnv fieldPi)
+        f' = substParamsD Zero argEnv f
         argEnv' = ArgTy (TVar Zero) : shiftArgs Zero argEnv
+        q' = shiftTy Zero q
         r' = shiftTy Zero r
-        bodyTy = galtTy slots argEnv' r'
+        bodyTy = galtTy slots (slotFieldPis q' slots argEnv') argEnv' r'
         wantOrdinary = freshFlagTy Zero bodyTy
         nm = freshLocal "x" sc
      in case (wantOrdinary, alt) of
-            (True, ELam fGot inner)
-                | fGot == f' -> do
-                    (nms, sc', body) <- peelCaseAlt slots argEnv' r' (pushLocal nm (Just f') sc) inner
+            (True, ELam mpGot fGot inner)
+                | mpGot == mp' && fGot == f' -> do
+                    (nms, sc', body) <- peelCaseAlt q' slots argEnv' r' (pushLocal nm (Just f') sc) inner
                     Just (nm : nms, sc', body)
-            (False, ELamR Required fGot inner)
-                | fGot == f' -> do
-                    (nms, sc', body) <- peelCaseAlt slots argEnv' r' (pushLocal nm (Just f') sc) inner
+            (False, ELamR Required mpGot fGot inner)
+                | mpGot == mp' && fGot == f' -> do
+                    (nms, sc', body) <- peelCaseAlt q' slots argEnv' r' (pushLocal nm (Just f') sc) inner
                     Just (nm : nms, sc', body)
             _ -> Nothing
-peelCaseAlt _ _ _ _ _ = Nothing
+peelCaseAlt _ _ _ _ _ _ = Nothing
 
-extractVanilla :: [Slot] -> Maybe [Ty]
+extractVanilla :: [Slot] -> Maybe [(Ty, Ty)]
 extractVanilla [] = Just []
-extractVanilla (SField f : rest) = (f :) <$> extractVanilla rest
+extractVanilla (SField mp f : rest) = ((mp, f) :) <$> extractVanilla rest
 extractVanilla _ = Nothing
 
-peelCaseRAlt :: Nat -> Nat -> [Ty] -> [Arg] -> Ty -> [Ty] -> [Ty] -> Scope -> Expr -> Maybe ([String], String, Scope, Expr)
-peelCaseRAlt d j [] _ idxTy ts acc sc (ECoLam lGot rGot body)
+peelCaseRAlt :: Ty -> Nat -> Nat -> [(Ty, Ty)] -> [Arg] -> Ty -> [Ty] -> [Ty] -> Scope -> Expr -> Maybe ([String], String, Scope, Expr)
+peelCaseRAlt _ d j [] _ idxTy ts acc sc (ECoLam lGot rGot body)
     | lGot == idxTy && rGot == TPro d j ts (revTys acc) =
         let eqNm = freshLocal "eq" sc
          in Just ([], eqNm, pushLocal eqNm Nothing sc, body)
-peelCaseRAlt d j (f : fs) argEnv idxTy ts acc sc (ELamR Required fGot inner)
-    | fGot == substParamsD Zero argEnv f =
+peelCaseRAlt q d j ((fieldPi, f) : fs) argEnv idxTy ts acc sc (ELamR Required mpGot fGot inner)
+    | mpGot == caseFieldMult q (substParamsD Zero argEnv fieldPi) && fGot == substParamsD Zero argEnv f =
         let nm = freshLocal "x" sc
             argEnv' = ArgTy (TVar Zero) : shiftArgs Zero argEnv
          in do
                 (nms, eqNm, sc', body) <-
                     peelCaseRAlt
+                        (shiftTy Zero q)
                         d
                         j
                         fs
@@ -1210,10 +1413,10 @@ peelCaseRAlt d j (f : fs) argEnv idxTy ts acc sc (ELamR Required fGot inner)
                         (pushLocal nm (Just fGot) sc)
                         inner
                 Just (nm : nms, eqNm, sc', body)
-peelCaseRAlt _ _ _ _ _ _ _ _ _ = Nothing
+peelCaseRAlt _ _ _ _ _ _ _ _ _ _ = Nothing
 
-tryIdiomaticCase :: RenderEnv -> Scope -> Expr -> Ty -> [Expr] -> Maybe (Either String String)
-tryIdiomaticCase env sc scrut resTy alts = do
+tryIdiomaticCase :: RenderEnv -> Scope -> Ty -> Expr -> Ty -> [Expr] -> Maybe (Either String String)
+tryIdiomaticCase env sc q scrut resTy alts = do
     scrutTy <- inferExprTy env sc scrut
     (d, ts) <- case tConSpine scrutTy of
         IsConSpine d ts -> Just (d, ts)
@@ -1228,9 +1431,10 @@ tryIdiomaticCase env sc scrut resTy alts = do
             let argEnv = tyArgs (revTys ts)
             peeled <-
                 traverse
-                    (\(cname, MkCon slots, alt) -> (\r -> (cname, r)) <$> peelCaseAlt slots argEnv resTy sc alt)
+                    (\(cname, MkCon slots, alt) -> (\r -> (cname, r)) <$> peelCaseAlt q slots argEnv resTy sc alt)
                     (zip3 (diCons info) cons alts)
             Just $ do
+                mq <- renderOptMultPrefix env sc q
                 sScrut <- renderExpr env sc scrut
                 sScrutTy <- renderTy env sc scrutTy
                 sResTy <- renderTy env sc resTy
@@ -1241,10 +1445,10 @@ tryIdiomaticCase env sc scrut resTy alts = do
                             Right (unwords (cname : bs) ++ " -> " ++ sBody)
                         )
                         peeled
-                Right ("case (" ++ sScrut ++ " :: " ++ sScrutTy ++ ") returning " ++ sResTy ++ " of " ++ renderBraceList armStrs)
+                Right ("case " ++ mq ++ "(" ++ sScrut ++ " :: " ++ sScrutTy ++ ") returning " ++ sResTy ++ " of " ++ renderBraceList armStrs)
 
-tryIdiomaticCaseR :: RenderEnv -> Scope -> Ty -> Expr -> Co -> Ty -> [Expr] -> Maybe (Either String String)
-tryIdiomaticCaseR env sc idx scrut co resTy alts
+tryIdiomaticCaseR :: RenderEnv -> Scope -> Ty -> Ty -> Expr -> Co -> Ty -> [Expr] -> Maybe (Either String String)
+tryIdiomaticCaseR env sc q idx scrut co resTy alts
     | idx /= reflect scrut || co /= CoRefl (reflect scrut) = Nothing
     | otherwise = do
         scrutTy <- inferExprTy env sc scrut
@@ -1263,11 +1467,12 @@ tryIdiomaticCaseR env sc idx scrut co resTy alts
                     traverse
                         ( \(j, cname, MkCon slots, alt) -> do
                             fts <- extractVanilla slots
-                            r <- peelCaseRAlt d (toNat j) fts argEnv idx ts [] sc alt
+                            r <- peelCaseRAlt q d (toNat j) fts argEnv idx ts [] sc alt
                             Just (cname, r)
                         )
                         (zip4 [0 :: Int ..] (diCons info) cons alts)
                 Just $ do
+                    mq <- renderOptMultPrefix env sc q
                     sScrut <- renderExpr env sc scrut
                     sScrutTy <- renderTy env sc scrutTy
                     sResTy <- renderTy env sc resTy
@@ -1278,7 +1483,7 @@ tryIdiomaticCaseR env sc idx scrut co resTy alts
                                 Right (unwords (cname : bs ++ ["[" ++ eqNm ++ "]"]) ++ " -> " ++ sBody)
                             )
                             peeled
-                    Right ("caseR (" ++ sScrut ++ " :: " ++ sScrutTy ++ ") returning " ++ sResTy ++ " of " ++ renderBraceList armStrs)
+                    Right ("caseR " ++ mq ++ "(" ++ sScrut ++ " :: " ++ sScrutTy ++ ") returning " ++ sResTy ++ " of " ++ renderBraceList armStrs)
   where
     zip4 (a : as) (b : bs) (c : cs) (d' : ds) = (a, b, c, d') : zip4 as bs cs ds
     zip4 _ _ _ _ = []
@@ -1335,20 +1540,28 @@ renderExpr env sc = \case
     EVar n -> lookupScope sc n
     EMatch Matchable -> Right "Matchable"
     EMatch Unmatchable -> Right "Unmatchable"
+    EMultOne -> Right "One"
+    EMultMany -> Right "Many"
+    EMultMul e1 e2 -> do
+        s1 <- renderExprAtom env sc e1
+        s2 <- renderExprAtom env sc e2
+        Right ("MultMul " ++ s1 ++ " " ++ s2)
     ELit lit -> Right (renderPrimLit lit)
-    ELam a b -> do
+    ELam mp a b -> do
         let nm = freshLocal "x" sc
+        ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderExpr env (pushLocal nm (Just a) sc) b
-        Right ("\\(" ++ nm ++ " :: " ++ sa ++ ") -> " ++ sb)
-    ELamR vis a b -> do
+        Right ("\\(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+    ELamR vis mp a b -> do
         let nm = freshLocal "x" sc
+        ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderExpr env (pushLocal nm (Just a) sc) b
         case vis of
-            Required -> Right ("\\foreach (" ++ nm ++ " :: " ++ sa ++ ") -> " ++ sb)
-            Specified -> Right ("\\foreach {" ++ nm ++ " :: " ++ sa ++ "} -> " ++ sb)
-            _ -> Right ("\\foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Required -> Right ("\\foreach (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
+            Specified -> Right ("\\foreach {" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
+            _ -> Right ("\\foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
     ETLam k b -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
@@ -1400,31 +1613,37 @@ renderExpr env sc = \case
         se <- renderExprAtom env sc e
         sr <- renderRCoAtom env sc r
         Right ("castR " ++ se ++ " " ++ sr)
+    ESubMult e smc -> do
+        se <- renderExprAtom env sc e
+        ssc <- renderSubMultCoAtom env sc smc
+        Right ("submult " ++ se ++ " " ++ ssc)
     ECon d j ts ord xs kos es -> do
         cname <- lookupConName env d j
         sts <- traverse (\t -> ("@" ++) <$> renderTyAtom env sc t) ts
         sargs <- renderConArgs env sc ord xs kos es
         Right (unwords (cname : sts ++ sargs))
-    ECase scrut resTy alts ->
-        case if reInDecl env then Nothing else tryIdiomaticCase env sc scrut resTy alts of
+    ECase q scrut resTy alts ->
+        case if reInDecl env then Nothing else tryIdiomaticCase env sc q scrut resTy alts of
             Just res -> res
             Nothing -> do
+                mq <- renderOptMultPrefix env sc q
                 sScrut <- renderExpr env sc scrut
                 sRes <- renderTy env sc resTy
                 sAlts <- traverse (renderExpr env sc) alts
                 let hint = maybe "" (\dnm -> "@" ++ dnm ++ " ") (inferCaseHint env sc scrut)
-                Right ("caseRaw " ++ hint ++ sScrut ++ " returning " ++ sRes ++ " of " ++ renderBraceList sAlts)
-    ECaseR idx scrut co resTy alts ->
-        case if reInDecl env then Nothing else tryIdiomaticCaseR env sc idx scrut co resTy alts of
+                Right ("caseRaw " ++ hint ++ mq ++ sScrut ++ " returning " ++ sRes ++ " of " ++ renderBraceList sAlts)
+    ECaseR q idx scrut co resTy alts ->
+        case if reInDecl env then Nothing else tryIdiomaticCaseR env sc q idx scrut co resTy alts of
             Just res -> res
             Nothing -> do
+                mq <- renderOptMultPrefix env sc q
                 sIdx <- renderTyAtom env sc idx
                 sScrut <- renderExprAtom env sc scrut
                 sCo <- renderCoAtom env sc co
                 sRes <- renderTy env sc resTy
                 sAlts <- traverse (renderExpr env sc) alts
                 let hint = maybe "" (\dnm -> "@" ++ dnm ++ " ") (inferCaseHint env sc scrut)
-                Right ("caseRRaw " ++ hint ++ sIdx ++ " " ++ sScrut ++ " " ++ sCo ++ " returning " ++ sRes ++ " of " ++ renderBraceList sAlts)
+                Right ("caseRRaw " ++ hint ++ mq ++ sIdx ++ " " ++ sScrut ++ " " ++ sCo ++ " returning " ++ sRes ++ " of " ++ renderBraceList sAlts)
     ECaseMatch scrut resTy mArm uArm -> do
         sScrut <- renderExpr env sc scrut
         sRes <- renderTy env sc resTy
@@ -1445,12 +1664,13 @@ renderExpr env sc = \case
                 let defNm = freshLocal "l" sc
                 sDef <- renderExpr env (pushLocal defNm Nothing sc) defAlt
                 Right ("caseLit " ++ sScrut ++ " returning " ++ sRes ++ " of " ++ renderBraceList (sAlts ++ ["_ " ++ defNm ++ " -> " ++ sDef]))
-    ELet a e1 e2 -> do
+    ELet mp a e1 e2 -> do
         let nm = freshLocal "x" sc
+        ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         s1 <- renderExpr env sc e1
         s2 <- renderExpr env (pushLocal nm (Just a) sc) e2
-        Right ("let (" ++ nm ++ " :: " ++ sa ++ ") = " ++ s1 ++ " in " ++ s2)
+        Right ("let (" ++ nm ++ ms ++ " :: " ++ sa ++ ") = " ++ s1 ++ " in " ++ s2)
     EFix a b -> do
         let nm = freshLocal "f" sc
         sa <- renderTy env sc a
@@ -1461,26 +1681,28 @@ renderExpr env sc = \case
         sW <- renderTyAtom env sc w
         sP <- renderExprAtom env sc payload
         Right ("pack " ++ sSch ++ " @" ++ sW ++ " " ++ sP)
-    EUnpack schema pkg resTy body -> do
+    EUnpack q schema pkg resTy body -> do
         let wnm = freshLocal "w" sc
             sc1 = pushLocal wnm Nothing sc
             xnm = freshLocal "x" sc1
             sc2 = pushLocal xnm Nothing sc1
+        mq <- renderOptMultPrefix env sc q
         sPkg <- renderExpr env sc pkg
         sSch <- renderTy env sc schema
         sRes <- renderTy env sc resTy
         sBody <- renderExpr env sc2 body
-        Right ("unpack (" ++ wnm ++ ", " ++ xnm ++ ") = (" ++ sPkg ++ " :: " ++ sSch ++ ") returning " ++ sRes ++ " in " ++ sBody)
-    EUnpackPack schema w payload body -> do
+        Right ("unpack " ++ mq ++ "(" ++ wnm ++ ", " ++ xnm ++ ") = (" ++ sPkg ++ " :: " ++ sSch ++ ") returning " ++ sRes ++ " in " ++ sBody)
+    EUnpackPack q schema w payload body -> do
         let wnm = freshLocal "w" sc
             sc1 = pushLocal wnm Nothing sc
             xnm = freshLocal "x" sc1
             sc2 = pushLocal xnm Nothing sc1
+        mq <- renderOptMultPrefix env sc q
         sSch <- renderTyAtom env sc schema
         sW <- renderTyAtom env sc w
         sP <- renderExpr env sc payload
         sBody <- renderExpr env sc2 body
-        Right ("unpackPack (" ++ wnm ++ ", " ++ xnm ++ ") = (" ++ sSch ++ " @" ++ sW ++ " " ++ sP ++ ") in " ++ sBody)
+        Right ("unpackPack " ++ mq ++ "(" ++ wnm ++ ", " ++ xnm ++ ") = (" ++ sSch ++ " @" ++ sW ++ " " ++ sP ++ ") in " ++ sBody)
     EUnpackCase schema pkg resTy arms -> do
         let wnm = freshLocal "w" sc
             sc1 = pushLocal wnm Nothing sc
@@ -1542,6 +1764,8 @@ renderExprAtom env sc e = case e of
     EVar{} -> renderExpr env sc e
     EMatch Matchable -> Right "Matchable"
     EMatch Unmatchable -> Right "Unmatchable"
+    EMultOne -> Right "One"
+    EMultMany -> Right "Many"
     ELit lit -> Right (renderPrimLit lit)
     ECon d j [] [] [] [] [] -> lookupConName env d j
     _ -> do
@@ -1579,18 +1803,19 @@ renderConSlots env sc retStr (slot : rest) = case slot of
         sr <- renderTy env sc r
         tailStr <- renderConSlots env sc retStr rest
         Right ("(_ :: " ++ sl ++ " ~R " ++ sr ++ ") => " ++ tailStr)
-    SField f -> do
+    SField mp f -> do
         let usedLater = varFreeInSlots 0 rest
+        ms <- renderMultSuffix env sc mp
         if usedLater
             then do
                 let nm = freshLocal "x" sc
                 sf <- renderTy env sc f
                 tailStr <- renderConSlots env (pushLocal nm (Just f) sc) retStr rest
-                Right ("foreach (" ++ nm ++ " :: " ++ sf ++ ") -> " ++ tailStr)
+                Right ("foreach (" ++ nm ++ ms ++ " :: " ++ sf ++ ") -> " ++ tailStr)
             else do
                 sf <- renderSlotFieldTy env sc f
                 tailStr <- renderConSlots env (pushLocal "_" (Just f) sc) retStr rest
-                Right (sf ++ " -> " ++ tailStr)
+                Right (sf ++ ms ++ " -> " ++ tailStr)
     SPrimField p -> do
         tailStr <- renderConSlots env sc retStr rest
         Right (renderPrimTy p ++ " -> " ++ tailStr)
@@ -1600,6 +1825,9 @@ renderSlotFieldTy :: RenderEnv -> Scope -> Ty -> Either String String
 renderSlotFieldTy env sc t = case t of
     TVar{} -> renderTy env sc t
     TMatchability -> Right "Matchability"
+    TMultiplicity -> Right "Multiplicity"
+    TMultOne -> Right "One"
+    TMultMany -> Right "Many"
     TCon{} -> renderTy env sc t
     TApp{} -> renderTy env sc t
     TTm{} -> renderTy env sc t

@@ -42,9 +42,9 @@ ix i = iterate Succ Zero !! i
 -- | Close a body over one earlier row (2-slot transparent closure or 1-slot ELet).
 wrapRow :: Expr -> (String, Ty, Expr, Bool) -> Expr
 wrapRow body (_, ty, rhs, True) =
-    ECoApp (EApp (ELamR Specified ty (ECoLam (TVar Zero) (shiftTy Zero (reflect rhs)) body)) rhs) (CoRefl (reflect rhs))
+    ECoApp (EApp (ELamR Specified TMultMany ty (ECoLam (TVar Zero) (shiftTy Zero (reflect rhs)) body)) rhs) (CoRefl (reflect rhs))
 wrapRow body (_, ty, rhs, False) =
-    ELet ty rhs body
+    ELet TMultMany ty rhs body
 
 -- | Shift a closed or variable argument by one binder.
 shiftArg :: Expr -> Expr
@@ -56,7 +56,7 @@ shiftArg e = case e of
 -- | Rewrite @h@ to @h'@ in a single-hole context using @co : h ~ h'@.
 cong :: Ty -> (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr -> Co -> [Co]
 cong hTy inner outer h h' co =
-    let w = ELamR Specified hTy (inner (EVar Zero))
+    let w = ELamR Specified TMultMany hTy (inner (EVar Zero))
      in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
 
 -- | Take kernel steps until @stop@ holds (bounded to avoid non-termination).
@@ -123,7 +123,7 @@ run lib out file = do
                         && all (`elem` groupNames) ["a", "b", "p", "q"]
                     )
                     (fail ("unexpected transparent local group layout: " ++ show groupNames))
-                let duplicated (ELet (TCon _) (EFix _ _) _) = True
+                let duplicated (ELet _ (TCon _) (EFix _ _) _) = True
                     duplicated _ = False
                     pqDup = [map duplicated fs | (n, _, EFix _ (ECon _ _ _ _ _ _ fs), True) <- terms, isGroupOf ["p", "q"] n]
                 unless (pqDup == [[False, False]]) (fail ("p+q unexpectedly duplicated a+b instead of using transparent slots: " ++ show pqDup))
@@ -144,13 +144,13 @@ run lib out file = do
                             ([rg], [ra]) -> pure (rg, ra)
                             _ -> fail "missing transparent a+b or a row"
                         (natD, boolD) <- case aTy of
-                            TArr _ (TCon nd) (TCon bd) -> pure (nd, bd)
+                            TArr _ _ (TCon nd) (TCon bd) -> pure (nd, bd)
                             _ -> fail ("unexpected type of a: " ++ show aTy)
                         let gV = valIx kg
                             aV = valIx ka
                             fixAB = shiftEN (ix (gV + 1)) gBody
                         projA <- case shiftEN (ix (aV + 1)) aBody of
-                            ECase (EVar gi) ty alts | gi == ix gV -> pure (\x -> ECase x ty alts)
+                            ECase mp (EVar gi) ty alts | gi == ix gV -> pure (\x -> ECase mp x ty alts)
                             other -> fail ("a is not a projection of a+b: " ++ show other)
                         let isTrueD = ix (length sig)
                             boolTyK = TCon boolD

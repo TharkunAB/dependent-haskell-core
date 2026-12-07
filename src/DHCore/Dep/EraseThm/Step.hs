@@ -24,6 +24,7 @@ module DHCore.Dep.EraseThm.Step (
     SimStep,
     SimStepW (..),
     doubleNat (..),
+    subMultWeight (..),
     headCastWeight (..),
     readyWeight,
     eraseShift (..),
@@ -63,6 +64,7 @@ import DHCore.Dep.Syntax (
     RCo (RCoCoInst, RCoFunDom, RCoFunInst, RCoInst, RCoInstArr, RCoInstK, RCoRCoArrL, RCoRCoArrR, RCoRCoInst, RCoReplay, RCoSub, RCoSym, RCoTrans),
     Repl (..),
     SlotTag (..),
+    SubMultCo (..),
     Ty (..),
     coerRepl (..),
     instTy (..),
@@ -79,6 +81,7 @@ import DHCore.Dep.Syntax (
     substEVar (..),
     substEs (..),
     substParams (..),
+    substSubMultCo (..),
     termRepl (..),
     typeRepl (..),
     unreflect (..),
@@ -134,8 +137,8 @@ cast or push step simulates in zero runtime steps ('SimZero').
 -- | Erase all types, coercions, nominal casts, and representational casts from an expression.
 eraseTerm :: Expr -> RTerm
 eraseTerm (EVar x) = RVar x
-eraseTerm (ELam _ b) = RLam (eraseTerm b)
-eraseTerm (ELamR vis _ b) = RLam (eraseTerm b)
+eraseTerm (ELam _ _ b) = RLam (eraseTerm b)
+eraseTerm (ELamR vis _ _ b) = RLam (eraseTerm b)
 eraseTerm (EApp f e) = RApp (eraseTerm f) (eraseTerm e)
 eraseTerm (ETLam _ b) = RBox (eraseTerm b)
 eraseTerm (ETApp e _) = RUnbox (eraseTerm e)
@@ -145,23 +148,27 @@ eraseTerm (ECoApp f _) = RCoApp (eraseTerm f)
 eraseTerm (ECoAppR f _) = RCoApp (eraseTerm f)
 eraseTerm (ECast e _) = eraseTerm e
 eraseTerm (ECastR e _) = eraseTerm e
+eraseTerm (ESubMult e _) = eraseTerm e
 eraseTerm (ELit l) = RLit l
 eraseTerm (EMatch m) = RCon Zero (matchFlagTag m) [] []
+eraseTerm EMultOne = RCon Zero (Succ (Succ Zero)) [] []
+eraseTerm EMultMany = RCon Zero (Succ (Succ (Succ Zero))) [] []
+eraseTerm (EMultMul p q) = RCon Zero (Succ (Succ (Succ (Succ Zero)))) [TagTm, TagTm] [eraseTerm p, eraseTerm q]
 eraseTerm (EPack _ _ payload) = eraseTerm payload
 eraseTerm (EObservedField _ cur _) = eraseTerm cur
 eraseTerm (EPrivateField _ _ cur) = eraseTerm cur
-eraseTerm (EUnpack _ p _ body) = RLet (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm body))
+eraseTerm (EUnpack _ _ p _ body) = RLet (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm body))
 eraseTerm (EObservedCase _ orig cur _ arms) = RCase (eraseTerm cur) (substRTerms Zero (eraseTerm orig) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))
 eraseTerm (EUnpackNested _ p _ arms) = RCase (eraseTerm p) (substRTerms Zero RAbsurd (substRTerms (Succ Zero) RAbsurd (eraseTerms arms)))
 eraseTerm (EUnpackCase _ p _ arms) = RCase (eraseTerm p) (substRTerms Zero RAbsurd (eraseTerms arms))
-eraseTerm (EUnpackPack _ _ payload body) =
+eraseTerm (EUnpackPack _ _ _ payload body) =
     RLet (eraseTerm payload) (substRTerm (Succ Zero) RAbsurd (eraseTerm body))
 eraseTerm (ECon d i _ ord _ _ es) = RCon (Succ d) i ord (eraseTerms es)
 eraseTerm (ECaseMatch e _ m u) = RCase (eraseTerm e) [eraseTerm m, eraseTerm u]
 eraseTerm (ECaseLit e _ keys arms def) = RCaseLit (eraseTerm e) keys (eraseTerms arms) (eraseTerm def)
-eraseTerm (ECase e _ alts) = RCase (eraseTerm e) (eraseTerms alts)
-eraseTerm (ECaseR _ e _ _ alts) = RCaseR (eraseTerm e) (eraseTerms alts)
-eraseTerm (ELet _ e b) = RLet (eraseTerm e) (eraseTerm b)
+eraseTerm (ECase _ e _ alts) = RCase (eraseTerm e) (eraseTerms alts)
+eraseTerm (ECaseR _ _ e _ _ alts) = RCaseR (eraseTerm e) (eraseTerms alts)
+eraseTerm (ELet _ _ e b) = RLet (eraseTerm e) (eraseTerm b)
 eraseTerm (EFix _ e) = RFix (eraseTerm e)
 eraseTerm (ETy _) = RAbsurd
 eraseTerm (EAbsurd _ _) = RAbsurd
@@ -223,13 +230,13 @@ data AtIrrel g c where
 
 -- | Runtime substitution in the arms uses the original occurrence and erases the witness.
 eraseObservedArms ::
-    forall sig g k a cs ts r.
+    forall sig g q k a cs ts r.
     foreach (w :: Ty) (suspended :: Expr) (arms :: List Expr) ->
-    AltsOk sig (ETerm a : EType k : g) arms cs ts r ->
+    AltsOk sig (ETerm a : EType k : g) q arms cs ts r ->
     eraseTerms (substEs Zero (termRepl suspended) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
         :~: substRTerms Zero (eraseTerm suspended) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))
 eraseObservedArms _ _ [] AltsNil = Refl
-eraseObservedArms w s (e : es) (AltsCons d ds) = case eraseOpenPack w s e d of
+eraseObservedArms w s (e : es) (AltsCons _ d ds) = case eraseOpenPack w s e d of
     RSLet -> case eraseObservedArms w s es ds of Refl -> Refl
 
 -- | Advance an irrelevance witness under one additional binder.
@@ -241,8 +248,8 @@ atIrrelStep (AtIrrelRep l) = AtIrrelRep (EThere l)
 -- | Erasure commutes with shifting on expressions.
 eraseShift :: foreach (c :: Nat) (e :: Expr) -> eraseTerm (shiftE c e) :~: shiftRTerm c (eraseTerm e)
 eraseShift _ (EVar _) = Refl
-eraseShift c (ELam _ b) = case eraseShift (Succ c) b of Refl -> Refl
-eraseShift c (ELamR vis _ b) = case eraseShift (Succ c) b of Refl -> Refl
+eraseShift c (ELam _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
+eraseShift c (ELamR vis _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
 eraseShift c (EApp f e) = case eraseShift c f of
     Refl -> case eraseShift c e of Refl -> Refl
 eraseShift c (ETLam _ b) = case eraseShift (Succ c) b of Refl -> Refl
@@ -253,7 +260,12 @@ eraseShift c (ECoApp f _) = case eraseShift c f of Refl -> Refl
 eraseShift c (ECoAppR f _) = case eraseShift c f of Refl -> Refl
 eraseShift c (ECast e _) = eraseShift c e
 eraseShift c (ECastR e _) = eraseShift c e
+eraseShift c (ESubMult e _) = eraseShift c e
 eraseShift _ (EMatch _) = Refl
+eraseShift _ EMultOne = Refl
+eraseShift _ EMultMany = Refl
+eraseShift c (EMultMul p q) = case eraseShift c p of
+    Refl -> case eraseShift c q of Refl -> Refl
 eraseShift _ (ELit _) = Refl
 eraseShift c (EPack _ _ payload) = eraseShift c payload
 eraseShift c (EObservedField _ cur _) = eraseShift c cur
@@ -272,11 +284,11 @@ eraseShift c (EUnpackNested _ p _ arms) = case eraseShift c p of
 eraseShift c (EUnpackCase _ p _ arms) = case eraseShift c p of
     Refl -> case eraseShiftEs (Succ c) arms of
         Refl -> case shiftInstRTerms Zero c LEZero RAbsurd (eraseTerms arms) of Refl -> Refl
-eraseShift c (EUnpack _ payload _ body) = case eraseShift c payload of
+eraseShift c (EUnpack _ _ payload _ body) = case eraseShift c payload of
     Refl -> case eraseShift (Succ (Succ c)) body of
         Refl -> case shiftInstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd (eraseTerm body) of
             Refl -> Refl
-eraseShift c (EUnpackPack _ _ payload body) = case eraseShift c payload of
+eraseShift c (EUnpackPack _ _ _ payload body) = case eraseShift c payload of
     Refl -> case eraseShift (Succ (Succ c)) body of
         Refl -> case shiftInstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd (eraseTerm body) of
             Refl -> Refl
@@ -287,11 +299,11 @@ eraseShift c (ECaseMatch e _ m u) = case eraseShift c e of
 eraseShift c (ECaseLit e _ _ arms def) = case eraseShift c e of
     Refl -> case eraseShiftEs (Succ c) arms of
         Refl -> case eraseShift (Succ c) def of Refl -> Refl
-eraseShift c (ECase e _ alts) = case eraseShift c e of
+eraseShift c (ECase _ e _ alts) = case eraseShift c e of
     Refl -> case eraseShiftEs c alts of Refl -> Refl
-eraseShift c (ECaseR _ e _ _ alts) = case eraseShift c e of
+eraseShift c (ECaseR _ _ e _ _ alts) = case eraseShift c e of
     Refl -> case eraseShiftEs c alts of Refl -> Refl
-eraseShift c (ELet _ e b) = case eraseShift c e of
+eraseShift c (ELet _ _ e b) = case eraseShift c e of
     Refl -> case eraseShift (Succ c) b of Refl -> Refl
 eraseShift c (EFix _ e) = case eraseShift (Succ c) e of Refl -> Refl
 eraseShift _ (ETy _) = Refl
@@ -313,9 +325,9 @@ eraseSubst ::
     foreach (c :: Nat) (r :: Repl) (e :: Expr) ->
     eraseTerm (substE c r e) :~: substRTerm c (eraseTerm (replE r)) (eraseTerm e)
 eraseSubst c r (EVar x) = eraseSubstVar r (thick c x)
-eraseSubst c (Repl rt rc re) (ELam _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
+eraseSubst c (Repl rt rc re) (ELam _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
     Refl -> case eraseShift Zero re of Refl -> Refl
-eraseSubst c (Repl rt rc re) (ELamR vis _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
+eraseSubst c (Repl rt rc re) (ELamR vis _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
     Refl -> case eraseShift Zero re of Refl -> Refl
 eraseSubst c r (EApp f e) = case eraseSubst c r f of
     Refl -> case eraseSubst c r e of Refl -> Refl
@@ -330,7 +342,12 @@ eraseSubst c r (ECoApp f _) = case eraseSubst c r f of Refl -> Refl
 eraseSubst c r (ECoAppR f _) = case eraseSubst c r f of Refl -> Refl
 eraseSubst c r (ECast e _) = eraseSubst c r e
 eraseSubst c r (ECastR e _) = eraseSubst c r e
+eraseSubst c r (ESubMult e _) = eraseSubst c r e
 eraseSubst _ _ (EMatch _) = Refl
+eraseSubst _ _ EMultOne = Refl
+eraseSubst _ _ EMultMany = Refl
+eraseSubst c r (EMultMul p q) = case eraseSubst c r p of
+    Refl -> case eraseSubst c r q of Refl -> Refl
 eraseSubst _ _ (ELit _) = Refl
 eraseSubst c r (EPack _ _ payload) = eraseSubst c r payload
 eraseSubst c s (EObservedField _ cur _) = eraseSubst c s cur
@@ -354,14 +371,14 @@ eraseSubst c rep@(Repl _ _ re) (EUnpackCase _ p _ arms) = case eraseSubst c rep 
     Refl -> case eraseSubstEs (Succ c) (shiftRepl Zero rep) arms of
         Refl -> case eraseShift Zero re of
             Refl -> case substSubstRTerms Zero c LEZero (eraseTerm re) RAbsurd (eraseTerms arms) of Refl -> Refl
-eraseSubst c (Repl rt rc re) (EUnpack _ payload _ body) = case eraseSubst c (Repl rt rc re) payload of
+eraseSubst c (Repl rt rc re) (EUnpack _ _ payload _ body) = case eraseSubst c (Repl rt rc re) payload of
     Refl -> case eraseSubst (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (Repl rt rc re))) body of
         Refl -> case eraseShift Zero (shiftE Zero re) of
             Refl -> case eraseShift Zero re of
                 Refl -> case shiftShiftRTerm (LEZero :: LE Zero Zero) (eraseTerm re) of
                     Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero (eraseTerm re)) RAbsurd (eraseTerm body) of
                         Refl -> Refl
-eraseSubst c (Repl rt rc re) (EUnpackPack _ _ payload body) = case eraseSubst c (Repl rt rc re) payload of
+eraseSubst c (Repl rt rc re) (EUnpackPack _ _ _ payload body) = case eraseSubst c (Repl rt rc re) payload of
     Refl -> case eraseSubst (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (Repl rt rc re))) body of
         Refl -> case eraseShift Zero (shiftE Zero re) of
             Refl -> case eraseShift Zero re of
@@ -376,11 +393,11 @@ eraseSubst c r@(Repl _ _ re) (ECaseLit e _ _ arms def) = case eraseSubst c r e o
     Refl -> case eraseSubstEs (Succ c) (shiftRepl Zero r) arms of
         Refl -> case eraseSubst (Succ c) (shiftRepl Zero r) def of
             Refl -> case eraseShift Zero re of Refl -> Refl
-eraseSubst c r (ECase e _ alts) = case eraseSubst c r e of
+eraseSubst c r (ECase _ e _ alts) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r alts of Refl -> Refl
-eraseSubst c r (ECaseR _ e _ _ alts) = case eraseSubst c r e of
+eraseSubst c r (ECaseR _ _ e _ _ alts) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r alts of Refl -> Refl
-eraseSubst c (Repl rt rc re) (ELet _ e b) = case eraseSubst c (Repl rt rc re) e of
+eraseSubst c (Repl rt rc re) (ELet _ _ e b) = case eraseSubst c (Repl rt rc re) e of
     Refl -> case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
         Refl -> case eraseShift Zero re of Refl -> Refl
 eraseSubst c (Repl rt rc re) (EFix _ e) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) e of
@@ -419,7 +436,7 @@ eraseKPushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) =
     eraseKPushEs slots (CoCod (CoCod c)) xs kos es rest
 eraseKPushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ rest) =
     case eraseKPushEs slots c xs kos es rest of Refl -> Refl
-eraseKPushEs (SField _ : slots) c xs kos (e : es) (SlotsField _ rest) =
+eraseKPushEs (SField _ _ : slots) c xs kos (e : es) (SlotsField _ rest) =
     case eraseKPushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest of Refl -> Refl
 
 -- | Pushing a representational cast into well-typed constructor fields does not change their erased terms.
@@ -445,7 +462,7 @@ erasePushEsOrdR (SEqR _ : slots) j rco xs0 k kos es kos0 es0 (SlotsEqR _ rest) =
     _ : kos' -> erasePushEsOrdR slots j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
 erasePushEsOrdR (SPrimField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsPrim _ rest) = case es of
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrdR (SField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
+erasePushEsOrdR (SField _ _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 
 -- | Erasing a well-typed telescope application matches 'rApplyOrd'.
@@ -470,8 +487,8 @@ eraseApplyOrd (SEq _ : slots) alt xs (RANom ko : kos) es (SlotsEq _ rest) =
 eraseApplyOrd (SEqR _ : slots) alt xs (RARep ko : kos) es (SlotsEqR _ rest) =
     eraseApplyOrd slots (ECoAppR alt ko) xs kos es rest
 eraseApplyOrd (SPrimField _ : slots) alt xs kos (e : es) (SlotsPrim _ rest) = case eraseShift Zero e of
-    Refl -> eraseApplyOrd slots (EApp alt (ELam TMatchability (shiftE Zero e))) xs kos es rest
-eraseApplyOrd (SField _ : slots) alt xs kos (e : es) (SlotsField _ rest) =
+    Refl -> eraseApplyOrd slots (EApp alt (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es rest
+eraseApplyOrd (SField _ _ : slots) alt xs kos (e : es) (SlotsField _ rest) =
     eraseApplyOrd slots (EApp alt e) xs kos es rest
 
 -- | The slots of a constructor looked up in a signature, as a retained value.
@@ -552,9 +569,9 @@ irrelSubst ::
 irrelSubst c s (EVar x) ai (TyVar l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
 irrelSubst c s (EVar x) ai (TyVarR l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
 irrelSubst c s (EVar x) ai (TyVarTR l) = irrelSubstVar c x s ai l (\case {}) (\case {}) (\case {})
-irrelSubst c s (ELam _ b) ai (TyLam _ db _) =
+irrelSubst c s (ELam _ _ b) ai (TyLam _ _ db _) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
-irrelSubst c s (ELamR vis _ b) ai (TyLamR _ _ db) =
+irrelSubst c s (ELamR vis _ _ b) ai (TyLamR _ _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (EApp f e) ai (TyApp df de) =
     case irrelSubst c s f ai df of
@@ -578,7 +595,13 @@ irrelSubst c s (ECast e _) ai (TyCastPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastRPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastR de _ _) = irrelSubst c s e ai de
+irrelSubst c s (ESubMult e _) ai (TySubMult de _) = irrelSubst c s e ai de
 irrelSubst _ _ (EMatch _) _ TyMatch = Refl
+irrelSubst _ _ EMultOne _ TyMultOne = Refl
+irrelSubst _ _ EMultMany _ TyMultMany = Refl
+irrelSubst c s (EMultMul p q) ai (TyMultMul dp dq) =
+    case irrelSubst c s p ai dp of
+        Refl -> case irrelSubst c s q ai dq of Refl -> Refl
 irrelSubst _ _ (ELit _) _ TyLit = Refl
 irrelSubst c s (EPack _ _ payload) ai (TyPack _ _ dp) = irrelSubst c s payload ai dp
 irrelSubst c s (EObservedField _ cur _) ai (TyObservedField _ dq _ _) = irrelSubst c s cur ai dq
@@ -600,12 +623,12 @@ irrelSubst c s (EUnpackCase _ p _ arms) ai (TyUnpackCase _ _ _ dp _ _ _ da) = ca
     Refl -> case substSubstRTerms Zero c LEZero s RAbsurd (eraseTerms arms) of
         Refl -> case substSubstRTerms Zero c LEZero RAbsurd RAbsurd (eraseTerms arms) of
             Refl -> case irrelSubstAlts (Succ c) (shiftRTerm Zero s) arms (atIrrelStep ai) da of Refl -> Refl
-irrelSubst c s (EUnpack _ payload _ body) ai (TyUnpack _ _ dp db) = case irrelSubst c s payload ai dp of
+irrelSubst c s (EUnpack _ _ payload _ body) ai (TyUnpack _ _ _ dp db) = case irrelSubst c s payload ai dp of
     Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero s) RAbsurd (eraseTerm body) of
         Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd RAbsurd (eraseTerm body) of
             Refl -> case irrelSubst (Succ (Succ c)) (shiftRTerm (Succ Zero) (shiftRTerm Zero s)) body (atIrrelStep (atIrrelStep ai)) db of
                 Refl -> Refl
-irrelSubst c s (EUnpackPack _ _ payload body) ai (TyUnpackPack _ (TyPack _ _ dp) db) = case irrelSubst c s payload ai dp of
+irrelSubst c s (EUnpackPack _ _ _ payload body) ai (TyUnpackPack _ _ (TyPack _ _ dp) db) = case irrelSubst c s payload ai dp of
     Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero s) RAbsurd (eraseTerm body) of
         Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd RAbsurd (eraseTerm body) of
             Refl -> case irrelSubst (Succ (Succ c)) (shiftRTerm (Succ Zero) (shiftRTerm Zero s)) body (atIrrelStep (atIrrelStep ai)) db of
@@ -619,13 +642,13 @@ irrelSubst c s (ECaseMatch e _ m u) ai (TyCaseMatch de _ dm du) =
 irrelSubst c s (ECaseLit e _ _ arms def) ai (TyCaseLit de _ _ ds dd) = case irrelSubst c s e ai de of
     Refl -> case irrelLitArms (Succ c) (shiftRTerm Zero s) arms (atIrrelStep ai) ds of
         Refl -> case irrelSubst (Succ c) (shiftRTerm Zero s) def (atIrrelStep ai) dd of Refl -> Refl
-irrelSubst c s (ECase e _ alts) ai (TyCase de _ _ _ ok) =
+irrelSubst c s (ECase _ e _ alts) ai (TyCase _ de _ _ _ ok) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubstAlts c s alts ai ok of Refl -> Refl
-irrelSubst c s (ECaseR _ e _ _ alts) ai (TyCaseR de _ _ _ _ _ ok) =
+irrelSubst c s (ECaseR _ _ e _ _ alts) ai (TyCaseR _ de _ _ _ _ _ ok) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubstAltsR c s alts ai ok of Refl -> Refl
-irrelSubst c s (ELet _ e b) ai (TyLet _ de db _) =
+irrelSubst c s (ELet _ _ e b) ai (TyLet _ _ de db _ _) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (EFix _ e) ai (TyFix _ de) =
@@ -663,25 +686,25 @@ irrelSubstSlots c s (e : es) ai (SlotsPrim de rest) =
 
 -- | Irrelevance on ordinary match alternatives.
 irrelSubstAlts ::
-    forall sig g cs ts r.
+    forall sig g q cs ts r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsOk sig g alts cs ts r ->
+    AltsOk sig g q alts cs ts r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAlts _ _ [] _ AltsNil = Refl
-irrelSubstAlts c s (a : as) ai (AltsCons da rest) =
+irrelSubstAlts c s (a : as) ai (AltsCons _ da rest) =
     case irrelSubst c s a ai da of
         Refl -> case irrelSubstAlts c s as ai rest of Refl -> Refl
 
 -- | Irrelevance on retained match alternatives.
 irrelSubstAltsR ::
-    forall sig g cs ts ix d j0 r.
+    forall sig g q cs ts ix d j0 r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsROk sig g alts cs ts ix d j0 r ->
+    AltsROk sig g q alts cs ts ix d j0 r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAltsR _ _ [] _ AltsRNil = Refl
-irrelSubstAltsR c s (a : as) ai (AltsRCons _ da rest) =
+irrelSubstAltsR c s (a : as) ai (AltsRCons _ _ da rest) =
     case irrelSubst c s a ai da of
         Refl -> case irrelSubstAltsR c s as ai rest of Refl -> Refl
 
@@ -693,7 +716,15 @@ eraseValue VTLam = RVBox
 eraseValue VCoLam = RVCoLam
 eraseValue VCoLamR = RVCoLam
 eraseValue VMatch = RVCon ReadyEnd
+eraseValue VMultOne = RVCon ReadyEnd
+eraseValue VMultMany = RVCon ReadyEnd
+eraseValue VMultMul = RVCon (ReadyLazy LazyTm (ReadyLazy LazyTm ReadyEnd))
+eraseValue (VSubMult _ vv) = eraseValue vv
 eraseValue (VCastR CRVMatch) = RVCon ReadyEnd
+eraseValue (VCastR CRVMultOne) = RVCon ReadyEnd
+eraseValue (VCastR CRVMultMany) = RVCon ReadyEnd
+eraseValue (VCastR CRVMultMul) = RVCon (ReadyLazy LazyTm (ReadyLazy LazyTm ReadyEnd))
+eraseValue (VCastR (CRVSubMult _ vv)) = eraseValue vv
 eraseValue VLit = RVLit
 eraseValue (VCon ready) = RVCon (eraseReady ready)
 eraseValue (VPack vp) = eraseValue vp
@@ -782,6 +813,67 @@ ltStep2 :: foreach (n :: Nat) -> LTNat n (Succ (Succ n))
 ltStep2 Zero = LESucc LEZero
 ltStep2 (Succ n) = LESucc (ltStep2 n)
 
+-- | Associativity of natural addition.
+plusAssoc :: foreach (a :: Nat) (b :: Nat) (c :: Nat) -> plus (plus a b) c :~: plus a (plus b c)
+plusAssoc Zero _ _ = Refl
+plusAssoc (Succ a) b c = case plusAssoc a b c of Refl -> Refl
+
+-- | Left monotonicity of addition for '<'.
+addLtL :: foreach (k :: Nat) -> LTNat a b -> LTNat (plus k a) (plus k b)
+addLtL Zero lt = lt
+addLtL (Succ k) lt = LESucc (addLtL k lt)
+
+-- | Doubling distributes over addition.
+doublePlus :: foreach (a :: Nat) (b :: Nat) -> doubleNat (plus a b) :~: plus (doubleNat a) (doubleNat b)
+doublePlus Zero _ = Refl
+doublePlus (Succ a) b = case doublePlus a b of Refl -> Refl
+
+leStepR :: LE a b -> LE a (Succ b)
+leStepR LEZero = LEZero
+leStepR (LESucc p) = LESucc (leStepR p)
+
+leRefl :: foreach (n :: Nat) -> LE n n
+leRefl Zero = LEZero
+leRefl (Succ n) = LESucc (leRefl n)
+
+leDouble :: foreach (n :: Nat) -> LE n (doubleNat n)
+leDouble Zero = LEZero
+leDouble (Succ n) = LESucc (leStepR (leDouble n))
+
+lePlusLeft :: foreach (b :: Nat) (c :: Nat) -> LE c (plus b c)
+lePlusLeft Zero c = leRefl c
+lePlusLeft (Succ b) c = leStepR (lePlusLeft b c)
+
+lePlusRight :: foreach (a :: Nat) (b :: Nat) (c :: Nat) -> LE a b -> LE (plus a c) (plus b c)
+lePlusRight Zero b c LEZero = lePlusLeft b c
+lePlusRight (Succ a) (Succ b) c (LESucc p) = LESucc (lePlusRight a b c p)
+
+-- | Positive weight of a directed sub-multiplicity coercion for administrative termination.
+subMultWeight :: SubMultCo -> Nat
+subMultWeight (SMCoRefl _) = Succ Zero
+subMultWeight (SMCoOne _ _ _ _) = Succ Zero
+subMultWeight (SMCoArr _ _ _ sc2) = Succ (subMultWeight sc2)
+subMultWeight (SMCoAll _ _ sc) = Succ (subMultWeight sc)
+subMultWeight (SMCoPi _ _ _ sc) = Succ (subMultWeight sc)
+subMultWeight (SMCoTrans c1 c2) = Succ (plus (subMultWeight c2) (subMultWeight c1))
+
+-- | Substitution preserves 'subMultWeight'.
+subMultWeightSubst :: foreach (c :: Nat) (r :: Repl) (sc :: SubMultCo) -> subMultWeight (substSubMultCo c r sc) :~: subMultWeight sc
+subMultWeightSubst _ _ (SMCoRefl _) = Refl
+subMultWeightSubst _ _ (SMCoOne _ _ _ _) = Refl
+subMultWeightSubst c r (SMCoArr _ _ _ sc2) = case subMultWeightSubst c r sc2 of Refl -> Refl
+subMultWeightSubst c r (SMCoAll _ _ sc) = case subMultWeightSubst (Succ c) (shiftRepl Zero r) sc of Refl -> Refl
+subMultWeightSubst c r (SMCoPi _ _ _ sc) = case subMultWeightSubst (Succ c) (shiftRepl Zero r) sc of Refl -> Refl
+subMultWeightSubst c r (SMCoTrans c1 c2) = case subMultWeightSubst c r c1 of
+    Refl -> case subMultWeightSubst c r c2 of Refl -> Refl
+
+-- | Pushing an atomic 'SubMultCo' out of a doubling head strictly decreases weight.
+subMultPushLT ::
+    foreach (k :: Nat) (w :: Nat) ->
+    LTNat (plus k (doubleNat w)) (Succ (Succ (doubleNat (plus k w))))
+subMultPushLT k w = case doublePlus k w of
+    Refl -> LESucc (leStepR (lePlusRight k (doubleNat k) (doubleNat w) (leDouble k)))
+
 {- Note [Head cast weight for converse erasure simulation]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Every zero-step typed reduction in 'Step' either simplifies or pushes a cast on
@@ -808,6 +900,7 @@ in "DHCore.Dep.EraseThm".
 headCastWeight :: Expr -> Nat
 headCastWeight (ECast e _) = Succ (Succ (headCastWeight e))
 headCastWeight (ECastR e _) = Succ (headCastWeight e)
+headCastWeight (ESubMult e sc) = plus (subMultWeight sc) (headCastWeight e)
 headCastWeight (EPack _ _ payload) = headCastWeight payload
 headCastWeight (EApp f _) = doubleNat (headCastWeight f)
 headCastWeight (ETApp e _) = doubleNat (headCastWeight e)
@@ -821,8 +914,8 @@ headCastWeight (EPrivateField _ _ cur) = Succ (Succ (headCastWeight cur))
 headCastWeight (EObservedCase _ _ cur _ _) = Succ (headCastWeight cur)
 headCastWeight (EUnpackNested _ p _ _) = Succ (Succ (headCastWeight p))
 headCastWeight (EUnpackCase _ p _ _) = Succ (headCastWeight p)
-headCastWeight (ECase e _ _) = headCastWeight e
-headCastWeight (ECaseR _ e _ _ _) = headCastWeight e
+headCastWeight (ECase _ e _ _) = headCastWeight e
+headCastWeight (ECaseR _ _ e _ _ _) = headCastWeight e
 headCastWeight _ = Zero
 
 -- | Only demanded fields contribute to cast work below a constructor.
@@ -899,7 +992,7 @@ kpushEsReady (SPrimField _ : slots) c xs kos (e : es) (SlotsPrim _ rest) ready =
         ELit _ -> ReadyPrim (kpushEsReady slots c xs kos es rest r)
     ReadyErased er _ -> case er of {}
     ReadyLazy lz _ -> case lz of {}
-kpushEsReady (SField _ : slots) c xs kos (e : es) (SlotsField _ rest) ready = case ready of
+kpushEsReady (SField _ _ : slots) c xs kos (e : es) (SlotsField _ rest) ready = case ready of
     ReadyLazy LazyTm r -> ReadyLazy LazyTm (kpushEsReady slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest r)
     ReadyErased er _ -> case er of {}
 
@@ -941,7 +1034,7 @@ simFields sig (SEq _ : slots) es (SlotsEq _ rest) st = case simFields sig slots 
 simFields sig (SEqR _ : slots) es (SlotsEqR _ rest) st = case simFields sig slots es rest (pastErased EraseCo st) of
     FieldZero Refl lt -> FieldZero Refl lt
     FieldOne rs -> FieldOne (FieldPastErased EraseCo rs)
-simFields sig (SField _ : slots) (_ : es) (SlotsField _ rest) st = case pastLazy LazyTm st of
+simFields sig (SField _ _ : slots) (_ : es) (SlotsField _ rest) st = case pastLazy LazyTm st of
     LazyTail q -> case simFields sig slots es rest q of
         FieldZero Refl lt -> FieldZero Refl lt
         FieldOne rs -> FieldOne (FieldPastLazy LazyTm rs)
@@ -992,10 +1085,10 @@ eraseStepW sig e d st = case st of
                     FieldZero Refl lt -> SimZeroW Refl lt
                     FieldOne rs -> SimOneW (RSConField rs)
     SBeta -> case e of
-        EApp (ELam _ b) arg -> case eraseSubst Zero (termRepl arg) b of
+        EApp (ELam _ _ b) arg -> case eraseSubst Zero (termRepl arg) b of
             Refl -> SimOneW RSBeta
     SBetaR -> case e of
-        EApp (ELamR vis _ b) arg -> case eraseSubst Zero (termRepl arg) b of
+        EApp (ELamR vis _ _ b) arg -> case eraseSubst Zero (termRepl arg) b of
             Refl -> SimOneW RSBeta
     STBeta -> case e of
         ETApp (ETLam _ b) t -> case d of
@@ -1040,11 +1133,19 @@ eraseStepW sig e d st = case st of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SCastMatch -> case e of
         ECast (EMatch _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastMultOne -> case e of
+        ECast EMultOne _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastMultMany -> case e of
+        ECast EMultMany _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastMultMul -> case e of
+        ECast (EMultMul _ _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastSubMult _ _ -> case e of
+        ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SCastLit -> case e of
         ECast (ELit _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastPack _ -> case e of
         ECast (EPack _ _ payload) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight payload)))
-    SUnpack _ -> case e of EUnpack schema p _ body -> case d of TyUnpack _ _ _ db -> SimOneW (eraseOpenPack (THidden p) (EPrivateField schema p p) body db)
+    SUnpack _ -> case e of EUnpack _ schema p _ body -> case d of TyUnpack _ _ _ _ db -> SimOneW (eraseOpenPack (THidden p) (EPrivateField schema p p) body db)
     SSuspendScrut st' -> case e of
         EPrivateField _ _ cur -> case d of
             TyPrivateField _ _ _ dq _ -> case eraseStepW sig cur dq st' of
@@ -1110,8 +1211,8 @@ eraseStepW sig e d st = case st of
                     Refl -> case irrelSubstAlts Zero (eraseTerm (unreflect w2)) arms (AtIrrelType EHere) da of
                         Refl -> SimZeroW Refl (ltStep1 (Succ (headCastWeight payload)))
     SUnpackPack -> case e of
-        EUnpackPack _ w payload body -> case d of
-            TyUnpackPack _ _ db -> SimOneW (eraseOpenPack w payload body db)
+        EUnpackPack _ _ w payload body -> case d of
+            TyUnpackPack _ _ _ db -> SimOneW (eraseOpenPack w payload body db)
     SPackCong st' -> case e of
         EPack _ _ payload -> case d of
             TyPack _ _ dp -> case eraseStepW sig payload dp st' of
@@ -1151,15 +1252,44 @@ eraseStepW sig e d st = case st of
                     Refl -> case readyWeight ord es ready of
                         Refl -> case readyWeight ord (pushEsOrdR ord j rco xs Zero kos es kos es) (pushEsOrdRReady ord j rco xs Zero kos es kos es ready) of
                             Refl -> SimZeroW Refl (ltStep1 Zero)
+    SSubMultRefl -> case e of
+        ESubMult e0 (SMCoRefl _) -> SimZeroW Refl (ltStep1 (headCastWeight e0))
+    SSubMultTrans -> case e of
+        ESubMult e0 (SMCoTrans c1 c2) ->
+            case plusAssoc (subMultWeight c2) (subMultWeight c1) (headCastWeight e0) of
+                Refl -> SimZeroW Refl (ltStep1 (plus (subMultWeight c2) (plus (subMultWeight c1) (headCastWeight e0))))
+    SSubMultCong _ st' -> case e of
+        ESubMult e0 sc -> case d of
+            TySubMult de _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl (addLtL (subMultWeight sc) lt)
+                SimOneW rs -> SimOneW rs
+    SSubMultAppOne _ -> case e of
+        EApp (ESubMult v (SMCoOne _ _ _ _)) _ -> SimZeroW Refl (ltStep2 (doubleNat (headCastWeight v)))
+    SSubMultAppArr _ -> case e of
+        EApp (ESubMult v (SMCoArr _ _ _ sc2)) _ -> SimZeroW Refl (subMultPushLT (subMultWeight sc2) (headCastWeight v))
+    SSubMultTApp _ -> case e of
+        ETApp (ESubMult v (SMCoAll _ _ sc)) t -> case subMultWeightSubst Zero (typeRepl t) sc of
+            Refl -> SimZeroW Refl (subMultPushLT (subMultWeight sc) (headCastWeight v))
+    SSubMultAppPi _ -> case e of
+        EApp (ESubMult v (SMCoPi _ _ _ sc)) arg -> case subMultWeightSubst Zero (termRepl arg) sc of
+            Refl -> SimZeroW Refl (subMultPushLT (subMultWeight sc) (headCastWeight v))
     SPushRApp -> case e of
         EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRAppR -> case e of
+        EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRAppSM _ _ -> case e of
         EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTApp _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppK _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppArr _ _ -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTAppSM _ _ -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTAppKSM _ _ -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTAppArrSM _ _ _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRCoApp -> case e of
         ECoApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
@@ -1188,29 +1318,29 @@ eraseStepW sig e d st = case st of
     SLitCaseCast _ -> case e of
         ECaseLit (ECastR (ELit l) _) _ keys arms def -> SimOneW (eraseLitCase l keys arms def)
     SCaseScrut st' -> case e of
-        ECase e0 _ _ -> case d of
-            TyCase de _ _ _ _ -> case eraseStepW sig e0 de st' of
+        ECase _ e0 _ _ -> case d of
+            TyCase _ de _ _ _ _ -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl lt
                 SimOneW rs -> SimOneW (RSCaseScrut rs)
     SCase ready la -> case e of
-        ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
-            TyCase (TyCon ld lc _ slotsOk) _ _ _ _ -> case conSlotsVal sig ld lc of
+        ECase _ (ECon _ _ _ _ xs kos es) _ alts -> case d of
+            TyCase _ (TyCon ld lc _ slotsOk) _ _ _ _ -> case conSlotsVal sig ld lc of
                 Is slots -> case lookupVal alts la of
                     Is alt -> case eraseApplyOrd slots alt xs kos es slotsOk of
                         Refl -> SimOneW (RSCase (eraseReady ready) (eraseLookup alts la))
     SCaseRScrut st' -> case e of
-        ECaseR _ e0 _ _ _ -> case d of
-            TyCaseR de _ _ _ _ _ _ -> case eraseStepW sig e0 de st' of
+        ECaseR _ _ e0 _ _ _ -> case d of
+            TyCaseR _ de _ _ _ _ _ _ -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl lt
                 SimOneW rs -> SimOneW (RSCaseRScrut rs)
     SCaseR ready la -> case e of
-        ECaseR _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
-            TyCaseR (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
+        ECaseR _ _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
+            TyCaseR _ (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
                 Is slots -> case lookupVal alts la of
                     Is alt -> case eraseApplyOrd slots alt [] [] es slotsOk of
                         Refl -> SimOneW (RSCaseR (eraseReady ready) (eraseLookup alts la))
     SLet -> case e of
-        ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
+        ELet _ _ e0 b -> case eraseSubst Zero (termRepl e0) b of
             Refl -> SimOneW RSLet
     SFix -> case e of
         EFix a e0 -> case eraseSubst Zero (termRepl (EFix a e0)) e0 of

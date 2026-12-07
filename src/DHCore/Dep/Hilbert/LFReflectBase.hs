@@ -198,6 +198,9 @@ module DHCore.Dep.Hilbert.LFReflectBase (
     popMkRetFun,
     popGaltTy,
     popAltTy,
+    slotManyMults (..),
+    slotFieldMults (..),
+    manyMults (..),
 ) where
 
 import DHCore.Arith (LTNat)
@@ -831,7 +834,7 @@ type RVApp2 :: Sig -> CoreFam -> LFObj -> LFObj -> Type
 data RVApp2 sig f x1 x2 where
     RVWfKind :: foreach (g :: List Entry) (k :: Kind) -> WfKind sig g k -> RVApp2 sig FWfKind (encodeCtx g) (encodeKind k)
     RVSigLookup :: foreach (d :: Nat) (decl :: Decl) -> Lookup sig d decl -> RVApp2 sig FSigLookup (encodeNat d) (encodeDecl decl)
-    RVFieldsOf :: foreach (slots :: List Slot) (fs :: List Ty) -> FieldsOf slots fs -> RVApp2 sig FFieldsOf (encodeSlots slots) (encodeTys fs)
+    RVFieldsOf :: foreach (slots :: List Slot) (fs :: List Ty) -> FieldsOf slots (slotFieldMults slots) fs -> RVApp2 sig FFieldsOf (encodeSlots slots) (encodeTys fs)
     RVNeq :: foreach (x :: Nat) (y :: Nat) -> Neq x y -> RVApp2 sig FNeq (encodeNat x) (encodeNat y)
     RVApart :: foreach (t1 :: Ty) (t2 :: Ty) -> Apart t1 t2 -> RVApp2 sig FApart (encodeTy t1) (encodeTy t2)
     RVArgTy :: foreach (a :: Arg) (r :: Ty) -> argTy a :~: r -> RVApp2 sig FArgTy (encodeArg a) (encodeTy r)
@@ -907,12 +910,12 @@ data RVApp4 sig f x1 x2 x3 x4 where
     RVSubstParamsListD :: foreach (d :: Nat) (env :: List Arg) (ts :: List Ty) (r :: List Ty) -> substParamsListD d env ts :~: r -> RVApp4 sig FSubstParamsListD (encodeNat d) (encodeArgs env) (encodeTys ts) (encodeTys r)
     RVSubstParamsED :: foreach (d :: Nat) (env :: List Arg) (e :: Expr) (r :: Expr) -> substParamsED d env e :~: r -> RVApp4 sig FSubstParamsED (encodeNat d) (encodeArgs env) (encodeExpr e) (encodeExpr r)
     RVSubstParamsEsD :: foreach (d :: Nat) (env :: List Arg) (es :: List Expr) (r :: List Expr) -> substParamsEsD d env es :~: r -> RVApp4 sig FSubstParamsEsD (encodeNat d) (encodeArgs env) (encodeExprs es) (encodeExprs r)
-    RVMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> mkRetFun vis a b :~: r -> RVApp4 sig FMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r)
-    RVGaltTy :: foreach (ss :: List Slot) (env :: List Arg) (r :: Ty) (out :: Ty) -> galtTy ss env r :~: out -> RVApp4 sig FGaltTy (encodeSlots ss) (encodeArgs env) (encodeTy r) (encodeTy out)
+    RVMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> mkRetFun vis TMultMany a b :~: r -> RVApp4 sig FMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r)
+    RVGaltTy :: foreach (ss :: List Slot) (env :: List Arg) (r :: Ty) (out :: Ty) -> galtTy ss (slotManyMults ss) env r :~: out -> RVApp4 sig FGaltTy (encodeSlots ss) (encodeArgs env) (encodeTy r) (encodeTy out)
 
 type RVApp5 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp5 sig f x1 x2 x3 x4 x5 where
-    RVAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> AltsOk sig g alts cs ts r -> RVApp5 sig FAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r)
+    RVAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> AltsOk sig g TMultMany alts cs ts r -> RVApp5 sig FAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r)
 
 type RVApp6 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp6 sig f x1 x2 x3 x4 x5 x6 where
@@ -920,11 +923,34 @@ data RVApp6 sig f x1 x2 x3 x4 x5 x6 where
 
 type RVApp8 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp8 sig f x1 x2 x3 x4 x5 x6 x7 x8 where
-    RVAltsROk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) -> AltsROk sig g alts cs ts i d j r -> RVApp8 sig FAltsROk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTy r)
+    RVAltsROk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) -> AltsROk sig g TMultMany alts cs ts i d j r -> RVApp8 sig FAltsROk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTy r)
 
 type RVApp9 :: CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
 data RVApp9 f x1 x2 x3 x4 x5 x6 x7 x8 x9 where
-    RVAltTy :: foreach (fs :: List Ty) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (out :: Ty) -> altTy fs env i d j ts r acc :~: out -> RVApp9 FAltTy (encodeTys fs) (encodeArgs env) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTys ts) (encodeTy r) (encodeTys acc) (encodeTy out)
+    RVAltTy :: foreach (fs :: List Ty) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (out :: Ty) -> altTy (manyMults fs) fs env i d j ts r acc :~: out -> RVApp9 FAltTy (encodeTys fs) (encodeArgs env) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTys ts) (encodeTy r) (encodeTys acc) (encodeTy out)
+
+-- | One 'TMultMany' for each field slot in a constructor telescope.
+slotManyMults :: List Slot -> List Ty
+slotManyMults [] = []
+slotManyMults (SEx _ : ss) = slotManyMults ss
+slotManyMults (SEq _ : ss) = slotManyMults ss
+slotManyMults (SEqR _ : ss) = slotManyMults ss
+slotManyMults (SPrimField _ : ss) = slotManyMults ss
+slotManyMults (SField _ _ : ss) = TMultMany : slotManyMults ss
+
+-- | Declared field multiplicities extracted from a constructor telescope.
+slotFieldMults :: List Slot -> List Ty
+slotFieldMults [] = []
+slotFieldMults (SEx _ : ss) = slotFieldMults ss
+slotFieldMults (SEq _ : ss) = slotFieldMults ss
+slotFieldMults (SEqR _ : ss) = slotFieldMults ss
+slotFieldMults (SPrimField _ : ss) = slotFieldMults ss
+slotFieldMults (SField mp _ : ss) = mp : slotFieldMults ss
+
+-- | One 'TMultMany' for each field type in a list.
+manyMults :: List Ty -> List Ty
+manyMults [] = []
+manyMults (_ : ts) = TMultMany : manyMults ts
 
 -- | Reflected Core meaning of one verified LF object of family @fam@.
 type ReflectedVal :: Sig -> LFObj -> LFFam -> Type
@@ -1795,7 +1821,7 @@ popTypeRetKind k s_k eqDom cur = case stepCursor cur of
                             Refl ->
                                 PopPremOk u sp1 pf cur1
 
-popFieldsOf :: foreach (slots :: List Slot) (fs :: List Ty) -> SupSlots slots -> SupTys fs -> substListFam Zero lfEnv cdom :~: famFieldsOf (encodeSlots slots) (encodeTys fs) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (FieldsOf slots fs) sig cn ctape ccod lfEnv csp cfsp cout
+popFieldsOf :: foreach (slots :: List Slot) (fs :: List Ty) -> SupSlots slots -> SupTys fs -> substListFam Zero lfEnv cdom :~: famFieldsOf (encodeSlots slots) (encodeTys fs) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (FieldsOf slots (slotFieldMults slots) fs) sig cn ctape ccod lfEnv csp cfsp cout
 popFieldsOf slots fs s_slots s_fs eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of
@@ -1885,7 +1911,7 @@ popSlotsOk g slots xs kos es env s_g s_slots s_xs s_kos s_es s_env eqDom cur = c
                                                                     Refl ->
                                                                         PopPremOk u sp1 pf cur1
 
-popAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsOk sig g alts cs ts r) sig cn ctape ccod lfEnv csp cfsp cout
+popAltsOk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsOk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsOk sig g TMultMany alts cs ts r) sig cn ctape ccod lfEnv csp cfsp cout
 popAltsOk g alts cs ts r s_g s_alts s_cs s_ts s_r eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of
@@ -1905,7 +1931,7 @@ popAltsOk g alts cs ts r s_g s_alts s_cs s_ts s_r eqDom cur = case stepCursor cu
                                                             Refl ->
                                                                 PopPremOk u sp1 pf cur1
 
-popAltsROk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy i -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsROk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsROk sig g alts cs ts i d j r) sig cn ctape ccod lfEnv csp cfsp cout
+popAltsROk :: foreach (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) -> SupCtx g -> SupExprs alts -> SupCons cs -> SupTys ts -> SupTy i -> SupTy r -> substListFam Zero lfEnv cdom :~: famAltsROk (encodeCtx g) (encodeExprs alts) (encodeCons cs) (encodeTys ts) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (AltsROk sig g TMultMany alts cs ts i d j r) sig cn ctape ccod lfEnv csp cfsp cout
 popAltsROk g alts cs ts i d j r s_g s_alts s_cs s_ts s_i s_r eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of
@@ -2879,7 +2905,7 @@ popRelCtx g r s_g s_r eqDom cur = case stepCursor cur of
                                     Refl ->
                                         PopPremOk u sp1 pf cur1
 
-popMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> SupTy a -> SupTy b -> SupTy r -> substListFam Zero lfEnv cdom :~: famMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (mkRetFun vis a b :~: r) sig cn ctape ccod lfEnv csp cfsp cout
+popMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> SupTy a -> SupTy b -> SupTy r -> substListFam Zero lfEnv cdom :~: famMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (mkRetFun vis TMultMany a b :~: r) sig cn ctape ccod lfEnv csp cfsp cout
 popMkRetFun vis a b r s_a s_b s_r eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of
@@ -2897,7 +2923,7 @@ popMkRetFun vis a b r s_a s_b s_r eqDom cur = case stepCursor cur of
                                                     Refl ->
                                                         PopPremOk u sp1 pf cur1
 
-popGaltTy :: foreach (ss :: List Slot) (env :: List Arg) (r :: Ty) (out :: Ty) -> SupSlots ss -> SupArgs env -> SupTy r -> SupTy out -> substListFam Zero lfEnv cdom :~: famGaltTy (encodeSlots ss) (encodeArgs env) (encodeTy r) (encodeTy out) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (galtTy ss env r :~: out) sig cn ctape ccod lfEnv csp cfsp cout
+popGaltTy :: foreach (ss :: List Slot) (env :: List Arg) (r :: Ty) (out :: Ty) -> SupSlots ss -> SupArgs env -> SupTy r -> SupTy out -> substListFam Zero lfEnv cdom :~: famGaltTy (encodeSlots ss) (encodeArgs env) (encodeTy r) (encodeTy out) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (galtTy ss (slotManyMults ss) env r :~: out) sig cn ctape ccod lfEnv csp cfsp cout
 popGaltTy ss env r out s_ss s_env s_r s_out eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of
@@ -2915,7 +2941,7 @@ popGaltTy ss env r out s_ss s_env s_r s_out eqDom cur = case stepCursor cur of
                                                     Refl ->
                                                         PopPremOk u sp1 pf cur1
 
-popAltTy :: foreach (fs :: List Ty) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (out :: Ty) -> SupTys fs -> SupArgs env -> SupTy i -> SupTys ts -> SupTy r -> SupTys acc -> SupTy out -> substListFam Zero lfEnv cdom :~: famAltTy (encodeTys fs) (encodeArgs env) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTys ts) (encodeTy r) (encodeTys acc) (encodeTy out) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (altTy fs env i d j ts r acc :~: out) sig cn ctape ccod lfEnv csp cfsp cout
+popAltTy :: foreach (fs :: List Ty) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (out :: Ty) -> SupTys fs -> SupArgs env -> SupTy i -> SupTys ts -> SupTy r -> SupTys acc -> SupTy out -> substListFam Zero lfEnv cdom :~: famAltTy (encodeTys fs) (encodeArgs env) (encodeTy i) (encodeNat d) (encodeNat j) (encodeTys ts) (encodeTy r) (encodeTys acc) (encodeTy out) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (altTy (manyMults fs) fs env i d j ts r acc :~: out) sig cn ctape ccod lfEnv csp cfsp cout
 popAltTy fs env i d j ts r acc out s_fs s_env s_i s_ts s_r s_acc s_out eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of

@@ -26,14 +26,14 @@ main = do
     let declarations = importedSig translated
         strictBox p (MkDecl [] [MkCon [SPrimField q]]) = p == q
         strictBox _ _ = False
-        strictMix (MkDecl [] [MkCon [SField _, SPrimField PInt, SPrimField PChar]]) = True
+        strictMix (MkDecl [] [MkCon [SField _ _, SPrimField PInt, SPrimField PChar]]) = True
         strictMix _ = False
     unless (any (strictBox PInt) declarations && any (strictBox PChar) declarations && any strictMix declarations) $
         fail "missing primitive field in the imported constructor telescope"
     case find ((== "unboxInt") . bindingName) (importedBindings translated) of
         Just binding -> case bindingExpr binding of
-            Right (ELam _ (ECase (EVar 0) (TPrim PInt) [ELam domain (EApp (EVar 0) (EMatch Matchable))]))
-                | domain == TArr unmatchableTy TMatchability (TPrim PInt) -> pure ()
+            Right (ELam _ _ (ECase _ (EVar 0) (TPrim PInt) [ELam _ domain (EApp (EVar 0) (EMatch Matchable))]))
+                | domain == TArr unmatchableTy TMultMany TMatchability (TPrim PInt) -> pure ()
             other -> fail ("unexpected unboxInt expression: " ++ show other)
         Nothing -> fail "missing unboxInt binding"
     putStrLn "PASS native primitive slot order and observed Int# case binder"

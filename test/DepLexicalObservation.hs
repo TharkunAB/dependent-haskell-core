@@ -34,7 +34,7 @@ frames =
         (Push (TyFix (KExists (WfKTy KMatchability) KMatchability) (TyVar EHere)) Base)
 
 type Body = ECaseMatch (EVar One) Flag (EVar One) (EVar Three)
-type Redex = EApp (ELam Flag Body) (EVar Zero)
+type Redex = EApp (ELam TMultMany Flag Body) (EVar Zero)
 type After = ECaseMatch (EVar Zero) Flag (EVar Zero) (EVar Two)
 
 -- | Beta leaves both copies of the inner field and the distinct outer field in scope.
@@ -44,11 +44,11 @@ duplicate =
         []
         []
         [EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)]
-        (EApp (ELam TMatchability (ECaseMatch (EVar (Succ Zero)) TMatchability (EVar (Succ Zero)) (EVar (Succ (Succ (Succ Zero)))))) (EVar Zero))
-        (Nested frames (TyApp (TyLam KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) fTyTMatchability) (TyVar EHere)))
+        (EApp (ELam TMultMany TMatchability (ECaseMatch (EVar (Succ Zero)) TMatchability (EVar (Succ Zero)) (EVar (Succ (Succ (Succ Zero)))))) (EVar Zero))
+        (Nested frames (TyApp (TyLam KMultMany KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) fTyTMatchability) (TyVar EHere)))
         Apply
 
-type Returned = EUnpackPack Schema (TVar One) (EMatch Matchable) (EVar Zero)
+type Returned = EUnpackPack TMultMany Schema (TVar One) (EMatch Matchable) (EVar Zero)
 
 -- | The visibly returned package has a local witness. Its payload can be selected before the original package terminates.
 returned :: Observed [] [] Flag Packages Returned (EMatch Matchable)
@@ -57,6 +57,6 @@ returned =
         []
         []
         [EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)]
-        (EUnpackPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EMatch Matchable) (EVar Zero))
-        (Nested frames (TyUnpackPack (Is TMatchability) (TyPack (KExists (WfKTy KMatchability) KMatchability) (KVarT (EThere EHere)) TyMatch) (TyVar EHere)))
+        (EUnpackPack TMultMany (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EMatch Matchable) (EVar Zero))
+        (Nested frames (TyUnpackPack KMultMany (Is TMatchability) (TyPack (KExists (WfKTy KMatchability) KMatchability) (KVarT (EThere EHere)) TyMatch) (TyVar EHere)))
         (OpenReturned VMatch)

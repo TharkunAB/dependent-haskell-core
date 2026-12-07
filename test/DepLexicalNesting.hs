@@ -20,7 +20,7 @@ module DepLexicalNesting (
 ) where
 
 import DHCore.Dep.EraseThm.Step
-import DHCore.Dep.Fresh (fTyTMatchability)
+import DHCore.Dep.Fresh (LetIndexOk (..), fTyTMatchability)
 import DHCore.Dep.ScopedSelector.Closing (closeValue)
 import DHCore.Dep.ScopedSelector.Nesting
 import DHCore.Dep.ScopedSelector.Scope (ClosedR, Scope (..))
@@ -39,11 +39,11 @@ type K = KTy Flag
 type Schema = TExists ExplicitExists K Flag
 type M = EMatch Matchable
 type Witness = TTm M
-type Result = TArr (TTm (EMatch Unmatchable)) Flag Flag
-type Outer = EPack Schema Witness (ELet Flag M M)
+type Result = TArr (TTm (EMatch Unmatchable)) TMultMany Flag Flag
+type Outer = EPack Schema Witness (ELet TMultMany Flag M M)
 type Loop = EFix Schema (EVar Zero)
-type Inner = EPack Schema (TVar One) (ELet Flag (EVar Zero) (EVar Zero))
-type Closure = ELam Flag (ECaseMatch (EVar One) Flag (EVar One) (EVar Three))
+type Inner = EPack Schema (TVar One) (ELet TMultMany Flag (EVar Zero) (EVar Zero))
+type Closure = ELam TMultMany Flag (ECaseMatch (EVar One) Flag (EVar One) (EVar Three))
 
 {- | The inner witness uses the outer witness and its field uses the outer field.
 The result lambda captures both fields.
@@ -58,9 +58,10 @@ nested dp =
             ( TyPack
                 (KExists (WfKTy KMatchability) KMatchability)
                 (KVarT (EThere EHere))
-                (TyLet KMatchability (TyVar EHere) (TyVar EHere) fTyTMatchability)
+                (TyLet KMultMany KMatchability (TyVar EHere) (TyVar EHere) fTyTMatchability LetIndexMany)
             )
             ( TyLam
+                KMultMany
                 KMatchability
                 ( TyCaseMatch
                     (TyVar (EThere EHere))
@@ -78,7 +79,7 @@ finite =
         ( TyPack
             (KExists (WfKTy KMatchability) KMatchability)
             (KTm TyMatch Refl)
-            (TyLet KMatchability TyMatch TyMatch fTyTMatchability)
+            (TyLet KMultMany KMatchability TyMatch TyMatch fTyTMatchability LetIndexMany)
         )
 
 diverging :: Nested [] [] Result [Inner, Loop] Closure

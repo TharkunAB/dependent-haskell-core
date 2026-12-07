@@ -21,7 +21,7 @@ firstDemandTests =
         )
     ,
         ( "package supplies the lambda used for beta"
-        , case first [EPack (TExists ImplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability)) TMatchability (ELam TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
+        , case first [EPack (TExists ImplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) TMatchability (ELam TMultMany TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
             FirstDemand (InApp Variable) (Head Innermost RVLam) -> True
             _ -> False
         )

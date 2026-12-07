@@ -114,6 +114,7 @@ import DHCore.Dep.Sig (
     FieldsOf (..),
     Is (..),
     Lookup (..),
+    MultProd (..),
     Sig,
     Slot (..),
     TypeRetKind (..),
@@ -201,6 +202,7 @@ import DHCore.Dep.Typing (
     CoArgs (..),
     CoHas (..),
     Entry (..),
+    FieldMultsOk (..),
     HasKind (..),
     HasType (..),
     KArgs (..),
@@ -208,6 +210,7 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
+    SlotMultsOk (..),
     SlotsOk (..),
     WfKind (..),
     relCtx,
@@ -439,21 +442,23 @@ emitTy TMatchability = emitSyn STMatchability []
 emitTy (TVar x) = do
     xId <- emitNat x
     emitSyn STVar [xId]
-emitTy (TArr mf a b) = do
+emitTy (TArr mf TMultMany a b) = do
     mfId <- emitTy mf
     aId <- emitTy a
     bId <- emitTy b
     emitSyn STArr [mfId, aId, bId]
+emitTy (TArr _ _ _ _) = failDag "unsupported non-Many TArr multiplicity in LF fragment"
 emitTy (TAll mf k b) = do
     mfId <- emitTy mf
     kId <- emitKind k
     bId <- emitTy b
     emitSyn STAll [mfId, kId, bId]
-emitTy (TPi vis a b) = do
+emitTy (TPi vis TMultMany a b) = do
     visId <- emitRetVis vis
     aId <- emitTy a
     bId <- emitTy b
     emitSyn STPi [visId, aId, bId]
+emitTy (TPi _ _ _ _) = failDag "unsupported non-Many TPi multiplicity in LF fragment"
 emitTy (TCoArr t1 t2 b) = do
     t1Id <- emitTy t1
     t2Id <- emitTy t2
@@ -480,6 +485,10 @@ emitTy (TPro d i ts fs) = do
 emitTy (TTm e) = do
     eId <- emitExpr e
     emitSyn STTm [eId]
+emitTy TMultiplicity = failDag "unsupported Ty TMultiplicity in LF fragment"
+emitTy TMultOne = failDag "unsupported Ty TMultOne in LF fragment"
+emitTy TMultMany = failDag "unsupported Ty TMultMany in LF fragment"
+emitTy (TMultMul _ _) = failDag "unsupported Ty TMultMul in LF fragment"
 emitTy (TExists _ _ _) = failDag "unsupported Ty TExists in LF fragment"
 emitTy (THidden _) = failDag "unsupported Ty THidden in LF fragment"
 emitTy (TCApp _ _) = failDag "unsupported Ty TCApp in LF fragment"
@@ -526,7 +535,7 @@ emitCo (CoNth k c) = do
     kId <- emitNat k
     cId <- emitCo c
     emitSyn SCoNth [kId, cId]
-emitCo (CoArr mf c1 c2) = do
+emitCo (CoArr mf (CoRefl TMultMany) c1 c2) = do
     mfId <- emitTy mf
     c1Id <- emitCo c1
     c2Id <- emitCo c2
@@ -566,7 +575,7 @@ emitRCo (RCoNew d ts) = do
     dId <- emitNat d
     tsId <- emitTys ts
     emitSyn SRCoNew [dId, tsId]
-emitRCo (RCoArr mf r1 r2) = do
+emitRCo (RCoArr mf (CoRefl TMultMany) r1 r2) = do
     mfId <- emitTy mf
     r1Id <- emitRCo r1
     r2Id <- emitRCo r2
@@ -604,11 +613,11 @@ emitExpr (EVar x) = do
 emitExpr (EMatch m) = do
     mId <- emitMatchFlag m
     emitSyn SEMatch [mId]
-emitExpr (ELam a e) = do
+emitExpr (ELam TMultMany a e) = do
     aId <- emitTy a
     eId <- emitExpr e
     emitSyn SELam [aId, eId]
-emitExpr (ELamR vis a e) = do
+emitExpr (ELamR vis TMultMany a e) = do
     visId <- emitRetVis vis
     aId <- emitTy a
     eId <- emitExpr e
@@ -666,19 +675,19 @@ emitExpr (ECaseMatch e r m u) = do
     mId <- emitExpr m
     uId <- emitExpr u
     emitSyn SECaseMatch [eId, rId, mId, uId]
-emitExpr (ECase e r alts) = do
+emitExpr (ECase TMultMany e r alts) = do
     eId <- emitExpr e
     rId <- emitTy r
     altsId <- emitExprs alts
     emitSyn SECase [eId, rId, altsId]
-emitExpr (ECaseR i e c r alts) = do
+emitExpr (ECaseR TMultMany i e c r alts) = do
     iId <- emitTy i
     eId <- emitExpr e
     cId <- emitCo c
     rId <- emitTy r
     altsId <- emitExprs alts
     emitSyn SECaseR [iId, eId, cId, rId, altsId]
-emitExpr (ELet a e b) = do
+emitExpr (ELet TMultMany a e b) = do
     aId <- emitTy a
     eId <- emitExpr e
     bId <- emitExpr b
@@ -754,6 +763,11 @@ emitCtx (en : g) = do
     gId <- emitCtx g
     emitSyn SCtxCons [enId, gId]
 
+fieldMultToBool :: Ty -> Maybe Bool
+fieldMultToBool TMultMany = Just False
+fieldMultToBool TMultOne = Just True
+fieldMultToBool _ = Nothing
+
 emitSlot :: Slot -> DagM NodeId
 emitSlot (SEx k) = do
     kId <- emitKind k
@@ -766,9 +780,12 @@ emitSlot (SEqR (MkEqn l rt)) = do
     lId <- emitTy l
     rtId <- emitTy rt
     emitSyn SSEqR [lId, rtId]
-emitSlot (SField f) = do
-    fId <- emitTy f
-    emitSyn SSField [fId]
+emitSlot (SField mp f)
+    | Just b <- fieldMultToBool mp = do
+        mId <- emitBool b
+        fId <- emitTy f
+        emitSyn SSField [mId, fId]
+emitSlot (SField _ _) = failDag "unsupported SField multiplicity in LF fragment"
 emitSlot (SPrimField _) = failDag "unsupported Slot SPrimField in LF fragment"
 
 emitSlots :: [Slot] -> DagM NodeId
@@ -886,7 +903,7 @@ emitShiftTy c (TVar x) = do
     yId <- emitNat y
     nid <- emitMeta MShiftTyVar [cId, xId, yId, pId]
     pure (nid, TVar y)
-emitShiftTy c (TArr mf a b) = do
+emitShiftTy c (TArr mf TMultMany a b) = do
     (pmf, mf') <- emitShiftTy c mf
     (pa, a') <- emitShiftTy c a
     (pb, b') <- emitShiftTy c b
@@ -898,7 +915,7 @@ emitShiftTy c (TArr mf a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MShiftTyArr [cId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr mf' a' b')
+    pure (nid, TArr mf' TMultMany a' b')
 emitShiftTy c (TAll mf k b) = do
     (pmf, mf') <- emitShiftTy c mf
     (pk, k') <- emitShiftKind c k
@@ -912,7 +929,7 @@ emitShiftTy c (TAll mf k b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MShiftTyAll [cId, mfId, kId, bId, mf'Id, k'Id, b'Id, pmf, pk, pb]
     pure (nid, TAll mf' k' b')
-emitShiftTy c (TPi vis a b) = do
+emitShiftTy c (TPi vis TMultMany a b) = do
     (pa, a') <- emitShiftTy c a
     (pb, b') <- emitShiftTy (Succ c) b
     cId <- emitNat c
@@ -922,7 +939,7 @@ emitShiftTy c (TPi vis a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MShiftTyPi [cId, visId, aId, bId, a'Id, b'Id, pa, pb]
-    pure (nid, TPi vis a' b')
+    pure (nid, TPi vis TMultMany a' b')
 emitShiftTy c (TCoArr t1 t2 b) = do
     (p1, t1') <- emitShiftTy c t1
     (p2, t2') <- emitShiftTy c t2
@@ -1071,7 +1088,7 @@ emitShiftCo c (CoNth k co) = do
     co'Id <- emitCo co'
     nid <- emitMeta MShiftCoNth [cId, kId, coId, co'Id, pc]
     pure (nid, CoNth k co')
-emitShiftCo c (CoArr mf c1 c2) = do
+emitShiftCo c (CoArr mf (CoRefl TMultMany) c1 c2) = do
     (pmf, mf') <- emitShiftTy c mf
     (p1, c1') <- emitShiftCo c c1
     (p2, c2') <- emitShiftCo c c2
@@ -1083,7 +1100,7 @@ emitShiftCo c (CoArr mf c1 c2) = do
     c1'Id <- emitCo c1'
     c2'Id <- emitCo c2'
     nid <- emitMeta MShiftCoArr [cId, mfId, c1Id, c2Id, mf'Id, c1'Id, c2'Id, pmf, p1, p2]
-    pure (nid, CoArr mf' c1' c2')
+    pure (nid, CoArr mf' (CoRefl TMultMany) c1' c2')
 emitShiftCo c (CoAll mf k co) = do
     (pmf, mf') <- emitShiftTy c mf
     (pk, k') <- emitShiftKind c k
@@ -1162,7 +1179,7 @@ emitShiftRCo c (RCoNew d ts) = do
     ts'Id <- emitTys ts'
     nid <- emitMeta MShiftRCoNew [cId, dId, tsId, ts'Id, pts]
     pure (nid, RCoNew d ts')
-emitShiftRCo c (RCoArr mf r1 r2) = do
+emitShiftRCo c (RCoArr mf (CoRefl TMultMany) r1 r2) = do
     (pmf, mf') <- emitShiftTy c mf
     (p1, r1') <- emitShiftRCo c r1
     (p2, r2') <- emitShiftRCo c r2
@@ -1174,7 +1191,7 @@ emitShiftRCo c (RCoArr mf r1 r2) = do
     r1'Id <- emitRCo r1'
     r2'Id <- emitRCo r2'
     nid <- emitMeta MShiftRCoArr [cId, mfId, r1Id, r2Id, mf'Id, r1'Id, r2'Id, pmf, p1, p2]
-    pure (nid, RCoArr mf' r1' r2')
+    pure (nid, RCoArr mf' (CoRefl TMultMany) r1' r2')
 emitShiftRCo c (RCoAll mf k r) = do
     (pmf, mf') <- emitShiftTy c mf
     (pk, k') <- emitShiftKind c k
@@ -1467,7 +1484,7 @@ emitSubstTy c s (TVar x) = do
     resId <- emitTy res
     nid <- emitMeta MSubstTyVar [cId, sId, xId, mnId, resId, pth, psv]
     pure (nid, res)
-emitSubstTy c s (TArr mf a b) = do
+emitSubstTy c s (TArr mf TMultMany a b) = do
     (pmf, mf') <- emitSubstTy c s mf
     (pa, a') <- emitSubstTy c s a
     (pb, b') <- emitSubstTy c s b
@@ -1480,7 +1497,7 @@ emitSubstTy c s (TArr mf a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstTyArr [cId, sId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr mf' a' b')
+    pure (nid, TArr mf' TMultMany a' b')
 emitSubstTy c s (TAll mf k b) = do
     (psr, s') <- emitShiftRepl Zero s
     (pmf, mf') <- emitSubstTy c s mf
@@ -1497,7 +1514,7 @@ emitSubstTy c s (TAll mf k b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MSubstTyAll [cId, sId, s'Id, mfId, kId, bId, mf'Id, k'Id, b'Id, psr, pmf, pk, pb]
     pure (nid, TAll mf' k' b')
-emitSubstTy c s (TPi vis a b) = do
+emitSubstTy c s (TPi vis TMultMany a b) = do
     (psr, s') <- emitShiftRepl Zero s
     (pa, a') <- emitSubstTy c s a
     (pb, b') <- emitSubstTy (Succ c) s' b
@@ -1510,7 +1527,7 @@ emitSubstTy c s (TPi vis a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstTyPi [cId, sId, s'Id, visId, aId, bId, a'Id, b'Id, psr, pa, pb]
-    pure (nid, TPi vis a' b')
+    pure (nid, TPi vis TMultMany a' b')
 emitSubstTy c s (TCoArr t1 t2 b) = do
     (psr, s') <- emitShiftRepl Zero s
     (p1, t1') <- emitSubstTy c s t1
@@ -1807,7 +1824,7 @@ emitSubstCo c s (CoNth k co) = do
     co'Id <- emitCo co'
     nid <- emitMeta MSubstCoNth [cId, sId, kId, coId, co'Id, pc]
     pure (nid, CoNth k co')
-emitSubstCo c s (CoArr mf c1 c2) = do
+emitSubstCo c s (CoArr mf (CoRefl TMultMany) c1 c2) = do
     (pmf, mf') <- emitSubstTy c s mf
     (p1, c1') <- emitSubstCo c s c1
     (p2, c2') <- emitSubstCo c s c2
@@ -1820,7 +1837,7 @@ emitSubstCo c s (CoArr mf c1 c2) = do
     c1'Id <- emitCo c1'
     c2'Id <- emitCo c2'
     nid <- emitMeta MSubstCoArr [cId, sId, mfId, c1Id, c2Id, mf'Id, c1'Id, c2'Id, pmf, p1, p2]
-    pure (nid, CoArr mf' c1' c2')
+    pure (nid, CoArr mf' (CoRefl TMultMany) c1' c2')
 emitSubstCo c s (CoAll mf k co) = do
     (psr, s') <- emitShiftRepl Zero s
     (pmf, mf') <- emitSubstTy c s mf
@@ -1938,7 +1955,7 @@ emitSubstRCo c s (RCoNew d ts) = do
     ts'Id <- emitTys ts'
     nid <- emitMeta MSubstRCoNew [cId, sId, dId, tsId, ts'Id, pts]
     pure (nid, RCoNew d ts')
-emitSubstRCo c s (RCoArr mf r1 r2) = do
+emitSubstRCo c s (RCoArr mf (CoRefl TMultMany) r1 r2) = do
     (pmf, mf') <- emitSubstTy c s mf
     (p1, r1') <- emitSubstRCo c s r1
     (p2, r2') <- emitSubstRCo c s r2
@@ -1951,7 +1968,7 @@ emitSubstRCo c s (RCoArr mf r1 r2) = do
     r1'Id <- emitRCo r1'
     r2'Id <- emitRCo r2'
     nid <- emitMeta MSubstRCoArr [cId, sId, mfId, r1Id, r2Id, mf'Id, r1'Id, r2'Id, pmf, p1, p2]
-    pure (nid, RCoArr mf' r1' r2')
+    pure (nid, RCoArr mf' (CoRefl TMultMany) r1' r2')
 emitSubstRCo c s (RCoAll mf k r) = do
     (psr, s') <- emitShiftRepl Zero s
     (pmf, mf') <- emitSubstTy c s mf
@@ -2094,7 +2111,7 @@ emitSubstParamsD d env (TVar x) = do
     resId <- emitTy res
     nid <- emitMeta MSubstParamsVar [dId, envId, xId, argId, resId, pa, pat]
     pure (nid, res)
-emitSubstParamsD d env (TArr mf a b) = do
+emitSubstParamsD d env (TArr mf TMultMany a b) = do
     (pmf, mf') <- emitSubstParamsD d env mf
     (pa, a') <- emitSubstParamsD d env a
     (pb, b') <- emitSubstParamsD d env b
@@ -2107,7 +2124,7 @@ emitSubstParamsD d env (TArr mf a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstParamsArr [dId, envId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr mf' a' b')
+    pure (nid, TArr mf' TMultMany a' b')
 emitSubstParamsD d env (TAll mf k b) = do
     (pse, env') <- emitShiftArgs Zero env
     (pmf, mf') <- emitSubstParamsD d env mf
@@ -2124,7 +2141,7 @@ emitSubstParamsD d env (TAll mf k b) = do
     b'Id <- emitTy b'
     nid <- emitMeta MSubstParamsAll [dId, envId, env'Id, mfId, kId, bId, mf'Id, k'Id, b'Id, pse, pmf, pk, pb]
     pure (nid, TAll mf' k' b')
-emitSubstParamsD d env (TPi vis a b) = do
+emitSubstParamsD d env (TPi vis TMultMany a b) = do
     (pse, env') <- emitShiftArgs Zero env
     (pa, a') <- emitSubstParamsD d env a
     (pb, b') <- emitSubstParamsD (Succ d) (ArgTy (TVar Zero) : env') b
@@ -2137,7 +2154,7 @@ emitSubstParamsD d env (TPi vis a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstParamsPi [dId, envId, env'Id, visId, aId, bId, a'Id, b'Id, pse, pa, pb]
-    pure (nid, TPi vis a' b')
+    pure (nid, TPi vis TMultMany a' b')
 emitSubstParamsD d env (TCoArr t1 t2 b) = do
     (pse, env') <- emitShiftArgs Zero env
     (p1, t1') <- emitSubstParamsD d env t1
@@ -2387,7 +2404,7 @@ emitFreshFlagTy c TMatchability = do
     cId <- emitNat c
     nid <- emitMeta MFreshFlagTyMatchability [cId]
     pure (nid, True)
-emitFreshFlagTy c (TArr mf a b) = do
+emitFreshFlagTy c (TArr mf TMultMany a b) = do
     (pmf, bmf) <- emitFreshFlagTy c mf
     (pa, ba) <- emitFreshFlagTy c a
     (pb, bb) <- emitFreshFlagTy c b
@@ -2421,7 +2438,7 @@ emitFreshFlagTy c (TAll mf k b) = do
     ballId <- emitBool ball
     nid <- emitMeta MFreshFlagTyAll [cId, mfId, kId, bId, bmfId, bkId, bbId, bkbId, ballId, pmf, pk, pb, pkb, pall]
     pure (nid, ball)
-emitFreshFlagTy c (TPi vis a b) = do
+emitFreshFlagTy c (TPi vis TMultMany a b) = do
     (pa, ba) <- emitFreshFlagTy c a
     (pb, bb) <- emitFreshFlagTy (Succ c) b
     (pab, bab) <- emitFreshBoth ba bb
@@ -2675,17 +2692,17 @@ emitReflect (ECon d i ts ord [] (k : kos) es) = do
     esId <- emitExprs es
     nid <- emitMeta MReflectConNonVanillaEq [dId, iId, tsId, ordId, kId, kosId, esId]
     pure (nid, TTm (ECon d i ts ord [] (k : kos) es))
-emitReflect (ELam a e) = do
+emitReflect (ELam TMultMany a e) = do
     aId <- emitTy a
     eId <- emitExpr e
     nid <- emitMeta MReflectLam [aId, eId]
-    pure (nid, TTm (ELam a e))
-emitReflect (ELamR vis a e) = do
+    pure (nid, TTm (ELam TMultMany a e))
+emitReflect (ELamR vis TMultMany a e) = do
     visId <- emitRetVis vis
     aId <- emitTy a
     eId <- emitExpr e
     nid <- emitMeta MReflectLamR [visId, aId, eId]
-    pure (nid, TTm (ELamR vis a e))
+    pure (nid, TTm (ELamR vis TMultMany a e))
 emitReflect (EApp f e) = do
     fId <- emitExpr f
     eId <- emitExpr e
@@ -2733,12 +2750,12 @@ emitReflect (ECastR e r) = do
     rId <- emitRCo r
     nid <- emitMeta MReflectCastR [eId, rId]
     pure (nid, TTm (ECastR e r))
-emitReflect (ECase e r alts) = do
+emitReflect (ECase TMultMany e r alts) = do
     eId <- emitExpr e
     rId <- emitTy r
     altsId <- emitExprs alts
     nid <- emitMeta MReflectCase [eId, rId, altsId]
-    pure (nid, TTm (ECase e r alts))
+    pure (nid, TTm (ECase TMultMany e r alts))
 emitReflect (ECaseMatch e r m u) = do
     eId <- emitExpr e
     rId <- emitTy r
@@ -2746,20 +2763,20 @@ emitReflect (ECaseMatch e r m u) = do
     uId <- emitExpr u
     nid <- emitMeta MReflectCaseMatch [eId, rId, mId, uId]
     pure (nid, TTm (ECaseMatch e r m u))
-emitReflect (ECaseR i e c r alts) = do
+emitReflect (ECaseR TMultMany i e c r alts) = do
     iId <- emitTy i
     eId <- emitExpr e
     cId <- emitCo c
     rId <- emitTy r
     altsId <- emitExprs alts
     nid <- emitMeta MReflectCaseR [iId, eId, cId, rId, altsId]
-    pure (nid, TTm (ECaseR i e c r alts))
-emitReflect (ELet a e b) = do
+    pure (nid, TTm (ECaseR TMultMany i e c r alts))
+emitReflect (ELet TMultMany a e b) = do
     aId <- emitTy a
     eId <- emitExpr e
     bId <- emitExpr b
     nid <- emitMeta MReflectLet [aId, eId, bId]
-    pure (nid, TTm (ELet a e b))
+    pure (nid, TTm (ELet TMultMany a e b))
 emitReflect (EFix a e) = do
     aId <- emitTy a
     eId <- emitExpr e
@@ -2825,24 +2842,24 @@ emitUnreflect (TTm e) = do
     eId <- emitExpr e
     nid <- emitMeta MUnreflectTm [eId]
     pure (nid, e)
-emitUnreflect (TArr mf a b) = do
+emitUnreflect (TArr mf TMultMany a b) = do
     mfId <- emitTy mf
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MUnreflectArr [mfId, aId, bId]
-    pure (nid, ETy (TArr mf a b))
+    pure (nid, ETy (TArr mf TMultMany a b))
 emitUnreflect (TAll mf k b) = do
     mfId <- emitTy mf
     kId <- emitKind k
     bId <- emitTy b
     nid <- emitMeta MUnreflectAll [mfId, kId, bId]
     pure (nid, ETy (TAll mf k b))
-emitUnreflect (TPi vis a b) = do
+emitUnreflect (TPi vis TMultMany a b) = do
     visId <- emitRetVis vis
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MUnreflectPi [visId, aId, bId]
-    pure (nid, ETy (TPi vis a b))
+    pure (nid, ETy (TPi vis TMultMany a b))
 emitUnreflect (TCoArr t1 t2 b) = do
     t1Id <- emitTy t1
     t2Id <- emitTy t2
@@ -2962,13 +2979,15 @@ emitSlotOrder (SEqR (MkEqn l r) : ss) = do
     ordId <- emitSlotTags ord
     nid <- emitMeta MSlotOrderEqR [lId, rId, ssId, ordId, pId]
     pure (nid, TagCo : ord)
-emitSlotOrder (SField f : ss) = do
-    (pId, ord) <- emitSlotOrder ss
-    fId <- emitTy f
-    ssId <- emitSlots ss
-    ordId <- emitSlotTags ord
-    nid <- emitMeta MSlotOrderField [fId, ssId, ordId, pId]
-    pure (nid, TagTm : ord)
+emitSlotOrder (SField mp f : ss)
+    | Just b <- fieldMultToBool mp = do
+        (pId, ord) <- emitSlotOrder ss
+        mId <- emitBool b
+        fId <- emitTy f
+        ssId <- emitSlots ss
+        ordId <- emitSlotTags ord
+        nid <- emitMeta MSlotOrderField [mId, fId, ssId, ordId, pId]
+        pure (nid, TagTm : ord)
 emitSlotOrder (other : _) = failDag ("unsupported Slot in slotOrder: " ++ take 48 (show other))
 
 emitDeclKind :: [Kind] -> DagM (NodeId, Kind)
@@ -3045,27 +3064,27 @@ emitMkRetFun Required a b = do
             bId <- emitTy b
             b'Id <- emitTy b'
             nid <- emitMeta MMkRetFunReqTrue [aId, bId, b'Id, pFr, pSub]
-            pure (nid, TArr unmatchableTy a b')
+            pure (nid, TArr unmatchableTy TMultMany a b')
         else do
             aId <- emitTy a
             bId <- emitTy b
             nid <- emitMeta MMkRetFunReqFalse [aId, bId, pFr]
-            pure (nid, TPi Required a b)
+            pure (nid, TPi Required TMultMany a b)
 emitMkRetFun Specified a b = do
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MMkRetFunSpec [aId, bId]
-    pure (nid, TPi Specified a b)
+    pure (nid, TPi Specified TMultMany a b)
 emitMkRetFun Inferred a b = do
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MMkRetFunInf [aId, bId]
-    pure (nid, TPi Inferred a b)
+    pure (nid, TPi Inferred TMultMany a b)
 emitMkRetFun Dictionary a b = do
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MMkRetFunDict [aId, bId]
-    pure (nid, TPi Dictionary a b)
+    pure (nid, TPi Dictionary TMultMany a b)
 
 emitGaltTy :: [Slot] -> [Arg] -> Ty -> DagM (NodeId, Ty)
 emitGaltTy [] env r = do
@@ -3124,23 +3143,26 @@ emitGaltTy (SEqR (MkEqn l rt) : slots) env r = do
     bodyId <- emitTy body
     nid <- emitMeta MGaltTyEqR [lId, rtId, slotsId, envId, rId, l'Id, rt'Id, senvId, srId, bodyId, pl, prt, pse, psr, pg]
     pure (nid, TCoArrR l' rt' body)
-emitGaltTy (SField f : slots) env r = do
-    (pf, f') <- emitSubstParamsD Zero env f
-    (pse, senv) <- emitShiftArgs Zero env
-    (psr, sr) <- emitShiftTy Zero r
-    (pg, body) <- emitGaltTy slots (ArgTy (TVar Zero) : senv) sr
-    (pmk, res) <- emitMkRetFun Required f' body
-    fId <- emitTy f
-    slotsId <- emitSlots slots
-    envId <- emitArgs env
-    rId <- emitTy r
-    f'Id <- emitTy f'
-    senvId <- emitArgs senv
-    srId <- emitTy sr
-    bodyId <- emitTy body
-    resId <- emitTy res
-    nid <- emitMeta MGaltTyField [fId, slotsId, envId, rId, f'Id, senvId, srId, bodyId, resId, pf, pse, psr, pg, pmk]
-    pure (nid, res)
+emitGaltTy (SField mp f : slots) env r
+    | Just b <- fieldMultToBool mp = do
+        (pf, f') <- emitSubstParamsD Zero env f
+        (pse, senv) <- emitShiftArgs Zero env
+        (psr, sr) <- emitShiftTy Zero r
+        (pg, body) <- emitGaltTy slots (ArgTy (TVar Zero) : senv) sr
+        (pmk, res) <- emitMkRetFun Required f' body
+        mId <- emitBool b
+        fId <- emitTy f
+        slotsId <- emitSlots slots
+        envId <- emitArgs env
+        rId <- emitTy r
+        f'Id <- emitTy f'
+        senvId <- emitArgs senv
+        srId <- emitTy sr
+        bodyId <- emitTy body
+        resId <- emitTy res
+        nid <- emitMeta MGaltTyField [mId, fId, slotsId, envId, rId, f'Id, senvId, srId, bodyId, resId, pf, pse, psr, pg, pmk]
+        pure (nid, res)
+emitGaltTy (SField _ _ : _) _ _ = failDag "unsupported SField multiplicity in galtTy"
 emitGaltTy (SPrimField _ : _) _ _ = failDag "unsupported SPrimField in galtTy"
 
 emitAltTy :: [Ty] -> [Arg] -> Ty -> Nat -> Nat -> [Ty] -> Ty -> [Ty] -> DagM (NodeId, Ty)
@@ -3209,7 +3231,7 @@ emitAltTy (f : fs) env i d j ts r acc = do
             , psacc
             , pbody
             ]
-    pure (nid, TPi Required f' body)
+    pure (nid, TPi Required TMultMany f' body)
 
 -- ---------------------------------------------------------------------------
 -- Core judgment emitters (all 91 JudgeRules in LFReflectSig)
@@ -3286,17 +3308,20 @@ emitTypeRetKind (KFun m k1 k2) TRKFun = do
 emitTypeRetKind _ TRKCoFun = failDag "unsupported TypeRetKind TRKCoFun in LF fragment"
 emitTypeRetKind _ _ = failDag "internal error: mismatched kind in emitTypeRetKind"
 
-emitFieldsOf :: [Slot] -> FieldsOf slots fs -> DagM (NodeId, [Ty])
+emitFieldsOf :: [Slot] -> FieldsOf slots mpis fs -> DagM (NodeId, [Ty])
 emitFieldsOf [] FieldsOfNil = do
     nid <- emitJudge JFieldsOfNil []
     pure (nid, [])
-emitFieldsOf (SField f : slots) (FieldsOfCons p) = do
-    (pFo, fs) <- emitFieldsOf slots p
-    fId <- emitTy f
-    slotsId <- emitSlots slots
-    fsId <- emitTys fs
-    nid <- emitJudge JFieldsOfCons [fId, slotsId, fsId, pFo]
-    pure (nid, f : fs)
+emitFieldsOf (SField mp f : slots) (FieldsOfCons p)
+    | Just b <- fieldMultToBool mp = do
+        (pFo, fs) <- emitFieldsOf slots p
+        mId <- emitBool b
+        fId <- emitTy f
+        slotsId <- emitSlots slots
+        fsId <- emitTys fs
+        nid <- emitJudge JFieldsOfCons [mId, fId, slotsId, fsId, pFo]
+        pure (nid, f : fs)
+emitFieldsOf (SField _ _ : _) (FieldsOfCons _) = failDag "unsupported SField multiplicity in emitFieldsOf"
 emitFieldsOf _ _ = failDag "internal error: mismatched slots in emitFieldsOf"
 
 emitNeqNat :: Nat -> Nat -> DagM NodeId
@@ -3411,7 +3436,7 @@ emitHasKind _ g TMatchability KMatchability = do
     gId <- emitCtx g
     nid <- emitJudge JKMatchability [gId]
     pure (nid, KType)
-emitHasKind sig g (TArr mf a b) (KArr dmf da db) = do
+emitHasKind sig g (TArr mf TMultMany a b) (KArr dmf _ da db) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (pA, _) <- emitHasKind sig g a da
     (pB, _) <- emitHasKind sig g b db
@@ -3431,7 +3456,7 @@ emitHasKind sig g (TAll mf k b) (KAll dmf wk db) = do
     bId <- emitTy b
     nid <- emitJudge JKAll [gId, mfId, kId, bId, pMf, pWk, pB]
     pure (nid, KType)
-emitHasKind sig g (TPi vis a b) (KPi _ da db) = do
+emitHasKind sig g (TPi vis TMultMany a b) (KPi _ _ da db) = do
     (pMk, _) <- emitMkRetFun vis a b
     (pA, _) <- emitHasKind sig g a da
     (pB, _) <- emitHasKind sig (ERet a : g) b db
@@ -3552,7 +3577,7 @@ emitHasKind sig g (TTm e) (KTm de _) = do
 emitHasKind _ _ _ (KHidden _ _) = failDag "unsupported HasKind KHidden in LF fragment"
 emitHasKind _ _ _ (KFamily _ _) = failDag "unsupported HasKind KFamily in LF fragment"
 emitHasKind _ _ _ KPrim = failDag "unsupported HasKind KPrim in LF fragment"
-emitHasKind _ _ _ (KArrPrim _ _) = failDag "unsupported HasKind KArrPrim in LF fragment"
+emitHasKind _ _ _ (KArrPrim _ _ _) = failDag "unsupported HasKind KArrPrim in LF fragment"
 emitHasKind _ _ _ (KExists _ _) = failDag "unsupported HasKind KExists in LF fragment"
 emitHasKind _ _ _ (KCApp _ _ _) = failDag "unsupported HasKind KCApp in LF fragment"
 emitHasKind _ _ _ (KCast _ _ _) = failDag "unsupported HasKind KCast in LF fragment"
@@ -3715,7 +3740,7 @@ emitCoHas sig g (CoNth k co) (CNthPro dc l1 l2) = do
             nid <- emitJudge JCNthPro [gId, coId, d1Id, i1Id, ts1Id, fs1Id, d2Id, i2Id, ts2Id, fs2Id, kId, f1Id, f2Id, pDc, pL1, pL2]
             pure (nid, f1, f2)
         _ -> failDag "internal error: CNthPro endpoints are not TPro"
-emitCoHas sig g (CoArr mf c1 c2) (CArr dmf d1 d2) = do
+emitCoHas sig g (CoArr mf (CoRefl TMultMany) c1 c2) (CArr dmf _ d1 d2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitCoHas sig g c1 d1
     (p2, b1, b2) <- emitCoHas sig g c2 d2
@@ -3728,7 +3753,7 @@ emitCoHas sig g (CoArr mf c1 c2) (CArr dmf d1 d2) = do
     b1Id <- emitTy b1
     b2Id <- emitTy b2
     nid <- emitJudge JCArr [gId, mfId, c1Id, c2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, p2]
-    pure (nid, TArr mf a1 b1, TArr mf a2 b2)
+    pure (nid, TArr mf TMultMany a1 b1, TArr mf TMultMany a2 b2)
 emitCoHas sig g (CoAll mf k co) (CAll dmf wk dc) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
@@ -3808,7 +3833,7 @@ emitRCoHas sig g (RCoNew d ts) (RCNew ld ka) = do
             nid <- emitJudge JRCNew [gId, dId, tsId, ksId, repId, lhsId, rtsId, envId, rhsId, pSig, pKa, pLhs, pRev, pTa, pSub]
             pure (nid, lhs, rhs)
         _ -> failDag "internal error: RCNew declaration is not MkNewDecl"
-emitRCoHas sig g (RCoArr mf r1 r2) (RCArr dmf d1 d2) = do
+emitRCoHas sig g (RCoArr mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ d1 d2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitRCoHas sig g r1 d1
     (p2, b1, b2) <- emitRCoHas sig g r2 d2
@@ -3821,7 +3846,7 @@ emitRCoHas sig g (RCoArr mf r1 r2) (RCArr dmf d1 d2) = do
     b1Id <- emitTy b1
     b2Id <- emitTy b2
     nid <- emitJudge JRCArr [gId, mfId, r1Id, r2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, p2]
-    pure (nid, TArr mf a1 b1, TArr mf a2 b2)
+    pure (nid, TArr mf TMultMany a1 b1, TArr mf TMultMany a2 b2)
 emitRCoHas sig g (RCoAll mf k r) (RCAll dmf wk dr) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
@@ -3889,32 +3914,53 @@ emitSlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env (SlotsE
     l'Id <- emitTy l'
     rt'Id <- emitTy rt'
     emitJudge JSlotsEqR [gId, lId, rtId, slotsId, xsId, koId, kosId, esId, envId, l'Id, rt'Id, pl, prt, pDko, pRest]
-emitSlotsOk sig g (SField f : slots) xs kos (e : es) env (SlotsField de rest) = do
-    (pf, f') <- emitSubstParamsD Zero env f
-    (pDe, _) <- emitHasType sig g e de
-    (pRef, re) <- emitReflect e
-    pRest <- emitSlotsOk sig g slots xs kos es (ArgTy re : env) rest
-    gId <- emitCtx g
-    fId <- emitTy f
-    slotsId <- emitSlots slots
-    xsId <- emitTys xs
-    kosId <- emitRArgs kos
-    eId <- emitExpr e
-    esId <- emitExprs es
-    envId <- emitArgs env
-    f'Id <- emitTy f'
-    reId <- emitTy re
-    emitJudge JSlotsField [gId, fId, slotsId, xsId, kosId, eId, esId, envId, f'Id, reId, pf, pDe, pRef, pRest]
+emitSlotsOk sig g (SField mp f : slots) xs kos (e : es) env (SlotsField de rest)
+    | Just b <- fieldMultToBool mp = do
+        (pf, f') <- emitSubstParamsD Zero env f
+        (pDe, _) <- emitHasType sig g e de
+        (pRef, re) <- emitReflect e
+        pRest <- emitSlotsOk sig g slots xs kos es (ArgTy re : env) rest
+        mId <- emitBool b
+        gId <- emitCtx g
+        fId <- emitTy f
+        slotsId <- emitSlots slots
+        xsId <- emitTys xs
+        kosId <- emitRArgs kos
+        eId <- emitExpr e
+        esId <- emitExprs es
+        envId <- emitArgs env
+        f'Id <- emitTy f'
+        reId <- emitTy re
+        emitJudge JSlotsField [mId, gId, fId, slotsId, xsId, kosId, eId, esId, envId, f'Id, reId, pf, pDe, pRef, pRest]
+emitSlotsOk _ _ (SField _ _ : _) _ _ _ _ (SlotsField _ _) = failDag "unsupported SField multiplicity in emitSlotsOk"
 emitSlotsOk _ _ _ _ _ _ _ (SlotsPrim _ _) = failDag "unsupported SlotsOk SlotsPrim in LF fragment"
 emitSlotsOk _ _ _ _ _ _ _ _ = failDag "internal error: mismatched SlotsOk"
 
-emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOk sig g alts cs ts r -> DagM NodeId
+multProdIsMany :: MultProd p q r -> Bool
+multProdIsMany MPManyL = True
+multProdIsMany MPManyR = True
+multProdIsMany _ = False
+
+slotMultsAllMany :: SlotMultsOk q slots env pis -> Bool
+slotMultsAllMany SlotMultsNil = True
+slotMultsAllMany (SlotMultsEx rest) = slotMultsAllMany rest
+slotMultsAllMany (SlotMultsEq rest) = slotMultsAllMany rest
+slotMultsAllMany (SlotMultsEqR rest) = slotMultsAllMany rest
+slotMultsAllMany (SlotMultsPrim rest) = slotMultsAllMany rest
+slotMultsAllMany (SlotMultsField mp rest) = multProdIsMany mp && slotMultsAllMany rest
+
+fieldMultsAllMany :: FieldMultsOk q mpis env pis -> Bool
+fieldMultsAllMany FieldMultsNil = True
+fieldMultsAllMany (FieldMultsCons mp rest) = multProdIsMany mp && fieldMultsAllMany rest
+
+emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOk sig g q alts cs ts r -> DagM NodeId
 emitAltsOk _ g [] [] ts r AltsNil = do
     gId <- emitCtx g
     tsId <- emitTys ts
     rId <- emitTy r
     emitJudge JAltsNil [gId, tsId, rId]
-emitAltsOk sig g (alt : alts) (MkCon slots : cs) ts r (AltsCons dalt rest) = do
+emitAltsOk sig g (alt : alts) (MkCon slots : cs) ts r (AltsCons smOk dalt rest) = do
+    when (not (slotMultsAllMany smOk)) (failDag "unsupported non-Many case alternative multiplicity in LF fragment")
     (pRev, rts) <- emitRevAppendTys ts []
     (pTa, env) <- emitTyArgs rts
     (pGalt, altT) <- emitGaltTy slots env r
@@ -3933,7 +3979,7 @@ emitAltsOk sig g (alt : alts) (MkCon slots : cs) ts r (AltsCons dalt rest) = do
     emitJudge JAltsCons [gId, altId, altsId, slotsId, csId, tsId, rId, rtsId, envId, altTId, pRev, pTa, pGalt, pAlt, pRest]
 emitAltsOk _ _ _ _ _ _ _ = failDag "internal error: mismatched AltsOk"
 
-emitAltsROk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> Nat -> Nat -> Ty -> AltsROk sig g alts cs ts i d j r -> DagM NodeId
+emitAltsROk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> Nat -> Nat -> Ty -> AltsROk sig g q alts cs ts i d j r -> DagM NodeId
 emitAltsROk _ g [] [] ts i d j r AltsRNil = do
     gId <- emitCtx g
     tsId <- emitTys ts
@@ -3942,7 +3988,8 @@ emitAltsROk _ g [] [] ts i d j r AltsRNil = do
     jId <- emitNat j
     rId <- emitTy r
     emitJudge JAltsRNil [gId, tsId, iId, dId, jId, rId]
-emitAltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r (AltsRCons fo dalt rest) = do
+emitAltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r (AltsRCons fo fmOk dalt rest) = do
+    when (not (fieldMultsAllMany fmOk)) (failDag "unsupported non-Many retained-case alternative multiplicity in LF fragment")
     (pFo, fs) <- emitFieldsOf slots fo
     (pRev, rts) <- emitRevAppendTys ts []
     (pTa, env) <- emitTyArgs rts
@@ -4006,7 +4053,7 @@ emitHasType _ g (EMatch m) TyMatch = do
     mId <- emitMatchFlag m
     nid <- emitJudge JTyMatch [gId, mId]
     pure (nid, TMatchability)
-emitHasType sig g (ELam a e) (TyLam da de _) = do
+emitHasType sig g (ELam TMultMany a e) (TyLam _ da de _) = do
     (pDa, _) <- emitHasKind sig g a da
     (pDe, b) <- emitHasType sig (ETerm a : g) e de
     (pFr, isFr) <- emitFreshFlagTy Zero b
@@ -4018,8 +4065,8 @@ emitHasType sig g (ELam a e) (TyLam da de _) = do
     bId <- emitTy b
     b'Id <- emitTy b'
     nid <- emitJudge JTyLam [gId, aId, eId, bId, b'Id, pDa, pDe, pFr, pSub]
-    pure (nid, TArr unmatchableTy a b')
-emitHasType sig g (ELamR vis a e) (TyLamR da db de) = do
+    pure (nid, TArr unmatchableTy TMultMany a b')
+emitHasType sig g (ELamR vis TMultMany a e) (TyLamR _ da db de) = do
     (pDa, _) <- emitHasKind sig g a da
     (pDe, b) <- emitHasType sig (ERet a : g) e de
     (pDb, _) <- emitHasKind sig (ERet a : g) b db
@@ -4035,7 +4082,7 @@ emitHasType sig g (ELamR vis a e) (TyLamR da db de) = do
 emitHasType sig g (EApp f e) (TyApp df de) = do
     (pDf, tf) <- emitHasType sig g f df
     case tf of
-        TArr mf a b -> do
+        TArr mf TMultMany a b -> do
             (pDe, _) <- emitHasType sig g e de
             gId <- emitCtx g
             fId <- emitExpr f
@@ -4045,11 +4092,12 @@ emitHasType sig g (EApp f e) (TyApp df de) = do
             bId <- emitTy b
             nid <- emitJudge JTyApp [gId, fId, eId, mfId, aId, bId, pDf, pDe]
             pure (nid, b)
+        TArr _ _ _ _ -> failDag "unsupported non-Many TArr in TyApp for LF fragment"
         _ -> failDag "internal error: TyApp function did not yield TArr"
 emitHasType sig g (EApp f e) (TyAppR df de) = do
     (pDf, tf) <- emitHasType sig g f df
     case tf of
-        TPi vis a b -> do
+        TPi vis TMultMany a b -> do
             (pDe, _) <- emitHasType sig g e de
             (pRef, re) <- emitReflect e
             let repl = Repl re (RANom (CoRefl unitBody)) e
@@ -4064,6 +4112,7 @@ emitHasType sig g (EApp f e) (TyAppR df de) = do
             resId <- emitTy res
             nid <- emitJudge JTyAppR [gId, fId, eId, visId, aId, bId, reId, resId, pDf, pDe, pRef, pSub]
             pure (nid, res)
+        TPi _ _ _ _ -> failDag "unsupported non-Many TPi in TyAppR for LF fragment"
         _ -> failDag "internal error: TyAppR function did not yield TPi"
 emitHasType sig g (ETLam k e) (TyTLam wk db de) = do
     pWk <- emitWfKind sig g k wk
@@ -4220,7 +4269,7 @@ emitHasType sig g (ECaseMatch e r m u) (TyCaseMatch de rt dm du) = do
     uId <- emitExpr u
     nid <- emitJudge JTyCaseMatch [gId, eId, rId, mId, uId, pDe, pKr, pDm, pDu]
     pure (nid, r)
-emitHasType sig g (ECase e r alts) (TyCase de ld ka rt altsOk) = do
+emitHasType sig g (ECase TMultMany e r alts) (TyCase _ de ld ka rt altsOk) = do
     (pDe, scrutTy) <- emitHasType sig g e de
     case tConSpine scrutTy of
         IsConSpine d ts -> do
@@ -4245,7 +4294,7 @@ emitHasType sig g (ECase e r alts) (TyCase de ld ka rt altsOk) = do
                 _ -> failDag "internal error: TyCase declaration is not MkDecl"
         NoConSpine -> failDag "internal error: TyCase scrutinee type is not a TCon spine"
         IsCastSpine -> failDag "unsupported TyCase cast scrutinee spine in LF fragment"
-emitHasType sig g (ECaseR i e co r alts) (TyCaseR de di dc ld ka kr altsROk) = do
+emitHasType sig g (ECaseR TMultMany i e co r alts) (TyCaseR _ de di dc ld ka kr altsROk) = do
     (pDe, scrutTy) <- emitHasType sig g e de
     case tConSpine scrutTy of
         IsConSpine d ts -> do
@@ -4276,7 +4325,7 @@ emitHasType sig g (ECaseR i e co r alts) (TyCaseR de di dc ld ka kr altsROk) = d
                 _ -> failDag "internal error: TyCaseR declaration is not MkDecl"
         NoConSpine -> failDag "internal error: TyCaseR scrutinee type is not a TCon spine"
         IsCastSpine -> failDag "unsupported TyCaseR cast scrutinee spine in LF fragment"
-emitHasType sig g (ELet a e b) (TyLet da de db _) = do
+emitHasType sig g (ELet TMultMany a e b) (TyLet _ da de db _ _) = do
     (pDa, _) <- emitHasKind sig g a da
     (pDe, _) <- emitHasType sig g e de
     (pDb, r) <- emitHasType sig (ETerm a : g) b db
@@ -4364,11 +4413,14 @@ exprContainsEFix = \case
     EFix _ _ -> True
     EVar _ -> False
     EMatch _ -> False
+    EMultOne -> False
+    EMultMany -> False
+    EMultMul a b -> exprContainsEFix a || exprContainsEFix b
     ELit _ -> False
     ETy _ -> False
     EAbsurd _ _ -> False
-    ELam _ e -> exprContainsEFix e
-    ELamR _ _ e -> exprContainsEFix e
+    ELam _ _ e -> exprContainsEFix e
+    ELamR _ _ _ e -> exprContainsEFix e
     EApp f a -> exprContainsEFix f || exprContainsEFix a
     ETLam _ e -> exprContainsEFix e
     ETApp e _ -> exprContainsEFix e
@@ -4378,20 +4430,21 @@ exprContainsEFix = \case
     ECoAppR e _ -> exprContainsEFix e
     ECast e _ -> exprContainsEFix e
     ECastR e _ -> exprContainsEFix e
+    ESubMult e _ -> exprContainsEFix e
     ECon _ _ _ _ _ _ es -> any exprContainsEFix es
     ECaseMatch e _ m u -> exprContainsEFix e || exprContainsEFix m || exprContainsEFix u
     ECaseLit e _ _ arms def -> exprContainsEFix e || any exprContainsEFix arms || exprContainsEFix def
-    ECase e _ alts -> exprContainsEFix e || any exprContainsEFix alts
-    ECaseR _ e _ _ alts -> exprContainsEFix e || any exprContainsEFix alts
-    ELet _ e b -> exprContainsEFix e || exprContainsEFix b
+    ECase _ e _ alts -> exprContainsEFix e || any exprContainsEFix alts
+    ECaseR _ _ e _ _ alts -> exprContainsEFix e || any exprContainsEFix alts
+    ELet _ _ e b -> exprContainsEFix e || exprContainsEFix b
     EPack _ _ e -> exprContainsEFix e
-    EUnpack _ p _ body -> exprContainsEFix p || exprContainsEFix body
+    EUnpack _ _ p _ body -> exprContainsEFix p || exprContainsEFix body
     EPrivateField _ orig cur -> exprContainsEFix orig || exprContainsEFix cur
     EObservedCase _ orig cur _ arms -> exprContainsEFix orig || exprContainsEFix cur || any exprContainsEFix arms
     EObservedField _ cur term -> exprContainsEFix cur || exprContainsEFix term
     EUnpackNested _ pkg _ arms -> exprContainsEFix pkg || any exprContainsEFix arms
     EUnpackCase _ pkg _ arms -> exprContainsEFix pkg || any exprContainsEFix arms
-    EUnpackPack _ _ payload body -> exprContainsEFix payload || exprContainsEFix body
+    EUnpackPack _ _ _ payload body -> exprContainsEFix payload || exprContainsEFix body
 
 -- | Label whether a closed Dependent Core expression uses 'EFix'.
 axiomsTagForExpr :: Expr -> String

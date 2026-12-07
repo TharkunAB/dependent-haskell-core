@@ -16,13 +16,14 @@ wrong ::
     HasType
         sig
         []
-        (ETLam KType (ELam (TVar Zero) (EVar Zero)))
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))))
+        (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))))
 wrong =
     TyTLam
         WfKType
-        (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))
+        (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))
         ( TyLam
+            KMultMany
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
             (fTyVar (Succ Zero) (NeqLt ltZeroSucc))

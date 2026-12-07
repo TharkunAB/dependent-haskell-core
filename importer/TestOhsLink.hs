@@ -43,6 +43,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    SubMultCo (..),
     Ty (..),
     adjustCoLamBody,
     adjustFixBody,
@@ -203,14 +204,14 @@ testNonPrefixRemap = do
     let natKey = DKTyCon "UpNonPrefix" "Nat" []
         tagKey = DKTyCon "UpNonPrefix" "Tag" []
         boolKey = DKTyCon "DownNonPrefix" "Bool" []
-        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField (TCon d)]]
+        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon d)]]
         tagDeclAt dNat = MkDecl [KTy (TCon dNat)] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         -- Up: decls = [Nat (0), Tag (1)]
         upNat = TCon n0
         upZ = ECon n0 n0 [] [] [] [] []
         upS x = ECon n0 n1 [] [TagTm] [] [] [x]
-        upSuccFn = ELam upNat (upS (EVar n0))
+        upSuccFn = ELam TMultMany upNat (upS (EVar n0))
     upMod <-
         mkMod
             "UpNonPrefix"
@@ -218,7 +219,7 @@ testNonPrefixRemap = do
             [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
             []
             [ mkBind "UpNonPrefix" "zeroVal" OhsVerified (Just upNat) (Just upZ)
-            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr uFlag upNat upNat)) (Just upSuccFn)
+            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr uFlag TMultMany upNat upNat)) (Just upSuccFn)
             ]
     impNat <- declImportFrom upMod natKey
     impTag <- declImportFrom upMod tagKey
@@ -285,8 +286,8 @@ testStructuralTwins = do
                 "DownSwitch"
                 "switchToBool"
                 OhsVerified
-                (Just (TArr uFlag (TCon n1) (TCon n0)))
-                (Just (ELam (TCon n1) (EVar n1)))
+                (Just (TArr uFlag TMultMany (TCon n1) (TCon n0)))
+                (Just (ELam TMultMany (TCon n1) (EVar n1)))
             ]
     (linked, _) <- expectRight (checkLinkedOhs True False False [upMod] downMod) "structural twins check"
     expect (length (loSig linked) == 3) "Bool, Switch, and open family F must remain 3 distinct declarations"
@@ -297,7 +298,7 @@ testTransparentCrossModule :: IO ()
 testTransparentCrossModule = do
     let natKey = DKTyCon "UpTrans" "Nat" []
         tagKey = DKTyCon "UpTrans" "Tag" []
-        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
         natTy = TCon n0
         tagTy i = tConApp n1 [i]
@@ -355,10 +356,10 @@ testDiamondAndBundledDecls = do
         -- Non-.ohs bundled library declaration duplicated in ModB, ModC, and ModD.
         bundledBoolKey = DKTyCon "GHC.Internal.Types" "Bool" []
         pairKey = DKTyCon "ModD" "Pair" []
-        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         badBoolDecl = MkDecl [] [MkCon [], MkCon [], MkCon []]
-        pairDecl = MkDecl [KType, KType] [MkCon [SField (TVar n1), SField (TVar n1)]]
+        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
         sE x = ECon n0 n1 [] [TagTm] [] [] [x]
@@ -383,7 +384,7 @@ testDiamondAndBundledDecls = do
                 "flagB"
                 OhsVerified
                 (Just (TCon n1))
-                (Just (EApp (ELam natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
+                (Just (EApp (ELam TMultMany natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
             ]
     -- ModC also bundles GHC.Internal.Types.Bool as an identical DeclDef.
     modC <-
@@ -445,7 +446,7 @@ testAbiStability = do
         tagKey = DKTyCon "UpStable" "Tag" []
         extraKey = DKTyCon "UpStable" "Extra" []
         boolKey = DKTyCon "UpStable" "Bool" []
-        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField (TCon d)]]
+        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon d)]]
         tagDeclAt d = MkDecl [KTy (TCon d)] [MkCon []]
         enumDecl = MkDecl [] [MkCon [], MkCon []]
         natTy = TCon n0
@@ -630,7 +631,7 @@ testSyntheticTamper :: IO ()
 testSyntheticTamper = do
     let natKey = DKTyCon "UpTamper" "Nat" []
         boolKey = DKTyCon "UpTamper" "Bool" []
-        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         badDecl = MkDecl [] [MkCon [], MkCon [], MkCon []]
     upGood <-
@@ -679,7 +680,7 @@ testSyntheticTamper = do
     expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
 
--- | Test 7: The reader rejects format-1 through format-7 artifacts and round-trips v8 nodes.
+-- | Test 7: The reader rejects format-1 through format-8 artifacts and round-trips v9 nodes.
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
@@ -692,20 +693,25 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 5)) "format-5 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 6)) "format-6 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 7)) "format-7 artifact must be rejected with a re-export hint"
-    -- Roundtrip test for v8 nodes: CoLam, CoLamR, CoTLam, CoCoLam, CoFix, CoLet, CoAbsurd,
-    -- plus v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun and v6 KCoFun/TCApp/CoCApp/CoCoArr.
+    expectLeftWith "re-export" (decodeOhs (withVer 8)) "format-8 artifact must be rejected with a re-export hint"
+    -- Roundtrip test for v9 nodes (TMultiplicity/TMultOne/TMultMany/TMultMul,
+    -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
+    -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
+    -- v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun, and v6 KCoFun/TCApp/CoCApp/CoCoArr.
     let kCo = KCoFun TMatchability TMatchability KType
         tyCApp = TAll uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
         coCAppExpr =
             ETLam
                 kCo
                 ( ELam
+                    TMultMany
                     (TCApp (TVar n0) (CoRefl TMatchability))
                     (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
                 )
         tyCoArr = TCoArr TMatchability TMatchability TMatchability
         coCoArrExpr =
             ELam
+                TMultMany
                 tyCoArr
                 (ECast (EVar n0) (CoCoArr (CoRefl TMatchability) (CoRefl TMatchability) (CoRefl TMatchability)))
         kFun = KFun (TTm (EMatch Matchable)) (KTy TMatchability) KType
@@ -718,20 +724,24 @@ testOldFormat = do
         kcoAllDom = KCoAllDom (RCoRefl tyAllIdx)
         coAllDExpr =
             ELam
+                TMultMany
                 (TAll uFlag kFun TMatchability)
                 (ECast (EVar n0) (CoAllD (CoRefl uFlag) kcoFun (CoRefl TMatchability)))
         rcoAllDExpr =
             ELam
+                TMultMany
                 (TAll uFlag kCo TMatchability)
                 (ECastR (EVar n0) (RCoAllD (CoRefl uFlag) kcoCo (RCoRefl TMatchability)))
         kindDomExpr =
             ELam
+                TMultMany
                 TMatchability
                 (ECast (EVar n0) (CoKindDom kcoAllDom))
         greflFunExpr =
             ETLam
                 kFun
                 ( ELam
+                    TMultMany
                     (TApp (TVar n0) (TTm (EMatch Matchable)))
                     (ECast (EVar n0) (CoApp (CoGReflFun (TVar n1) kcoFun) (CoRefl (TTm (EMatch Matchable)))))
                 )
@@ -741,31 +751,33 @@ testOldFormat = do
                 kFun
                 ( TArr
                     uFlag
+                    TMultMany
                     (TApp (TVar n0) (TTm (EMatch Matchable)))
                     (TApp (TCast (TVar n0) kcoFun) (TTm (EMatch Matchable)))
                 )
         -- v8 expression congruence coercions observed via CoCoArr.
         wrapCong lhsE rhsE co =
-            ( TArr uFlag (TCoArr (TTm lhsE) TMatchability TMatchability) (TCoArr (TTm rhsE) TMatchability TMatchability)
+            ( TArr uFlag TMultMany (TCoArr (TTm lhsE) TMatchability TMatchability) (TCoArr (TTm rhsE) TMatchability TMatchability)
             , ELam
+                TMultMany
                 (TCoArr (TTm lhsE) TMatchability TMatchability)
                 (ECast (EVar n0) (CoCoArr co (CoRefl TMatchability) (CoRefl TMatchability)))
             )
         (tyCoLam, coLamExpr) =
             wrapCong
-                (ELam TMatchability (EVar n0))
-                (ELam TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
-                (CoLam (CoRefl TMatchability) (CoRefl (TVar n0)))
+                (ELam TMultMany TMatchability (EVar n0))
+                (ELam TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLam TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoLamR, coLamRExpr) =
             wrapCong
-                (ELamR Specified TMatchability (EVar n0))
-                (ELamR Inferred TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
-                (CoLamR Specified Inferred (CoRefl TMatchability) (CoRefl (TVar n0)))
+                (ELamR Specified TMultMany TMatchability (EVar n0))
+                (ELamR Inferred TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLamR Specified Inferred TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoTLam, coTLamExpr) =
             wrapCong
-                (ETLam KType (ELam (TVar n0) (EVar n0)))
-                (ETLam KType (adjustTLamBody KType (KCoRefl KType) (ELam (TVar n0) (EVar n0))))
-                (CoTLam (KCoRefl KType) (CoRefl (TTm (ELam (TVar n0) (EVar n0)))))
+                (ETLam KType (ELam TMultMany (TVar n0) (EVar n0)))
+                (ETLam KType (adjustTLamBody KType (KCoRefl KType) (ELam TMultMany (TVar n0) (EVar n0))))
+                (CoTLam (KCoRefl KType) (CoRefl (TTm (ELam TMultMany (TVar n0) (EVar n0)))))
         (tyCoCoLam, coCoLamExpr) =
             wrapCong
                 (ECoLam TMatchability (TTm (EMatch Matchable)) (EMatch Matchable))
@@ -778,15 +790,16 @@ testOldFormat = do
                 (CoFix (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoLet, coLetExpr) =
             wrapCong
-                (ELet TMatchability (EMatch Matchable) (EVar n0))
-                (ELet TMatchability (EMatch Matchable) (adjustLamBody (CoRefl TMatchability) (EVar n0)))
-                (CoLet (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TVar n0)))
+                (ELet TMultMany TMatchability (EMatch Matchable) (EVar n0))
+                (ELet TMultMany TMatchability (EMatch Matchable) (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLet TMultMany (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TVar n0)))
         tyCoAbsurd =
             TCoArr
                 (TTm (EMatch Matchable))
                 (TTm (EMatch Unmatchable))
                 ( TArr
                     uFlag
+                    TMultMany
                     (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                     (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                 )
@@ -795,37 +808,115 @@ testOldFormat = do
                 (TTm (EMatch Matchable))
                 (TTm (EMatch Unmatchable))
                 ( ELam
+                    TMultMany
                     (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                     (ECast (EVar n0) (CoCoArr (CoAbsurd (CoRefl TMatchability) (CoVar n1) (CoVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
                 )
-    v8Mod <-
+        -- v9 graded multiplicity and directed sub-multiplicity nodes.
+        mArr1 = TArr uFlag TMultOne TMatchability TMatchability
+        mArrW = TArr uFlag TMultMany TMatchability TMatchability
+        smOne = SMCoOne uFlag TMultMany TMatchability TMatchability
+        tySubMultOne = TArr uFlag TMultMany mArr1 mArrW
+        subMultOneExpr = ELam TMultMany mArr1 (ESubMult (EVar n0) (SMCoTrans (SMCoRefl mArr1) smOne))
+        tySubMultArr =
+            TArr
+                uFlag
+                TMultMany
+                (TArr uFlag TMultOne mArrW mArr1)
+                (TArr uFlag TMultOne mArr1 mArrW)
+        subMultArrExpr =
+            ELam
+                TMultMany
+                (TArr uFlag TMultOne mArrW mArr1)
+                (ESubMult (EVar n0) (SMCoArr uFlag TMultOne smOne smOne))
+        tySubMultAll =
+            TArr
+                uFlag
+                TMultMany
+                (TAll uFlag KType (TArr uFlag TMultOne (TVar n0) (TVar n0)))
+                (TAll uFlag KType (TArr uFlag TMultMany (TVar n0) (TVar n0)))
+        subMultAllExpr =
+            ELam
+                TMultMany
+                (TAll uFlag KType (TArr uFlag TMultOne (TVar n0) (TVar n0)))
+                (ESubMult (EVar n0) (SMCoAll uFlag KType (SMCoOne uFlag TMultMany (TVar n0) (TVar n0))))
+        tySubMultPi =
+            TArr
+                uFlag
+                TMultMany
+                (TPi Specified TMultMany TMatchability mArr1)
+                (TPi Specified TMultMany TMatchability mArrW)
+        subMultPiExpr =
+            ELam
+                TMultMany
+                (TPi Specified TMultMany TMatchability mArr1)
+                (ESubMult (EVar n0) (SMCoPi Specified TMultMany TMatchability smOne))
+        tyMultMulEq = TCoArr (TMultMul TMultOne TMultMany) (TMultMul TMultOne TMultMany) TMatchability
+        tyCoMultMul = TArr uFlag TMultMany tyMultMulEq tyMultMulEq
+        coMultMulExpr =
+            ELam
+                TMultMany
+                tyMultMulEq
+                (ECast (EVar n0) (CoCoArr (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany)) (CoRefl (TMultMul TMultOne TMultMany)) (CoRefl TMatchability)))
+        tyMultOneEq = TCoArr TMultOne TMultOne TMatchability
+        tyCoSelMult = TCoArr mArr1 mArr1 (TArr uFlag TMultMany tyMultOneEq tyMultOneEq)
+        coSelMultExpr =
+            ECoLam
+                mArr1
+                mArr1
+                ( ELam
+                    TMultMany
+                    tyMultOneEq
+                    (ECast (EVar n0) (CoCoArr (CoSelMult (CoVar n1)) (CoRefl TMultOne) (CoRefl TMatchability)))
+                )
+        tyCoSelMultR = TCoArrR mArr1 mArr1 (TArr uFlag TMultMany tyMultOneEq tyMultOneEq)
+        coSelMultRExpr =
+            ECoLamR
+                mArr1
+                mArr1
+                ( ELam
+                    TMultMany
+                    tyMultOneEq
+                    (ECast (EVar n0) (CoCoArr (CoSelMultR (RCoVar n1)) (CoRefl TMultOne) (CoRefl TMatchability)))
+                )
+    v9Mod <-
         mkMod
-            "V8Nodes"
+            "V9Nodes"
             []
             []
             []
-            [ mkBind "V8Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
-            , mkBind "V8Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
-            , mkBind "V8Nodes" "allDId" OhsVerified (Just (TArr uFlag (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
-            , mkBind "V8Nodes" "rallDId" OhsVerified (Just (TArr uFlag (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
-            , mkBind "V8Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMatchability TMatchability)) (Just kindDomExpr)
-            , mkBind "V8Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
-            , mkBind "V8Nodes" "coLamId" OhsVerified (Just tyCoLam) (Just coLamExpr)
-            , mkBind "V8Nodes" "coLamRId" OhsVerified (Just tyCoLamR) (Just coLamRExpr)
-            , mkBind "V8Nodes" "coTLamId" OhsVerified (Just tyCoTLam) (Just coTLamExpr)
-            , mkBind "V8Nodes" "coCoLamId" OhsVerified (Just tyCoCoLam) (Just coCoLamExpr)
-            , mkBind "V8Nodes" "coFixId" OhsVerified (Just tyCoFix) (Just coFixExpr)
-            , mkBind "V8Nodes" "coLetId" OhsVerified (Just tyCoLet) (Just coLetExpr)
-            , mkBind "V8Nodes" "coAbsurdId" OhsVerified (Just tyCoAbsurd) (Just coAbsurdExpr)
+            [ mkBind "V9Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag TMultMany (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V9Nodes" "coArrId" OhsVerified (Just (TArr uFlag TMultMany tyCoArr tyCoArr)) (Just coCoArrExpr)
+            , mkBind "V9Nodes" "allDId" OhsVerified (Just (TArr uFlag TMultMany (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
+            , mkBind "V9Nodes" "rallDId" OhsVerified (Just (TArr uFlag TMultMany (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
+            , mkBind "V9Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMultMany TMatchability TMatchability)) (Just kindDomExpr)
+            , mkBind "V9Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
+            , mkBind "V9Nodes" "coLamId" OhsVerified (Just tyCoLam) (Just coLamExpr)
+            , mkBind "V9Nodes" "coLamRId" OhsVerified (Just tyCoLamR) (Just coLamRExpr)
+            , mkBind "V9Nodes" "coTLamId" OhsVerified (Just tyCoTLam) (Just coTLamExpr)
+            , mkBind "V9Nodes" "coCoLamId" OhsVerified (Just tyCoCoLam) (Just coCoLamExpr)
+            , mkBind "V9Nodes" "coFixId" OhsVerified (Just tyCoFix) (Just coFixExpr)
+            , mkBind "V9Nodes" "coLetId" OhsVerified (Just tyCoLet) (Just coLetExpr)
+            , mkBind "V9Nodes" "coAbsurdId" OhsVerified (Just tyCoAbsurd) (Just coAbsurdExpr)
+            , mkBind "V9Nodes" "multOneVal" OhsVerified (Just TMultiplicity) (Just EMultOne)
+            , mkBind "V9Nodes" "multManyVal" OhsVerified (Just TMultiplicity) (Just EMultMany)
+            , mkBind "V9Nodes" "multMulVal" OhsVerified (Just TMultiplicity) (Just (EMultMul EMultOne EMultMany))
+            , mkBind "V9Nodes" "subMultOneId" OhsVerified (Just tySubMultOne) (Just subMultOneExpr)
+            , mkBind "V9Nodes" "subMultArrId" OhsVerified (Just tySubMultArr) (Just subMultArrExpr)
+            , mkBind "V9Nodes" "subMultAllId" OhsVerified (Just tySubMultAll) (Just subMultAllExpr)
+            , mkBind "V9Nodes" "subMultPiId" OhsVerified (Just tySubMultPi) (Just subMultPiExpr)
+            , mkBind "V9Nodes" "coMultMulId" OhsVerified (Just tyCoMultMul) (Just coMultMulExpr)
+            , mkBind "V9Nodes" "coSelMultId" OhsVerified (Just tyCoSelMult) (Just coSelMultExpr)
+            , mkBind "V9Nodes" "coSelMultRId" OhsVerified (Just tyCoSelMultR) (Just coSelMultRExpr)
             ]
-    v8Rt <- expectRight (decodeOhs (encodeOhs v8Mod)) "v8 round-trip decode"
-    expect (v8Rt == v8Mod && tyCApp == tyCApp) "v8 round-trip mismatch"
-    _ <- expectRight (checkLinkedOhs True True False [] v8Rt) "v8 kernel check"
-    v8Dhs <- expectRight (renderOhsToDhs Nothing v8Rt) "v8 renderOhsToDhs"
-    v8Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v8Dhs))) "v8 parseSurfaceFileBytes"
-    v8FromDhs <- expectRight (surfaceFileToOhs "V8Nodes" "" v8Parsed) "v8 surfaceFileToOhs"
-    _ <- expectRight (checkLinkedOhs True True False [] v8FromDhs) "v8 lossless .ohs <-> .dhs kernel check"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7 and round-trips v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd"
+    v9Rt <- expectRight (decodeOhs (encodeOhs v9Mod)) "v9 round-trip decode"
+    expect (v9Rt == v9Mod && tyCApp == tyCApp) "v9 round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v9Rt) "v9 kernel check"
+    v9Dhs <- expectRight (renderOhsToDhs Nothing v9Rt) "v9 renderOhsToDhs"
+    v9Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v9Dhs))) "v9 parseSurfaceFileBytes"
+    v9FromDhs <- expectRight (surfaceFileToOhs "V9Nodes" "" v9Parsed) "v9 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v9FromDhs) "v9 lossless .ohs <-> .dhs kernel check"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7/8 and round-trips v9 multiplicities/SubMultCo/CoMultMul/CoSelMult/CoSelMultR"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
@@ -850,21 +941,21 @@ testTransparentGroupAbi = do
         boolTy = TCon (ix 1)
         grpTy = TCon (ix 2)
         isTrue b = tConApp (ix 3) [b]
-        arrTy = TArr uFlag natTy boolTy
+        arrTy = TArr uFlag TMultMany natTy boolTy
         zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
         succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
         boolE i = ECon (ix 1) (ix i) [] [] [] [] []
         trueTy = TPro (ix 1) (ix 1) [] []
-        proj j t = ECase t arrTy [ELam arrTy (ELam arrTy (EVar (ix (1 - j))))]
-        member z other = ELam natTy (ECase (EVar (ix 0)) boolTy [z, ELam natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
+        proj j t = ECase TMultMany t arrTy [ELam TMultMany arrTy (ELam TMultMany arrTy (EVar (ix (1 - j))))]
+        member z other = ELam TMultMany natTy (ECase TMultMany (EVar (ix 0)) boolTy [z, ELam TMultMany natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
         fixOrig = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 1) 1, member (boolE 0) 0])
         -- Edited group body with the same types (evenN Z = False, oddN Z = True).
         fixEdited = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 0) 1, member (boolE 1) 0])
         sig :: Sig
         sig =
-            [ MkDecl [] [MkCon [], MkCon [SField natTy]]
+            [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
             , MkDecl [] [MkCon [], MkCon []]
-            , MkDecl [] [MkCon [SField arrTy, SField arrTy]]
+            , MkDecl [] [MkCon [SField TMultMany arrTy, SField TMultMany arrTy]]
             , MkDecl [KTy boolTy] [MkCon [SEq (MkEqn (TVar (ix 0)) trueTy)]]
             ]
         decls =
@@ -891,7 +982,7 @@ testTransparentGroupAbi = do
             ECon d i ts ord xs kos es -> ECon d i ts ord xs kos (map shiftArg es)
             _ -> e
         cong hTy inner outer h h' co =
-            let w = ELamR Specified hTy (inner (EVar n0))
+            let w = ELamR Specified TMultMany hTy (inner (EVar n0))
              in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
         stepsTo stop e
             | stop e = []
@@ -961,7 +1052,7 @@ testTransparentGroupAbi = do
 testSearchPathDiscovery :: IO ()
 testSearchPathDiscovery = do
     let natKey m = DKTyCon m "Nat" []
-        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
         sE x = ECon n0 n1 [] [TagTm] [] [] [x]
@@ -1088,7 +1179,7 @@ testBundleAndTreeShake = do
         boolKey = DKTyCon "UpBundle" "Bool" []
         unusedKey = DKTyCon "UpBundle" "Unused" []
         localDeadKey = DKTyCon "DownBundle" "LocalDead" []
-        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         unitDecl = MkDecl [] [MkCon []]
@@ -1237,10 +1328,14 @@ countFreeVars = goE
     goT c t = case t of
         TVar x -> if natToInt x >= c then 1 else 0
         TMatchability -> 0
-        TArr m a b -> goT c m + goT c a + goT c b
+        TMultiplicity -> 0
+        TMultOne -> 0
+        TMultMany -> 0
+        TMultMul p q -> goT c p + goT c q
+        TArr m mp a b -> goT c m + goT c mp + goT c a + goT c b
         TAll m k b -> goT c m + goK c k + goT (c + 1) b
         TExists _ k b -> goK c k + goT (c + 1) b
-        TPi _ a b -> goT c a + goT (c + 1) b
+        TPi _ mp a b -> goT c mp + goT c a + goT (c + 1) b
         TCoArr l r b -> goT c l + goT c r + goT (c + 1) b
         TCoArrR l r b -> goT c l + goT c r + goT (c + 1) b
         TCon _ -> 0
@@ -1252,21 +1347,31 @@ countFreeVars = goE
         TCApp f _ -> goT c f
         TPro _ _ ts fs -> sum (map (goT c) ts) + sum (map (goT c) fs)
         TTm e -> goE c e
+    goSM c sc = case sc of
+        SMCoRefl t -> goT c t
+        SMCoOne mf w a b -> goT c mf + goT c w + goT c a + goT c b
+        SMCoArr mf mp sc1 sc2 -> goT c mf + goT c mp + goSM c sc1 + goSM c sc2
+        SMCoAll mf k sc0 -> goT c mf + goK c k + goSM (c + 1) sc0
+        SMCoPi _ mp a sc0 -> goT c mp + goT c a + goSM (c + 1) sc0
+        SMCoTrans sc1 sc2 -> goSM c sc1 + goSM c sc2
     goE c e = case e of
         EVar x -> if natToInt x >= c then 1 else 0
         EMatch _ -> 0
-        ELam a b -> goT c a + goE (c + 1) b
-        ELamR _ a b -> goT c a + goE (c + 1) b
+        EMultOne -> 0
+        EMultMany -> 0
+        EMultMul p q -> goE c p + goE c q
+        ELam mp a b -> goT c mp + goT c a + goE (c + 1) b
+        ELamR _ mp a b -> goT c mp + goT c a + goE (c + 1) b
         EApp f a -> goE c f + goE c a
         ETLam k b -> goK c k + goE (c + 1) b
         ETApp f t -> goE c f + goT c t
         ECoLam l r b -> goT c l + goT c r + goE (c + 1) b
         ECoLamR l r b -> goT c l + goT c r + goE (c + 1) b
         EPack d w b -> goT c d + goT c w + goE c b
-        EUnpackPack d w p b -> goT c d + goT c w + goE c p + goE (c + 2) b
+        EUnpackPack mp d w p b -> goT c mp + goT c d + goT c w + goE c p + goE (c + 2) b
         EUnpackCase sc p r arms -> goT c sc + goE c p + goT c r + sum (map (goE (c + 1)) arms)
         EUnpackNested sc p r arms -> goT c sc + goE c p + goT c r + sum (map (goE (c + 2)) arms)
-        EUnpack sc p r b -> goT c sc + goE c p + goT c r + goE (c + 2) b
+        EUnpack mp sc p r b -> goT c mp + goT c sc + goE c p + goT c r + goE (c + 2) b
         EPrivateField sc o q -> goT c sc + goE c o + goE c q
         EObservedCase sc o q r arms -> goT c sc + goE c o + goE c q + goT c r + sum (map (goE (c + 2)) arms)
         EObservedField sc o q -> goT c sc + goE c o + goE c q
@@ -1274,12 +1379,13 @@ countFreeVars = goE
         ECoAppR f _ -> goE c f
         ECast x _ -> goE c x
         ECastR x _ -> goE c x
+        ESubMult x sc -> goE c x + goSM c sc
         ECon _ _ ts _ xs _ es -> sum (map (goT c) ts) + sum (map (goT c) xs) + sum (map (goE c) es)
-        ECase s r alts -> goE c s + goT c r + sum (map (goE c) alts)
+        ECase mp s r alts -> goT c mp + goE c s + goT c r + sum (map (goE c) alts)
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u
-        ECaseR i s _ r alts -> goT c i + goE c s + goT c r + sum (map (goE c) alts)
+        ECaseR mp i s _ r alts -> goT c mp + goT c i + goE c s + goT c r + sum (map (goE c) alts)
         ECaseLit s r _ arms def -> goE c s + goT c r + sum (map (goE (c + 1)) arms) + goE (c + 1) def
-        ELet a x b -> goT c a + goE c x + goE (c + 1) b
+        ELet mp a x b -> goT c mp + goT c a + goE c x + goE (c + 1) b
         EFix a x -> goT c a + goE (c + 1) x
         ELit _ -> 0
         ETy t -> goT c t
@@ -1299,7 +1405,7 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v8)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v9)"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect

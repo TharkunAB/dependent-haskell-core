@@ -21,7 +21,7 @@ selectorTests sig bool@(TCon bt) hidden@(TExists _ ki@(KTy (TCon nt)) (TApp vecA
             truth = ECon bt one [] [] [] [] []
             falsehood = ECon bt Zero [] [] [] [] []
             pack witness tailValue = EPack hidden witness (ECon vec one (params ++ [succIx ix]) [TagTyK, TagCo, TagTm, TagTm] [ix] [RANom (CoRefl (succIx ix))] [truth, tailValue])
-            alternatives = [ECoLam (TVar Zero) zero falsehood, ETLam ki (ECoLam (TVar one) (succIx (TVar Zero)) (ELam bool (ELam (TApp vecAt (TVar (Succ one))) (EVar one))))]
+            alternatives = [ECoLam (TVar Zero) zero falsehood, ETLam ki (ECoLam (TVar one) (succIx (TVar Zero)) (ELam TMultMany bool (ELam TMultMany (TApp vecAt (TVar (Succ one))) (EVar one))))]
             observer = EUnpackCase hidden (EVar Zero) bool alternatives
             original = EFix hidden (EVar Zero)
             checked fuel producer = case certifySelector fuel sig (checkRolesOf sig ws) [] hidden original hidden producer observer bool of

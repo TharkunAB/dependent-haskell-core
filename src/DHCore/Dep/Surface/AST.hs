@@ -45,6 +45,7 @@ module DHCore.Dep.Surface.AST (
     SCo (..),
     SRCo (..),
     SRArg (..),
+    SSubMultCo (..),
     sCoTransList (..),
 
     -- * Surface expressions and pattern arms
@@ -218,10 +219,10 @@ data SSlot
       SSEq (Maybe Name) STy STy
     | -- | A representational equality constraint.
       SSEqR STy STy
-    | -- | An ordinary field.
-      SSField STy
-    | -- | A named retained (@foreach@) field in scope for later slots.
-      SSRField Name STy
+    | -- | An ordinary field with its multiplicity and type.
+      SSField STy STy
+    | -- | A named retained (@foreach@) field with its multiplicity in scope for later slots.
+      SSRField STy Name STy
     | -- | A strict primitive field.
       SSPrimField PrimTy
     deriving (Eq, Show)
@@ -256,22 +257,36 @@ data STy
       STVar Name
     | -- | The primitive @Matchability@ type.
       STMatchability
+    | -- | The primitive @Multiplicity@ kind-level sort.
+      STMultiplicity
+    | -- | Linear multiplicity @One :: Multiplicity@.
+      STMultOne
+    | -- | Unrestricted multiplicity @Many :: Multiplicity@.
+      STMultMany
+    | -- | Multiplicity product @MultMul p q :: Multiplicity@.
+      STMultMul STy STy
     | -- | A named datatype or newtype constructor.
       STCon Name
     | -- | Curried type application.
       STApp STy STy
-    | -- | Ordinary unmatchable function arrow @a -> b@.
+    | -- | Ordinary unmatchable unrestricted function arrow @a -> b@.
       STArr STy STy
-    | -- | Matchable function arrow @a ->M b@.
+    | -- | Matchable unrestricted function arrow @a ->M b@.
       STArrM STy STy
-    | -- | Function arrow with explicit matchability flag @a ->\@ mf b@.
+    | -- | Unrestricted function arrow with explicit matchability flag @a ->\@ mf b@.
       STArrFlag STy STy STy
+    | -- | Unmatchable function arrow with explicit multiplicity @a %m -> b@.
+      STArrMult STy STy STy
+    | -- | Function arrow with explicit matchability flag and multiplicity @a %m ->\@ mf b@.
+      STArrFlagMult STy STy STy STy
     | -- | Erased universal type @forall (x :: k). b@.
       STAll Name SKind STy
     | -- | Erased universal type with explicit matchability flag @forall [mf] (x :: k). b@.
       STAllFlag STy Name SKind STy
-    | -- | Retained dependent function type @foreach (x :: a) -> b@.
+    | -- | Retained dependent unrestricted function type @foreach (x :: a) -> b@.
       STPi RetVis Name STy STy
+    | -- | Retained dependent function type with explicit multiplicity @foreach (x %m :: a) -> b@.
+      STPiMult RetVis STy Name STy STy
     | -- | Nominal coercion arrow @(c :: l ~ r) => b@.
       STCoArr (Maybe Name) STy STy STy
     | -- | Representational coercion arrow @(c :: l ~R r) => b@.
@@ -331,21 +346,30 @@ data SCo
     | SCoStep SExpr SExpr
     | SCoCall SExpr (List SCo)
     | SCoCase SCo SCo (List SCo)
+    | SCoCaseMult STy SCo SCo (List SCo)
     | SCoCaseR SCo SCo SCo SCo SCo (List SCo)
+    | SCoCaseRMult STy SCo SCo SCo SCo SCo (List SCo)
     | SCoFieldR Nat Nat (List STy) (List SRArg) (List SExpr) SRCo
     | SCoCoArrL SRCo
     | SCoCoArrR SRCo
     | SCoKindDom SKCo
+    | SCoMultMul SCo SCo
+    | SCoSelMult SCo
+    | SCoSelMultR SRCo
     | SCoArr SCo SCo
     | SCoArrFlag STy SCo SCo
+    | SCoArrMult SCo SCo SCo
+    | SCoArrFlagMult STy SCo SCo SCo
     | SCoAll Name SKind SCo
     | SCoAllFlag STy Name SKind SCo
     | SCoAllD SCo Name SKCo SCo
     | SCoExists ExistsFlag SCo
     | SCoPi RetVis Name STy SCo
     | SCoPiVis RetVis RetVis Name STy SCo
+    | SCoPiMult RetVis RetVis STy Name STy SCo
     | SCoPiD RetVis Name SCo SCo
     | SCoPiDVis RetVis RetVis Name SCo SCo
+    | SCoPiDMult RetVis RetVis SCo Name SCo SCo
     | SCoCoArr (Maybe Name) SCo SCo SCo
     | SCoPiDom SCo
     | SCoDom SCo
@@ -356,11 +380,14 @@ data SCo
     | SCoGRefl STy SCo
     | SCoGReflFun STy SKCo
     | SCoLam Name SCo SCo
+    | SCoLamMult STy Name SCo SCo
     | SCoLamR RetVis RetVis Name SCo SCo
+    | SCoLamRMult RetVis RetVis STy Name SCo SCo
     | SCoTLam Name SKCo SCo
     | SCoCoLam (Maybe Name) SCo SCo SCo
     | SCoFix Name SCo SCo
     | SCoLet Name SCo SCo SCo
+    | SCoLetMult STy Name SCo SCo SCo
     | SCoAbsurd SCo SCo SCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
@@ -388,13 +415,17 @@ data SRCo
     | SRCoApp SRCo SCo
     | SRCoArr SRCo SRCo
     | SRCoArrFlag STy SRCo SRCo
+    | SRCoArrMult SCo SRCo SRCo
+    | SRCoArrFlagMult STy SCo SRCo SRCo
     | SRCoAll Name SKind SRCo
     | SRCoAllFlag STy Name SKind SRCo
     | SRCoAllD SCo Name SKCo SRCo
     | SRCoExists ExistsFlag SRCo
     | SRCoPi RetVis Name STy SRCo
     | SRCoPiVis RetVis RetVis Name STy SRCo
+    | SRCoPiMult RetVis RetVis STy Name STy SRCo
     | SRCoPiD RetVis RetVis Name SCo SRCo
+    | SRCoPiDMult RetVis RetVis SCo Name SCo SRCo
     | SRCoDom SRCo
     | SRCoCod SRCo
     | SRCoInst SRCo STy
@@ -416,6 +447,16 @@ data SRArg
     = SRANom SCo
     | SRARep SRCo
     | SRAPhant STy STy
+    deriving (Eq, Show)
+
+-- | Directed surface sub-multiplicity witness (no symmetry constructor).
+data SSubMultCo
+    = SSMCoRefl STy
+    | SSMCoOne STy STy STy STy
+    | SSMCoArr STy STy SSubMultCo SSubMultCo
+    | SSMCoAll STy Name SKind SSubMultCo
+    | SSMCoPi RetVis STy Name STy SSubMultCo
+    | SSMCoTrans SSubMultCo SSubMultCo
     deriving (Eq, Show)
 
 -- | One telescope-ordered argument supplied to 'SECon'.
@@ -447,8 +488,11 @@ litAltKeys (SLitAlt lit _ _ : rest) = lit : litAltKeys rest
 data SExpr
     = SEVar Name
     | SEMatch MatchFlag
-    | SELam Name STy SExpr
-    | SELamR RetVis Name STy SExpr
+    | SEMultOne
+    | SEMultMany
+    | SEMultMul SExpr SExpr
+    | SELam STy Name STy SExpr
+    | SELamR RetVis STy Name STy SExpr
     | SEApp SExpr SExpr
     | SETLam Name SKind SExpr
     | SETApp SExpr STy
@@ -458,30 +502,31 @@ data SExpr
     | SECoAppR SExpr SRCo
     | SECast SExpr SCo
     | SECastR SExpr SRCo
+    | SESubMult SExpr SSubMultCo
     | -- | Saturated algebraic constructor application in source telescope order.
       SECon Name (List STy) (List SConArg)
     | -- | Wrap an expression in a named newtype (by type or constructor name).
       SENewWrap Name (List STy) SExpr
     | -- | Unwrap a named newtype (by type or constructor name).
       SENewUnwrap Name (List STy) SExpr
-    | -- | Ordinary case with scrutinee type annotation, result type, and named branches.
-      SECase SExpr STy STy (List SAlt)
-    | -- | Retained dependent case with scrutinee type annotation, result type, and named branches.
-      SECaseR SExpr STy STy (List SAltR)
-    | -- | Positional Core case with optional datatype hint, result type, and raw branch expressions.
-      SECaseRaw (Maybe Name) SExpr STy (List SExpr)
-    | -- | Positional Core retained case with optional datatype hint, index, scrutinee, refinement, result type, and raw branches.
-      SECaseRRaw (Maybe Name) STy SExpr SCo STy (List SExpr)
+    | -- | Ordinary case with scrutinee multiplicity, scrutinee type annotation, result type, and named branches.
+      SECase STy SExpr STy STy (List SAlt)
+    | -- | Retained dependent case with scrutinee multiplicity, scrutinee type annotation, result type, and named branches.
+      SECaseR STy SExpr STy STy (List SAltR)
+    | -- | Positional Core case with optional datatype hint, scrutinee multiplicity, result type, and raw branch expressions.
+      SECaseRaw (Maybe Name) STy SExpr STy (List SExpr)
+    | -- | Positional Core retained case with optional datatype hint, scrutinee multiplicity, index, scrutinee, refinement, result type, and raw branches.
+      SECaseRRaw (Maybe Name) STy STy SExpr SCo STy (List SExpr)
     | -- | Strict elimination of @Matchability@.
       SECaseMatch SExpr STy SExpr SExpr
     | -- | Strict primitive literal case with named binder per arm and default branch.
       SECaseLit SExpr STy (List SLitAlt) Name SExpr
-    | SELet Name STy SExpr SExpr
+    | SELet STy Name STy SExpr SExpr
     | SEFix Name STy SExpr
     | SEPack STy STy SExpr
-    | SEUnpack Name Name STy SExpr STy SExpr
-    | -- | Open a visible package: witness binder, payload binder, schema, witness type, payload, and body.
-      SEUnpackPack Name Name STy STy SExpr SExpr
+    | SEUnpack STy Name Name STy SExpr STy SExpr
+    | -- | Open a visible package: multiplicity, witness binder, payload binder, schema, witness type, payload, and body.
+      SEUnpackPack STy Name Name STy STy SExpr SExpr
     | -- | Unpack and scrutinize a package: witness binder, schema, package, result type, and raw arms.
       SEUnpackCase Name STy SExpr STy (List SExpr)
     | -- | Unpack two nested packages and scrutinize: outer witness, inner witness, schema, package, result type, and raw arms.

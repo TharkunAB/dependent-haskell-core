@@ -55,9 +55,9 @@ slotsPushTy :: List Slot -> Ty
 slotsPushTy [] = TMatchability
 slotsPushTy (SEx k : slots) = TAll (TTm (EMatch Unmatchable)) k (slotsPushTy slots)
 slotsPushTy (SEq (MkEqn l rt) : slots) = TCoArr l rt (slotsPushTy slots)
-slotsPushTy (SEqR (MkEqn l rt) : slots) = TArr (TTm (EMatch Unmatchable)) l (TArr (TTm (EMatch Unmatchable)) rt (slotsPushTy slots))
+slotsPushTy (SEqR (MkEqn l rt) : slots) = TArr (TTm (EMatch Unmatchable)) TMultMany l (TArr (TTm (EMatch Unmatchable)) TMultMany rt (slotsPushTy slots))
 slotsPushTy (SPrimField _ : slots) = slotsPushTy slots
-slotsPushTy (SField f : slots) = TPi Specified f (slotsPushTy slots)
+slotsPushTy (SField pi f : slots) = TPi Specified pi f (slotsPushTy slots)
 
 {- | Closed telescope type of a constructor over its datatype parameters and
 slots, used as the seed for Pico's @build_kpush_co@ (thesis, Figure 5.14).
@@ -114,8 +114,8 @@ kpushXs (SEqR _ : slots) c xs (_ : kos) es = kpushXs slots (CoCod (CoCod c)) xs 
 kpushXs (SEqR _ : _) _ _ [] _ = []
 kpushXs (SPrimField _ : slots) c xs kos (_ : es) = kpushXs slots c xs kos es
 kpushXs (SPrimField _ : _) _ _ _ [] = []
-kpushXs (SField _ : slots) c xs kos (e : es) = kpushXs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
-kpushXs (SField _ : _) _ _ _ [] = []
+kpushXs (SField _ _ : slots) c xs kos (e : es) = kpushXs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
+kpushXs (SField _ _ : _) _ _ _ [] = []
 
 {- | Equality coercions of a constructor pushed through a nominal cast via
 Pico's @build_kpush_co@ and @cast_kpush_arg@ (thesis, Section 5.9, Figure 5.14).
@@ -141,8 +141,8 @@ kpushKos (SEqR _ : slots) c xs (ko : kos) es = kpushCoRep c ko : kpushKos slots 
 kpushKos (SEqR _ : _) _ _ [] _ = []
 kpushKos (SPrimField _ : slots) c xs kos (_ : es) = kpushKos slots c xs kos es
 kpushKos (SPrimField _ : _) _ _ _ [] = []
-kpushKos (SField _ : slots) c xs kos (e : es) = kpushKos slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
-kpushKos (SField _ : _) _ _ _ [] = []
+kpushKos (SField _ _ : slots) c xs kos (e : es) = kpushKos slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
+kpushKos (SField _ _ : _) _ _ _ [] = []
 
 {- | Term fields of a constructor pushed through a nominal cast via Pico's
 @build_kpush_co@ and @cast_kpush_arg@ (thesis, Section 5.9, Figure 5.14).
@@ -168,8 +168,8 @@ kpushEs (SEqR _ : slots) c xs (_ : kos) es = kpushEs slots (CoCod (CoCod c)) xs 
 kpushEs (SEqR _ : _) _ _ [] _ = []
 kpushEs (SPrimField _ : slots) c xs kos (e : es) = e : kpushEs slots c xs kos es
 kpushEs (SPrimField _ : _) _ _ _ [] = []
-kpushEs (SField _ : slots) c xs kos (e : es) = ECast e (CoPiDom c) : kpushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
-kpushEs (SField _ : _) _ _ _ [] = []
+kpushEs (SField _ _ : slots) c xs kos (e : es) = ECast e (CoPiDom c) : kpushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es
+kpushEs (SField _ _ : _) _ _ _ [] = []
 
 -- | Transport equality evidence across a representational constructor push.
 pushEvidenceRep :: Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> RArg -> RArg
@@ -195,7 +195,7 @@ pushXsR (SEx (KCoFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
 pushXsR (SEx (KCoFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
-pushXsR (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+pushXsR (SField _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SPrimField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 
 -- | The equation coercions of a constructor pushed through a representational cast.
@@ -212,9 +212,9 @@ pushKosR (SEqR _ : slots) j rco xs k (c : kos) es kos0 es0 =
     pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushKosR (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
+pushKosR (SField _ _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SPrimField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
+pushKosR (SField _ _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
 pushKosR (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
 
 -- | The fields of a constructor pushed through a representational cast.
@@ -229,9 +229,9 @@ pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco x
 pushEsR (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
+pushEsR (SField _ _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SPrimField _ : slots) j rco xs k kos (e : es) kos0 es0 = e : pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
+pushEsR (SField _ _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
 pushEsR (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
 
 -- | The existential types of a constructor pushed through a representational cast, by tags.
@@ -291,9 +291,9 @@ applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f
 applySlots (SEqR _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
 applySlots (SEq _ : _) f _ [] _ = f
 applySlots (SEqR _ : _) f _ [] _ = f
-applySlots (SField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
-applySlots (SPrimField _ : slots) f xs kos (e : es) = applySlots slots (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
-applySlots (SField _ : _) f _ _ [] = f
+applySlots (SField _ _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
+applySlots (SPrimField _ : slots) f xs kos (e : es) = applySlots slots (EApp f (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es
+applySlots (SField _ _ : _) f _ _ [] = f
 applySlots (SPrimField _ : _) f _ _ [] = f
 
 -- | 'applySlots' on the tags of a telescope. See 'SlotTag'.
@@ -308,6 +308,6 @@ applyOrd (TagTyArr : _) f [] _ _ = f
 applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (applyEvidence f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
-applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
+applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es
 applyOrd (TagTm : _) f _ _ [] = f
 applyOrd (TagPrim : _) f _ _ [] = f

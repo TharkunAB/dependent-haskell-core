@@ -64,6 +64,7 @@ module DHCore.Dep.Surface.Semantics (
     mapMaybeRCoApp (..),
     mapMaybeRFix (..),
     mapMaybeRApp (..),
+    mapMaybeRMultMul (..),
     mapMaybeRLet (..),
     mapMaybeRUnpack (..),
     mapMaybeRCon (..),
@@ -469,7 +470,7 @@ slotTagOfSlot (SEx (KFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEx (KCoFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEq _) = TagCo
 slotTagOfSlot (SEqR _) = TagCo
-slotTagOfSlot (SField _) = TagTm
+slotTagOfSlot (SField _ _) = TagTm
 slotTagOfSlot (SPrimField _) = TagPrim
 
 -- | Kernel 'SlotTag' sequence of a resolved constructor slot telescope.
@@ -484,10 +485,10 @@ wrapRuntimeAltBody (SEx _ : slots) body = RBox (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SEq _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SEqR _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SPrimField _ : slots) body = RLam (wrapRuntimeAltBody slots body)
-wrapRuntimeAltBody (SField _ : slots) body = RLam (wrapRuntimeAltBody slots body)
+wrapRuntimeAltBody (SField _ _ : slots) body = RLam (wrapRuntimeAltBody slots body)
 
 -- | Runtime wrapper mirroring 'eraseTerm' of 'wrapCaseRAltBody'.
-wrapRuntimeAltRBody :: List Ty -> RTerm -> RTerm
+wrapRuntimeAltRBody :: List VanillaField -> RTerm -> RTerm
 wrapRuntimeAltRBody [] body = RCoLam body
 wrapRuntimeAltRBody (_ : fs) body = RLam (wrapRuntimeAltRBody fs body)
 
@@ -496,7 +497,7 @@ extendAltNameScope [] sc [] = Just sc
 extendAltNameScope (_ : slots) sc (b : bs) = extendAltNameScope slots (Just b : sc) bs
 extendAltNameScope _ _ _ = Nothing
 
-extendAltRNameScope :: List Ty -> NameScope -> List Name -> Name -> Maybe NameScope
+extendAltRNameScope :: List VanillaField -> NameScope -> List Name -> Name -> Maybe NameScope
 extendAltRNameScope [] sc [] eqNm = Just (Just eqNm : sc)
 extendAltRNameScope (_ : fs) sc (b : bs) eqNm = extendAltRNameScope fs (Just b : sc) bs eqNm
 extendAltRNameScope _ _ _ _ = Nothing
@@ -564,6 +565,12 @@ mapMaybeRApp :: Maybe RTerm -> Maybe RTerm -> Maybe RTerm
 mapMaybeRApp Nothing _ = Nothing
 mapMaybeRApp (Just _) Nothing = Nothing
 mapMaybeRApp (Just f) (Just a) = Just (RApp f a)
+
+mapMaybeRMultMul :: Maybe RTerm -> Maybe RTerm -> Maybe RTerm
+mapMaybeRMultMul Nothing _ = Nothing
+mapMaybeRMultMul (Just _) Nothing = Nothing
+mapMaybeRMultMul (Just p) (Just q) =
+    Just (RCon Zero (Succ (Succ (Succ (Succ Zero)))) (TagTm : TagTm : []) (p : q : []))
 
 mapMaybeRLet :: Maybe RTerm -> Maybe RTerm -> Maybe RTerm
 mapMaybeRLet Nothing _ = Nothing
@@ -641,7 +648,7 @@ consMaybeRuntimeAlt _ _ (Just _) Nothing = Nothing
 consMaybeRuntimeAlt cname slots (Just bodyR) (Just more) =
     Just (MkRuntimeAlt cname (wrapRuntimeAltBody slots bodyR) : more)
 
-consMaybeRuntimeAltR :: Name -> List Ty -> Maybe RTerm -> Maybe (List RuntimeAlt) -> Maybe (List RuntimeAlt)
+consMaybeRuntimeAltR :: Name -> List VanillaField -> Maybe RTerm -> Maybe (List RuntimeAlt) -> Maybe (List RuntimeAlt)
 consMaybeRuntimeAltR _ _ Nothing _ = Nothing
 consMaybeRuntimeAltR _ _ (Just _) Nothing = Nothing
 consMaybeRuntimeAltR cname fts (Just bodyR) (Just more) =
@@ -733,7 +740,7 @@ runtimeAltRStep3 ::
     List Name ->
     List Con ->
     Name ->
-    List Ty ->
+    List VanillaField ->
     SExpr ->
     List SAltR ->
     Maybe NameScope ->
@@ -752,7 +759,7 @@ runtimeAltRStep2 ::
     Name ->
     SExpr ->
     List SAltR ->
-    Maybe (List Ty) ->
+    Maybe (List VanillaField) ->
     Maybe (List RuntimeAlt)
 runtimeAltRStep2 _ _ _ _ _ _ _ _ _ Nothing = Nothing
 runtimeAltRStep2 sigEnv sc cnames cs cname binders eqNm body rest (Just fts) =
@@ -813,8 +820,11 @@ See Note [Runtime resolution and named simulation].
 runtimeResolve :: SigEnv -> NameScope -> SExpr -> Maybe RTerm
 runtimeResolve _ sc (SEVar nm) = mapMaybeRVar (lookupNameIdx nm sc)
 runtimeResolve _ _ (SEMatch mf) = Just (RCon Zero (matchFlagTag mf) [] [])
-runtimeResolve sigEnv sc (SELam nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
-runtimeResolve sigEnv sc (SELamR _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
+runtimeResolve _ _ SEMultOne = Just (RCon Zero (Succ (Succ Zero)) [] [])
+runtimeResolve _ _ SEMultMany = Just (RCon Zero (Succ (Succ (Succ Zero))) [] [])
+runtimeResolve sigEnv sc (SEMultMul se1 se2) = mapMaybeRMultMul (runtimeResolve sigEnv sc se1) (runtimeResolve sigEnv sc se2)
+runtimeResolve sigEnv sc (SELam _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
+runtimeResolve sigEnv sc (SELamR _ _ nm _ sb) = mapMaybeRLam (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SEApp sf sa) = mapMaybeRApp (runtimeResolve sigEnv sc sf) (runtimeResolve sigEnv sc sa)
 runtimeResolve sigEnv sc (SETLam nm _ sb) = mapMaybeRBox (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SETApp se _) = mapMaybeRUnbox (runtimeResolve sigEnv sc se)
@@ -824,27 +834,28 @@ runtimeResolve sigEnv sc (SECoApp se _) = mapMaybeRCoApp (runtimeResolve sigEnv 
 runtimeResolve sigEnv sc (SECoAppR se _) = mapMaybeRCoApp (runtimeResolve sigEnv sc se)
 runtimeResolve sigEnv sc (SECast se _) = runtimeResolve sigEnv sc se
 runtimeResolve sigEnv sc (SECastR se _) = runtimeResolve sigEnv sc se
+runtimeResolve sigEnv sc (SESubMult se _) = runtimeResolve sigEnv sc se
 runtimeResolve sigEnv sc (SECon cname _ sargs) =
     runtimeResolveCon sigEnv sc sargs (lookupConMeta cname (rawCons (sigEnvRaw sigEnv)))
 runtimeResolve sigEnv sc (SENewWrap _ _ se) = runtimeResolve sigEnv sc se
 runtimeResolve sigEnv sc (SENewUnwrap _ _ se) = runtimeResolve sigEnv sc se
-runtimeResolve sigEnv sc (SECase sscrut sscrutTy _ salts) =
+runtimeResolve sigEnv sc (SECase _ sscrut sscrutTy _ salts) =
     runtimeResolveCase
         sigEnv
         sc
         (runtimeResolve sigEnv sc sscrut)
         (sTyHeadCon (sigEnvRaw sigEnv) sscrutTy)
         salts
-runtimeResolve sigEnv sc (SECaseR sscrut sscrutTy _ salts) =
+runtimeResolve sigEnv sc (SECaseR _ sscrut sscrutTy _ salts) =
     runtimeResolveCaseR
         sigEnv
         sc
         (runtimeResolve sigEnv sc sscrut)
         (sTyHeadCon (sigEnvRaw sigEnv) sscrutTy)
         salts
-runtimeResolve sigEnv sc (SECaseRaw _ sscrut _ salts) =
+runtimeResolve sigEnv sc (SECaseRaw _ _ sscrut _ salts) =
     mapMaybeRCaseRaw (runtimeResolve sigEnv sc sscrut) (runtimeExprs sigEnv sc salts)
-runtimeResolve sigEnv sc (SECaseRRaw _ _ sscrut _ _ salts) =
+runtimeResolve sigEnv sc (SECaseRRaw _ _ _ sscrut _ _ salts) =
     mapMaybeRCaseRRaw (runtimeResolve sigEnv sc sscrut) (runtimeExprs sigEnv sc salts)
 runtimeResolve sigEnv sc (SECaseMatch sscrut _ sm su) =
     mapMaybeRCaseMatch (runtimeResolve sigEnv sc sscrut) (runtimeResolve sigEnv sc sm) (runtimeResolve sigEnv sc su)
@@ -854,13 +865,13 @@ runtimeResolve sigEnv sc (SECaseLit sscrut _ slalts defNm sdef) =
         (runtimeResolve sigEnv sc sscrut)
         (runtimeLitAlts sigEnv sc slalts)
         (runtimeResolve sigEnv (Just defNm : sc) sdef)
-runtimeResolve sigEnv sc (SELet nm _ se1 se2) =
+runtimeResolve sigEnv sc (SELet _ nm _ se1 se2) =
     mapMaybeRLet (runtimeResolve sigEnv sc se1) (runtimeResolve sigEnv (Just nm : sc) se2)
 runtimeResolve sigEnv sc (SEFix nm _ sb) = mapMaybeRFix (runtimeResolve sigEnv (Just nm : sc) sb)
 runtimeResolve sigEnv sc (SEPack _ _ se) = runtimeResolve sigEnv sc se
-runtimeResolve sigEnv sc (SEUnpack wnm xnm _ sp _ sbody) =
+runtimeResolve sigEnv sc (SEUnpack _ wnm xnm _ sp _ sbody) =
     mapMaybeRUnpack (runtimeResolve sigEnv sc sp) (runtimeResolve sigEnv (Just xnm : Just wnm : sc) sbody)
-runtimeResolve sigEnv sc (SEUnpackPack wnm xnm _ _ spayload sbody) =
+runtimeResolve sigEnv sc (SEUnpackPack _ wnm xnm _ _ spayload sbody) =
     mapMaybeRUnpack (runtimeResolve sigEnv sc spayload) (runtimeResolve sigEnv (Just xnm : Just wnm : sc) sbody)
 runtimeResolve sigEnv sc (SEUnpackCase wnm _ spkg _ sarms) =
     mapMaybeRUnpackCase (runtimeResolve sigEnv sc spkg) (runtimeExprs sigEnv (Just wnm : sc) sarms)
@@ -892,32 +903,35 @@ lookupVarNamesAcc nm idx (MkScopeEntry (Just x) _ : rest) j tr eq = case sameNam
     False -> lookupVarNamesAcc nm (Succ idx) rest j tr eq
 
 eraseWrapCaseAltBody ::
-    foreach (slots :: List Slot) (env :: List Arg) (r :: Ty) (body :: Expr) ->
-    eraseTerm (wrapCaseAltBody slots env r body) :~: wrapRuntimeAltBody slots (eraseTerm body)
-eraseWrapCaseAltBody [] _ _ _ = Refl
-eraseWrapCaseAltBody (SEx _ : slots) env r body =
-    case eraseWrapCaseAltBody slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
+    foreach (q :: Ty) (slots :: List Slot) (env :: List Arg) (r :: Ty) (body :: Expr) ->
+    eraseTerm (wrapCaseAltBody q slots env r body) :~: wrapRuntimeAltBody slots (eraseTerm body)
+eraseWrapCaseAltBody _ [] _ _ _ = Refl
+eraseWrapCaseAltBody q (SEx _ : slots) env r body =
+    case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
-eraseWrapCaseAltBody (SEq (MkEqn _ _) : slots) env r body =
-    case eraseWrapCaseAltBody slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
+eraseWrapCaseAltBody q (SEq (MkEqn _ _) : slots) env r body =
+    case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
-eraseWrapCaseAltBody (SEqR (MkEqn _ _) : slots) env r body =
-    case eraseWrapCaseAltBody slots (shiftArgs Zero env) (shiftTy Zero r) body of
+eraseWrapCaseAltBody q (SEqR (MkEqn _ _) : slots) env r body =
+    case eraseWrapCaseAltBody (shiftTy Zero q) slots (shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
-eraseWrapCaseAltBody (SPrimField _ : slots) env r body =
-    case eraseWrapCaseAltBody slots (shiftArgs Zero env) (shiftTy Zero r) body of
+eraseWrapCaseAltBody q (SPrimField _ : slots) env r body =
+    case eraseWrapCaseAltBody (shiftTy Zero q) slots (shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
-eraseWrapCaseAltBody (SField _ : slots) env r body =
-    case freshFlagTy Zero (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
-        True -> case eraseWrapCaseAltBody slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of Refl -> Refl
-        False -> case eraseWrapCaseAltBody slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of Refl -> Refl
+eraseWrapCaseAltBody q (SField _ _ : slots) env r body =
+    case inspect
+        (freshFlagTy Zero)
+        (galtTy slots (slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env)) (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
+        Reveal True Refl -> case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of Refl -> Refl
+        Reveal False Refl -> case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of Refl -> Refl
 
 eraseWrapCaseRAltBody ::
-    foreach (d :: Nat) (j :: Nat) (fs :: List Ty) (env :: List Arg) (idxTy :: Ty) (ts :: List Ty) (acc :: List Ty) (body :: Expr) ->
-    eraseTerm (wrapCaseRAltBody d j fs env idxTy ts acc body) :~: wrapRuntimeAltRBody fs (eraseTerm body)
-eraseWrapCaseRAltBody _ _ [] _ _ _ _ _ = Refl
-eraseWrapCaseRAltBody d j (_ : fs) env idxTy ts acc body =
+    foreach (q :: Ty) (d :: Nat) (j :: Nat) (fs :: List VanillaField) (env :: List Arg) (idxTy :: Ty) (ts :: List Ty) (acc :: List Ty) (body :: Expr) ->
+    eraseTerm (wrapCaseRAltBody q d j fs env idxTy ts acc body) :~: wrapRuntimeAltRBody fs (eraseTerm body)
+eraseWrapCaseRAltBody _ _ _ [] _ _ _ _ _ = Refl
+eraseWrapCaseRAltBody q d j (MkVanillaField _ _ : fs) env idxTy ts acc body =
     case eraseWrapCaseRAltBody
+        (shiftTy Zero q)
         d
         j
         fs
@@ -939,7 +953,7 @@ extendAltScopeNames _ [] _ (_ : _) _ eq = case eq of {}
 extendAltScopeNames _ (_ : _) _ [] _ eq = case eq of {}
 
 extendAltRScopeNames ::
-    foreach (cname :: Name) (fs :: List Ty) (sc :: Scope) (bs :: List Name) (eqNm :: Name) (sc' :: Scope) ->
+    foreach (cname :: Name) (fs :: List VanillaField) (sc :: Scope) (bs :: List Name) (eqNm :: Name) (sc' :: Scope) ->
     extendAltRScope cname fs sc bs eqNm :~: ElabOk sc' ->
     extendAltRNameScope fs (scopeNames sc) bs eqNm :~: Just (scopeNames sc')
 extendAltRScopeNames _ [] _ [] _ _ eq = case eq of Refl -> Refl
@@ -1106,10 +1120,10 @@ resConArgsWithRuntime sigEnv sc cname (TagPrim : tags) (SArgTm se : args) =
 resConArgsWithRuntime _ _ cname _ _ = ElabErr (ErrConArgMismatch cname)
 
 resAltsWithRuntime ::
-    foreach (sigEnv :: SigEnv) (sc :: Scope) (cnames :: List Name) (cs :: List Con) (tyEnv :: List Arg) (resTy' :: Ty) (salts :: List SAlt) ->
+    foreach (sigEnv :: SigEnv) (sc :: Scope) (q :: Ty) (cnames :: List Name) (cs :: List Con) (tyEnv :: List Arg) (resTy' :: Ty) (salts :: List SAlt) ->
     ElabResult (AltsWithRuntime sigEnv sc cnames cs salts)
-resAltsWithRuntime _ _ _ _ _ _ [] = ElabOk (MkAltsWithRuntime [] Refl)
-resAltsWithRuntime sigEnv sc cnames cs tyEnv resTy' (SAlt cname binders body : rest) =
+resAltsWithRuntime _ _ _ _ _ _ _ [] = ElabOk (MkAltsWithRuntime [] Refl)
+resAltsWithRuntime sigEnv sc q cnames cs tyEnv resTy' (SAlt cname binders body : rest) =
     case inspect (findConSpec cname Zero cnames) cs of
         Reveal Nothing _ -> ElabErr (ErrUnknownCon cname)
         Reveal (Just (MkConSpec _ slots)) eqSpec ->
@@ -1119,26 +1133,26 @@ resAltsWithRuntime sigEnv sc cnames cs tyEnv resTy' (SAlt cname binders body : r
                     case resolveExprWithRuntime sigEnv bodySc body of
                         ElabErr err -> ElabErr err
                         ElabOk (MkResolvedExprWithRuntime body' eqBody) ->
-                            case resAltsWithRuntime sigEnv sc cnames cs tyEnv resTy' rest of
+                            case resAltsWithRuntime sigEnv sc q cnames cs tyEnv resTy' rest of
                                 ElabErr err -> ElabErr err
                                 ElabOk (MkAltsWithRuntime more eqMore) ->
                                     case eqSpec of
                                         Refl -> case extendAltScopeNames cname slots sc binders bodySc eqExt of
                                             Refl -> case eqBody of
-                                                Refl -> case eraseWrapCaseAltBody slots tyEnv resTy' body' of
+                                                Refl -> case eraseWrapCaseAltBody q slots tyEnv resTy' body' of
                                                     Refl -> case eqMore of
                                                         Refl ->
                                                             ElabOk
                                                                 ( MkAltsWithRuntime
-                                                                    (MkResolvedAlt cname (wrapCaseAltBody slots tyEnv resTy' body') : more)
+                                                                    (MkResolvedAlt cname (wrapCaseAltBody q slots tyEnv resTy' body') : more)
                                                                     Refl
                                                                 )
 
 resAltRsWithRuntime ::
-    foreach (sigEnv :: SigEnv) (sc :: Scope) (d :: Nat) (idxTy :: Ty) (ts :: List Ty) (cnames :: List Name) (cs :: List Con) (salts :: List SAltR) ->
+    foreach (sigEnv :: SigEnv) (sc :: Scope) (q :: Ty) (d :: Nat) (idxTy :: Ty) (ts :: List Ty) (cnames :: List Name) (cs :: List Con) (salts :: List SAltR) ->
     ElabResult (AltRsWithRuntime sigEnv sc cnames cs salts)
-resAltRsWithRuntime _ _ _ _ _ _ _ [] = ElabOk (MkAltRsWithRuntime [] Refl)
-resAltRsWithRuntime sigEnv sc d idxTy ts cnames cs (SAltR cname binders eqNm body : rest) =
+resAltRsWithRuntime _ _ _ _ _ _ _ _ [] = ElabOk (MkAltRsWithRuntime [] Refl)
+resAltRsWithRuntime sigEnv sc q d idxTy ts cnames cs (SAltR cname binders eqNm body : rest) =
     case inspect (findConSpec cname Zero cnames) cs of
         Reveal Nothing _ -> ElabErr (ErrUnknownCon cname)
         Reveal (Just (MkConSpec j slots)) eqSpec ->
@@ -1151,19 +1165,19 @@ resAltRsWithRuntime sigEnv sc d idxTy ts cnames cs (SAltR cname binders eqNm bod
                             case resolveExprWithRuntime sigEnv bodySc body of
                                 ElabErr err -> ElabErr err
                                 ElabOk (MkResolvedExprWithRuntime body' eqBody) ->
-                                    case resAltRsWithRuntime sigEnv sc d idxTy ts cnames cs rest of
+                                    case resAltRsWithRuntime sigEnv sc q d idxTy ts cnames cs rest of
                                         ElabErr err -> ElabErr err
                                         ElabOk (MkAltRsWithRuntime more eqMore) ->
                                             case eqSpec of
                                                 Refl -> case eqFts of
                                                     Refl -> case extendAltRScopeNames cname fts sc binders eqNm bodySc eqExt of
                                                         Refl -> case eqBody of
-                                                            Refl -> case eraseWrapCaseRAltBody d j fts (tyArgs (revTys ts)) idxTy ts [] body' of
+                                                            Refl -> case eraseWrapCaseRAltBody q d j fts (tyArgs (revTys ts)) idxTy ts [] body' of
                                                                 Refl -> case eqMore of
                                                                     Refl ->
                                                                         ElabOk
                                                                             ( MkAltRsWithRuntime
-                                                                                (MkResolvedAlt cname (wrapCaseRAltBody d j fts (tyArgs (revTys ts)) idxTy ts [] body') : more)
+                                                                                (MkResolvedAlt cname (wrapCaseRAltBody q d j fts (tyArgs (revTys ts)) idxTy ts [] body') : more)
                                                                                 Refl
                                                                             )
 
@@ -1218,18 +1232,31 @@ resolveExprWithRuntime _ sc (SEVar nm) = case inspect (lookupVar nm) sc of
         case lookupVarNamesAcc nm Zero sc idx tr eqFound of
             Refl -> ElabOk (MkResolvedExprWithRuntime (EVar idx) Refl)
 resolveExprWithRuntime _ _ (SEMatch mf) = ElabOk (MkResolvedExprWithRuntime (EMatch mf) Refl)
-resolveExprWithRuntime sigEnv sc (SELam nm sa sb) = case resolveTy sigEnv sc sa of
+resolveExprWithRuntime _ _ SEMultOne = ElabOk (MkResolvedExprWithRuntime EMultOne Refl)
+resolveExprWithRuntime _ _ SEMultMany = ElabOk (MkResolvedExprWithRuntime EMultMany Refl)
+resolveExprWithRuntime sigEnv sc (SEMultMul se1 se2) = case resolveExprWithRuntime sigEnv sc se1 of
     ElabErr err -> ElabErr err
-    ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+    ElabOk (MkResolvedExprWithRuntime e1 eq1) -> case resolveExprWithRuntime sigEnv sc se2 of
         ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
-            Refl -> ElabOk (MkResolvedExprWithRuntime (ELam a b) Refl)
-resolveExprWithRuntime sigEnv sc (SELamR vis nm sa sb) = case resolveTy sigEnv sc sa of
+        ElabOk (MkResolvedExprWithRuntime e2 eq2) -> case eq1 of
+            Refl -> case eq2 of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (EMultMul e1 e2) Refl)
+resolveExprWithRuntime sigEnv sc (SELam smp nm sa sb) = case resolveTy sigEnv sc smp of
     ElabErr err -> ElabErr err
-    ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+    ElabOk mp -> case resolveTy sigEnv sc sa of
         ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
-            Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR vis a b) Refl)
+        ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELam mp a b) Refl)
+resolveExprWithRuntime sigEnv sc (SELamR vis smp nm sa sb) = case resolveTy sigEnv sc smp of
+    ElabErr err -> ElabErr err
+    ElabOk mp -> case resolveTy sigEnv sc sa of
+        ElabErr err -> ElabErr err
+        ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR vis mp a b) Refl)
 resolveExprWithRuntime sigEnv sc (SEApp sf sa) = case resolveExprWithRuntime sigEnv sc sf of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime f eqF) -> case resolveExprWithRuntime sigEnv sc sa of
@@ -1287,6 +1314,11 @@ resolveExprWithRuntime sigEnv sc (SECastR se sr) = case resolveExprWithRuntime s
     ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveRCo sigEnv sc sr of
         ElabErr err -> ElabErr err
         ElabOk r -> ElabOk (MkResolvedExprWithRuntime (ECastR e r) eqE)
+resolveExprWithRuntime sigEnv sc (SESubMult se ssc) = case resolveExprWithRuntime sigEnv sc se of
+    ElabErr err -> ElabErr err
+    ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveSubMultCo sigEnv sc ssc of
+        ElabErr err -> ElabErr err
+        ElabOk sc' -> ElabOk (MkResolvedExprWithRuntime (ESubMult e sc') eqE)
 resolveExprWithRuntime sigEnv sc (SECon cname sts sargs) =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing _ -> ElabErr (ErrUnknownCon cname)
@@ -1318,101 +1350,109 @@ resolveExprWithRuntime sigEnv sc (SENewUnwrap nm sts se) =
                 ElabErr err -> ElabErr err
                 ElabOk (MkResolvedExprWithRuntime e eqE) ->
                     ElabOk (MkResolvedExprWithRuntime (ECastR e (RCoNew d ts)) eqE)
-resolveExprWithRuntime sigEnv sc (SECase sscrut sscrutTy sresTy salts) =
-    case resolveExprWithRuntime sigEnv sc sscrut of
+resolveExprWithRuntime sigEnv sc (SECase sq sscrut sscrutTy sresTy salts) =
+    case resolveTy sigEnv sc sq of
         ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sscrutTy of
+        ElabOk q -> case resolveExprWithRuntime sigEnv sc sscrut of
             ElabErr err -> ElabErr err
-            ElabOk scrutTy -> case resolveTy sigEnv sc sresTy of
+            ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sscrutTy of
                 ElabErr err -> ElabErr err
-                ElabOk resTy' -> case tConSpine scrutTy of
-                    NoConSpine -> ElabErr ErrBadCaseScrutTy
-                    IsCastSpine -> ElabErr ErrBadCaseScrutTy
-                    IsConSpine d ts -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
-                        Reveal Nothing _ -> ElabErr ErrBadCaseScrutTy
-                        Reveal (Just d') eqHead -> case sameNat d d' of
-                            False -> ElabErr ErrBadCaseScrutTy
-                            True -> case sameNatTrue d d' Refl of
-                                Refl -> case inspect (lookupDeclAt (sigEnvSig sigEnv)) d of
-                                    Reveal (Just (MkDecl _ cs)) eqDecl ->
-                                        case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
-                                            Reveal (Just (MkTypeMeta _ _ DeclData cnames)) eqMeta ->
-                                                case resAltsWithRuntime sigEnv sc cnames cs (tyArgs (revTys ts)) resTy' salts of
-                                                    ElabErr err -> ElabErr err
-                                                    ElabOk (MkAltsWithRuntime resolved eqAlts) ->
-                                                        case orderResolvedAltsWithRuntime cnames resolved of
-                                                            ElabErr err -> ElabErr err
-                                                            ElabOk (MkOrderedAltsWithRuntime alts eqOrd) ->
-                                                                case eqScrut of
-                                                                    Refl -> case eqHead of
-                                                                        Refl -> case eqDecl of
-                                                                            Refl -> case eqMeta of
-                                                                                Refl -> case eqAlts of
-                                                                                    Refl -> case eqOrd of
-                                                                                        Refl -> ElabOk (MkResolvedExprWithRuntime (ECase scrut resTy' alts) Refl)
-                                            _ -> ElabErr ErrBadCaseScrutTy
-                                    _ -> ElabErr ErrBadCaseScrutTy
-resolveExprWithRuntime sigEnv sc (SECaseR sscrut sscrutTy sresTy salts) =
-    case resolveExprWithRuntime sigEnv sc sscrut of
-        ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sscrutTy of
-            ElabErr err -> ElabErr err
-            ElabOk scrutTy -> case resolveTy sigEnv sc sresTy of
-                ElabErr err -> ElabErr err
-                ElabOk resTy' -> case tConSpine scrutTy of
-                    NoConSpine -> ElabErr ErrBadCaseScrutTy
-                    IsCastSpine -> ElabErr ErrBadCaseScrutTy
-                    IsConSpine d ts -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
-                        Reveal Nothing _ -> ElabErr ErrBadCaseScrutTy
-                        Reveal (Just d') eqHead -> case sameNat d d' of
-                            False -> ElabErr ErrBadCaseScrutTy
-                            True -> case sameNatTrue d d' Refl of
-                                Refl -> case inspect (lookupDeclAt (sigEnvSig sigEnv)) d of
-                                    Reveal (Just (MkDecl _ cs)) eqDecl ->
-                                        case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
-                                            Reveal (Just (MkTypeMeta _ _ DeclData cnames)) eqMeta ->
-                                                case resAltRsWithRuntime sigEnv sc d (reflect scrut) ts cnames cs salts of
-                                                    ElabErr err -> ElabErr err
-                                                    ElabOk (MkAltRsWithRuntime resolved eqAlts) ->
-                                                        case orderResolvedAltsWithRuntime cnames resolved of
-                                                            ElabErr err -> ElabErr err
-                                                            ElabOk (MkOrderedAltsWithRuntime alts eqOrd) ->
-                                                                case eqScrut of
-                                                                    Refl -> case eqHead of
-                                                                        Refl -> case eqDecl of
-                                                                            Refl -> case eqMeta of
-                                                                                Refl -> case eqAlts of
-                                                                                    Refl -> case eqOrd of
-                                                                                        Refl ->
-                                                                                            ElabOk
-                                                                                                ( MkResolvedExprWithRuntime
-                                                                                                    (ECaseR (reflect scrut) scrut (CoRefl (reflect scrut)) resTy' alts)
-                                                                                                    Refl
-                                                                                                )
-                                            _ -> ElabErr ErrBadCaseScrutTy
-                                    _ -> ElabErr ErrBadCaseScrutTy
-resolveExprWithRuntime sigEnv sc (SECaseRaw _ sscrut sresTy salts) = case resolveExprWithRuntime sigEnv sc sscrut of
-    ElabErr err -> ElabErr err
-    ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sresTy of
-        ElabErr err -> ElabErr err
-        ElabOk resTy' -> case resExprsWithRuntime sigEnv sc salts of
-            ElabErr err -> ElabErr err
-            ElabOk (MkExprsWithRuntime alts eqAlts) -> case eqScrut of
-                Refl -> case eqAlts of
-                    Refl -> ElabOk (MkResolvedExprWithRuntime (ECase scrut resTy' alts) Refl)
-resolveExprWithRuntime sigEnv sc (SECaseRRaw _ sidx sscrut sco sresTy salts) = case resolveTy sigEnv sc sidx of
-    ElabErr err -> ElabErr err
-    ElabOk idx -> case resolveExprWithRuntime sigEnv sc sscrut of
-        ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveCo sigEnv sc sco of
-            ElabErr err -> ElabErr err
-            ElabOk co -> case resolveTy sigEnv sc sresTy of
-                ElabErr err -> ElabErr err
-                ElabOk resTy' -> case resExprsWithRuntime sigEnv sc salts of
+                ElabOk scrutTy -> case resolveTy sigEnv sc sresTy of
                     ElabErr err -> ElabErr err
-                    ElabOk (MkExprsWithRuntime alts eqAlts) -> case eqScrut of
-                        Refl -> case eqAlts of
-                            Refl -> ElabOk (MkResolvedExprWithRuntime (ECaseR idx scrut co resTy' alts) Refl)
+                    ElabOk resTy' -> case tConSpine scrutTy of
+                        NoConSpine -> ElabErr ErrBadCaseScrutTy
+                        IsCastSpine -> ElabErr ErrBadCaseScrutTy
+                        IsConSpine d ts -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
+                            Reveal Nothing _ -> ElabErr ErrBadCaseScrutTy
+                            Reveal (Just d') eqHead -> case sameNat d d' of
+                                False -> ElabErr ErrBadCaseScrutTy
+                                True -> case sameNatTrue d d' Refl of
+                                    Refl -> case inspect (lookupDeclAt (sigEnvSig sigEnv)) d of
+                                        Reveal (Just (MkDecl _ cs)) eqDecl ->
+                                            case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
+                                                Reveal (Just (MkTypeMeta _ _ DeclData cnames)) eqMeta ->
+                                                    case resAltsWithRuntime sigEnv sc q cnames cs (tyArgs (revTys ts)) resTy' salts of
+                                                        ElabErr err -> ElabErr err
+                                                        ElabOk (MkAltsWithRuntime resolved eqAlts) ->
+                                                            case orderResolvedAltsWithRuntime cnames resolved of
+                                                                ElabErr err -> ElabErr err
+                                                                ElabOk (MkOrderedAltsWithRuntime alts eqOrd) ->
+                                                                    case eqScrut of
+                                                                        Refl -> case eqHead of
+                                                                            Refl -> case eqDecl of
+                                                                                Refl -> case eqMeta of
+                                                                                    Refl -> case eqAlts of
+                                                                                        Refl -> case eqOrd of
+                                                                                            Refl -> ElabOk (MkResolvedExprWithRuntime (ECase q scrut resTy' alts) Refl)
+                                                _ -> ElabErr ErrBadCaseScrutTy
+                                        _ -> ElabErr ErrBadCaseScrutTy
+resolveExprWithRuntime sigEnv sc (SECaseR sq sscrut sscrutTy sresTy salts) =
+    case resolveTy sigEnv sc sq of
+        ElabErr err -> ElabErr err
+        ElabOk q -> case resolveExprWithRuntime sigEnv sc sscrut of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sscrutTy of
+                ElabErr err -> ElabErr err
+                ElabOk scrutTy -> case resolveTy sigEnv sc sresTy of
+                    ElabErr err -> ElabErr err
+                    ElabOk resTy' -> case tConSpine scrutTy of
+                        NoConSpine -> ElabErr ErrBadCaseScrutTy
+                        IsCastSpine -> ElabErr ErrBadCaseScrutTy
+                        IsConSpine d ts -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
+                            Reveal Nothing _ -> ElabErr ErrBadCaseScrutTy
+                            Reveal (Just d') eqHead -> case sameNat d d' of
+                                False -> ElabErr ErrBadCaseScrutTy
+                                True -> case sameNatTrue d d' Refl of
+                                    Refl -> case inspect (lookupDeclAt (sigEnvSig sigEnv)) d of
+                                        Reveal (Just (MkDecl _ cs)) eqDecl ->
+                                            case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
+                                                Reveal (Just (MkTypeMeta _ _ DeclData cnames)) eqMeta ->
+                                                    case resAltRsWithRuntime sigEnv sc q d (reflect scrut) ts cnames cs salts of
+                                                        ElabErr err -> ElabErr err
+                                                        ElabOk (MkAltRsWithRuntime resolved eqAlts) ->
+                                                            case orderResolvedAltsWithRuntime cnames resolved of
+                                                                ElabErr err -> ElabErr err
+                                                                ElabOk (MkOrderedAltsWithRuntime alts eqOrd) ->
+                                                                    case eqScrut of
+                                                                        Refl -> case eqHead of
+                                                                            Refl -> case eqDecl of
+                                                                                Refl -> case eqMeta of
+                                                                                    Refl -> case eqAlts of
+                                                                                        Refl -> case eqOrd of
+                                                                                            Refl ->
+                                                                                                ElabOk
+                                                                                                    ( MkResolvedExprWithRuntime
+                                                                                                        (ECaseR q (reflect scrut) scrut (CoRefl (reflect scrut)) resTy' alts)
+                                                                                                        Refl
+                                                                                                    )
+                                                _ -> ElabErr ErrBadCaseScrutTy
+                                        _ -> ElabErr ErrBadCaseScrutTy
+resolveExprWithRuntime sigEnv sc (SECaseRaw _ sq sscrut sresTy salts) = case resolveTy sigEnv sc sq of
+    ElabErr err -> ElabErr err
+    ElabOk q -> case resolveExprWithRuntime sigEnv sc sscrut of
+        ElabErr err -> ElabErr err
+        ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sresTy of
+            ElabErr err -> ElabErr err
+            ElabOk resTy' -> case resExprsWithRuntime sigEnv sc salts of
+                ElabErr err -> ElabErr err
+                ElabOk (MkExprsWithRuntime alts eqAlts) -> case eqScrut of
+                    Refl -> case eqAlts of
+                        Refl -> ElabOk (MkResolvedExprWithRuntime (ECase q scrut resTy' alts) Refl)
+resolveExprWithRuntime sigEnv sc (SECaseRRaw _ sq sidx sscrut sco sresTy salts) = case resolveTy sigEnv sc sq of
+    ElabErr err -> ElabErr err
+    ElabOk q -> case resolveTy sigEnv sc sidx of
+        ElabErr err -> ElabErr err
+        ElabOk idx -> case resolveExprWithRuntime sigEnv sc sscrut of
+            ElabErr err -> ElabErr err
+            ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveCo sigEnv sc sco of
+                ElabErr err -> ElabErr err
+                ElabOk co -> case resolveTy sigEnv sc sresTy of
+                    ElabErr err -> ElabErr err
+                    ElabOk resTy' -> case resExprsWithRuntime sigEnv sc salts of
+                        ElabErr err -> ElabErr err
+                        ElabOk (MkExprsWithRuntime alts eqAlts) -> case eqScrut of
+                            Refl -> case eqAlts of
+                                Refl -> ElabOk (MkResolvedExprWithRuntime (ECaseR q idx scrut co resTy' alts) Refl)
 resolveExprWithRuntime sigEnv sc (SECaseMatch sscrut sresTy sm su) = case resolveExprWithRuntime sigEnv sc sscrut of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime scrut eqScrut) -> case resolveTy sigEnv sc sresTy of
@@ -1439,15 +1479,17 @@ resolveExprWithRuntime sigEnv sc (SECaseLit sscrut sresTy slalts defNm sdef) =
                             Refl -> case eqArms of
                                 Refl -> case eqDef of
                                     Refl -> ElabOk (MkResolvedExprWithRuntime (ECaseLit scrut resTy' (litAltKeys slalts) arms def) Refl)
-resolveExprWithRuntime sigEnv sc (SELet nm sa se1 se2) = case resolveTy sigEnv sc sa of
+resolveExprWithRuntime sigEnv sc (SELet smp nm sa se1 se2) = case resolveTy sigEnv sc smp of
     ElabErr err -> ElabErr err
-    ElabOk a -> case resolveExprWithRuntime sigEnv sc se1 of
+    ElabOk mp -> case resolveTy sigEnv sc sa of
         ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime e1 eqE1) -> case resolveExprWithRuntime sigEnv (pushName nm sc) se2 of
+        ElabOk a -> case resolveExprWithRuntime sigEnv sc se1 of
             ElabErr err -> ElabErr err
-            ElabOk (MkResolvedExprWithRuntime e2 eqE2) -> case eqE1 of
-                Refl -> case eqE2 of
-                    Refl -> ElabOk (MkResolvedExprWithRuntime (ELet a e1 e2) Refl)
+            ElabOk (MkResolvedExprWithRuntime e1 eqE1) -> case resolveExprWithRuntime sigEnv (pushName nm sc) se2 of
+                ElabErr err -> ElabErr err
+                ElabOk (MkResolvedExprWithRuntime e2 eqE2) -> case eqE1 of
+                    Refl -> case eqE2 of
+                        Refl -> ElabOk (MkResolvedExprWithRuntime (ELet mp a e1 e2) Refl)
 resolveExprWithRuntime sigEnv sc (SEFix nm sa sb) = case resolveTy sigEnv sc sa of
     ElabErr err -> ElabErr err
     ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
@@ -1462,29 +1504,33 @@ resolveExprWithRuntime sigEnv sc (SEPack sschema sw se) = case resolveTy sigEnv 
             ElabErr err -> ElabErr err
             ElabOk (MkResolvedExprWithRuntime e eqE) ->
                 ElabOk (MkResolvedExprWithRuntime (EPack schema w e) eqE)
-resolveExprWithRuntime sigEnv sc (SEUnpack wnm xnm sschema sp sr sbody) = case resolveTy sigEnv sc sschema of
+resolveExprWithRuntime sigEnv sc (SEUnpack sq wnm xnm sschema sp sr sbody) = case resolveTy sigEnv sc sq of
     ElabErr err -> ElabErr err
-    ElabOk schema -> case resolveExprWithRuntime sigEnv sc sp of
+    ElabOk q -> case resolveTy sigEnv sc sschema of
         ElabErr err -> ElabErr err
-        ElabOk (MkResolvedExprWithRuntime p eqP) -> case resolveTy sigEnv sc sr of
+        ElabOk schema -> case resolveExprWithRuntime sigEnv sc sp of
             ElabErr err -> ElabErr err
-            ElabOk r -> case resolveExprWithRuntime sigEnv (pushName xnm (pushName wnm sc)) sbody of
+            ElabOk (MkResolvedExprWithRuntime p eqP) -> case resolveTy sigEnv sc sr of
                 ElabErr err -> ElabErr err
-                ElabOk (MkResolvedExprWithRuntime body eqBody) -> case eqP of
-                    Refl -> case eqBody of
-                        Refl -> ElabOk (MkResolvedExprWithRuntime (EUnpack schema p r body) Refl)
-resolveExprWithRuntime sigEnv sc (SEUnpackPack wnm xnm sschema sw spayload sbody) = case resolveTy sigEnv sc sschema of
-    ElabErr err -> ElabErr err
-    ElabOk schema -> case resolveTy sigEnv sc sw of
-        ElabErr err -> ElabErr err
-        ElabOk w -> case resolveExprWithRuntime sigEnv sc spayload of
-            ElabErr err -> ElabErr err
-            ElabOk (MkResolvedExprWithRuntime payload eqP) ->
-                case resolveExprWithRuntime sigEnv (pushName xnm (pushName wnm sc)) sbody of
+                ElabOk r -> case resolveExprWithRuntime sigEnv (pushName xnm (pushName wnm sc)) sbody of
                     ElabErr err -> ElabErr err
                     ElabOk (MkResolvedExprWithRuntime body eqBody) -> case eqP of
                         Refl -> case eqBody of
-                            Refl -> ElabOk (MkResolvedExprWithRuntime (EUnpackPack schema w payload body) Refl)
+                            Refl -> ElabOk (MkResolvedExprWithRuntime (EUnpack q schema p r body) Refl)
+resolveExprWithRuntime sigEnv sc (SEUnpackPack sq wnm xnm sschema sw spayload sbody) = case resolveTy sigEnv sc sq of
+    ElabErr err -> ElabErr err
+    ElabOk q -> case resolveTy sigEnv sc sschema of
+        ElabErr err -> ElabErr err
+        ElabOk schema -> case resolveTy sigEnv sc sw of
+            ElabErr err -> ElabErr err
+            ElabOk w -> case resolveExprWithRuntime sigEnv sc spayload of
+                ElabErr err -> ElabErr err
+                ElabOk (MkResolvedExprWithRuntime payload eqP) ->
+                    case resolveExprWithRuntime sigEnv (pushName xnm (pushName wnm sc)) sbody of
+                        ElabErr err -> ElabErr err
+                        ElabOk (MkResolvedExprWithRuntime body eqBody) -> case eqP of
+                            Refl -> case eqBody of
+                                Refl -> ElabOk (MkResolvedExprWithRuntime (EUnpackPack q schema w payload body) Refl)
 resolveExprWithRuntime sigEnv sc (SEUnpackCase wnm sschema spkg sr sarms) = case resolveTy sigEnv sc sschema of
     ElabErr err -> ElabErr err
     ElabOk schema -> case resolveExprWithRuntime sigEnv sc spkg of
@@ -1788,13 +1834,13 @@ wrapAltClosed (SEqR _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed (SPrimField _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
-wrapAltClosed (SField _ : slots) sc (b : bs) bodySc bodyR eq cb =
+wrapAltClosed (SField _ _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed [] _ (_ : _) _ _ eq _ = case eq of {}
 wrapAltClosed (_ : _) _ [] _ _ eq _ = case eq of {}
 
 wrapAltRClosed ::
-    foreach (fs :: List Ty) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) (bodyR :: RTerm) ->
+    foreach (fs :: List VanillaField) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) (bodyR :: RTerm) ->
     extendAltRNameScope fs sc bs eqNm :~: Just bodySc ->
     ClosedRAt (lenNameScope bodySc) bodyR ->
     ClosedRAt (lenNameScope sc) (wrapRuntimeAltRBody fs bodyR)
@@ -1926,10 +1972,18 @@ runtimeResolveClosed _ sc (SEVar nm) _ eq = case lookupNameIdx nm sc of
     Nothing -> case eq of {}
     Just idx -> case eq of Refl -> CRVar (lookupNameIdxBound nm Zero sc idx Refl)
 runtimeResolveClosed _ _ (SEMatch _) _ eq = case eq of Refl -> CRCon CRsNil
-runtimeResolveClosed sigEnv sc (SELam nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+runtimeResolveClosed _ _ SEMultOne _ eq = case eq of Refl -> CRCon CRsNil
+runtimeResolveClosed _ _ SEMultMany _ eq = case eq of Refl -> CRCon CRsNil
+runtimeResolveClosed sigEnv sc (SEMultMul se1 se2) _ eq = case runtimeResolve sigEnv sc se1 of
+    Nothing -> case eq of {}
+    Just r1 -> case runtimeResolve sigEnv sc se2 of
+        Nothing -> case eq of {}
+        Just r2 -> case eq of
+            Refl -> CRCon (CRsCons (runtimeResolveClosed sigEnv sc se1 r1 Refl) (CRsCons (runtimeResolveClosed sigEnv sc se2 r2 Refl) CRsNil))
+runtimeResolveClosed sigEnv sc (SELam _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
-runtimeResolveClosed sigEnv sc (SELamR _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
+runtimeResolveClosed sigEnv sc (SELamR _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRLam (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 runtimeResolveClosed sigEnv sc (SEApp sf sa) _ eq = case runtimeResolve sigEnv sc sf of
@@ -1958,6 +2012,7 @@ runtimeResolveClosed sigEnv sc (SECoAppR se _) _ eq = case runtimeResolve sigEnv
     Just e -> case eq of Refl -> CRCoApp (runtimeResolveClosed sigEnv sc se e Refl)
 runtimeResolveClosed sigEnv sc (SECast se _) r eq = runtimeResolveClosed sigEnv sc se r eq
 runtimeResolveClosed sigEnv sc (SECastR se _) r eq = runtimeResolveClosed sigEnv sc se r eq
+runtimeResolveClosed sigEnv sc (SESubMult se _) r eq = runtimeResolveClosed sigEnv sc se r eq
 runtimeResolveClosed sigEnv sc (SECon cname _ sargs) _ eq =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eq of {}
@@ -1967,7 +2022,7 @@ runtimeResolveClosed sigEnv sc (SECon cname _ sargs) _ eq =
             Reveal (Just es) Refl -> case eq of Refl -> CRCon (runtimeConArgsClosed sigEnv sc tags sargs es Refl)
 runtimeResolveClosed sigEnv sc (SENewWrap _ _ se) r eq = runtimeResolveClosed sigEnv sc se r eq
 runtimeResolveClosed sigEnv sc (SENewUnwrap _ _ se) r eq = runtimeResolveClosed sigEnv sc se r eq
-runtimeResolveClosed sigEnv sc (SECase sscrut sscrutTy _ salts) _ eq =
+runtimeResolveClosed sigEnv sc (SECase _ sscrut sscrutTy _ salts) _ eq =
     case inspect (runtimeResolve sigEnv sc) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -1991,7 +2046,7 @@ runtimeResolveClosed sigEnv sc (SECase sscrut sscrutTy _ salts) _ eq =
                                         CRCase
                                             (runtimeResolveClosed sigEnv sc sscrut scrut Refl)
                                             (orderRuntimeAltsClosed (lenNameScope sc) cnames resolved alts (runtimeAltsClosed sigEnv sc cnames cs salts resolved Refl) Refl)
-runtimeResolveClosed sigEnv sc (SECaseR sscrut sscrutTy _ salts) _ eq =
+runtimeResolveClosed sigEnv sc (SECaseR _ sscrut sscrutTy _ salts) _ eq =
     case inspect (runtimeResolve sigEnv sc) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -2015,13 +2070,13 @@ runtimeResolveClosed sigEnv sc (SECaseR sscrut sscrutTy _ salts) _ eq =
                                         CRCaseR
                                             (runtimeResolveClosed sigEnv sc sscrut scrut Refl)
                                             (orderRuntimeAltsClosed (lenNameScope sc) cnames resolved alts (runtimeAltRsClosed sigEnv sc cnames cs salts resolved Refl) Refl)
-runtimeResolveClosed sigEnv sc (SECaseRaw _ sscrut _ salts) _ eq = case runtimeResolve sigEnv sc sscrut of
+runtimeResolveClosed sigEnv sc (SECaseRaw _ _ sscrut _ salts) _ eq = case runtimeResolve sigEnv sc sscrut of
     Nothing -> case eq of {}
     Just scrut -> case runtimeExprs sigEnv sc salts of
         Nothing -> case eq of {}
         Just alts -> case eq of
             Refl -> CRCase (runtimeResolveClosed sigEnv sc sscrut scrut Refl) (runtimeExprsClosed sigEnv sc salts alts Refl)
-runtimeResolveClosed sigEnv sc (SECaseRRaw _ _ sscrut _ _ salts) _ eq = case runtimeResolve sigEnv sc sscrut of
+runtimeResolveClosed sigEnv sc (SECaseRRaw _ _ _ sscrut _ _ salts) _ eq = case runtimeResolve sigEnv sc sscrut of
     Nothing -> case eq of {}
     Just scrut -> case runtimeExprs sigEnv sc salts of
         Nothing -> case eq of {}
@@ -2050,7 +2105,7 @@ runtimeResolveClosed sigEnv sc (SECaseLit sscrut _ slalts defNm sdef) _ eq = cas
                         (runtimeResolveClosed sigEnv sc sscrut scrut Refl)
                         (runtimeLitAltsClosed sigEnv sc slalts arms Refl)
                         (runtimeResolveClosed sigEnv (Just defNm : sc) sdef def Refl)
-runtimeResolveClosed sigEnv sc (SELet nm _ se1 se2) _ eq = case runtimeResolve sigEnv sc se1 of
+runtimeResolveClosed sigEnv sc (SELet _ nm _ se1 se2) _ eq = case runtimeResolve sigEnv sc se1 of
     Nothing -> case eq of {}
     Just e1 -> case runtimeResolve sigEnv (Just nm : sc) se2 of
         Nothing -> case eq of {}
@@ -2060,7 +2115,7 @@ runtimeResolveClosed sigEnv sc (SEFix nm _ sb) _ eq = case runtimeResolve sigEnv
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> CRFix (runtimeResolveClosed sigEnv (Just nm : sc) sb b Refl)
 runtimeResolveClosed sigEnv sc (SEPack _ _ se) r eq = runtimeResolveClosed sigEnv sc se r eq
-runtimeResolveClosed sigEnv sc (SEUnpack wnm xnm _ sp _ sbody) _ eq = case runtimeResolve sigEnv sc sp of
+runtimeResolveClosed sigEnv sc (SEUnpack _ wnm xnm _ sp _ sbody) _ eq = case runtimeResolve sigEnv sc sp of
     Nothing -> case eq of {}
     Just p -> case runtimeResolve sigEnv (Just xnm : Just wnm : sc) sbody of
         Nothing -> case eq of {}
@@ -2069,7 +2124,7 @@ runtimeResolveClosed sigEnv sc (SEUnpack wnm xnm _ sp _ sbody) _ eq = case runti
                 CRLet
                     (runtimeResolveClosed sigEnv sc sp p Refl)
                     (closedRSubstAt (Succ Zero) (Succ (lenNameScope sc)) RAbsurd body (LESucc LEZero) CRAbsurd (runtimeResolveClosed sigEnv (Just xnm : Just wnm : sc) sbody body Refl))
-runtimeResolveClosed sigEnv sc (SEUnpackPack wnm xnm _ _ spayload sbody) _ eq = case runtimeResolve sigEnv sc spayload of
+runtimeResolveClosed sigEnv sc (SEUnpackPack _ wnm xnm _ _ spayload sbody) _ eq = case runtimeResolve sigEnv sc spayload of
     Nothing -> case eq of {}
     Just p -> case runtimeResolve sigEnv (Just xnm : Just wnm : sc) sbody of
         Nothing -> case eq of {}
@@ -2150,7 +2205,7 @@ extendAltAppend [] _ _ (_ : _) _ eq = case eq of {}
 extendAltAppend (_ : _) _ _ [] _ eq = case eq of {}
 
 extendAltRAppend ::
-    foreach (fs :: List Ty) (sc1 :: NameScope) (sc2 :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
+    foreach (fs :: List VanillaField) (sc1 :: NameScope) (sc2 :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
     extendAltRNameScope fs sc1 bs eqNm :~: Just bodySc ->
     extendAltRNameScope fs (appendNameScope sc1 sc2) bs eqNm :~: Just (appendNameScope bodySc sc2)
 extendAltRAppend [] _ _ [] _ _ eq = case eq of Refl -> Refl
@@ -2285,10 +2340,19 @@ runtimeResolveWeakenRight _ sc1 sc2 (SEVar nm) _ eq = case lookupNameIdx nm sc1 
     Nothing -> case eq of {}
     Just k -> case eq of Refl -> case lookupWeakenRight nm Zero sc1 sc2 k Refl of Refl -> Refl
 runtimeResolveWeakenRight _ _ _ (SEMatch _) _ eq = eq
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SELam nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+runtimeResolveWeakenRight _ _ _ SEMultOne _ eq = eq
+runtimeResolveWeakenRight _ _ _ SEMultMany _ eq = eq
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SEMultMul se1 se2) _ eq = case runtimeResolve sigEnv sc1 se1 of
+    Nothing -> case eq of {}
+    Just r1 -> case runtimeResolve sigEnv sc1 se2 of
+        Nothing -> case eq of {}
+        Just r2 -> case eq of
+            Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se1 r1 Refl of
+                Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se2 r2 Refl of Refl -> Refl
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SELam _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SELamR _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SELamR _ _ nm _ sb) _ eq = case runtimeResolve sigEnv (Just nm : sc1) sb of
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SEApp sf sa) _ eq = case runtimeResolve sigEnv sc1 sf of
@@ -2318,6 +2382,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECoAppR se _) _ eq = case runtimeReso
     Just e -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 se e Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SECast se _) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SECastR se _) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SESubMult se _) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SECon cname _ sargs) _ eq =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eq of {}
@@ -2328,7 +2393,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECon cname _ sargs) _ eq =
                 Refl -> case runtimeConArgsWeakenRight sigEnv sc1 sc2 tags sargs es Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SENewWrap _ _ se) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SENewUnwrap _ _ se) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SECase sscrut sscrutTy _ salts) _ eq =
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECase _ sscrut sscrutTy _ salts) _ eq =
     case inspect (runtimeResolve sigEnv sc1) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -2349,7 +2414,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECase sscrut sscrutTy _ salts) _ eq =
                                 Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sscrut scrut Refl of
                                     Refl -> case runtimeAltsWeakenRight sigEnv sc1 sc2 cnames cs salts resolved Refl of
                                         Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseR sscrut sscrutTy _ salts) _ eq =
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseR _ sscrut sscrutTy _ salts) _ eq =
     case inspect (runtimeResolve sigEnv sc1) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -2370,14 +2435,14 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseR sscrut sscrutTy _ salts) _ eq 
                                 Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sscrut scrut Refl of
                                     Refl -> case runtimeAltRsWeakenRight sigEnv sc1 sc2 cnames cs salts resolved Refl of
                                         Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseRaw _ sscrut _ salts) _ eq = case runtimeResolve sigEnv sc1 sscrut of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseRaw _ _ sscrut _ salts) _ eq = case runtimeResolve sigEnv sc1 sscrut of
     Nothing -> case eq of {}
     Just scrut -> case runtimeExprs sigEnv sc1 salts of
         Nothing -> case eq of {}
         Just alts -> case eq of
             Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sscrut scrut Refl of
                 Refl -> case runtimeExprsWeakenRight sigEnv sc1 sc2 salts alts Refl of Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseRRaw _ _ sscrut _ _ salts) _ eq = case runtimeResolve sigEnv sc1 sscrut of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseRRaw _ _ _ sscrut _ _ salts) _ eq = case runtimeResolve sigEnv sc1 sscrut of
     Nothing -> case eq of {}
     Just scrut -> case runtimeExprs sigEnv sc1 salts of
         Nothing -> case eq of {}
@@ -2404,7 +2469,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseLit sscrut _ slalts defNm sdef) 
                 Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sscrut scrut Refl of
                     Refl -> case runtimeLitAltsWeakenRight sigEnv sc1 sc2 slalts arms Refl of
                         Refl -> case runtimeResolveWeakenRight sigEnv (Just defNm : sc1) sc2 sdef def Refl of Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SELet nm _ se1 se2) _ eq = case runtimeResolve sigEnv sc1 se1 of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SELet _ nm _ se1 se2) _ eq = case runtimeResolve sigEnv sc1 se1 of
     Nothing -> case eq of {}
     Just e1 -> case runtimeResolve sigEnv (Just nm : sc1) se2 of
         Nothing -> case eq of {}
@@ -2415,14 +2480,14 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SEFix nm _ sb) _ eq = case runtimeReso
     Nothing -> case eq of {}
     Just b -> case eq of Refl -> case runtimeResolveWeakenRight sigEnv (Just nm : sc1) sc2 sb b Refl of Refl -> Refl
 runtimeResolveWeakenRight sigEnv sc1 sc2 (SEPack _ _ se) r eq = runtimeResolveWeakenRight sigEnv sc1 sc2 se r eq
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SEUnpack wnm xnm _ sp _ sbody) _ eq = case runtimeResolve sigEnv sc1 sp of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SEUnpack _ wnm xnm _ sp _ sbody) _ eq = case runtimeResolve sigEnv sc1 sp of
     Nothing -> case eq of {}
     Just p -> case runtimeResolve sigEnv (Just xnm : Just wnm : sc1) sbody of
         Nothing -> case eq of {}
         Just body -> case eq of
             Refl -> case runtimeResolveWeakenRight sigEnv sc1 sc2 sp p Refl of
                 Refl -> case runtimeResolveWeakenRight sigEnv (Just xnm : Just wnm : sc1) sc2 sbody body Refl of Refl -> Refl
-runtimeResolveWeakenRight sigEnv sc1 sc2 (SEUnpackPack wnm xnm _ _ spayload sbody) _ eq = case runtimeResolve sigEnv sc1 spayload of
+runtimeResolveWeakenRight sigEnv sc1 sc2 (SEUnpackPack _ wnm xnm _ _ spayload sbody) _ eq = case runtimeResolve sigEnv sc1 spayload of
     Nothing -> case eq of {}
     Just p -> case runtimeResolve sigEnv (Just xnm : Just wnm : sc1) sbody of
         Nothing -> case eq of {}
@@ -2515,8 +2580,11 @@ substSLitAlts x arg (SLitAlt lit nm body : rest) =
 substSExpr :: Name -> SExpr -> SExpr -> SExpr
 substSExpr x arg (SEVar nm) = ifSExpr (sameName x nm) arg (SEVar nm)
 substSExpr _ _ (SEMatch mf) = SEMatch mf
-substSExpr x arg (SELam nm a b) = SELam nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
-substSExpr x arg (SELamR vis nm a b) = SELamR vis nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
+substSExpr _ _ SEMultOne = SEMultOne
+substSExpr _ _ SEMultMany = SEMultMany
+substSExpr x arg (SEMultMul e1 e2) = SEMultMul (substSExpr x arg e1) (substSExpr x arg e2)
+substSExpr x arg (SELam mp nm a b) = SELam mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
+substSExpr x arg (SELamR vis mp nm a b) = SELamR vis mp nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SEApp f e) = SEApp (substSExpr x arg f) (substSExpr x arg e)
 substSExpr x arg (SETLam nm k b) = SETLam nm k (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SETApp e t) = SETApp (substSExpr x arg e) t
@@ -2526,17 +2594,18 @@ substSExpr x arg (SECoApp e c) = SECoApp (substSExpr x arg e) c
 substSExpr x arg (SECoAppR e r) = SECoAppR (substSExpr x arg e) r
 substSExpr x arg (SECast e c) = SECast (substSExpr x arg e) c
 substSExpr x arg (SECastR e r) = SECastR (substSExpr x arg e) r
+substSExpr x arg (SESubMult e sc) = SESubMult (substSExpr x arg e) sc
 substSExpr x arg (SECon cname ts args) = SECon cname ts (substSConArgs x arg args)
 substSExpr x arg (SENewWrap nm ts e) = SENewWrap nm ts (substSExpr x arg e)
 substSExpr x arg (SENewUnwrap nm ts e) = SENewUnwrap nm ts (substSExpr x arg e)
-substSExpr x arg (SECase scrut st rt alts) =
-    SECase (substSExpr x arg scrut) st rt (substSAlts x arg alts)
-substSExpr x arg (SECaseR scrut st rt alts) =
-    SECaseR (substSExpr x arg scrut) st rt (substSAltRs x arg alts)
-substSExpr x arg (SECaseRaw mHint scrut rt alts) =
-    SECaseRaw mHint (substSExpr x arg scrut) rt (substSExprs x arg alts)
-substSExpr x arg (SECaseRRaw mHint idx scrut co rt alts) =
-    SECaseRRaw mHint idx (substSExpr x arg scrut) co rt (substSExprs x arg alts)
+substSExpr x arg (SECase q scrut st rt alts) =
+    SECase q (substSExpr x arg scrut) st rt (substSAlts x arg alts)
+substSExpr x arg (SECaseR q scrut st rt alts) =
+    SECaseR q (substSExpr x arg scrut) st rt (substSAltRs x arg alts)
+substSExpr x arg (SECaseRaw mHint q scrut rt alts) =
+    SECaseRaw mHint q (substSExpr x arg scrut) rt (substSExprs x arg alts)
+substSExpr x arg (SECaseRRaw mHint q idx scrut co rt alts) =
+    SECaseRRaw mHint q idx (substSExpr x arg scrut) co rt (substSExprs x arg alts)
 substSExpr x arg (SECaseMatch scrut rt m u) =
     SECaseMatch (substSExpr x arg scrut) rt (substSExpr x arg m) (substSExpr x arg u)
 substSExpr x arg (SECaseLit scrut rt lalts defNm defBody) =
@@ -2546,14 +2615,14 @@ substSExpr x arg (SECaseLit scrut rt lalts defNm defBody) =
         (substSLitAlts x arg lalts)
         defNm
         (ifSExpr (sameName x defNm) defBody (substSExpr x arg defBody))
-substSExpr x arg (SELet nm a e1 e2) =
-    SELet nm a (substSExpr x arg e1) (ifSExpr (sameName x nm) e2 (substSExpr x arg e2))
+substSExpr x arg (SELet mp nm a e1 e2) =
+    SELet mp nm a (substSExpr x arg e1) (ifSExpr (sameName x nm) e2 (substSExpr x arg e2))
 substSExpr x arg (SEFix nm a b) = SEFix nm a (ifSExpr (sameName x nm) b (substSExpr x arg b))
 substSExpr x arg (SEPack s w e) = SEPack s w (substSExpr x arg e)
-substSExpr x arg (SEUnpack wnm xnm s p r body) =
-    SEUnpack wnm xnm s (substSExpr x arg p) r (ifSExpr (orBoolS (sameName x wnm) (sameName x xnm)) body (substSExpr x arg body))
-substSExpr x arg (SEUnpackPack wnm xnm s w p body) =
-    SEUnpackPack wnm xnm s w (substSExpr x arg p) (ifSExpr (orBoolS (sameName x wnm) (sameName x xnm)) body (substSExpr x arg body))
+substSExpr x arg (SEUnpack q wnm xnm s p r body) =
+    SEUnpack q wnm xnm s (substSExpr x arg p) r (ifSExpr (orBoolS (sameName x wnm) (sameName x xnm)) body (substSExpr x arg body))
+substSExpr x arg (SEUnpackPack q wnm xnm s w p body) =
+    SEUnpackPack q wnm xnm s w (substSExpr x arg p) (ifSExpr (orBoolS (sameName x wnm) (sameName x xnm)) body (substSExpr x arg body))
 substSExpr x arg (SEUnpackCase wnm s p r arms) =
     SEUnpackCase wnm s (substSExpr x arg p) r (ifSExprs (sameName x wnm) arms (substSExprs x arg arms))
 substSExpr x arg (SEUnpackNested w1 w2 s p r arms) =
@@ -2610,9 +2679,9 @@ substConArgs bs args body = substConArgsUnder [] bs args body
 wrapSurfaceDefs :: List SDef -> SExpr -> SExpr
 wrapSurfaceDefs [] entry = entry
 wrapSurfaceDefs (SDefOpaque nm ty body : rest) entry =
-    SELet nm ty body (wrapSurfaceDefs rest entry)
+    SELet STMultMany nm ty body (wrapSurfaceDefs rest entry)
 wrapSurfaceDefs (SDefTransparent nm eqNm ty body : rest) entry =
-    SELet nm ty body (SECoApp (SECoLam (Just eqNm) ty ty (wrapSurfaceDefs rest entry)) (SCoRefl ty))
+    SELet STMultMany nm ty body (SECoApp (SECoLam (Just eqNm) ty ty (wrapSurfaceDefs rest entry)) (SCoRefl ty))
 wrapSurfaceDefs (SDefAssumed _ _ : rest) entry = wrapSurfaceDefs rest entry
 
 -- | Wrap a surface program's definition telescope around its entry expression.
@@ -2787,7 +2856,7 @@ substWrapAltBody (SPrimField _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
             Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
-substWrapAltBody (SField _ : slots) c argR bodyR closedArg =
+substWrapAltBody (SField _ _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
             Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
@@ -2796,19 +2865,19 @@ lenSlots :: List Slot -> Nat
 lenSlots [] = Zero
 lenSlots (_ : ss) = Succ (lenSlots ss)
 
-lenTys :: List Ty -> Nat
-lenTys [] = Zero
-lenTys (_ : ts) = Succ (lenTys ts)
+lenVanillaFields :: List VanillaField -> Nat
+lenVanillaFields [] = Zero
+lenVanillaFields (_ : ts) = Succ (lenVanillaFields ts)
 
 substWrapAltRBody ::
-    foreach (fs :: List Ty) (c :: Nat) (argR :: RTerm) (bodyR :: RTerm) ->
+    foreach (fs :: List VanillaField) (c :: Nat) (argR :: RTerm) (bodyR :: RTerm) ->
     ClosedRAt Zero argR ->
     substRTerm c argR (wrapRuntimeAltRBody fs bodyR)
-        :~: wrapRuntimeAltRBody fs (substRTerm (Succ (addNatS (lenTys fs) c)) argR bodyR)
+        :~: wrapRuntimeAltRBody fs (substRTerm (Succ (addNatS (lenVanillaFields fs) c)) argR bodyR)
 substWrapAltRBody [] _ argR _ closedArg = case closedRShift Zero argR closedArg of Refl -> Refl
 substWrapAltRBody (_ : fs) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
-        Refl -> case addNatSuccR (lenTys fs) c of
+        Refl -> case addNatSuccR (lenVanillaFields fs) c of
             Refl -> case substWrapAltRBody fs (Succ c) argR bodyR closedArg of Refl -> Refl
 
 pushBinders :: List Name -> NameScope -> NameScope
@@ -2873,7 +2942,7 @@ shadowPushBinders [] _ _ sh = sh
 shadowPushBinders (b : bs) mx p sh = shadowPushBinders bs mx (Just b : p) (shadowStep mx (Just b) p sh)
 
 extendAltRPush ::
-    foreach (fs :: List Ty) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
+    foreach (fs :: List VanillaField) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
     extendAltRNameScope fs sc bs eqNm :~: Just bodySc ->
     bodySc :~: Just eqNm : pushBinders bs sc
 extendAltRPush [] _ [] _ _ eq = case eq of Refl -> Refl
@@ -2882,18 +2951,18 @@ extendAltRPush [] _ (_ : _) _ _ eq = case eq of {}
 extendAltRPush (_ : _) _ [] _ _ eq = case eq of {}
 
 extendAltRLen ::
-    foreach (fs :: List Ty) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
+    foreach (fs :: List VanillaField) (sc :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
     extendAltRNameScope fs sc bs eqNm :~: Just bodySc ->
-    lenNameScope (pushBinders bs sc) :~: addNatS (lenTys fs) (lenNameScope sc)
+    lenNameScope (pushBinders bs sc) :~: addNatS (lenVanillaFields fs) (lenNameScope sc)
 extendAltRLen [] _ [] _ _ _ = Refl
 extendAltRLen (_ : fs) sc (b : bs) eqNm bodySc eq =
-    case addNatSuccR (lenTys fs) (lenNameScope sc) of
+    case addNatSuccR (lenVanillaFields fs) (lenNameScope sc) of
         Refl -> extendAltRLen fs (Just b : sc) bs eqNm bodySc eq
 extendAltRLen [] _ (_ : _) _ _ eq = case eq of {}
 extendAltRLen (_ : _) _ [] _ _ eq = case eq of {}
 
 extendAltRTransfer ::
-    foreach (fs :: List Ty) (sc1 :: NameScope) (sc2 :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
+    foreach (fs :: List VanillaField) (sc1 :: NameScope) (sc2 :: NameScope) (bs :: List Name) (eqNm :: Name) (bodySc :: NameScope) ->
     extendAltRNameScope fs sc1 bs eqNm :~: Just bodySc ->
     extendAltRNameScope fs sc2 bs eqNm :~: Just (Just eqNm : pushBinders bs sc2)
 extendAltRTransfer [] _ _ [] _ _ _ = Refl
@@ -3103,14 +3172,24 @@ runtimeResolveShadowSubst _ p mx s argR (SEVar nm) _ sh _ eq =
                 MkDropLookupRes _ eqL eqS -> case eqL of
                     Refl -> case eqS of Refl -> Refl
 runtimeResolveShadowSubst _ _ _ _ _ (SEMatch _) _ _ _ eq = case eq of Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SELam nm _ sb) _ sh cl eq =
+runtimeResolveShadowSubst _ _ _ _ _ SEMultOne _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveShadowSubst _ _ _ _ _ SEMultMany _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SEMultMul se1 se2) _ sh cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se1 of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r1) Refl -> case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se2 of
+            Reveal Nothing Refl -> case eq of {}
+            Reveal (Just r2) Refl -> case eq of
+                Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se1 r1 sh cl Refl of
+                    Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se2 r2 sh cl Refl of Refl -> Refl
+runtimeResolveShadowSubst sigEnv p mx s argR (SELam _ nm _ sb) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
             Refl -> case closedRShift Zero argR cl of
                 Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
                     Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SELamR _ nm _ sb) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SELamR _ _ nm _ sb) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3163,6 +3242,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECoAppR se _) _ sh cl eq =
             Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR se e sh cl Refl of Refl -> Refl
 runtimeResolveShadowSubst sigEnv p mx s argR (SECast se _) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
 runtimeResolveShadowSubst sigEnv p mx s argR (SECastR se _) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
+runtimeResolveShadowSubst sigEnv p mx s argR (SESubMult se _) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
 runtimeResolveShadowSubst sigEnv p mx s argR (SECon cname _ sargs) _ sh cl eq =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eq of {}
@@ -3173,7 +3253,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECon cname _ sargs) _ sh cl eq =
                 Refl -> case runtimeConArgsShadowSubst sigEnv p mx s argR tags sargs es sh cl Refl of Refl -> Refl
 runtimeResolveShadowSubst sigEnv p mx s argR (SENewWrap _ _ se) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
 runtimeResolveShadowSubst sigEnv p mx s argR (SENewUnwrap _ _ se) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
-runtimeResolveShadowSubst sigEnv p mx s argR (SECase sscrut sscrutTy _ salts) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SECase _ sscrut sscrutTy _ salts) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -3195,7 +3275,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECase sscrut sscrutTy _ salts) _ 
                                     Refl -> case runtimeAltsShadowSubst sigEnv p mx s argR cnames cs salts resolved sh cl Refl of
                                         Refl -> case orderRuntimeAltsSubst cnames (lenNameScope p) argR resolved alts Refl of
                                             Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SECaseR sscrut sscrutTy _ salts) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SECaseR _ sscrut sscrutTy _ salts) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -3217,7 +3297,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECaseR sscrut sscrutTy _ salts) _
                                     Refl -> case runtimeAltRsShadowSubst sigEnv p mx s argR cnames cs salts resolved sh cl Refl of
                                         Refl -> case orderRuntimeAltsSubst cnames (lenNameScope p) argR resolved alts Refl of
                                             Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SECaseRaw _ sscrut _ salts) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SECaseRaw _ _ sscrut _ salts) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (runtimeExprs sigEnv (appendNameScope p (mx : s))) salts of
@@ -3225,7 +3305,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECaseRaw _ sscrut _ salts) _ sh c
             Reveal (Just alts) Refl -> case eq of
                 Refl -> case runtimeResolveShadowSubst sigEnv p mx s argR sscrut scrut sh cl Refl of
                     Refl -> case runtimeExprsShadowSubst sigEnv p mx s argR salts alts sh cl Refl of Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SECaseRRaw _ _ sscrut _ _ salts) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SECaseRRaw _ _ _ sscrut _ _ salts) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (runtimeExprs sigEnv (appendNameScope p (mx : s))) salts of
@@ -3257,7 +3337,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECaseLit sscrut _ slalts defNm sd
                             Refl -> case runtimeLitAltsShadowSubst sigEnv p mx s argR slalts arms sh cl Refl of
                                 Refl -> case runtimeResolveShadowSubst sigEnv (Just defNm : p) mx s argR sdef def (shadowStep mx (Just defNm) p sh) cl Refl of
                                     Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SELet nm _ se1 se2) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SELet _ nm _ se1 se2) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) se1 of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just e1) Refl -> case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (mx : s))) se2 of
@@ -3275,7 +3355,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SEFix nm _ sb) _ sh cl eq =
                 Refl -> case runtimeResolveShadowSubst sigEnv (Just nm : p) mx s argR sb b (shadowStep mx (Just nm) p sh) cl Refl of
                     Refl -> Refl
 runtimeResolveShadowSubst sigEnv p mx s argR (SEPack _ _ se) r sh cl eq = runtimeResolveShadowSubst sigEnv p mx s argR se r sh cl eq
-runtimeResolveShadowSubst sigEnv p mx s argR (SEUnpack wnm xnm _ sp _ sbody) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SEUnpack _ wnm xnm _ sp _ sbody) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) sp of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just pR) Refl -> case inspect (runtimeResolve sigEnv (Just xnm : Just wnm : appendNameScope p (mx : s))) sbody of
@@ -3287,7 +3367,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SEUnpack wnm xnm _ sp _ sbody) _ s
                             Refl -> case substSubstRTerm (Succ Zero) (Succ (lenNameScope p)) (LESucc LEZero) argR RAbsurd bodyR of
                                 Refl -> case closedRShift (Succ Zero) argR (closedRZeroTo (Succ Zero) argR cl) of
                                     Refl -> Refl
-runtimeResolveShadowSubst sigEnv p mx s argR (SEUnpackPack wnm xnm _ _ spayload sbody) _ sh cl eq =
+runtimeResolveShadowSubst sigEnv p mx s argR (SEUnpackPack _ wnm xnm _ _ spayload sbody) _ sh cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (mx : s))) spayload of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just pR) Refl -> case inspect (runtimeResolve sigEnv (Just xnm : Just wnm : appendNameScope p (mx : s))) sbody of
@@ -3542,7 +3622,17 @@ runtimeResolveSubst sigEnv p x s arg argR (SEVar nm) _ nf eqArg _ eq =
                         MkDropLookupRes _ eqL eqS -> case eqL of
                             Refl -> case eqS of Refl -> Refl
 runtimeResolveSubst _ _ _ _ _ _ (SEMatch _) _ _ _ _ eq = case eq of Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SELam nm _ sb) _ nf eqArg cl eq =
+runtimeResolveSubst _ _ _ _ _ _ SEMultOne _ _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveSubst _ _ _ _ _ _ SEMultMany _ _ _ _ eq = case eq of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SEMultMul se1 se2) _ nf eqArg cl eq =
+    case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se1 of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just r1) Refl -> case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se2 of
+            Reveal Nothing Refl -> case eq of {}
+            Reveal (Just r2) Refl -> case eq of
+                Refl -> case runtimeResolveSubst sigEnv p x s arg argR se1 r1 nf eqArg cl Refl of
+                    Refl -> case runtimeResolveSubst sigEnv p x s arg argR se2 r2 nf eqArg cl Refl of Refl -> Refl
+runtimeResolveSubst sigEnv p x s arg argR (SELam _ nm _ sb) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3552,7 +3642,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SELam nm _ sb) _ nf eqArg cl eq =
                         Refl -> Refl
                     False -> case runtimeResolveSubst sigEnv (Just nm : p) x s arg argR sb b nf eqArg cl Refl of
                         Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SELamR _ nm _ sb) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SELamR _ _ nm _ sb) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) sb of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just b) Refl -> case eq of
@@ -3625,6 +3715,8 @@ runtimeResolveSubst sigEnv p x s arg argR (SECast se _) r nf eqArg cl eq =
     runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
 runtimeResolveSubst sigEnv p x s arg argR (SECastR se _) r nf eqArg cl eq =
     runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
+runtimeResolveSubst sigEnv p x s arg argR (SESubMult se _) r nf eqArg cl eq =
+    runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
 runtimeResolveSubst sigEnv p x s arg argR (SECon cname _ sargs) _ nf eqArg cl eq =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eq of {}
@@ -3637,7 +3729,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SENewWrap _ _ se) r nf eqArg cl eq =
     runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
 runtimeResolveSubst sigEnv p x s arg argR (SENewUnwrap _ _ se) r nf eqArg cl eq =
     runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
-runtimeResolveSubst sigEnv p x s arg argR (SECase sscrut sscrutTy _ salts) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SECase _ sscrut sscrutTy _ salts) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -3659,7 +3751,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECase sscrut sscrutTy _ salts) _ nf 
                                     Refl -> case runtimeAltsSubst sigEnv p x s arg argR cnames cs salts resolved nf eqArg cl Refl of
                                         Refl -> case orderRuntimeAltsSubst cnames (lenNameScope p) argR resolved alts Refl of
                                             Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SECaseR sscrut sscrutTy _ salts) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SECaseR _ sscrut sscrutTy _ salts) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) sscrutTy of
@@ -3681,7 +3773,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECaseR sscrut sscrutTy _ salts) _ nf
                                     Refl -> case runtimeAltRsSubst sigEnv p x s arg argR cnames cs salts resolved nf eqArg cl Refl of
                                         Refl -> case orderRuntimeAltsSubst cnames (lenNameScope p) argR resolved alts Refl of
                                             Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SECaseRaw _ sscrut _ salts) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SECaseRaw _ _ sscrut _ salts) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (runtimeExprs sigEnv (appendNameScope p (Just x : s))) salts of
@@ -3689,7 +3781,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECaseRaw _ sscrut _ salts) _ nf eqAr
             Reveal (Just alts) Refl -> case eq of
                 Refl -> case runtimeResolveSubst sigEnv p x s arg argR sscrut scrut nf eqArg cl Refl of
                     Refl -> case runtimeExprsSubst sigEnv p x s arg argR salts alts nf eqArg cl Refl of Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SECaseRRaw _ _ sscrut _ _ salts) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SECaseRRaw _ _ _ sscrut _ _ salts) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sscrut of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just scrut) Refl -> case inspect (runtimeExprs sigEnv (appendNameScope p (Just x : s))) salts of
@@ -3727,7 +3819,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECaseLit sscrut _ slalts defNm sdef)
                                         False ->
                                             case runtimeResolveSubst sigEnv (Just defNm : p) x s arg argR sdef def nf eqArg cl Refl of
                                                 Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SELet nm _ se1 se2) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SELet _ nm _ se1 se2) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) se1 of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just e1) Refl -> case inspect (runtimeResolve sigEnv (Just nm : appendNameScope p (Just x : s))) se2 of
@@ -3752,7 +3844,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SEFix nm _ sb) _ nf eqArg cl eq =
                         Refl -> Refl
 runtimeResolveSubst sigEnv p x s arg argR (SEPack _ _ se) r nf eqArg cl eq =
     runtimeResolveSubst sigEnv p x s arg argR se r nf eqArg cl eq
-runtimeResolveSubst sigEnv p x s arg argR (SEUnpack wnm xnm _ sp _ sbody) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SEUnpack _ wnm xnm _ sp _ sbody) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) sp of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just pR) Refl -> case inspect (runtimeResolve sigEnv (Just xnm : Just wnm : appendNameScope p (Just x : s))) sbody of
@@ -3773,7 +3865,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SEUnpack wnm xnm _ sp _ sbody) _ nf e
                                         False ->
                                             case runtimeResolveSubst sigEnv (Just xnm : Just wnm : p) x s arg argR sbody bodyR nf eqArg cl Refl of
                                                 Refl -> Refl
-runtimeResolveSubst sigEnv p x s arg argR (SEUnpackPack wnm xnm _ _ spayload sbody) _ nf eqArg cl eq =
+runtimeResolveSubst sigEnv p x s arg argR (SEUnpackPack _ wnm xnm _ _ spayload sbody) _ nf eqArg cl eq =
     case inspect (runtimeResolve sigEnv (appendNameScope p (Just x : s))) spayload of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just pR) Refl -> case inspect (runtimeResolve sigEnv (Just xnm : Just wnm : appendNameScope p (Just x : s))) sbody of
@@ -3890,21 +3982,22 @@ data FindSAltR cname alts binders eqNm body where
 -- | Direct named call-by-name single-step operational semantics on 'SExpr'.
 type SurfaceStep :: SigEnv -> SExpr -> SExpr -> Type
 data SurfaceStep sigEnv e1 e2 where
-    SSBeta :: SurfaceStep sigEnv (SEApp (SELam x a b) arg) (substSExpr x arg b)
-    SSBetaR :: SurfaceStep sigEnv (SEApp (SELamR vis x a b) arg) (substSExpr x arg b)
+    SSBeta :: SurfaceStep sigEnv (SEApp (SELam mp x a b) arg) (substSExpr x arg b)
+    SSBetaR :: SurfaceStep sigEnv (SEApp (SELamR vis mp x a b) arg) (substSExpr x arg b)
     SSTBeta :: SurfaceStep sigEnv (SETApp (SETLam a k b) t) (substSExpr a (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
     SSCoBeta :: SurfaceStep sigEnv (SECoApp (SECoLam mnm l r b) c) (substMaybeSExpr mnm (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
     SSCoBetaR :: SurfaceStep sigEnv (SECoAppR (SECoLamR mnm l r b) rc) (substMaybeSExpr mnm (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
     SSCast :: SurfaceStep sigEnv (SECast e c) e
     SSCastR :: SurfaceStep sigEnv (SECastR e rc) e
+    SSSubMult :: SurfaceStep sigEnv (SESubMult e sc) e
     SSNewWrap :: SurfaceStep sigEnv (SENewWrap nm ts e) e
     SSNewUnwrap :: SurfaceStep sigEnv (SENewUnwrap nm ts e) e
     SSPack :: SurfaceStep sigEnv (SEPack s w e) e
-    SSUnpack :: SurfaceStep sigEnv (SEUnpack wnm xnm s p r body) (SELet xnm s p (substUnder (xnm : []) wnm (SEAbsurd STMatchability (SCoRefl STMatchability)) body))
-    SSLet :: SurfaceStep sigEnv (SELet x a e1 e2) (substSExpr x e1 e2)
+    SSUnpack :: SurfaceStep sigEnv (SEUnpack q wnm xnm s p r body) (SELet q xnm s p (substUnder (xnm : []) wnm (SEAbsurd STMatchability (SCoRefl STMatchability)) body))
+    SSLet :: SurfaceStep sigEnv (SELet mp x a e1 e2) (substSExpr x e1 e2)
     SSFix :: SurfaceStep sigEnv (SEFix x a b) (substSExpr x (SEFix x a b) b)
     SSCase ::
-        forall sigEnv ts args resTy alts d j tags params cs tnm cnames slots binders body.
+        forall sigEnv q ts args resTy alts d j tags params cs tnm cnames slots binders body.
         foreach (cname :: Name) (scrutTy :: STy) ->
         sTyHeadCon (sigEnvRaw sigEnv) scrutTy :~: Just d ->
         lookupConMeta cname (rawCons (sigEnvRaw sigEnv)) :~: Just (MkConMeta cname d j False tags) ->
@@ -3914,9 +4007,9 @@ data SurfaceStep sigEnv e1 e2 where
         slotTagsOfSlots slots :~: tags ->
         NoPrimTags tags ->
         FindSAlt cname alts binders body ->
-        SurfaceStep sigEnv (SECase (SECon cname ts args) scrutTy resTy alts) (substConArgs binders args body)
+        SurfaceStep sigEnv (SECase q (SECon cname ts args) scrutTy resTy alts) (substConArgs binders args body)
     SSCaseR ::
-        forall sigEnv ts args resTy alts d j tags params cs tnm cnames slots fts binders eqNm body.
+        forall sigEnv q ts args resTy alts d j tags params cs tnm cnames slots fts binders eqNm body.
         foreach (cname :: Name) (scrutTy :: STy) ->
         sTyHeadCon (sigEnvRaw sigEnv) scrutTy :~: Just d ->
         lookupConMeta cname (rawCons (sigEnvRaw sigEnv)) :~: Just (MkConMeta cname d j False tags) ->
@@ -3926,13 +4019,13 @@ data SurfaceStep sigEnv e1 e2 where
         extractVanillaFields slots :~: Just fts ->
         slotTagsOfSlots slots :~: tags ->
         FindSAltR cname alts binders eqNm body ->
-        SurfaceStep sigEnv (SECaseR (SECon cname ts args) scrutTy resTy alts) (substSExpr eqNm (SEAbsurd STMatchability (SCoRefl STMatchability)) (substConArgsUnder (eqNm : []) binders args body))
+        SurfaceStep sigEnv (SECaseR q (SECon cname ts args) scrutTy resTy alts) (substSExpr eqNm (SEAbsurd STMatchability (SCoRefl STMatchability)) (substConArgsUnder (eqNm : []) binders args body))
     SSAppL :: SurfaceStep sigEnv f f' -> SurfaceStep sigEnv (SEApp f e) (SEApp f' e)
     SSTAppL :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SETApp e t) (SETApp e' t)
     SSCoAppL :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECoApp e c) (SECoApp e' c)
     SSCoAppRL :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECoAppR e rc) (SECoAppR e' rc)
-    SSCaseScrut :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECase e st rt alts) (SECase e' st rt alts)
-    SSCaseRScrut :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECaseR e st rt alts) (SECaseR e' st rt alts)
+    SSCaseScrut :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECase q e st rt alts) (SECase q e' st rt alts)
+    SSCaseRScrut :: SurfaceStep sigEnv e e' -> SurfaceStep sigEnv (SECaseR q e st rt alts) (SECaseR q e' st rt alts)
 
 -- | Reflexive-transitive closure of direct named 'SurfaceStep'.
 type SurfaceStepsTo sigEnv = Star (SurfaceStep sigEnv)
@@ -4043,11 +4136,11 @@ noPrimFieldsReady _ _ (TagTm : _) _ _ (NPTErased er _) _ = case er of {}
 noPrimFieldsReady _ _ (TagPrim : _) _ _ (NPTErased er _) _ = case er of {}
 
 vanillaNoPrim ::
-    foreach (slots :: List Slot) (fts :: List Ty) ->
+    foreach (slots :: List Slot) (fts :: List VanillaField) ->
     extractVanillaFields slots :~: Just fts ->
     NoPrimTags (slotTagsOfSlots slots)
 vanillaNoPrim [] _ _ = NPTNil
-vanillaNoPrim (SField _ : slots) _ eq = case extractVanillaFields slots of
+vanillaNoPrim (SField _ _ : slots) _ eq = case extractVanillaFields slots of
     Nothing -> case eq of {}
     Just rest -> NPTTm (vanillaNoPrim slots rest Refl)
 vanillaNoPrim (SEx _ : _) _ eq = case eq of {}
@@ -4162,7 +4255,7 @@ data FoundAltRRuntime sigEnv cname fts binders eqNm body resolved where
         FoundAltRRuntime sigEnv cname fts binders eqNm body resolved
 
 findSAltRInRuntime ::
-    foreach (sigEnv :: SigEnv) (cnames :: List Name) (cs :: List Con) (salts :: List SAltR) (resolved :: List RuntimeAlt) (cname :: Name) (j :: Nat) (slots :: List Slot) (fts :: List Ty) (binders :: List Name) (eqNm :: Name) (body :: SExpr) (seen :: List Name) ->
+    foreach (sigEnv :: SigEnv) (cnames :: List Name) (cs :: List Con) (salts :: List SAltR) (resolved :: List RuntimeAlt) (cname :: Name) (j :: Nat) (slots :: List Slot) (fts :: List VanillaField) (binders :: List Name) (eqNm :: Name) (body :: SExpr) (seen :: List Name) ->
     findConSpec cname Zero cnames cs :~: Just (MkConSpec j slots) ->
     extractVanillaFields slots :~: Just fts ->
     FindSAltR cname salts binders eqNm body ->
@@ -4231,7 +4324,7 @@ applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgCo _ : args) es body body
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
-applyAltSlotsSim sigEnv (SField _ : slots) (b : bs) (SArgTm arg : args) _ body bodyR (NPTTm np) eqArgs eqExt eqBody =
+applyAltSlotsSim sigEnv (SField _ _ : slots) (b : bs) (SArgTm arg : args) _ body bodyR (NPTTm np) eqArgs eqExt eqBody =
     case inspect (runtimeResolve sigEnv []) arg of
         Reveal Nothing Refl -> case eqArgs of {}
         Reveal (Just argR) Refl -> case inspect (runtimeConArgs sigEnv [] (slotTagsOfSlots slots)) args of
@@ -4256,7 +4349,7 @@ applyAltSlotsSim sigEnv (SField _ : slots) (b : bs) (SArgTm arg : args) _ body b
                                                      in case applyAltSlotsSim sigEnv slots bs args es' (substUnder bs b arg body) (substRTerm (lenNameScope p) argR bodyR) np Refl (extendAltTransfer slots (Just b : []) [] bs (appendNameScope p (Just b : [])) eqExt) eqBody' of
                                                             MkSurfaceSimR rEnd eqEnd restSteps ->
                                                                 MkSurfaceSimR rEnd eqEnd (starTrans rStep restSteps)
-applyAltSlotsSim _ (SField _ : _) (_ : _) (SArgTm _ : _) _ _ _ (NPTErased er _) _ _ _ = case er of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgTm _ : _) _ _ _ (NPTErased er _) _ _ _ = case er of {}
 applyAltSlotsSim _ (SPrimField _ : _) _ _ _ _ _ (NPTErased er _) _ _ _ = case er of {}
 applyAltSlotsSim _ [] [] (_ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ [] (_ : _) _ _ _ _ _ _ eqExt _ = case eqExt of {}
@@ -4271,10 +4364,10 @@ applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case 
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SField _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SField _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SField _ : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltSlotsSim _ (SField _ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 
 applyAltExSlotSim ::
     foreach (sigEnv :: SigEnv) (slots :: List Slot) (b :: Name) (bs :: List Name) (args :: List SConArg) (es :: List RTerm) (body :: SExpr) (bodyR :: RTerm) ->
@@ -4330,7 +4423,7 @@ applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody =
 
 -- | Reduce @RCoApp (rApplyOrd (slotTagsOfSlots slots) (wrapRuntimeAltRBody fts bodyR) es)@ for 'SSCaseR'.
 applyAltRFieldsSim ::
-    foreach (sigEnv :: SigEnv) (slots :: List Slot) (fts :: List Ty) (binders :: List Name) (args :: List SConArg) (es :: List RTerm) (eqNm :: Name) (body :: SExpr) (bodyR :: RTerm) ->
+    foreach (sigEnv :: SigEnv) (slots :: List Slot) (fts :: List VanillaField) (binders :: List Name) (args :: List SConArg) (es :: List RTerm) (eqNm :: Name) (body :: SExpr) (bodyR :: RTerm) ->
     extractVanillaFields slots :~: Just fts ->
     runtimeConArgs sigEnv [] (slotTagsOfSlots slots) args :~: Just es ->
     extendAltRNameScope fts [] binders eqNm :~: Just (Just eqNm : pushBinders binders []) ->
@@ -4341,7 +4434,7 @@ applyAltRFieldsSim sigEnv [] [] [] [] _ eqNm body bodyR _ eqArgs _ eqBody =
         Refl ->
             case runtimeResolveSubst sigEnv [] eqNm [] (SEAbsurd STMatchability (SCoRefl STMatchability)) RAbsurd body bodyR Refl Refl CRAbsurd eqBody of
                 eqFinal -> MkSurfaceSimR (substRTerm Zero RAbsurd bodyR) eqFinal (starSingle RSCoBeta)
-applyAltRFieldsSim sigEnv (SField _ : slots) (_ : fts) (b : bs) (SArgTm arg : args) _ eqNm body bodyR eqVan eqArgs eqExt eqBody =
+applyAltRFieldsSim sigEnv (SField _ _ : slots) (_ : fts) (b : bs) (SArgTm arg : args) _ eqNm body bodyR eqVan eqArgs eqExt eqBody =
     case inspect extractVanillaFields slots of
         Reveal Nothing Refl -> case eqVan of {}
         Reveal (Just fts') Refl -> case eqVan of
@@ -4357,7 +4450,7 @@ applyAltRFieldsSim sigEnv (SField _ : slots) (_ : fts) (b : bs) (SArgTm arg : ar
                              in case pushBindersAppend bs [] (Just b : []) of
                                     Refl -> case appendNameScopeNilR p of
                                         Refl -> case extendAltRLen fts' [] bs eqNm (Just eqNm : p) (extendAltRTransfer fts' (Just b : []) [] bs eqNm (Just eqNm : appendNameScope p (Just b : [])) eqExt) of
-                                            Refl -> case addNatZeroR (lenTys fts') of
+                                            Refl -> case addNatZeroR (lenVanillaFields fts') of
                                                 Refl -> case substWrapAltRBody fts' Zero argR bodyR cl of
                                                     Refl -> case memPushBinders b bs [] of
                                                         eqMem ->
@@ -4407,7 +4500,7 @@ applyAltRFieldsSim sigEnv (SField _ : slots) (_ : fts) (b : bs) (SArgTm arg : ar
                                                                     MkSurfaceSimR rEnd eqEnd restSteps ->
                                                                         MkSurfaceSimR rEnd eqEnd (starTrans rStep restSteps)
 applyAltRFieldsSim _ [] (_ : _) _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
-applyAltRFieldsSim _ (SField _ : slots) [] _ _ _ _ _ _ eqVan _ _ _ = case extractVanillaFields slots of
+applyAltRFieldsSim _ (SField _ _ : slots) [] _ _ _ _ _ _ eqVan _ _ _ = case extractVanillaFields slots of
     Nothing -> case eqVan of {}
     Just _ -> case eqVan of {}
 applyAltRFieldsSim _ (SEx _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
@@ -4416,11 +4509,11 @@ applyAltRFieldsSim _ (SEqR _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SPrimField _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ [] [] (_ : _) _ _ _ _ _ _ _ eqExt _ = case eqExt of {}
 applyAltRFieldsSim _ [] [] [] (_ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltRFieldsSim _ (SField _ : _) (_ : _) [] _ _ _ _ _ _ _ eqExt _ = case eqExt of {}
-applyAltRFieldsSim _ (SField _ : _) (_ : _) (_ : _) [] _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltRFieldsSim _ (SField _ : _) (_ : _) (_ : _) (SArgTy _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltRFieldsSim _ (SField _ : _) (_ : _) (_ : _) (SArgCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
-applyAltRFieldsSim _ (SField _ : _) (_ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) [] _ _ _ _ _ _ _ eqExt _ = case eqExt of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) [] _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgTy _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltRFieldsSim _ (SField _ _ : _) (_ : _) (_ : _) (SArgRCo _ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
 
 data ExtractedSAlt binders body where
     MkExtractedSAlt :: foreach (bs :: List Name) (b :: SExpr) -> bs :~: binders -> b :~: body -> ExtractedSAlt binders body
@@ -4442,7 +4535,7 @@ surfaceStepToRSteps ::
     runtimeResolve sigEnv [] e1 :~: Just r1 ->
     SurfaceStep sigEnv e1 e2 ->
     SurfaceSimR sigEnv e2 r1
-surfaceStepToRSteps sigEnv (SEApp (SELam x _ b) arg) _ _ eq SSBeta =
+surfaceStepToRSteps sigEnv (SEApp (SELam _ x _ b) arg) _ _ eq SSBeta =
     case runtimeResolve sigEnv (Just x : []) b of
         Nothing -> case eq of {}
         Just bR -> case runtimeResolve sigEnv [] arg of
@@ -4452,7 +4545,7 @@ surfaceStepToRSteps sigEnv (SEApp (SELam x _ b) arg) _ _ eq SSBeta =
                     let cl = runtimeResolveClosed sigEnv [] arg argR Refl
                         eqSub = runtimeResolveSubst sigEnv [] x [] arg argR b bR Refl Refl cl Refl
                      in MkSurfaceSimR (substRTerm Zero argR bR) eqSub (starSingle RSBeta)
-surfaceStepToRSteps sigEnv (SEApp (SELamR _ x _ b) arg) _ _ eq SSBetaR =
+surfaceStepToRSteps sigEnv (SEApp (SELamR _ _ x _ b) arg) _ _ eq SSBetaR =
     case runtimeResolve sigEnv (Just x : []) b of
         Nothing -> case eq of {}
         Just bR -> case runtimeResolve sigEnv [] arg of
@@ -4493,10 +4586,11 @@ surfaceStepToRSteps sigEnv (SECoAppR (SECoLamR mnm _ _ b) _) _ _ eq SSCoBetaR =
                      in MkSurfaceSimR (substRTerm Zero RAbsurd bR) eqSub (starSingle RSCoBeta)
 surfaceStepToRSteps _ (SECast _ _) _ r1 eq SSCast = MkSurfaceSimR r1 eq StarRefl
 surfaceStepToRSteps _ (SECastR _ _) _ r1 eq SSCastR = MkSurfaceSimR r1 eq StarRefl
+surfaceStepToRSteps _ (SESubMult _ _) _ r1 eq SSSubMult = MkSurfaceSimR r1 eq StarRefl
 surfaceStepToRSteps _ (SENewWrap _ _ _) _ r1 eq SSNewWrap = MkSurfaceSimR r1 eq StarRefl
 surfaceStepToRSteps _ (SENewUnwrap _ _ _) _ r1 eq SSNewUnwrap = MkSurfaceSimR r1 eq StarRefl
 surfaceStepToRSteps _ (SEPack _ _ _) _ r1 eq SSPack = MkSurfaceSimR r1 eq StarRefl
-surfaceStepToRSteps sigEnv (SEUnpack wnm xnm _ sp _ sbody) _ _ eq SSUnpack =
+surfaceStepToRSteps sigEnv (SEUnpack _ wnm xnm _ sp _ sbody) _ _ eq SSUnpack =
     case runtimeResolve sigEnv [] sp of
         Nothing -> case eq of {}
         Just pR -> case runtimeResolve sigEnv (Just xnm : Just wnm : []) sbody of
@@ -4509,7 +4603,7 @@ surfaceStepToRSteps sigEnv (SEUnpack wnm xnm _ sp _ sbody) _ _ eq SSUnpack =
                             False -> runtimeResolveSubst sigEnv (Just xnm : []) wnm [] (SEAbsurd STMatchability (SCoRefl STMatchability)) RAbsurd sbody bodyR Refl Refl CRAbsurd Refl
                      in case eqInner of
                             Refl -> MkSurfaceSimR (RLet pR (substRTerm (Succ Zero) RAbsurd bodyR)) Refl StarRefl
-surfaceStepToRSteps sigEnv (SELet x _ e1 e2) _ _ eq SSLet =
+surfaceStepToRSteps sigEnv (SELet _ x _ e1 e2) _ _ eq SSLet =
     case runtimeResolve sigEnv [] e1 of
         Nothing -> case eq of {}
         Just e1R -> case runtimeResolve sigEnv (Just x : []) e2 of
@@ -4527,7 +4621,7 @@ surfaceStepToRSteps sigEnv (SEFix x a b) _ _ eq SSFix =
                 let cl = runtimeResolveClosed sigEnv [] (SEFix x a b) (RFix bR) eq
                     eqSub = runtimeResolveSubst sigEnv [] x [] (SEFix x a b) (RFix bR) b bR Refl eq cl Refl
                  in MkSurfaceSimR (substRTerm Zero (RFix bR) bR) eqSub (starSingle RSFix)
-surfaceStepToRSteps sigEnv (SECase (SECon cname _ args) scrutTy _ salts) _ _ eq (SSCase _ _ eqHead eqCon eqDecl eqType eqSpec eqTags np findAlt) =
+surfaceStepToRSteps sigEnv (SECase _ (SECon cname _ args) scrutTy _ salts) _ _ eq (SSCase _ _ eqHead eqCon eqDecl eqType eqSpec eqTags np findAlt) =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eqCon of {}
         Reveal (Just (MkConMeta _ _ _ True _)) Refl -> case eqCon of {}
@@ -4569,7 +4663,7 @@ surfaceStepToRSteps sigEnv (SECase (SECon cname _ args) scrutTy _ salts) _ _ eq 
                                                                                                 Refl -> case applyAltSlotsSim sigEnv slots binders args es body bodyR np Refl eqExt eqBody of
                                                                                                     MkSurfaceSimR rEnd eqEnd restSteps ->
                                                                                                         MkSurfaceSimR rEnd eqEnd (starTrans (starSingle (RSCase ready luAlt)) restSteps)
-surfaceStepToRSteps sigEnv (SECaseR (SECon cname _ args) scrutTy _ salts) _ _ eq (SSCaseR _ _ eqHead eqCon eqDecl eqType eqSpec eqVan eqTags findAlt) =
+surfaceStepToRSteps sigEnv (SECaseR _ (SECon cname _ args) scrutTy _ salts) _ _ eq (SSCaseR _ _ eqHead eqCon eqDecl eqType eqSpec eqVan eqTags findAlt) =
     case inspect (lookupConMeta cname) (rawCons (sigEnvRaw sigEnv)) of
         Reveal Nothing Refl -> case eqCon of {}
         Reveal (Just (MkConMeta _ _ _ True _)) Refl -> case eqCon of {}
@@ -4644,7 +4738,7 @@ surfaceStepToRSteps sigEnv (SECoAppR e _) (SECoAppR e' _) _ eq (SSCoAppRL st) =
             Refl -> case surfaceStepToRSteps sigEnv e e' eR Refl st of
                 MkSurfaceSimR eR' eqE' rSteps ->
                     case eqE' of Refl -> MkSurfaceSimR (RCoApp eR') Refl (rStepsCoApp rSteps)
-surfaceStepToRSteps sigEnv (SECase e scrutTy _ salts) (SECase e' _ _ _) _ eq (SSCaseScrut st) =
+surfaceStepToRSteps sigEnv (SECase _ e scrutTy _ salts) (SECase _ e' _ _ _) _ eq (SSCaseScrut st) =
     case inspect (runtimeResolve sigEnv []) e of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just eR) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) scrutTy of
@@ -4665,7 +4759,7 @@ surfaceStepToRSteps sigEnv (SECase e scrutTy _ salts) (SECase e' _ _ _) _ eq (SS
                                 Refl -> case surfaceStepToRSteps sigEnv e e' eR Refl st of
                                     MkSurfaceSimR eR' eqE' rSteps ->
                                         case eqE' of Refl -> MkSurfaceSimR (RCase eR' alts) Refl (rStepsCaseScrut rSteps)
-surfaceStepToRSteps sigEnv (SECaseR e scrutTy _ salts) (SECaseR e' _ _ _) _ eq (SSCaseRScrut st) =
+surfaceStepToRSteps sigEnv (SECaseR _ e scrutTy _ salts) (SECaseR _ e' _ _ _) _ eq (SSCaseRScrut st) =
     case inspect (runtimeResolve sigEnv []) e of
         Reveal Nothing Refl -> case eq of {}
         Reveal (Just eR) Refl -> case inspect (sTyHeadCon (sigEnvRaw sigEnv)) scrutTy of
@@ -4701,23 +4795,24 @@ surfaceStepsToRSteps sigEnv e1 e3 r1 eq (StarStep st rest) =
                 MkSurfaceSimR r3 eq3 steps2 -> MkSurfaceSimR r3 eq3 (starTrans steps1 steps2)
 
 surfaceStepTarget :: foreach (e1 :: SExpr) -> SurfaceStep sigEnv e1 e2 -> Is e2
-surfaceStepTarget (SEApp (SELam x _ b) arg) SSBeta = Is (substSExpr x arg b)
-surfaceStepTarget (SEApp (SELamR _ x _ b) arg) SSBetaR = Is (substSExpr x arg b)
+surfaceStepTarget (SEApp (SELam _ x _ b) arg) SSBeta = Is (substSExpr x arg b)
+surfaceStepTarget (SEApp (SELamR _ _ x _ b) arg) SSBetaR = Is (substSExpr x arg b)
 surfaceStepTarget (SETApp (SETLam a _ b) _) SSTBeta = Is (substSExpr a (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
 surfaceStepTarget (SECoApp (SECoLam mnm _ _ b) _) SSCoBeta = Is (substMaybeSExpr mnm (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
 surfaceStepTarget (SECoAppR (SECoLamR mnm _ _ b) _) SSCoBetaR = Is (substMaybeSExpr mnm (SEAbsurd STMatchability (SCoRefl STMatchability)) b)
 surfaceStepTarget (SECast e _) SSCast = Is e
 surfaceStepTarget (SECastR e _) SSCastR = Is e
+surfaceStepTarget (SESubMult e _) SSSubMult = Is e
 surfaceStepTarget (SENewWrap _ _ e) SSNewWrap = Is e
 surfaceStepTarget (SENewUnwrap _ _ e) SSNewUnwrap = Is e
 surfaceStepTarget (SEPack _ _ e) SSPack = Is e
-surfaceStepTarget (SEUnpack wnm xnm s p _ body) SSUnpack = Is (SELet xnm s p (substUnder (xnm : []) wnm (SEAbsurd STMatchability (SCoRefl STMatchability)) body))
-surfaceStepTarget (SELet x _ e1 e2) SSLet = Is (substSExpr x e1 e2)
+surfaceStepTarget (SEUnpack q wnm xnm s p _ body) SSUnpack = Is (SELet q xnm s p (substUnder (xnm : []) wnm (SEAbsurd STMatchability (SCoRefl STMatchability)) body))
+surfaceStepTarget (SELet _ x _ e1 e2) SSLet = Is (substSExpr x e1 e2)
 surfaceStepTarget (SEFix x a b) SSFix = Is (substSExpr x (SEFix x a b) b)
-surfaceStepTarget (SECase (SECon _ _ args) _ _ alts) (SSCase _ _ _ _ _ _ _ _ _ findAlt) =
+surfaceStepTarget (SECase _ (SECon _ _ args) _ _ alts) (SSCase _ _ _ _ _ _ _ _ _ findAlt) =
     case extractSAlt alts findAlt of
         MkExtractedSAlt binders body Refl Refl -> Is (substConArgs binders args body)
-surfaceStepTarget (SECaseR (SECon _ _ args) _ _ alts) (SSCaseR _ _ _ _ _ _ _ _ _ findAlt) =
+surfaceStepTarget (SECaseR _ (SECon _ _ args) _ _ alts) (SSCaseR _ _ _ _ _ _ _ _ _ findAlt) =
     case extractSAltR alts findAlt of
         MkExtractedSAltR binders eqNm body Refl Refl Refl ->
             Is (substSExpr eqNm (SEAbsurd STMatchability (SCoRefl STMatchability)) (substConArgsUnder (eqNm : []) binders args body))
@@ -4725,8 +4820,8 @@ surfaceStepTarget (SEApp f e) (SSAppL st) = case surfaceStepTarget f st of Is f'
 surfaceStepTarget (SETApp e t) (SSTAppL st) = case surfaceStepTarget e st of Is e' -> Is (SETApp e' t)
 surfaceStepTarget (SECoApp e c) (SSCoAppL st) = case surfaceStepTarget e st of Is e' -> Is (SECoApp e' c)
 surfaceStepTarget (SECoAppR e rc) (SSCoAppRL st) = case surfaceStepTarget e st of Is e' -> Is (SECoAppR e' rc)
-surfaceStepTarget (SECase e st rt alts) (SSCaseScrut s) = case surfaceStepTarget e s of Is e' -> Is (SECase e' st rt alts)
-surfaceStepTarget (SECaseR e st rt alts) (SSCaseRScrut s) = case surfaceStepTarget e s of Is e' -> Is (SECaseR e' st rt alts)
+surfaceStepTarget (SECase q e st rt alts) (SSCaseScrut s) = case surfaceStepTarget e s of Is e' -> Is (SECase q e' st rt alts)
+surfaceStepTarget (SECaseR q e st rt alts) (SSCaseRScrut s) = case surfaceStepTarget e s of Is e' -> Is (SECaseR q e' st rt alts)
 
 -- | End-to-end simulation from named surface reduction to typed Dependent Core 'StepsTo'.
 surfaceStepsToCoreSteps ::
@@ -4808,7 +4903,7 @@ closeCheckedDefsErased ::
     ClosedTermErased sig (closeDefsRTerm drs (eraseTerm body))
 closeCheckedDefsErased _ [] [] CDMNil body r d = MkClosedTermErased body r d Refl
 closeCheckedDefsErased sig (_ : g) (DROpaque _ : drs) (CDMOpaque (Is a) (Is e) de rest) body r d =
-    let s = cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e
+    let s = cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
      in case eraseSubst Zero s body of
             Refl ->
                 closeCheckedDefsErased
@@ -4820,8 +4915,8 @@ closeCheckedDefsErased sig (_ : g) (DROpaque _ : drs) (CDMOpaque (Is a) (Is e) d
                     (substTy Zero s r)
                     (closeStepDef sig g a e body de d)
 closeCheckedDefsErased sig (_ : _ : g) (DRTrans _ : drs) (CDMTrans (Is a) (Is e) de rest) body r d =
-    let s1 = cohEvidence (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))) (shiftE Zero e)
-        s2 = cohEvidence (RANom (CoRefl (reflect e))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+    let s1 = cohEvidence (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))) (shiftE Zero e)
+        s2 = cohEvidence (RANom (CoRefl (reflect e))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
      in case eraseSubst Zero s2 (substE (Succ Zero) s1 body) of
             Refl -> case eraseSubst (Succ Zero) s1 body of
                 Refl -> case eraseShift Zero e of

@@ -83,15 +83,22 @@ freeInTy :: String -> STy -> Bool
 freeInTy target = \case
     STVar nm -> emitName nm == target
     STMatchability -> False
+    STMultiplicity -> False
+    STMultOne -> False
+    STMultMany -> False
+    STMultMul p q -> freeInTy target p || freeInTy target q
     STCon _ -> False
     STPrim _ -> False
     STApp f a -> freeInTy target f || freeInTy target a
     STArr a b -> freeInTy target a || freeInTy target b
     STArrM a b -> freeInTy target a || freeInTy target b
     STArrFlag mf a b -> freeInTy target mf || freeInTy target a || freeInTy target b
+    STArrMult mp a b -> freeInTy target mp || freeInTy target a || freeInTy target b
+    STArrFlagMult mf mp a b -> freeInTy target mf || freeInTy target mp || freeInTy target a || freeInTy target b
     STAll nm k b -> freeInKind target k || (emitName nm /= target && freeInTy target b)
     STAllFlag mf nm k b -> freeInTy target mf || freeInKind target k || (emitName nm /= target && freeInTy target b)
     STPi _ nm a b -> freeInTy target a || (emitName nm /= target && freeInTy target b)
+    STPiMult _ mp nm a b -> freeInTy target mp || freeInTy target a || (emitName nm /= target && freeInTy target b)
     STCoArr _ l r b -> freeInTy target l || freeInTy target r || freeInTy target b
     STCoArrR _ l r b -> freeInTy target l || freeInTy target r || freeInTy target b
     STExists _ nm k b -> freeInKind target k || (emitName nm /= target && freeInTy target b)
@@ -108,8 +115,8 @@ freeInSlots target (slot : rest) = case slot of
     SSEx nm k -> freeInKind target k || (emitName nm /= target && freeInSlots target rest)
     SSEq _ l r -> freeInTy target l || freeInTy target r || freeInSlots target rest
     SSEqR l r -> freeInTy target l || freeInTy target r || freeInSlots target rest
-    SSField f -> freeInTy target f || freeInSlots target rest
-    SSRField nm f -> freeInTy target f || (emitName nm /= target && freeInSlots target rest)
+    SSField mp f -> freeInTy target mp || freeInTy target f || freeInSlots target rest
+    SSRField mp nm f -> freeInTy target mp || freeInTy target f || (emitName nm /= target && freeInSlots target rest)
     SSPrimField _ -> freeInSlots target rest
 
 paramUsedInLaterParamKinds :: Int -> String -> [SParam] -> Bool
@@ -185,20 +192,26 @@ data UsageFlags = UsageFlags
     , ufPrims :: !Bool
     , ufFamily :: !Bool
     , ufMatchability :: !Bool
+    , ufLinear :: !Bool
     }
 
 instance Semigroup UsageFlags where
-    UsageFlags a1 p1 f1 m1 <> UsageFlags a2 p2 f2 m2 =
-        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2)
+    UsageFlags a1 p1 f1 m1 l1 <> UsageFlags a2 p2 f2 m2 l2 =
+        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2)
 
 instance Monoid UsageFlags where
-    mempty = UsageFlags False False False False
+    mempty = UsageFlags False False False False False
 
-usePrims, useFamily, useMatchability, useAssumed :: UsageFlags
+usePrims, useFamily, useMatchability, useAssumed, useLinear :: UsageFlags
 usePrims = mempty{ufPrims = True}
 useFamily = mempty{ufFamily = True}
 useMatchability = mempty{ufMatchability = True}
 useAssumed = mempty{ufAssumed = True}
+useLinear = mempty{ufLinear = True}
+
+scanMult :: STy -> UsageFlags
+scanMult STMultMany = mempty
+scanMult mp = useLinear <> scanTy mp
 
 scanKind :: SKind -> UsageFlags
 scanKind = \case
@@ -214,8 +227,8 @@ scanSlot = \case
     SSEx _ k -> scanKind k
     SSEq _ l r -> scanTy l <> scanTy r
     SSEqR l r -> scanTy l <> scanTy r
-    SSField f -> scanTy f
-    SSRField _ f -> scanTy f
+    SSField mp f -> scanMult mp <> scanTy f
+    SSRField mp _ f -> scanMult mp <> scanTy f
     SSPrimField _ -> usePrims
 
 scanDecl :: SDecl -> UsageFlags
@@ -234,15 +247,22 @@ scanTy :: STy -> UsageFlags
 scanTy = \case
     STVar _ -> mempty
     STMatchability -> useMatchability
+    STMultiplicity -> useLinear
+    STMultOne -> useLinear
+    STMultMany -> useLinear
+    STMultMul p q -> useLinear <> scanTy p <> scanTy q
     STCon _ -> mempty
     STPrim _ -> usePrims
     STApp f a -> scanTy f <> scanTy a
     STArr a b -> scanTy a <> scanTy b
     STArrM a b -> scanTy a <> scanTy b
     STArrFlag _ a b -> scanTy a <> scanTy b
+    STArrMult mp a b -> scanMult mp <> scanTy a <> scanTy b
+    STArrFlagMult _ mp a b -> scanMult mp <> scanTy a <> scanTy b
     STAll _ k b -> scanKind k <> scanTy b
     STAllFlag _ _ k b -> scanKind k <> scanTy b
     STPi _ _ a b -> scanTy a <> scanTy b
+    STPiMult _ mp _ a b -> scanMult mp <> scanTy a <> scanTy b
     STCoArr _ l r b -> scanTy l <> scanTy r <> scanTy b
     STCoArrR _ l r b -> scanTy l <> scanTy r <> scanTy b
     STExists _ _ k b -> scanKind k <> scanTy b
@@ -264,9 +284,12 @@ scanExpr :: SExpr -> UsageFlags
 scanExpr = \case
     SEVar _ -> mempty
     SEMatch _ -> useMatchability
+    SEMultOne -> useLinear
+    SEMultMany -> useLinear
+    SEMultMul e1 e2 -> useLinear <> scanExpr e1 <> scanExpr e2
     SELit _ -> usePrims
-    SELam _ a b -> scanTy a <> scanExpr b
-    SELamR _ _ a b -> scanTy a <> scanExpr b
+    SELam mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
+    SELamR _ mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
     SETApp e t -> scanExpr e <> scanTy t
@@ -276,20 +299,21 @@ scanExpr = \case
     SECoAppR e _ -> scanExpr e
     SECast e _ -> scanExpr e
     SECastR e _ -> scanExpr e
+    SESubMult e _ -> useLinear <> scanExpr e
     SECon _ ts args -> foldMap scanTy ts <> foldMap scanConArg args
     SENewWrap _ ts e -> foldMap scanTy ts <> scanExpr e
     SENewUnwrap _ ts e -> foldMap scanTy ts <> scanExpr e
-    SECase s st rt alts -> scanExpr s <> scanTy st <> scanTy rt <> foldMap (\(SAlt _ _ b) -> scanExpr b) alts
-    SECaseR s st rt alts -> scanExpr s <> scanTy st <> scanTy rt <> foldMap (\(SAltR _ _ _ b) -> scanExpr b) alts
-    SECaseRaw _ s rt alts -> scanExpr s <> scanTy rt <> foldMap scanExpr alts
-    SECaseRRaw _ idx s _ rt alts -> scanTy idx <> scanExpr s <> scanTy rt <> foldMap scanExpr alts
+    SECase q s st rt alts -> scanMult q <> scanExpr s <> scanTy st <> scanTy rt <> foldMap (\(SAlt _ _ b) -> scanExpr b) alts
+    SECaseR q s st rt alts -> scanMult q <> scanExpr s <> scanTy st <> scanTy rt <> foldMap (\(SAltR _ _ _ b) -> scanExpr b) alts
+    SECaseRaw _ q s rt alts -> scanMult q <> scanExpr s <> scanTy rt <> foldMap scanExpr alts
+    SECaseRRaw _ q idx s _ rt alts -> scanMult q <> scanTy idx <> scanExpr s <> scanTy rt <> foldMap scanExpr alts
     SECaseMatch s rt m u -> useMatchability <> scanExpr s <> scanTy rt <> scanExpr m <> scanExpr u
     SECaseLit s rt alts _ d -> usePrims <> scanExpr s <> scanTy rt <> foldMap (\(SLitAlt _ _ b) -> scanExpr b) alts <> scanExpr d
-    SELet _ a e1 e2 -> scanTy a <> scanExpr e1 <> scanExpr e2
+    SELet mp _ a e1 e2 -> scanMult mp <> scanTy a <> scanExpr e1 <> scanExpr e2
     SEFix _ a b -> scanTy a <> scanExpr b
     SEPack sch w e -> scanTy sch <> scanTy w <> scanExpr e
-    SEUnpack _ _ sch p rt b -> scanTy sch <> scanExpr p <> scanTy rt <> scanExpr b
-    SEUnpackPack _ _ sch w p b -> scanTy sch <> scanTy w <> scanExpr p <> scanExpr b
+    SEUnpack q _ _ sch p rt b -> scanMult q <> scanTy sch <> scanExpr p <> scanTy rt <> scanExpr b
+    SEUnpackPack q _ _ sch w p b -> scanMult q <> scanTy sch <> scanTy w <> scanExpr p <> scanExpr b
     SEUnpackCase _ sch p rt arms -> scanTy sch <> scanExpr p <> scanTy rt <> foldMap scanExpr arms
     SEUnpackNested _ _ sch p rt arms -> scanTy sch <> scanExpr p <> scanTy rt <> foldMap scanExpr arms
     SEPrivateField sch o c -> scanTy sch <> scanExpr o <> scanExpr c
@@ -367,22 +391,37 @@ collectSTAlls (STAllFlag _ nm k b) =
      in ((nm, k) : bs, body)
 collectSTAlls t = ([], t)
 
+emitMultSuffix :: HsPrintEnv -> STy -> String
+emitMultSuffix _ STMultMany = ""
+emitMultSuffix _ STMultOne = " %1"
+emitMultSuffix env mp = " %" ++ emitTyAtom env mp
+
 emitTy :: HsPrintEnv -> STy -> String
 emitTy env = \case
     STVar nm -> emitName nm
     STMatchability -> "Matchability"
+    STMultiplicity -> "Multiplicity"
+    STMultOne -> "'One"
+    STMultMany -> "'Many"
+    STMultMul p q -> "MultMul " ++ emitTyAtom env p ++ " " ++ emitTyAtom env q
     STCon nm -> emitName nm
     STPrim p -> emitPrimTy p
     STApp f a -> emitTyApp env f ++ " " ++ emitTyAtom env a
     STArr a b -> emitTyApp env a ++ " -> " ++ emitTy env b
     STArrM a b -> emitTyApp env a ++ " -> " ++ emitTy env b
     STArrFlag _ a b -> emitTyApp env a ++ " -> " ++ emitTy env b
+    STArrMult mp a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
+    STArrFlagMult _ mp a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
     t@(STAll _ _ _) -> emitForall env t
     t@(STAllFlag _ _ _ _) -> emitForall env t
     STPi Required nm a b -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitTy env b
     STPi Specified nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
     STPi Inferred nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
     STPi Dictionary nm a b -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitTy env b
+    STPiMult Required _ nm a b -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitTy env b
+    STPiMult Specified _ nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
+    STPiMult Inferred _ nm a b -> "foreach {" ++ emitName nm ++ " :: " ++ emitTy env a ++ "} -> " ++ emitTy env b
+    STPiMult Dictionary _ nm a b -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitTy env b
     STCoArr _ l r b -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitTy env b
     STCoArrR _ l r b -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitTy env b
     STExists _ nm k b -> "forall (" ++ emitName nm ++ " :: " ++ emitKind env k ++ "). " ++ emitTy env b
@@ -411,6 +450,9 @@ emitTyApp env t = case t of
     STCon{} -> emitTy env t
     STPrim p -> emitPrimTy p
     STMatchability -> "Matchability"
+    STMultiplicity -> "Multiplicity"
+    STMultOne -> "'One"
+    STMultMany -> "'Many"
     STTm{} -> emitTy env t
     STHidden{} -> emitTy env t
     STCast inner _ -> emitTyApp env inner
@@ -422,6 +464,9 @@ emitTyAtom env t = case t of
     STCon nm -> emitName nm
     STPrim p -> emitPrimTy p
     STMatchability -> "Matchability"
+    STMultiplicity -> "Multiplicity"
+    STMultOne -> "'One"
+    STMultMany -> "'Many"
     STPro cname _ [] -> emitName cname
     STFam fname [] -> emitName fname
     STTm e -> emitExprAtom env e
@@ -438,8 +483,8 @@ emitConSlots env retTy (slot : rest) = case slot of
     SSEx nm k -> "forall (" ++ emitName nm ++ " :: " ++ emitKind env k ++ "). " ++ emitConSlots env retTy rest
     SSEq _ l r -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitConSlots env retTy rest
     SSEqR l r -> "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitConSlots env retTy rest
-    SSField f -> emitTyApp env f ++ " -> " ++ emitConSlots env retTy rest
-    SSRField nm f -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env f ++ ") -> " ++ emitConSlots env retTy rest
+    SSField mp f -> emitTyApp env f ++ emitMultSuffix env mp ++ " -> " ++ emitConSlots env retTy rest
+    SSRField _ nm f -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env f ++ ") -> " ++ emitConSlots env retTy rest
     SSPrimField p -> emitPrimTy p ++ " -> " ++ emitConSlots env retTy rest
 
 -- | Fill 'SFCapture' placeholders left-to-right from reversed 'SFamilyRule' binder names.
@@ -534,12 +579,18 @@ renameFreeSTy old new = \case
         | emitName nm == old -> STVar new
         | otherwise -> STVar nm
     STMatchability -> STMatchability
+    STMultiplicity -> STMultiplicity
+    STMultOne -> STMultOne
+    STMultMany -> STMultMany
+    STMultMul p q -> STMultMul (renameFreeSTy old new p) (renameFreeSTy old new q)
     STCon nm -> STCon nm
     STPrim p -> STPrim p
     STApp f a -> STApp (renameFreeSTy old new f) (renameFreeSTy old new a)
     STArr a b -> STArr (renameFreeSTy old new a) (renameFreeSTy old new b)
     STArrM a b -> STArrM (renameFreeSTy old new a) (renameFreeSTy old new b)
     STArrFlag mf a b -> STArrFlag (renameFreeSTy old new mf) (renameFreeSTy old new a) (renameFreeSTy old new b)
+    STArrMult mp a b -> STArrMult (renameFreeSTy old new mp) (renameFreeSTy old new a) (renameFreeSTy old new b)
+    STArrFlagMult mf mp a b -> STArrFlagMult (renameFreeSTy old new mf) (renameFreeSTy old new mp) (renameFreeSTy old new a) (renameFreeSTy old new b)
     STAll nm k b ->
         STAll nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSTy old new b)
     STAllFlag mf nm k b ->
@@ -550,6 +601,8 @@ renameFreeSTy old new = \case
             (if emitName nm == old then b else renameFreeSTy old new b)
     STPi vis nm a b ->
         STPi vis nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSTy old new b)
+    STPiMult vis mp nm a b ->
+        STPiMult vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSTy old new b)
     STCoArr mnm l r b ->
         STCoArr
             mnm
@@ -578,11 +631,14 @@ renameFreeSExpr old new = \case
         | emitName nm == old -> SEVar new
         | otherwise -> SEVar nm
     SEMatch mf -> SEMatch mf
+    SEMultOne -> SEMultOne
+    SEMultMany -> SEMultMany
+    SEMultMul e1 e2 -> SEMultMul (renameFreeSExpr old new e1) (renameFreeSExpr old new e2)
     SELit lit -> SELit lit
-    SELam nm a b ->
-        SELam nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
-    SELamR vis nm a b ->
-        SELamR vis nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
+    SELam mp nm a b ->
+        SELam (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
+    SELamR vis mp nm a b ->
+        SELamR vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
     SEApp f a -> SEApp (renameFreeSExpr old new f) (renameFreeSExpr old new a)
     SETLam nm k b ->
         SETLam nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSExpr old new b)
@@ -603,6 +659,7 @@ renameFreeSExpr old new = \case
     SECoAppR e r -> SECoAppR (renameFreeSExpr old new e) r
     SECast e c -> SECast (renameFreeSExpr old new e) c
     SECastR e r -> SECastR (renameFreeSExpr old new e) r
+    SESubMult e sc -> SESubMult (renameFreeSExpr old new e) sc
     SECon cnm ts args -> SECon cnm (map (renameFreeSTy old new) ts) (map rnArg args)
       where
         rnArg (SArgTy t) = SArgTy (renameFreeSTy old new t)
@@ -611,27 +668,30 @@ renameFreeSExpr old new = \case
         rnArg (SArgTm e) = SArgTm (renameFreeSExpr old new e)
     SENewWrap nm ts e -> SENewWrap nm (map (renameFreeSTy old new) ts) (renameFreeSExpr old new e)
     SENewUnwrap nm ts e -> SENewUnwrap nm (map (renameFreeSTy old new) ts) (renameFreeSExpr old new e)
-    SECase s st rt alts ->
+    SECase q s st rt alts ->
         SECase
+            (renameFreeSTy old new q)
             (renameFreeSExpr old new s)
             (renameFreeSTy old new st)
             (renameFreeSTy old new rt)
             [ SAlt c bs (if old `elem` map emitName bs then b else renameFreeSExpr old new b)
             | SAlt c bs b <- alts
             ]
-    SECaseR s st rt alts ->
+    SECaseR q s st rt alts ->
         SECaseR
+            (renameFreeSTy old new q)
             (renameFreeSExpr old new s)
             (renameFreeSTy old new st)
             (renameFreeSTy old new rt)
             [ SAltR c bs eqb (if old `elem` (emitName eqb : map emitName bs) then b else renameFreeSExpr old new b)
             | SAltR c bs eqb b <- alts
             ]
-    SECaseRaw h s rt alts ->
-        SECaseRaw h (renameFreeSExpr old new s) (renameFreeSTy old new rt) (map (renameFreeSExpr old new) alts)
-    SECaseRRaw h idx s co rt alts ->
+    SECaseRaw h q s rt alts ->
+        SECaseRaw h (renameFreeSTy old new q) (renameFreeSExpr old new s) (renameFreeSTy old new rt) (map (renameFreeSExpr old new) alts)
+    SECaseRRaw h q idx s co rt alts ->
         SECaseRRaw
             h
+            (renameFreeSTy old new q)
             (renameFreeSTy old new idx)
             (renameFreeSExpr old new s)
             co
@@ -652,8 +712,9 @@ renameFreeSExpr old new = \case
             ]
             dnm
             (if emitName dnm == old then db else renameFreeSExpr old new db)
-    SELet nm a e1 e2 ->
+    SELet mp nm a e1 e2 ->
         SELet
+            (renameFreeSTy old new mp)
             nm
             (renameFreeSTy old new a)
             (renameFreeSExpr old new e1)
@@ -661,16 +722,18 @@ renameFreeSExpr old new = \case
     SEFix nm a b ->
         SEFix nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
     SEPack sch w e -> SEPack (renameFreeSTy old new sch) (renameFreeSTy old new w) (renameFreeSExpr old new e)
-    SEUnpack wnm xnm sch p rt b ->
+    SEUnpack q wnm xnm sch p rt b ->
         SEUnpack
+            (renameFreeSTy old new q)
             wnm
             xnm
             (renameFreeSTy old new sch)
             (renameFreeSExpr old new p)
             (renameFreeSTy old new rt)
             (if old == emitName wnm || old == emitName xnm then b else renameFreeSExpr old new b)
-    SEUnpackPack wnm xnm sch w p b ->
+    SEUnpackPack q wnm xnm sch w p b ->
         SEUnpackPack
+            (renameFreeSTy old new q)
             wnm
             xnm
             (renameFreeSTy old new sch)
@@ -747,6 +810,7 @@ isAbsurdExpr :: SExpr -> Bool
 isAbsurdExpr (SEAbsurd _ _) = True
 isAbsurdExpr (SECast e _) = isAbsurdExpr e
 isAbsurdExpr (SECastR e _) = isAbsurdExpr e
+isAbsurdExpr (SESubMult e _) = isAbsurdExpr e
 isAbsurdExpr _ = False
 
 emitConArg :: HsPrintEnv -> SConArg -> Maybe String
@@ -783,19 +847,19 @@ emitRawArm env ind (SCon cname slots) arm0 =
              in (("@" ++ emitName nm) : ps, ws, apps, body)
         (SSEq{}, SECoLam _ _ _ inner) -> go k rest inner
         (SSEqR{}, SECoLamR _ _ _ inner) -> go k rest inner
-        (SSField{}, SELam nm _ inner) ->
+        (SSField{}, SELam _ nm _ inner) ->
             let (ps, ws, apps, body) = go k rest inner
              in (emitName nm : ps, ws, apps, body)
-        (SSField{}, SELamR _ nm _ inner) ->
+        (SSField{}, SELamR _ _ nm _ inner) ->
             let (ps, ws, apps, body) = go k rest inner
              in (emitName nm : ps, ws, apps, body)
-        (SSRField{}, SELamR _ nm _ inner) ->
+        (SSRField{}, SELamR _ _ nm _ inner) ->
             let (ps, ws, apps, body) = go k rest inner
              in (emitName nm : ps, ws, apps, body)
-        (SSRField{}, SELam nm _ inner) ->
+        (SSRField{}, SELam _ nm _ inner) ->
             let (ps, ws, apps, body) = go k rest inner
              in (emitName nm : ps, ws, apps, body)
-        (SSPrimField{}, SELam nm _ inner) ->
+        (SSPrimField{}, SELam _ nm _ inner) ->
             let rawNm = "dh_prim_" ++ show k
                 (ps, ws, apps, body) = go (k + 1) rest inner
              in (rawNm : ps, (emitName nm, rawNm) : ws, apps, body)
@@ -835,10 +899,10 @@ emitRawRArm env ind (SCon cname slots) arm0 =
     peelRefEq e = e
     go :: Int -> [SSlot] -> SExpr -> ([String], [String], SExpr)
     go _ [] expr = ([], [], peelRefEq expr)
-    go k (_ : rest) (SELamR _ nm _ inner) =
+    go k (_ : rest) (SELamR _ _ nm _ inner) =
         let (ps, apps, body) = go k rest inner
          in (emitName nm : ps, apps, body)
-    go k (_ : rest) (SELam nm _ inner) =
+    go k (_ : rest) (SELam _ nm _ inner) =
         let (ps, apps, body) = go k rest inner
          in (emitName nm : ps, apps, body)
     go k (_ : rest) expr =
@@ -851,11 +915,17 @@ isSimpleClosedTy :: STy -> Bool
 isSimpleClosedTy = \case
     STCon _ -> True
     STMatchability -> True
+    STMultiplicity -> True
+    STMultOne -> True
+    STMultMany -> True
+    STMultMul p q -> isSimpleClosedTy p && isSimpleClosedTy q
     STPrim _ -> True
     STApp f a -> isSimpleClosedTy f && isSimpleClosedTy a
     STArr a b -> isSimpleClosedTy a && isSimpleClosedTy b
     STArrM a b -> isSimpleClosedTy a && isSimpleClosedTy b
     STArrFlag _ a b -> isSimpleClosedTy a && isSimpleClosedTy b
+    STArrMult mp a b -> isSimpleClosedTy mp && isSimpleClosedTy a && isSimpleClosedTy b
+    STArrFlagMult _ mp a b -> isSimpleClosedTy mp && isSimpleClosedTy a && isSimpleClosedTy b
     STPro _ ts fs -> all isSimpleClosedTy ts && all isSimpleClosedTy fs
     STCast t _ -> isSimpleClosedTy t
     _ -> False
@@ -865,9 +935,12 @@ emitExpr env ind = \case
     SEVar nm -> emitName nm
     SEMatch Matchable -> "Matchable"
     SEMatch Unmatchable -> "Unmatchable"
+    SEMultOne -> "One"
+    SEMultMany -> "Many"
+    SEMultMul _ _ -> "error \"MultMul\""
     SELit lit -> emitPrimLit lit
-    SELam nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
-    SELamR _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
+    SELam _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
+    SELamR _ _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
     SEApp f a -> emitExprApp env ind f ++ " " ++ emitExprAtom env a
     SETLam nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"
     SETApp e t -> emitExprApp env ind e ++ " @" ++ emitTyAtom env t
@@ -883,6 +956,7 @@ emitExpr env ind = \case
         let conNm = Map.findWithDefault (emitName nm) (emitName nm) (hpeNewCon env)
          in "((\\(" ++ conNm ++ " dh_un) -> dh_un) " ++ emitExprAtom env e ++ ")"
     SECastR e _ -> emitExpr env ind e
+    SESubMult e _ -> emitExpr env ind e
     SECon cname ts args ->
         let dropIdxs = Map.findWithDefault [] (emitName cname) (hpeConDropParams env)
             keptTs = [t | (i, t) <- zip [0 ..] ts, i `notElem` dropIdxs]
@@ -895,7 +969,7 @@ emitExpr env ind = \case
     SENewUnwrap nm _ e ->
         let conNm = Map.findWithDefault (emitName nm) (emitName nm) (hpeNewCon env)
          in "((\\(" ++ conNm ++ " dh_un) -> dh_un) " ++ emitExprAtom env e ++ ")"
-    SECase scrut _ resTy alts ->
+    SECase _ scrut _ resTy alts ->
         let liveAlts = [alt | alt@(SAlt _ _ body) <- alts, not (isAbsurdExpr body)]
             scrutStr = emitExpr env ind scrut
             resAnn = " :: " ++ emitTy env resTy
@@ -911,7 +985,7 @@ emitExpr env ind = \case
                              in pat ++ " -> " ++ wrapPrimBindings primWraps (emitExpr env (ind + 4) body)
                         core = "(case " ++ scrutStr ++ " of { " ++ intercalate "; " (map emitAlt liveAlts) ++ " })"
                      in if isSimpleClosedTy resTy then "(" ++ core ++ resAnn ++ ")" else core
-    SECaseR scrut _ _ alts ->
+    SECaseR _ scrut _ _ alts ->
         let liveAlts = [alt | alt@(SAltR _ _ _ body) <- alts, not (isAbsurdExpr body)]
             scrutStr = emitExpr env ind scrut
          in case liveAlts of
@@ -921,7 +995,7 @@ emitExpr env ind = \case
                             let pat = unwords (emitName cname : map emitName bs)
                              in pat ++ " -> " ++ emitExpr env (ind + 4) body
                      in "(case " ++ scrutStr ++ " of { " ++ intercalate "; " (map emitAltR liveAlts) ++ " })"
-    SECaseRaw mHint scrut resTy arms ->
+    SECaseRaw mHint _ scrut resTy arms ->
         let scrutStr = emitExpr env ind scrut
             resAnn = " :: " ++ emitTy env resTy
          in case mHint >>= (\h -> Map.lookup (emitName h) (hpeDataCons env)) of
@@ -932,7 +1006,7 @@ emitExpr env ind = \case
                                 [] -> "((case " ++ scrutStr ++ " of {})" ++ resAnn ++ ")"
                                 _ -> "(case " ++ scrutStr ++ " of { " ++ intercalate "; " liveLines ++ " })"
                 _ -> "((case " ++ scrutStr ++ " of {})" ++ resAnn ++ ")"
-    SECaseRRaw mHint _ scrut _ resTy arms ->
+    SECaseRRaw mHint _ _ scrut _ resTy arms ->
         let scrutStr = emitExpr env ind scrut
             resAnn = " :: " ++ emitTy env resTy
          in case mHint >>= (\h -> Map.lookup (emitName h) (hpeDataCons env)) of
@@ -967,16 +1041,16 @@ emitExpr env ind = \case
                 ++ " })"
                 ++ resAnn
                 ++ ")"
-    SELet nm a e1 e2 ->
+    SELet _ nm a e1 e2 ->
         "(let { " ++ emitName nm ++ " :: " ++ emitTy env a ++ "; " ++ emitName nm ++ " = " ++ emitExpr env ind e1 ++ " } in " ++ emitExpr env ind e2 ++ ")"
     SEFix nm a b ->
         let (args, rhs) = peelTopBinders nm b
             lhs = unwords (emitName nm : args)
          in "(let { " ++ emitName nm ++ " :: " ++ emitTy env a ++ "; " ++ lhs ++ " = " ++ emitExpr env ind rhs ++ " } in " ++ emitName nm ++ ")"
     SEPack _ _ e -> emitExpr env ind e
-    SEUnpack _ xnm _ p _ body ->
+    SEUnpack _ _ xnm _ p _ body ->
         "(let { " ++ emitName xnm ++ " = " ++ emitExpr env ind p ++ " } in " ++ emitExpr env ind body ++ ")"
-    SEUnpackPack _ xnm _ _ payload body ->
+    SEUnpackPack _ _ xnm _ _ payload body ->
         "(let { " ++ emitName xnm ++ " = " ++ emitExpr env ind payload ++ " } in " ++ emitExpr env ind body ++ ")"
     SEUnpackCase _ _ pkg resTy _ ->
         "((case " ++ emitExpr env ind pkg ++ " of {}) :: " ++ emitTy env resTy ++ ")"
@@ -999,6 +1073,7 @@ emitExprApp env ind e = case e of
     SECastR _ (SRCoNew _ _) -> "(" ++ emitExpr env ind e ++ ")"
     SECastR _ (SRCoSym (SRCoNew _ _)) -> "(" ++ emitExpr env ind e ++ ")"
     SECastR f _ -> emitExprApp env ind f
+    SESubMult f _ -> emitExprApp env ind f
     SECon cname [] [] -> emitName cname
     _ -> "(" ++ emitExpr env ind e ++ ")"
 
@@ -1007,6 +1082,8 @@ emitExprAtom env e = case e of
     SEVar nm -> emitName nm
     SEMatch Matchable -> "Matchable"
     SEMatch Unmatchable -> "Unmatchable"
+    SEMultOne -> "One"
+    SEMultMany -> "Many"
     SELit lit@(LInt (Nonnegative _)) -> emitPrimLit lit
     SELit lit@(LWord _) -> emitPrimLit lit
     SELit lit@(LChar _) -> emitPrimLit lit
@@ -1015,6 +1092,7 @@ emitExprAtom env e = case e of
     SECastR _ (SRCoNew _ _) -> "(" ++ emitExpr env 0 e ++ ")"
     SECastR _ (SRCoSym (SRCoNew _ _)) -> "(" ++ emitExpr env 0 e ++ ")"
     SECastR inner _ -> emitExprAtom env inner
+    SESubMult inner _ -> emitExprAtom env inner
     SECoApp inner _ -> emitExprAtom env inner
     SECoAppR inner _ -> emitExprAtom env inner
     _ -> "(" ++ emitExpr env 0 e ++ ")"
@@ -1028,10 +1106,10 @@ peelTopBinders fnNm = \case
     SETLam nm _ body ->
         let (bs, rest) = peelTopBinders fnNm body
          in (("@" ++ emitName nm) : bs, rest)
-    SELam nm _ body ->
+    SELam _ nm _ body ->
         let (bs, rest) = peelTopBinders fnNm body
          in (emitName nm : bs, rest)
-    SELamR _ nm _ body ->
+    SELamR _ _ nm _ body ->
         let (bs, rest) = peelTopBinders fnNm body
          in (emitName nm : bs, rest)
     SECoLam _ _ _ body -> peelTopBinders fnNm body
@@ -1093,13 +1171,15 @@ emitHaskellCore modName decls defs mEntry =
         extraPragmas =
             (if ufFamily flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE PolyKinds #-}", "{-# LANGUAGE TypeFamilies #-}", "{-# LANGUAGE UndecidableInstances #-}"] else [])
                 ++ (if ufPrims flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE MagicHash #-}", "{-# LANGUAGE PolyKinds #-}"] else [])
+                ++ (if ufLinear flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE LinearTypes #-}"] else [])
         pragmas = Set.toAscList (Set.fromList (basePragmas ++ extraPragmas))
         imports =
             [ "import Data.Kind (Type)"
             , "import Data.Type.Equality (type (~))"
             ]
                 ++ (if ufPrims flags then ["import GHC.Exts (ByteArray#, Char#, Double#, Float#, Int#, Levity (..), RuntimeRep (..), TYPE, Word#)"] else [])
-                ++ [if ufAssumed flags || ufPrims flags then "import Prelude (error)" else "import Prelude ()"]
+                ++ (if ufLinear flags then ["import GHC.Types (Multiplicity (..), MultMul)"] else [])
+                ++ [if ufAssumed flags || ufPrims flags || ufLinear flags then "import Prelude (error)" else "import Prelude ()"]
         header =
             unlines $
                 pragmas

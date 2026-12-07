@@ -12,7 +12,7 @@ module DepLexicalFocus (lexicalFocusTests) where
 import DHCore.Dep.Check (wfSig)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Force (derivSize)
-import DHCore.Dep.Fresh (fEEMatch, fKKTy, fKKType, fTyTArr, fTyTCon, fTyTExists, fTyTMatchability, fTyTPrim, fTyTTm)
+import DHCore.Dep.Fresh (LetIndexOk (..), fEEMatch, fKKTy, fKKType, fTyTArr, fTyTCon, fTyTExists, fTyTMatchability, fTyTMultMany, fTyTPrim, fTyTTm)
 import DHCore.Dep.Prim (Binary (..))
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..))
 import DHCore.Dep.ScopedSelector.Descent (State (..))
@@ -62,11 +62,11 @@ type SigBit = [MkDecl [] [MkCon [], MkCon []]]
 -- 1. Cast-headed consumer (ECast + ECastR) with an unevaluated nonlinear sibling copy.
 
 type SchemaM = TExists ExplicitExists KType TMatchability
-type ProdM = ELet TMatchability (EMatch Matchable) (EPack SchemaM TMatchability (EVar N0))
+type ProdM = ELet TMultMany TMatchability (EMatch Matchable) (EPack SchemaM TMatchability (EVar N0))
 type BodyM = ECaseMatch (ECast (ECastR (EVar N0) (RCoRefl TMatchability)) (CoRefl TMatchability)) TMatchability (EVar N0) (EMatch Unmatchable)
 
 prodM :: Expr
-prodM = ELet TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero))
+prodM = ELet TMultMany TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero))
 
 scopeM :: Scope [] [] ProdM BodyM TMatchability
 scopeM =
@@ -74,10 +74,12 @@ scopeM =
         (Is KType)
         (Is TMatchability)
         ( TyLet
+            KMultMany
             KMatchability
             TyMatch
             (TyPack (KExists WfKType KMatchability) KMatchability (TyVar EHere))
             (fTyTExists ExplicitExists fKKType fTyTMatchability)
+            LetIndexMany
         )
         ( TyCaseMatch
             (TyCast (TyCastR (TyVar EHere) RCRefl KMatchability) CRefl KMatchability)
@@ -93,7 +95,7 @@ testCastHeadNonlinear = case wfSig [] of
     Just ws ->
         case stepSingleFrame
             []
-            (ELet TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero)))
+            (ELet TMultMany TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero)))
             (ECaseMatch (ECast (ECastR (EVar Zero) (RCoRefl TMatchability)) (CoRefl TMatchability)) TMatchability (EVar Zero) (EMatch Unmatchable))
             TMatchability
             ws
@@ -108,7 +110,7 @@ testCastHeadNonlinear = case wfSig [] of
                             k
                             a
                             TMatchability
-                            (ELet TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero)))
+                            (ELet TMultMany TMatchability (EMatch Matchable) (EPack (TExists ExplicitExists KType TMatchability) TMatchability (EVar Zero)))
                             cur
                             q
                             ws
@@ -125,30 +127,33 @@ testCastHeadNonlinear = case wfSig [] of
 -- 2. Strict constructor field preceded by a silent cast on a primitive literal.
 
 type WTy = TPrim PWord
-type ThunkW = TArr (TTm (EMatch Unmatchable)) TMatchability WTy
+type ThunkW = TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability WTy
 type SchemaW = TExists ExplicitExists KType ThunkW
 type Lit0 = ELit (LWord BZero)
-type LamLit0 = ELam TMatchability Lit0
-type ProdW = ELet ThunkW LamLit0 (EPack SchemaW TMatchability (EVar N0))
-type ArmW = ELam ThunkW (ELam ThunkW (EMatch Matchable))
+type LamLit0 = ELam TMultMany TMatchability Lit0
+type ProdW = ELet TMultMany ThunkW LamLit0 (EPack SchemaW TMatchability (EVar N0))
+type ArmW = ELam TMultMany ThunkW (ELam TMultMany ThunkW (EMatch Matchable))
 type ConW = ECon N0 N0 [] [TagPrim, TagPrim] [] [] [ECastR Lit0 (RCoRefl WTy), EApp (EVar N0) (EMatch Matchable)]
-type BodyW = ECase ConW TMatchability [ArmW]
+type BodyW = ECase TMultMany ConW TMatchability [ArmW]
 
 kThunkW :: HasKind SigWordPair g ThunkW KType
-kThunkW = KArrPrim (KTm TyMatch Refl) KMatchability
+kThunkW = KArrPrim (KTm TyMatch Refl) KMultMany KMatchability
 
 scopeW :: Scope SigWordPair [] ProdW BodyW TMatchability
 scopeW =
     Scope
         (Is KType)
-        (Is (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)))
+        (Is (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)))
         ( TyLet
+            KMultMany
             kThunkW
-            (TyLam KMatchability (TyLit :: HasType SigWordPair [ETerm TMatchability] Lit0 WTy) (fTyTPrim PWord))
+            (TyLam KMultMany KMatchability (TyLit :: HasType SigWordPair [ETerm TMatchability] Lit0 WTy) (fTyTPrim PWord))
             (TyPack (KExists WfKType kThunkW) KMatchability (TyVar EHere))
-            (fTyTExists ExplicitExists fKKType (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMatchability (fTyTPrim PWord)))
+            (fTyTExists ExplicitExists fKKType (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)))
+            LetIndexMany
         )
         ( TyCase
+            KMultMany
             ( TyCon
                 LHere
                 LHere
@@ -162,10 +167,12 @@ scopeW =
             KArgsNil
             (LiftedResult KMatchability)
             ( AltsCons
+                (SlotMultsPrim (SlotMultsPrim SlotMultsNil))
                 ( TyLam
+                    KMultMany
                     kThunkW
-                    (TyLam kThunkW (TyMatch :: HasType SigWordPair [ETerm ThunkW, ETerm ThunkW, ETerm ThunkW, EType KType] (EMatch Matchable) TMatchability) fTyTMatchability)
-                    (fTyTArr (fTyTTm (fEEMatch Unmatchable)) (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMatchability (fTyTPrim PWord)) fTyTMatchability)
+                    (TyLam KMultMany kThunkW (TyMatch :: HasType SigWordPair [ETerm ThunkW, ETerm ThunkW, ETerm ThunkW, EType KType] (EMatch Matchable) TMatchability) fTyTMatchability)
+                    (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)) fTyTMatchability)
                 )
                 AltsNil
             )
@@ -178,11 +185,12 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
     Just ws ->
         case stepSingleFrame
             [MkDecl [] [MkCon [SPrimField PWord, SPrimField PWord]]]
-            (ELet (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (ELam TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
+            (ELet TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
             ( ECase
+                TMultMany
                 (ECon Zero Zero [] [TagPrim, TagPrim] [] [] [ECastR (ELit (LWord BZero)) (RCoRefl (TPrim PWord)), EApp (EVar Zero) (EMatch Matchable)])
                 TMatchability
-                [ELam (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (ELam (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (EMatch Matchable))]
+                [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
             )
             TMatchability
             ws
@@ -190,7 +198,7 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
             (RSCaseScrut (RSConField (FieldPastPrim (FieldHere (RSAppL RSLet))))) of
             SingleFocused (Is f) (Is k) (Is a) (Is q) (Is cur) _ cursor _ eqFill eqOut ->
                 case q of
-                    Case (ConField _ _ _ _ _ _ (FAfterPrim _ (FHere _)) (Fun Hole _)) _ _ ->
+                    Case _ (ConField _ _ _ _ _ _ (FAfterPrim _ (FHere _)) (Fun Hole _)) _ _ ->
                         case eqFill of
                             Refl -> case eqOut of
                                 Refl ->
@@ -200,7 +208,7 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
                                         k
                                         a
                                         TMatchability
-                                        (ELet (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (ELam TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
+                                        (ELet TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
                                         cur
                                         q
                                         ws
@@ -212,9 +220,10 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
                                                 && eraseTerm eNext
                                                     == eraseTerm
                                                         ( ECase
+                                                            TMultMany
                                                             (ECon Zero Zero [] [TagPrim, TagPrim] [] [] [ELit (LWord BZero), ELit (LWord BZero)])
                                                             TMatchability
-                                                            [ELam (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (ELam (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)) (EMatch Matchable))]
+                                                            [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
                                                         )
                                         _ -> False
                     _ -> False
@@ -225,10 +234,10 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
 type BitTy = TCon N0
 type SchemaB = TExists ExplicitExists KType BitTy
 type B0 = ECon N0 N0 [] [] [] [] []
-type ProdB = ELet BitTy B0 (EPack SchemaB TMatchability (EVar N0))
+type ProdB = ELet TMultMany BitTy B0 (EPack SchemaB TMatchability (EVar N0))
 type ScrutB = ECast (EVar N0) (CoRefl BitTy)
 type IxB = TTm ScrutB
-type BodyB = ECaseR IxB ScrutB (CoRefl IxB) TMatchability [ECoLam IxB (TPro N0 N0 [] []) (EMatch Matchable), ECoLam IxB (TPro N0 N1 [] []) (EMatch Unmatchable)]
+type BodyB = ECaseR TMultMany IxB ScrutB (CoRefl IxB) TMatchability [ECoLam IxB (TPro N0 N0 [] []) (EMatch Matchable), ECoLam IxB (TPro N0 N1 [] []) (EMatch Unmatchable)]
 
 scopeB :: Scope SigBit [] ProdB BodyB TMatchability
 scopeB =
@@ -238,12 +247,15 @@ scopeB =
             (Is KType)
             (Is (TCon Zero))
             ( TyLet
+                KMultMany
                 kBit
                 (TyCon LHere LHere KArgsNil SlotsNil)
                 (TyPack (KExists WfKType kBit) KMatchability (TyVar EHere))
                 (fTyTExists ExplicitExists fKKType (fTyTCon Zero))
+                LetIndexMany
             )
             ( TyCaseR
+                KMultMany
                 dScrut
                 (KTm dScrut Refl)
                 CRefl
@@ -252,8 +264,9 @@ scopeB =
                 KMatchability
                 ( AltsRCons
                     FieldsOfNil
+                    FieldMultsNil
                     (TyCoLam (KTm dScrut Refl) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch)
-                    (AltsRCons FieldsOfNil (TyCoLam (KTm dScrut Refl) (KPro LHere KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
+                    (AltsRCons FieldsOfNil FieldMultsNil (TyCoLam (KTm dScrut Refl) (KPro LHere KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
                 )
             )
 
@@ -264,8 +277,9 @@ testRetainedCaseFocus = case wfSig [MkDecl [] [MkCon [], MkCon []]] of
     Just ws ->
         case stepSingleFrame
             [MkDecl [] [MkCon [], MkCon []]]
-            (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EPack (TExists ExplicitExists KType (TCon Zero)) TMatchability (EVar Zero)))
+            (ELet TMultMany (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EPack (TExists ExplicitExists KType (TCon Zero)) TMatchability (EVar Zero)))
             ( ECaseR
+                TMultMany
                 (TTm (ECast (EVar Zero) (CoRefl (TCon Zero))))
                 (ECast (EVar Zero) (CoRefl (TCon Zero)))
                 (CoRefl (TTm (ECast (EVar Zero) (CoRefl (TCon Zero)))))
@@ -280,7 +294,7 @@ testRetainedCaseFocus = case wfSig [MkDecl [] [MkCon [], MkCon []]] of
             (RSCaseRScrut RSLet) of
             SingleFocused (Is f) (Is k) (Is a) (Is q) (Is cur) _ cursor _ eqFill eqOut ->
                 case q of
-                    CaseR _ (Cast Hole _) _ _ _ ->
+                    CaseR _ _ (Cast Hole _) _ _ _ ->
                         case eqFill of
                             Refl -> case eqOut of
                                 Refl ->
@@ -290,7 +304,7 @@ testRetainedCaseFocus = case wfSig [MkDecl [] [MkCon [], MkCon []]] of
                                         k
                                         a
                                         TMatchability
-                                        (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EPack (TExists ExplicitExists KType (TCon Zero)) TMatchability (EVar Zero)))
+                                        (ELet TMultMany (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EPack (TExists ExplicitExists KType (TCon Zero)) TMatchability (EVar Zero)))
                                         cur
                                         q
                                         ws
@@ -377,7 +391,7 @@ testNestedDepthRelease = case wfSig [] of
 -- 6. General open BodyStep (ELet + ECast beyond Principal) under a diverging KTy frame.
 
 type DivProdMK = EFix SchemaMK (EVar N0)
-type OpenBodyMK = ELet TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar N0)
+type OpenBodyMK = ELet TMultMany TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar N0)
 
 nestedOpenBody :: Nested [] [] TMatchability [DivProdMK] OpenBodyMK
 nestedOpenBody =
@@ -385,10 +399,12 @@ nestedOpenBody =
         dDiv = TyFix kSchema (TyVar EHere)
         dBody =
             TyLet
+                KMultMany
                 KMatchability
                 (TyCast TyMatch CRefl KMatchability)
                 (TyVar EHere)
                 fTyTMatchability
+                LetIndexMany
      in Nested (Push dDiv Base) dBody
 
 -- | Drive 'progressMachine' for at most @fuel@ steps, returning (realSteps, quietReleases, finalValue).
@@ -411,7 +427,7 @@ testOpenBodyDivergingFrame = case wfSig [] of
     Nothing -> False
     Just ws ->
         let divP = EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)
-            bodyE = ELet TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar Zero)
+            bodyE = ELet TMultMany TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar Zero)
          in case progressMachine [] TMatchability (eraseTerm bodyE) ws (Plain (Is [divP]) (Is bodyE) nestedOpenBody) of
                 MachineSteps (Is out1) _ (MachineTransition Zero st1@(Plain (Is [_]) _ _)) ->
                     case progressMachine [] TMatchability out1 ws st1 of
@@ -449,7 +465,7 @@ testNonOutermostHeadRelease = case wfSig [] of
 
 -- 8. Multi-frame ChainFocus -> DirectFocus -> Plain -> MachineValue with nonlinear siblings across 2 frames.
 
-type OuterStep = ELet TMatchability (EMatch Matchable) (EPack SchemaMK (TTm (EMatch Matchable)) (EVar N0))
+type OuterStep = ELet TMultMany TMatchability (EMatch Matchable) (EPack SchemaMK (TTm (EMatch Matchable)) (EVar N0))
 type InnerStep =
     ECaseMatch
         (EVar N0)
@@ -463,10 +479,12 @@ nestedChain =
     let kSchema = KExists (WfKTy KMatchability) KMatchability
         dOuter =
             TyLet
+                KMultMany
                 KMatchability
                 TyMatch
                 (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
                 (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
+                LetIndexMany
         dInner =
             TyCaseMatch
                 (TyVar EHere)
@@ -484,6 +502,7 @@ testMultiFrameChainFocus = case wfSig [] of
     Just ws ->
         let outerE =
                 ELet
+                    TMultMany
                     TMatchability
                     (EMatch Matchable)
                     (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EVar Zero))
@@ -504,22 +523,24 @@ testMultiFrameChainFocus = case wfSig [] of
 
 -- 9. Polymorphic KTy callback consumer evaluated lazily through open BodyStep and DirectFocus.
 
-type CallbackBody = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMatchability (EVar N0))) (TVar N1)) (EVar N0)
+type CallbackBody = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMultMany TMatchability (EVar N0))) (TVar N1)) (EVar N0)
 
 nestedCallback :: Nested [] [] TMatchability [OuterStep] CallbackBody
 nestedCallback =
     let kSchema = KExists (WfKTy KMatchability) KMatchability
         dOuter =
             TyLet
+                KMultMany
                 KMatchability
                 TyMatch
                 (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
                 (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
+                LetIndexMany
         dLam =
             TyTLam
                 (WfKTy KMatchability)
-                (KArr (KTm TyMatch Refl) KMatchability KMatchability)
-                (TyLam KMatchability (TyVar EHere) fTyTMatchability)
+                (KArr (KTm TyMatch Refl) KMultMany KMatchability KMatchability)
+                (TyLam KMultMany KMatchability (TyVar EHere) fTyTMatchability)
         dBody = TyApp (TyTApp dLam (KVarT (EThere EHere))) (TyVar EHere)
      in Nested (Push dOuter Base) dBody
 
@@ -530,10 +551,11 @@ testPolymorphicKTyCallback = case wfSig [] of
     Just ws ->
         let outerE =
                 ELet
+                    TMultMany
                     TMatchability
                     (EMatch Matchable)
                     (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EVar Zero))
-            bodyE = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMatchability (EVar Zero))) (TVar (Succ Zero))) (EVar Zero)
+            bodyE = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMultMany TMatchability (EVar Zero))) (TVar (Succ Zero))) (EVar Zero)
             fuel = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
          in case runMachine [] TMatchability (closeFrames [outerE] (eraseTerm bodyE)) fuel ws (Plain (Is [outerE]) (Is bodyE) nestedCallback) of
                 Just (Succ (Succ (Succ Zero)), _, finalRt) -> finalRt == eraseTerm (EMatch Matchable)

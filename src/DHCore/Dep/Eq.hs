@@ -22,13 +22,14 @@ module DHCore.Dep.Eq (
     eqRCo,
     eqRArg,
     eqRArgs,
+    eqSubMultCo,
     eqE,
     eqEs,
 ) where
 
 import DHCore.Dep.Desc (eqTm4, eqTms4)
 import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy, eqUnliftedRep)
-import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, Ty (..))
+import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SubMultCo, Ty (..))
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
     eqRetVis (..),
@@ -46,6 +47,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArgsInj,
     toDescRCo (..),
     toDescRCoInj,
+    toDescSubMultCo (..),
+    toDescSubMultCoInj,
  )
 import Data.Nat.Dependent (Nat (..), eqNat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -128,14 +131,24 @@ eqTy (TApp f1 a1) (TApp f2 a2) = case eqTy f1 f2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TArr m1 a1 b1) (TArr m2 a2 b2) = case eqTy m1 m2 of
-    Just Refl -> case eqTy a1 a2 of
-        Just Refl -> case eqTy b1 b2 of
-            Just Refl -> Just Refl
+eqTy (TArr m1 p1 a1 b1) (TArr m2 p2 a2 b2) = case eqTy m1 m2 of
+    Just Refl -> case eqTy p1 p2 of
+        Just Refl -> case eqTy a1 a2 of
+            Just Refl -> case eqTy b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqTy TMatchability TMatchability = Just Refl
+eqTy TMultiplicity TMultiplicity = Just Refl
+eqTy TMultOne TMultOne = Just Refl
+eqTy TMultMany TMultMany = Just Refl
+eqTy (TMultMul p1 q1) (TMultMul p2 q2) = case eqTy p1 p2 of
+    Just Refl -> case eqTy q1 q2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqTy (TAll m1 k1 b1) (TAll m2 k2 b2) = case eqTy m1 m2 of
     Just Refl -> case eqKind k1 k2 of
         Just Refl -> case eqTy b1 b2 of
@@ -150,10 +163,12 @@ eqTy (TExists f1 k1 b1) (TExists f2 k2 b2) = case eqExistsFlag f1 f2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TPi v1 a1 b1) (TPi v2 a2 b2) = case eqRetVis v1 v2 of
-    Just Refl -> case eqTy a1 a2 of
-        Just Refl -> case eqTy b1 b2 of
-            Just Refl -> Just Refl
+eqTy (TPi v1 p1 a1 b1) (TPi v2 p2 a2 b2) = case eqRetVis v1 v2 of
+    Just Refl -> case eqTy p1 p2 of
+        Just Refl -> case eqTy a1 a2 of
+            Just Refl -> case eqTy b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -252,6 +267,12 @@ eqRArgs a b = case eqTms4 eqSynTag (toDescRArgs a) (toDescRArgs b) of
     Just eq -> Just (toDescRArgsInj a b eq)
     Nothing -> Nothing
 
+-- | Syntactic equality of directed sub-multiplicity coercions.
+eqSubMultCo :: foreach (a :: SubMultCo) (b :: SubMultCo) -> Maybe (a :~: b)
+eqSubMultCo a b = case eqTm4 eqSynTag (toDescSubMultCo a) (toDescSubMultCo b) of
+    Just eq -> Just (toDescSubMultCoInj a b eq)
+    Nothing -> Nothing
+
 -- | Syntactic equality of expressions.
 eqE :: foreach (a :: Expr) (b :: Expr) -> Maybe (a :~: b)
 eqE (EVar x1) (EVar x2) = case eqNatMaybe x1 x2 of
@@ -260,15 +281,26 @@ eqE (EVar x1) (EVar x2) = case eqNatMaybe x1 x2 of
 eqE (EMatch m1) (EMatch m2) = case eqMatchFlag m1 m2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
-eqE (ELam a1 b1) (ELam a2 b2) = case eqTy a1 a2 of
-    Just Refl -> case eqE b1 b2 of
+eqE EMultOne EMultOne = Just Refl
+eqE EMultMany EMultMany = Just Refl
+eqE (EMultMul p1 q1) (EMultMul p2 q2) = case eqE p1 p2 of
+    Just Refl -> case eqE q1 q2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ELamR v1 a1 b1) (ELamR v2 a2 b2) = case eqRetVis v1 v2 of
+eqE (ELam p1 a1 b1) (ELam p2 a2 b2) = case eqTy p1 p2 of
     Just Refl -> case eqTy a1 a2 of
         Just Refl -> case eqE b1 b2 of
             Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ELamR v1 p1 a1 b1) (ELamR v2 p2 a2 b2) = case eqRetVis v1 v2 of
+    Just Refl -> case eqTy p1 p2 of
+        Just Refl -> case eqTy a1 a2 of
+            Just Refl -> case eqE b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -308,11 +340,13 @@ eqE (EPack t1 w1 e1) (EPack t2 w2 e2) = case eqTy t1 t2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (EUnpackPack a1 b1 p1 e1) (EUnpackPack a2 b2 p2 e2) = case eqTy a1 a2 of
-    Just Refl -> case eqTy b1 b2 of
-        Just Refl -> case eqE p1 p2 of
-            Just Refl -> case eqE e1 e2 of
-                Just Refl -> Just Refl
+eqE (EUnpackPack q1 a1 b1 p1 e1) (EUnpackPack q2 a2 b2 p2 e2) = case eqTy q1 q2 of
+    Just Refl -> case eqTy a1 a2 of
+        Just Refl -> case eqTy b1 b2 of
+            Just Refl -> case eqE p1 p2 of
+                Just Refl -> case eqE e1 e2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
@@ -335,11 +369,13 @@ eqE (EUnpackNested a1 p1 r1 bs1) (EUnpackNested a2 p2 r2 bs2) = case eqTy a1 a2 
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (EUnpack a1 p1 r1 e1) (EUnpack a2 p2 r2 e2) = case eqTy a1 a2 of
-    Just Refl -> case eqE p1 p2 of
-        Just Refl -> case eqTy r1 r2 of
-            Just Refl -> case eqE e1 e2 of
-                Just Refl -> Just Refl
+eqE (EUnpack q1 a1 p1 r1 e1) (EUnpack q2 a2 p2 r2 e2) = case eqTy q1 q2 of
+    Just Refl -> case eqTy a1 a2 of
+        Just Refl -> case eqE p1 p2 of
+            Just Refl -> case eqTy r1 r2 of
+                Just Refl -> case eqE e1 e2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
@@ -389,6 +425,11 @@ eqE (ECastR x1 c1) (ECastR x2 c2) = case eqE x1 x2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqE (ESubMult x1 c1) (ESubMult x2 c2) = case eqE x1 x2 of
+    Just Refl -> case eqSubMultCo c1 c2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqE (ECon d1 i1 ts1 ord1 xs1 kos1 es1) (ECon d2 i2 ts2 ord2 xs2 kos2 es2) = case eqNatMaybe d1 d2 of
     Just Refl -> case eqNatMaybe i1 i2 of
         Just Refl -> case eqTags ord1 ord2 of
@@ -404,10 +445,12 @@ eqE (ECon d1 i1 ts1 ord1 xs1 kos1 es1) (ECon d2 i2 ts2 ord2 xs2 kos2 es2) = case
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ECase s1 r1 bs1) (ECase s2 r2 bs2) = case eqE s1 s2 of
-    Just Refl -> case eqTy r1 r2 of
-        Just Refl -> case eqEs bs1 bs2 of
-            Just Refl -> Just Refl
+eqE (ECase q1 s1 r1 bs1) (ECase q2 s2 r2 bs2) = case eqTy q1 q2 of
+    Just Refl -> case eqE s1 s2 of
+        Just Refl -> case eqTy r1 r2 of
+            Just Refl -> case eqEs bs1 bs2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -420,12 +463,14 @@ eqE (ECaseMatch s1 r1 m1 u1) (ECaseMatch s2 r2 m2 u2) = case eqE s1 s2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ECaseR i1 s1 c1 r1 bs1) (ECaseR i2 s2 c2 r2 bs2) = case eqTy i1 i2 of
-    Just Refl -> case eqE s1 s2 of
-        Just Refl -> case eqCo c1 c2 of
-            Just Refl -> case eqTy r1 r2 of
-                Just Refl -> case eqEs bs1 bs2 of
-                    Just Refl -> Just Refl
+eqE (ECaseR q1 i1 s1 c1 r1 bs1) (ECaseR q2 i2 s2 c2 r2 bs2) = case eqTy q1 q2 of
+    Just Refl -> case eqTy i1 i2 of
+        Just Refl -> case eqE s1 s2 of
+            Just Refl -> case eqCo c1 c2 of
+                Just Refl -> case eqTy r1 r2 of
+                    Just Refl -> case eqEs bs1 bs2 of
+                        Just Refl -> Just Refl
+                        Nothing -> Nothing
                     Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
@@ -442,10 +487,12 @@ eqE (ECaseLit s1 r1 ks1 bs1 d1) (ECaseLit s2 r2 ks2 bs2 d2) = case eqE s1 s2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ELet a1 e1 b1) (ELet a2 e2 b2) = case eqTy a1 a2 of
-    Just Refl -> case eqE e1 e2 of
-        Just Refl -> case eqE b1 b2 of
-            Just Refl -> Just Refl
+eqE (ELet p1 a1 e1 b1) (ELet p2 a2 e2 b2) = case eqTy p1 p2 of
+    Just Refl -> case eqTy a1 a2 of
+        Just Refl -> case eqE e1 e2 of
+            Just Refl -> case eqE b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

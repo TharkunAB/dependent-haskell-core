@@ -10,7 +10,7 @@ import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 
 type AgeSig =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
     , MkNewDecl [] (TCon Zero)
     ]
 

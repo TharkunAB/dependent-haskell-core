@@ -8,15 +8,24 @@
 -}
 module DepLinear (linearTests) where
 
+import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
-import DHCore.Dep.EraseThm.Step (RValue (..))
+import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
 import DHCore.Dep.Linear
-import DHCore.Dep.Sig (Is (..), Lookup (..))
+import DHCore.Dep.Linear.Bridge (
+    CheckedClosedLinear (..),
+    checkLinearClosed,
+    multToTy,
+    tyToMult,
+    tyToMultMultToTy,
+ )
+import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), unmatchableTy)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -30,27 +39,27 @@ isNothing (Just _) = False
 
 -- | Linear swap expression @\p -> case p of MkLPair x y -> MkLPair y x@.
 swapExpr :: Expr
-swapExpr = ELam pairTy (ECase (EVar Zero) pairTy [ELam natTy (ELam natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))])
+swapExpr = ELam TMultOne pairTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultOne natTy (ELam TMultOne natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))])
 
 -- | Unrestricted payload duplication from linear @Ur@.
 urDupExpr :: Expr
-urDupExpr = ELam urTy (ECase (EVar Zero) pairTy [ELam natTy (mkPairE (EVar Zero) (EVar Zero))])
+urDupExpr = ELam TMultOne urTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultMany natTy (mkPairE (EVar Zero) (EVar Zero))])
 
 -- | Unrestricted payload drop from linear @Ur@.
 urDropExpr :: Expr
-urDropExpr = ELam urTy (ECase (EVar Zero) unitTy [ELam natTy mkUnitE])
+urDropExpr = ELam TMultOne urTy (ECase TMultOne (EVar Zero) unitTy [ELam TMultMany natTy mkUnitE])
 
 -- | Linear @LVec@ cons expression.
 lvecConsExpr :: Expr
-lvecConsExpr = ELam natTy (ELam lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero)))
+lvecConsExpr = ELam TMultOne natTy (ELam TMultOne lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero)))
 
 -- | Multiplicity-polymorphic application @\f x -> f x@.
 polyAppExpr :: Expr
-polyAppExpr = ELam (TArr (TTm (EMatch Unmatchable)) natTy natTy) (ELam natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
+polyAppExpr = ELam TMultOne (TArr (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
 
 -- | Linear @Region@ consumer @\r -> case r of MkRegion n -> n@.
 regionUseExpr :: Expr
-regionUseExpr = ELam regionTy (ECase (EVar Zero) natTy [ELam natTy (EVar Zero)])
+regionUseExpr = ELam TMultOne regionTy (ECase TMultOne (EVar Zero) natTy [ELam TMultOne natTy (EVar Zero)])
 
 -- | Force call-by-name usage preservation on @(\x -> x) Z --> Z@.
 testCbnUsageStep :: Bool
@@ -85,6 +94,7 @@ testCloseFramesUsage =
         frames = FramesCons (Is MOne) dp (SUMult SMRefl) SUZero (FramesNil SLNil)
      in case closeFramesUsageOk natOnlySig (testPkgExpr : []) frames body (subCtxRefl (UMult MOne : UZero : [])) of
             NeedStepResult _ (NUCon _ LHere (RFUsNil (Is []))) SCNil -> True
+            NeedStepResult _ _ _ -> False
 
 -- | Force graded observer plugging erasure agreement via 'plugErasureUsageOk'.
 testPlugErasureUsage :: Bool
@@ -136,7 +146,109 @@ testCallByNeedReusableMany =
             NeedStepResult _ (NULetLive (Is MMany) _ _ _) SCNil -> True
             NeedStepResult _ _ _ -> False
 
--- | All Slice 9f Phase 2a runtime and proof-forcing tests.
+-- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
+phase1Sig :: Sig
+phase1Sig =
+    [ MkDecl [] [MkCon [], MkCon []]
+    , MkDecl [] [MkCon [], MkCon [SField TMultOne (TCon (Succ Zero))]]
+    , MkDecl [] [MkCon [SField TMultOne (TCon (Succ Zero)), SField TMultOne (TCon (Succ Zero))]]
+    , MkDecl [] [MkCon [SField TMultMany (TCon (Succ Zero))]]
+    , MkDecl [KTy (TCon (Succ Zero))] [MkCon []]
+    , MkNewDecl [] (TArr unmatchableTy TMultOne (TCon (Succ Zero)) (TCon (Succ Zero)))
+    ]
+
+-- | Phase 1 bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk checks.
+testPhase1KernelAndBridge :: Bool
+testPhase1KernelAndBridge =
+    let natT = TCon (Succ Zero)
+        pairT = TCon (Succ (Succ Zero))
+        urT = TCon (Succ (Succ (Succ Zero)))
+        tagT i = TApp (TCon (Succ (Succ (Succ (Succ Zero))))) i
+        ltransT = TCon (Succ (Succ (Succ (Succ (Succ Zero)))))
+        zE = ECon (Succ Zero) Zero [] [] [] [] []
+        mkPair a b = ECon (Succ (Succ Zero)) Zero [] [TagTm, TagTm] [] [] [a, b]
+        -- 1. tyToMult . multToTy == Just
+        rtOk = case tyToMultMultToTy (MMul MOne (MVar Zero)) of
+            Refl -> tyToMult (multToTy MMany) == Just MMany
+        -- 2. checkLinearClosed accepts linear swap, Ur dup, linear ESubMult weakening, and LTrans newtype
+        swapE = ELam TMultOne pairT (ECase TMultOne (EVar Zero) pairT [ELam TMultOne natT (ELam TMultOne natT (mkPair (EVar Zero) (EVar (Succ Zero))))])
+        urDupE = ELam TMultOne urT (ECase TMultOne (EVar Zero) pairT [ELam TMultMany natT (mkPair (EVar Zero) (EVar Zero))])
+        badDupE = ELam TMultOne natT (mkPair (EVar Zero) (EVar Zero))
+        badDropE = ELam TMultOne natT zE
+        linIdE = ELam TMultOne natT (EVar Zero)
+        weakenE = ESubMult linIdE (SMCoOne unmatchableTy TMultMany natT natT)
+        ltransWrapE = ECastR linIdE (RCoSym (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) []))
+        hasJust :: Maybe a -> Bool
+        hasJust (Just _) = True
+        hasJust Nothing = False
+        hasNothing :: Maybe a -> Bool
+        hasNothing Nothing = True
+        hasNothing (Just _) = False
+        swapT = TArr unmatchableTy TMultOne pairT pairT
+        urDupT = TArr unmatchableTy TMultOne urT pairT
+        weakenT = TArr unmatchableTy TMultMany natT natT
+        badDupT = TArr unmatchableTy TMultOne natT pairT
+        badDropT = TArr unmatchableTy TMultOne natT natT
+        fuel = Succ (Succ (Succ (Succ Zero)))
+        bridgePosOk =
+            hasJust (checkClosed phase1Sig swapE)
+                && hasJust (checkLinearClosed fuel phase1Sig swapE swapT)
+                && hasJust (checkClosed phase1Sig urDupE)
+                && hasJust (checkLinearClosed fuel phase1Sig urDupE urDupT)
+                && hasJust (checkClosed phase1Sig weakenE)
+                && eraseTerm weakenE == eraseTerm linIdE
+                && hasJust (checkLinearClosed fuel phase1Sig weakenE weakenT)
+                && hasJust (checkClosed phase1Sig ltransWrapE)
+                && hasJust (checkLinearClosed fuel phase1Sig ltransWrapE ltransT)
+        bridgeNegOk =
+            hasJust (checkClosed phase1Sig badDupE)
+                && hasNothing (checkLinearClosed fuel phase1Sig badDupE badDupT)
+                && hasJust (checkClosed phase1Sig badDropE)
+                && hasNothing (checkLinearClosed fuel phase1Sig badDropE badDropT)
+        -- 3. CORE.md 3.1/3.2 LetIndexOk in TyLet: MOne let-bound TermVarTy rejected; MMany accepted; unused MOne accepted
+        letIdxTagE = EApp (ELam TMultMany (tagT (TVar Zero)) zE) (ECon (Succ (Succ (Succ (Succ Zero)))) Zero [TVar Zero] [] [] [] [])
+        letIdxBad = ELet TMultOne natT zE letIdxTagE
+        letIdxMany = ELet TMultMany natT zE letIdxTagE
+        letIdxUnused = ELet TMultOne natT zE (EVar Zero)
+        letIdxOk =
+            hasNothing (checkClosed phase1Sig letIdxBad)
+                && hasJust (checkClosed phase1Sig letIdxMany)
+                && hasJust (checkClosed phase1Sig letIdxUnused)
+        -- 4. CoSelMult and CoSelMultR accept valid arrow equalities and reject non-arrow equalities
+        arr1 = TArr unmatchableTy TMultOne natT natT
+        selNomOk =
+            hasJust
+                ( checkClosed
+                    phase1Sig
+                    ( ECoLam
+                        arr1
+                        arr1
+                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                    )
+                )
+        selRepOk =
+            hasJust
+                ( checkClosed
+                    phase1Sig
+                    ( ECoLamR
+                        arr1
+                        arr1
+                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMultR (RCoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                    )
+                )
+        selBadRejected =
+            hasNothing
+                ( checkClosed
+                    phase1Sig
+                    ( ECoLam
+                        natT
+                        natT
+                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                    )
+                )
+     in rtOk && bridgePosOk && bridgeNegOk && letIdxOk && selNomOk && selRepOk && selBadRejected
+
+-- | All Slice 9f Phase 1 and Phase 2a runtime and proof-forcing tests.
 linearTests :: List (Tuple2 String Bool)
 linearTests =
     [ ("linear semiring: 1 <= 1, 1 <= Many, Many <= Many", isJust (checkSubMult MOne MOne) && isJust (checkSubMult MOne MMany) && isJust (checkSubMult MMany MMany))
@@ -147,7 +259,7 @@ linearTests =
     , ("linear usage: uScale Many UBot == UZero (lazy call-by-name safety)", uScale MMany UBot == UZero && uScale MOne UBot == UBot)
     , ("linear usage: reject UZero <= uOne and uOne <= UZero", isNothing (checkSubUsage UZero uOne) && isNothing (checkSubUsage uOne UZero))
     , ("linear usage: accept UZero <= uMany and UBot <= uOne", isJust (checkSubUsage UZero uMany) && isJust (checkSubUsage UBot uOne))
-    , ("linear checker: accept linear id", isJust (checkUsageClosed linTestSig (ELam natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat))))
+    , ("linear checker: accept linear id", isJust (checkUsageClosed linTestSig (ELam TMultOne natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat))))
     , ("linear checker: accept linear pair swap", isJust (checkUsageClosed linTestSig swapExpr (LArr MOne (LCon dPair) (LCon dPair))))
     , ("linear checker: accept Ur dup and drop under linear Ur", isJust (checkUsageClosed linTestSig urDupExpr (LArr MOne (LCon dUr) (LCon dPair))) && isJust (checkUsageClosed linTestSig urDropExpr (LArr MOne (LCon dUr) (LCon dUnit))))
     , ("linear checker: accept linear LVec cons", isJust (checkUsageClosed linTestSig lvecConsExpr (LArr MOne (LCon dNat) (LArr MOne (LCon dLVec) (LCon dLVec)))))
@@ -159,6 +271,7 @@ linearTests =
     , ("linear checker: reject branch-asymmetric drop at MOne", isNothing (checkUsageClosed linTestSig branchDropExpr (LArr MOne (LCon dBool) (LArr MOne (LCon dNat) (LCon dNat)))))
     , ("linear checker: reject lazy Many EAbsurd drop at MOne", isNothing (checkUsageClosed linTestSig lazyManyAbsurdDropExpr (LArr MOne (LCon dNat) (LCon dUnit))))
     , ("linear CORE.md 3.2: reject MOne let-bound TermVarTy, accept MMany and unused", isNothing (checkLetTermVarOk MOne linLetTermVarBody) && isJust (checkLetTermVarOk MMany linLetTermVarBody) && isJust (checkLetTermVarOk MOne (EVar Zero)))
+    , ("linear Phase 1: kernel Bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk controls", testPhase1KernelAndBridge)
     , ("linear preservation: CBN usageStep on linear beta", testCbnUsageStep)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

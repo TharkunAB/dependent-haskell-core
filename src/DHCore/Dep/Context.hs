@@ -49,6 +49,7 @@ module DHCore.Dep.Context (
     coEndsArgs (..),
     rcoEnds (..),
     rcoArgsEnds (..),
+    subMultEnds (..),
     slotVal (..),
     ArrParts (..),
     arrParts (..),
@@ -63,6 +64,7 @@ module DHCore.Dep.Context (
     ProParts (..),
     proParts (..),
     funParts (..),
+    funMult (..),
     arrDom (..),
     arrResult (..),
     piDom (..),
@@ -94,6 +96,10 @@ module DHCore.Dep.Context (
     declKinds (..),
     newKinds (..),
     fieldsVal (..),
+    fieldsMultsVal (..),
+    multProdVal (..),
+    slotMultsPis (..),
+    fieldMultsPis (..),
     entryKindShift (..),
 ) where
 
@@ -112,7 +118,7 @@ import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
+import DHCore.Dep.Sig (MultProd (..), instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar (..))
@@ -516,13 +522,16 @@ reconstruction].
 -}
 typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> Is a
 typeOfD _ _ (EMatch _) TyMatch = Is TMatchability
+typeOfD _ _ EMultOne TyMultOne = Is TMultiplicity
+typeOfD _ _ EMultMany TyMultMany = Is TMultiplicity
+typeOfD _ _ (EMultMul _ _) (TyMultMul _ _) = Is TMultiplicity
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
 typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
-typeOfD sig g (ELam a body) (TyLam _ d _) = case typeOfD sig (ETerm a : g) body d of
-    Is b -> Is (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-typeOfD sig g (ELamR vis a body) (TyLamR _ _ d) = case typeOfD sig (ERet a : g) body d of
-    Is b -> Is (mkRetFun vis a b)
+typeOfD sig g (ELam mp a body) (TyLam _ _ d _) = case typeOfD sig (ETerm a : g) body d of
+    Is b -> Is (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+typeOfD sig g (ELamR vis mp a body) (TyLamR _ _ _ d) = case typeOfD sig (ERet a : g) body d of
+    Is b -> Is (mkRetFun vis mp a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
 typeOfD sig g (EApp f e) (TyAppR df _) = case piBody (typeOfD sig g f df) of
     Is b -> Is (instTm b e)
@@ -536,13 +545,13 @@ typeOfD sig g (ECoLamR t1 t2 body) (TyCoLamR _ _ _ d) = case typeOfD sig (ECoerR
     Is b -> Is (TCoArrR t1 t2 b)
 typeOfD _ _ (ELit l) TyLit = Is (TPrim (litType l))
 typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
-typeOfD _ _ (EUnpack _ _ r _) TyUnpack{} = Is r
+typeOfD _ _ (EUnpack _ _ _ r _) TyUnpack{} = Is r
 typeOfD _ _ (EPrivateField (TExists _ _ b) orig _) TyPrivateField{} = Is (instTy b (THidden orig))
 typeOfD _ _ (EObservedCase _ _ _ r _) TyObservedCase{} = Is r
 typeOfD _ _ (EObservedField schema@(TExists _ _ b) _ terminal) (TyObservedField obs _ _ _) = case witnessOfPack terminal schema obs of Is w -> Is (instTy b w)
 typeOfD _ _ (EUnpackNested _ _ r _) TyUnpackNested{} = Is r
 typeOfD _ _ (EUnpackCase _ _ r _) TyUnpackCase{} = Is r
-typeOfD _ _ (EUnpackPack _ _ _ _) (TyUnpackPack result _ _) = result
+typeOfD _ _ (EUnpackPack _ _ _ _ _) (TyUnpackPack _ result _ _) = result
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
     Is b -> Is (instCo b co)
 typeOfD sig g (ECoAppR f co) (TyCoAppR df _) = case rcoArrBody (typeOfD sig g f df) of
@@ -555,12 +564,14 @@ typeOfD sig g (ECastR _ rco) (TyCastRPrim _ d) = case rcoEnds sig g rco d of
     Is2 _ t -> Is t
 typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
     Is2 _ t2 -> Is t2
+typeOfD sig g (ESubMult _ sc) (TySubMult _ dsc) = case subMultEnds sig g sc dsc of
+    Is2 _ t2 -> Is t2
 typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (tConApp d ts)
 typeOfD _ _ (ECaseMatch _ r _ _) TyCaseMatch{} = Is r
 typeOfD _ _ (ECaseLit _ r _ _ _) TyCaseLit{} = Is r
-typeOfD _ _ (ECase _ r _) TyCase{} = Is r
-typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = Is r
-typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
+typeOfD _ _ (ECase _ _ r _) TyCase{} = Is r
+typeOfD _ _ (ECaseR _ _ _ _ r _) TyCaseR{} = Is r
+typeOfD sig g (ELet _ a _ b) (TyLet _ _ _ db _ _) = case typeOfD sig (ETerm a : g) b db of
     Is r -> Is (lowerTy r)
 typeOfD _ _ (EFix a _) TyFix{} = Is a
 typeOfD _ _ (EAbsurd r _) TyAbsurd{} = Is r
@@ -577,11 +588,15 @@ kindOfD _ g (TVar _) (KVarR l) = case entryAt g l of
 kindOfD _ g (TVar _) (KVarO l) = case entryAt g l of
     Is (ETerm a) -> Is (KTy a)
 kindOfD _ _ TMatchability KMatchability = Is KType
-kindOfD _ _ (TArr _ _ _) KArr{} = Is KType
-kindOfD _ _ (TArr _ _ _) KArrPrim{} = Is KType
+kindOfD _ _ TMultiplicity KMultiplicity = Is KType
+kindOfD _ _ TMultOne KMultOne = Is (KTy TMultiplicity)
+kindOfD _ _ TMultMany KMultMany = Is (KTy TMultiplicity)
+kindOfD _ _ (TMultMul _ _) KMultMul{} = Is (KTy TMultiplicity)
+kindOfD _ _ (TArr _ _ _ _) KArr{} = Is KType
+kindOfD _ _ (TArr _ _ _ _) KArrPrim{} = Is KType
 kindOfD _ _ (TAll _ _ _) KAll{} = Is KType
 kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
-kindOfD _ _ (TPi _ _ _) KPi{} = Is KType
+kindOfD _ _ (TPi _ _ _ _) KPi{} = Is KType
 kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
 kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
 kindOfD sig g (THidden p) (KHidden _ dp) = case typeOfD sig (relCtx g) p dp of Is (TExists _ k _) -> Is k
@@ -636,7 +651,7 @@ slotAtVal (s : slots) sa = case s of
         SAEqLRep -> Is l
         SAEqRRep -> Is rt
         SAEqThereRep sa' -> slotAtVal slots sa'
-    SField f -> case sa of
+    SField _ f -> case sa of
         SAFieldHere -> Is f
         SAFieldThere sa' -> slotAtVal slots sa'
     SPrimField _ -> case sa of
@@ -694,20 +709,32 @@ coEnds sig g (CoAppR co) (CAppR _ _ d) = case coEnds sig g co d of
 coEnds sig g (CoPro d i ts kos) (CPro cs) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> Is2 (TPro d i ts fs1) (TPro d i ts fs2)
 coEnds _ _ (CoStep e e') (CStep _ _) = Is2 (TTm e) (reflect e')
-coEnds sig g (CoCaseR i k1 k2 r s ks) (CCaseR di dr ds da _ _) = case coEnds sig g i di of
+coEnds sig g (CoCaseR q i k1 k2 r s ks) (CCaseR di dr ds da _ _) = case coEnds sig g i di of
     Is2 i1 i2 -> case coEnds sig g r dr of
         Is2 r1 r2 -> case coEnds sig g s ds of
             Is2 s1 s2 -> case coEndsArgs sig g ks da of
-                Is2 as bs -> Is2 (TTm (retainedCaseTerm i1 k1 r1 s1 as)) (TTm (retainedCaseTerm i2 k2 r2 s2 bs))
-coEnds sig g (CoCase r s ks) (CCase dr ds da _ _) = case coEnds sig g r dr of
+                Is2 as bs -> Is2 (TTm (retainedCaseTerm q i1 k1 r1 s1 as)) (TTm (retainedCaseTerm q i2 k2 r2 s2 bs))
+coEnds sig g (CoCase q r s ks) (CCase dr ds da _ _) = case coEnds sig g r dr of
     Is2 r1 r2 -> case coEnds sig g s ds of
         Is2 s1 s2 -> case coEndsArgs sig g ks da of
-            Is2 as bs -> Is2 (TTm (caseTerm r1 s1 as)) (TTm (caseTerm r2 s2 bs))
+            Is2 as bs -> Is2 (TTm (caseTerm q r1 s1 as)) (TTm (caseTerm q r2 s2 bs))
 coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
-coEnds sig g (CoArr mf c1 c2) (CArr _ d1 d2) = case coEnds sig g c1 d1 of
-    Is2 a1 a2 -> case coEnds sig g c2 d2 of
-        Is2 b1 b2 -> Is2 (TArr mf a1 b1) (TArr mf a2 b2)
+coEnds sig g (CoMultMul c1 c2) (CMultMul d1 d2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case coEnds sig g c2 d2 of
+        Is2 q1 q2 -> Is2 (TMultMul p1 q1) (TMultMul p2 q2)
+coEnds sig g (CoSelMult co) (CSelMult v1 v2 d) = case coEnds sig g co d of
+    Is2 t1 t2 -> case funMult t1 v1 of
+        Is mp1 -> case funMult t2 v2 of
+            Is mp2 -> Is2 mp1 mp2
+coEnds sig g (CoSelMultR rco) (CSelMultR v1 v2 d) = case rcoEnds sig g rco d of
+    Is2 t1 t2 -> case funMult t1 v1 of
+        Is mp1 -> case funMult t2 v2 of
+            Is mp2 -> Is2 mp1 mp2
+coEnds sig g (CoArr mf cpi c1 c2) (CArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
+        Is2 a1 a2 -> case coEnds sig g c2 d2 of
+            Is2 b1 b2 -> Is2 (TArr mf mp1 a1 b1) (TArr mf mp2 a2 b2)
 coEnds sig g (CoAll mf k co) (CAll _ _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
 coEnds sig g (CoAllD cm kco cb) (CAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
@@ -716,11 +743,12 @@ coEnds sig g (CoAllD cm kco cb) (CAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig
             Is2 b1 b2 -> Is2 (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 kco b2))
 coEnds sig g (CoExists flag scoped) (CExists d _ _) = case coEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
-coEnds sig g (CoPi vl vr a co) (CPi _ _ _ _ d) = case coEnds sig (ERet a : g) co d of
-    Is2 b1 b2 -> Is2 (mkRetFun vl a b1) (mkRetFun vr a b2)
-coEnds sig g (CoPiD vl vr c1 c2) (CPiD _ d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
-    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
-        Is2 b1 b2 -> Is2 (mkRetFun vl a1 b1) (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+coEnds sig g (CoPi vl vr mp a co) (CPi _ _ _ _ _ d) = case coEnds sig (ERet a : g) co d of
+    Is2 b1 b2 -> Is2 (mkRetFun vl mp a b1) (mkRetFun vr mp a b2)
+coEnds sig g (CoPiD vl vr cpi c1 c2) (CPiD _ dpi _ _ d1 _ _ _ _ d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
+        Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
+            Is2 b1 b2 -> Is2 (mkRetFun vl mp1 a1 b1) (mkRetFun vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
 coEnds sig g (CoCoArr e1 e2 b) (CCoArr _ _ _ _ _ _ d1 d2 db _) = case coEnds sig g e1 d1 of
     Is2 t1 t2 -> case coEnds sig g e2 d2 of
         Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) b db of
@@ -729,18 +757,18 @@ coEnds sig g (CoCoArr e1 e2 b) (CCoArr _ _ _ _ _ _ d1 d2 db _) = case coEnds sig
                     (TCoArr t1 s1 b1)
                     (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
 coEnds sig g (CoPiDom co) (CPiDom d) = case coEnds sig g co d of
-    Is2 (TPi _ a1 _) (TPi _ a2 _) -> Is2 a1 a2
+    Is2 (TPi _ _ a1 _) (TPi _ _ a2 _) -> Is2 a1 a2
 coEnds sig g (CoDom co) (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> case funParts t1 v1 of
         Is2 a1 _ -> case funParts t2 v2 of
             Is2 a2 _ -> Is2 a1 a2
 coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
-    Is2 (TArr _ _ b1) (TArr _ _ b2) -> Is2 b1 b2
+    Is2 (TArr _ _ _ b1) (TArr _ _ _ b2) -> Is2 b1 b2
 coEnds sig g (CoInst co arg) (CInst d darg _ _) = case coEnds sig g co d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> case coEnds sig g arg darg of
         Is2 t1 t2 -> Is2 (instTy b1 t1) (instTy b2 t2)
 coEnds sig g (CoInstR co arg) (CInstR d darg _ _) = case coEnds sig g co d of
-    Is2 (TPi _ _ b1) (TPi _ _ b2) -> case coEnds sig g arg darg of
+    Is2 (TPi _ _ _ b1) (TPi _ _ _ b2) -> case coEnds sig g arg darg of
         Is2 t1 t2 -> Is2 (instTy b1 t1) (instTy b2 t2)
 coEnds sig g (CoCoInst co c1 c2) (CCoInst d _ _) = case coEnds sig g co d of
     Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> Is2 (instCo b1 c1) (instCo b2 c2)
@@ -779,12 +807,12 @@ coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
     Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> Is2 t1 t2
 coEnds sig g (CoKindDom kco) (CKindDom dk) = case kcoEnds sig g kco dk of
     Is2 (KTy a1) (KTy a2) -> Is2 a1 a2
-coEnds sig g (CoLam ca cb) (CLam da _ _ db _ _ _ _) = case coEnds sig g ca da of
+coEnds sig g (CoLam mp ca cb) (CLam _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
-        Is2 u1 u2 -> Is2 (TTm (ELam a1 (unreflect u1))) (TTm (ELam a2 (adjustLamBody ca (unreflect u2))))
-coEnds sig g (CoLamR vl vr ca cb) (CLamR _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
+        Is2 u1 u2 -> Is2 (TTm (ELam mp a1 (unreflect u1))) (TTm (ELam mp a2 (adjustLamBody ca (unreflect u2))))
+coEnds sig g (CoLamR vl vr mp ca cb) (CLamR _ _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
-        Is2 u1 u2 -> Is2 (TTm (ELamR vl a1 (unreflect u1))) (TTm (ELamR vr a2 (adjustLamBody ca (unreflect u2))))
+        Is2 u1 u2 -> Is2 (TTm (ELamR vl mp a1 (unreflect u1))) (TTm (ELamR vr mp a2 (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoTLam kco cb) (CTLam _ dk _ _ db _ _ _ _) = case kcoEnds sig g kco dk of
     Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
         Is2 u1 u2 -> Is2 (TTm (ETLam k1 (unreflect u1))) (TTm (ETLam k2 (adjustTLamBody k1 kco (unreflect u2))))
@@ -795,10 +823,10 @@ coEnds sig g (CoCoLam e1 e2 cb) (CCoLam _ _ _ _ d1 d2 db _ _ _ _ _) = case coEnd
 coEnds sig g (CoFix ca cb) (CFix da _ _ db _ _) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
         Is2 u1 u2 -> Is2 (TTm (EFix a1 (unreflect u1))) (TTm (EFix a2 (adjustFixBody ca (unreflect u2))))
-coEnds sig g (CoLet ca ce cb) (CLet da _ _ de _ _ db _ _ _ _) = case coEnds sig g ca da of
+coEnds sig g (CoLet mp ca ce cb) (CLet _ da _ _ de _ _ db _ _ _ _ _ _) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig g ce de of
         Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
-            Is2 u1 u2 -> Is2 (TTm (ELet a1 (unreflect v1) (unreflect u1))) (TTm (ELet a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
+            Is2 u1 u2 -> Is2 (TTm (ELet mp a1 (unreflect v1) (unreflect u1))) (TTm (ELet mp a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoAbsurd dr c1 c2) (CAbsurd ddr _ _ _ _ _ _) = case coEnds sig g dr ddr of
     Is2 r1 r2 -> Is2 (TTm (EAbsurd r1 c1)) (TTm (EAbsurd r2 c2))
 
@@ -829,9 +857,10 @@ rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
         MkNewDecl _ rep -> Is2 (tConApp d ts) (substParams (revTys ts) rep)
-rcoEnds sig g (RCoArr mf r1 r2) (RCArr _ d1 d2) = case rcoEnds sig g r1 d1 of
-    Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
-        Is2 b1 b2 -> Is2 (TArr mf a1 b1) (TArr mf a2 b2)
+rcoEnds sig g (RCoArr mf cpi r1 r2) (RCArr _ dpi d1 d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case rcoEnds sig g r1 d1 of
+        Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
+            Is2 b1 b2 -> Is2 (TArr mf mp1 a1 b1) (TArr mf mp2 a2 b2)
 rcoEnds sig g (RCoAll mf k r) (RCAll _ _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
 rcoEnds sig g (RCoAllD cm kco rb) (RCAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
@@ -840,11 +869,12 @@ rcoEnds sig g (RCoAllD cm kco rb) (RCAllD _ dm _ _ dk _ _ _ _ db) = case coEnds 
             Is2 b1 b2 -> Is2 (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 kco b2))
 rcoEnds sig g (RCoExists flag scoped) (RCExists d _ _) = case rcoEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
-rcoEnds sig g (RCoPi vl vr a r) (RCPi origin _ _ _ d) = case rcoEnds sig (ERet a : g) r d of
-    Is2 b1 b2 -> Is2 (mkRetFun vl a b1) (mkRetFun vr a b2)
-rcoEnds sig g (RCoPiD vl vr r1 r2) (RCPiD origin d1 _ _ _ _ d2) = case coEnds sig g r1 d1 of
-    Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
-        Is2 b1 b2 -> Is2 (mkRetFun vl a1 b1) (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero r1)))))
+rcoEnds sig g (RCoPi vl vr mp a r) (RCPi _ _ _ _ _ d) = case rcoEnds sig (ERet a : g) r d of
+    Is2 b1 b2 -> Is2 (mkRetFun vl mp a b1) (mkRetFun vr mp a b2)
+rcoEnds sig g (RCoPiD vl vr cpi r1 r2) (RCPiD _ dpi _ _ d1 _ _ _ _ d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g r1 d1 of
+        Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
+            Is2 b1 b2 -> Is2 (mkRetFun vl mp1 a1 b1) (mkRetFun vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero r1)))))
 rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 rcoEnds sig g (RCoApp r co) (RCApp dr dc _ _) = case rcoEnds sig g r dr of
@@ -859,9 +889,9 @@ rcoEnds sig g (RCoFunInst r e) (RCFunInst v1 v2 d _) = case rcoEnds sig g r d of
         Is2 _ b1 -> case funParts t2 v2 of
             Is2 _ b2 -> Is2 (instTm b1 (ECastR e (RCoSym (RCoFunDom r)))) (instTm b2 e)
 rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
-    Is2 (TArr _ a1 _) (TArr _ a2 _) -> Is2 a1 a2
+    Is2 (TArr _ _ a1 _) (TArr _ _ a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
-    Is2 (TArr _ _ b1) (TArr _ _ b2) -> Is2 b1 b2
+    Is2 (TArr _ _ _ b1) (TArr _ _ _ b2) -> Is2 b1 b2
 rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
@@ -869,9 +899,9 @@ rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
 rcoEnds sig g (RCoInstArr r t) (RCInstArr _ d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TCast t (KCoSym (KCoAllDom r)))) (instTy b2 t)
 rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
-    Is2 (TPi _ a1 _) (TPi _ a2 _) -> Is2 a1 a2
+    Is2 (TPi _ _ a1 _) (TPi _ _ a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoInstR r e) (RCInstR d _) = case rcoEnds sig g r d of
-    Is2 (TPi _ _ b1) (TPi _ _ b2) -> Is2 (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
+    Is2 (TPi _ _ _ b1) (TPi _ _ _ b2) -> Is2 (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
 rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
     Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) ->
         Is2
@@ -912,6 +942,21 @@ rcoArgsEnds sig g (RARep r : rargs) (RCoArgsRep d rest) = case rcoEnds sig g r d
 rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds sig g rargs rest of
     Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 
+-- | The two types of a directed sub-multiplicity coercion, from its derivation.
+subMultEnds :: foreach (sig :: Sig) (g :: List Entry) (sc :: SubMultCo) -> SubMultHas sig g sc t1 t2 -> Is2 t1 t2
+subMultEnds _ _ (SMCoRefl t) SMRefl = Is2 t t
+subMultEnds _ _ (SMCoOne mf w a b) (SMOne _ _ _ _) = Is2 (TArr mf TMultOne a b) (TArr mf w a b)
+subMultEnds sig g (SMCoArr mf mp sc1 sc2) (SMArr _ _ _ _ _ _ d1 d2) = case subMultEnds sig g sc1 d1 of
+    Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
+        Is2 b1 b2 -> Is2 (TArr mf mp a1 b1) (TArr mf mp a2 b2)
+subMultEnds sig g (SMCoAll mf k sc) (SMAll _ _ _ _ d) = case subMultEnds sig (EType k : g) sc d of
+    Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
+subMultEnds sig g (SMCoPi vis mp a sc) (SMPi _ _ _ _ _ _ d) = case subMultEnds sig (ERet a : g) sc d of
+    Is2 b1 b2 -> Is2 (TPi vis mp a b1) (TPi vis mp a b2)
+subMultEnds sig g (SMCoTrans c1 c2) (SMTrans d1 d2) = case subMultEnds sig g c1 d1 of
+    Is2 t1 _ -> case subMultEnds sig g c2 d2 of
+        Is2 _ t3 -> Is2 t1 t3
+
 -- | Look up a constructor telescope and one slot type from the signature.
 slotVal ::
     forall d ks cs j slots k f r.
@@ -927,23 +972,23 @@ slotVal sig ld lc sa = case lookupVal sig ld of
                 MkCon ss -> case slotAtVal ss sa of
                     Is u -> Is2 ss u
 
--- | Retained parts of @TArr a b@.
+-- | Retained parts of @TArr mf mp a b@.
 type ArrParts :: Ty -> Type
 data ArrParts t where
-    ArrParts :: foreach (mf :: Ty) (a :: Ty) (b :: Ty) -> ArrParts (TArr mf a b)
+    ArrParts :: foreach (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> ArrParts (TArr mf mp a b)
 
--- | Extract @a@ and @b@ of @TArr a b@.
-arrParts :: Is (TArr mf a b) -> ArrParts (TArr mf a b)
-arrParts (Is (TArr mf a b)) = ArrParts mf a b
+-- | Extract @mf@, @mp@, @a@ and @b@ of @TArr mf mp a b@.
+arrParts :: Is (TArr mf mp a b) -> ArrParts (TArr mf mp a b)
+arrParts (Is (TArr mf mp a b)) = ArrParts mf mp a b
 
--- | Retained parts of @TPi _ a b@.
+-- | Retained parts of @TPi vis mp a b@.
 type PiParts :: Ty -> Type
 data PiParts t where
-    PiParts :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) -> PiParts (TPi vis a b)
+    PiParts :: foreach (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) -> PiParts (TPi vis mp a b)
 
--- | Extract @a@ and @b@ of @TPi _ a b@.
-piParts :: Is (TPi vis a b) -> PiParts (TPi vis a b)
-piParts (Is (TPi vis a b)) = PiParts vis a b
+-- | Extract @vis@, @mp@, @a@ and @b@ of @TPi vis mp a b@.
+piParts :: Is (TPi vis mp a b) -> PiParts (TPi vis mp a b)
+piParts (Is (TPi vis mp a b)) = PiParts vis mp a b
 
 -- | Retained parts of @TAll k b@.
 type AllParts :: Ty -> Type
@@ -980,20 +1025,20 @@ proParts :: Is (TPro d i ts fs) -> ProParts (TPro d i ts fs)
 proParts (Is (TPro d i ts fs)) = ProParts d i ts fs
 
 -- | The domain of a function type, as a retained value.
-arrDom :: Is (TArr mf a b) -> Is a
-arrDom (Is (TArr _ a _)) = Is a
+arrDom :: Is (TArr mf mp a b) -> Is a
+arrDom (Is (TArr _ _ a _)) = Is a
 
 -- | The result of a function type, as a retained value.
-arrResult :: Is (TArr mf a b) -> Is b
-arrResult (Is (TArr _ _ b)) = Is b
+arrResult :: Is (TArr mf mp a b) -> Is b
+arrResult (Is (TArr _ _ _ b)) = Is b
 
 -- | The domain of a dependent function type, as a retained value.
-piDom :: Is (TPi vis a b) -> Is a
-piDom (Is (TPi _ a _)) = Is a
+piDom :: Is (TPi vis mp a b) -> Is a
+piDom (Is (TPi _ _ a _)) = Is a
 
 -- | The body of a dependent function type, as a retained value.
-piBody :: Is (TPi vis a b) -> Is b
-piBody (Is (TPi _ _ b)) = Is b
+piBody :: Is (TPi vis mp a b) -> Is b
+piBody (Is (TPi _ _ _ b)) = Is b
 
 -- | The body of a universal type, as a retained value.
 allBody :: Is (TAll mf k b) -> Is b
@@ -1095,13 +1140,17 @@ tConSpineAccSound (TCon _) _ Refl = Refl
 tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
 tConSpineAccSound (TVar _) _ eq = case eq of {}
 tConSpineAccSound TMatchability _ eq = case eq of {}
+tConSpineAccSound TMultiplicity _ eq = case eq of {}
+tConSpineAccSound TMultOne _ eq = case eq of {}
+tConSpineAccSound TMultMany _ eq = case eq of {}
+tConSpineAccSound (TMultMul _ _) _ eq = case eq of {}
 tConSpineAccSound (TPrim _) _ eq = case eq of {}
 tConSpineAccSound (THidden _) _ eq = case eq of {}
 tConSpineAccSound (TFam _ _) _ eq = case eq of {}
-tConSpineAccSound (TArr _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TArr _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TAll _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TExists _ _ _) _ eq = case eq of {}
-tConSpineAccSound (TPi _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TPi _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArrR _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCast _ _) _ eq = case eq of {}
@@ -1179,14 +1228,64 @@ newKinds sig ld = case lookupVal sig ld of
         MkNewDecl ks' _ -> Is ks'
 
 -- | The field types of an all-fields telescope, as a retained value.
-fieldsVal :: forall fs. foreach (slots :: List Slot) -> FieldsOf slots fs -> Is fs
+fieldsVal :: forall mpis fs. foreach (slots :: List Slot) -> FieldsOf slots mpis fs -> Is fs
 fieldsVal [] FieldsOfNil = Is []
-fieldsVal (SField f : slots) (FieldsOfCons fo) = case fieldsVal slots fo of
+fieldsVal (SField _ f : slots) (FieldsOfCons fo) = case fieldsVal slots fo of
     Is fs -> Is (f : fs)
 fieldsVal (SEx _ : _) fo = case fo of {}
 fieldsVal (SEq _ : _) fo = case fo of {}
 fieldsVal (SEqR _ : _) fo = case fo of {}
 fieldsVal (SPrimField _ : _) fo = case fo of {}
+
+-- | The field multiplicities and field types of an all-fields telescope.
+fieldsMultsVal :: forall mpis fs. foreach (slots :: List Slot) -> FieldsOf slots mpis fs -> Is2 mpis fs
+fieldsMultsVal [] FieldsOfNil = Is2 [] []
+fieldsMultsVal (SField mp f : slots) (FieldsOfCons fo) = case fieldsMultsVal slots fo of
+    Is2 mpis fs -> Is2 (mp : mpis) (f : fs)
+fieldsMultsVal (SEx _ : _) fo = case fo of {}
+fieldsMultsVal (SEq _ : _) fo = case fo of {}
+fieldsMultsVal (SEqR _ : _) fo = case fo of {}
+fieldsMultsVal (SPrimField _ : _) fo = case fo of {}
+
+-- | Recover the retained product multiplicity of a 'MultProd' derivation.
+multProdVal :: forall r. foreach (p :: Ty) (q :: Ty) -> MultProd p q r -> Is r
+multProdVal _ q MPOneL = Is q
+multProdVal p _ MPOneR = Is p
+multProdVal _ _ MPManyL = Is TMultMany
+multProdVal _ _ MPManyR = Is TMultMany
+multProdVal p q MPMul = Is (TMultMul p q)
+
+-- | Recover the retained alternative field multiplicities from 'SlotMultsOk'.
+slotMultsPis ::
+    forall pis.
+    foreach (q :: Ty) (slots :: List Slot) (env :: List Arg) ->
+    SlotMultsOk q slots env pis ->
+    Is pis
+slotMultsPis _ [] _ SlotMultsNil = Is []
+slotMultsPis q (SEx _ : slots) env (SlotMultsEx rest) =
+    slotMultsPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) rest
+slotMultsPis q (SEq _ : slots) env (SlotMultsEq rest) =
+    slotMultsPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) rest
+slotMultsPis q (SEqR _ : slots) env (SlotMultsEqR rest) =
+    slotMultsPis (shiftTy Zero q) slots (shiftArgs Zero env) rest
+slotMultsPis q (SPrimField _ : slots) env (SlotMultsPrim rest) =
+    slotMultsPis q slots env rest
+slotMultsPis q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
+    case multProdVal q (substParamsD Zero env fieldPi) mp of
+        Is altPi -> case slotMultsPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
+            Is pis -> Is (altPi : pis)
+
+-- | Recover the retained alternative field multiplicities from 'FieldMultsOk'.
+fieldMultsPis ::
+    forall pis.
+    foreach (q :: Ty) (mpis :: List Ty) (env :: List Arg) ->
+    FieldMultsOk q mpis env pis ->
+    Is pis
+fieldMultsPis _ [] _ FieldMultsNil = Is []
+fieldMultsPis q (fieldPi : mpis) env (FieldMultsCons mp rest) =
+    case multProdVal q (substParamsD Zero env fieldPi) mp of
+        Is altPi -> case fieldMultsPis (shiftTy Zero q) mpis (ArgTy (TVar Zero) : shiftArgs Zero env) rest of
+            Is pis -> Is (altPi : pis)
 
 -- | A shift moves into the kind of an entry.
 entryKindShift :: forall (c :: Nat). foreach (en :: Entry) -> entryKind (shiftEntry c en) :~: shiftKind c (entryKind en)
@@ -1198,9 +1297,17 @@ entryKindShift (ECoer _ _) = Refl
 entryKindShift (ECoerR _ _) = Refl
 
 -- | Recover a function domain and its scoped codomain.
-funParts :: foreach (t :: Ty) -> FunView t a b -> Is2 a b
+funParts :: foreach (t :: Ty) -> FunView t mp a b -> Is2 a b
 funParts t fv = case fv of
     OrdinaryFun -> case t of
-        TArr _ a b -> Is2 a (shiftTy Zero b)
+        TArr _ _ a b -> Is2 a (shiftTy Zero b)
     RetainedFun -> case t of
-        TPi _ a b -> Is2 a b
+        TPi _ _ a b -> Is2 a b
+
+-- | Recover a function multiplicity.
+funMult :: foreach (t :: Ty) -> FunView t mp a b -> Is mp
+funMult t fv = case fv of
+    OrdinaryFun -> case t of
+        TArr _ mp _ _ -> Is mp
+    RetainedFun -> case t of
+        TPi _ mp _ _ -> Is mp

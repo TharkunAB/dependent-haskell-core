@@ -72,7 +72,7 @@ checkOpenings flags = do
         observeOpening label usesField body = do
             (scope, ty, translated) <- importOpening label body
             case (ty, translated) of
-                (TArr _ b@(TCon tag) (TArr _ ex@(TExists ExplicitExists KType _) result), Right e) | result == b -> do
+                (TArr _ _ b@(TCon tag) (TArr _ _ ex@(TExists ExplicitExists KType _) result), Right e) | result == b -> do
                     let outerValue = ECon tag Zero [] [] [] [] []
                         fieldValue = ECon tag (Succ Zero) [] [] [] [] []
                         package = if usesField then EPack ex b fieldValue else EFix ex (EVar Zero)
@@ -88,16 +88,16 @@ checkOpenings flags = do
         fail "exprFreeVars missed the witness in a local variable's own type"
     (packSig, packTy, packExpr) <- importRhs "pack" (Core.Lam outer (Core.Pack schema boolTy (Core.Var outer)))
     case (packTy, packExpr) of
-        (TArr (TTm (EMatch Unmatchable)) outerTy ex@(TExists ExplicitExists KType payloadTy), Right e)
-            | outerTy == payloadTy && e == ELam outerTy (EPack ex outerTy (EVar Zero)) ->
+        (TArr (TTm (EMatch Unmatchable)) TMultMany outerTy ex@(TExists ExplicitExists KType payloadTy), Right e)
+            | outerTy == payloadTy && e == ELam TMultMany outerTy (EPack ex outerTy (EVar Zero)) ->
                 case checkClosed packSig e of
                     Just (Checked _ actual d) | actual == packTy && derivSize d > 0 -> pure ()
                     _ -> fail "pack: kernel rejected the annotated package"
         _ -> fail ("pack: unexpected translation " ++ show (packTy, packExpr))
     (sig, ty, translated) <- importOpening "discard" (Core.Var outer)
     case (ty, translated) of
-        (TArr (TTm (EMatch Unmatchable)) outerTy@(TCon bool) (TArr (TTm (EMatch Unmatchable)) schemaTy@(TExists ExplicitExists KType payloadTy) resultTy), Right e) -> do
-            let expected = ELam outerTy (ELam schemaTy (ELet schemaTy (EVar Zero) (EVar (Succ (Succ Zero)))))
+        (TArr (TTm (EMatch Unmatchable)) TMultMany outerTy@(TCon bool) (TArr (TTm (EMatch Unmatchable)) TMultMany schemaTy@(TExists ExplicitExists KType payloadTy) resultTy), Right e) -> do
+            let expected = ELam TMultMany outerTy (ELam TMultMany schemaTy (ELet TMultMany schemaTy (EVar Zero) (EVar (Succ (Succ Zero)))))
             unless (payloadTy == outerTy && resultTy == outerTy && e == expected) $
                 fail ("discard: unexpected translation " ++ show e)
             case checkClosed sig e of
@@ -129,12 +129,12 @@ checkOpenings flags = do
     unless (aliasSig == closureSig && aliasTy == closureTy && translatedAlias == translatedClosure) $
         fail "aliasedClosure: opening a named package differs from opening it directly"
     case (closureTy, translatedClosure) of
-        (TArr (TTm (EMatch Unmatchable)) b@(TCon bool) resultTy, Right e) -> do
+        (TArr (TTm (EMatch Unmatchable)) TMultMany b@(TCon bool) resultTy, Right e) -> do
             let a0 = TVar Zero
-                declared = TExists ExplicitExists KType (TArr unmatchableTy (TArr unmatchableTy a0 a0) b)
-                payloadE = ELam (TArr unmatchableTy b b) (EApp (EVar Zero) (EVar (Succ Zero)))
-                bodyE = EApp (EVar Zero) (ELam (TVar (Succ Zero)) (EVar Zero))
-            unless (b == resultTy && e == ELam b (EUnpackPack declared b payloadE bodyE)) $
+                declared = TExists ExplicitExists KType (TArr unmatchableTy TMultMany (TArr unmatchableTy TMultMany a0 a0) b)
+                payloadE = ELam TMultMany (TArr unmatchableTy TMultMany b b) (EApp (EVar Zero) (EVar (Succ Zero)))
+                bodyE = EApp (EVar Zero) (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))
+            unless (b == resultTy && e == ELam TMultMany b (EUnpackPack TMultMany declared b payloadE bodyE)) $
                 fail ("visibleClosure: unexpected translation " ++ show e)
             let applyTo tag = do
                     let result = ECon bool tag [] [] [] [] []
@@ -154,7 +154,7 @@ checkOpenings flags = do
         rejectInKernel (label, rhs) = do
             (s, _, translatedRhs) <- importInvalid label rhs
             case translatedRhs of
-                Right e@(ELam _ (EUnpackPack _ _ _ _)) -> case checkClosed s e of
+                Right e@(ELam _ _ (EUnpackPack _ _ _ _ _)) -> case checkClosed s e of
                     Nothing -> pure ()
                     Just _ -> fail (label ++ ": kernel accepted the negative control")
                 _ -> fail (label ++ ": expected a translated visible opening, got " ++ show translatedRhs)

@@ -72,7 +72,7 @@ evaluated = case synthIn [] NoRoles C.Empty program of
     Nothing -> False
   where
     program :: I.Expr (C.Local Zero)
-    program = I.ECaseMatch (I.ELet I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)) I.TMatchability (I.EMatch R.Unmatchable) (I.EMatch R.Matchable)
+    program = I.ECaseMatch (I.ELet I.TMultMany I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)) I.TMatchability (I.EMatch R.Unmatchable) (I.EMatch R.Matchable)
 
 exhausted :: Bool
 exhausted = case evalFinite [] Raw.WfDeclsNil Zero (I.EMatch R.Matchable) I.TMatchability Raw.TyMatch of
@@ -108,7 +108,7 @@ finiteSimulation = case synthIn [] NoRoles C.Empty program of
     Nothing -> False
   where
     program :: I.Expr (C.Local Zero)
-    program = I.ELet I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)
+    program = I.ELet I.TMultMany I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)
 
 nestedInsertion :: Bool
 nestedInsertion = insertBelow (C.TermVar (I.TVar FZ))

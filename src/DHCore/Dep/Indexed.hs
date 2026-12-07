@@ -17,6 +17,7 @@ module DHCore.Dep.Indexed (
     elaborateCo,
     elaborateRCo,
     elaborateRArg,
+    elaborateSubMultCo,
     elaborateE,
     elaborateTys,
     elaborateCos,
@@ -37,6 +38,7 @@ import DHCore.Dep.Indexed.View (
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
+    liftImageSubMultCo,
     liftImageTy,
     liftImageTys,
  )
@@ -51,6 +53,7 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArg (..),
     toDescRArgs (..),
     toDescRCo (..),
+    toDescSubMultCo (..),
     toDescTy (..),
     toDescTys (..),
  )
@@ -80,6 +83,10 @@ elaborateRCo d n raw = elaborateTm4 d n (toDescRCo raw) >>=? \img -> Just (liftI
 -- | Elaborate raw RArg and establish its round trip.
 elaborateRArg :: foreach (d :: Nat) (n :: Nat) (raw :: R.RArg) -> Maybe (ImageRArg (Bounds d n) raw)
 elaborateRArg d n raw = elaborateTm4 d n (toDescRArg raw) >>=? \img -> Just (liftImageRArg raw img)
+
+-- | Elaborate raw SubMultCo and establish its round trip.
+elaborateSubMultCo :: foreach (d :: Nat) (n :: Nat) (raw :: R.SubMultCo) -> Maybe (ImageSubMultCo (Bounds d n) raw)
+elaborateSubMultCo d n raw = elaborateTm4 d n (toDescSubMultCo raw) >>=? \img -> Just (liftImageSubMultCo raw img)
 
 -- | Elaborate raw E and establish its round trip.
 elaborateE :: foreach (d :: Nat) (n :: Nat) (raw :: R.Expr) -> Maybe (ImageE (Bounds d n) raw)

@@ -36,6 +36,9 @@ module DHCore.Dep.Scoped (
     ScopedRArgs,
     checkScopedRArgs,
     scopedRArgsSize,
+    ScopedSubMultCo,
+    checkScopedSubMultCo,
+    scopedSubMultCoSize,
     ScopedE,
     checkScopedE,
     scopedESize,
@@ -57,6 +60,7 @@ import DHCore.Dep.Indexed.View (
     toSDescRArg,
     toSDescRArgs,
     toSDescRCo,
+    toSDescSubMultCo,
     toSDescTy,
     toSDescTys,
  )
@@ -166,6 +170,18 @@ checkScopedRArgs = I.elaborateRArgs
 -- | Force the checked List RArg and its equality proof.
 scopedRArgsSize :: ScopedRArgs d n t -> Int
 scopedRArgsSize (I.ImageRArgs (Is t) Refl) = ssizeTms4 (toSDescRArgs t)
+
+-- | A scoped SubMultCo together with its raw projection.
+type ScopedSubMultCo :: Nat -> Nat -> SubMultCo -> Type
+type ScopedSubMultCo d n = I.ImageSubMultCo (I.Bounds d n)
+
+-- | Check the scope of a raw SubMultCo.
+checkScopedSubMultCo :: foreach (d :: Nat) (n :: Nat) (t :: SubMultCo) -> Maybe (ScopedSubMultCo d n t)
+checkScopedSubMultCo = I.elaborateSubMultCo
+
+-- | Force the checked SubMultCo and its equality proof.
+scopedSubMultCoSize :: ScopedSubMultCo d n t -> Int
+scopedSubMultCoSize (I.ImageSubMultCo (Is t) Refl) = ssizeTm4 (toSDescSubMultCo t)
 
 -- | A scoped Expr together with its raw projection.
 type ScopedE :: Nat -> Nat -> Expr -> Type

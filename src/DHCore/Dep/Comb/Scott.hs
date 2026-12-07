@@ -1117,24 +1117,24 @@ pureSlotsReady (PSErased t rest) = ReadyErased t (pureSlotsReady rest)
 pureSlotsReady (PSTm _ rest) = ReadyLazy LazyTm (pureSlotsReady rest)
 
 irrelSubstAltsLocal ::
-    forall sig g cs ts r.
+    forall sig g q cs ts r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsOk sig g alts cs ts r ->
+    AltsOk sig g q alts cs ts r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAltsLocal _ _ [] _ AltsNil = Refl
-irrelSubstAltsLocal c s (a : as) ai (AltsCons da rest) =
+irrelSubstAltsLocal c s (a : as) ai (AltsCons _ da rest) =
     case irrelSubst c s a ai da of
         Refl -> case irrelSubstAltsLocal c s as ai rest of Refl -> Refl
 
 eraseObservedArmsLocal ::
-    forall sig g k a cs ts r.
+    forall sig g q k a cs ts r.
     foreach (w :: Ty) (suspended :: Expr) (arms :: List Expr) ->
-    AltsOk sig (ETerm a : EType k : g) arms cs ts r ->
+    AltsOk sig (ETerm a : EType k : g) q arms cs ts r ->
     eraseTerms (substEs Zero (termRepl suspended) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
         :~: substRTerms Zero (eraseTerm suspended) (substRTerms (Succ Zero) RAbsurd (eraseTerms arms))
 eraseObservedArmsLocal _ _ [] AltsNil = Refl
-eraseObservedArmsLocal w s (e : es) (AltsCons d ds) = case eraseOpenPack w s e d of
+eraseObservedArmsLocal w s (e : es) (AltsCons _ d ds) = case eraseOpenPack w s e d of
     RSLet -> case eraseObservedArmsLocal w s es ds of Refl -> Refl
 
 lookupDeclConCount ::
@@ -1146,17 +1146,17 @@ lookupDeclConCount (decl : ds) (Succ d) (LThere hit) = lookupDeclConCount ds d h
 
 altsOkLen ::
     foreach (alts :: List Expr) (cs :: List Con) ->
-    AltsOk sig g alts cs ts r ->
+    AltsOk sig g q alts cs ts r ->
     Len (eraseTerms alts) (conListLen cs)
 altsOkLen [] [] AltsNil = LenNil
-altsOkLen (_ : alts) (MkCon _ : cs) (AltsCons _ rest) = LenCons (altsOkLen alts cs rest)
+altsOkLen (_ : alts) (MkCon _ : cs) (AltsCons _ _ rest) = LenCons (altsOkLen alts cs rest)
 
 altsROkLen ::
     foreach (alts :: List Expr) (cs :: List Con) ->
-    AltsROk sig g alts cs ts ix d j r ->
+    AltsROk sig g q alts cs ts ix d j r ->
     Len (eraseTerms alts) (conListLen cs)
 altsROkLen [] [] AltsRNil = LenNil
-altsROkLen (_ : alts) (MkCon _ : cs) (AltsRCons _ _ rest) = LenCons (altsROkLen alts cs rest)
+altsROkLen (_ : alts) (MkCon _ : cs) (AltsRCons _ _ _ rest) = LenCons (altsROkLen alts cs rest)
 
 -- | Lift a single typed 'Step' on a pure expression into an optional 'AritySafeStep'.
 typedStepToAritySafe ::
@@ -1206,6 +1206,9 @@ typedStepToAritySafe sig e d pe st = case st of
         ECastR e0 _ -> case d of
             TyCastR de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
             TyCastRPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
+    SSubMultCong _ st' -> case e of
+        ESubMult e0 _ -> case d of
+            TySubMult de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
     SPackCong st' -> case e of
         EPack _ _ payload -> case d of
             TyPack _ _ dp -> typedStepToAritySafe sig payload dp pe st'
@@ -1247,18 +1250,18 @@ typedStepToAritySafe sig e d pe st = case st of
     SLitCase -> case pe of {}
     SLitCaseCast _ -> case pe of {}
     SCaseScrut st' -> case e of
-        ECase e0 _ _ -> case pe of
+        ECase _ e0 _ _ -> case pe of
             PRTCase pe0 _ -> case d of
-                TyCase de0 _ _ _ _ -> case typedStepToAritySafe sig e0 de0 pe0 st' of
+                TyCase _ de0 _ _ _ _ -> case typedStepToAritySafe sig e0 de0 pe0 st' of
                     OptZero -> OptZero
                     OptOne s -> OptOne (ASCaseScrut s)
     SCase _ _ -> case er of
         OptZero -> OptZero
         OptOne rs -> case e of
-            ECase scrut _ alts -> case scrut of
+            ECase _ scrut _ alts -> case scrut of
                 ECon d1 _ ts1 _ _ _ _ -> case pe of
                     PRTCase (PRTCon pslots) _ -> case d of
-                        TyCase (TyCon ld1 _ _ _) ld2 ka2 _ altsOk ->
+                        TyCase _ (TyCon ld1 _ _ _) ld2 ka2 _ altsOk ->
                             case tConAppHeadEqKArgs d1 ts1 ld2 ka2 Refl of
                                 Refl -> case lookupUnique ld1 ld2 of
                                     Refl -> case lookupVal sig ld1 of
@@ -1267,17 +1270,17 @@ typedStepToAritySafe sig e d pe st = case st of
                                                 RSCase _ hit -> OptOne (ASCase hit (altsOkLen alts cs1 altsOk))
                                                 RSCaseScrut stBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) stBad of {}
     SCaseRScrut st' -> case e of
-        ECaseR _ e0 _ _ _ -> case pe of
+        ECaseR _ _ e0 _ _ _ -> case pe of
             PRTCaseR pe0 _ -> case d of
-                TyCaseR de0 _ _ _ _ _ _ -> case typedStepToAritySafe sig e0 de0 pe0 st' of
+                TyCaseR _ de0 _ _ _ _ _ _ -> case typedStepToAritySafe sig e0 de0 pe0 st' of
                     OptZero -> OptZero
                     OptOne s -> OptOne (ASCaseRScrut s)
     SCaseR _ _ -> case er of
         OptOne rs -> case e of
-            ECaseR _ scrut _ _ alts -> case scrut of
+            ECaseR _ _ scrut _ _ alts -> case scrut of
                 ECon d1 _ ts1 _ _ _ _ -> case pe of
                     PRTCaseR _ _ -> case d of
-                        TyCaseR (TyCon ld1 _ _ _) _ _ ld2 ka2 _ altsROk ->
+                        TyCaseR _ (TyCon ld1 _ _ _) _ _ ld2 ka2 _ altsROk ->
                             case tConAppHeadEqKArgs d1 ts1 ld2 ka2 Refl of
                                 Refl -> case lookupUnique ld1 ld2 of
                                     Refl -> case lookupVal sig ld1 of
@@ -1318,18 +1321,32 @@ typedStepToAritySafe sig e d pe st = case st of
         OptOne RSLet -> OptOne ASLet
     SCastLam _ -> OptZero
     SCastMatch -> OptZero
+    SCastMultOne -> OptZero
+    SCastMultMany -> OptZero
+    SCastMultMul -> OptZero
     SCastLit -> OptZero
     SCastPack _ -> OptZero
+    SCastSubMult _ _ -> OptZero
     SCastCon _ _ _ -> OptZero
     SCastTrans -> OptZero
     SCastNomR -> OptZero
     SCastRNom -> OptZero
     SCastRTrans -> OptZero
+    SSubMultRefl -> OptZero
+    SSubMultTrans -> OptZero
+    SSubMultAppOne _ -> OptZero
+    SSubMultAppArr _ -> OptZero
+    SSubMultTApp _ -> OptZero
+    SSubMultAppPi _ -> OptZero
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
+    SPushRAppSM _ _ -> OptZero
     SPushRTApp _ -> OptZero
     SPushRTAppK _ -> OptZero
     SPushRTAppArr _ _ -> OptZero
+    SPushRTAppSM _ _ -> OptZero
+    SPushRTAppKSM _ _ -> OptZero
+    SPushRTAppArrSM _ _ _ -> OptZero
     SPushRCoApp -> OptZero
     SPushRCoAppR -> OptZero
     SObservedFieldPack _ -> OptZero

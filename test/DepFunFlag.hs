@@ -18,13 +18,13 @@ import DepFunDomain (domainTests)
 
 -- H :: Type -> Type. The field of D m hides a witness of kind KFun m Type Type.
 sig :: Sig
-sig = [MkDecl [KType] [], MkDecl [KTy TMatchability] [MkCon [SField (schema (TVar Zero))]]]
+sig = [MkDecl [KType] [], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
 
 schema :: Ty -> Ty
 schema m = TExists ExplicitExists (KFun m KType KType) TMatchability
 
 redex :: Expr
-redex = EApp (ELam TMatchability (EMatch Matchable)) (EMatch Unmatchable)
+redex = EApp (ELam TMultMany TMatchability (EMatch Matchable)) (EMatch Unmatchable)
 
 flagCo :: Co
 flagCo = CoSym (CoStep redex (EMatch Matchable))
@@ -93,7 +93,7 @@ appliedTransport s m fco aco = case wfSig s of
 
 -- H has a constructor at every lifted argument. The field of D m hides H.
 appliedSig :: Sig
-appliedSig = [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] [MkCon [SField (appliedSchema (TVar Zero))]]]
+appliedSig = [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (appliedSchema (TVar Zero))]]]
 
 appliedSchema :: Ty -> Ty
 appliedSchema m = TExists ExplicitExists (KFun m KType KType) (TApp (TVar Zero) TMatchability)
@@ -116,7 +116,7 @@ privateApplied =
     let target = appliedSchema (TTm redex)
         original = ECastR appliedPackage appliedField
         body = EPack (shiftTy Zero (shiftTy Zero target)) (TVar (Succ Zero)) (EVar Zero)
-        source = EUnpack target original target body
+        source = EUnpack TMultMany target original target body
      in case checkClosed appliedSig source of
             Just (Checked ws _ d) -> case eval appliedSig ws 2 source d of
                 OutOfFuel result _ d2 -> derivSize d2 > 0 && isReplay original result
@@ -145,7 +145,7 @@ nestedSchema :: Ty -> Ty
 nestedSchema m = TExists ExplicitExists KType (nestedPoly (shiftTy Zero m))
 
 nestedSig :: Sig
-nestedSig = [MkDecl [KTy TMatchability] [MkCon [SField (nestedSchema (TVar Zero))]]]
+nestedSig = [MkDecl [KTy TMatchability] [MkCon [SField TMultMany (nestedSchema (TVar Zero))]]]
 
 nestedProof :: Co
 nestedProof =

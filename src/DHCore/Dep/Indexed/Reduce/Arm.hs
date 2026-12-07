@@ -63,4 +63,4 @@ applyArm tags f xs ks es = case tags of
         TagPrim -> case es of
             [] -> ImageE (Is f) Refl
             x : rest -> case O.forgetShiftE FZ FZ Refl x of
-                Refl -> applyArm ord (EApp f (ELam TMatchability (O.shiftE FZ FZ x))) xs ks rest
+                Refl -> applyArm ord (EApp f (ELam TMultMany TMatchability (O.shiftE FZ FZ x))) xs ks rest

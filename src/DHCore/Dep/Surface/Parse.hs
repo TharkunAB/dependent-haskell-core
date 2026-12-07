@@ -122,8 +122,9 @@ bNL = B2 (B2 (B1 BZero))
 bCR = B1 (B2 (B2 BZero))
 bSpace = B2 (B1 (B1 (B1 (B1 BZero))))
 
-bHash, bQuote, bLParen, bRParen, bComma, bDash, bDot, bSlash :: Binary
+bHash, bPercent, bQuote, bLParen, bRParen, bComma, bDash, bDot, bSlash :: Binary
 bHash = B1 (B1 (B2 (B1 (B1 BZero))))
+bPercent = B1 (B2 (B2 (B1 (B1 BZero))))
 bQuote = B1 (B1 (B1 (B2 (B1 BZero))))
 bLParen = B2 (B1 (B1 (B2 (B1 BZero))))
 bRParen = B1 (B2 (B1 (B2 (B1 BZero))))
@@ -151,7 +152,7 @@ bEq = B1 (B2 (B2 (B2 (B2 BZero))))
 bGt = B2 (B2 (B2 (B2 (B2 BZero))))
 bAt = B2 (B1 (B1 (B1 (B1 (B1 BZero)))))
 
-bA, bB, bC, bD, bE, bF, bI, bK, bL, bM, bN, bO, bP, bR, bT, bU, bW, bZ :: Binary
+bA, bB, bC, bD, bE, bF, bI, bK, bL, bM, bN, bO, bP, bR, bS, bT, bU, bW, bZ :: Binary
 bA = B1 (B2 (B1 (B1 (B1 (B1 BZero)))))
 bB = B2 (B2 (B1 (B1 (B1 (B1 BZero)))))
 bC = B1 (B1 (B2 (B1 (B1 (B1 BZero)))))
@@ -166,6 +167,7 @@ bN = B2 (B2 (B2 (B2 (B1 (B1 BZero)))))
 bO = B1 (B1 (B1 (B1 (B2 (B1 BZero)))))
 bP = B2 (B1 (B1 (B1 (B2 (B1 BZero)))))
 bR = B2 (B2 (B1 (B1 (B2 (B1 BZero)))))
+bS = B1 (B1 (B2 (B1 (B2 (B1 BZero)))))
 bT = B2 (B1 (B2 (B1 (B2 (B1 BZero)))))
 bU = B1 (B2 (B2 (B1 (B2 (B1 BZero)))))
 bW = B1 (B1 (B1 (B2 (B2 (B1 BZero)))))
@@ -318,10 +320,12 @@ data Token
     | TokLam
     | TokTyLam
     | TokAt
+    | TokPercent
     | TokQuote
     | TokCast
     | TokCastR
     | TokCastK
+    | TokCastSM
     | TokUnder
     | -- | Uppercase identifier (type or data constructor).
       TokUpper Name
@@ -348,6 +352,11 @@ data Token
     | TokKwMatchability
     | TokKwMatchable
     | TokKwUnmatchable
+    | TokKwMultiplicity
+    | TokKwOne
+    | TokKwMany
+    | TokKwMultMul
+    | TokKwSubMult
     | TokKwForall
     | TokKwForeach
     | TokKwExists
@@ -481,6 +490,7 @@ classifyLower chars
     | sameBinList chars (ba : bb : bs : bu : br : bd : []) = TokKwAbsurd
     | sameBinList chars (bc : ba : bs : bt : []) = TokKwCast
     | sameBinList chars (bc : ba : bs : bt : bR : []) = TokKwCastR
+    | sameBinList chars (bs : bu : bb : bm : bu : bl : bt : []) = TokKwSubMult
     | sameBinList chars (bw : br : ba : bp : []) = TokKwWrap
     | sameBinList chars (bu : bn : bw : br : ba : bp : []) = TokKwUnwrap
     | otherwise = TokLower (MkName chars)
@@ -494,6 +504,10 @@ classifyUpper chars
     | sameBinList chars (bM : ba : bt : bc : bh : ba : bb : bi : bl : bi : bt : by : []) = TokKwMatchability
     | sameBinList chars (bM : ba : bt : bc : bh : ba : bb : bl : be : []) = TokKwMatchable
     | sameBinList chars (bU : bn : bm : ba : bt : bc : bh : ba : bb : bl : be : []) = TokKwUnmatchable
+    | sameBinList chars (bM : bu : bl : bt : bi : bp : bl : bi : bc : bi : bt : by : []) = TokKwMultiplicity
+    | sameBinList chars (bO : bn : be : []) = TokKwOne
+    | sameBinList chars (bM : ba : bn : by : []) = TokKwMany
+    | sameBinList chars (bM : bu : bl : bt : bM : bu : bl : []) = TokKwMultMul
     | sameBinList chars (bI : bn : bt : bHash : []) = TokPrimTy PInt
     | sameBinList chars (bC : bh : ba : br : bHash : []) = TokPrimTy PChar
     | sameBinList chars (bW : bo : br : bd : bHash : []) = TokPrimTy PWord
@@ -517,6 +531,7 @@ lexStep (Succ fuel) (b : rest)
     | sameBin b bComma = consTok TokComma (lexStep fuel rest)
     | sameBin b bDot = consTok TokDot (lexStep fuel rest)
     | sameBin b bAt = consTok TokAt (lexStep fuel rest)
+    | sameBin b bPercent = consTok TokPercent (lexStep fuel rest)
     | sameBin b bQuote = consTok TokQuote (lexStep fuel rest)
     | sameBin b bColon = case rest of
         b2 : rest2 -> case sameBin b2 bColon of
@@ -563,7 +578,9 @@ lexStep (Succ fuel) (b : rest)
                     True -> consTok TokCastR (lexStep fuel rest3)
                     False -> case sameBin b3 bK of
                         True -> consTok TokCastK (lexStep fuel rest3)
-                        False -> consTok TokCast (lexStep fuel rest2)
+                        False -> case sameBin b3 bM of
+                            True -> consTok TokCastSM (lexStep fuel rest3)
+                            False -> consTok TokCast (lexStep fuel rest2)
                 [] -> consTok TokCast (lexStep fuel rest2)
             False -> ParseErr (ErrLexByte b)
         [] -> ParseErr (ErrLexByte b)
@@ -679,6 +696,32 @@ kwRCoArrL = br : bc : bo : bA : br : br : bL : []
 kwRCoArrR = br : bc : bo : bA : br : br : bR : []
 kwRCoInst = br : bc : bo : bI : bn : bs : bt : []
 
+kwMultMul, kwSelMult, kwSelMultR, kwArrMult, kwArrFlagMult :: List Binary
+kwMultMul = bm : bu : bl : bt : bM : bu : bl : []
+kwSelMult = bs : be : bl : bM : bu : bl : bt : []
+kwSelMultR = bs : be : bl : bM : bu : bl : bt : bR : []
+kwArrMult = ba : br : br : bM : bu : bl : bt : []
+kwArrFlagMult = ba : br : br : bF : bl : ba : bg : bM : bu : bl : bt : []
+
+kwPiMult, kwPiDMult, kwCaseMultCo, kwCaseRMultCo :: List Binary
+kwPiMult = bp : bi : bM : bu : bl : bt : []
+kwPiDMult = bp : bi : bD : bM : bu : bl : bt : []
+kwCaseMultCo = bc : ba : bs : be : bM : bu : bl : bt : bC : bo : []
+kwCaseRMultCo = bc : ba : bs : be : bR : bM : bu : bl : bt : bC : bo : []
+
+kwLamMultCo, kwLamRMultCo, kwLetMultCo :: List Binary
+kwLamMultCo = bl : ba : bm : bM : bu : bl : bt : bC : bo : []
+kwLamRMultCo = bl : ba : bm : bR : bM : bu : bl : bt : bC : bo : []
+kwLetMultCo = bl : be : bt : bM : bu : bl : bt : bC : bo : []
+
+kwSMRefl, kwSMOne, kwSMArr, kwSMAll, kwSMPi, kwSMTrans :: List Binary
+kwSMRefl = bs : bm : bR : be : bf : bl : []
+kwSMOne = bs : bm : bO : bn : be : []
+kwSMArr = bs : bm : bA : br : br : []
+kwSMAll = bs : bm : bA : bl : bl : []
+kwSMPi = bs : bm : bP : bi : []
+kwSMTrans = bs : bm : bT : br : ba : bn : bs : []
+
 kwOpen, kwClosed, kwExplicit, kwImplicit :: List Binary
 kwOpen = bo : bp : be : bn : []
 kwClosed = bc : bl : bo : bs : be : bd : []
@@ -756,10 +799,12 @@ sameTok TokTildeR TokTildeR = True
 sameTok TokLam TokLam = True
 sameTok TokTyLam TokTyLam = True
 sameTok TokAt TokAt = True
+sameTok TokPercent TokPercent = True
 sameTok TokQuote TokQuote = True
 sameTok TokCast TokCast = True
 sameTok TokCastR TokCastR = True
 sameTok TokCastK TokCastK = True
+sameTok TokCastSM TokCastSM = True
 sameTok TokUnder TokUnder = True
 sameTok TokKwData TokKwData = True
 sameTok TokKwNewtype TokKwNewtype = True
@@ -777,6 +822,11 @@ sameTok TokKwKCoFun TokKwKCoFun = True
 sameTok TokKwMatchability TokKwMatchability = True
 sameTok TokKwMatchable TokKwMatchable = True
 sameTok TokKwUnmatchable TokKwUnmatchable = True
+sameTok TokKwMultiplicity TokKwMultiplicity = True
+sameTok TokKwOne TokKwOne = True
+sameTok TokKwMany TokKwMany = True
+sameTok TokKwMultMul TokKwMultMul = True
+sameTok TokKwSubMult TokKwSubMult = True
 sameTok TokKwForall TokKwForall = True
 sameTok TokKwForeach TokKwForeach = True
 sameTok TokKwExists TokKwExists = True
@@ -924,6 +974,9 @@ startsTyAtom (TokLower _ : _) = True
 startsTyAtom (TokUpper _ : _) = True
 startsTyAtom (TokPrimTy _ : _) = True
 startsTyAtom (TokKwMatchability : _) = True
+startsTyAtom (TokKwMultiplicity : _) = True
+startsTyAtom (TokKwOne : _) = True
+startsTyAtom (TokKwMany : _) = True
 startsTyAtom (TokKwFam : _) = True
 startsTyAtom (TokKwHidden : _) = True
 startsTyAtom (TokKwTCApp : _) = True
@@ -938,6 +991,8 @@ startsExprAtom (TokLower _ : _) = True
 startsExprAtom (TokUpper _ : _) = True
 startsExprAtom (TokKwMatchable : _) = True
 startsExprAtom (TokKwUnmatchable : _) = True
+startsExprAtom (TokKwOne : _) = True
+startsExprAtom (TokKwMany : _) = True
 startsExprAtom (TokKwLit : _) = True
 startsExprAtom (TokLParen : _) = True
 startsExprAtom _ = False
@@ -1067,6 +1122,16 @@ parseKindAtom (Succ f) ts = case parseTyAtom f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep t ts1) -> ParseOk (MkStep (SKTy t) ts1)
 
+parseMultAtom :: Nat -> List Token -> ParseResult (Step STy)
+parseMultAtom Zero _ = ParseErr ErrParseFuel
+parseMultAtom _ (TokNum (B1 BZero) : ts) = ParseOk (MkStep STMultOne ts)
+parseMultAtom (Succ f) ts = parseTyAtom f ts
+
+parseOptMult :: Nat -> List Token -> ParseResult (Step STy)
+parseOptMult Zero _ = ParseErr ErrParseFuel
+parseOptMult (Succ f) (TokPercent : ts) = parseMultAtom f ts
+parseOptMult _ ts = ParseOk (MkStep STMultMany ts)
+
 parseTy :: Nat -> List Token -> ParseResult (Step STy)
 parseTy Zero _ = ParseErr ErrParseFuel
 parseTy (Succ f) (TokKwForall : TokLBrack : ts) =
@@ -1099,6 +1164,19 @@ parseTy (Succ f) (TokKwForeach : TokLBrack : ts) =
                 ParseErr err -> ParseErr err
                 ParseOk ts2 -> case parseBinderName ts2 of
                     ParseErr err -> ParseErr err
+                    ParseOk (MkStep nm (TokPercent : ts3a)) -> case parseMultAtom f ts3a of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep mp ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseTy f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case expectTok TokArrow ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk ts7 -> case parseTy f ts7 of
+                                            ParseErr err -> ParseErr err
+                                            ParseOk (MkStep b ts8) -> ParseOk (MkStep (STPiMult vis mp nm a b) ts8)
                     ParseOk (MkStep nm ts3) -> case expectTok TokColonColon ts3 of
                         ParseErr err -> ParseErr err
                         ParseOk ts4 -> case parseTy f ts4 of
@@ -1113,6 +1191,19 @@ parseTy (Succ f) (TokKwForeach : TokLBrack : ts) =
 parseTy (Succ f) (TokKwForeach : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
+        ParseOk (MkStep nm (TokPercent : ts0a)) -> case parseMultAtom f ts0a of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
+                ParseErr err -> ParseErr err
+                ParseOk ts1 -> case parseTy f ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseTy f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts5) -> ParseOk (MkStep (STPiMult Required mp nm a b) ts5)
         ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
             ParseErr err -> ParseErr err
             ParseOk ts1 -> case parseTy f ts1 of
@@ -1127,6 +1218,19 @@ parseTy (Succ f) (TokKwForeach : TokLParen : ts) =
 parseTy (Succ f) (TokKwForeach : TokLBrace : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
+        ParseOk (MkStep nm (TokPercent : ts0a)) -> case parseMultAtom f ts0a of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
+                ParseErr err -> ParseErr err
+                ParseOk ts1 -> case parseTy f ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep a ts2) -> case expectTok TokRBrace ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseTy f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts5) -> ParseOk (MkStep (STPiMult Specified mp nm a b) ts5)
         ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
             ParseErr err -> ParseErr err
             ParseOk ts1 -> case parseTy f ts1 of
@@ -1266,10 +1370,27 @@ parseTyArrowTail (Succ f) t (TokArrowFlag : ts) = case parseTyAtom f ts of
     ParseOk (MkStep mf ts1) -> case parseTy f ts1 of
         ParseErr err -> ParseErr err
         ParseOk (MkStep b ts2) -> ParseOk (MkStep (STArrFlag mf t b) ts2)
+parseTyArrowTail (Succ f) t (TokPercent : ts) = case parseMultAtom f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep mp ts1) -> case ts1 of
+        TokArrow : ts2 -> case parseTy f ts2 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep b ts3) -> ParseOk (MkStep (STArrMult mp t b) ts3)
+        TokArrowFlag : ts2 -> case parseTyAtom f ts2 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mf ts3) -> case parseTy f ts3 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep b ts4) -> ParseOk (MkStep (STArrFlagMult mf mp t b) ts4)
+        _ -> ParseErr (ErrExpectedTok TokArrow)
 parseTyArrowTail _ t ts = ParseOk (MkStep t ts)
 
 parseTyApp :: Nat -> List Token -> ParseResult (Step STy)
 parseTyApp Zero _ = ParseErr ErrParseFuel
+parseTyApp (Succ f) (TokKwMultMul : ts) = case parseTyAtom f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep p ts1) -> case parseTyAtom f ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep q ts2) -> ParseOk (MkStep (STMultMul p q) ts2)
 parseTyApp (Succ f) (TokQuote : TokUpper cname : ts) =
     case parseLeadingAtTys f ts of
         ParseErr err -> ParseErr err
@@ -1298,6 +1419,9 @@ parseTyAtom _ (TokLower nm : ts) = ParseOk (MkStep (STVar nm) ts)
 parseTyAtom _ (TokUpper nm : ts) = ParseOk (MkStep (STCon nm) ts)
 parseTyAtom _ (TokPrimTy p : ts) = ParseOk (MkStep (STPrim p) ts)
 parseTyAtom _ (TokKwMatchability : ts) = ParseOk (MkStep STMatchability ts)
+parseTyAtom _ (TokKwMultiplicity : ts) = ParseOk (MkStep STMultiplicity ts)
+parseTyAtom _ (TokKwOne : ts) = ParseOk (MkStep STMultOne ts)
+parseTyAtom _ (TokKwMany : ts) = ParseOk (MkStep STMultMany ts)
 parseTyAtom _ (TokQuote : TokUpper cname : ts) = ParseOk (MkStep (STPro cname [] []) ts)
 parseTyAtom _ (TokKwFam : TokUpper fname : ts) = ParseOk (MkStep (STFam fname []) ts)
 parseTyAtom (Succ f) (TokKwHidden : ts) = case parseExprAtom f ts of
@@ -1631,6 +1755,15 @@ parseCo (Succ f) (TokLower nm : ts)
             ParseOk (MkStep cs ts2) -> case parseBraceCos f ts2 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep cks ts3) -> ParseOk (MkStep (SCoCase cr cs cks) ts3)
+    | isKw kwCaseMultCo nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep q ts0) -> case parseCoAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep cr ts1) -> case parseCoAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep cs ts2) -> case parseBraceCos f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep cks ts3) -> ParseOk (MkStep (SCoCaseMult q cr cs cks) ts3)
     | isKw kwCaseRCo nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep ci ts1) -> case parseCoAtom f ts1 of
@@ -1644,6 +1777,21 @@ parseCo (Succ f) (TokLower nm : ts)
                         ParseOk (MkStep cs ts5) -> case parseBraceCos f ts5 of
                             ParseErr err -> ParseErr err
                             ParseOk (MkStep cks ts6) -> ParseOk (MkStep (SCoCaseR ci ck1 ck2 cr cs cks) ts6)
+    | isKw kwCaseRMultCo nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep q ts0) -> case parseCoAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep ci ts1) -> case parseCoAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep ck1 ts2) -> case parseCoAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep ck2 ts3) -> case parseCoAtom f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep cr ts4) -> case parseCoAtom f ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep cs ts5) -> case parseBraceCos f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep cks ts6) -> ParseOk (MkStep (SCoCaseRMult q ci ck1 ck2 cr cs cks) ts6)
     | isKw kwFieldR nm = case ts of
         TokNum j : TokNum k : ts1 -> case parseBraceTys f ts1 of
             ParseErr err -> ParseErr err
@@ -1665,6 +1813,17 @@ parseCo (Succ f) (TokLower nm : ts)
     | isKw kwKindDom nm = case parseKCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep kco ts1) -> ParseOk (MkStep (SCoKindDom kco) ts1)
+    | isKw kwMultMul nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c1 ts1) -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c2 ts2) -> ParseOk (MkStep (SCoMultMul c1 c2) ts2)
+    | isKw kwSelMult nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoSelMult c) ts1)
+    | isKw kwSelMultR nm = case parseRCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (SCoSelMultR r) ts1)
     | isKw kwUnfold nm = case parseLowerName ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep fnm ts1) -> case parseExprAtoms f ts1 of
@@ -1688,6 +1847,22 @@ parseCo (Succ f) (TokLower nm : ts)
             ParseOk (MkStep c1 ts2) -> case parseCoAtom f ts2 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep c2 ts3) -> ParseOk (MkStep (SCoArrFlag mf c1 c2) ts3)
+    | isKw kwArrMult nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep cpi ts1) -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c1 ts2) -> case parseCoAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep c2 ts3) -> ParseOk (MkStep (SCoArrMult cpi c1 c2) ts3)
+    | isKw kwArrFlagMult nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mf ts0) -> case parseCoAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep cpi ts1) -> case parseCoAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep c1 ts2) -> case parseCoAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep c2 ts3) -> ParseOk (MkStep (SCoArrFlagMult mf cpi c1 c2) ts3)
     | isKw kwAll nm = case expectTok TokLParen ts of
         ParseErr err -> ParseErr err
         ParseOk ts1 -> case parseBinderName ts1 of
@@ -1748,6 +1923,25 @@ parseCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep c ts7) -> ParseOk (MkStep (SCoPiVis vl vr vnm a c) ts7)
+    | isKw kwPiMult nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep vr ts0b) -> case parseTyAtom f ts0b of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts1) -> case expectTok TokLParen ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts2 -> case parseBinderName ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseTy f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case parseCoAtom f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep c ts7) -> ParseOk (MkStep (SCoPiMult vl vr mp vnm a c) ts7)
     | isKw kwPiD nm = case parseRetVis ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
@@ -1765,6 +1959,25 @@ parseCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep c2 ts7) -> ParseOk (MkStep (SCoPiDVis vl vr vnm c1 c2) ts7)
+    | isKw kwPiDMult nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep vr ts0b) -> case parseCoAtom f ts0b of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep cpi ts1) -> case expectTok TokLParen ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts2 -> case parseBinderName ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseCo f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep c1 ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case parseCoAtom f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep c2 ts7) -> ParseOk (MkStep (SCoPiDMult vl vr cpi vnm c1 c2) ts7)
     | isKw kwCoArr nm = case expectTok TokLParen ts of
         ParseErr err -> ParseErr err
         ParseOk ts1 -> case parseMaybeBinder ts1 of
@@ -1795,6 +2008,21 @@ parseCo (Succ f) (TokLower nm : ts)
                         ParseOk ts5 -> case parseCoAtom f ts5 of
                             ParseErr err -> ParseErr err
                             ParseOk (MkStep cb ts6) -> ParseOk (MkStep (SCoLam vnm ca cb) ts6)
+    | isKw kwLamMultCo nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mp ts0) -> case expectTok TokLParen ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk ts1 -> case parseBinderName ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep vnm ts2) -> case expectTok TokColonColon ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts3 -> case parseCo f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep ca ts4) -> case expectTok TokRParen ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts5 -> case parseCoAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep cb ts6) -> ParseOk (MkStep (SCoLamMult mp vnm ca cb) ts6)
     | isKw kwLamRCo nm = case parseRetVis ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
@@ -1812,6 +2040,25 @@ parseCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep cb ts7) -> ParseOk (MkStep (SCoLamR vl vr vnm ca cb) ts7)
+    | isKw kwLamRMultCo nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep vr ts0b) -> case parseTyAtom f ts0b of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts1) -> case expectTok TokLParen ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts2 -> case parseBinderName ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseCo f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep ca ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case parseCoAtom f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep cb ts7) -> ParseOk (MkStep (SCoLamRMult vl vr mp vnm ca cb) ts7)
     | isKw kwTLamCo nm = case expectTok TokLParen ts of
         ParseErr err -> ParseErr err
         ParseOk ts1 -> case parseBinderName ts1 of
@@ -1870,6 +2117,23 @@ parseCo (Succ f) (TokLower nm : ts)
                             ParseOk (MkStep ce ts6) -> case parseCoAtom f ts6 of
                                 ParseErr err -> ParseErr err
                                 ParseOk (MkStep cb ts7) -> ParseOk (MkStep (SCoLet vnm ca ce cb) ts7)
+    | isKw kwLetMultCo nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mp ts0) -> case expectTok TokLParen ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk ts1 -> case parseBinderName ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep vnm ts2) -> case expectTok TokColonColon ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts3 -> case parseCo f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep ca ts4) -> case expectTok TokRParen ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts5 -> case parseCoAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep ce ts6) -> case parseCoAtom f ts6 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk (MkStep cb ts7) -> ParseOk (MkStep (SCoLetMult mp vnm ca ce cb) ts7)
     | isKw kwAbsurdCo nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep dr ts1) -> case parseCoAtom f ts1 of
@@ -2032,6 +2296,22 @@ parseRCo (Succ f) (TokLower nm : ts)
             ParseOk (MkStep r1 ts2) -> case parseRCoAtom f ts2 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep r2 ts3) -> ParseOk (MkStep (SRCoArrFlag mf r1 r2) ts3)
+    | isKw kwArrMult nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep cpi ts1) -> case parseRCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep r1 ts2) -> case parseRCoAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep r2 ts3) -> ParseOk (MkStep (SRCoArrMult cpi r1 r2) ts3)
+    | isKw kwArrFlagMult nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mf ts0) -> case parseCoAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep cpi ts1) -> case parseRCoAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep r1 ts2) -> case parseRCoAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep r2 ts3) -> ParseOk (MkStep (SRCoArrFlagMult mf cpi r1 r2) ts3)
     | isKw kwAll nm = case expectTok TokLParen ts of
         ParseErr err -> ParseErr err
         ParseOk ts1 -> case parseBinderName ts1 of
@@ -2092,6 +2372,25 @@ parseRCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseRCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep r ts7) -> ParseOk (MkStep (SRCoPiVis vl vr vnm a r) ts7)
+    | isKw kwPiMult nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep vr ts0b) -> case parseTyAtom f ts0b of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts1) -> case expectTok TokLParen ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts2 -> case parseBinderName ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseTy f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case parseRCoAtom f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep r ts7) -> ParseOk (MkStep (SRCoPiMult vl vr mp vnm a r) ts7)
     | isKw kwPiD nm = case parseRetVis ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
@@ -2109,6 +2408,25 @@ parseRCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseRCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep r ts7) -> ParseOk (MkStep (SRCoPiD vl vr vnm c r) ts7)
+    | isKw kwPiDMult nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vl ts0) -> case parseRetVis ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep vr ts0b) -> case parseCoAtom f ts0b of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep cpi ts1) -> case expectTok TokLParen ts1 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts2 -> case parseBinderName ts2 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts4 -> case parseCo f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep c ts5) -> case expectTok TokRParen ts5 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk ts6 -> case parseRCoAtom f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep r ts7) -> ParseOk (MkStep (SRCoPiDMult vl vr cpi vnm c r) ts7)
     | isKw kwDom nm = case parseRCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep r ts1) -> ParseOk (MkStep (SRCoDom r) ts1)
@@ -2178,6 +2496,86 @@ parseRCo (Succ f) (TokLower nm : ts)
 parseRCo _ (t : _) = ParseErr (ErrUnexpectedTok t)
 parseRCo _ [] = ParseErr ErrUnexpectedEof
 
+parseSubMultCoAtom :: Nat -> List Token -> ParseResult (Step SSubMultCo)
+parseSubMultCoAtom Zero _ = ParseErr ErrParseFuel
+parseSubMultCoAtom (Succ f) (TokLParen : ts) = case parseSubMultCo f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep sc ts1) -> case expectTok TokRParen ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk ts2 -> ParseOk (MkStep sc ts2)
+parseSubMultCoAtom _ (t : _) = ParseErr (ErrUnexpectedTok t)
+parseSubMultCoAtom _ [] = ParseErr ErrUnexpectedEof
+
+parseSubMultCo :: Nat -> List Token -> ParseResult (Step SSubMultCo)
+parseSubMultCo Zero _ = ParseErr ErrParseFuel
+parseSubMultCo (Succ f) (TokLParen : ts) = case parseSubMultCo f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep sc ts1) -> case expectTok TokRParen ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk ts2 -> ParseOk (MkStep sc ts2)
+parseSubMultCo (Succ f) (TokLower nm : ts)
+    | isKw kwSMRefl nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep t ts1) -> ParseOk (MkStep (SSMCoRefl t) ts1)
+    | isKw kwSMOne nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mf ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep w ts2) -> case parseTyAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep a ts3) -> case parseTyAtom f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep b ts4) -> ParseOk (MkStep (SSMCoOne mf w a b) ts4)
+    | isKw kwSMArr nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mf ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mp ts2) -> case parseSubMultCoAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep sc1 ts3) -> case parseSubMultCoAtom f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep sc2 ts4) -> ParseOk (MkStep (SSMCoArr mf mp sc1 sc2) ts4)
+    | isKw kwSMAll nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mf ts0) -> case expectTok TokLParen ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk ts1 -> case parseBinderName ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep vnm ts2) -> case expectTok TokColonColon ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts3 -> case parseKind f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep k ts4) -> case expectTok TokRParen ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts5 -> case parseSubMultCoAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep sc ts6) -> ParseOk (MkStep (SSMCoAll mf vnm k sc) ts6)
+    | isKw kwSMPi nm = case parseRetVis ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep vis ts0) -> case parseTyAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mp ts1) -> case expectTok TokLParen ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk ts2 -> case parseBinderName ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep vnm ts3) -> case expectTok TokColonColon ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk ts4 -> case parseTy f ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk ts6 -> case parseSubMultCoAtom f ts6 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk (MkStep sc ts7) -> ParseOk (MkStep (SSMCoPi vis mp vnm a sc) ts7)
+    | isKw kwSMTrans nm = case parseSubMultCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep sc1 ts1) -> case parseSubMultCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep sc2 ts2) -> ParseOk (MkStep (SSMCoTrans sc1 sc2) ts2)
+    | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
+parseSubMultCo _ (t : _) = ParseErr (ErrUnexpectedTok t)
+parseSubMultCo _ [] = ParseErr ErrUnexpectedEof
+
 --------------------------------------------------------------------------------
 -- Expression parser (SExpr)
 --------------------------------------------------------------------------------
@@ -2193,45 +2591,51 @@ parseExpr (Succ f) (TokLam : TokKwForeach : TokLBrack : ts) =
                 ParseErr err -> ParseErr err
                 ParseOk ts2 -> case parseBinderName ts2 of
                     ParseErr err -> ParseErr err
-                    ParseOk (MkStep nm ts3) -> case expectTok TokColonColon ts3 of
+                    ParseOk (MkStep nm ts2b) -> case parseOptMult f ts2b of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseTy f ts4 of
+                        ParseOk (MkStep mp ts3) -> case expectTok TokColonColon ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
+                            ParseOk ts4 -> case parseTy f ts4 of
                                 ParseErr err -> ParseErr err
-                                ParseOk ts6 -> case expectTok TokArrow ts6 of
+                                ParseOk (MkStep a ts5) -> case expectTok TokRParen ts5 of
                                     ParseErr err -> ParseErr err
-                                    ParseOk ts7 -> case parseExpr f ts7 of
+                                    ParseOk ts6 -> case expectTok TokArrow ts6 of
                                         ParseErr err -> ParseErr err
-                                        ParseOk (MkStep b ts8) -> ParseOk (MkStep (SELamR vis nm a b) ts8)
+                                        ParseOk ts7 -> case parseExpr f ts7 of
+                                            ParseErr err -> ParseErr err
+                                            ParseOk (MkStep b ts8) -> ParseOk (MkStep (SELamR vis mp nm a b) ts8)
 parseExpr (Succ f) (TokLam : TokKwForeach : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
+        ParseOk (MkStep nm ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseTy f ts1 of
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
+                ParseOk ts1 -> case parseTy f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokArrow ts3 of
+                    ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseExpr f ts4 of
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELamR Required nm a b) ts5)
+                            ParseOk ts4 -> case parseExpr f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELamR Required mp nm a b) ts5)
 parseExpr (Succ f) (TokLam : TokKwForeach : TokLBrace : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
+        ParseOk (MkStep nm ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseTy f ts1 of
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep a ts2) -> case expectTok TokRBrace ts2 of
+                ParseOk ts1 -> case parseTy f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokArrow ts3 of
+                    ParseOk (MkStep a ts2) -> case expectTok TokRBrace ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseExpr f ts4 of
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELamR Specified nm a b) ts5)
+                            ParseOk ts4 -> case parseExpr f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELamR Specified mp nm a b) ts5)
 parseExpr (Succ f) (TokLam : TokTilde : TokLParen : ts) =
     case parseMaybeBinder ts of
         ParseErr err -> ParseErr err
@@ -2271,17 +2675,19 @@ parseExpr (Succ f) (TokLam : TokTildeR : TokLParen : ts) =
 parseExpr (Succ f) (TokLam : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
+        ParseOk (MkStep nm ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseTy f ts1 of
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
+                ParseOk ts1 -> case parseTy f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokArrow ts3 of
+                    ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseExpr f ts4 of
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELam nm a b) ts5)
+                            ParseOk ts4 -> case parseExpr f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts5) -> ParseOk (MkStep (SELam mp nm a b) ts5)
 parseExpr (Succ f) (TokTyLam : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
@@ -2299,21 +2705,23 @@ parseExpr (Succ f) (TokTyLam : TokLParen : ts) =
 parseExpr (Succ f) (TokKwLet : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
+        ParseOk (MkStep nm ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseTy f ts1 of
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
+                ParseOk ts1 -> case parseTy f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokEq ts3 of
+                    ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseExpr f ts4 of
+                        ParseOk ts3 -> case expectTok TokEq ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep e1 ts5) -> case expectTok TokKwIn ts5 of
+                            ParseOk ts4 -> case parseExpr f ts4 of
                                 ParseErr err -> ParseErr err
-                                ParseOk ts6 -> case parseExpr f ts6 of
+                                ParseOk (MkStep e1 ts5) -> case expectTok TokKwIn ts5 of
                                     ParseErr err -> ParseErr err
-                                    ParseOk (MkStep e2 ts7) -> ParseOk (MkStep (SELet nm a e1 e2) ts7)
+                                    ParseOk ts6 -> case parseExpr f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep e2 ts7) -> ParseOk (MkStep (SELet mp nm a e1 e2) ts7)
 parseExpr (Succ f) (TokKwFix : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
@@ -2329,53 +2737,61 @@ parseExpr (Succ f) (TokKwFix : TokLParen : ts) =
                             ParseErr err -> ParseErr err
                             ParseOk (MkStep b ts5) -> ParseOk (MkStep (SEFix nm a b) ts5)
 parseExpr (Succ f) (TokKwCase : ts) =
-    case parseCaseHeader f ts of
+    case parseOptMult f ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkCaseHeader scrut scrutTy resTy ts1) -> case parseAlts f ts1 of
+        ParseOk (MkStep q ts0) -> case parseCaseHeader f ts0 of
             ParseErr err -> ParseErr err
-            ParseOk (MkStep alts ts2) -> case expectTok TokRBrace ts2 of
+            ParseOk (MkCaseHeader scrut scrutTy resTy ts1) -> case parseAlts f ts1 of
                 ParseErr err -> ParseErr err
-                ParseOk ts3 -> ParseOk (MkStep (SECase scrut scrutTy resTy alts) ts3)
+                ParseOk (MkStep alts ts2) -> case expectTok TokRBrace ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts3 -> ParseOk (MkStep (SECase q scrut scrutTy resTy alts) ts3)
 parseExpr (Succ f) (TokKwCaseR : ts) =
-    case parseCaseHeader f ts of
+    case parseOptMult f ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkCaseHeader scrut scrutTy resTy ts1) -> case parseAltRs f ts1 of
+        ParseOk (MkStep q ts0) -> case parseCaseHeader f ts0 of
             ParseErr err -> ParseErr err
-            ParseOk (MkStep alts ts2) -> case expectTok TokRBrace ts2 of
+            ParseOk (MkCaseHeader scrut scrutTy resTy ts1) -> case parseAltRs f ts1 of
                 ParseErr err -> ParseErr err
-                ParseOk ts3 -> ParseOk (MkStep (SECaseR scrut scrutTy resTy alts) ts3)
+                ParseOk (MkStep alts ts2) -> case expectTok TokRBrace ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts3 -> ParseOk (MkStep (SECaseR q scrut scrutTy resTy alts) ts3)
 parseExpr (Succ f) (TokKwCaseRaw : ts) =
     case parseOptionalHint ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep mHint ts0) -> case parseExpr f ts0 of
+        ParseOk (MkStep mHint ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk (MkStep scrut ts1) -> case expectTok TokKwReturning ts1 of
+            ParseOk (MkStep q ts0) -> case parseExpr f ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk ts2 -> case parseTy f ts2 of
+                ParseOk (MkStep scrut ts1) -> case expectTok TokKwReturning ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk (MkStep resTy ts3) -> case expectTok TokKwOf ts3 of
+                    ParseOk ts2 -> case parseTy f ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseBraceExprs f ts4 of
+                        ParseOk (MkStep resTy ts3) -> case expectTok TokKwOf ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep alts ts5) -> ParseOk (MkStep (SECaseRaw mHint scrut resTy alts) ts5)
+                            ParseOk ts4 -> case parseBraceExprs f ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep alts ts5) -> ParseOk (MkStep (SECaseRaw mHint q scrut resTy alts) ts5)
 parseExpr (Succ f) (TokKwCaseRRaw : ts) =
     case parseOptionalHint ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep mHint ts0) -> case parseTyAtom f ts0 of
+        ParseOk (MkStep mHint ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk (MkStep idxTy ts1) -> case parseExprAtom f ts1 of
+            ParseOk (MkStep q ts0) -> case parseTyAtom f ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep scrut ts2) -> case parseCoAtom f ts2 of
+                ParseOk (MkStep idxTy ts1) -> case parseExprAtom f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk (MkStep co ts3) -> case expectTok TokKwReturning ts3 of
+                    ParseOk (MkStep scrut ts2) -> case parseCoAtom f ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseTy f ts4 of
+                        ParseOk (MkStep co ts3) -> case expectTok TokKwReturning ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep resTy ts5) -> case expectTok TokKwOf ts5 of
+                            ParseOk ts4 -> case parseTy f ts4 of
                                 ParseErr err -> ParseErr err
-                                ParseOk ts6 -> case parseBraceExprs f ts6 of
+                                ParseOk (MkStep resTy ts5) -> case expectTok TokKwOf ts5 of
                                     ParseErr err -> ParseErr err
-                                    ParseOk (MkStep alts ts7) -> ParseOk (MkStep (SECaseRRaw mHint idxTy scrut co resTy alts) ts7)
+                                    ParseOk ts6 -> case parseBraceExprs f ts6 of
+                                        ParseErr err -> ParseErr err
+                                        ParseOk (MkStep alts ts7) -> ParseOk (MkStep (SECaseRRaw mHint q idxTy scrut co resTy alts) ts7)
 parseExpr (Succ f) (TokKwCaseMatch : ts) =
     case parseExpr f ts of
         ParseErr err -> ParseErr err
@@ -2434,6 +2850,11 @@ parseExpr (Succ f) (TokKwCastR : ts) = case parseExprAtom f ts of
     ParseOk (MkStep e ts1) -> case parseRCoAtom f ts1 of
         ParseErr err -> ParseErr err
         ParseOk (MkStep r ts2) -> ParseOk (MkStep (SECastR e r) ts2)
+parseExpr (Succ f) (TokKwSubMult : ts) = case parseExprAtom f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep e ts1) -> case parseSubMultCoAtom f ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep sc ts2) -> ParseOk (MkStep (SESubMult e sc) ts2)
 parseExpr (Succ f) (TokKwWrap : ts) = case parseUpperName ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep nm ts1) -> case parseLeadingAtTys f ts1 of
@@ -2457,64 +2878,72 @@ parseExpr (Succ f) (TokKwPack : ts) = case parseTyAtom f ts of
             ParseOk (MkStep w ts3) -> case parseExprAtom f ts3 of
                 ParseErr err -> ParseErr err
                 ParseOk (MkStep e ts4) -> ParseOk (MkStep (SEPack schema w e) ts4)
-parseExpr (Succ f) (TokKwUnpack : TokLParen : ts) =
-    case parseBinderName ts of
+parseExpr (Succ f) (TokKwUnpack : ts) =
+    case parseOptMult f ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep wnm ts0) -> case expectTok TokComma ts0 of
+        ParseOk (MkStep q ts00) -> case expectTok TokLParen ts00 of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseBinderName ts1 of
+            ParseOk ts0a -> case parseBinderName ts0a of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep xnm ts2) -> case expectTok TokRParen ts2 of
+                ParseOk (MkStep wnm ts0) -> case expectTok TokComma ts0 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokEq ts3 of
+                    ParseOk ts1 -> case parseBinderName ts1 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case expectTok TokLParen ts4 of
+                        ParseOk (MkStep xnm ts2) -> case expectTok TokRParen ts2 of
                             ParseErr err -> ParseErr err
-                            ParseOk ts5 -> case parseExpr f ts5 of
+                            ParseOk ts3 -> case expectTok TokEq ts3 of
                                 ParseErr err -> ParseErr err
-                                ParseOk (MkStep p ts6) -> case expectTok TokColonColon ts6 of
+                                ParseOk ts4 -> case expectTok TokLParen ts4 of
                                     ParseErr err -> ParseErr err
-                                    ParseOk ts7 -> case parseTy f ts7 of
+                                    ParseOk ts5 -> case parseExpr f ts5 of
                                         ParseErr err -> ParseErr err
-                                        ParseOk (MkStep schema ts8) -> case expectTok TokRParen ts8 of
+                                        ParseOk (MkStep p ts6) -> case expectTok TokColonColon ts6 of
                                             ParseErr err -> ParseErr err
-                                            ParseOk ts9 -> case expectTok TokKwReturning ts9 of
+                                            ParseOk ts7 -> case parseTy f ts7 of
                                                 ParseErr err -> ParseErr err
-                                                ParseOk ts10 -> case parseTy f ts10 of
+                                                ParseOk (MkStep schema ts8) -> case expectTok TokRParen ts8 of
                                                     ParseErr err -> ParseErr err
-                                                    ParseOk (MkStep resTy ts11) -> case expectTok TokKwIn ts11 of
+                                                    ParseOk ts9 -> case expectTok TokKwReturning ts9 of
                                                         ParseErr err -> ParseErr err
-                                                        ParseOk ts12 -> case parseExpr f ts12 of
+                                                        ParseOk ts10 -> case parseTy f ts10 of
                                                             ParseErr err -> ParseErr err
-                                                            ParseOk (MkStep body ts13) -> ParseOk (MkStep (SEUnpack wnm xnm schema p resTy body) ts13)
-parseExpr (Succ f) (TokKwUnpackPack : TokLParen : ts) =
-    case parseBinderName ts of
+                                                            ParseOk (MkStep resTy ts11) -> case expectTok TokKwIn ts11 of
+                                                                ParseErr err -> ParseErr err
+                                                                ParseOk ts12 -> case parseExpr f ts12 of
+                                                                    ParseErr err -> ParseErr err
+                                                                    ParseOk (MkStep body ts13) -> ParseOk (MkStep (SEUnpack q wnm xnm schema p resTy body) ts13)
+parseExpr (Succ f) (TokKwUnpackPack : ts) =
+    case parseOptMult f ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep wnm ts0) -> case expectTok TokComma ts0 of
+        ParseOk (MkStep q ts00) -> case expectTok TokLParen ts00 of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseBinderName ts1 of
+            ParseOk ts0a -> case parseBinderName ts0a of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep xnm ts2) -> case expectTok TokRParen ts2 of
+                ParseOk (MkStep wnm ts0) -> case expectTok TokComma ts0 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokEq ts3 of
+                    ParseOk ts1 -> case parseBinderName ts1 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case expectTok TokLParen ts4 of
+                        ParseOk (MkStep xnm ts2) -> case expectTok TokRParen ts2 of
                             ParseErr err -> ParseErr err
-                            ParseOk ts5 -> case parseTyAtom f ts5 of
+                            ParseOk ts3 -> case expectTok TokEq ts3 of
                                 ParseErr err -> ParseErr err
-                                ParseOk (MkStep schema ts6) -> case expectTok TokAt ts6 of
+                                ParseOk ts4 -> case expectTok TokLParen ts4 of
                                     ParseErr err -> ParseErr err
-                                    ParseOk ts7 -> case parseTyAtom f ts7 of
+                                    ParseOk ts5 -> case parseTyAtom f ts5 of
                                         ParseErr err -> ParseErr err
-                                        ParseOk (MkStep w ts8) -> case parseExpr f ts8 of
+                                        ParseOk (MkStep schema ts6) -> case expectTok TokAt ts6 of
                                             ParseErr err -> ParseErr err
-                                            ParseOk (MkStep payload ts9) -> case expectTok TokRParen ts9 of
+                                            ParseOk ts7 -> case parseTyAtom f ts7 of
                                                 ParseErr err -> ParseErr err
-                                                ParseOk ts10 -> case expectTok TokKwIn ts10 of
+                                                ParseOk (MkStep w ts8) -> case parseExpr f ts8 of
                                                     ParseErr err -> ParseErr err
-                                                    ParseOk ts11 -> case parseExpr f ts11 of
+                                                    ParseOk (MkStep payload ts9) -> case expectTok TokRParen ts9 of
                                                         ParseErr err -> ParseErr err
-                                                        ParseOk (MkStep body ts12) -> ParseOk (MkStep (SEUnpackPack wnm xnm schema w payload body) ts12)
+                                                        ParseOk ts10 -> case expectTok TokKwIn ts10 of
+                                                            ParseErr err -> ParseErr err
+                                                            ParseOk ts11 -> case parseExpr f ts11 of
+                                                                ParseErr err -> ParseErr err
+                                                                ParseOk (MkStep body ts12) -> ParseOk (MkStep (SEUnpackPack q wnm xnm schema w payload body) ts12)
 parseExpr (Succ f) (TokKwUnpackCase : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
@@ -2744,10 +3173,18 @@ parseCastTail (Succ f) e (TokCast : ts) = case parseCo f ts of
 parseCastTail (Succ f) e (TokCastR : ts) = case parseRCo f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep r ts1) -> parseCastTail f (SECastR e r) ts1
+parseCastTail (Succ f) e (TokCastSM : ts) = case parseSubMultCo f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep sc ts1) -> parseCastTail f (SESubMult e sc) ts1
 parseCastTail _ e ts = ParseOk (MkStep e ts)
 
 parseExprApp :: Nat -> List Token -> ParseResult (Step SExpr)
 parseExprApp Zero _ = ParseErr ErrParseFuel
+parseExprApp (Succ f) (TokKwMultMul : ts) = case parseExprAtom f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep e1 ts1) -> case parseExprAtom f ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep e2 ts2) -> ParseOk (MkStep (SEMultMul e1 e2) ts2)
 parseExprApp (Succ f) (TokUpper cname : ts) =
     case parseLeadingAtTys f ts of
         ParseErr err -> ParseErr err
@@ -2816,6 +3253,8 @@ parseExprAtom _ (TokLower nm : ts) = ParseOk (MkStep (SEVar nm) ts)
 parseExprAtom _ (TokUpper cname : ts) = ParseOk (MkStep (SECon cname [] []) ts)
 parseExprAtom _ (TokKwMatchable : ts) = ParseOk (MkStep (SEMatch Matchable) ts)
 parseExprAtom _ (TokKwUnmatchable : ts) = ParseOk (MkStep (SEMatch Unmatchable) ts)
+parseExprAtom _ (TokKwOne : ts) = ParseOk (MkStep SEMultOne ts)
+parseExprAtom _ (TokKwMany : ts) = ParseOk (MkStep SEMultMany ts)
 parseExprAtom _ ts@(TokKwLit : _) = case parsePrimLit ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep lit ts1) -> ParseOk (MkStep (SELit lit) ts1)
@@ -2863,17 +3302,19 @@ parseConSlots (Succ f) dnm (TokKwForall : ts) = parseForallSlots f dnm ts
 parseConSlots (Succ f) dnm (TokKwForeach : TokLParen : ts) =
     case parseBinderName ts of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep nm ts0) -> case expectTok TokColonColon ts0 of
+        ParseOk (MkStep nm ts0a) -> case parseOptMult f ts0a of
             ParseErr err -> ParseErr err
-            ParseOk ts1 -> case parseTy f ts1 of
+            ParseOk (MkStep mp ts0) -> case expectTok TokColonColon ts0 of
                 ParseErr err -> ParseErr err
-                ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
+                ParseOk ts1 -> case parseTy f ts1 of
                     ParseErr err -> ParseErr err
-                    ParseOk ts3 -> case expectTok TokArrow ts3 of
+                    ParseOk (MkStep a ts2) -> case expectTok TokRParen ts2 of
                         ParseErr err -> ParseErr err
-                        ParseOk ts4 -> case parseConSlots f dnm ts4 of
+                        ParseOk ts3 -> case expectTok TokArrow ts3 of
                             ParseErr err -> ParseErr err
-                            ParseOk (MkStep more ts5) -> ParseOk (MkStep (SSRField nm a : more) ts5)
+                            ParseOk ts4 -> case parseConSlots f dnm ts4 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep more ts5) -> ParseOk (MkStep (SSRField mp nm a : more) ts5)
 parseConSlots (Succ f) dnm (TokLParen : TokLower c : TokColonColon : ts) =
     parseSlotEqAfterBinder f dnm (Just c) ts
 parseConSlots (Succ f) dnm (TokLParen : TokUnder : TokColonColon : ts) =
@@ -2954,11 +3395,18 @@ parseSlotEqAfterBinder (Succ f) dnm mnm ts = case parseTy f ts of
 
 finishSlotOrResult :: Nat -> Name -> STy -> List Token -> ParseResult (Step (List SSlot))
 finishSlotOrResult Zero _ _ _ = ParseErr ErrParseFuel
+finishSlotOrResult (Succ f) dnm t (TokPercent : ts) = case parseMultAtom f ts of
+    ParseErr err -> ParseErr err
+    ParseOk (MkStep mp ts0) -> case expectTok TokArrow ts0 of
+        ParseErr err -> ParseErr err
+        ParseOk ts1 -> case parseConSlots f dnm ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep more ts2) -> ParseOk (MkStep (SSField mp t : more) ts2)
 finishSlotOrResult (Succ f) dnm t (TokArrow : ts) = case parseConSlots f dnm ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep more ts1) -> case t of
         STPrim p -> ParseOk (MkStep (SSPrimField p : more) ts1)
-        _ -> ParseOk (MkStep (SSField t : more) ts1)
+        _ -> ParseOk (MkStep (SSField STMultMany t : more) ts1)
 finishSlotOrResult _ dnm t ts = case tyHeadCon t of
     Just hd -> case sameName hd dnm of
         True -> ParseOk (MkStep [] ts)

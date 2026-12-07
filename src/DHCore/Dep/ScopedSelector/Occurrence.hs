@@ -37,6 +37,7 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     RepCoFunction :: Edge sig g (ECoAppR f k) f
     NomCast :: Edge sig g (ECast e k) e
     RepCast :: Edge sig g (ECastR e k) e
+    SubMultCast :: Edge sig g (ESubMult e sc) e
     Payload :: Edge sig g (EPack ty w e) e
     PrivateCursor :: Edge sig g (EPrivateField ty orig cur) cur
     ObservedCursor :: Edge sig g (EObservedField ty cur end) cur
@@ -45,8 +46,8 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     PackageScrut :: Edge sig g (EUnpackCase ty cur r as) cur
     MatchScrut :: Edge sig g (ECaseMatch e r a b) e
     LiteralScrut :: Edge sig g (ECaseLit e r ks as d) e
-    CaseScrut :: Edge sig g (ECase e r as) e
-    RetainedScrut :: Edge sig g (ECaseR t e k r as) e
+    CaseScrut :: Edge sig g (ECase q e r as) e
+    RetainedScrut :: Edge sig g (ECaseR q t e k r as) e
     PrimitiveField :: Field sig g ord es e -> Edge sig g (ECon d j ts ord xs ks es) e
 
 -- | A typed path from the whole term to its original variable in the same context.
@@ -67,6 +68,7 @@ edgePath CoFunction = InCoApp
 edgePath RepCoFunction = InCoApp
 edgePath NomCast = id
 edgePath RepCast = id
+edgePath SubMultCast = id
 edgePath Payload = id
 edgePath PrivateCursor = id
 edgePath ObservedCursor = id
@@ -116,7 +118,7 @@ selectedField sig (SEx k : slots) es (SlotsEx _ rest) path = case k of
     KCoFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
 selectedField sig (SEq _ : slots) es (SlotsEq _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SEqR _ : slots) es (SlotsEqR _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
-selectedField sig (SField _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
+selectedField sig (SField _ _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
 selectedField sig (SPrimField _ : slots) (e : es) (SlotsPrim d rest) path = case path of
     StrictHere p -> Found Selected (active sig e d p)
     PastLiteral q -> case selectedField sig slots es rest q of
@@ -130,15 +132,18 @@ active _ (EVar _) (TyVar l) Variable = At (Term l)
 active _ (EVar _) (TyVarR l) Variable = At (Retained l)
 active _ (EVar _) (TyVarTR l) Variable = At (RelevantType l)
 active _ (EMatch _) TyMatch (InConstructor p) = case p of {}
+active _ EMultOne TyMultOne (InConstructor p) = case p of {}
+active _ EMultMany TyMultMany (InConstructor p) = case p of {}
+active _ (EMultMul _ _) TyMultMul{} (InConstructor p) = case pastL LazyTm (pastL LazyTm p) of {}
 active _ (ELit _) _ p = case p of {}
-active _ (ELam _ _) _ p = case p of {}
-active _ (ELamR _ _ _) _ p = case p of {}
+active _ (ELam _ _ _) _ p = case p of {}
+active _ (ELamR _ _ _ _) _ p = case p of {}
 active _ (ETLam _ _) _ p = case p of {}
 active _ (ECoLam _ _ _) _ p = case p of {}
 active _ (ECoLamR _ _ _) _ p = case p of {}
-active _ (EUnpack _ _ _ _) _ p = case p of {}
-active _ (EUnpackPack _ _ _ _) _ p = case p of {}
-active _ (ELet _ _ _) _ p = case p of {}
+active _ (EUnpack _ _ _ _ _) _ p = case p of {}
+active _ (EUnpackPack _ _ _ _ _) _ p = case p of {}
+active _ (ELet _ _ _ _) _ p = case p of {}
 active _ (EFix _ _) _ p = case p of {}
 active _ (ETy _) _ p = case p of {}
 active _ (EAbsurd _ _) _ p = case p of {}
@@ -151,6 +156,7 @@ active sig (ECast e _) d@(TyCast df _ _) p = Through d NomCast (active sig e df 
 active sig (ECast e _) d@(TyCastPrim df _) p = Through d NomCast (active sig e df p)
 active sig (ECastR e _) d@(TyCastR df _ _) p = Through d RepCast (active sig e df p)
 active sig (ECastR e _) d@(TyCastRPrim df _) p = Through d RepCast (active sig e df p)
+active sig (ESubMult e _) d@(TySubMult df _) p = Through d SubMultCast (active sig e df p)
 active sig (EPack _ _ e) d@(TyPack _ _ df) p = Through d Payload (active sig e df p)
 active sig (EPrivateField _ _ cur) d@(TyPrivateField _ _ _ df _) p = Through d PrivateCursor (active sig cur df p)
 active sig (EObservedField _ cur _) d@(TyObservedField _ df _ _) p = Through d ObservedCursor (active sig cur df p)
@@ -159,8 +165,8 @@ active sig (EUnpackNested _ cur _ _) d@(TyUnpackNested _ _ _ df _ _ _ _) (InCase
 active sig (EUnpackCase _ cur _ _) d@(TyUnpackCase _ _ _ df _ _ _ _) (InCase p) = Through d PackageScrut (active sig cur df p)
 active sig (ECaseMatch e _ _ _) d@(TyCaseMatch df _ _ _) (InCase p) = Through d MatchScrut (active sig e df p)
 active sig (ECaseLit e _ _ _ _) d@(TyCaseLit df _ _ _ _) (InCaseLit p) = Through d LiteralScrut (active sig e df p)
-active sig (ECase e _ _) d@(TyCase df _ _ _ _) (InCase p) = Through d CaseScrut (active sig e df p)
-active sig (ECaseR _ e _ _ _) d@(TyCaseR df _ _ _ _ _ _) (InCaseR p) = Through d RetainedScrut (active sig e df p)
+active sig (ECase _ e _ _) d@(TyCase _ df _ _ _ _) (InCase p) = Through d CaseScrut (active sig e df p)
+active sig (ECaseR _ _ e _ _ _) d@(TyCaseR _ df _ _ _ _ _ _) (InCaseR p) = Through d RetainedScrut (active sig e df p)
 active sig (ECon _ _ _ _ _ _ es) d@(TyCon ld lc _ ok) (InConstructor p) = case lookupVal sig ld of
     Is (MkDecl _ cs) -> case lookupVal cs lc of
         Is (MkCon slots) -> case selectedField sig slots es ok p of

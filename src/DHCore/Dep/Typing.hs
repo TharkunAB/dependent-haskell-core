@@ -75,6 +75,9 @@ module DHCore.Dep.Typing (
     RolesSig,
     RCoHas (..),
     RCoArgs (..),
+    SubMultHas (..),
+    SlotMultsOk (..),
+    FieldMultsOk (..),
     HasType (..),
     RuntimeType (..),
     LitBranches (..),
@@ -109,6 +112,8 @@ module DHCore.Dep.Typing (
     shiftSameKindTag (..),
     substSameKindTag (..),
     LamValue (..),
+    FunSubMult (..),
+    funSubMultAtom (..),
     PackedWitness (..),
     witnessOfPack (..),
     pushedParts (..),
@@ -144,7 +149,7 @@ import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVar (..), patternArgs (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Family.Select (SelectedAt)
-import DHCore.Dep.Fresh (FreshTy, Neq)
+import DHCore.Dep.Fresh (FreshTy, LetIndexOk (..), Neq)
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (eqUnliftedRep, litLT (..))
@@ -424,12 +429,33 @@ data HasKind sig g t k where
     KHidden :: TypeRetKind k -> HasType sig (relCtx g) pkg (TExists f k b) -> HasKind sig g (THidden pkg) k
     KFamily :: Lookup sig f (MkFamilyDecl ks mode rules) -> KArgs sig g args ks [] -> HasKind sig g (TFam f args) KType
     KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
-    KArrPrim :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g (TArr mf a (TPrim p)) KType
+    KArrPrim ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig g (TArr mf mp a (TPrim p)) KType
     KMatchability :: HasKind sig g TMatchability KType
-    KArr :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr mf a b) KType
+    KMultiplicity :: HasKind sig g TMultiplicity KType
+    KMultOne :: HasKind sig g TMultOne (KTy TMultiplicity)
+    KMultMany :: HasKind sig g TMultMany (KTy TMultiplicity)
+    KMultMul ::
+        HasKind sig g p (KTy TMultiplicity) ->
+        HasKind sig g q (KTy TMultiplicity) ->
+        HasKind sig g (TMultMul p q) (KTy TMultiplicity)
+    KArr ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig g b KType ->
+        HasKind sig g (TArr mf mp a b) KType
     KAll :: HasKind sig g mf (KTy TMatchability) -> WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll mf k b) KType
     KExists :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TExists flag k b) KType
-    KPi :: mkRetFun vis a b :~: TPi vis a b -> HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi vis a b) KType
+    KPi ::
+        mkRetFun vis mp a b :~: TPi vis mp a b ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig (ERet a : g) b KType ->
+        HasKind sig g (TPi vis mp a b) KType
     KCoArr ::
         HasKind sig g t1 k1 ->
         HasKind sig g t2 k2 ->
@@ -460,7 +486,7 @@ data HasKind sig g t k where
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
         Lookup cs i (MkCon slots) ->
-        FieldsOf slots fts ->
+        FieldsOf slots mpis fts ->
         KFields sig g fs fts (tyArgs (revTys ts)) ->
         HasKind sig g (TPro d i ts fs) (KTy (tConApp d ts))
     KTm :: HasType sig (relCtx g) e a -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KTy a)
@@ -604,27 +630,42 @@ data CoHas sig g co t1 t2 where
         CoHas sig g r r1 r2 ->
         CoHas sig g s s1 s2 ->
         CoArgs sig g ks as bs ->
-        HasType sig (relCtx g) (retainedCaseTerm i1 k1 r1 s1 as) r1 ->
-        HasType sig (relCtx g) (retainedCaseTerm i2 k2 r2 s2 bs) r2 ->
+        HasType sig (relCtx g) (retainedCaseTerm q i1 k1 r1 s1 as) r1 ->
+        HasType sig (relCtx g) (retainedCaseTerm q i2 k2 r2 s2 bs) r2 ->
         CoHas
             sig
             g
-            (CoCaseR i k1 k2 r s ks)
-            (TTm (retainedCaseTerm i1 k1 r1 s1 as))
-            (TTm (retainedCaseTerm i2 k2 r2 s2 bs))
+            (CoCaseR q i k1 k2 r s ks)
+            (TTm (retainedCaseTerm q i1 k1 r1 s1 as))
+            (TTm (retainedCaseTerm q i2 k2 r2 s2 bs))
     CCase ::
         CoHas sig g r r1 r2 ->
         CoHas sig g s s1 s2 ->
         CoArgs sig g ks as bs ->
-        HasType sig (relCtx g) (caseTerm r1 s1 as) r1 ->
-        HasType sig (relCtx g) (caseTerm r2 s2 bs) r2 ->
-        CoHas sig g (CoCase r s ks) (TTm (caseTerm r1 s1 as)) (TTm (caseTerm r2 s2 bs))
+        HasType sig (relCtx g) (caseTerm q r1 s1 as) r1 ->
+        HasType sig (relCtx g) (caseTerm q r2 s2 bs) r2 ->
+        CoHas sig g (CoCase q r s ks) (TTm (caseTerm q r1 s1 as)) (TTm (caseTerm q r2 s2 bs))
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+    CMultMul ::
+        CoHas sig g c1 p1 p2 ->
+        CoHas sig g c2 q1 q2 ->
+        CoHas sig g (CoMultMul c1 c2) (TMultMul p1 q1) (TMultMul p2 q2)
+    CSelMult ::
+        FunView t1 mp1 a1 b1 ->
+        FunView t2 mp2 a2 b2 ->
+        CoHas sig g co t1 t2 ->
+        CoHas sig g (CoSelMult co) mp1 mp2
+    CSelMultR ::
+        FunView t1 mp1 a1 b1 ->
+        FunView t2 mp2 a2 b2 ->
+        RCoHas sig g rco t1 t2 ->
+        CoHas sig g (CoSelMultR rco) mp1 mp2
     CArr ::
         HasKind sig g mf (KTy TMatchability) ->
+        CoHas sig g cpi mp1 mp2 ->
         CoHas sig g c1 a1 a2 ->
         CoHas sig g c2 b1 b2 ->
-        CoHas sig g (CoArr mf c1 c2) (TArr mf a1 b1) (TArr mf a2 b2)
+        CoHas sig g (CoArr mf cpi c1 c2) (TArr mf mp1 a1 b1) (TArr mf mp2 a2 b2)
     CAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
@@ -654,13 +695,17 @@ data CoHas sig g co t1 t2 where
         CoHas sig g (CoExists flag c) (TExists flag k1 b1) (TExists flag k2 b2)
     CPi ::
         SameRetVis vl vr ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         HasKind sig g a KType ->
         HasKind sig (ERet a : g) b1 KType ->
         HasKind sig (ERet a : g) b2 KType ->
         CoHas sig (ERet a : g) c b1 b2 ->
-        CoHas sig g (CoPi vl vr a c) (mkRetFun vl a b1) (mkRetFun vr a b2)
+        CoHas sig g (CoPi vl vr mp a c) (mkRetFun vl mp a b1) (mkRetFun vr mp a b2)
     CPiD ::
         SameRetVis vl vr ->
+        CoHas sig g cpi mp1 mp2 ->
+        HasKind sig g mp1 (KTy TMultiplicity) ->
+        HasKind sig g mp2 (KTy TMultiplicity) ->
         CoHas sig g c1 a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -670,9 +715,9 @@ data CoHas sig g co t1 t2 where
         CoHas
             sig
             g
-            (CoPiD vl vr c1 c2)
-            (mkRetFun vl a1 b1)
-            (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+            (CoPiD vl vr cpi c1 c2)
+            (mkRetFun vl mp1 a1 b1)
+            (mkRetFun vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
     CCoArr ::
         HasKind sig g t1 k1 ->
         HasKind sig g s1 k1' ->
@@ -691,15 +736,15 @@ data CoHas sig g co t1 t2 where
             (TCoArr t1 s1 b1)
             (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
     CPiDom ::
-        CoHas sig g co (TPi vl a1 b1) (TPi vr a2 b2) ->
+        CoHas sig g co (TPi vl mp1 a1 b1) (TPi vr mp2 a2 b2) ->
         CoHas sig g (CoPiDom co) a1 a2
     CDom ::
-        FunView t1 a1 b1 ->
-        FunView t2 a2 b2 ->
+        FunView t1 mp1 a1 b1 ->
+        FunView t2 mp2 a2 b2 ->
         CoHas sig g co t1 t2 ->
         CoHas sig g (CoDom co) a1 a2
     CCod ::
-        CoHas sig g co (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
+        CoHas sig g co (TArr mf1 mp1 a1 b1) (TArr mf2 mp2 a2 b2) ->
         CoHas sig g (CoCod co) b1 b2
     CInst ::
         CoHas sig g co (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
@@ -708,7 +753,7 @@ data CoHas sig g co t1 t2 where
         HasKind sig g t2 k2 ->
         CoHas sig g (CoInst co arg) (instTy b1 t1) (instTy b2 t2)
     CInstR ::
-        CoHas sig g co (TPi vl a1 b1) (TPi vr a2 b2) ->
+        CoHas sig g co (TPi vl mp1 a1 b1) (TPi vr mp2 a2 b2) ->
         CoHas sig g arg t1 t2 ->
         HasKind sig g t1 (KTy a1) ->
         HasKind sig g t2 (KTy a2) ->
@@ -754,6 +799,7 @@ data CoHas sig g co t1 t2 where
         KCoHas sig g kco (KTy a1) (KTy a2) ->
         CoHas sig g (CoKindDom kco) a1 a2
     CLam ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         CoHas sig g ca a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -765,11 +811,12 @@ data CoHas sig g co t1 t2 where
         CoHas
             sig
             g
-            (CoLam ca cb)
-            (TTm (ELam a1 (unreflect u1)))
-            (TTm (ELam a2 (adjustLamBody ca (unreflect u2))))
+            (CoLam mp ca cb)
+            (TTm (ELam mp a1 (unreflect u1)))
+            (TTm (ELam mp a2 (adjustLamBody ca (unreflect u2))))
     CLamR ::
         SameRetVis vl vr ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         CoHas sig g ca a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -781,9 +828,9 @@ data CoHas sig g co t1 t2 where
         CoHas
             sig
             g
-            (CoLamR vl vr ca cb)
-            (TTm (ELamR vl a1 (unreflect u1)))
-            (TTm (ELamR vr a2 (adjustLamBody ca (unreflect u2))))
+            (CoLamR vl vr mp ca cb)
+            (TTm (ELamR vl mp a1 (unreflect u1)))
+            (TTm (ELamR vr mp a2 (adjustLamBody ca (unreflect u2))))
     CTLam ::
         SameKindTag k1 k2 ->
         KCoHas sig g kco k1 k2 ->
@@ -833,6 +880,7 @@ data CoHas sig g co t1 t2 where
             (TTm (EFix a1 (unreflect u1)))
             (TTm (EFix a2 (adjustFixBody ca (unreflect u2))))
     CLet ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         CoHas sig g ca a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -842,14 +890,16 @@ data CoHas sig g co t1 t2 where
         CoHas sig (ETerm a1 : g) cb u1 u2 ->
         HasType sig (ETerm a1 : relCtx g) (unreflect u1) r1 ->
         FreshTy Zero r1 ->
+        LetIndexOk mp (unreflect u1) ->
         HasType sig (ETerm a1 : relCtx g) (unreflect u2) r2 ->
         FreshTy Zero r2 ->
+        LetIndexOk mp (unreflect u2) ->
         CoHas
             sig
             g
-            (CoLet ca ce cb)
-            (TTm (ELet a1 (unreflect v1) (unreflect u1)))
-            (TTm (ELet a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
+            (CoLet mp ca ce cb)
+            (TTm (ELet mp a1 (unreflect v1) (unreflect u1)))
+            (TTm (ELet mp a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
     CAbsurd ::
         CoHas sig g dr r1 r2 ->
         HasKind sig g r1 KType ->
@@ -890,8 +940,8 @@ data SlotAt slots k f r where
     SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
     SAEqThereRep :: SlotAt slots k f r -> SlotAt (SEqR eqn : slots) (Succ (Succ k)) f r
     SAPrimThere :: SlotAt slots k f r -> SlotAt (SPrimField p : slots) (Succ k) f r
-    SAFieldHere :: SlotAt (SField f : slots) Zero f RRep
-    SAFieldThere :: SlotAt slots k f r -> SlotAt (SField a : slots) (Succ k) f r
+    SAFieldHere :: SlotAt (SField mp f : slots) Zero f RRep
+    SAFieldThere :: SlotAt slots k f r -> SlotAt (SField mp a : slots) (Succ k) f r
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
@@ -937,10 +987,14 @@ data RoleTy rt rs t req where
     RTPhant :: RoleTy rt rs t RPhant
     RTVar :: Lookup rs x r -> RoleGe r req -> RoleTy rt rs (TVar x) req
     RTMatchability :: RoleTy rt rs TMatchability req
-    RTArr :: RoleTy rt rs mf RNom -> RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr mf a b) req
+    RTMultiplicity :: RoleTy rt rs TMultiplicity req
+    RTMultOne :: RoleTy rt rs TMultOne req
+    RTMultMany :: RoleTy rt rs TMultMany req
+    RTMultMul :: RoleTy rt rs p RNom -> RoleTy rt rs q RNom -> RoleTy rt rs (TMultMul p q) req
+    RTArr :: RoleTy rt rs mf RNom -> RoleTy rt rs mp RNom -> RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr mf mp a b) req
     RTAll :: RoleTy rt rs mf RNom -> RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll mf k b) req
     RTExists :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TExists flag k b) req
-    RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi vis a b) req
+    RTPi :: RoleTy rt rs mp RNom -> RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi vis mp a b) req
     RTCoArr ::
         RoleTy rt rs t1 RNom ->
         RoleTy rt rs t2 RNom ->
@@ -973,16 +1027,19 @@ type RoleExpr :: RoleTable -> List Role -> Expr -> Type
 data RoleExpr rt rs e where
     REVar :: Lookup rs x r -> RoleGe r RNom -> RoleExpr rt rs (EVar x)
     REMatch :: RoleExpr rt rs (EMatch m)
+    REMultOne :: RoleExpr rt rs EMultOne
+    REMultMany :: RoleExpr rt rs EMultMany
+    REMultMul :: RoleExpr rt rs p -> RoleExpr rt rs q -> RoleExpr rt rs (EMultMul p q)
     RELit :: RoleExpr rt rs (ELit l)
-    RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam a b)
-    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR vis a b)
+    RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam mp a b)
+    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR vis mp a b)
     REApp :: RoleExpr rt rs f -> RoleExpr rt rs a -> RoleExpr rt rs (EApp f a)
     RETLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ETLam k b)
     RETApp :: RoleExpr rt rs e -> RoleTy rt rs t RNom -> RoleExpr rt rs (ETApp e t)
     RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
     RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
-    REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack schema p r body)
+    REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack mp schema p r body)
     REObservedCase :: RoleExpr rt rs orig -> RoleExpr rt rs cur -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EObservedCase schema orig cur r arms)
     REObservedField :: RoleExpr rt rs cur -> RoleExpr rt rs (EObservedField schema cur terminal)
     REPrivateField :: RoleExpr rt rs current -> RoleExpr rt rs (EPrivateField schema orig current)
@@ -992,17 +1049,18 @@ data RoleExpr rt rs e where
         RoleTy rt rs w RNom ->
         RoleExpr rt rs payload ->
         RoleExpr rt (RNom : RNom : rs) body ->
-        RoleExpr rt rs (EUnpackPack schema w payload body)
+        RoleExpr rt rs (EUnpackPack mp schema w payload body)
     RECoApp :: RoleExpr rt rs f -> RoleExpr rt rs (ECoApp f co)
     RECoAppR :: RoleExpr rt rs f -> RoleExpr rt rs (ECoAppR f co)
     RECast :: RoleExpr rt rs e -> RoleExpr rt rs (ECast e co)
     RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
+    RESubMult :: RoleExpr rt rs e -> RoleExpr rt rs (ESubMult e sc)
     RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
     RECaseMatch :: RoleExpr rt rs e -> RoleExpr rt rs m -> RoleExpr rt rs u -> RoleExpr rt rs (ECaseMatch e r m u)
     RECaseLit :: RoleExpr rt rs e -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt (RNom : rs) def -> RoleExpr rt rs (ECaseLit e r ks arms def)
-    RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase e r alts)
-    RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR i e co r alts)
-    RELet :: RoleExpr rt rs a -> RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELet ty a b)
+    RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase q e r alts)
+    RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR q i e co r alts)
+    RELet :: RoleExpr rt rs a -> RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELet mp ty a b)
     REFix :: RoleExpr rt (RNom : rs) e -> RoleExpr rt rs (EFix a e)
     RETy :: RoleTy rt rs t RNom -> RoleExpr rt rs (ETy t)
     REAbsurd :: RoleExpr rt rs (EAbsurd r co)
@@ -1060,9 +1118,10 @@ data RoleSlots rt rs slots where
         RoleSlots rt rs (SEqR (MkEqn l r) : slots)
     RSPrim :: RoleSlots rt rs slots -> RoleSlots rt rs (SPrimField p : slots)
     RSField ::
+        RoleTy rt rs mp RNom ->
         RoleTy rt rs f RRep ->
         RoleSlots rt (RNom : rs) slots ->
-        RoleSlots rt rs (SField f : slots)
+        RoleSlots rt rs (SField mp f : slots)
 
 -- | Role checking on each constructor of a datatype.
 type RoleCons :: RoleTable -> List Role -> List Con -> Type
@@ -1112,9 +1171,10 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g (RCoNew d ts) (tConApp d ts) (substParams (revTys ts) rep)
     RCArr ::
         HasKind sig g mf (KTy TMatchability) ->
+        CoHas sig g cpi mp1 mp2 ->
         RCoHas sig g r1 a1 a2 ->
         RCoHas sig g r2 b1 b2 ->
-        RCoHas sig g (RCoArr mf r1 r2) (TArr mf a1 b1) (TArr mf a2 b2)
+        RCoHas sig g (RCoArr mf cpi r1 r2) (TArr mf mp1 a1 b1) (TArr mf mp2 a2 b2)
     RCAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
@@ -1169,13 +1229,17 @@ data RCoHas sig g rco t1 t2 where
             (instTy b2 (adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co)))
     RCPi ::
         isDictionary vl :~: isDictionary vr ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         HasKind sig g a KType ->
         HasKind sig (ERet a : g) b1 KType ->
         HasKind sig (ERet a : g) b2 KType ->
         RCoHas sig (ERet a : g) c b1 b2 ->
-        RCoHas sig g (RCoPi vl vr a c) (mkRetFun vl a b1) (mkRetFun vr a b2)
+        RCoHas sig g (RCoPi vl vr mp a c) (mkRetFun vl mp a b1) (mkRetFun vr mp a b2)
     RCPiD ::
         isDictionary vl :~: isDictionary vr ->
+        CoHas sig g cpi mp1 mp2 ->
+        HasKind sig g mp1 (KTy TMultiplicity) ->
+        HasKind sig g mp2 (KTy TMultiplicity) ->
         CoHas sig g c1 a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -1185,9 +1249,9 @@ data RCoHas sig g rco t1 t2 where
         RCoHas
             sig
             g
-            (RCoPiD vl vr c1 c2)
-            (mkRetFun vl a1 b1)
-            (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+            (RCoPiD vl vr cpi c1 c2)
+            (mkRetFun vl mp1 a1 b1)
+            (mkRetFun vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
     RCCon ::
         RolesSig sig rt ->
         Lookup rt d rs ->
@@ -1200,21 +1264,21 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TApp f2 a2) k ->
         RCoHas sig g (RCoApp rco co) (TApp f1 a1) (TApp f2 a2)
     RCFunDom ::
-        FunView t1 a1 b1 ->
-        FunView t2 a2 b2 ->
+        FunView t1 mp1 a1 b1 ->
+        FunView t2 mp2 a2 b2 ->
         RCoHas sig g rco t1 t2 ->
         RCoHas sig g (RCoFunDom rco) a1 a2
     RCFunInst ::
-        FunView t1 a1 b1 ->
-        FunView t2 a2 b2 ->
+        FunView t1 mp1 a1 b1 ->
+        FunView t2 mp2 a2 b2 ->
         RCoHas sig g rco t1 t2 ->
         HasType sig g e a2 ->
         RCoHas sig g (RCoFunInst rco e) (instTm b1 (ECastR e (RCoSym (RCoFunDom rco)))) (instTm b2 e)
     RCDom ::
-        RCoHas sig g rco (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
+        RCoHas sig g rco (TArr mf1 mp1 a1 b1) (TArr mf2 mp2 a2 b2) ->
         RCoHas sig g (RCoDom rco) a1 a2
     RCCod ::
-        RCoHas sig g rco (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
+        RCoHas sig g rco (TArr mf1 mp1 a1 b1) (TArr mf2 mp2 a2 b2) ->
         RCoHas sig g (RCoCod rco) b1 b2
     RCInst ::
         RCoHas sig g rco (TAll mf1 k b1) (TAll mf2 k b2) ->
@@ -1240,10 +1304,10 @@ data RCoHas sig g rco t1 t2 where
             (instTy b1 (TCast t (KCoSym (KCoAllDom rco))))
             (instTy b2 t)
     RCPiDom ::
-        RCoHas sig g rco (TPi vl a1 b1) (TPi vr a2 b2) ->
+        RCoHas sig g rco (TPi vl mp1 a1 b1) (TPi vr mp2 a2 b2) ->
         RCoHas sig g (RCoPiDom rco) a1 a2
     RCInstR ::
-        RCoHas sig g rco (TPi vl a1 b1) (TPi vr a2 b2) ->
+        RCoHas sig g rco (TPi vl mp1 a1 b1) (TPi vr mp2 a2 b2) ->
         HasType sig g e a2 ->
         RCoHas sig g (RCoInstR rco e) (instTm b1 (ECastR e (RCoSym (RCoPiDom rco)))) (instTm b2 e)
     RCCoInst ::
@@ -1327,7 +1391,63 @@ data SlotsOk sig g slots xs kos es env where
     SlotsField ::
         HasType sig g e (substParamsD Zero env f) ->
         SlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
-        SlotsOk sig g (SField f : slots) xs kos (e : es) env
+        SlotsOk sig g (SField mp f : slots) xs kos (e : es) env
+
+{- Note [Directed sub-multiplicity coercions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'SubMultHas' types directed sub-multiplicity coercions ('SubMultCo'),
+representing GHC's @SubMultProv@ subtyping (@a %1 -> b <: a %w -> b@) without
+symmetry. Placing @SubMultProv@ inside symmetric 'CoHas' or 'RCoHas' would
+allow @SymCo SubMultProv@ to forge linear functions from unrestricted ones
+(refuted in "DHCore.Dep.Linear.Usage" by @symSubMultBreaksLinearity@).
+
+'ESubMult' erases in zero steps ('eraseTerm (ESubMult e _) = eraseTerm e').
+Every non-atomic coercion reduces immediately ('SSubMultRefl', 'SSubMultTrans'),
+so any value of form @ESubMult v sc@ carries an atomic function coercion
+('SMCoOne', 'SMCoArr', 'SMCoAll', or 'SMCoPi') and pushes cleanly at 'EApp'
+and 'ETApp', including behind 'ECastR'.
+-}
+
+-- | Strictly directed (non-symmetric) sub-multiplicity coercions. See Note [Directed sub-multiplicity coercions].
+type SubMultHas :: Sig -> List Entry -> SubMultCo -> Ty -> Ty -> Type
+data SubMultHas sig g sc t1 t2 where
+    SMRefl :: SubMultHas sig g (SMCoRefl t) t t
+    SMOne ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g w (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        RuntimeType sig g b ->
+        SubMultHas sig g (SMCoOne mf w a b) (TArr mf TMultOne a b) (TArr mf w a b)
+    SMArr ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        RuntimeType sig g b1 ->
+        RuntimeType sig g b2 ->
+        SubMultHas sig g sc1 a2 a1 ->
+        SubMultHas sig g sc2 b1 b2 ->
+        SubMultHas sig g (SMCoArr mf mp sc1 sc2) (TArr mf mp a1 b1) (TArr mf mp a2 b2)
+    SMAll ::
+        HasKind sig g mf (KTy TMatchability) ->
+        WfKind sig g k ->
+        HasKind sig (EType k : g) b1 KType ->
+        HasKind sig (EType k : g) b2 KType ->
+        SubMultHas sig (EType k : g) sc b1 b2 ->
+        SubMultHas sig g (SMCoAll mf k sc) (TAll mf k b1) (TAll mf k b2)
+    SMPi ::
+        mkRetFun vis mp a b1 :~: TPi vis mp a b1 ->
+        mkRetFun vis mp a b2 :~: TPi vis mp a b2 ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig (ERet a : g) b1 KType ->
+        HasKind sig (ERet a : g) b2 KType ->
+        SubMultHas sig (ERet a : g) sc b1 b2 ->
+        SubMultHas sig g (SMCoPi vis mp a sc) (TPi vis mp a b1) (TPi vis mp a b2)
+    SMTrans ::
+        SubMultHas sig g c1 t1 t2 ->
+        SubMultHas sig g c2 t2 t3 ->
+        SubMultHas sig g (SMCoTrans c1 c2) t1 t3
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1397,9 +1517,9 @@ rigidHead _ = Nothing
 -- | The outer head tag of a type with a rigid outer form.
 type TyHead :: Ty -> Nat -> Type
 data TyHead t h where
-    THArr :: TyHead (TArr mf a b) Zero
+    THArr :: TyHead (TArr mf mp a b) Zero
     THAll :: TyHead (TAll mf k b) (Succ Zero)
-    THPi :: TyHead (TPi vis a b) (retHeadTag vis)
+    THPi :: TyHead (TPi vis mp a b) (retHeadTag vis)
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
     THCoArrR :: TyHead (TCoArrR t1 t2 b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
@@ -1408,6 +1528,10 @@ data TyHead t h where
     THMatchability :: TyHead TMatchability (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
     THPrim :: TyHead (TPrim p) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
     THExists :: TyHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
+    THMultiplicity :: TyHead TMultiplicity (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
+    THMultOne :: TyHead TMultOne (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))
+    THMultMany :: TyHead TMultMany (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
+    THMultMul :: TyHead (TMultMul p q) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
@@ -1417,7 +1541,7 @@ data Apart t1 t2 where
         Either (litLT a b :~: True) (litLT b a :~: True) ->
         Apart (TTm (ELit a)) (TTm (ELit b))
     ApartMatch :: Neq (matchFlagTag m) (matchFlagTag u) -> Apart (TTm (EMatch m)) (TTm (EMatch u))
-    ApartArrMatch :: Neq (matchFlagTag m) (matchFlagTag u) -> Apart (TArr (TTm (EMatch m)) a b) (TArr (TTm (EMatch u)) c d)
+    ApartArrMatch :: Neq (matchFlagTag m) (matchFlagTag u) -> Apart (TArr (TTm (EMatch m)) mp1 a b) (TArr (TTm (EMatch u)) mp2 c d)
     ApartPro :: Neq i j -> Apart (TPro d1 i ts1 fs1) (TPro d2 j ts2 fs2)
     ApartCon :: Neq d1 d2 -> Apart (TCon d1) (TCon d2)
     ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2
@@ -1441,15 +1565,24 @@ data HasType sig g e a where
     TyVarR :: LookupEntry g x (ERet a) -> HasType sig g (EVar x) a
     TyVarTR :: LookupEntry g x (ETypeR a) -> HasType sig g (EVar x) a
     TyMatch :: HasType sig g (EMatch m) TMatchability
+    TyMultOne :: HasType sig g EMultOne TMultiplicity
+    TyMultMany :: HasType sig g EMultMany TMultiplicity
+    TyMultMul :: HasType sig g p TMultiplicity -> HasType sig g q TMultiplicity -> HasType sig g (EMultMul p q) TMultiplicity
     TyLit :: HasType sig g (ELit l) (TPrim (litType l))
     TyLam ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         HasKind sig g a KType ->
         HasType sig (ETerm a : g) e b ->
         FreshTy Zero b ->
-        HasType sig g (ELam a e) (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-    TyLamR :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR vis a e) (mkRetFun vis a b)
-    TyApp :: HasType sig g f (TArr mf a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
-    TyAppR :: HasType sig g f (TPi vis a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
+        HasType sig g (ELam mp a e) (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+    TyLamR ::
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig (ERet a : g) b KType ->
+        HasType sig (ERet a : g) e b ->
+        HasType sig g (ELamR vis mp a e) (mkRetFun vis mp a b)
+    TyApp :: HasType sig g f (TArr mf mp a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
+    TyAppR :: HasType sig g f (TPi vis mp a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
     TyTLam :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
     TyTApp :: HasType sig g e (TAll mf k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
@@ -1470,11 +1603,12 @@ data HasType sig g e a where
         HasType sig g e (instTy b w) ->
         HasType sig g (EPack (TExists flag k b) w e) (TExists flag k b)
     TyUnpack ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         TypeRetKind k ->
         HasKind sig g (TExists f k b) KType ->
         HasType sig g p (TExists f k b) ->
         HasType sig (ETerm b : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
-        HasType sig g (EUnpack (TExists f k b) p r body) r
+        HasType sig g (EUnpack mp (TExists f k b) p r body) r
     TyPrivateField ::
         TypeRetKind k ->
         HasKind sig g (TExists f k b) KType ->
@@ -1493,7 +1627,7 @@ data HasType sig g e a where
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig (EType k : g) ts ks [] ->
         RuntimeType sig g r ->
-        AltsOk sig (ETerm (tConApp d ts) : EType k : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
+        AltsOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
         HasType sig g (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r
     TyObservedField ::
         PackedWitness sig g terminal (TExists f k b) w ->
@@ -1509,7 +1643,7 @@ data HasType sig g e a where
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig (EType k2 : EType k1 : g) ts ks [] ->
         RuntimeType sig g r ->
-        AltsOk sig (EType k2 : EType k1 : g) arms cs ts (shiftTy Zero (shiftTy Zero r)) ->
+        AltsOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) ->
         HasType sig g (EUnpackNested (TExists f k1 (TExists h k2 (tConApp d ts))) pkg r arms) r
     TyUnpackCase ::
         Is d ->
@@ -1519,19 +1653,21 @@ data HasType sig g e a where
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig (EType k : g) ts ks [] ->
         RuntimeType sig g r ->
-        AltsOk sig (EType k : g) arms cs ts (shiftTy Zero r) ->
+        AltsOk sig (EType k : g) TMultMany arms cs ts (shiftTy Zero r) ->
         HasType sig g (EUnpackCase (TExists f k (tConApp d ts)) pkg r arms) r
     TyUnpackPack ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         Is r ->
         HasType sig g (EPack (TExists flag k schema) w payload) (TExists flag k schema) ->
         HasType sig (ETerm schema : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
-        HasType sig g (EUnpackPack (TExists flag k schema) w payload body) r
+        HasType sig g (EUnpackPack mp (TExists flag k schema) w payload body) r
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
     TyCoAppR :: HasType sig g f (TCoArrR t1 t2 b) -> RCoHas sig g co t1 t2 -> HasType sig g (ECoAppR f co) (instRCo b co)
     TyCastPrim :: HasType sig g e t -> CoHas sig g co t (TPrim p) -> HasType sig g (ECast e co) (TPrim p)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
     TyCastRPrim :: HasType sig g e t -> RCoHas sig g rco t (TPrim p) -> HasType sig g (ECastR e rco) (TPrim p)
     TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2
+    TySubMult :: HasType sig g e t1 -> SubMultHas sig g sc t1 t2 -> HasType sig g (ESubMult e sc) t2
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs i (MkCon slots) ->
@@ -1552,27 +1688,31 @@ data HasType sig g e a where
         HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
         HasType sig g (ECaseLit e r ks arms def) r
     TyCase ::
+        HasKind sig g q (KTy TMultiplicity) ->
         HasType sig g e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
         RuntimeType sig g r ->
-        AltsOk sig g alts cs ts r ->
-        HasType sig g (ECase e r alts) r
+        AltsOk sig g q alts cs ts r ->
+        HasType sig g (ECase q e r alts) r
     TyCaseR ::
+        HasKind sig g q (KTy TMultiplicity) ->
         HasType sig g e (tConApp d ts) ->
         HasKind sig g i (KTy (tConApp d ts)) ->
         CoHas sig g co i (reflect e) ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
         HasKind sig g r KType ->
-        AltsROk sig g alts cs ts i d Zero r ->
-        HasType sig g (ECaseR i e co r alts) r
+        AltsROk sig g q alts cs ts i d Zero r ->
+        HasType sig g (ECaseR q i e co r alts) r
     TyLet ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         HasKind sig g a KType ->
         HasType sig g e a ->
         HasType sig (ETerm a : g) b r ->
         FreshTy Zero r ->
-        HasType sig g (ELet a e b) (lowerTy r)
+        LetIndexOk mp b ->
+        HasType sig g (ELet mp a e b) (lowerTy r)
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
     TyAbsurd :: CoHas sig g co t1 t2 -> Apart t1 t2 -> HasKind sig g r KType -> HasType sig g (EAbsurd r co) r
 
@@ -1585,28 +1725,66 @@ castIndex ::
 castIndex (WfKTy kb) de dc = TyCast de dc kb
 castIndex WfKPrimIndex de dc = TyCastPrim de dc
 
-{- | The alternatives of an ordinary match: one for each constructor, as a
-function of its telescope ('galtTy').
+{- | Telescope-scoped check that each field slot's alternative multiplicity
+matches the product of the scrutinee multiplicity @q@ and the instantiated
+field multiplicity (matching @GHC.Core.Lint.checkCaseLinearity@).
 -}
-type AltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Type
-data AltsOk sig g alts cs ts r where
-    AltsNil :: AltsOk sig g [] [] ts r
+type SlotMultsOk :: Ty -> List Slot -> List Arg -> List Ty -> Type
+data SlotMultsOk q slots env pis where
+    SlotMultsNil :: SlotMultsOk q [] env []
+    SlotMultsEx ::
+        SlotMultsOk (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) pis ->
+        SlotMultsOk q (SEx k : slots) env pis
+    SlotMultsEq ::
+        SlotMultsOk (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) pis ->
+        SlotMultsOk q (SEq (MkEqn l rt) : slots) env pis
+    SlotMultsEqR ::
+        SlotMultsOk (shiftTy Zero q) slots (shiftArgs Zero env) pis ->
+        SlotMultsOk q (SEqR (MkEqn l rt) : slots) env pis
+    SlotMultsPrim ::
+        SlotMultsOk q slots env pis ->
+        SlotMultsOk q (SPrimField p : slots) env pis
+    SlotMultsField ::
+        MultProd q (substParamsD Zero env fieldPi) altPi ->
+        SlotMultsOk (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) pis ->
+        SlotMultsOk q (SField fieldPi f : slots) env (altPi : pis)
+
+{- | Telescope-scoped check for the field multiplicities of a retained-match
+alternative ('ECaseR'), where all constructor slots are fields ('FieldsOf').
+-}
+type FieldMultsOk :: Ty -> List Ty -> List Arg -> List Ty -> Type
+data FieldMultsOk q mpis env pis where
+    FieldMultsNil :: FieldMultsOk q [] env []
+    FieldMultsCons ::
+        MultProd q (substParamsD Zero env fieldPi) altPi ->
+        FieldMultsOk (shiftTy Zero q) mpis (ArgTy (TVar Zero) : shiftArgs Zero env) pis ->
+        FieldMultsOk q (fieldPi : mpis) env (altPi : pis)
+
+{- | The alternatives of an ordinary match: one for each constructor, as a
+function of its telescope ('galtTy') with field multiplicities satisfying
+'SlotMultsOk'.
+-}
+type AltsOk :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
+data AltsOk sig g q alts cs ts r where
+    AltsNil :: AltsOk sig g q [] [] ts r
     AltsCons ::
-        HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r) ->
-        AltsOk sig g alts cs ts r ->
-        AltsOk sig g (alt : alts) (MkCon slots : cs) ts r
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        HasType sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        AltsOk sig g q alts cs ts r ->
+        AltsOk sig g q (alt : alts) (MkCon slots : cs) ts r
 
 {- | The alternatives of a retained match on the index @i@ of datatype @d@
 applied to @ts@, from constructor @j@ on. See Note [Retained matches].
 -}
-type AltsROk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
-data AltsROk sig g alts cs ts i d j r where
-    AltsRNil :: AltsROk sig g [] [] ts i d j r
+type AltsROk :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
+data AltsROk sig g q alts cs ts i d j r where
+    AltsRNil :: AltsROk sig g q [] [] ts i d j r
     AltsRCons ::
-        FieldsOf slots fs ->
-        HasType sig g alt (altTy fs (tyArgs (revTys ts)) i d j ts r []) ->
-        AltsROk sig g alts cs ts i d (Succ j) r ->
-        AltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        HasType sig g alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
+        AltsROk sig g q alts cs ts i d (Succ j) r ->
+        AltsROk sig g q (alt : alts) (MkCon slots : cs) ts i d j r
 
 -- | The number of entries in a context.
 lenCtx :: List Entry -> Nat
@@ -1685,10 +1863,12 @@ data WfSlots sig ps slots where
         WfSlots sig ps (SEqR (MkEqn l rt) : slots)
     WfSlotsPrim :: WfSlots sig ps slots -> WfSlots sig ps (SPrimField p : slots)
     WfSlotsField ::
+        HasKind sig ps mp (KTy TMultiplicity) ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) mp ->
         HasKind sig ps f KType ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
         WfSlots sig (ERet f : ps) slots ->
-        WfSlots sig ps (SField f : slots)
+        WfSlots sig ps (SField mp f : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
 telescope is well formed in the parameters. See Note [Constructor
@@ -1831,11 +2011,24 @@ substSameKindTag _ _ _ _ SKCoFun = SKCoFun
 -- | The values at function types.
 type LamValue :: Expr -> Type
 data LamValue e where
-    LVLam :: LamValue (ELam a b)
-    LVLamR :: LamValue (ELamR vis a b)
+    LVLam :: LamValue (ELam mp a b)
+    LVLamR :: LamValue (ELamR vis mp a b)
     LVTLam :: LamValue (ETLam k b)
     LVCoLam :: LamValue (ECoLam t1 t2 b)
     LVCoLamR :: LamValue (ECoLamR t1 t2 b)
+
+-- | Atomic sub-multiplicity coercions whose endpoints are term functions ('TArr' or 'TPi').
+type FunSubMult :: SubMultCo -> Type
+data FunSubMult sc where
+    FSMOne :: FunSubMult (SMCoOne mf w a b)
+    FSMArr :: FunSubMult (SMCoArr mf mp sc1 sc2)
+    FSMPi :: FunSubMult (SMCoPi vis mp a sc)
+
+-- | Every 'FunSubMult' coercion is atomic.
+funSubMultAtom :: FunSubMult sc -> isAtomSubMult sc :~: True
+funSubMultAtom FSMOne = Refl
+funSubMultAtom FSMArr = Refl
+funSubMultAtom FSMPi = Refl
 
 -- | The known witness of a concrete package WHNF in context @g@, optionally behind a cast.
 type PackedWitness :: Sig -> List Entry -> Expr -> Ty -> Ty -> Type
@@ -1866,8 +2059,12 @@ type CastRValue :: Sig -> List Entry -> Expr -> RCo -> Type
 data CastRValue sig g v rco where
     CRVLam :: LamValue v -> CastRValue sig g v rco
     CRVMatch :: CastRValue sig g (EMatch m) rco
+    CRVMultOne :: CastRValue sig g EMultOne rco
+    CRVMultMany :: CastRValue sig g EMultMany rco
+    CRVMultMul :: CastRValue sig g (EMultMul p q) rco
     CRVLit :: CastRValue sig g (ELit l) rco
     CRVPack :: Value sig g v -> CastRValue sig g (EPack schema w v) rco
+    CRVSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> CastRValue sig g (ESubMult v sc) rco
     CRVNew ::
         FieldsReady ELit ord es ->
         Neq d d' ->
@@ -1891,15 +2088,19 @@ data PrimFieldReduction sig g e e' where
 -- | Values in context @g@.
 type Value :: Sig -> List Entry -> Expr -> Type
 data Value sig g e where
-    VLam :: Value sig g (ELam a b)
-    VLamR :: Value sig g (ELamR vis a b)
+    VLam :: Value sig g (ELam mp a b)
+    VLamR :: Value sig g (ELamR vis mp a b)
     VTLam :: Value sig g (ETLam k b)
     VCoLam :: Value sig g (ECoLam t1 t2 b)
     VCoLamR :: Value sig g (ECoLamR t1 t2 b)
     VLit :: Value sig g (ELit l)
     VCon :: FieldsReady ELit ord es -> Value sig g (ECon d i ts ord xs kos es)
     VMatch :: Value sig g (EMatch m)
+    VMultOne :: Value sig g EMultOne
+    VMultMany :: Value sig g EMultMany
+    VMultMul :: Value sig g (EMultMul p q)
     VPack :: Value sig g v -> Value sig g (EPack schema w v)
+    VSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> Value sig g (ESubMult v sc)
     VCastR :: CastRValue sig g v rco -> Value sig g (ECastR v rco)
 
 {- Note [General cast fusion before push]
@@ -1938,29 +2139,33 @@ castView (ECast v c) = IsNomCast v c
 castView (ECastR v r) = IsRepCast v r
 castView (EVar _) = NotCast Refl
 castView (EMatch _) = NotCast Refl
-castView (ELam _ _) = NotCast Refl
-castView (ELamR _ _ _) = NotCast Refl
+castView EMultOne = NotCast Refl
+castView EMultMany = NotCast Refl
+castView (EMultMul _ _) = NotCast Refl
+castView (ELam _ _ _) = NotCast Refl
+castView (ELamR _ _ _ _) = NotCast Refl
 castView (EApp _ _) = NotCast Refl
 castView (ETLam _ _) = NotCast Refl
 castView (ETApp _ _) = NotCast Refl
 castView (ECoLam _ _ _) = NotCast Refl
 castView (ECoLamR _ _ _) = NotCast Refl
 castView (EPack _ _ _) = NotCast Refl
-castView (EUnpackPack _ _ _ _) = NotCast Refl
+castView (EUnpackPack _ _ _ _ _) = NotCast Refl
 castView (EUnpackCase _ _ _ _) = NotCast Refl
 castView (EUnpackNested _ _ _ _) = NotCast Refl
-castView (EUnpack _ _ _ _) = NotCast Refl
+castView (EUnpack _ _ _ _ _) = NotCast Refl
 castView (EPrivateField _ _ _) = NotCast Refl
 castView (EObservedCase _ _ _ _ _) = NotCast Refl
 castView (EObservedField _ _ _) = NotCast Refl
 castView (ECoApp _ _) = NotCast Refl
 castView (ECoAppR _ _) = NotCast Refl
+castView (ESubMult _ _) = NotCast Refl
 castView (ECon _ _ _ _ _ _ _) = NotCast Refl
-castView (ECase _ _ _) = NotCast Refl
+castView (ECase _ _ _ _) = NotCast Refl
 castView (ECaseMatch _ _ _ _) = NotCast Refl
-castView (ECaseR _ _ _ _ _) = NotCast Refl
+castView (ECaseR _ _ _ _ _ _) = NotCast Refl
 castView (ECaseLit _ _ _ _ _) = NotCast Refl
-castView (ELet _ _ _) = NotCast Refl
+castView (ELet _ _ _ _) = NotCast Refl
 castView (EFix _ _) = NotCast Refl
 castView (ELit _) = NotCast Refl
 castView (ETy _) = NotCast Refl
@@ -1977,18 +2182,21 @@ isCastNot e = case castView e of
 isCastShift :: foreach (c :: Nat) (e :: Expr) -> isCast (shiftE c e) :~: isCast e
 isCastShift _ (EVar _) = Refl
 isCastShift _ (EMatch _) = Refl
-isCastShift _ (ELam _ _) = Refl
-isCastShift _ (ELamR _ _ _) = Refl
+isCastShift _ EMultOne = Refl
+isCastShift _ EMultMany = Refl
+isCastShift _ (EMultMul _ _) = Refl
+isCastShift _ (ELam _ _ _) = Refl
+isCastShift _ (ELamR _ _ _ _) = Refl
 isCastShift _ (EApp _ _) = Refl
 isCastShift _ (ETLam _ _) = Refl
 isCastShift _ (ETApp _ _) = Refl
 isCastShift _ (ECoLam _ _ _) = Refl
 isCastShift _ (ECoLamR _ _ _) = Refl
 isCastShift _ (EPack _ _ _) = Refl
-isCastShift _ (EUnpackPack _ _ _ _) = Refl
+isCastShift _ (EUnpackPack _ _ _ _ _) = Refl
 isCastShift _ (EUnpackCase _ _ _ _) = Refl
 isCastShift _ (EUnpackNested _ _ _ _) = Refl
-isCastShift _ (EUnpack _ _ _ _) = Refl
+isCastShift _ (EUnpack _ _ _ _ _) = Refl
 isCastShift _ (EPrivateField _ _ _) = Refl
 isCastShift _ (EObservedCase _ _ _ _ _) = Refl
 isCastShift _ (EObservedField _ _ _) = Refl
@@ -1996,12 +2204,13 @@ isCastShift _ (ECoApp _ _) = Refl
 isCastShift _ (ECoAppR _ _) = Refl
 isCastShift _ (ECast _ _) = Refl
 isCastShift _ (ECastR _ _) = Refl
+isCastShift _ (ESubMult _ _) = Refl
 isCastShift _ (ECon _ _ _ _ _ _ _) = Refl
-isCastShift _ (ECase _ _ _) = Refl
+isCastShift _ (ECase _ _ _ _) = Refl
 isCastShift _ (ECaseMatch _ _ _ _) = Refl
-isCastShift _ (ECaseR _ _ _ _ _) = Refl
+isCastShift _ (ECaseR _ _ _ _ _ _) = Refl
 isCastShift _ (ECaseLit _ _ _ _ _) = Refl
-isCastShift _ (ELet _ _ _) = Refl
+isCastShift _ (ELet _ _ _ _) = Refl
 isCastShift _ (EFix _ _) = Refl
 isCastShift _ (ELit _) = Refl
 isCastShift _ (ETy _) = Refl
@@ -2017,29 +2226,33 @@ isCastSubst _ _ (EVar _) _ st = case st of {}
 isCastSubst _ _ (ECast _ _) eq _ = case eq of {}
 isCastSubst _ _ (ECastR _ _) eq _ = case eq of {}
 isCastSubst _ _ (EMatch _) _ _ = Refl
-isCastSubst _ _ (ELam _ _) _ _ = Refl
-isCastSubst _ _ (ELamR _ _ _) _ _ = Refl
+isCastSubst _ _ EMultOne _ _ = Refl
+isCastSubst _ _ EMultMany _ _ = Refl
+isCastSubst _ _ (EMultMul _ _) _ _ = Refl
+isCastSubst _ _ (ELam _ _ _) _ _ = Refl
+isCastSubst _ _ (ELamR _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EApp _ _) _ _ = Refl
 isCastSubst _ _ (ETLam _ _) _ _ = Refl
 isCastSubst _ _ (ETApp _ _) _ _ = Refl
 isCastSubst _ _ (ECoLam _ _ _) _ _ = Refl
 isCastSubst _ _ (ECoLamR _ _ _) _ _ = Refl
 isCastSubst _ _ (EPack _ _ _) _ _ = Refl
-isCastSubst _ _ (EUnpackPack _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpackPack _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EUnpackCase _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EUnpackNested _ _ _ _) _ _ = Refl
-isCastSubst _ _ (EUnpack _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpack _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EPrivateField _ _ _) _ _ = Refl
 isCastSubst _ _ (EObservedCase _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EObservedField _ _ _) _ _ = Refl
 isCastSubst _ _ (ECoApp _ _) _ _ = Refl
 isCastSubst _ _ (ECoAppR _ _) _ _ = Refl
+isCastSubst _ _ (ESubMult _ _) _ _ = Refl
 isCastSubst _ _ (ECon _ _ _ _ _ _ _) _ _ = Refl
-isCastSubst _ _ (ECase _ _ _) _ _ = Refl
+isCastSubst _ _ (ECase _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseMatch _ _ _ _) _ _ = Refl
-isCastSubst _ _ (ECaseR _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (ECaseR _ _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseLit _ _ _ _ _) _ _ = Refl
-isCastSubst _ _ (ELet _ _ _) _ _ = Refl
+isCastSubst _ _ (ELet _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EFix _ _) _ _ = Refl
 isCastSubst _ _ (ELit _) _ _ = Refl
 isCastSubst _ _ (ETy _) _ _ = Refl
@@ -2051,8 +2264,8 @@ See Note [Reduction with expressions in types] in "DHCore.Dep.Step".
 type Step :: Sig -> List Entry -> Expr -> Expr -> Type
 data Step sig g e e' where
     SConField :: FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Step sig g (ECon d i ts ord xs kos es) (ECon d i ts ord xs kos fs)
-    SBeta :: Step sig g (EApp (ELam a b) e) (substE Zero (termRepl e) b)
-    SBetaR :: Step sig g (EApp (ELamR vis a b) e) (substE Zero (termRepl e) b)
+    SBeta :: Step sig g (EApp (ELam mp a b) e) (substE Zero (termRepl e) b)
+    SBetaR :: Step sig g (EApp (ELamR vis mp a b) e) (substE Zero (termRepl e) b)
     STBeta :: Step sig g (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
     SCoBeta :: Step sig g (ECoApp (ECoLam t1 t2 b) co) (substE Zero (coerRepl co) b)
     SCoBetaR :: Step sig g (ECoAppR (ECoLamR t1 t2 b) co) (substE Zero (repRepl co) b)
@@ -2060,7 +2273,7 @@ data Step sig g e e' where
     STAppL :: Step sig g e e' -> Step sig g (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig g f f' -> Step sig g (ECoApp f co) (ECoApp f' co)
     SCoAppLR :: Step sig g f f' -> Step sig g (ECoAppR f co) (ECoAppR f' co)
-    SUnpack :: TypeRetKind k -> Step sig g (EUnpack (TExists f k b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f k b) p p) body)
+    SUnpack :: TypeRetKind k -> Step sig g (EUnpack mp (TExists f k b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f k b) p p) body)
     SSuspendScrut :: Step sig g cur cur' -> Step sig g (EPrivateField schema orig cur) (EPrivateField schema orig cur')
     SSuspendPack ::
         TypeRetKind k ->
@@ -2086,7 +2299,7 @@ data Step sig g e e' where
             sig
             g
             (EObservedCase schema orig (EPack declared w e) r arms)
-            (ECase e r (openPackArms w (EObservedField schema orig (EPack declared w e)) arms))
+            (ECase TMultMany e r (openPackArms w (EObservedField schema orig (EPack declared w e)) arms))
     SObservedCast ::
         Value sig g e ->
         SameKindTag k1 k2 ->
@@ -2095,6 +2308,7 @@ data Step sig g e e' where
             g
             (EObservedCase (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
             ( ECase
+                TMultMany
                 (PushedPayload f k1 b1 k2 b2 w e co)
                 r
                 (openPackArms (PushedWitness f k1 b1 k2 w e co) (EObservedField (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co)) arms)
@@ -2126,7 +2340,7 @@ data Step sig g e e' where
             (EUnpackNested (TExists h k2 inner) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
             (EUnpackCase (instTy inner (PushedWitness f k1 b1 k2 w e co)) (PushedPayload f k1 b1 k2 inner w e co) r (substEs (Succ Zero) (shiftRepl Zero (typeRepl (PushedWitness f k1 b1 k2 w e co))) arms))
     SOpenCaseScrut :: Step sig g p p' -> Step sig g (EUnpackCase schema p r arms) (EUnpackCase schema p' r arms)
-    SOpenCasePack :: Value sig g e -> Step sig g (EUnpackCase schema (EPack declared w e) r arms) (ECase e r (substEs Zero (typeRepl w) arms))
+    SOpenCasePack :: Value sig g e -> Step sig g (EUnpackCase schema (EPack declared w e) r arms) (ECase TMultMany e r (substEs Zero (typeRepl w) arms))
     SOpenCaseCast ::
         Value sig g e ->
         SameKindTag k1 k2 ->
@@ -2134,14 +2348,46 @@ data Step sig g e e' where
             sig
             g
             (EUnpackCase (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
-            (ECase (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
-    SUnpackPack :: Step sig g (EUnpackPack schema w payload body) (openPackBody w payload body)
+            (ECase TMultMany (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
+    SUnpackPack :: Step sig g (EUnpackPack mp schema w payload body) (openPackBody w payload body)
     SPackCong :: Step sig g e e' -> Step sig g (EPack schema w e) (EPack schema w e')
+    SSubMultRefl :: Step sig g (ESubMult e (SMCoRefl t)) e
+    SSubMultTrans :: Step sig g (ESubMult e (SMCoTrans c1 c2)) (ESubMult (ESubMult e c1) c2)
+    SSubMultCong :: isAtomSubMult sc :~: True -> Step sig g e e' -> Step sig g (ESubMult e sc) (ESubMult e' sc)
+    SSubMultAppOne :: Value sig g v -> Step sig g (EApp (ESubMult v (SMCoOne mf w a b)) e) (EApp v e)
+    SSubMultAppArr ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EApp (ESubMult v (SMCoArr mf mp sc1 sc2)) e)
+            (ESubMult (EApp v (ESubMult e sc1)) sc2)
+    SSubMultTApp ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (ETApp (ESubMult v (SMCoAll mf k sc)) t)
+            (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc))
+    SSubMultAppPi ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EApp (ESubMult v (SMCoPi vis mp a sc)) e)
+            (ESubMult (EApp v e) (substSubMultCo Zero (termRepl e) sc))
     SCastCong :: isCast e :~: False -> Step sig g e e' -> Step sig g (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig g (ECast v co) (ECastR v (RCoSub co))
     SCastMatch :: Step sig g (ECast (EMatch m) co) (ECastR (EMatch m) (RCoSub co))
+    SCastMultOne :: Step sig g (ECast EMultOne co) (ECastR EMultOne (RCoSub co))
+    SCastMultMany :: Step sig g (ECast EMultMany co) (ECastR EMultMany (RCoSub co))
+    SCastMultMul :: Step sig g (ECast (EMultMul p q) co) (ECastR (EMultMul p q) (RCoSub co))
     SCastLit :: Step sig g (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
     SCastPack :: Value sig g v -> Step sig g (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
+    SCastSubMult ::
+        isAtomSubMult sc :~: True ->
+        Value sig g v ->
+        Step sig g (ECast (ESubMult v sc) co) (ECastR (ESubMult v sc) (RCoSub co))
     SCastCon ::
         FieldsReady ELit ord es ->
         CoHas sig g co u1 u2 ->
@@ -2192,14 +2438,22 @@ data Step sig g e e' where
         Step
             sig
             g
-            (EApp (ECastR (ELam a b) rco) e)
-            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+            (EApp (ECastR (ELam mp a b) rco) e)
+            (ECastR (EApp (ELam mp a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRAppR ::
         Step
             sig
             g
-            (EApp (ECastR (ELamR vis a b) rco) e)
-            (ECastR (EApp (ELamR vis a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+            (EApp (ECastR (ELamR vis mp a b) rco) e)
+            (ECastR (EApp (ELamR vis mp a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+    SPushRAppSM ::
+        FunSubMult sc ->
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EApp (ECastR (ESubMult v sc) rco) e)
+            (ECastR (EApp (ESubMult v sc) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRTApp ::
         RCoHas sig g rco (TAll mf1 KType b1) (TAll mf2 KType b2) ->
         Step
@@ -2222,6 +2476,31 @@ data Step sig g e e' where
             g
             (ETApp (ECastR (ETLam k1 b) rco) t)
             (ECastR (ETApp (ETLam k1 b) (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t))
+    SPushRTAppSM ::
+        Value sig g v ->
+        RCoHas sig g rco (TAll mf1 KType b1) (TAll mf2 KType b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ESubMult v (SMCoAll mf KType sc)) rco) t)
+            (ECastR (ETApp (ESubMult v (SMCoAll mf KType sc)) t) (RCoInst rco t))
+    SPushRTAppKSM ::
+        Value sig g v ->
+        RCoHas sig g rco (TAll mf1 (KTy a1) b1) (TAll mf2 (KTy a2) b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ESubMult v (SMCoAll mf (KTy a1) sc)) rco) t)
+            (ECastR (ETApp (ESubMult v (SMCoAll mf (KTy a1) sc)) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t))
+    SPushRTAppArrSM ::
+        Value sig g v ->
+        SameHigherKind k1 k2 ->
+        RCoHas sig g rco (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ESubMult v (SMCoAll mf k1 sc)) rco) t)
+            (ECastR (ETApp (ESubMult v (SMCoAll mf k1 sc)) (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t))
     SPushRCoApp ::
         Step
             sig
@@ -2234,7 +2513,7 @@ data Step sig g e e' where
             g
             (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co)
             (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
-    SCase :: FieldsReady ELit ord es -> Lookup alts i alt -> Step sig g (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
+    SCase :: FieldsReady ELit ord es -> Lookup alts i alt -> Step sig g (ECase q (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseMatchScrut :: Step sig g e e' -> Step sig g (ECaseMatch e r m u) (ECaseMatch e' r m u)
     SCaseMatchM :: Step sig g (ECaseMatch (EMatch Matchable) r m u) m
     SCaseMatchU :: Step sig g (ECaseMatch (EMatch Unmatchable) r m u) u
@@ -2245,10 +2524,10 @@ data Step sig g e e' where
     SLitCaseCast ::
         RCoHas sig g rco (TPrim (litType l)) (TPrim (litType l)) ->
         Step sig g (ECaseLit (ECastR (ELit l) rco) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
-    SCaseScrut :: Step sig g e e' -> Step sig g (ECase e r alts) (ECase e' r alts)
-    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig g (ECaseR i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
-    SCaseRScrut :: Step sig g e e' -> Step sig g (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
-    SLet :: Step sig g (ELet a e b) (substE Zero (termRepl e) b)
+    SCaseScrut :: Step sig g e e' -> Step sig g (ECase q e r alts) (ECase q e' r alts)
+    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig g (ECaseR q i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
+    SCaseRScrut :: Step sig g e e' -> Step sig g (ECaseR q i e co r alts) (ECaseR q i e' (CoTrans co (CoStep e e')) r alts)
+    SLet :: Step sig g (ELet mp a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig g (EFix a e) (substE Zero (termRepl (EFix a e)) e)
 
 -- | The reflexive and transitive closure of 'Step' in context @g@.

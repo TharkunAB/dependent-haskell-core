@@ -40,7 +40,7 @@ module DHCore.Dep.Logical.Consistency (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTTm)
+import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Logical.NbE (
     CanonicalData (..),
@@ -54,6 +54,7 @@ import DHCore.Dep.Sig (
     Con (..),
     Decl (..),
     Lookup (..),
+    MultProd (..),
     Sig,
     Slot (..),
  )
@@ -75,6 +76,7 @@ import DHCore.Dep.Typing (
     LookupEntry (..),
     RCoHas (..),
     RuntimeType (..),
+    SlotMultsOk (..),
     SlotsOk (..),
     WfCon (..),
     WfCons (..),
@@ -172,14 +174,14 @@ efixInhabitsVoid = TyFix (KCon LHere) (TyVar EHere)
 -- | Signature with @0 = data Void@ and @1 = newtype Bad = MkBad (Bad -> Void)@.
 type NegNewtypeSig =
     [ MkDecl [] []
-    , MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
+    , MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
     ]
 
 -- | Value-level copy of 'NegNewtypeSig'.
 negNewtypeSig :: Sig
 negNewtypeSig =
     [ MkDecl [] []
-    , MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
+    , MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
     ]
 
 -- | Scope witness helper for closed indexed field and representation types.
@@ -195,8 +197,8 @@ wfNegNewtypeSig =
         ( WfDeclsNew
             ( WfNew
                 WfKindsNil
-                (KArr (KTm TyMatch Refl) (KCon (LThere LHere)) (KCon LHere))
-                (scopedClosedTy (I.TArr (I.TTm (I.EMatch Unmatchable)) (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
+                (KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere))
+                (scopedClosedTy (I.TArr (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
             )
             WfDeclsNil
         )
@@ -204,6 +206,7 @@ wfNegNewtypeSig =
 -- | Self-application @\(x :: Bad). (x |> RCoNew Bad) x :: Bad -> Void@ (type-level alias).
 type NegNewtypeOmega =
     ELam
+        TMultMany
         (TCon (Succ Zero))
         (EApp (ECastR (EVar Zero) (RCoNew (Succ Zero) [])) (EVar Zero))
 
@@ -211,6 +214,7 @@ type NegNewtypeOmega =
 negNewtypeOmega :: Expr
 negNewtypeOmega =
     ELam
+        TMultMany
         (TCon (Succ Zero))
         (EApp (ECastR (EVar Zero) (RCoNew (Succ Zero) [])) (EVar Zero))
 
@@ -230,11 +234,12 @@ negNewtypeVoidExpr =
 -- | Unconstrained 'HasType' inhabits @Void@ with a negative newtype and zero 'EFix'.
 negNewtypeInhabitsVoid :: HasType NegNewtypeSig [] NegNewtypeVoidExpr (TCon Zero)
 negNewtypeInhabitsVoid =
-    let kBadToVoid :: HasKind NegNewtypeSig g (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero)) KType
-        kBadToVoid = KArr (KTm TyMatch Refl) (KCon (LThere LHere)) (KCon LHere)
-        dOmega :: HasType NegNewtypeSig [] NegNewtypeOmega (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
+    let kBadToVoid :: HasKind NegNewtypeSig g (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) KType
+        kBadToVoid = KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere)
+        dOmega :: HasType NegNewtypeSig [] NegNewtypeOmega (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
         dOmega =
             TyLam
+                KMultMany
                 (KCon (LThere LHere))
                 ( TyApp
                     (TyCastR (TyVar EHere) (RCNew (LThere LHere) KArgsNil) kBadToVoid)
@@ -252,14 +257,14 @@ negNewtypeInhabitsVoid =
 -- | Signature with @0 = data Void@ and @1 = data Bad = MkBad (Bad -> Void)@.
 type NegDataSig =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))]]
     ]
 
 -- | Value-level copy of 'NegDataSig'.
 negDataSig :: Sig
 negDataSig =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))]]
     ]
 
 -- | 'NegDataSig' is well formed in the full kernel (though rejected by 'checkLogicalSig').
@@ -273,8 +278,10 @@ wfNegDataSig =
             ( WfConsCons
                 ( WfCon
                     ( WfSlotsField
-                        (KArr (KTm TyMatch Refl) (KCon (LThere LHere)) (KCon LHere))
-                        (scopedClosedTy (I.TArr (I.TTm (I.EMatch Unmatchable)) (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
+                        KMultMany
+                        (scopedClosedTy (I.TMultMany :: I.Ty (I.Bounds Zero Zero)))
+                        (KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere))
+                        (scopedClosedTy (I.TArr (I.TTm (I.EMatch Unmatchable)) I.TMultMany (I.TCon (Succ Zero)) (I.TCon Zero) :: I.Ty (I.Bounds Zero Zero)))
                         WfSlotsNil
                     )
                 )
@@ -286,12 +293,14 @@ wfNegDataSig =
 -- | Self-application @\(x :: Bad). (case x of MkBad f -> f) x :: Bad -> Void@ (type-level alias).
 type NegDataOmega =
     ELam
+        TMultMany
         (TCon (Succ Zero))
         ( EApp
             ( ECase
+                TMultMany
                 (EVar Zero)
-                (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
-                [ELam (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
+                (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+                [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
             )
             (EVar Zero)
         )
@@ -300,12 +309,14 @@ type NegDataOmega =
 negDataOmega :: Expr
 negDataOmega =
     ELam
+        TMultMany
         (TCon (Succ Zero))
         ( EApp
             ( ECase
+                TMultMany
                 (EVar Zero)
-                (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
-                [ELam (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
+                (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+                [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero)]
             )
             (EVar Zero)
         )
@@ -326,34 +337,38 @@ negDataVoidExpr =
 -- | Unconstrained 'HasType' inhabits @Void@ with a negative datatype, zero 'EFix', and zero newtypes.
 negDataInhabitsVoid :: HasType NegDataSig [] NegDataVoidExpr (TCon Zero)
 negDataInhabitsVoid =
-    let kBadToVoid :: HasKind NegDataSig g (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero)) KType
-        kBadToVoid = KArr (KTm TyMatch Refl) (KCon (LThere LHere)) (KCon LHere)
+    let kBadToVoid :: HasKind NegDataSig g (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) KType
+        kBadToVoid = KArr (KTm TyMatch Refl) KMultMany (KCon (LThere LHere)) (KCon LHere)
         dIdBadToVoid ::
             HasType
                 NegDataSig
                 [ETerm (TCon (Succ Zero))]
-                (ELam (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero)) (EVar Zero))
+                (ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero)) (EVar Zero))
                 ( TArr
                     (TTm (EMatch Unmatchable))
-                    (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
-                    (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
+                    TMultMany
+                    (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
+                    (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
                 )
         dIdBadToVoid =
             TyLam
+                KMultMany
                 kBadToVoid
                 (TyVar EHere)
-                (fTyTArr (fTyTTm (fEEMatch Unmatchable)) (fTyTCon (Succ Zero)) (fTyTCon Zero))
-        dOmega :: HasType NegDataSig [] NegDataOmega (TArr (TTm (EMatch Unmatchable)) (TCon (Succ Zero)) (TCon Zero))
+                (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTCon (Succ Zero)) (fTyTCon Zero))
+        dOmega :: HasType NegDataSig [] NegDataOmega (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (TCon Zero))
         dOmega =
             TyLam
+                KMultMany
                 (KCon (LThere LHere))
                 ( TyApp
                     ( TyCase
+                        KMultMany
                         (TyVar EHere)
                         (LThere LHere)
                         KArgsNil
                         (LiftedResult kBadToVoid)
-                        (AltsCons dIdBadToVoid AltsNil)
+                        (AltsCons (SlotMultsField MPManyL SlotMultsNil) dIdBadToVoid AltsNil)
                     )
                     (TyVar EHere)
                 )

@@ -18,11 +18,16 @@ import GHC.List (List)
 -- | A shift moves into the type form of an expression.
 shiftReflect :: foreach (c :: Nat) (e :: Expr) -> shiftTy c (reflect e) :~: reflect (shiftE c e)
 shiftReflect _ (EMatch _) = Refl
+shiftReflect _ EMultOne = Refl
+shiftReflect _ EMultMany = Refl
+shiftReflect c (EMultMul p q) = case shiftReflect c p of
+    Refl -> case shiftReflect c q of
+        Refl -> Refl
 shiftReflect _ (EVar _) = Refl
 shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
-shiftReflect _ (ELam _ _) = Refl
+shiftReflect _ (ELam _ _ _) = Refl
 shiftReflect _ (ELit _) = Refl
-shiftReflect _ (ELamR vis _ _) = Refl
+shiftReflect _ (ELamR _ _ _ _) = Refl
 shiftReflect _ (EApp _ _) = Refl
 shiftReflect _ (ETLam _ _) = Refl
 shiftReflect _ (ETApp _ _) = Refl
@@ -31,20 +36,21 @@ shiftReflect _ (ECoLamR _ _ _) = Refl
 shiftReflect _ (ECoApp _ _) = Refl
 shiftReflect _ (ECoAppR _ _) = Refl
 shiftReflect _ (EPack _ _ _) = Refl
-shiftReflect _ (EUnpack _ _ _ _) = Refl
+shiftReflect _ (EUnpack _ _ _ _ _) = Refl
 shiftReflect _ (EPrivateField _ _ _) = Refl
 shiftReflect _ (EObservedCase _ _ _ _ _) = Refl
 shiftReflect _ (EObservedField _ _ _) = Refl
 shiftReflect _ (EUnpackNested _ _ _ _) = Refl
 shiftReflect _ (EUnpackCase _ _ _ _) = Refl
-shiftReflect _ (EUnpackPack _ _ _ _) = Refl
+shiftReflect _ (EUnpackPack _ _ _ _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
 shiftReflect _ (ECastR _ _) = Refl
+shiftReflect _ (ESubMult _ _) = Refl
 shiftReflect _ (ECaseMatch _ _ _ _) = Refl
 shiftReflect _ (ECaseLit _ _ _ _ _) = Refl
-shiftReflect _ (ECase _ _ _) = Refl
-shiftReflect _ (ECaseR _ _ _ _ _) = Refl
-shiftReflect _ (ELet _ _ _) = Refl
+shiftReflect _ (ECase _ _ _ _) = Refl
+shiftReflect _ (ECaseR _ _ _ _ _ _) = Refl
+shiftReflect _ (ELet _ _ _ _) = Refl
 shiftReflect _ (EFix _ _) = Refl
 shiftReflect _ (ETy _) = Refl
 shiftReflect _ (EAbsurd _ _) = Refl

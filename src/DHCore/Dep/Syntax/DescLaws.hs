@@ -18,6 +18,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toShiftRCo,
     toShiftRArg,
     toShiftRArgs,
+    toShiftSubMultCo,
     toShiftE,
     toShiftEs,
     fromShift1K,
@@ -29,6 +30,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromShift1RCo,
     fromShift1RArg,
     fromShift1RArgs,
+    fromShift1SubMultCo,
     fromShift1E,
     fromShift1Es,
     fromShift2K,
@@ -40,6 +42,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromShift2RCo,
     fromShift2RArg,
     fromShift2RArgs,
+    fromShift2SubMultCo,
     fromShift2E,
     fromShift2Es,
     toSubstK,
@@ -51,6 +54,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toSubstRCo,
     toSubstRArg,
     toSubstRArgs,
+    toSubstSubMultCo,
     toSubstE,
     toSubstEs,
     fromSubstFreshK,
@@ -62,6 +66,7 @@ module DHCore.Dep.Syntax.DescLaws (
     fromSubstFreshRCo,
     fromSubstFreshRArg,
     fromSubstFreshRArgs,
+    fromSubstFreshSubMultCo,
     fromSubstFreshE,
     fromSubstFreshEs,
     toSubstParamsDK,
@@ -73,6 +78,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toSubstParamsDRCo,
     toSubstParamsDRArg,
     toSubstParamsDRArgs,
+    toSubstParamsDSubMultCo,
     toSubstParamsDE,
     toSubstParamsDEs,
     toIterSubstK,
@@ -84,6 +90,7 @@ module DHCore.Dep.Syntax.DescLaws (
     toIterSubstRCo,
     toIterSubstRArg,
     toIterSubstRArgs,
+    toIterSubstSubMultCo,
     toIterSubstE,
     toIterSubstEs,
     toShiftRepl,
@@ -132,11 +139,15 @@ toShiftK c (KCoFun a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a
 toShiftTy :: foreach (c :: Nat) (t :: Ty) -> toDescTy (shiftTy c t) :~: shiftTm4 c (toDescTy t)
 toShiftTy _ (TVar _) = Refl
 toShiftTy _ TMatchability = Refl
+toShiftTy _ TMultiplicity = Refl
+toShiftTy _ TMultOne = Refl
+toShiftTy _ TMultMany = Refl
+toShiftTy c (TMultMul a0 a1) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> Refl
 toShiftTy c (THidden a0) = case toShiftE c a0 of Refl -> Refl
-toShiftTy c (TArr a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> Refl
+toShiftTy c (TArr a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftTy c a3 of Refl -> Refl
 toShiftTy c (TAll a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftK c a1 of Refl -> case toShiftTy (Succ c) a2 of Refl -> Refl
 toShiftTy c (TExists _ a1 a2) = case toShiftK c a1 of Refl -> case toShiftTy (Succ c) a2 of Refl -> Refl
-toShiftTy c (TPi _ a1 a2) = case toShiftTy c a1 of Refl -> case toShiftTy (Succ c) a2 of Refl -> Refl
+toShiftTy c (TPi _ a1 a2 a3) = case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftTy (Succ c) a3 of Refl -> Refl
 toShiftTy c (TCoArr a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy (Succ c) a2 of Refl -> Refl
 toShiftTy c (TCoArrR a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy (Succ c) a2 of Refl -> Refl
 toShiftTy _ (TCon _) = Refl
@@ -165,18 +176,21 @@ toShiftCo c (CoPro _ _ a2 a3) = case toShiftTys c a2 of Refl -> case toShiftCos 
 toShiftCo c (CoStep a0 a1) = case toShiftE c a0 of Refl -> case toShiftE c a1 of Refl -> Refl
 toShiftCo c (CoNth _ a1) = case toShiftCo c a1 of Refl -> Refl
 toShiftCo c (CoCall a0 a1) = case toShiftE c a0 of Refl -> case toShiftCos c a1 of Refl -> Refl
-toShiftCo c (CoCase a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCos c a2 of Refl -> Refl
-toShiftCo c (CoCaseR a0 a1 a2 a3 a4 a5) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftCo c a4 of Refl -> case toShiftCos c a5 of Refl -> Refl
+toShiftCo c (CoCase a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftCos c a3 of Refl -> Refl
+toShiftCo c (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftCo c a4 of Refl -> case toShiftCo c a5 of Refl -> case toShiftCos c a6 of Refl -> Refl
 toShiftCo c (CoFieldR _ _ a2 a3 a4 a5) = case toShiftTys c a2 of Refl -> case toShiftRArgs c a3 of Refl -> case toShiftEs c a4 of Refl -> case toShiftRCo c a5 of Refl -> Refl
 toShiftCo c (CoCoArrL a0) = case toShiftRCo c a0 of Refl -> Refl
 toShiftCo c (CoCoArrR a0) = case toShiftRCo c a0 of Refl -> Refl
 toShiftCo c (CoKindDom a0) = case toShiftKCo c a0 of Refl -> Refl
-toShiftCo c (CoArr a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> Refl
+toShiftCo c (CoMultMul a0 a1) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> Refl
+toShiftCo c (CoSelMult a0) = case toShiftCo c a0 of Refl -> Refl
+toShiftCo c (CoSelMultR a0) = case toShiftRCo c a0 of Refl -> Refl
+toShiftCo c (CoArr a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftCo c a3 of Refl -> Refl
 toShiftCo c (CoAll a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftK c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
 toShiftCo c (CoAllD a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftKCo c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
 toShiftCo c (CoExists _ a1) = case toShiftCo c a1 of Refl -> Refl
-toShiftCo c (CoPi _ _ a2 a3) = case toShiftTy c a2 of Refl -> case toShiftCo (Succ c) a3 of Refl -> Refl
-toShiftCo c (CoPiD _ _ a2 a3) = case toShiftCo c a2 of Refl -> case toShiftCo (Succ c) a3 of Refl -> Refl
+toShiftCo c (CoPi _ _ a2 a3 a4) = case toShiftTy c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftCo (Succ c) a4 of Refl -> Refl
+toShiftCo c (CoPiD _ _ a2 a3 a4) = case toShiftCo c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftCo (Succ c) a4 of Refl -> Refl
 toShiftCo c (CoCoArr a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
 toShiftCo c (CoPiDom a0) = case toShiftCo c a0 of Refl -> Refl
 toShiftCo c (CoDom a0) = case toShiftCo c a0 of Refl -> Refl
@@ -186,12 +200,12 @@ toShiftCo c (CoInstR a0 a1) = case toShiftCo c a0 of Refl -> case toShiftCo c a1
 toShiftCo c (CoCoInst a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> Refl
 toShiftCo c (CoGRefl a0 a1) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> Refl
 toShiftCo c (CoGReflFun a0 a1) = case toShiftTy c a0 of Refl -> case toShiftKCo c a1 of Refl -> Refl
-toShiftCo c (CoLam a0 a1) = case toShiftCo c a0 of Refl -> case toShiftCo (Succ c) a1 of Refl -> Refl
-toShiftCo c (CoLamR _ _ a2 a3) = case toShiftCo c a2 of Refl -> case toShiftCo (Succ c) a3 of Refl -> Refl
+toShiftCo c (CoLam a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
+toShiftCo c (CoLamR _ _ a2 a3 a4) = case toShiftTy c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftCo (Succ c) a4 of Refl -> Refl
 toShiftCo c (CoTLam a0 a1) = case toShiftKCo c a0 of Refl -> case toShiftCo (Succ c) a1 of Refl -> Refl
 toShiftCo c (CoCoLam a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
 toShiftCo c (CoFix a0 a1) = case toShiftCo c a0 of Refl -> case toShiftCo (Succ c) a1 of Refl -> Refl
-toShiftCo c (CoLet a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo (Succ c) a2 of Refl -> Refl
+toShiftCo c (CoLet a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftCo (Succ c) a3 of Refl -> Refl
 toShiftCo c (CoAbsurd a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftCo c a2 of Refl -> Refl
 
 -- | 'toDescKCo' commutes with 'shiftKCo'.
@@ -214,12 +228,12 @@ toShiftRCo c (RCoSym a0) = case toShiftRCo c a0 of Refl -> Refl
 toShiftRCo c (RCoTrans a0 a1) = case toShiftRCo c a0 of Refl -> case toShiftRCo c a1 of Refl -> Refl
 toShiftRCo c (RCoSub a0) = case toShiftCo c a0 of Refl -> Refl
 toShiftRCo c (RCoNew _ a1) = case toShiftTys c a1 of Refl -> Refl
-toShiftRCo c (RCoArr a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftRCo c a1 of Refl -> case toShiftRCo c a2 of Refl -> Refl
+toShiftRCo c (RCoArr a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftCo c a1 of Refl -> case toShiftRCo c a2 of Refl -> case toShiftRCo c a3 of Refl -> Refl
 toShiftRCo c (RCoAll a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftK c a1 of Refl -> case toShiftRCo (Succ c) a2 of Refl -> Refl
 toShiftRCo c (RCoAllD a0 a1 a2) = case toShiftCo c a0 of Refl -> case toShiftKCo c a1 of Refl -> case toShiftRCo (Succ c) a2 of Refl -> Refl
 toShiftRCo c (RCoExists _ a1) = case toShiftRCo c a1 of Refl -> Refl
-toShiftRCo c (RCoPi _ _ a2 a3) = case toShiftTy c a2 of Refl -> case toShiftRCo (Succ c) a3 of Refl -> Refl
-toShiftRCo c (RCoPiD _ _ a2 a3) = case toShiftCo c a2 of Refl -> case toShiftRCo (Succ c) a3 of Refl -> Refl
+toShiftRCo c (RCoPi _ _ a2 a3 a4) = case toShiftTy c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftRCo (Succ c) a4 of Refl -> Refl
+toShiftRCo c (RCoPiD _ _ a2 a3 a4) = case toShiftCo c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftRCo (Succ c) a4 of Refl -> Refl
 toShiftRCo c (RCoCon _ a1) = case toShiftRArgs c a1 of Refl -> Refl
 toShiftRCo c (RCoApp a0 a1) = case toShiftRCo c a0 of Refl -> case toShiftCo c a1 of Refl -> Refl
 toShiftRCo c (RCoDom a0) = case toShiftRCo c a0 of Refl -> Refl
@@ -243,35 +257,48 @@ toShiftRArg c (RANom a0) = case toShiftCo c a0 of Refl -> Refl
 toShiftRArg c (RARep a0) = case toShiftRCo c a0 of Refl -> Refl
 toShiftRArg c (RAPhant a0 a1) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> Refl
 
+-- | 'toDescSubMultCo' commutes with 'shiftSubMultCo'.
+toShiftSubMultCo :: foreach (c :: Nat) (t :: SubMultCo) -> toDescSubMultCo (shiftSubMultCo c t) :~: shiftTm4 c (toDescSubMultCo t)
+toShiftSubMultCo c (SMCoRefl a0) = case toShiftTy c a0 of Refl -> Refl
+toShiftSubMultCo c (SMCoOne a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftTy c a3 of Refl -> Refl
+toShiftSubMultCo c (SMCoArr a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftSubMultCo c a2 of Refl -> case toShiftSubMultCo c a3 of Refl -> Refl
+toShiftSubMultCo c (SMCoAll a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftK c a1 of Refl -> case toShiftSubMultCo (Succ c) a2 of Refl -> Refl
+toShiftSubMultCo c (SMCoPi _ a1 a2 a3) = case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftSubMultCo (Succ c) a3 of Refl -> Refl
+toShiftSubMultCo c (SMCoTrans a0 a1) = case toShiftSubMultCo c a0 of Refl -> case toShiftSubMultCo c a1 of Refl -> Refl
+
 -- | 'toDescE' commutes with 'shiftE'.
 toShiftE :: foreach (c :: Nat) (t :: Expr) -> toDescE (shiftE c t) :~: shiftTm4 c (toDescE t)
 toShiftE _ (EVar _) = Refl
 toShiftE _ (EMatch _) = Refl
-toShiftE c (ELam a0 a1) = case toShiftTy c a0 of Refl -> case toShiftE (Succ c) a1 of Refl -> Refl
-toShiftE c (ELamR _ a1 a2) = case toShiftTy c a1 of Refl -> case toShiftE (Succ c) a2 of Refl -> Refl
+toShiftE _ EMultOne = Refl
+toShiftE _ EMultMany = Refl
+toShiftE c (EMultMul a0 a1) = case toShiftE c a0 of Refl -> case toShiftE c a1 of Refl -> Refl
+toShiftE c (ELam a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE (Succ c) a2 of Refl -> Refl
+toShiftE c (ELamR _ a1 a2 a3) = case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftE (Succ c) a3 of Refl -> Refl
 toShiftE c (EApp a0 a1) = case toShiftE c a0 of Refl -> case toShiftE c a1 of Refl -> Refl
 toShiftE c (ETLam a0 a1) = case toShiftK c a0 of Refl -> case toShiftE (Succ c) a1 of Refl -> Refl
 toShiftE c (ETApp a0 a1) = case toShiftE c a0 of Refl -> case toShiftTy c a1 of Refl -> Refl
 toShiftE c (ECoLam a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE (Succ c) a2 of Refl -> Refl
 toShiftE c (ECoLamR a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE (Succ c) a2 of Refl -> Refl
 toShiftE c (EPack a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> Refl
-toShiftE c (EUnpack a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftE (Succ (Succ c)) a3 of Refl -> Refl
+toShiftE c (EUnpack a0 a1 a2 a3 a4) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftE (Succ (Succ c)) a4 of Refl -> Refl
 toShiftE c (EObservedCase a0 a1 a2 a3 a4) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftEs (Succ (Succ c)) a4 of Refl -> Refl
 toShiftE c (EObservedField a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftE c a2 of Refl -> Refl
 toShiftE c (EPrivateField a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftE c a2 of Refl -> Refl
 toShiftE c (EUnpackNested a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftEs (Succ (Succ c)) a3 of Refl -> Refl
 toShiftE c (EUnpackCase a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftEs (Succ c) a3 of Refl -> Refl
-toShiftE c (EUnpackPack a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftE (Succ (Succ c)) a3 of Refl -> Refl
+toShiftE c (EUnpackPack a0 a1 a2 a3 a4) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftE c a3 of Refl -> case toShiftE (Succ (Succ c)) a4 of Refl -> Refl
 toShiftE c (ECoApp a0 a1) = case toShiftE c a0 of Refl -> case toShiftCo c a1 of Refl -> Refl
 toShiftE c (ECoAppR a0 a1) = case toShiftE c a0 of Refl -> case toShiftRCo c a1 of Refl -> Refl
 toShiftE c (ECast a0 a1) = case toShiftE c a0 of Refl -> case toShiftCo c a1 of Refl -> Refl
 toShiftE c (ECastR a0 a1) = case toShiftE c a0 of Refl -> case toShiftRCo c a1 of Refl -> Refl
+toShiftE c (ESubMult a0 a1) = case toShiftE c a0 of Refl -> case toShiftSubMultCo c a1 of Refl -> Refl
 toShiftE c (ECon _ _ a2 _ a4 a5 a6) = case toShiftTys c a2 of Refl -> case toShiftTys c a4 of Refl -> case toShiftRArgs c a5 of Refl -> case toShiftEs c a6 of Refl -> Refl
 toShiftE c (ECaseLit a0 a1 _ a3 a4) = case toShiftE c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftEs (Succ c) a3 of Refl -> case toShiftE (Succ c) a4 of Refl -> Refl
-toShiftE c (ECase a0 a1 a2) = case toShiftE c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftEs c a2 of Refl -> Refl
+toShiftE c (ECase a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftTy c a2 of Refl -> case toShiftEs c a3 of Refl -> Refl
 toShiftE c (ECaseMatch a0 a1 a2 a3) = case toShiftE c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftE c a3 of Refl -> Refl
-toShiftE c (ECaseR a0 a1 a2 a3 a4) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftCo c a2 of Refl -> case toShiftTy c a3 of Refl -> case toShiftEs c a4 of Refl -> Refl
-toShiftE c (ELet a0 a1 a2) = case toShiftTy c a0 of Refl -> case toShiftE c a1 of Refl -> case toShiftE (Succ c) a2 of Refl -> Refl
+toShiftE c (ECaseR a0 a1 a2 a3 a4 a5) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftCo c a3 of Refl -> case toShiftTy c a4 of Refl -> case toShiftEs c a5 of Refl -> Refl
+toShiftE c (ELet a0 a1 a2 a3) = case toShiftTy c a0 of Refl -> case toShiftTy c a1 of Refl -> case toShiftE c a2 of Refl -> case toShiftE (Succ c) a3 of Refl -> Refl
 toShiftE c (EFix a0 a1) = case toShiftTy c a0 of Refl -> case toShiftE (Succ c) a1 of Refl -> Refl
 toShiftE _ (ELit _) = Refl
 toShiftE c (ETy a0) = case toShiftTy c a0 of Refl -> Refl
@@ -320,11 +347,15 @@ fromShift1K (KCoFun a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShif
 fromShift1Ty :: forall (a :: Nat). foreach (t :: Ty) -> fromDescTy (shiftTm4 a (toDescTy t)) :~: shiftTy a t
 fromShift1Ty (TVar _) = Refl
 fromShift1Ty TMatchability = Refl
+fromShift1Ty TMultiplicity = Refl
+fromShift1Ty TMultOne = Refl
+fromShift1Ty TMultMany = Refl
+fromShift1Ty (TMultMul a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> Refl
 fromShift1Ty (THidden a0) = case fromShift1E @a a0 of Refl -> Refl
-fromShift1Ty (TArr a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> Refl
+fromShift1Ty (TArr a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> Refl
 fromShift1Ty (TAll a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1K @a a1 of Refl -> case fromShift1Ty @(Succ a) a2 of Refl -> Refl
 fromShift1Ty (TExists _ a1 a2) = case fromShift1K @a a1 of Refl -> case fromShift1Ty @(Succ a) a2 of Refl -> Refl
-fromShift1Ty (TPi _ a1 a2) = case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @(Succ a) a2 of Refl -> Refl
+fromShift1Ty (TPi _ a1 a2 a3) = case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @(Succ a) a3 of Refl -> Refl
 fromShift1Ty (TCoArr a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @(Succ a) a2 of Refl -> Refl
 fromShift1Ty (TCoArrR a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @(Succ a) a2 of Refl -> Refl
 fromShift1Ty (TCon _) = Refl
@@ -352,18 +383,21 @@ fromShift1Co (CoPro _ _ a2 a3) = case fromShift1Tys @a a2 of Refl -> case fromSh
 fromShift1Co (CoStep a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1E @a a1 of Refl -> Refl
 fromShift1Co (CoNth _ a1) = case fromShift1Co @a a1 of Refl -> Refl
 fromShift1Co (CoCall a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1Cos @a a1 of Refl -> Refl
-fromShift1Co (CoCase a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Cos @a a2 of Refl -> Refl
-fromShift1Co (CoCaseR a0 a1 a2 a3 a4 a5) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1Co @a a4 of Refl -> case fromShift1Cos @a a5 of Refl -> Refl
+fromShift1Co (CoCase a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Cos @a a3 of Refl -> Refl
+fromShift1Co (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1Co @a a4 of Refl -> case fromShift1Co @a a5 of Refl -> case fromShift1Cos @a a6 of Refl -> Refl
 fromShift1Co (CoFieldR _ _ a2 a3 a4 a5) = case fromShift1Tys @a a2 of Refl -> case fromShift1RArgs @a a3 of Refl -> case fromShift1Es @a a4 of Refl -> case fromShift1RCo @a a5 of Refl -> Refl
 fromShift1Co (CoCoArrL a0) = case fromShift1RCo @a a0 of Refl -> Refl
 fromShift1Co (CoCoArrR a0) = case fromShift1RCo @a a0 of Refl -> Refl
 fromShift1Co (CoKindDom a0) = case fromShift1KCo @a a0 of Refl -> Refl
-fromShift1Co (CoArr a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> Refl
+fromShift1Co (CoMultMul a0 a1) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> Refl
+fromShift1Co (CoSelMult a0) = case fromShift1Co @a a0 of Refl -> Refl
+fromShift1Co (CoSelMultR a0) = case fromShift1RCo @a a0 of Refl -> Refl
+fromShift1Co (CoArr a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> Refl
 fromShift1Co (CoAll a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1K @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
 fromShift1Co (CoAllD a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1KCo @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
 fromShift1Co (CoExists _ a1) = case fromShift1Co @a a1 of Refl -> Refl
-fromShift1Co (CoPi _ _ a2 a3) = case fromShift1Ty @a a2 of Refl -> case fromShift1Co @(Succ a) a3 of Refl -> Refl
-fromShift1Co (CoPiD _ _ a2 a3) = case fromShift1Co @a a2 of Refl -> case fromShift1Co @(Succ a) a3 of Refl -> Refl
+fromShift1Co (CoPi _ _ a2 a3 a4) = case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1Co @(Succ a) a4 of Refl -> Refl
+fromShift1Co (CoPiD _ _ a2 a3 a4) = case fromShift1Co @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1Co @(Succ a) a4 of Refl -> Refl
 fromShift1Co (CoCoArr a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
 fromShift1Co (CoPiDom a0) = case fromShift1Co @a a0 of Refl -> Refl
 fromShift1Co (CoDom a0) = case fromShift1Co @a a0 of Refl -> Refl
@@ -373,12 +407,12 @@ fromShift1Co (CoInstR a0 a1) = case fromShift1Co @a a0 of Refl -> case fromShift
 fromShift1Co (CoCoInst a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> Refl
 fromShift1Co (CoGRefl a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> Refl
 fromShift1Co (CoGReflFun a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1KCo @a a1 of Refl -> Refl
-fromShift1Co (CoLam a0 a1) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @(Succ a) a1 of Refl -> Refl
-fromShift1Co (CoLamR _ _ a2 a3) = case fromShift1Co @a a2 of Refl -> case fromShift1Co @(Succ a) a3 of Refl -> Refl
+fromShift1Co (CoLam a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
+fromShift1Co (CoLamR _ _ a2 a3 a4) = case fromShift1Ty @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1Co @(Succ a) a4 of Refl -> Refl
 fromShift1Co (CoTLam a0 a1) = case fromShift1KCo @a a0 of Refl -> case fromShift1Co @(Succ a) a1 of Refl -> Refl
 fromShift1Co (CoCoLam a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
 fromShift1Co (CoFix a0 a1) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @(Succ a) a1 of Refl -> Refl
-fromShift1Co (CoLet a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @(Succ a) a2 of Refl -> Refl
+fromShift1Co (CoLet a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Co @(Succ a) a3 of Refl -> Refl
 fromShift1Co (CoAbsurd a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> Refl
 
 fromShift1KCo :: forall (a :: Nat). foreach (t :: KCo) -> fromDescKCo (shiftTm4 a (toDescKCo t)) :~: shiftKCo a t
@@ -399,12 +433,12 @@ fromShift1RCo (RCoSym a0) = case fromShift1RCo @a a0 of Refl -> Refl
 fromShift1RCo (RCoTrans a0 a1) = case fromShift1RCo @a a0 of Refl -> case fromShift1RCo @a a1 of Refl -> Refl
 fromShift1RCo (RCoSub a0) = case fromShift1Co @a a0 of Refl -> Refl
 fromShift1RCo (RCoNew _ a1) = case fromShift1Tys @a a1 of Refl -> Refl
-fromShift1RCo (RCoArr a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1RCo @a a1 of Refl -> case fromShift1RCo @a a2 of Refl -> Refl
+fromShift1RCo (RCoArr a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> case fromShift1RCo @a a2 of Refl -> case fromShift1RCo @a a3 of Refl -> Refl
 fromShift1RCo (RCoAll a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1K @a a1 of Refl -> case fromShift1RCo @(Succ a) a2 of Refl -> Refl
 fromShift1RCo (RCoAllD a0 a1 a2) = case fromShift1Co @a a0 of Refl -> case fromShift1KCo @a a1 of Refl -> case fromShift1RCo @(Succ a) a2 of Refl -> Refl
 fromShift1RCo (RCoExists _ a1) = case fromShift1RCo @a a1 of Refl -> Refl
-fromShift1RCo (RCoPi _ _ a2 a3) = case fromShift1Ty @a a2 of Refl -> case fromShift1RCo @(Succ a) a3 of Refl -> Refl
-fromShift1RCo (RCoPiD _ _ a2 a3) = case fromShift1Co @a a2 of Refl -> case fromShift1RCo @(Succ a) a3 of Refl -> Refl
+fromShift1RCo (RCoPi _ _ a2 a3 a4) = case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1RCo @(Succ a) a4 of Refl -> Refl
+fromShift1RCo (RCoPiD _ _ a2 a3 a4) = case fromShift1Co @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1RCo @(Succ a) a4 of Refl -> Refl
 fromShift1RCo (RCoCon _ a1) = case fromShift1RArgs @a a1 of Refl -> Refl
 fromShift1RCo (RCoApp a0 a1) = case fromShift1RCo @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> Refl
 fromShift1RCo (RCoDom a0) = case fromShift1RCo @a a0 of Refl -> Refl
@@ -427,34 +461,46 @@ fromShift1RArg (RANom a0) = case fromShift1Co @a a0 of Refl -> Refl
 fromShift1RArg (RARep a0) = case fromShift1RCo @a a0 of Refl -> Refl
 fromShift1RArg (RAPhant a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> Refl
 
+fromShift1SubMultCo :: forall (a :: Nat). foreach (t :: SubMultCo) -> fromDescSubMultCo (shiftTm4 a (toDescSubMultCo t)) :~: shiftSubMultCo a t
+fromShift1SubMultCo (SMCoRefl a0) = case fromShift1Ty @a a0 of Refl -> Refl
+fromShift1SubMultCo (SMCoOne a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> Refl
+fromShift1SubMultCo (SMCoArr a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1SubMultCo @a a2 of Refl -> case fromShift1SubMultCo @a a3 of Refl -> Refl
+fromShift1SubMultCo (SMCoAll a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1K @a a1 of Refl -> case fromShift1SubMultCo @(Succ a) a2 of Refl -> Refl
+fromShift1SubMultCo (SMCoPi _ a1 a2 a3) = case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1SubMultCo @(Succ a) a3 of Refl -> Refl
+fromShift1SubMultCo (SMCoTrans a0 a1) = case fromShift1SubMultCo @a a0 of Refl -> case fromShift1SubMultCo @a a1 of Refl -> Refl
+
 fromShift1E :: forall (a :: Nat). foreach (t :: Expr) -> fromDescE (shiftTm4 a (toDescE t)) :~: shiftE a t
 fromShift1E (EVar _) = Refl
 fromShift1E (EMatch _) = Refl
-fromShift1E (ELam a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @(Succ a) a1 of Refl -> Refl
-fromShift1E (ELamR _ a1 a2) = case fromShift1Ty @a a1 of Refl -> case fromShift1E @(Succ a) a2 of Refl -> Refl
+fromShift1E EMultOne = Refl
+fromShift1E EMultMany = Refl
+fromShift1E (EMultMul a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1E @a a1 of Refl -> Refl
+fromShift1E (ELam a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @(Succ a) a2 of Refl -> Refl
+fromShift1E (ELamR _ a1 a2 a3) = case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1E @(Succ a) a3 of Refl -> Refl
 fromShift1E (EApp a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1E @a a1 of Refl -> Refl
 fromShift1E (ETLam a0 a1) = case fromShift1K @a a0 of Refl -> case fromShift1E @(Succ a) a1 of Refl -> Refl
 fromShift1E (ETApp a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> Refl
 fromShift1E (ECoLam a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @(Succ a) a2 of Refl -> Refl
 fromShift1E (ECoLamR a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @(Succ a) a2 of Refl -> Refl
 fromShift1E (EPack a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> Refl
-fromShift1E (EUnpack a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1E @(Succ (Succ a)) a3 of Refl -> Refl
+fromShift1E (EUnpack a0 a1 a2 a3 a4) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1E @(Succ (Succ a)) a4 of Refl -> Refl
 fromShift1E (EObservedCase a0 a1 a2 a3 a4) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1Es @(Succ (Succ a)) a4 of Refl -> Refl
 fromShift1E (EObservedField a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1E @a a2 of Refl -> Refl
 fromShift1E (EPrivateField a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1E @a a2 of Refl -> Refl
 fromShift1E (EUnpackNested a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Es @(Succ (Succ a)) a3 of Refl -> Refl
 fromShift1E (EUnpackCase a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Es @(Succ a) a3 of Refl -> Refl
-fromShift1E (EUnpackPack a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1E @(Succ (Succ a)) a3 of Refl -> Refl
+fromShift1E (EUnpackPack a0 a1 a2 a3 a4) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1E @a a3 of Refl -> case fromShift1E @(Succ (Succ a)) a4 of Refl -> Refl
 fromShift1E (ECoApp a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> Refl
 fromShift1E (ECoAppR a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1RCo @a a1 of Refl -> Refl
 fromShift1E (ECast a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1Co @a a1 of Refl -> Refl
 fromShift1E (ECastR a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1RCo @a a1 of Refl -> Refl
+fromShift1E (ESubMult a0 a1) = case fromShift1E @a a0 of Refl -> case fromShift1SubMultCo @a a1 of Refl -> Refl
 fromShift1E (ECon _ _ a2 _ a4 a5 a6) = case fromShift1Tys @a a2 of Refl -> case fromShift1Tys @a a4 of Refl -> case fromShift1RArgs @a a5 of Refl -> case fromShift1Es @a a6 of Refl -> Refl
 fromShift1E (ECaseLit a0 a1 _ a3 a4) = case fromShift1E @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Es @(Succ a) a3 of Refl -> case fromShift1E @(Succ a) a4 of Refl -> Refl
-fromShift1E (ECase a0 a1 a2) = case fromShift1E @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1Es @a a2 of Refl -> Refl
+fromShift1E (ECase a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Ty @a a2 of Refl -> case fromShift1Es @a a3 of Refl -> Refl
 fromShift1E (ECaseMatch a0 a1 a2 a3) = case fromShift1E @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1E @a a3 of Refl -> Refl
-fromShift1E (ECaseR a0 a1 a2 a3 a4) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1Co @a a2 of Refl -> case fromShift1Ty @a a3 of Refl -> case fromShift1Es @a a4 of Refl -> Refl
-fromShift1E (ELet a0 a1 a2) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @a a1 of Refl -> case fromShift1E @(Succ a) a2 of Refl -> Refl
+fromShift1E (ECaseR a0 a1 a2 a3 a4 a5) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1Co @a a3 of Refl -> case fromShift1Ty @a a4 of Refl -> case fromShift1Es @a a5 of Refl -> Refl
+fromShift1E (ELet a0 a1 a2 a3) = case fromShift1Ty @a a0 of Refl -> case fromShift1Ty @a a1 of Refl -> case fromShift1E @a a2 of Refl -> case fromShift1E @(Succ a) a3 of Refl -> Refl
 fromShift1E (EFix a0 a1) = case fromShift1Ty @a a0 of Refl -> case fromShift1E @(Succ a) a1 of Refl -> Refl
 fromShift1E (ELit _) = Refl
 fromShift1E (ETy a0) = case fromShift1Ty @a a0 of Refl -> Refl
@@ -486,11 +532,15 @@ fromShift2K (KCoFun a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromS
 fromShift2Ty :: forall (a :: Nat) (b :: Nat). foreach (t :: Ty) -> fromDescTy (shiftTm4 a (shiftTm4 b (toDescTy t))) :~: shiftTy a (shiftTy b t)
 fromShift2Ty (TVar _) = Refl
 fromShift2Ty TMatchability = Refl
+fromShift2Ty TMultiplicity = Refl
+fromShift2Ty TMultOne = Refl
+fromShift2Ty TMultMany = Refl
+fromShift2Ty (TMultMul a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> Refl
 fromShift2Ty (THidden a0) = case fromShift2E @a @b a0 of Refl -> Refl
-fromShift2Ty (TArr a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> Refl
+fromShift2Ty (TArr a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> Refl
 fromShift2Ty (TAll a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2K @a @b a1 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Ty (TExists _ a1 a2) = case fromShift2K @a @b a1 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a2 of Refl -> Refl
-fromShift2Ty (TPi _ a1 a2) = case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2Ty (TPi _ a1 a2 a3) = case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a3 of Refl -> Refl
 fromShift2Ty (TCoArr a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Ty (TCoArrR a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Ty (TCon _) = Refl
@@ -518,18 +568,21 @@ fromShift2Co (CoPro _ _ a2 a3) = case fromShift2Tys @a @b a2 of Refl -> case fro
 fromShift2Co (CoStep a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> Refl
 fromShift2Co (CoNth _ a1) = case fromShift2Co @a @b a1 of Refl -> Refl
 fromShift2Co (CoCall a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2Cos @a @b a1 of Refl -> Refl
-fromShift2Co (CoCase a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Cos @a @b a2 of Refl -> Refl
-fromShift2Co (CoCaseR a0 a1 a2 a3 a4 a5) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2Co @a @b a4 of Refl -> case fromShift2Cos @a @b a5 of Refl -> Refl
+fromShift2Co (CoCase a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Cos @a @b a3 of Refl -> Refl
+fromShift2Co (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2Co @a @b a4 of Refl -> case fromShift2Co @a @b a5 of Refl -> case fromShift2Cos @a @b a6 of Refl -> Refl
 fromShift2Co (CoFieldR _ _ a2 a3 a4 a5) = case fromShift2Tys @a @b a2 of Refl -> case fromShift2RArgs @a @b a3 of Refl -> case fromShift2Es @a @b a4 of Refl -> case fromShift2RCo @a @b a5 of Refl -> Refl
 fromShift2Co (CoCoArrL a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
 fromShift2Co (CoCoArrR a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
 fromShift2Co (CoKindDom a0) = case fromShift2KCo @a @b a0 of Refl -> Refl
-fromShift2Co (CoArr a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> Refl
+fromShift2Co (CoMultMul a0 a1) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> Refl
+fromShift2Co (CoSelMult a0) = case fromShift2Co @a @b a0 of Refl -> Refl
+fromShift2Co (CoSelMultR a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
+fromShift2Co (CoArr a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> Refl
 fromShift2Co (CoAll a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2K @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Co (CoAllD a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2KCo @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Co (CoExists _ a1) = case fromShift2Co @a @b a1 of Refl -> Refl
-fromShift2Co (CoPi _ _ a2 a3) = case fromShift2Ty @a @b a2 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a3 of Refl -> Refl
-fromShift2Co (CoPiD _ _ a2 a3) = case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a3 of Refl -> Refl
+fromShift2Co (CoPi _ _ a2 a3 a4) = case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a4 of Refl -> Refl
+fromShift2Co (CoPiD _ _ a2 a3 a4) = case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a4 of Refl -> Refl
 fromShift2Co (CoCoArr a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Co (CoPiDom a0) = case fromShift2Co @a @b a0 of Refl -> Refl
 fromShift2Co (CoDom a0) = case fromShift2Co @a @b a0 of Refl -> Refl
@@ -539,12 +592,12 @@ fromShift2Co (CoInstR a0 a1) = case fromShift2Co @a @b a0 of Refl -> case fromSh
 fromShift2Co (CoCoInst a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> Refl
 fromShift2Co (CoGRefl a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> Refl
 fromShift2Co (CoGReflFun a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2KCo @a @b a1 of Refl -> Refl
-fromShift2Co (CoLam a0 a1) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a1 of Refl -> Refl
-fromShift2Co (CoLamR _ _ a2 a3) = case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a3 of Refl -> Refl
+fromShift2Co (CoLam a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2Co (CoLamR _ _ a2 a3 a4) = case fromShift2Ty @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a4 of Refl -> Refl
 fromShift2Co (CoTLam a0 a1) = case fromShift2KCo @a @b a0 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a1 of Refl -> Refl
 fromShift2Co (CoCoLam a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2Co (CoFix a0 a1) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a1 of Refl -> Refl
-fromShift2Co (CoLet a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2Co (CoLet a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @(Succ a) @(Succ b) a3 of Refl -> Refl
 fromShift2Co (CoAbsurd a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> Refl
 
 fromShift2KCo :: forall (a :: Nat) (b :: Nat). foreach (t :: KCo) -> fromDescKCo (shiftTm4 a (shiftTm4 b (toDescKCo t))) :~: shiftKCo a (shiftKCo b t)
@@ -565,12 +618,12 @@ fromShift2RCo (RCoSym a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
 fromShift2RCo (RCoTrans a0 a1) = case fromShift2RCo @a @b a0 of Refl -> case fromShift2RCo @a @b a1 of Refl -> Refl
 fromShift2RCo (RCoSub a0) = case fromShift2Co @a @b a0 of Refl -> Refl
 fromShift2RCo (RCoNew _ a1) = case fromShift2Tys @a @b a1 of Refl -> Refl
-fromShift2RCo (RCoArr a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2RCo @a @b a1 of Refl -> case fromShift2RCo @a @b a2 of Refl -> Refl
+fromShift2RCo (RCoArr a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> case fromShift2RCo @a @b a2 of Refl -> case fromShift2RCo @a @b a3 of Refl -> Refl
 fromShift2RCo (RCoAll a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2K @a @b a1 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2RCo (RCoAllD a0 a1 a2) = case fromShift2Co @a @b a0 of Refl -> case fromShift2KCo @a @b a1 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2RCo (RCoExists _ a1) = case fromShift2RCo @a @b a1 of Refl -> Refl
-fromShift2RCo (RCoPi _ _ a2 a3) = case fromShift2Ty @a @b a2 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a3 of Refl -> Refl
-fromShift2RCo (RCoPiD _ _ a2 a3) = case fromShift2Co @a @b a2 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a3 of Refl -> Refl
+fromShift2RCo (RCoPi _ _ a2 a3 a4) = case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a4 of Refl -> Refl
+fromShift2RCo (RCoPiD _ _ a2 a3 a4) = case fromShift2Co @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2RCo @(Succ a) @(Succ b) a4 of Refl -> Refl
 fromShift2RCo (RCoCon _ a1) = case fromShift2RArgs @a @b a1 of Refl -> Refl
 fromShift2RCo (RCoApp a0 a1) = case fromShift2RCo @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> Refl
 fromShift2RCo (RCoDom a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
@@ -593,34 +646,46 @@ fromShift2RArg (RANom a0) = case fromShift2Co @a @b a0 of Refl -> Refl
 fromShift2RArg (RARep a0) = case fromShift2RCo @a @b a0 of Refl -> Refl
 fromShift2RArg (RAPhant a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> Refl
 
+fromShift2SubMultCo :: forall (a :: Nat) (b :: Nat). foreach (t :: SubMultCo) -> fromDescSubMultCo (shiftTm4 a (shiftTm4 b (toDescSubMultCo t))) :~: shiftSubMultCo a (shiftSubMultCo b t)
+fromShift2SubMultCo (SMCoRefl a0) = case fromShift2Ty @a @b a0 of Refl -> Refl
+fromShift2SubMultCo (SMCoOne a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> Refl
+fromShift2SubMultCo (SMCoArr a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2SubMultCo @a @b a2 of Refl -> case fromShift2SubMultCo @a @b a3 of Refl -> Refl
+fromShift2SubMultCo (SMCoAll a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2K @a @b a1 of Refl -> case fromShift2SubMultCo @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2SubMultCo (SMCoPi _ a1 a2 a3) = case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2SubMultCo @(Succ a) @(Succ b) a3 of Refl -> Refl
+fromShift2SubMultCo (SMCoTrans a0 a1) = case fromShift2SubMultCo @a @b a0 of Refl -> case fromShift2SubMultCo @a @b a1 of Refl -> Refl
+
 fromShift2E :: forall (a :: Nat) (b :: Nat). foreach (t :: Expr) -> fromDescE (shiftTm4 a (shiftTm4 b (toDescE t))) :~: shiftE a (shiftE b t)
 fromShift2E (EVar _) = Refl
 fromShift2E (EMatch _) = Refl
-fromShift2E (ELam a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @(Succ a) @(Succ b) a1 of Refl -> Refl
-fromShift2E (ELamR _ a1 a2) = case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2E EMultOne = Refl
+fromShift2E EMultMany = Refl
+fromShift2E (EMultMul a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> Refl
+fromShift2E (ELam a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2E (ELamR _ a1 a2 a3) = case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2E @(Succ a) @(Succ b) a3 of Refl -> Refl
 fromShift2E (EApp a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> Refl
 fromShift2E (ETLam a0 a1) = case fromShift2K @a @b a0 of Refl -> case fromShift2E @(Succ a) @(Succ b) a1 of Refl -> Refl
 fromShift2E (ETApp a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> Refl
 fromShift2E (ECoLam a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2E (ECoLamR a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @(Succ a) @(Succ b) a2 of Refl -> Refl
 fromShift2E (EPack a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> Refl
-fromShift2E (EUnpack a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2E @(Succ (Succ a)) @(Succ (Succ b)) a3 of Refl -> Refl
+fromShift2E (EUnpack a0 a1 a2 a3 a4) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2E @(Succ (Succ a)) @(Succ (Succ b)) a4 of Refl -> Refl
 fromShift2E (EObservedCase a0 a1 a2 a3 a4) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2Es @(Succ (Succ a)) @(Succ (Succ b)) a4 of Refl -> Refl
 fromShift2E (EObservedField a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> Refl
 fromShift2E (EPrivateField a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> Refl
 fromShift2E (EUnpackNested a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Es @(Succ (Succ a)) @(Succ (Succ b)) a3 of Refl -> Refl
 fromShift2E (EUnpackCase a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Es @(Succ a) @(Succ b) a3 of Refl -> Refl
-fromShift2E (EUnpackPack a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2E @(Succ (Succ a)) @(Succ (Succ b)) a3 of Refl -> Refl
+fromShift2E (EUnpackPack a0 a1 a2 a3 a4) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2E @a @b a3 of Refl -> case fromShift2E @(Succ (Succ a)) @(Succ (Succ b)) a4 of Refl -> Refl
 fromShift2E (ECoApp a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> Refl
 fromShift2E (ECoAppR a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2RCo @a @b a1 of Refl -> Refl
 fromShift2E (ECast a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2Co @a @b a1 of Refl -> Refl
 fromShift2E (ECastR a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2RCo @a @b a1 of Refl -> Refl
+fromShift2E (ESubMult a0 a1) = case fromShift2E @a @b a0 of Refl -> case fromShift2SubMultCo @a @b a1 of Refl -> Refl
 fromShift2E (ECon _ _ a2 _ a4 a5 a6) = case fromShift2Tys @a @b a2 of Refl -> case fromShift2Tys @a @b a4 of Refl -> case fromShift2RArgs @a @b a5 of Refl -> case fromShift2Es @a @b a6 of Refl -> Refl
 fromShift2E (ECaseLit a0 a1 _ a3 a4) = case fromShift2E @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Es @(Succ a) @(Succ b) a3 of Refl -> case fromShift2E @(Succ a) @(Succ b) a4 of Refl -> Refl
-fromShift2E (ECase a0 a1 a2) = case fromShift2E @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2Es @a @b a2 of Refl -> Refl
+fromShift2E (ECase a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Ty @a @b a2 of Refl -> case fromShift2Es @a @b a3 of Refl -> Refl
 fromShift2E (ECaseMatch a0 a1 a2 a3) = case fromShift2E @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2E @a @b a3 of Refl -> Refl
-fromShift2E (ECaseR a0 a1 a2 a3 a4) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2Co @a @b a2 of Refl -> case fromShift2Ty @a @b a3 of Refl -> case fromShift2Es @a @b a4 of Refl -> Refl
-fromShift2E (ELet a0 a1 a2) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @a @b a1 of Refl -> case fromShift2E @(Succ a) @(Succ b) a2 of Refl -> Refl
+fromShift2E (ECaseR a0 a1 a2 a3 a4 a5) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2Co @a @b a3 of Refl -> case fromShift2Ty @a @b a4 of Refl -> case fromShift2Es @a @b a5 of Refl -> Refl
+fromShift2E (ELet a0 a1 a2 a3) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2Ty @a @b a1 of Refl -> case fromShift2E @a @b a2 of Refl -> case fromShift2E @(Succ a) @(Succ b) a3 of Refl -> Refl
 fromShift2E (EFix a0 a1) = case fromShift2Ty @a @b a0 of Refl -> case fromShift2E @(Succ a) @(Succ b) a1 of Refl -> Refl
 fromShift2E (ELit _) = Refl
 fromShift2E (ETy a0) = case fromShift2Ty @a @b a0 of Refl -> Refl
@@ -642,202 +707,270 @@ fromShift2Es :: forall (a :: Nat) (b :: Nat). foreach (ts :: List Expr) -> fromD
 fromShift2Es [] = Refl
 fromShift2Es (x : xs) = case fromShift2E @a @b x of Refl -> case fromShift2Es @a @b xs of Refl -> Refl
 
-toSubstVarTy :: foreach (s :: Repl) (m :: Maybe Nat) -> toDescTy (substVar s m) :~: substVar4 VTy (toDescRepl s) m
-toSubstVarTy _ (Just _) = Refl
-toSubstVarTy (Repl _ (RANom _) _) Nothing = Refl
-toSubstVarTy (Repl _ (RARep _) _) Nothing = Refl
-toSubstVarTy (Repl _ (RAPhant _ _) _) Nothing = Refl
+toSubstVarTyWith :: foreach (s :: Repl) (r :: Repl4 SynTag) (m :: Maybe Nat) -> toDescRepl s :~: r -> toDescTy (substVar s m) :~: substVar4 VTy r m
+toSubstVarTyWith _ _ (Just _) _ = Refl
+toSubstVarTyWith (Repl _ (RANom _) _) _ Nothing Refl = Refl
+toSubstVarTyWith (Repl _ (RARep _) _) _ Nothing Refl = Refl
+toSubstVarTyWith (Repl _ (RAPhant _ _) _) _ Nothing Refl = Refl
 
-toSubstVarCo :: foreach (s :: Repl) (m :: Maybe Nat) -> toDescCo (substCoVar s m) :~: substVar4 VCo (toDescRepl s) m
-toSubstVarCo _ (Just _) = Refl
-toSubstVarCo (Repl _ (RANom _) _) Nothing = Refl
-toSubstVarCo (Repl _ (RARep _) _) Nothing = Refl
-toSubstVarCo (Repl _ (RAPhant _ _) _) Nothing = Refl
+toSubstVarCoWith :: foreach (s :: Repl) (r :: Repl4 SynTag) (m :: Maybe Nat) -> toDescRepl s :~: r -> toDescCo (substCoVar s m) :~: substVar4 VCo r m
+toSubstVarCoWith _ _ (Just _) _ = Refl
+toSubstVarCoWith (Repl _ (RANom _) _) _ Nothing Refl = Refl
+toSubstVarCoWith (Repl _ (RARep _) _) _ Nothing Refl = Refl
+toSubstVarCoWith (Repl _ (RAPhant _ _) _) _ Nothing Refl = Refl
 
-toSubstVarRCo :: foreach (s :: Repl) (m :: Maybe Nat) -> toDescRCo (substRCoVar s m) :~: substVar4 VRCo (toDescRepl s) m
-toSubstVarRCo _ (Just _) = Refl
-toSubstVarRCo (Repl _ (RANom _) _) Nothing = Refl
-toSubstVarRCo (Repl _ (RARep _) _) Nothing = Refl
-toSubstVarRCo (Repl _ (RAPhant _ _) _) Nothing = Refl
+toSubstVarRCoWith :: foreach (s :: Repl) (r :: Repl4 SynTag) (m :: Maybe Nat) -> toDescRepl s :~: r -> toDescRCo (substRCoVar s m) :~: substVar4 VRCo r m
+toSubstVarRCoWith _ _ (Just _) _ = Refl
+toSubstVarRCoWith (Repl _ (RANom _) _) _ Nothing Refl = Refl
+toSubstVarRCoWith (Repl _ (RARep _) _) _ Nothing Refl = Refl
+toSubstVarRCoWith (Repl _ (RAPhant _ _) _) _ Nothing Refl = Refl
 
-toSubstVarE :: foreach (s :: Repl) (m :: Maybe Nat) -> toDescE (substEVar s m) :~: substVar4 VEx (toDescRepl s) m
-toSubstVarE _ (Just _) = Refl
-toSubstVarE (Repl _ (RANom _) _) Nothing = Refl
-toSubstVarE (Repl _ (RARep _) _) Nothing = Refl
-toSubstVarE (Repl _ (RAPhant _ _) _) Nothing = Refl
+toSubstVarEWith :: foreach (s :: Repl) (r :: Repl4 SynTag) (m :: Maybe Nat) -> toDescRepl s :~: r -> toDescE (substEVar s m) :~: substVar4 VEx r m
+toSubstVarEWith _ _ (Just _) _ = Refl
+toSubstVarEWith (Repl _ (RANom _) _) _ Nothing Refl = Refl
+toSubstVarEWith (Repl _ (RARep _) _) _ Nothing Refl = Refl
+toSubstVarEWith (Repl _ (RAPhant _ _) _) _ Nothing Refl = Refl
+
+-- | Shift a deferred replacement-translation proof under one binder.
+toShiftReplWith :: foreach (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> toDescRepl (shiftRepl Zero s) :~: shiftRepl4 Zero r
+toShiftReplWith s _ Refl = toShiftRepl Zero s
+
+-- | 'toDescK' commutes with 'substKind' (lazy in binder shifts).
+toSubstKWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: Kind) -> toDescK (substKind c s t) :~: substTm4 c r (toDescK t)
+toSubstKWith _ _ _ _ KType = Refl
+toSubstKWith _ _ _ _ (KUnboxed _) = Refl
+toSubstKWith c s r eqS (KTy a0) = case toSubstTyWith c s r eqS a0 of Refl -> Refl
+toSubstKWith c s r eqS (KFun a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKWith c s r eqS a1 of Refl -> case toSubstKWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstKWith c s r eqS (KCoFun a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstKWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+
+-- | 'toDescTy' commutes with 'substTy' (lazy in binder shifts).
+toSubstTyWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: Ty) -> toDescTy (substTy c s t) :~: substTm4 c r (toDescTy t)
+toSubstTyWith c s r eqS (TVar x) = toSubstVarTyWith s r (thick c x) eqS
+toSubstTyWith _ _ _ _ TMatchability = Refl
+toSubstTyWith _ _ _ _ TMultiplicity = Refl
+toSubstTyWith _ _ _ _ TMultOne = Refl
+toSubstTyWith _ _ _ _ TMultMany = Refl
+toSubstTyWith c s r eqS (TMultMul a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstTyWith c s r eqS (THidden a0) = case toSubstEWith c s r eqS a0 of Refl -> Refl
+toSubstTyWith c s r eqS (TArr a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> Refl
+toSubstTyWith c s r eqS (TAll a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKWith c s r eqS a1 of Refl -> case toSubstTyWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstTyWith c s r eqS (TExists _ a1 a2) = case toSubstKWith c s r eqS a1 of Refl -> case toSubstTyWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstTyWith c s r eqS (TPi _ a1 a2 a3) = case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstTyWith c s r eqS (TCoArr a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstTyWith c s r eqS (TCoArrR a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstTyWith _ _ _ _ (TCon _) = Refl
+toSubstTyWith c s r eqS (TFam _ a1) = case toSubstTysWith c s r eqS a1 of Refl -> Refl
+toSubstTyWith _ _ _ _ (TPrim _) = Refl
+toSubstTyWith c s r eqS (TApp a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstTyWith c s r eqS (TCast a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> Refl
+toSubstTyWith c s r eqS (TCApp a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstTyWith c s r eqS (TPro _ _ a2 a3) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstTysWith c s r eqS a3 of Refl -> Refl
+toSubstTyWith c s r eqS (TTm a0) = case toSubstEWith c s r eqS a0 of Refl -> Refl
+
+-- | 'toDescCo' commutes with 'substCo' (lazy in binder shifts).
+toSubstCoWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: Co) -> toDescCo (substCo c s t) :~: substTm4 c r (toDescCo t)
+toSubstCoWith c s r eqS (CoVar x) = toSubstVarCoWith s r (thick c x) eqS
+toSubstCoWith c s r eqS (CoRefl a0) = case toSubstTyWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoSym a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoTrans a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCon _ a1) = case toSubstCosWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoFamily _ _ a2 a3) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstTysWith c s r eqS a3 of Refl -> Refl
+toSubstCoWith c s r eqS (CoFamilyCong _ a1) = case toSubstCosWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoApp a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCApp a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoAppL a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoAppR a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoPro _ _ a2 a3) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstCosWith c s r eqS a3 of Refl -> Refl
+toSubstCoWith c s r eqS (CoStep a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoNth _ a1) = case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCall a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstCosWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCase a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCosWith c s r eqS a3 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> case toSubstCoWith c s r eqS a4 of Refl -> case toSubstCoWith c s r eqS a5 of Refl -> case toSubstCosWith c s r eqS a6 of Refl -> Refl
+toSubstCoWith c s r eqS (CoFieldR _ _ a2 a3 a4 a5) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstRArgsWith c s r eqS a3 of Refl -> case toSubstEsWith c s r eqS a4 of Refl -> case toSubstRCoWith c s r eqS a5 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCoArrL a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCoArrR a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoKindDom a0) = case toSubstKCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoMultMul a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoSelMult a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoSelMultR a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoArr a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> Refl
+toSubstCoWith c s r eqS (CoAll a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKWith c s r eqS a1 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoAllD a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoExists _ a1) = case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoPi _ _ a2 a3 a4) = case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstCoWith c s r eqS (CoPiD _ _ a2 a3 a4) = case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCoArr a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoPiDom a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoDom a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCod a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstCoWith c s r eqS (CoInst a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoInstR a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCoInst a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoGRefl a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoGReflFun a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoLam a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoLamR _ _ a2 a3 a4) = case toSubstTyWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstCoWith c s r eqS (CoTLam a0 a1) = case toSubstKCoWith c s r eqS a0 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoCoLam a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstCoWith c s r eqS (CoFix a0 a1) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a1 of Refl -> Refl
+toSubstCoWith c s r eqS (CoLet a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstCoWith c s r eqS (CoAbsurd a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstCoWith c s r eqS a2 of Refl -> Refl
+
+-- | 'toDescKCo' commutes with 'substKCo' (lazy in binder shifts).
+toSubstKCoWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: KCo) -> toDescKCo (substKCo c s t) :~: substTm4 c r (toDescKCo t)
+toSubstKCoWith c s r eqS (KCoRefl a0) = case toSubstKWith c s r eqS a0 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoSym a0) = case toSubstKCoWith c s r eqS a0 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoTrans a0 a1) = case toSubstKCoWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoTy a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoFunK a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> case toSubstKCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoCoFun a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstKCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstKCoWith c s r eqS (KCoAllDom a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+
+-- | 'toDescRCo' commutes with 'substRCo' (lazy in binder shifts).
+toSubstRCoWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: RCo) -> toDescRCo (substRCo c s t) :~: substTm4 c r (toDescRCo t)
+toSubstRCoWith c s r eqS (RCoVar x) = toSubstVarRCoWith s r (thick c x) eqS
+toSubstRCoWith c s r eqS (RCoRefl a0) = case toSubstTyWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoReplay a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstEWith c s r eqS a3 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoPackPush a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstRCoWith c s r eqS a3 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoSym a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoTrans a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstRCoWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoSub a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoNew _ a1) = case toSubstTysWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoArr a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> case toSubstRCoWith c s r eqS a2 of Refl -> case toSubstRCoWith c s r eqS a3 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoAll a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKWith c s r eqS a1 of Refl -> case toSubstRCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoAllD a0 a1 a2) = case toSubstCoWith c s r eqS a0 of Refl -> case toSubstKCoWith c s r eqS a1 of Refl -> case toSubstRCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoExists _ a1) = case toSubstRCoWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoPi _ _ a2 a3 a4) = case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> case toSubstRCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoPiD _ _ a2 a3 a4) = case toSubstCoWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> case toSubstRCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoCon _ a1) = case toSubstRArgsWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoApp a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoDom a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoCod a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoInst a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoInstK a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoInstArr a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoFunDom a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoFunInst a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoPiDom a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoInstR a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoCoInst a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoRCoArrL a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoRCoArrR a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoRCoInst a0 a1) = case toSubstRCoWith c s r eqS a0 of Refl -> case toSubstRCoWith c s r eqS a1 of Refl -> Refl
+toSubstRCoWith c s r eqS (RCoField _ _ a2 a3 a4 a5) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstRArgsWith c s r eqS a3 of Refl -> case toSubstEsWith c s r eqS a4 of Refl -> case toSubstRCoWith c s r eqS a5 of Refl -> Refl
+
+-- | 'toDescRArg' commutes with 'substRArg' (lazy in binder shifts).
+toSubstRArgWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: RArg) -> toDescRArg (substRArg c s t) :~: substTm4 c r (toDescRArg t)
+toSubstRArgWith c s r eqS (RANom a0) = case toSubstCoWith c s r eqS a0 of Refl -> Refl
+toSubstRArgWith c s r eqS (RARep a0) = case toSubstRCoWith c s r eqS a0 of Refl -> Refl
+toSubstRArgWith c s r eqS (RAPhant a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+
+-- | 'toDescSubMultCo' commutes with 'substSubMultCo' (lazy in binder shifts).
+toSubstSubMultCoWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: SubMultCo) -> toDescSubMultCo (substSubMultCo c s t) :~: substTm4 c r (toDescSubMultCo t)
+toSubstSubMultCoWith c s r eqS (SMCoRefl a0) = case toSubstTyWith c s r eqS a0 of Refl -> Refl
+toSubstSubMultCoWith c s r eqS (SMCoOne a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> Refl
+toSubstSubMultCoWith c s r eqS (SMCoArr a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstSubMultCoWith c s r eqS a2 of Refl -> case toSubstSubMultCoWith c s r eqS a3 of Refl -> Refl
+toSubstSubMultCoWith c s r eqS (SMCoAll a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstKWith c s r eqS a1 of Refl -> case toSubstSubMultCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstSubMultCoWith c s r eqS (SMCoPi _ a1 a2 a3) = case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstSubMultCoWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstSubMultCoWith c s r eqS (SMCoTrans a0 a1) = case toSubstSubMultCoWith c s r eqS a0 of Refl -> case toSubstSubMultCoWith c s r eqS a1 of Refl -> Refl
+
+-- | 'toDescE' commutes with 'substE' (lazy in binder shifts).
+toSubstEWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (t :: Expr) -> toDescE (substE c s t) :~: substTm4 c r (toDescE t)
+toSubstEWith c s r eqS (EVar x) = toSubstVarEWith s r (thick c x) eqS
+toSubstEWith _ _ _ _ (EMatch _) = Refl
+toSubstEWith _ _ _ _ EMultOne = Refl
+toSubstEWith _ _ _ _ EMultMany = Refl
+toSubstEWith c s r eqS (EMultMul a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ELam a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstEWith c s r eqS (ELamR _ a1 a2 a3) = case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstEWith c s r eqS (EApp a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ETLam a0 a1) = case toSubstKWith c s r eqS a0 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a1 of Refl -> Refl
+toSubstEWith c s r eqS (ETApp a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECoLam a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstEWith c s r eqS (ECoLamR a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a2 of Refl -> Refl
+toSubstEWith c s r eqS (EPack a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> Refl
+toSubstEWith c s r eqS (EUnpack a0 a1 a2 a3 a4) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> case toSubstEWith (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl4 Zero (shiftRepl4 Zero r)) (toShiftReplWith (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS)) a4 of Refl -> Refl
+toSubstEWith c s r eqS (EObservedCase a0 a1 a2 a3 a4) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstTyWith c s r eqS a3 of Refl -> case toSubstEsWith (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl4 Zero (shiftRepl4 Zero r)) (toShiftReplWith (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS)) a4 of Refl -> Refl
+toSubstEWith c s r eqS (EObservedField a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> Refl
+toSubstEWith c s r eqS (EPrivateField a0 a1 a2) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> Refl
+toSubstEWith c s r eqS (EUnpackNested a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEsWith (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl4 Zero (shiftRepl4 Zero r)) (toShiftReplWith (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS)) a3 of Refl -> Refl
+toSubstEWith c s r eqS (EUnpackCase a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEsWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstEWith c s r eqS (EUnpackPack a0 a1 a2 a3 a4) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEWith c s r eqS a3 of Refl -> case toSubstEWith (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl4 Zero (shiftRepl4 Zero r)) (toShiftReplWith (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS)) a4 of Refl -> Refl
+toSubstEWith c s r eqS (ECoApp a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECoAppR a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstRCoWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECast a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECastR a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstRCoWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ESubMult a0 a1) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstSubMultCoWith c s r eqS a1 of Refl -> Refl
+toSubstEWith c s r eqS (ECon _ _ a2 _ a4 a5 a6) = case toSubstTysWith c s r eqS a2 of Refl -> case toSubstTysWith c s r eqS a4 of Refl -> case toSubstRArgsWith c s r eqS a5 of Refl -> case toSubstEsWith c s r eqS a6 of Refl -> Refl
+toSubstEWith c s r eqS (ECaseLit a0 a1 _ a3 a4) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEsWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a4 of Refl -> Refl
+toSubstEWith c s r eqS (ECase a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith c s r eqS a1 of Refl -> case toSubstTyWith c s r eqS a2 of Refl -> case toSubstEsWith c s r eqS a3 of Refl -> Refl
+toSubstEWith c s r eqS (ECaseMatch a0 a1 a2 a3) = case toSubstEWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstEWith c s r eqS a3 of Refl -> Refl
+toSubstEWith c s r eqS (ECaseR a0 a1 a2 a3 a4 a5) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstCoWith c s r eqS a3 of Refl -> case toSubstTyWith c s r eqS a4 of Refl -> case toSubstEsWith c s r eqS a5 of Refl -> Refl
+toSubstEWith c s r eqS (ELet a0 a1 a2 a3) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstTyWith c s r eqS a1 of Refl -> case toSubstEWith c s r eqS a2 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a3 of Refl -> Refl
+toSubstEWith c s r eqS (EFix a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstEWith (Succ c) (shiftRepl Zero s) (shiftRepl4 Zero r) (toShiftReplWith s r eqS) a1 of Refl -> Refl
+toSubstEWith _ _ _ _ (ELit _) = Refl
+toSubstEWith c s r eqS (ETy a0) = case toSubstTyWith c s r eqS a0 of Refl -> Refl
+toSubstEWith c s r eqS (EAbsurd a0 a1) = case toSubstTyWith c s r eqS a0 of Refl -> case toSubstCoWith c s r eqS a1 of Refl -> Refl
+
+toSubstTysWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (ts :: List Ty) -> toDescTys (substTys c s ts) :~: substTms4 c r (toDescTys ts)
+toSubstTysWith _ _ _ _ [] = Refl
+toSubstTysWith c s r eqS (x : xs) = case toSubstTyWith c s r eqS x of Refl -> case toSubstTysWith c s r eqS xs of Refl -> Refl
+
+toSubstCosWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (ts :: List Co) -> toDescCos (substCos c s ts) :~: substTms4 c r (toDescCos ts)
+toSubstCosWith _ _ _ _ [] = Refl
+toSubstCosWith c s r eqS (x : xs) = case toSubstCoWith c s r eqS x of Refl -> case toSubstCosWith c s r eqS xs of Refl -> Refl
+
+toSubstRArgsWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (ts :: List RArg) -> toDescRArgs (substRArgs c s ts) :~: substTms4 c r (toDescRArgs ts)
+toSubstRArgsWith _ _ _ _ [] = Refl
+toSubstRArgsWith c s r eqS (x : xs) = case toSubstRArgWith c s r eqS x of Refl -> case toSubstRArgsWith c s r eqS xs of Refl -> Refl
+
+toSubstEsWith :: foreach (c :: Nat) (s :: Repl) (r :: Repl4 SynTag) -> toDescRepl s :~: r -> foreach (ts :: List Expr) -> toDescEs (substEs c s ts) :~: substTms4 c r (toDescEs ts)
+toSubstEsWith _ _ _ _ [] = Refl
+toSubstEsWith c s r eqS (x : xs) = case toSubstEWith c s r eqS x of Refl -> case toSubstEsWith c s r eqS xs of Refl -> Refl
 
 -- | 'toDescK' commutes with 'substKind'.
 toSubstK :: foreach (c :: Nat) (s :: Repl) (t :: Kind) -> toDescK (substKind c s t) :~: substTm4 c (toDescRepl s) (toDescK t)
-toSubstK _ _ KType = Refl
-toSubstK _ _ (KUnboxed _) = Refl
-toSubstK c s (KTy a0) = case toSubstTy c s a0 of Refl -> Refl
-toSubstK c s (KFun a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstK c s a1 of Refl -> case toSubstK (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstK c s (KCoFun a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstK (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
+toSubstK c s t = toSubstKWith c s (toDescRepl s) Refl t
 
 -- | 'toDescTy' commutes with 'substTy'.
 toSubstTy :: foreach (c :: Nat) (s :: Repl) (t :: Ty) -> toDescTy (substTy c s t) :~: substTm4 c (toDescRepl s) (toDescTy t)
-toSubstTy c s (TVar x) = toSubstVarTy s (thick c x)
-toSubstTy _ _ TMatchability = Refl
-toSubstTy c s (THidden a0) = case toSubstE c s a0 of Refl -> Refl
-toSubstTy c s (TArr a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstTy c s a2 of Refl -> Refl
-toSubstTy c s (TAll a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstK c s a1 of Refl -> case toSubstTy (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstTy c s (TExists _ a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstK c s a1 of Refl -> case toSubstTy (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstTy c s (TPi _ a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a1 of Refl -> case toSubstTy (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstTy c s (TCoArr a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstTy (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstTy c s (TCoArrR a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstTy (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstTy _ _ (TCon _) = Refl
-toSubstTy c s (TFam _ a1) = case toSubstTys c s a1 of Refl -> Refl
-toSubstTy _ _ (TPrim _) = Refl
-toSubstTy c s (TApp a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
-toSubstTy c s (TCast a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> Refl
-toSubstTy c s (TCApp a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstTy c s (TPro _ _ a2 a3) = case toSubstTys c s a2 of Refl -> case toSubstTys c s a3 of Refl -> Refl
-toSubstTy c s (TTm a0) = case toSubstE c s a0 of Refl -> Refl
+toSubstTy c s t = toSubstTyWith c s (toDescRepl s) Refl t
 
 -- | 'toDescCo' commutes with 'substCo'.
 toSubstCo :: foreach (c :: Nat) (s :: Repl) (t :: Co) -> toDescCo (substCo c s t) :~: substTm4 c (toDescRepl s) (toDescCo t)
-toSubstCo c s (CoVar x) = toSubstVarCo s (thick c x)
-toSubstCo c s (CoRefl a0) = case toSubstTy c s a0 of Refl -> Refl
-toSubstCo c s (CoSym a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoTrans a0 a1) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoCon _ a1) = case toSubstCos c s a1 of Refl -> Refl
-toSubstCo c s (CoFamily _ _ a2 a3) = case toSubstTys c s a2 of Refl -> case toSubstTys c s a3 of Refl -> Refl
-toSubstCo c s (CoFamilyCong _ a1) = case toSubstCos c s a1 of Refl -> Refl
-toSubstCo c s (CoApp a0 a1) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoCApp a0 a1 a2) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo c s a2 of Refl -> Refl
-toSubstCo c s (CoAppL a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoAppR a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoPro _ _ a2 a3) = case toSubstTys c s a2 of Refl -> case toSubstCos c s a3 of Refl -> Refl
-toSubstCo c s (CoStep a0 a1) = case toSubstE c s a0 of Refl -> case toSubstE c s a1 of Refl -> Refl
-toSubstCo c s (CoNth _ a1) = case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoCall a0 a1) = case toSubstE c s a0 of Refl -> case toSubstCos c s a1 of Refl -> Refl
-toSubstCo c s (CoCase a0 a1 a2) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCos c s a2 of Refl -> Refl
-toSubstCo c s (CoCaseR a0 a1 a2 a3 a4 a5) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo c s a2 of Refl -> case toSubstCo c s a3 of Refl -> case toSubstCo c s a4 of Refl -> case toSubstCos c s a5 of Refl -> Refl
-toSubstCo c s (CoFieldR _ _ a2 a3 a4 a5) = case toSubstTys c s a2 of Refl -> case toSubstRArgs c s a3 of Refl -> case toSubstEs c s a4 of Refl -> case toSubstRCo c s a5 of Refl -> Refl
-toSubstCo c s (CoCoArrL a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstCo c s (CoCoArrR a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstCo c s (CoKindDom a0) = case toSubstKCo c s a0 of Refl -> Refl
-toSubstCo c s (CoArr a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo c s a2 of Refl -> Refl
-toSubstCo c s (CoAll a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstK c s a1 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstCo c s (CoAllD a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstCo c s (CoExists _ a1) = case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoPi _ _ a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a2 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstCo c s (CoPiD _ _ a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a2 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstCo c s (CoCoArr a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstCo c s (CoPiDom a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoDom a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoCod a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstCo c s (CoInst a0 a1) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoInstR a0 a1) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoCoInst a0 a1 a2) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo c s a2 of Refl -> Refl
-toSubstCo c s (CoGRefl a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstCo c s (CoGReflFun a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> Refl
-toSubstCo c s (CoLam a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstCo c s (CoLamR _ _ a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a2 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstCo c s (CoTLam a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstKCo c s a0 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstCo c s (CoCoLam a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstCo c s (CoFix a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstCo c s (CoLet a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstCo c s (CoAbsurd a0 a1 a2) = case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstCo c s a2 of Refl -> Refl
+toSubstCo c s t = toSubstCoWith c s (toDescRepl s) Refl t
 
 -- | 'toDescKCo' commutes with 'substKCo'.
 toSubstKCo :: foreach (c :: Nat) (s :: Repl) (t :: KCo) -> toDescKCo (substKCo c s t) :~: substTm4 c (toDescRepl s) (toDescKCo t)
-toSubstKCo c s (KCoRefl a0) = case toSubstK c s a0 of Refl -> Refl
-toSubstKCo c s (KCoSym a0) = case toSubstKCo c s a0 of Refl -> Refl
-toSubstKCo c s (KCoTrans a0 a1) = case toSubstKCo c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> Refl
-toSubstKCo c s (KCoTy a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstKCo c s (KCoFunK a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> case toSubstKCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstKCo c s (KCoCoFun a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> case toSubstKCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstKCo c s (KCoAllDom a0) = case toSubstRCo c s a0 of Refl -> Refl
+toSubstKCo c s t = toSubstKCoWith c s (toDescRepl s) Refl t
 
 -- | 'toDescRCo' commutes with 'substRCo'.
 toSubstRCo :: foreach (c :: Nat) (s :: Repl) (t :: RCo) -> toDescRCo (substRCo c s t) :~: substTm4 c (toDescRepl s) (toDescRCo t)
-toSubstRCo c s (RCoVar x) = toSubstVarRCo s (thick c x)
-toSubstRCo c s (RCoRefl a0) = case toSubstTy c s a0 of Refl -> Refl
-toSubstRCo c s (RCoReplay a0 a1 a2 a3) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE c s a2 of Refl -> case toSubstE c s a3 of Refl -> Refl
-toSubstRCo c s (RCoPackPush a0 a1 a2 a3) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE c s a2 of Refl -> case toSubstRCo c s a3 of Refl -> Refl
-toSubstRCo c s (RCoSym a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoTrans a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstRCo c s a1 of Refl -> Refl
-toSubstRCo c s (RCoSub a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoNew _ a1) = case toSubstTys c s a1 of Refl -> Refl
-toSubstRCo c s (RCoArr a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstRCo c s a1 of Refl -> case toSubstRCo c s a2 of Refl -> Refl
-toSubstRCo c s (RCoAll a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstK c s a1 of Refl -> case toSubstRCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstRCo c s (RCoAllD a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a0 of Refl -> case toSubstKCo c s a1 of Refl -> case toSubstRCo (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstRCo c s (RCoExists _ a1) = case toSubstRCo c s a1 of Refl -> Refl
-toSubstRCo c s (RCoPi _ _ a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a2 of Refl -> case toSubstRCo (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstRCo c s (RCoPiD _ _ a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstCo c s a2 of Refl -> case toSubstRCo (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstRCo c s (RCoCon _ a1) = case toSubstRArgs c s a1 of Refl -> Refl
-toSubstRCo c s (RCoApp a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstRCo c s (RCoDom a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoCod a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoInst a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
-toSubstRCo c s (RCoInstK a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
-toSubstRCo c s (RCoInstArr a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
-toSubstRCo c s (RCoFunDom a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoFunInst a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstE c s a1 of Refl -> Refl
-toSubstRCo c s (RCoPiDom a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoInstR a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstE c s a1 of Refl -> Refl
-toSubstRCo c s (RCoCoInst a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstRCo c s (RCoRCoArrL a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoRCoArrR a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRCo c s (RCoRCoInst a0 a1) = case toSubstRCo c s a0 of Refl -> case toSubstRCo c s a1 of Refl -> Refl
-toSubstRCo c s (RCoField _ _ a2 a3 a4 a5) = case toSubstTys c s a2 of Refl -> case toSubstRArgs c s a3 of Refl -> case toSubstEs c s a4 of Refl -> case toSubstRCo c s a5 of Refl -> Refl
+toSubstRCo c s t = toSubstRCoWith c s (toDescRepl s) Refl t
 
 -- | 'toDescRArg' commutes with 'substRArg'.
 toSubstRArg :: foreach (c :: Nat) (s :: Repl) (t :: RArg) -> toDescRArg (substRArg c s t) :~: substTm4 c (toDescRepl s) (toDescRArg t)
-toSubstRArg c s (RANom a0) = case toSubstCo c s a0 of Refl -> Refl
-toSubstRArg c s (RARep a0) = case toSubstRCo c s a0 of Refl -> Refl
-toSubstRArg c s (RAPhant a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
+toSubstRArg c s t = toSubstRArgWith c s (toDescRepl s) Refl t
+
+-- | 'toDescSubMultCo' commutes with 'substSubMultCo'.
+toSubstSubMultCo :: foreach (c :: Nat) (s :: Repl) (t :: SubMultCo) -> toDescSubMultCo (substSubMultCo c s t) :~: substTm4 c (toDescRepl s) (toDescSubMultCo t)
+toSubstSubMultCo c s t = toSubstSubMultCoWith c s (toDescRepl s) Refl t
 
 -- | 'toDescE' commutes with 'substE'.
 toSubstE :: foreach (c :: Nat) (s :: Repl) (t :: Expr) -> toDescE (substE c s t) :~: substTm4 c (toDescRepl s) (toDescE t)
-toSubstE c s (EVar x) = toSubstVarE s (thick c x)
-toSubstE _ _ (EMatch _) = Refl
-toSubstE c s (ELam a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstE c s (ELamR _ a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstE c s (EApp a0 a1) = case toSubstE c s a0 of Refl -> case toSubstE c s a1 of Refl -> Refl
-toSubstE c s (ETLam a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstK c s a0 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstE c s (ETApp a0 a1) = case toSubstE c s a0 of Refl -> case toSubstTy c s a1 of Refl -> Refl
-toSubstE c s (ECoLam a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstE c s (ECoLamR a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstE c s (EPack a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE c s a2 of Refl -> Refl
-toSubstE c s (EUnpack a0 a1 a2 a3) = case toShiftRepl Zero s of Refl -> case toShiftRepl Zero (shiftRepl Zero s) of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstTy c s a2 of Refl -> case toSubstE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 of Refl -> Refl
-toSubstE c s (EObservedCase a0 a1 a2 a3 a4) = case toShiftRepl Zero s of Refl -> case toShiftRepl Zero (shiftRepl Zero s) of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstE c s a2 of Refl -> case toSubstTy c s a3 of Refl -> case toSubstEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a4 of Refl -> Refl
-toSubstE c s (EObservedField a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstE c s a2 of Refl -> Refl
-toSubstE c s (EPrivateField a0 a1 a2) = case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstE c s a2 of Refl -> Refl
-toSubstE c s (EUnpackNested a0 a1 a2 a3) = case toShiftRepl Zero s of Refl -> case toShiftRepl Zero (shiftRepl Zero s) of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstTy c s a2 of Refl -> case toSubstEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 of Refl -> Refl
-toSubstE c s (EUnpackCase a0 a1 a2 a3) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstTy c s a2 of Refl -> case toSubstEs (Succ c) (shiftRepl Zero s) a3 of Refl -> Refl
-toSubstE c s (EUnpackPack a0 a1 a2 a3) = case toShiftRepl Zero s of Refl -> case toShiftRepl Zero (shiftRepl Zero s) of Refl -> case toSubstTy c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE c s a2 of Refl -> case toSubstE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 of Refl -> Refl
-toSubstE c s (ECoApp a0 a1) = case toSubstE c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstE c s (ECoAppR a0 a1) = case toSubstE c s a0 of Refl -> case toSubstRCo c s a1 of Refl -> Refl
-toSubstE c s (ECast a0 a1) = case toSubstE c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
-toSubstE c s (ECastR a0 a1) = case toSubstE c s a0 of Refl -> case toSubstRCo c s a1 of Refl -> Refl
-toSubstE c s (ECon _ _ a2 _ a4 a5 a6) = case toSubstTys c s a2 of Refl -> case toSubstTys c s a4 of Refl -> case toSubstRArgs c s a5 of Refl -> case toSubstEs c s a6 of Refl -> Refl
-toSubstE c s (ECaseLit a0 a1 _ a3 a4) = case toShiftRepl Zero s of Refl -> case toSubstE c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstEs (Succ c) (shiftRepl Zero s) a3 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a4 of Refl -> Refl
-toSubstE c s (ECase a0 a1 a2) = case toSubstE c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstEs c s a2 of Refl -> Refl
-toSubstE c s (ECaseMatch a0 a1 a2 a3) = case toSubstE c s a0 of Refl -> case toSubstTy c s a1 of Refl -> case toSubstE c s a2 of Refl -> case toSubstE c s a3 of Refl -> Refl
-toSubstE c s (ECaseR a0 a1 a2 a3 a4) = case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstCo c s a2 of Refl -> case toSubstTy c s a3 of Refl -> case toSubstEs c s a4 of Refl -> Refl
-toSubstE c s (ELet a0 a1 a2) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE c s a1 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a2 of Refl -> Refl
-toSubstE c s (EFix a0 a1) = case toShiftRepl Zero s of Refl -> case toSubstTy c s a0 of Refl -> case toSubstE (Succ c) (shiftRepl Zero s) a1 of Refl -> Refl
-toSubstE _ _ (ELit _) = Refl
-toSubstE c s (ETy a0) = case toSubstTy c s a0 of Refl -> Refl
-toSubstE c s (EAbsurd a0 a1) = case toSubstTy c s a0 of Refl -> case toSubstCo c s a1 of Refl -> Refl
+toSubstE c s t = toSubstEWith c s (toDescRepl s) Refl t
 
 toSubstTys :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> toDescTys (substTys c s ts) :~: substTms4 c (toDescRepl s) (toDescTys ts)
-toSubstTys _ _ [] = Refl
-toSubstTys c s (x : xs) = case toSubstTy c s x of Refl -> case toSubstTys c s xs of Refl -> Refl
+toSubstTys c s ts = toSubstTysWith c s (toDescRepl s) Refl ts
 
 toSubstCos :: foreach (c :: Nat) (s :: Repl) (ts :: List Co) -> toDescCos (substCos c s ts) :~: substTms4 c (toDescRepl s) (toDescCos ts)
-toSubstCos _ _ [] = Refl
-toSubstCos c s (x : xs) = case toSubstCo c s x of Refl -> case toSubstCos c s xs of Refl -> Refl
+toSubstCos c s ts = toSubstCosWith c s (toDescRepl s) Refl ts
 
 toSubstRArgs :: foreach (c :: Nat) (s :: Repl) (ts :: List RArg) -> toDescRArgs (substRArgs c s ts) :~: substTms4 c (toDescRepl s) (toDescRArgs ts)
-toSubstRArgs _ _ [] = Refl
-toSubstRArgs c s (x : xs) = case toSubstRArg c s x of Refl -> case toSubstRArgs c s xs of Refl -> Refl
+toSubstRArgs c s ts = toSubstRArgsWith c s (toDescRepl s) Refl ts
 
 toSubstEs :: foreach (c :: Nat) (s :: Repl) (ts :: List Expr) -> toDescEs (substEs c s ts) :~: substTms4 c (toDescRepl s) (toDescEs ts)
-toSubstEs _ _ [] = Refl
-toSubstEs c s (x : xs) = case toSubstE c s x of Refl -> case toSubstEs c s xs of Refl -> Refl
+toSubstEs c s ts = toSubstEsWith c s (toDescRepl s) Refl ts
 
 -- | 'toDescRepl' commutes with 'substRepl'.
 toSubstRepl :: foreach (c :: Nat) (s :: Repl) (r :: Repl) -> toDescRepl (substRepl c s r) :~: substRepl4 c (toDescRepl s) (toDescRepl r)
@@ -860,11 +993,15 @@ fromSubstFreshK (KCoFun a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 
 fromSubstFreshTy :: forall (c :: Nat) (s :: Repl). foreach (t :: Ty) -> FreshTm4 c (toDescTy t) -> fromDescTy (substTm4 c DummyRepl4 (toDescTy t)) :~: substTy c s t
 fromSubstFreshTy (TVar _) (FrVar4 n) = case neqThick4 n of Thicked4 Refl -> Refl
 fromSubstFreshTy TMatchability (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshTy TMultiplicity (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshTy TMultOne (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshTy TMultMany (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshTy (TMultMul a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> Refl
 fromSubstFreshTy (THidden a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshE @c @s a0 p0 of Refl -> Refl
-fromSubstFreshTy (TArr a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> Refl
+fromSubstFreshTy (TArr a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> Refl
 fromSubstFreshTy (TAll a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshK @c @s a1 p1 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshTy (TExists _ a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4)))) = case fromSubstFreshK @c @s a1 p1 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
-fromSubstFreshTy (TPi _ a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshTy (TPi _ a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
 fromSubstFreshTy (TCoArr a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshTy (TCoArrR a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshTy (TCon _) (FrCon4 (FrArgsNil4)) = Refl
@@ -892,18 +1029,21 @@ fromSubstFreshCo (CoPro _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrMany4 p2) (FrArgsCons
 fromSubstFreshCo (CoStep a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> Refl
 fromSubstFreshCo (CoNth _ a1) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsNil4))) = case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshCo (CoCall a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrMany4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshCos @c @s a1 p1 of Refl -> Refl
-fromSubstFreshCo (CoCase a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrMany4 p2) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCos @c @s a2 p2 of Refl -> Refl
-fromSubstFreshCo (CoCaseR a0 a1 a2 a3 a4 a5) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) (FrArgsCons4 (FrMany4 p5) (FrArgsNil4)))))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshCo @c @s a4 p4 of Refl -> case fromSubstFreshCos @c @s a5 p5 of Refl -> Refl
+fromSubstFreshCo (CoCase a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrMany4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCos @c @s a3 p3 of Refl -> Refl
+fromSubstFreshCo (CoCaseR a0 a1 a2 a3 a4 a5 a6) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) (FrArgsCons4 (FrOne4 p5) (FrArgsCons4 (FrMany4 p6) (FrArgsNil4))))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshCo @c @s a4 p4 of Refl -> case fromSubstFreshCo @c @s a5 p5 of Refl -> case fromSubstFreshCos @c @s a6 p6 of Refl -> Refl
 fromSubstFreshCo (CoFieldR _ _ a2 a3 a4 a5) (FrCon4 (FrArgsCons4 (FrMany4 p2) (FrArgsCons4 (FrMany4 p3) (FrArgsCons4 (FrMany4 p4) (FrArgsCons4 (FrOne4 p5) (FrArgsNil4)))))) = case fromSubstFreshTys @c @s a2 p2 of Refl -> case fromSubstFreshRArgs @c @s a3 p3 of Refl -> case fromSubstFreshEs @c @s a4 p4 of Refl -> case fromSubstFreshRCo @c @s a5 p5 of Refl -> Refl
 fromSubstFreshCo (CoCoArrL a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> Refl
 fromSubstFreshCo (CoCoArrR a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> Refl
 fromSubstFreshCo (CoKindDom a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshKCo @c @s a0 p0 of Refl -> Refl
-fromSubstFreshCo (CoArr a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> Refl
+fromSubstFreshCo (CoMultMul a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
+fromSubstFreshCo (CoSelMult a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> Refl
+fromSubstFreshCo (CoSelMultR a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> Refl
+fromSubstFreshCo (CoArr a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> Refl
 fromSubstFreshCo (CoAll a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshK @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshCo (CoAllD a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshKCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshCo (CoExists _ a1) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsNil4))) = case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
-fromSubstFreshCo (CoPi _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
-fromSubstFreshCo (CoPiD _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
+fromSubstFreshCo (CoPi _ _ a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
+fromSubstFreshCo (CoPiD _ _ a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
 fromSubstFreshCo (CoCoArr a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshCo (CoPiDom a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> Refl
 fromSubstFreshCo (CoDom a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> Refl
@@ -913,12 +1053,12 @@ fromSubstFreshCo (CoInstR a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (
 fromSubstFreshCo (CoCoInst a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> Refl
 fromSubstFreshCo (CoGRefl a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshCo (CoGReflFun a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshKCo @c @s a1 p1 of Refl -> Refl
-fromSubstFreshCo (CoLam a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
-fromSubstFreshCo (CoLamR _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
+fromSubstFreshCo (CoLam a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshCo (CoLamR _ _ a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
 fromSubstFreshCo (CoTLam a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshKCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
 fromSubstFreshCo (CoCoLam a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshCo (CoFix a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
-fromSubstFreshCo (CoLet a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshCo (CoLet a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
 fromSubstFreshCo (CoAbsurd a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> Refl
 
 fromSubstFreshKCo :: forall (c :: Nat) (s :: Repl). foreach (t :: KCo) -> FreshTm4 c (toDescKCo t) -> fromDescKCo (substTm4 c DummyRepl4 (toDescKCo t)) :~: substKCo c s t
@@ -939,12 +1079,12 @@ fromSubstFreshRCo (RCoSym a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = 
 fromSubstFreshRCo (RCoTrans a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> case fromSubstFreshRCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshRCo (RCoSub a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> Refl
 fromSubstFreshRCo (RCoNew _ a1) (FrCon4 (FrArgsCons4 (FrMany4 p1) (FrArgsNil4))) = case fromSubstFreshTys @c @s a1 p1 of Refl -> Refl
-fromSubstFreshRCo (RCoArr a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshRCo @c @s a1 p1 of Refl -> case fromSubstFreshRCo @c @s a2 p2 of Refl -> Refl
+fromSubstFreshRCo (RCoArr a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> case fromSubstFreshRCo @c @s a2 p2 of Refl -> case fromSubstFreshRCo @c @s a3 p3 of Refl -> Refl
 fromSubstFreshRCo (RCoAll a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshK @c @s a1 p1 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshRCo (RCoAllD a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a0 p0 of Refl -> case fromSubstFreshKCo @c @s a1 p1 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshRCo (RCoExists _ a1) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a1 p1 of Refl -> Refl
-fromSubstFreshRCo (RCoPi _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
-fromSubstFreshRCo (RCoPiD _ _ a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))) = case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
+fromSubstFreshRCo (RCoPi _ _ a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
+fromSubstFreshRCo (RCoPiD _ _ a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4))))) = case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshRCo @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
 fromSubstFreshRCo (RCoCon _ a1) (FrCon4 (FrArgsCons4 (FrMany4 p1) (FrArgsNil4))) = case fromSubstFreshRArgs @c @s a1 p1 of Refl -> Refl
 fromSubstFreshRCo (RCoApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshRCo (RCoDom a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> Refl
@@ -967,34 +1107,46 @@ fromSubstFreshRArg (RANom a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = 
 fromSubstFreshRArg (RARep a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshRCo @c @s a0 p0 of Refl -> Refl
 fromSubstFreshRArg (RAPhant a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> Refl
 
+fromSubstFreshSubMultCo :: forall (c :: Nat) (s :: Repl). foreach (t :: SubMultCo) -> FreshTm4 c (toDescSubMultCo t) -> fromDescSubMultCo (substTm4 c DummyRepl4 (toDescSubMultCo t)) :~: substSubMultCo c s t
+fromSubstFreshSubMultCo (SMCoRefl a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> Refl
+fromSubstFreshSubMultCo (SMCoOne a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> Refl
+fromSubstFreshSubMultCo (SMCoArr a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshSubMultCo @c @s a2 p2 of Refl -> case fromSubstFreshSubMultCo @c @s a3 p3 of Refl -> Refl
+fromSubstFreshSubMultCo (SMCoAll a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshK @c @s a1 p1 of Refl -> case fromSubstFreshSubMultCo @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshSubMultCo (SMCoPi _ a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshSubMultCo @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
+fromSubstFreshSubMultCo (SMCoTrans a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshSubMultCo @c @s a0 p0 of Refl -> case fromSubstFreshSubMultCo @c @s a1 p1 of Refl -> Refl
+
 fromSubstFreshE :: forall (c :: Nat) (s :: Repl). foreach (t :: Expr) -> FreshTm4 c (toDescE t) -> fromDescE (substTm4 c DummyRepl4 (toDescE t)) :~: substE c s t
 fromSubstFreshE (EVar _) (FrVar4 n) = case neqThick4 n of Thicked4 Refl -> Refl
 fromSubstFreshE (EMatch _) (FrCon4 (FrArgsNil4)) = Refl
-fromSubstFreshE (ELam a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
-fromSubstFreshE (ELamR _ a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshE EMultOne (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshE EMultMany (FrCon4 (FrArgsNil4)) = Refl
+fromSubstFreshE (EMultMul a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> Refl
+fromSubstFreshE (ELam a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshE (ELamR _ a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
 fromSubstFreshE (EApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ETLam a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshK @c @s a0 p0 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
 fromSubstFreshE (ETApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ECoLam a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshE (ECoLamR a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
 fromSubstFreshE (EPack a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> Refl
-fromSubstFreshE (EUnpack a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrOne4 p3))) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshE @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a3 p3 of Refl -> Refl
+fromSubstFreshE (EUnpack a0 a1 a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrOne4 p4))) (FrArgsNil4))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshE @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a4 p4 of Refl -> Refl
 fromSubstFreshE (EObservedCase a0 a1 a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrMany4 p4))) (FrArgsNil4))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshEs @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a4 p4 of Refl -> Refl
 fromSubstFreshE (EObservedField a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> Refl
 fromSubstFreshE (EPrivateField a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> Refl
 fromSubstFreshE (EUnpackNested a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrMany4 p3))) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshEs @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a3 p3 of Refl -> Refl
 fromSubstFreshE (EUnpackCase a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrMany4 p3)) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshEs @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
-fromSubstFreshE (EUnpackPack a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrOne4 p3))) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshE @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a3 p3 of Refl -> Refl
+fromSubstFreshE (EUnpackPack a0 a1 a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrUnder4 (FrUnder4 (FrOne4 p4))) (FrArgsNil4))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshE @c @s a3 p3 of Refl -> case fromSubstFreshE @(Succ (Succ c)) @(shiftRepl Zero (shiftRepl Zero s)) a4 p4 of Refl -> Refl
 fromSubstFreshE (ECoApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ECoAppR a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshRCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ECast a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ECastR a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshRCo @c @s a1 p1 of Refl -> Refl
+fromSubstFreshE (ESubMult a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsNil4)))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshSubMultCo @c @s a1 p1 of Refl -> Refl
 fromSubstFreshE (ECon _ _ a2 _ a4 a5 a6) (FrCon4 (FrArgsCons4 (FrMany4 p2) (FrArgsCons4 (FrMany4 p4) (FrArgsCons4 (FrMany4 p5) (FrArgsCons4 (FrMany4 p6) (FrArgsNil4)))))) = case fromSubstFreshTys @c @s a2 p2 of Refl -> case fromSubstFreshTys @c @s a4 p4 of Refl -> case fromSubstFreshRArgs @c @s a5 p5 of Refl -> case fromSubstFreshEs @c @s a6 p6 of Refl -> Refl
 fromSubstFreshE (ECaseLit a0 a1 _ a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrMany4 p3)) (FrArgsCons4 (FrUnder4 (FrOne4 p4)) (FrArgsNil4)))))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshEs @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a4 p4 of Refl -> Refl
-fromSubstFreshE (ECase a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrMany4 p2) (FrArgsNil4))))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshEs @c @s a2 p2 of Refl -> Refl
+fromSubstFreshE (ECase a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrMany4 p3) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshTy @c @s a2 p2 of Refl -> case fromSubstFreshEs @c @s a3 p3 of Refl -> Refl
 fromSubstFreshE (ECaseMatch a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsNil4)))))) = case fromSubstFreshE @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshE @c @s a3 p3 of Refl -> Refl
-fromSubstFreshE (ECaseR a0 a1 a2 a3 a4) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrMany4 p4) (FrArgsNil4))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshCo @c @s a2 p2 of Refl -> case fromSubstFreshTy @c @s a3 p3 of Refl -> case fromSubstFreshEs @c @s a4 p4 of Refl -> Refl
-fromSubstFreshE (ELet a0 a1 a2) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) (FrArgsNil4))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @c @s a1 p1 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a2 p2 of Refl -> Refl
+fromSubstFreshE (ECaseR a0 a1 a2 a3 a4 a5) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) (FrArgsCons4 (FrOne4 p4) (FrArgsCons4 (FrMany4 p5) (FrArgsNil4)))))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshCo @c @s a3 p3 of Refl -> case fromSubstFreshTy @c @s a4 p4 of Refl -> case fromSubstFreshEs @c @s a5 p5 of Refl -> Refl
+fromSubstFreshE (ELet a0 a1 a2 a3) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrUnder4 (FrOne4 p3)) (FrArgsNil4)))))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshTy @c @s a1 p1 of Refl -> case fromSubstFreshE @c @s a2 p2 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a3 p3 of Refl -> Refl
 fromSubstFreshE (EFix a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) (FrArgsNil4)))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> case fromSubstFreshE @(Succ c) @(shiftRepl Zero s) a1 p1 of Refl -> Refl
 fromSubstFreshE (ELit _) (FrCon4 (FrArgsNil4)) = Refl
 fromSubstFreshE (ETy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsNil4))) = case fromSubstFreshTy @c @s a0 p0 of Refl -> Refl
@@ -1026,11 +1178,15 @@ toSubstParamsDK d ts (KCoFun a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -
 toSubstParamsDTy :: foreach (d :: Nat) (ts :: List Arg) (t :: Ty) -> toDescTy (substParamsD d ts t) :~: substParamsTm4 d ts (toDescTy t)
 toSubstParamsDTy _ _ (TVar _) = Refl
 toSubstParamsDTy _ _ TMatchability = Refl
+toSubstParamsDTy _ _ TMultiplicity = Refl
+toSubstParamsDTy _ _ TMultOne = Refl
+toSubstParamsDTy _ _ TMultMany = Refl
+toSubstParamsDTy d ts (TMultMul a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> Refl
 toSubstParamsDTy d ts (THidden a0) = case toSubstParamsDE d ts a0 of Refl -> Refl
-toSubstParamsDTy d ts (TArr a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> Refl
+toSubstParamsDTy d ts (TArr a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> Refl
 toSubstParamsDTy d ts (TAll a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDK d ts a1 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDTy d ts (TExists _ a1 a2) = case toSubstParamsDK d ts a1 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
-toSubstParamsDTy d ts (TPi _ a1 a2) = case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDTy d ts (TPi _ a1 a2 a3) = case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
 toSubstParamsDTy d ts (TCoArr a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDTy d ts (TCoArrR a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDTy _ _ (TCon _) = Refl
@@ -1058,18 +1214,21 @@ toSubstParamsDCo d ts (CoPro _ _ a2 a3) = case toSubstParamsDTys d ts a2 of Refl
 toSubstParamsDCo d ts (CoStep a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> Refl
 toSubstParamsDCo d ts (CoNth _ a1) = case toSubstParamsDCo d ts a1 of Refl -> Refl
 toSubstParamsDCo d ts (CoCall a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDCos d ts a1 of Refl -> Refl
-toSubstParamsDCo d ts (CoCase a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCos d ts a2 of Refl -> Refl
-toSubstParamsDCo d ts (CoCaseR a0 a1 a2 a3 a4 a5) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDCo d ts a4 of Refl -> case toSubstParamsDCos d ts a5 of Refl -> Refl
+toSubstParamsDCo d ts (CoCase a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCos d ts a3 of Refl -> Refl
+toSubstParamsDCo d ts (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDCo d ts a4 of Refl -> case toSubstParamsDCo d ts a5 of Refl -> case toSubstParamsDCos d ts a6 of Refl -> Refl
 toSubstParamsDCo d ts (CoFieldR _ _ a2 a3 a4 a5) = case toSubstParamsDTys d ts a2 of Refl -> case toSubstParamsDRArgs d ts a3 of Refl -> case toSubstParamsDEs d ts a4 of Refl -> case toSubstParamsDRCo d ts a5 of Refl -> Refl
 toSubstParamsDCo d ts (CoCoArrL a0) = case toSubstParamsDRCo d ts a0 of Refl -> Refl
 toSubstParamsDCo d ts (CoCoArrR a0) = case toSubstParamsDRCo d ts a0 of Refl -> Refl
 toSubstParamsDCo d ts (CoKindDom a0) = case toSubstParamsDKCo d ts a0 of Refl -> Refl
-toSubstParamsDCo d ts (CoArr a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> Refl
+toSubstParamsDCo d ts (CoMultMul a0 a1) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> Refl
+toSubstParamsDCo d ts (CoSelMult a0) = case toSubstParamsDCo d ts a0 of Refl -> Refl
+toSubstParamsDCo d ts (CoSelMultR a0) = case toSubstParamsDRCo d ts a0 of Refl -> Refl
+toSubstParamsDCo d ts (CoArr a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> Refl
 toSubstParamsDCo d ts (CoAll a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDK d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDCo d ts (CoAllD a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDKCo d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDCo d ts (CoExists _ a1) = case toSubstParamsDCo d ts a1 of Refl -> Refl
-toSubstParamsDCo d ts (CoPi _ _ a2 a3) = case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
-toSubstParamsDCo d ts (CoPiD _ _ a2 a3) = case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
+toSubstParamsDCo d ts (CoPi _ _ a2 a3 a4) = case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
+toSubstParamsDCo d ts (CoPiD _ _ a2 a3 a4) = case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
 toSubstParamsDCo d ts (CoCoArr a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDCo d ts (CoPiDom a0) = case toSubstParamsDCo d ts a0 of Refl -> Refl
 toSubstParamsDCo d ts (CoDom a0) = case toSubstParamsDCo d ts a0 of Refl -> Refl
@@ -1079,12 +1238,12 @@ toSubstParamsDCo d ts (CoInstR a0 a1) = case toSubstParamsDCo d ts a0 of Refl ->
 toSubstParamsDCo d ts (CoCoInst a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> Refl
 toSubstParamsDCo d ts (CoGRefl a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> Refl
 toSubstParamsDCo d ts (CoGReflFun a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDKCo d ts a1 of Refl -> Refl
-toSubstParamsDCo d ts (CoLam a0 a1) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
-toSubstParamsDCo d ts (CoLamR _ _ a2 a3) = case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
+toSubstParamsDCo d ts (CoLam a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDCo d ts (CoLamR _ _ a2 a3 a4) = case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
 toSubstParamsDCo d ts (CoTLam a0 a1) = case toSubstParamsDKCo d ts a0 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
 toSubstParamsDCo d ts (CoCoLam a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDCo d ts (CoFix a0 a1) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
-toSubstParamsDCo d ts (CoLet a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDCo d ts (CoLet a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
 toSubstParamsDCo d ts (CoAbsurd a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> Refl
 
 toSubstParamsDKCo :: foreach (d :: Nat) (ts :: List Arg) (t :: KCo) -> toDescKCo (substParamsKCoD d ts t) :~: substParamsTm4 d ts (toDescKCo t)
@@ -1105,12 +1264,12 @@ toSubstParamsDRCo d ts (RCoSym a0) = case toSubstParamsDRCo d ts a0 of Refl -> R
 toSubstParamsDRCo d ts (RCoTrans a0 a1) = case toSubstParamsDRCo d ts a0 of Refl -> case toSubstParamsDRCo d ts a1 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoSub a0) = case toSubstParamsDCo d ts a0 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoNew _ a1) = case toSubstParamsDTys d ts a1 of Refl -> Refl
-toSubstParamsDRCo d ts (RCoArr a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDRCo d ts a1 of Refl -> case toSubstParamsDRCo d ts a2 of Refl -> Refl
+toSubstParamsDRCo d ts (RCoArr a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> case toSubstParamsDRCo d ts a2 of Refl -> case toSubstParamsDRCo d ts a3 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoAll a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDK d ts a1 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoAllD a0 a1 a2) = case toSubstParamsDCo d ts a0 of Refl -> case toSubstParamsDKCo d ts a1 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoExists _ a1) = case toSubstParamsDRCo d ts a1 of Refl -> Refl
-toSubstParamsDRCo d ts (RCoPi _ _ a2 a3) = case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
-toSubstParamsDRCo d ts (RCoPiD _ _ a2 a3) = case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
+toSubstParamsDRCo d ts (RCoPi _ _ a2 a3 a4) = case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
+toSubstParamsDRCo d ts (RCoPiD _ _ a2 a3 a4) = case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDRCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoCon _ a1) = case toSubstParamsDRArgs d ts a1 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoApp a0 a1) = case toSubstParamsDRCo d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> Refl
 toSubstParamsDRCo d ts (RCoDom a0) = case toSubstParamsDRCo d ts a0 of Refl -> Refl
@@ -1133,34 +1292,46 @@ toSubstParamsDRArg d ts (RANom a0) = case toSubstParamsDCo d ts a0 of Refl -> Re
 toSubstParamsDRArg d ts (RARep a0) = case toSubstParamsDRCo d ts a0 of Refl -> Refl
 toSubstParamsDRArg d ts (RAPhant a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> Refl
 
+toSubstParamsDSubMultCo :: foreach (d :: Nat) (ts :: List Arg) (t :: SubMultCo) -> toDescSubMultCo (substParamsSubMultCoD d ts t) :~: substParamsTm4 d ts (toDescSubMultCo t)
+toSubstParamsDSubMultCo d ts (SMCoRefl a0) = case toSubstParamsDTy d ts a0 of Refl -> Refl
+toSubstParamsDSubMultCo d ts (SMCoOne a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> Refl
+toSubstParamsDSubMultCo d ts (SMCoArr a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDSubMultCo d ts a2 of Refl -> case toSubstParamsDSubMultCo d ts a3 of Refl -> Refl
+toSubstParamsDSubMultCo d ts (SMCoAll a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDK d ts a1 of Refl -> case toSubstParamsDSubMultCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDSubMultCo d ts (SMCoPi _ a1 a2 a3) = case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDSubMultCo (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
+toSubstParamsDSubMultCo d ts (SMCoTrans a0 a1) = case toSubstParamsDSubMultCo d ts a0 of Refl -> case toSubstParamsDSubMultCo d ts a1 of Refl -> Refl
+
 toSubstParamsDE :: foreach (d :: Nat) (ts :: List Arg) (t :: Expr) -> toDescE (substParamsED d ts t) :~: substParamsTm4 d ts (toDescE t)
 toSubstParamsDE _ _ (EVar _) = Refl
 toSubstParamsDE _ _ (EMatch _) = Refl
-toSubstParamsDE d ts (ELam a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
-toSubstParamsDE d ts (ELamR _ a1 a2) = case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDE _ _ EMultOne = Refl
+toSubstParamsDE _ _ EMultMany = Refl
+toSubstParamsDE d ts (EMultMul a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> Refl
+toSubstParamsDE d ts (ELam a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDE d ts (ELamR _ a1 a2 a3) = case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
 toSubstParamsDE d ts (EApp a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ETLam a0 a1) = case toSubstParamsDK d ts a0 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
 toSubstParamsDE d ts (ETApp a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ECoLam a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDE d ts (ECoLamR a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
 toSubstParamsDE d ts (EPack a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> Refl
-toSubstParamsDE d ts (EUnpack a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDE (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a3 of Refl -> Refl
+toSubstParamsDE d ts (EUnpack a0 a1 a2 a3 a4) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDE (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a4 of Refl -> Refl
 toSubstParamsDE d ts (EObservedCase a0 a1 a2 a3 a4) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDEs (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a4 of Refl -> Refl
 toSubstParamsDE d ts (EObservedField a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> Refl
 toSubstParamsDE d ts (EPrivateField a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> Refl
 toSubstParamsDE d ts (EUnpackNested a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDEs (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a3 of Refl -> Refl
 toSubstParamsDE d ts (EUnpackCase a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDEs (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
-toSubstParamsDE d ts (EUnpackPack a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDE (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a3 of Refl -> Refl
+toSubstParamsDE d ts (EUnpackPack a0 a1 a2 a3 a4) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDE d ts a3 of Refl -> case toSubstParamsDE (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) a4 of Refl -> Refl
 toSubstParamsDE d ts (ECoApp a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ECoAppR a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDRCo d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ECast a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDCo d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ECastR a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDRCo d ts a1 of Refl -> Refl
+toSubstParamsDE d ts (ESubMult a0 a1) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDSubMultCo d ts a1 of Refl -> Refl
 toSubstParamsDE d ts (ECon _ _ a2 _ a4 a5 a6) = case toSubstParamsDTys d ts a2 of Refl -> case toSubstParamsDTys d ts a4 of Refl -> case toSubstParamsDRArgs d ts a5 of Refl -> case toSubstParamsDEs d ts a6 of Refl -> Refl
 toSubstParamsDE d ts (ECaseLit a0 a1 _ a3 a4) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDEs (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a4 of Refl -> Refl
-toSubstParamsDE d ts (ECase a0 a1 a2) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDEs d ts a2 of Refl -> Refl
+toSubstParamsDE d ts (ECase a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDTy d ts a2 of Refl -> case toSubstParamsDEs d ts a3 of Refl -> Refl
 toSubstParamsDE d ts (ECaseMatch a0 a1 a2 a3) = case toSubstParamsDE d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDE d ts a3 of Refl -> Refl
-toSubstParamsDE d ts (ECaseR a0 a1 a2 a3 a4) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDCo d ts a2 of Refl -> case toSubstParamsDTy d ts a3 of Refl -> case toSubstParamsDEs d ts a4 of Refl -> Refl
-toSubstParamsDE d ts (ELet a0 a1 a2) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE d ts a1 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a2 of Refl -> Refl
+toSubstParamsDE d ts (ECaseR a0 a1 a2 a3 a4 a5) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDCo d ts a3 of Refl -> case toSubstParamsDTy d ts a4 of Refl -> case toSubstParamsDEs d ts a5 of Refl -> Refl
+toSubstParamsDE d ts (ELet a0 a1 a2 a3) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDTy d ts a1 of Refl -> case toSubstParamsDE d ts a2 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a3 of Refl -> Refl
 toSubstParamsDE d ts (EFix a0 a1) = case toSubstParamsDTy d ts a0 of Refl -> case toSubstParamsDE (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) a1 of Refl -> Refl
 toSubstParamsDE _ _ (ELit _) = Refl
 toSubstParamsDE d ts (ETy a0) = case toSubstParamsDTy d ts a0 of Refl -> Refl
@@ -1217,6 +1388,12 @@ toIterSubstRArg _ [] _ = Refl
 toIterSubstRArg c (u : us) t = case toSubstRArg c (shiftReplN c (argRepl u)) (iterSubstRArg (Succ c) us t) of
     Refl -> case toShiftReplN c (argRepl u) of
         Refl -> case toIterSubstRArg (Succ c) us t of Refl -> Refl
+
+toIterSubstSubMultCo :: foreach (c :: Nat) (ts :: List Arg) (t :: SubMultCo) -> toDescSubMultCo (iterSubstSubMultCo c ts t) :~: iterSubstTm4 c ts (toDescSubMultCo t)
+toIterSubstSubMultCo _ [] _ = Refl
+toIterSubstSubMultCo c (u : us) t = case toSubstSubMultCo c (shiftReplN c (argRepl u)) (iterSubstSubMultCo (Succ c) us t) of
+    Refl -> case toShiftReplN c (argRepl u) of
+        Refl -> case toIterSubstSubMultCo (Succ c) us t of Refl -> Refl
 
 toIterSubstE :: foreach (c :: Nat) (ts :: List Arg) (t :: Expr) -> toDescE (iterSubstE c ts t) :~: iterSubstTm4 c ts (toDescE t)
 toIterSubstE _ [] _ = Refl

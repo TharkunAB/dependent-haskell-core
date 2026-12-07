@@ -31,9 +31,9 @@ import DHCore.Dep.Params (shiftCohRepl, shiftSubstArgs, shiftUR, substParamsDUK,
 import DHCore.Dep.Reflect (shiftCohEvidence)
 import DHCore.Dep.Rel (relWk, relWkKArgs)
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (galtTy (..), lookupUnique, slotOrder (..))
+import DHCore.Dep.Sig (galtTy (..), lookupUnique, slotOrder (..), substFieldPis (..), substSlotPis (..))
 import DHCore.Dep.Step (applySlots (..))
-import DHCore.Dep.StepLemmas (substParamsU, substRevTys)
+import DHCore.Dep.StepLemmas (substFieldMultsOk, substParamsU, substRevTys)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (tyWk)
@@ -46,7 +46,7 @@ import GHC.List (List)
 type AllTagTmSlots :: Sig -> List Entry -> List Slot -> List Expr -> List Arg -> Type
 data AllTagTmSlots sig g slots es env where
     AllTagTmSlots ::
-        FieldsOf slots fts ->
+        FieldsOf slots mpis fts ->
         KFields sig g (reflects es) fts env ->
         AllTagTmSlots sig g slots es env
 
@@ -57,7 +57,7 @@ allTagTmSlots ::
     allTagTmLen (slotOrder slots) es :~: True ->
     AllTagTmSlots sig g slots es env
 allTagTmSlots _ _ [] [] _ SlotsNil Refl = AllTagTmSlots FieldsOfNil KFieldsNil
-allTagTmSlots sig g (SField _ : slots) (e : es) env (SlotsField de rest) eq =
+allTagTmSlots sig g (SField _ _ : slots) (e : es) env (SlotsField de rest) eq =
     case allTagTmSlots sig g slots es (ArgTy (reflect e) : env) rest eq of
         AllTagTmSlots fo kfs -> AllTagTmSlots (FieldsOfCons fo) (KFieldsCons (reflectKind sig g e de) kfs)
 allTagTmSlots _ _ (SPrimField _ : _) (_ : _) _ (SlotsPrim _ _) eq = case eq of {}
@@ -65,7 +65,7 @@ allTagTmSlots _ _ (SEx _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ (SEq _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ (SEqR _ : _) _ _ ok _ = case ok of {}
 allTagTmSlots _ _ [] (_ : _) _ ok _ = case ok of {}
-allTagTmSlots _ _ (SField _ : _) [] _ ok _ = case ok of {}
+allTagTmSlots _ _ (SField _ _ : _) [] _ ok _ = case ok of {}
 allTagTmSlots _ _ (SPrimField _ : _) [] _ ok _ = case ok of {}
 
 -- | Dispatch 'reflectKind' on a constructor with no existential types or coercions.
@@ -95,6 +95,9 @@ reflectKind ::
     HasType sig g e a ->
     HasKind sig g (reflect e) (KTy a)
 reflectKind _ _ (EMatch _) TyMatch = KTm TyMatch Refl
+reflectKind _ _ EMultOne TyMultOne = KMultOne
+reflectKind _ _ EMultMany TyMultMany = KMultMany
+reflectKind sig g (EMultMul p q) (TyMultMul dp dq) = KMultMul (reflectKind sig g p dp) (reflectKind sig g q dq)
 reflectKind _ _ (EVar _) (TyVar l) = KVarO l
 reflectKind _ _ (EVar _) (TyVarR l) = KVarR l
 reflectKind _ _ (EVar _) (TyVarTR l) = KVarTR l
@@ -103,31 +106,32 @@ reflectKind sig g (ECon d i ts ord [] [] es) de@(TyCon ld lc kts slotsOk) =
 reflectKind _ g (ECon _ _ _ _ (_ : _) _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECon _ _ _ _ [] (_ : _) _) de = KTm (relWk g de) Refl
 reflectKind _ g (EAbsurd _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELam _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ELam _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ELit _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELamR vis _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ELamR vis _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ETLam _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ETApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoLam _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoLamR _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EPack _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpack _ _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (EUnpack _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EPrivateField _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EObservedCase _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EObservedField _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EUnpackNested _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EUnpackCase _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (EUnpackPack _ _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (EUnpackPack _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoAppR _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECast _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECastR _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ESubMult _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECaseMatch _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECaseLit _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECase _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ECaseR _ _ _ _ _) de = KTm (relWk g de) Refl
-reflectKind _ g (ELet _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ECase _ _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ECaseR _ _ _ _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ELet _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EFix _ _) de = KTm (relWk g de) Refl
 reflectKind _ _ (ETy _) de = case de of {}
 
@@ -151,15 +155,21 @@ expression. See Note [Type variables in expressions] in "DHCore.Dep.Syntax".
 -}
 kindedCanon :: foreach (t :: Ty) -> HasKind sig g t k -> reflect (unreflect t) :~: t
 kindedCanon TMatchability _ = Refl
+kindedCanon TMultiplicity _ = Refl
+kindedCanon TMultOne _ = Refl
+kindedCanon TMultMany _ = Refl
+kindedCanon (TMultMul p q) (KMultMul hp hq) = case kindedCanon p hp of
+    Refl -> case kindedCanon q hq of
+        Refl -> Refl
 kindedCanon (TVar _) _ = Refl
 kindedCanon (TPro _ _ _ fs) (KPro _ _ _ _ kfs) = case allTagTmLenTags fs of
     Refl -> case reflectsUnreflects fs kfs of
         Refl -> Refl
 kindedCanon (TTm _) (KTm _ eq) = eq
-kindedCanon (TArr _ _ _) _ = Refl
+kindedCanon (TArr _ _ _ _) _ = Refl
 kindedCanon (TAll _ _ _) _ = Refl
 kindedCanon (TExists _ _ _) _ = Refl
-kindedCanon (TPi _ _ _) _ = Refl
+kindedCanon (TPi _ _ _ _) _ = Refl
 kindedCanon (TCoArr _ _ _) _ = Refl
 kindedCanon (TCoArrR _ _ _) _ = Refl
 kindedCanon (TCon _) _ = Refl
@@ -172,7 +182,7 @@ kindedCanon (TCApp _ _) _ = Refl
 
 -- | The tags of an all-fields telescope at the index terms of a promoted constructor.
 fieldsOfTagsT ::
-    FieldsOf slots fts ->
+    FieldsOf slots mpis fts ->
     KFields sig g fs fts env ->
     slotOrder slots :~: tagsTmTys fs
 fieldsOfTagsT FieldsOfNil KFieldsNil = Refl
@@ -182,7 +192,7 @@ fieldsOfTagsT (FieldsOfCons fo) (KFieldsCons _ kfs) =
 
 -- | An all-fields telescope has all 'TagTm' tags matching the length of its fields.
 fieldsOfAllTagTm ::
-    FieldsOf slots fts ->
+    FieldsOf slots mpis fts ->
     SlotsOk sig g slots [] [] es env ->
     allTagTmLen (slotOrder slots) es :~: True
 fieldsOfAllTagTm FieldsOfNil SlotsNil = Refl
@@ -193,6 +203,9 @@ fieldsOfAllTagTm (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfAllTagTm fo res
 in "DHCore.Dep.Typing".
 -}
 unreflectTyping :: foreach (g :: List Entry) (t :: Ty) -> HasKind sig g t (KTy a) -> HasType sig (relCtx g) (unreflect t) a
+unreflectTyping _ TMultOne KMultOne = TyMultOne
+unreflectTyping _ TMultMany KMultMany = TyMultMany
+unreflectTyping g (TMultMul p q) (KMultMul hp hq) = TyMultMul (unreflectTyping g p hp) (unreflectTyping g q hq)
 unreflectTyping g (TVar _) (KVarT l) = TyVarTR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarTR l) = TyVarTR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarR l) = TyVarR (lookupRel g l)
@@ -207,9 +220,9 @@ unreflectTyping _ (TCast _ _) (KCast shk _ _) = case shk of {}
 
 -- | 'unreflectTyping' on the index terms of a promoted constructor.
 unreflectsTyping ::
-    forall sig fts slots.
+    forall sig mpis fts slots.
     foreach (g :: List Entry) (fs :: List Ty) (env :: List Arg) ->
-    FieldsOf slots fts ->
+    FieldsOf slots mpis fts ->
     KFields sig g fs fts env ->
     SlotsOk sig (relCtx g) slots [] [] (unreflects fs) env
 unreflectsTyping _ [] _ FieldsOfNil KFieldsNil = SlotsNil
@@ -222,33 +235,39 @@ not 'ETy', and neither is a field of a vanilla constructor.
 -}
 typedCanon :: foreach (sig :: Sig) (e :: Expr) -> HasType sig g e a -> unreflect (reflect e) :~: e
 typedCanon _ (EMatch _) _ = Refl
+typedCanon _ EMultOne _ = Refl
+typedCanon _ EMultMany _ = Refl
+typedCanon sig (EMultMul p q) (TyMultMul dp dq) = case typedCanon sig p dp of
+    Refl -> case typedCanon sig q dq of
+        Refl -> Refl
 typedCanon _ (EVar _) _ = Refl
 typedCanon sig (ECon d i ts _ xs kos es) (TyCon _ _ _ slotsOk) = typedCanonCon sig d i ts xs kos es slotsOk
-typedCanon _ (ELam _ _) _ = Refl
+typedCanon _ (ELam _ _ _) _ = Refl
 typedCanon _ (ELit _) _ = Refl
-typedCanon _ (ELamR vis _ _) _ = Refl
+typedCanon _ (ELamR vis _ _ _) _ = Refl
 typedCanon _ (EApp _ _) _ = Refl
 typedCanon _ (ETLam _ _) _ = Refl
 typedCanon _ (ETApp _ _) _ = Refl
 typedCanon _ (ECoLam _ _ _) _ = Refl
 typedCanon _ (ECoLamR _ _ _) _ = Refl
 typedCanon _ (EPack _ _ _) _ = Refl
-typedCanon _ (EUnpack _ _ _ _) _ = Refl
+typedCanon _ (EUnpack _ _ _ _ _) _ = Refl
 typedCanon _ (EPrivateField _ _ _) _ = Refl
 typedCanon _ (EObservedCase _ _ _ _ _) _ = Refl
 typedCanon _ (EObservedField _ _ _) _ = Refl
 typedCanon _ (EUnpackNested _ _ _ _) _ = Refl
 typedCanon _ (EUnpackCase _ _ _ _) _ = Refl
-typedCanon _ (EUnpackPack _ _ _ _) _ = Refl
+typedCanon _ (EUnpackPack _ _ _ _ _) _ = Refl
 typedCanon _ (ECoApp _ _) _ = Refl
 typedCanon _ (ECoAppR _ _) _ = Refl
 typedCanon _ (ECast _ _) _ = Refl
 typedCanon _ (ECastR _ _) _ = Refl
+typedCanon _ (ESubMult _ _) _ = Refl
 typedCanon _ (ECaseMatch _ _ _ _) _ = Refl
 typedCanon _ (ECaseLit _ _ _ _ _) _ = Refl
-typedCanon _ (ECase _ _ _) _ = Refl
-typedCanon _ (ECaseR _ _ _ _ _) _ = Refl
-typedCanon _ (ELet _ _ _) _ = Refl
+typedCanon _ (ECase _ _ _ _) _ = Refl
+typedCanon _ (ECaseR _ _ _ _ _ _) _ = Refl
+typedCanon _ (ELet _ _ _ _) _ = Refl
 typedCanon _ (EFix _ _) _ = Refl
 typedCanon _ (ETy _) d = case d of {}
 typedCanon _ (EAbsurd _ _) _ = Refl
@@ -316,19 +335,20 @@ substAltTy ::
     forall d j.
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
-    substTy c (cohEvidence k0 e0) (altTy fs env i d j ts r acc)
-        :~: altTy fs (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) i) d j (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) (substTys c (cohEvidence k0 e0) acc)
-substAltTy c k0 e0 _ [] _ _ _ r acc = case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+    foreach (pis :: List Ty) (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
+    substTy c (cohEvidence k0 e0) (altTy pis fs env i d j ts r acc)
+        :~: altTy (substFieldPis c (cohEvidence k0 e0) pis) fs (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) i) d j (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r) (substTys c (cohEvidence k0 e0) acc)
+substAltTy c k0 e0 _ [] [] _ _ _ r acc = case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
     Refl -> case substRevTys c (cohEvidence k0 e0) acc of
         Refl -> Refl
-substAltTy c k0 e0 ur (f : fs) env i ts r acc = case shiftCohEvidence Zero k0 e0 of
+substAltTy c k0 e0 ur (_ : pis) (f : fs) env i ts r acc = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         case substAltTy @d @j
             (Succ c)
             (shiftRArg Zero k0)
             (shiftE Zero e0)
             (shiftUR Zero e0 ur)
+            pis
             fs
             (ArgTy (TVar Zero) : shiftArgs Zero env)
             (shiftTy Zero i)
@@ -342,6 +362,8 @@ substAltTy c k0 e0 ur (f : fs) env i ts r acc = case shiftCohEvidence Zero k0 e0
                             Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                                 Refl -> case shiftSubstTys Zero c LEZero (cohEvidence k0 e0) acc of
                                     Refl -> Refl
+substAltTy _ _ _ _ [] (_ : _) _ _ _ _ _ = Refl
+substAltTy _ _ _ _ (_ : _) [] _ _ _ _ _ = Refl
 
 {- | An alternative of a retained match, applied to the fields of a
 constructor, has the type of a function of the refinement coercion. The
@@ -349,19 +371,21 @@ retained match step uses this lemma with an empty @acc@.
 -}
 applyAlt ::
     forall g slots.
-    foreach (sig :: Sig) (fts :: List Ty) ->
-    FieldsOf slots fts ->
+    foreach (sig :: Sig) (q :: Ty) (mpis :: List Ty) (pis :: List Ty) (fts :: List Ty) ->
+    FieldsOf slots mpis fts ->
     foreach (alt :: Expr) (env :: List Arg) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (r :: Ty) (acc :: List Ty) (es :: List Expr) ->
-    HasType sig g alt (altTy fts env i d j ts r acc) ->
+    FieldMultsOk q mpis env pis ->
+    HasType sig g alt (altTy pis fts env i d j ts r acc) ->
     SlotsOk sig g slots [] [] es env ->
     HasType sig g (applyArgs alt es) (TCoArr i (TPro d j ts (revAppendTys acc (reflects es))) (shiftTy Zero r))
-applyAlt _ [] FieldsOfNil _ _ _ _ _ _ _ _ [] dalt SlotsNil = dalt
-applyAlt sig (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) dalt (SlotsField de des) =
+applyAlt _ _ [] [] [] FieldsOfNil _ _ _ _ _ _ _ _ [] FieldMultsNil dalt SlotsNil = dalt
+applyAlt sig q (_ : mpis) (_ : pis) (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) (FieldMultsCons _ fmRest) dalt (SlotsField de des) =
     case substAltTy @d @j
         Zero
         (RANom (CoRefl unitBody))
         e
         (typedCanon sig e de)
+        pis
         fts
         (ArgTy (TVar Zero) : shiftArgs Zero env)
         (shiftTy Zero i)
@@ -369,89 +393,116 @@ applyAlt sig (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) dalt (S
         (shiftTy Zero r)
         (TVar Zero : shiftTys Zero acc) of
         Refl -> case substShiftArgs Zero (termRepl e) env of
-            Refl -> case substShiftTy Zero (termRepl e) i of
-                Refl -> case substShiftTys Zero (termRepl e) ts of
-                    Refl -> case substShiftTy Zero (termRepl e) r of
-                        Refl -> case substShiftTys Zero (termRepl e) acc of
-                            Refl ->
-                                applyAlt
-                                    sig
-                                    fts
-                                    fo
-                                    (EApp alt e)
-                                    (ArgTy (reflect e) : env)
-                                    i
-                                    d
-                                    j
-                                    ts
-                                    r
-                                    (reflect e : acc)
-                                    es
-                                    (TyAppR dalt de)
-                                    des
-applyAlt _ [] FieldsOfNil _ _ _ _ _ _ _ _ (_ : _) _ ok = case ok of {}
-applyAlt _ (_ : _) (FieldsOfCons _) _ _ _ _ _ _ _ _ [] _ ok = case ok of {}
+            Refl -> case substShiftTy Zero (termRepl e) q of
+                Refl -> case substShiftTy Zero (termRepl e) i of
+                    Refl -> case substShiftTys Zero (termRepl e) ts of
+                        Refl -> case substShiftTy Zero (termRepl e) r of
+                            Refl -> case substShiftTys Zero (termRepl e) acc of
+                                Refl ->
+                                    applyAlt
+                                        sig
+                                        q
+                                        mpis
+                                        (substFieldPis Zero (termRepl e) pis)
+                                        fts
+                                        fo
+                                        (EApp alt e)
+                                        (ArgTy (reflect e) : env)
+                                        i
+                                        d
+                                        j
+                                        ts
+                                        r
+                                        (reflect e : acc)
+                                        es
+                                        (substFieldMultsOk Zero (RANom (CoRefl unitBody)) e (typedCanon sig e de) (shiftTy Zero q) mpis (ArgTy (TVar Zero) : shiftArgs Zero env) fmRest)
+                                        (TyAppR dalt de)
+                                        des
+applyAlt _ _ [] [] [] FieldsOfNil _ _ _ _ _ _ _ _ (_ : _) _ _ ok = case ok of {}
+applyAlt _ _ (_ : _) [] (_ : _) (FieldsOfCons _) _ _ _ _ _ _ _ _ _ fm _ _ = case fm of {}
+applyAlt _ _ [] (_ : _) [] FieldsOfNil _ _ _ _ _ _ _ _ _ fm _ _ = case fm of {}
+applyAlt _ _ (_ : _) (_ : _) (_ : _) (FieldsOfCons _) _ _ _ _ _ _ _ _ [] _ _ ok = case ok of {}
+
+-- | Substituting an empty field-multiplicity list is empty for every telescope.
+substSlotPisNil :: foreach (c :: Nat) (s :: Repl) (slots :: List Slot) -> substSlotPis c s slots [] :~: []
+substSlotPisNil _ _ [] = Refl
+substSlotPisNil c s (SEx _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
+substSlotPisNil c s (SEq _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
+substSlotPisNil c s (SEqR _ : slots) = substSlotPisNil (Succ c) (shiftRepl Zero s) slots
+substSlotPisNil c s (SPrimField _ : slots) = substSlotPisNil c s slots
+substSlotPisNil _ _ (SField _ _ : _) = Refl
 
 -- | A coherent substitution moves into the type of an alternative of an ordinary match.
 substGAltTyEnv ::
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (slots :: List Slot) (env :: List Arg) (r :: Ty) ->
-    substTy c (cohEvidence k0 e0) (galtTy slots env r) :~: galtTy slots (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) r)
-substGAltTyEnv _ _ _ _ [] _ _ = Refl
-substGAltTyEnv c k0 e0 ur (SEx k : slots) env r = case shiftCohEvidence Zero k0 e0 of
+    foreach (slots :: List Slot) (pis :: List Ty) (env :: List Arg) (r :: Ty) ->
+    substTy c (cohEvidence k0 e0) (galtTy slots pis env r) :~: galtTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (substArgs c (cohEvidence k0 e0) env) (substTy c (cohEvidence k0 e0) r)
+substGAltTyEnv _ _ _ _ [] _ _ _ = Refl
+substGAltTyEnv c k0 e0 ur (SEx k : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
-        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUK Zero c k0 e0 ur env k of
                         Refl -> Refl
-substGAltTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) env r = case shiftCohEvidence Zero k0 e0 of
+substGAltTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
-        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
                         Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
                             Refl -> Refl
-substGAltTyEnv c k0 e0 ur (SEqR (MkEqn l rt) : slots) env r = case shiftCohEvidence Zero k0 e0 of
+substGAltTyEnv c k0 e0 ur (SEqR (MkEqn l rt) : slots) pis env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
-        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (shiftArgs Zero env) (shiftTy Zero r) of
+        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
                         Refl -> case substParamsDUTy Zero c k0 e0 ur env rt of
                             Refl -> Refl
-substGAltTyEnv c k0 e0 ur (SPrimField _ : slots) env r = case substGAltTyEnv c k0 e0 ur slots env r of Refl -> Refl
-substGAltTyEnv c k0 e0 ur (SField f : slots) env r = case substRetFun c (cohEvidence k0 e0) Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
-    Refl -> case shiftCohEvidence Zero k0 e0 of
-        Refl ->
-            case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
-                Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
-                    Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
-                        Refl -> case substParamsDUTy Zero c k0 e0 ur env f of
-                            Refl -> Refl
+substGAltTyEnv c k0 e0 ur (SPrimField _ : slots) pis env r = case substGAltTyEnv c k0 e0 ur slots pis env r of Refl -> Refl
+substGAltTyEnv c k0 e0 ur (SField _ f : slots) (altPi : pis) env r =
+    case substRetFun c (cohEvidence k0 e0) Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
+        Refl -> case shiftCohEvidence Zero k0 e0 of
+            Refl ->
+                case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+                    Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
+                        Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+                            Refl -> case substParamsDUTy Zero c k0 e0 ur env f of
+                                Refl -> Refl
+substGAltTyEnv c k0 e0 ur (SField _ f : slots) [] env r =
+    case shiftCohEvidence Zero k0 e0 of
+        Refl -> case substSlotPisNil (Succ c) (cohEvidence (shiftRArg Zero k0) (shiftE Zero e0)) slots of
+            Refl -> case substRetFun c (cohEvidence k0 e0) Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
+                Refl ->
+                    case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+                        Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
+                            Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+                                Refl -> case substParamsDUTy Zero c k0 e0 ur env f of
+                                    Refl -> Refl
 
 -- | 'substGAltTyEnv' at an environment of type entries.
 substGAltTy ::
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (slots :: List Slot) (env :: List Ty) (r :: Ty) ->
-    substTy c (cohEvidence k0 e0) (galtTy slots (tyArgs env) r) :~: galtTy slots (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTy c (cohEvidence k0 e0) r)
-substGAltTy c k0 e0 ur slots env r = case substTyArgs c (cohEvidence k0 e0) env of
-    Refl -> substGAltTyEnv c k0 e0 ur slots (tyArgs env) r
+    foreach (slots :: List Slot) (pis :: List Ty) (env :: List Ty) (r :: Ty) ->
+    substTy c (cohEvidence k0 e0) (galtTy slots pis (tyArgs env) r) :~: galtTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTy c (cohEvidence k0 e0) r)
+substGAltTy c k0 e0 ur slots pis env r = case substTyArgs c (cohEvidence k0 e0) env of
+    Refl -> substGAltTyEnv c k0 e0 ur slots pis (tyArgs env) r
 
 {- | An alternative of an ordinary match, applied to the arguments of a
 construction in telescope order, has the result type of the match. See
 Note [Constructor telescopes] in "DHCore.Dep.Sig".
 -}
 applyGAlt ::
-    foreach (sig :: Sig) (g :: List Entry) (alt :: Expr) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) ->
-    HasType sig g alt (galtTy slots env r) ->
+    foreach (sig :: Sig) (g :: List Entry) (alt :: Expr) (slots :: List Slot) (pis :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) (r :: Ty) ->
+    HasType sig g alt (galtTy slots pis env r) ->
     SlotsOk sig g slots xs kos es env ->
     HasType sig g (applySlots slots alt xs kos es) r
-applyGAlt _ _ _ [] [] [] [] _ _ dalt SlotsNil = dalt
-applyGAlt sig g alt (SEx _ : slots) (x : xs) kos es env r dalt (SlotsEx kx rest) = case kindedCanon x kx of
+applyGAlt _ _ _ [] _ [] [] [] _ _ dalt SlotsNil = dalt
+applyGAlt sig g alt (SEx _ : slots) pis (x : xs) kos es env r dalt (SlotsEx kx rest) = case kindedCanon x kx of
     Refl ->
         case substGAltTyEnv
             Zero
@@ -459,60 +510,104 @@ applyGAlt sig g alt (SEx _ : slots) (x : xs) kos es env r dalt (SlotsEx kx rest)
             (unreflect x)
             Refl
             slots
+            pis
             (ArgTy (TVar Zero) : shiftArgs Zero env)
             (shiftTy Zero r) of
             Refl -> case substShiftArgs Zero (typeRepl x) env of
                 Refl -> case substShiftTy Zero (typeRepl x) r of
-                    Refl -> applyGAlt sig g (ETApp alt x) slots xs kos es (ArgTy x : env) r (TyTApp dalt kx) rest
-applyGAlt sig g alt (SEq _ : slots) xs (RANom k : kos) es env r dalt (SlotsEq dk rest) =
+                    Refl -> applyGAlt sig g (ETApp alt x) slots (substSlotPis Zero (typeRepl x) slots pis) xs kos es (ArgTy x : env) r (TyTApp dalt kx) rest
+applyGAlt sig g alt (SEq _ : slots) pis xs (RANom k : kos) es env r dalt (SlotsEq dk rest) =
     case substGAltTyEnv
         Zero
         (RANom k)
         (ETy unitBody)
         Refl
         slots
+        pis
         (ArgCo (CoVar Zero) : shiftArgs Zero env)
         (shiftTy Zero r) of
         Refl -> case substShiftArgs Zero (coerRepl k) env of
             Refl -> case substShiftTy Zero (coerRepl k) r of
-                Refl -> applyGAlt sig g (ECoApp alt k) slots xs kos es (ArgCo k : env) r (TyCoApp dalt dk) rest
-applyGAlt sig g alt (SEqR _ : slots) xs (RARep k : kos) es env r dalt (SlotsEqR dk rest) =
+                Refl -> applyGAlt sig g (ECoApp alt k) slots (substSlotPis Zero (coerRepl k) slots pis) xs kos es (ArgCo k : env) r (TyCoApp dalt dk) rest
+applyGAlt sig g alt (SEqR _ : slots) pis xs (RARep k : kos) es env r dalt (SlotsEqR dk rest) =
     case substGAltTyEnv
         Zero
         (RARep k)
         (ETy unitBody)
         Refl
         slots
+        pis
         (shiftArgs Zero env)
         (shiftTy Zero r) of
         Refl -> case substShiftArgs Zero (repRepl k) env of
             Refl -> case substShiftTy Zero (repRepl k) r of
-                Refl -> applyGAlt sig g (ECoAppR alt k) slots xs kos es env r (TyCoAppR dalt dk) rest
-applyGAlt sig g alt (SPrimField p : slots) xs kos (e : es) env r dalt (SlotsPrim de rest) =
+                Refl -> applyGAlt sig g (ECoAppR alt k) slots (substSlotPis Zero (repRepl k) slots pis) xs kos es env r (TyCoAppR dalt dk) rest
+applyGAlt sig g alt (SPrimField p : slots) pis xs kos (e : es) env r dalt (SlotsPrim de rest) =
     applyGAlt
         sig
         g
-        (EApp alt (ELam TMatchability (shiftE Zero e)))
+        (EApp alt (ELam TMultMany TMatchability (shiftE Zero e)))
         slots
+        pis
         xs
         kos
         es
         env
         r
-        (TyApp dalt (TyLam KMatchability (tyWk sig Zero g e InsZ de) (fTyTPrim p)))
+        (TyApp dalt (TyLam KMultMany KMatchability (tyWk sig Zero g e InsZ de) (fTyTPrim p)))
         rest
-applyGAlt sig g alt (SField f : slots) xs kos (e : es) env r dalt (SlotsField de rest) =
+applyGAlt sig g alt (SField _ f : slots) (altPi : pis) xs kos (e : es) env r dalt (SlotsField de rest) =
     case substGAltTyEnv
         Zero
         (RANom (CoRefl unitBody))
         e
         (typedCanon sig e de)
         slots
+        pis
         (ArgTy (TVar Zero) : shiftArgs Zero env)
         (shiftTy Zero r) of
         Refl -> case substShiftArgs Zero (termRepl e) env of
             Refl -> case substShiftTy Zero (termRepl e) r of
-                Refl -> applyGAlt sig g (EApp alt e) slots xs kos es (ArgTy (reflect e) : env) r (applyFunction (mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dalt de) rest
+                Refl ->
+                    applyGAlt
+                        sig
+                        g
+                        (EApp alt e)
+                        slots
+                        (substSlotPis Zero (termRepl e) slots pis)
+                        xs
+                        kos
+                        es
+                        (ArgTy (reflect e) : env)
+                        r
+                        (applyFunction (mkRetFun Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dalt de)
+                        rest
+applyGAlt sig g alt (SField _ f : slots) [] xs kos (e : es) env r dalt (SlotsField de rest) =
+    case substGAltTyEnv
+        Zero
+        (RANom (CoRefl unitBody))
+        e
+        (typedCanon sig e de)
+        slots
+        []
+        (ArgTy (TVar Zero) : shiftArgs Zero env)
+        (shiftTy Zero r) of
+        Refl -> case substShiftArgs Zero (termRepl e) env of
+            Refl -> case substShiftTy Zero (termRepl e) r of
+                Refl ->
+                    applyGAlt
+                        sig
+                        g
+                        (EApp alt e)
+                        slots
+                        (substSlotPis Zero (termRepl e) slots [])
+                        xs
+                        kos
+                        es
+                        (ArgTy (reflect e) : env)
+                        r
+                        (applyFunction (mkRetFun Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dalt de)
+                        rest
 
 -- | Build a curried kinding derivation for @applyTyArgs f ts@ from 'KArgs'.
 kArgsToKindAcc ::
@@ -593,13 +688,17 @@ kindSpineWalk (TApp f a) acc eqKs iks ld (KApp hf ha _) eqSp =
                             Refl -> SpineKindRes (Is2 (a : revTs) (a : env)) (Is ksRest') (KARSnoc kar ha) Refl eqRev
 kindSpineWalk (TVar _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk TMatchability _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TArr _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk TMultiplicity _ _ _ _ _ eq = case eq of {}
+kindSpineWalk TMultOne _ _ _ _ _ eq = case eq of {}
+kindSpineWalk TMultMany _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TMultMul _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TArr _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPrim _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (THidden _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TFam _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TAll _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TExists _ _ _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TPi _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TPi _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArrR _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCast _ _) _ _ _ _ _ eq = case eq of {}
@@ -625,6 +724,6 @@ kindToKArgs u eqKs iks ld hk eqSp =
             _ : _ -> case eqK of {}
 
 -- | Apply either endpoint representation at its instantiated scoped codomain.
-applyFunction :: foreach (t :: Ty) (e :: Expr) -> FunView t a b -> HasType sig g f t -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
-applyFunction (TArr _ _ b) e OrdinaryFun df de = case substShiftTy Zero (termRepl e) b of Refl -> TyApp df de
-applyFunction (TPi _ _ _) _ RetainedFun df de = TyAppR df de
+applyFunction :: foreach (t :: Ty) (e :: Expr) -> FunView t mp a b -> HasType sig g f t -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
+applyFunction (TArr _ _ _ b) e OrdinaryFun df de = case substShiftTy Zero (termRepl e) b of Refl -> TyApp df de
+applyFunction (TPi _ _ _ _) _ RetainedFun df de = TyAppR df de

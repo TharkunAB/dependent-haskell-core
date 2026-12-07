@@ -220,7 +220,7 @@ scottC5IsK4 = Refl
 sigBoolNat :: Sig
 sigBoolNat =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
     ]
 
 boolTy :: Ty
@@ -245,22 +245,25 @@ sE :: Expr -> Expr
 sE x = ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [x]
 
 notE :: Expr
-notE = ELam boolTy (ECase (EVar Zero) boolTy [trueE, falseE])
+notE = ELam TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
 
 -- | @plus = fix (\p x y. case x of { Z -> y; S n -> S (p n y) })@.
 plusE :: Expr
 plusE =
     EFix
-        (TArr unmatchTy natTy (TArr unmatchTy natTy natTy))
+        (TArr unmatchTy TMultMany natTy (TArr unmatchTy TMultMany natTy natTy))
         ( ELam
+            TMultMany
             natTy
             ( ELam
+                TMultMany
                 natTy
                 ( ECase
+                    TMultMany
                     (EVar (Succ Zero))
                     natTy
                     [ EVar Zero
-                    , ELam natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
+                    , ELam TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
                     ]
                 )
             )
@@ -481,13 +484,13 @@ testTypedNotBoolToMhsAndIota =
                     Nothing -> False
                 Nothing -> False
      in checkExpr
-            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
             (EApp notE trueE)
             Zero
             Refl
             (LESucc LEZero)
             && checkExpr
-                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                 (EApp notE falseE)
                 (Succ Zero)
                 Refl
@@ -525,17 +528,17 @@ testNeedSharedThunkToMhsAndIota =
         isAns = AnsLet (AnsLet (AnsVal (RVCon ReadyEnd)))
         shCon = SHLet (SHLet SHCon)
      in case checkClosed
-            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
-            (EApp (ELam (TCon Zero) (ECase (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] []))) of
+            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
+            (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] []))) of
             Just (Checked ws _ ht) ->
                 case checkPure
-                    (eraseTerm (EApp (ELam (TCon Zero) (ECase (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))) of
+                    (eraseTerm (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))) of
                     Just pe ->
                         let mhsHs =
                                 needToMhsCon
-                                    [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                                    [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                                     ws
-                                    (EApp (ELam (TCon Zero) (ECase (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                    (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RCon (Succ Zero) (Succ Zero) [] [])))
                                     (Succ Zero)
                                     (Succ Zero)
@@ -549,9 +552,9 @@ testNeedSharedThunkToMhsAndIota =
                                     (LESucc (LESucc LEZero))
                             iotaHs =
                                 needToIotaCon
-                                    [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                                    [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                                     ws
-                                    (EApp (ELam (TCon Zero) (ECase (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                    (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RCon (Succ Zero) (Succ Zero) [] [])))
                                     (Succ Zero)
                                     (Succ Zero)
@@ -567,8 +570,8 @@ testNeedSharedThunkToMhsAndIota =
                                 && iotaHeadLen iotaHs /= Zero
                                 && pureIotaLeaves
                                     ( compileIotaPure
-                                        [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
-                                        (EApp (ELam (TCon Zero) (ECase (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                        [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
+                                        (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     )
                                     /= Zero
                     Nothing -> False
@@ -722,18 +725,18 @@ testPeanoNatIotaReadback =
                             && pureIotaLeaves (compileIotaPure sig e0) /= Zero
                 Nothing -> False
             Nothing -> False
-        add2One = EApp (ELam natTy (sE (sE (EVar Zero)))) (sE zE)
+        add2One = EApp (ELam TMultMany natTy (sE (sE (EVar Zero)))) (sE zE)
         fixOne = EFix natTy (sE zE)
      in runNat3
-            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
             add2One
             Refl
             && runNat1
-                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                 fixOne
                 Refl
             && runRecPlus
-                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                 (EApp (EApp plusE (sE zE)) (sE (sE zE)))
                 Refl
 
@@ -797,11 +800,11 @@ testSingleIotaHaltAndTotalWrappers =
             Nothing -> False
      in omegaOk
             && checkTrue
-                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                 (EApp notE falseE)
                 Refl
             && checkFalse
-                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                 (EApp notE trueE)
                 Refl
 
@@ -836,7 +839,7 @@ testCheckedDefsVerifiedBridge =
             Nothing -> False
             Just ws ->
                 let cr = checkedRolesOf sig ws
-                    notTy = TArr unmatchTy boolTy boolTy
+                    notTy = TArr unmatchTy TMultMany boolTy boolTy
                     bodyTrue = EApp (EVar (Succ Zero)) falseE
                     bodyFalse = EApp (EVar (Succ (Succ Zero))) (EVar Zero)
                  in case (I.elaborateTy Zero Zero notTy, I.elaborateE Zero Zero notE) of
@@ -907,7 +910,7 @@ testCheckedDefsVerifiedBridge =
                                             _ -> False
                         _ -> False
      in runOn
-            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
             Refl
 
 -- | Runtime test list for Milestones 5b and 5c verified combinator compilation.

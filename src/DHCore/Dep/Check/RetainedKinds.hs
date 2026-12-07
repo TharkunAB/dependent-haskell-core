@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Kinding of normalized retained function endpoints in an arbitrary context.
-module DHCore.Dep.Check.RetainedKinds (retainedKind, castBodyKind, castCoArrBodyKind, domainKind) where
+module DHCore.Dep.Check.RetainedKinds (retainedKind, castBodyKind, castCoArrBodyKind, domainKind, multKind) where
 
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Lemmas (substShiftTy)
@@ -38,12 +38,15 @@ lowerKind sig g a b ka kb =
 
 -- | Normalize an unused required binder to an ordinary arrow.
 retainedKind ::
-    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (a :: Ty) (b :: Ty) ->
-    HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (mkRetFun vis a b) KType
-retainedKind sig g vis a b ka kb = case retFunView vis a b of
+    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g a KType ->
+    HasKind sig (ERet a : g) b KType ->
+    HasKind sig g (mkRetFun vis mp a b) KType
+retainedKind sig g vis mp a b kmp ka kb = case retFunView vis mp a b of
     RequiredUnused fresh -> case lowerFresh b fresh of
-        Refl -> KArr (KTm TyMatch Refl) ka (lowerKind sig g a (lowerTy b) ka kb)
-    KeptRetained -> KPi Refl ka kb
+        Refl -> KArr (KTm TyMatch Refl) kmp ka (lowerKind sig g a (lowerTy b) ka kb)
+    KeptRetained -> KPi Refl kmp ka kb
 
 -- | Type the right codomain of a PiD in its own context. Cast the local argument to the left domain.
 castBodyKind ::
@@ -93,7 +96,13 @@ castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b d1 d2 kb =
             wk
 
 -- | Ordinary and retained functions both have a lifted domain.
-domainKind :: FunView t a b -> HasKind sig g t k -> HasKind sig g a KType
-domainKind OrdinaryFun (KArr _ a _) = a
-domainKind OrdinaryFun (KArrPrim _ a) = a
-domainKind RetainedFun (KPi _ a _) = a
+domainKind :: FunView t mp a b -> HasKind sig g t k -> HasKind sig g a KType
+domainKind OrdinaryFun (KArr _ _ a _) = a
+domainKind OrdinaryFun (KArrPrim _ _ a) = a
+domainKind RetainedFun (KPi _ _ a _) = a
+
+-- | Ordinary and retained functions both have a well-kinded multiplicity.
+multKind :: FunView t mp a b -> HasKind sig g t k -> HasKind sig g mp (KTy TMultiplicity)
+multKind OrdinaryFun (KArr _ mp _ _) = mp
+multKind OrdinaryFun (KArrPrim _ mp _) = mp
+multKind RetainedFun (KPi _ mp _ _) = mp

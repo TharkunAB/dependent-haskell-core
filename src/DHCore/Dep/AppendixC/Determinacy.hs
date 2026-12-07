@@ -23,6 +23,7 @@ module DHCore.Dep.AppendixC.Determinacy (
     kcoUnique (..),
     rcoUnique (..),
     rcoArgsUnique (..),
+    subMultUnique (..),
 ) where
 
 import DHCore.Dep.AppendixC.Strengthen.Syntax (shiftTyInj)
@@ -39,6 +40,7 @@ import DHCore.Dep.Typing (
     KCoHas,
     RCoArgs,
     RCoHas,
+    SubMultHas,
  )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -80,14 +82,18 @@ kindUnique (KVarO l1) (KVarO l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 kindUnique (KHidden _ d1) (KHidden _ d2) = case tyUnique d1 d2 of Refl -> Refl
 kindUnique (KFamily _ _) (KFamily _ _) = Refl
 kindUnique KPrim KPrim = Refl
-kindUnique (KArrPrim _ _) (KArrPrim _ _) = Refl
-kindUnique (KArrPrim _ _) (KArr _ _ _) = Refl
-kindUnique (KArr _ _ _) (KArrPrim _ _) = Refl
-kindUnique (KArr _ _ _) (KArr _ _ _) = Refl
+kindUnique (KArrPrim _ _ _) (KArrPrim _ _ _) = Refl
+kindUnique (KArrPrim _ _ _) (KArr _ _ _ _) = Refl
+kindUnique (KArr _ _ _ _) (KArrPrim _ _ _) = Refl
+kindUnique (KArr _ _ _ _) (KArr _ _ _ _) = Refl
 kindUnique KMatchability KMatchability = Refl
+kindUnique KMultiplicity KMultiplicity = Refl
+kindUnique KMultOne KMultOne = Refl
+kindUnique KMultMany KMultMany = Refl
+kindUnique (KMultMul _ _) (KMultMul _ _) = Refl
 kindUnique (KAll _ _ _) (KAll _ _ _) = Refl
 kindUnique (KExists _ _) (KExists _ _) = Refl
-kindUnique (KPi _ _ _) (KPi _ _ _) = Refl
+kindUnique (KPi _ _ _ _) (KPi _ _ _ _) = Refl
 kindUnique (KCoArr _ _ _) (KCoArr _ _ _) = Refl
 kindUnique (KCoArrR _ _ _) (KCoArrR _ _ _) = Refl
 kindUnique (KCon l1) (KCon l2) = case lookupUnique l1 l2 of Refl -> Refl
@@ -109,9 +115,12 @@ tyUnique (TyVarTR l1) (TyVar l2) = case lookupEntryUnique l1 l2 of {}
 tyUnique (TyVarTR l1) (TyVarR l2) = case lookupEntryUnique l1 l2 of {}
 tyUnique (TyVarTR l1) (TyVarTR l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 tyUnique TyMatch TyMatch = Refl
+tyUnique TyMultOne TyMultOne = Refl
+tyUnique TyMultMany TyMultMany = Refl
+tyUnique (TyMultMul _ _) (TyMultMul _ _) = Refl
 tyUnique TyLit TyLit = Refl
-tyUnique (TyLam _ d1 _) (TyLam _ d2 _) = case tyUnique d1 d2 of Refl -> Refl
-tyUnique (TyLamR _ _ d1) (TyLamR _ _ d2) = case tyUnique d1 d2 of Refl -> Refl
+tyUnique (TyLam _ _ d1 _) (TyLam _ _ d2 _) = case tyUnique d1 d2 of Refl -> Refl
+tyUnique (TyLamR _ _ _ d1) (TyLamR _ _ _ d2) = case tyUnique d1 d2 of Refl -> Refl
 tyUnique (TyApp df1 _) (TyApp df2 _) = case tyUnique df1 df2 of Refl -> Refl
 tyUnique (TyApp df1 _) (TyAppR df2 _) = case tyUnique df1 df2 of {}
 tyUnique (TyAppR df1 _) (TyApp df2 _) = case tyUnique df1 df2 of {}
@@ -121,13 +130,13 @@ tyUnique (TyTApp de1 _) (TyTApp de2 _) = case tyUnique de1 de2 of Refl -> Refl
 tyUnique (TyCoLam _ _ _ d1) (TyCoLam _ _ _ d2) = case tyUnique d1 d2 of Refl -> Refl
 tyUnique (TyCoLamR _ _ _ d1) (TyCoLamR _ _ _ d2) = case tyUnique d1 d2 of Refl -> Refl
 tyUnique (TyPack _ _ _) (TyPack _ _ _) = Refl
-tyUnique (TyUnpack _ _ _ _) (TyUnpack _ _ _ _) = Refl
+tyUnique (TyUnpack _ _ _ _ _) (TyUnpack _ _ _ _ _) = Refl
 tyUnique (TyPrivateField _ _ _ _ _) (TyPrivateField _ _ _ _ _) = Refl
 tyUnique (TyObservedCase _ _ _ _ _ _ _ _ _ _) (TyObservedCase _ _ _ _ _ _ _ _ _ _) = Refl
 tyUnique (TyObservedField obs1 _ _ _) (TyObservedField obs2 _ _ _) = case packedWitnessUnique obs1 obs2 of Refl -> Refl
 tyUnique (TyUnpackNested _ _ _ _ _ _ _ _) (TyUnpackNested _ _ _ _ _ _ _ _) = Refl
 tyUnique (TyUnpackCase _ _ _ _ _ _ _ _) (TyUnpackCase _ _ _ _ _ _ _ _) = Refl
-tyUnique (TyUnpackPack (Is r1) _ db1) (TyUnpackPack (Is r2) _ db2) =
+tyUnique (TyUnpackPack _ (Is r1) _ db1) (TyUnpackPack _ (Is r2) _ db2) =
     shiftTyInj Zero r1 r2 (shiftTyInj Zero (shiftTy Zero r1) (shiftTy Zero r2) (tyUnique db1 db2))
 tyUnique (TyCoApp df1 _) (TyCoApp df2 _) = case tyUnique df1 df2 of Refl -> Refl
 tyUnique (TyCoAppR df1 _) (TyCoAppR df2 _) = case tyUnique df1 df2 of Refl -> Refl
@@ -139,12 +148,13 @@ tyUnique (TyCastRPrim _ d1) (TyCastRPrim _ d2) = case rcoUnique d1 d2 of CoEndsE
 tyUnique (TyCastRPrim _ d1) (TyCastR _ d2 _) = case rcoUnique d1 d2 of CoEndsEq _ eq -> eq
 tyUnique (TyCastR _ d1 _) (TyCastRPrim _ d2) = case rcoUnique d1 d2 of CoEndsEq _ eq -> eq
 tyUnique (TyCastR _ d1 _) (TyCastR _ d2 _) = case rcoUnique d1 d2 of CoEndsEq _ eq -> eq
+tyUnique (TySubMult _ d1) (TySubMult _ d2) = case subMultUnique d1 d2 of CoEndsEq _ eq -> eq
 tyUnique (TyCon _ _ _ _) (TyCon _ _ _ _) = Refl
 tyUnique (TyCaseMatch _ _ _ _) (TyCaseMatch _ _ _ _) = Refl
 tyUnique (TyCaseLit _ _ _ _ _) (TyCaseLit _ _ _ _ _) = Refl
-tyUnique (TyCase _ _ _ _ _) (TyCase _ _ _ _ _) = Refl
-tyUnique (TyCaseR _ _ _ _ _ _ _) (TyCaseR _ _ _ _ _ _ _) = Refl
-tyUnique (TyLet _ _ db1 _) (TyLet _ _ db2 _) = case tyUnique db1 db2 of Refl -> Refl
+tyUnique (TyCase _ _ _ _ _ _) (TyCase _ _ _ _ _ _) = Refl
+tyUnique (TyCaseR _ _ _ _ _ _ _ _) (TyCaseR _ _ _ _ _ _ _ _) = Refl
+tyUnique (TyLet _ _ _ db1 _ _) (TyLet _ _ _ db2 _ _) = case tyUnique db1 db2 of Refl -> Refl
 tyUnique (TyFix _ _) (TyFix _ _) = Refl
 tyUnique (TyAbsurd _ _ _) (TyAbsurd _ _ _) = Refl
 
@@ -172,3 +182,8 @@ rcoUnique d1 d2 = case Step.rcoUnique d1 d2 of
 rcoArgsUnique :: RCoArgs sig g rargs rs1 l1 r1 -> RCoArgs sig g rargs rs2 l2 r2 -> CoArgsEndsEq l1 r1 l2 r2
 rcoArgsUnique ds1 ds2 = case Step.rcoArgsUnique ds1 ds2 of
     Eq2 eqL eqR -> CoArgsEndsEq eqL eqR
+
+-- | Determinacy for directional sub-multiplicity coercions.
+subMultUnique :: SubMultHas sig g sc l1 r1 -> SubMultHas sig g sc l2 r2 -> CoEndsEq l1 r1 l2 r2
+subMultUnique d1 d2 = case Step.subMultUnique d1 d2 of
+    Eq2 eqL eqR -> CoEndsEq eqL eqR

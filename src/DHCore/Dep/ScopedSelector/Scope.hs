@@ -61,14 +61,14 @@ plug sig g e a r frame (Scope (Is k) (Is b) dp de) df =
                     Refl -> Scope (Is k) (Is b) dp (tySubst sig Zero (ETerm a2 : g2) g2 (RANom (CoRefl unitBody)) e f2 sub d2)
 
 -- | Select the actual alternative and type it at the constructor telescope.
-data Chosen sig g alts i slots ts r where
-    Chosen :: Is alt -> Lookup alts i alt -> HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r) -> Chosen sig g alts i slots ts r
+data Chosen sig g q alts i slots ts r where
+    Chosen :: Is alt -> Lookup alts i alt -> SlotMultsOk q slots (tyArgs (revTys ts)) pis -> HasType sig g alt (galtTy slots pis (tyArgs (revTys ts)) r) -> Chosen sig g q alts i slots ts r
 
-choose :: foreach (alts :: List Expr) -> AltsOk sig g alts cs ts r -> Lookup cs i (MkCon slots) -> Chosen sig g alts i slots ts r
+choose :: foreach (alts :: List Expr) -> AltsOk sig g q alts cs ts r -> Lookup cs i (MkCon slots) -> Chosen sig g q alts i slots ts r
 choose [] AltsNil hit = case hit of {}
-choose (a : _) (AltsCons da _) LHere = Chosen (Is a) LHere da
-choose (_ : as) (AltsCons _ ds) (LThere h) = case choose as ds h of
-    Chosen a at da -> Chosen a (LThere at) da
+choose (a : _) (AltsCons smOk da _) LHere = Chosen (Is a) LHere smOk da
+choose (_ : as) (AltsCons _ _ ds) (LThere h) = case choose as ds h of
+    Chosen a at smOk da -> Chosen a (LThere at) smOk da
 
 -- | The alternative selected from the actual constructor tag.
 data FromCase (src :: Expr) (target :: Expr) where
@@ -95,18 +95,19 @@ observe sig g schema w d i ts ord xs kos es r arms ready (Scope (Is k) (Is b) dp
 
                 alts = substEs Zero (typeRepl w) arms
              in case openCaseAtWitness sig ctx ki hd args ks cs w (ECon d i ts ord xs kos es) result arms kw field l ka kr da of
-                    TyCase (TyCon lc hit _ slotsOk) ld argsK _ branches -> case conPartsKArgs ld (Is (tConApp d ts)) argsK of
+                    TyCase _ (TyCon lc hit _ slotsOk) ld argsK _ branches -> case conPartsKArgs ld (Is (tConApp d ts)) argsK of
                         Is2 hd2 ts2 -> case tConSpineConApp d ts of
                             Refl -> case tConSpineConApp hd2 ts2 of
                                 Refl -> case lookupUnique ld lc of
                                     Refl -> case lookupVal sig lc of
                                         Is (MkDecl _ cons) -> case lookupVal cons hit of
                                             Is (MkCon slots) -> case choose alts branches hit of
-                                                Chosen (Is alt) at dal -> case applyOrdSlotOrder slots alt xs kos es of
-                                                    Refl ->
-                                                        let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
-                                                            trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
-                                                         in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots xs kos es (tyArgs (revTys ts)) result dal slotsOk))
+                                                Chosen (Is alt) at smOk dal -> case slotMultsPis TMultMany slots (tyArgs (revTys ts)) smOk of
+                                                    Is pis -> case applyOrdSlotOrder slots alt xs kos es of
+                                                        Refl ->
+                                                            let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
+                                                                trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
+                                                             in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots pis xs kos es (tyArgs (revTys ts)) result dal slotsOk))
 
 -- | Close only the erased term, where the private type has no runtime representation.
 type ClosedR p e = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm e))

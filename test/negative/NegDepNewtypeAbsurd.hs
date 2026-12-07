@@ -12,7 +12,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 
 type AgeSig =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
     , MkNewDecl [] (TCon Zero)
     ]
 

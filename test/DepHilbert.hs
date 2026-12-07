@@ -624,7 +624,7 @@ testSystemTAndEmbeddings =
 sigBoolNat :: Sig
 sigBoolNat =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
     ]
 
 boolTy, natTy, unmatchTy :: Ty
@@ -641,24 +641,27 @@ sE :: Expr -> Expr
 sE x = ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [x]
 
 idBoolE :: Expr
-idBoolE = ELam boolTy (EVar Zero)
+idBoolE = ELam TMultMany boolTy (EVar Zero)
 
 notE :: Expr
-notE = ELam boolTy (ECase (EVar Zero) boolTy [trueE, falseE])
+notE = ELam TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
 
 plusE :: Expr
 plusE =
     EFix
-        (TArr unmatchTy natTy (TArr unmatchTy natTy natTy))
+        (TArr unmatchTy TMultMany natTy (TArr unmatchTy TMultMany natTy natTy))
         ( ELam
+            TMultMany
             natTy
             ( ELam
+                TMultMany
                 natTy
                 ( ECase
+                    TMultMany
                     (EVar (Succ Zero))
                     natTy
                     [ EVar Zero
-                    , ELam natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
+                    , ELam TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
                     ]
                 )
             )

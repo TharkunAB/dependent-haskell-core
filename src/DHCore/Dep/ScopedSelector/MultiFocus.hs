@@ -531,6 +531,7 @@ runtimeAtFrames ps (CtxCoApp q _) h = RCoApp (runtimeAtFrames ps q h)
 runtimeAtFrames ps (CtxCoAppR q _) h = RCoApp (runtimeAtFrames ps q h)
 runtimeAtFrames ps (Cast q _) h = runtimeAtFrames ps q h
 runtimeAtFrames ps (CastR q _) h = runtimeAtFrames ps q h
+runtimeAtFrames ps (SubMult q _) h = runtimeAtFrames ps q h
 runtimeAtFrames ps (Pack _ _ q) h = runtimeAtFrames ps q h
 runtimeAtFrames ps (PrivateField _ _ q) h = runtimeAtFrames ps q h
 runtimeAtFrames ps (ObservedField _ q _) h = runtimeAtFrames ps q h
@@ -544,9 +545,9 @@ runtimeAtFrames ps (Match q _ m u) h =
     RCase (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm m) : closeFrames ps (eraseTerm u) : [])
 runtimeAtFrames ps (CaseLit q _ ks arms def) h =
     RCaseLit (runtimeAtFrames ps q h) ks (closeFrames1s ps (eraseTerms arms)) (closeFrames1 ps (eraseTerm def))
-runtimeAtFrames ps (Case q _ arms) h =
+runtimeAtFrames ps (Case _ q _ arms) h =
     RCase (runtimeAtFrames ps q h) (closeFramesList ps (eraseTerms arms))
-runtimeAtFrames ps (CaseR _ q _ _ arms) h =
+runtimeAtFrames ps (CaseR _ _ q _ _ arms) h =
     RCaseR (runtimeAtFrames ps q h) (closeFramesList ps (eraseTerms arms))
 runtimeAtFrames ps (ConField d j _ ord _ _ fp q) h =
     RCon (Succ d) j ord (runtimeFieldAtFrames ps fp (runtimeAtFrames ps q h))
@@ -583,6 +584,7 @@ closeEraseCtx ps (CtxCoAppR q _) h =
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
 closeEraseCtx ps (Cast q _) h = closeEraseCtx ps q h
 closeEraseCtx ps (CastR q _) h = closeEraseCtx ps q h
+closeEraseCtx ps (SubMult q _) h = closeEraseCtx ps q h
 closeEraseCtx ps (Pack _ _ q) h = closeEraseCtx ps q h
 closeEraseCtx ps (PrivateField _ _ q) h = closeEraseCtx ps q h
 closeEraseCtx ps (ObservedField _ q _) h = closeEraseCtx ps q h
@@ -604,10 +606,10 @@ closeEraseCtx ps (Match q _ m u) h =
 closeEraseCtx ps (CaseLit q _ ks arms def) h =
     case closeFramesCaseLit ps (eraseCtx q h) ks (eraseTerms arms) (eraseTerm def) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
-closeEraseCtx ps (Case q _ arms) h =
+closeEraseCtx ps (Case _ q _ arms) h =
     case closeFramesCase ps (eraseCtx q h) (eraseTerms arms) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
-closeEraseCtx ps (CaseR _ q _ _ arms) h =
+closeEraseCtx ps (CaseR _ _ q _ _ arms) h =
     case closeFramesCaseR ps (eraseCtx q h) (eraseTerms arms) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
 closeEraseCtx ps (ConField d j _ ord _ _ fp q) h =
@@ -676,6 +678,7 @@ runtimeStepFrames ps (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepFr
 runtimeStepFrames ps (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (Cast q _) (CRCast rq) st = runtimeStepFrames ps q rq st
 runtimeStepFrames ps (CastR q _) (CRCastR rq) st = runtimeStepFrames ps q rq st
+runtimeStepFrames ps (SubMult q _) (CRSubMult rq) st = runtimeStepFrames ps q rq st
 runtimeStepFrames ps (Pack _ _ q) (CRPack rq) st = runtimeStepFrames ps q rq st
 runtimeStepFrames ps (PrivateField _ _ q) (CRPrivateField rq) st = runtimeStepFrames ps q rq st
 runtimeStepFrames ps (ObservedField _ q _) (CRObservedField rq) st = runtimeStepFrames ps q rq st
@@ -684,8 +687,8 @@ runtimeStepFrames ps (UnpackNested _ q _ _) (CRUnpackNested rq) st = RSCaseScrut
 runtimeStepFrames ps (UnpackCase _ q _ _) (CRUnpackCase rq) st = RSCaseScrut (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (Match q _ _ _) (CRMatch rq) st = RSCaseScrut (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CaseLit q _ _ _ _) (CRCaseLit rq) st = RSCaseLitScrut (runtimeStepFrames ps q rq st)
-runtimeStepFrames ps (Case q _ _) (CRCase rq) st = RSCaseScrut (runtimeStepFrames ps q rq st)
-runtimeStepFrames ps (CaseR _ q _ _ _) (CRCaseR rq) st = RSCaseRScrut (runtimeStepFrames ps q rq st)
+runtimeStepFrames ps (Case _ q _ _) (CRCase rq) st = RSCaseScrut (runtimeStepFrames ps q rq st)
+runtimeStepFrames ps (CaseR _ _ q _ _ _) (CRCaseR rq) st = RSCaseRScrut (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (ConField _ _ _ ord _ _ fp q) (CRConField fr rq) st =
     RSConField (runtimeFieldStepFrames ps ord fp fr (runtimeStepFrames ps q rq st))
 
@@ -725,6 +728,7 @@ ctxValueFrames _ (CtxCoApp _ _) (CRCoApp _) v = case v of {}
 ctxValueFrames _ (CtxCoAppR _ _) (CRCoAppR _) v = case v of {}
 ctxValueFrames ps (Cast q _) (CRCast rq) v = ctxValueFrames ps q rq v
 ctxValueFrames ps (CastR q _) (CRCastR rq) v = ctxValueFrames ps q rq v
+ctxValueFrames ps (SubMult q _) (CRSubMult rq) v = ctxValueFrames ps q rq v
 ctxValueFrames ps (Pack _ _ q) (CRPack rq) v = ctxValueFrames ps q rq v
 ctxValueFrames ps (PrivateField _ _ q) (CRPrivateField rq) v = ctxValueFrames ps q rq v
 ctxValueFrames ps (ObservedField _ q _) (CRObservedField rq) v = ctxValueFrames ps q rq v
@@ -733,8 +737,8 @@ ctxValueFrames _ (UnpackNested _ _ _ _) (CRUnpackNested _) v = case v of {}
 ctxValueFrames _ (UnpackCase _ _ _ _) (CRUnpackCase _) v = case v of {}
 ctxValueFrames _ (Match _ _ _ _) (CRMatch _) v = case v of {}
 ctxValueFrames _ (CaseLit _ _ _ _ _) (CRCaseLit _) v = case v of {}
-ctxValueFrames _ (Case _ _ _) (CRCase _) v = case v of {}
-ctxValueFrames _ (CaseR _ _ _ _ _) (CRCaseR _) v = case v of {}
+ctxValueFrames _ (Case _ _ _ _) (CRCase _) v = case v of {}
+ctxValueFrames _ (CaseR _ _ _ _ _ _) (CRCaseR _) v = case v of {}
 ctxValueFrames ps (ConField _ _ _ ord _ _ fp q) (CRConField fr rq) (RVCon ready) =
     ctxValueFrames ps q rq (fieldValueFrames ps ord fp fr ready)
 
@@ -810,6 +814,7 @@ invertRuntimeStep ps (CtxCoAppR q _) (CRCoAppR rq) st = case st of
     RSCoBeta -> HoleValue (ctxValueFrames ps q rq RVCoLam)
 invertRuntimeStep ps (Cast q _) (CRCast rq) st = invertRuntimeStep ps q rq st
 invertRuntimeStep ps (CastR q _) (CRCastR rq) st = invertRuntimeStep ps q rq st
+invertRuntimeStep ps (SubMult q _) (CRSubMult rq) st = invertRuntimeStep ps q rq st
 invertRuntimeStep ps (Pack _ _ q) (CRPack rq) st = invertRuntimeStep ps q rq st
 invertRuntimeStep ps (PrivateField _ _ q) (CRPrivateField rq) st = invertRuntimeStep ps q rq st
 invertRuntimeStep ps (ObservedField _ q _) (CRObservedField rq) st = invertRuntimeStep ps q rq st
@@ -828,10 +833,10 @@ invertRuntimeStep ps (Match q _ _ _) (CRMatch rq) st = case st of
 invertRuntimeStep ps (CaseLit q _ _ _ _) (CRCaseLit rq) st = case st of
     RSCaseLitScrut st' -> invertRuntimeStep ps q rq st'
     RSLitCase -> HoleValue (ctxValueFrames ps q rq RVLit)
-invertRuntimeStep ps (Case q _ _) (CRCase rq) st = case st of
+invertRuntimeStep ps (Case _ q _ _) (CRCase rq) st = case st of
     RSCaseScrut st' -> invertRuntimeStep ps q rq st'
     RSCase ready _ -> HoleValue (ctxValueFrames ps q rq (RVCon ready))
-invertRuntimeStep ps (CaseR _ q _ _ _) (CRCaseR rq) st = case st of
+invertRuntimeStep ps (CaseR _ _ q _ _ _) (CRCaseR rq) st = case st of
     RSCaseRScrut st' -> invertRuntimeStep ps q rq st'
     RSCaseR ready _ -> HoleValue (ctxValueFrames ps q rq (RVCon ready))
 invertRuntimeStep ps (ConField _ _ _ ord _ _ fp q) (CRConField fr rq) (RSConField fstep) =
@@ -859,6 +864,7 @@ openContextAt c rW rO (CtxCoApp q co) = CtxCoApp (openContextAt c rW rO q) (subs
 openContextAt c rW rO (CtxCoAppR q rco) = CtxCoAppR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
 openContextAt c rW rO (Cast q co) = Cast (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
 openContextAt c rW rO (CastR q rco) = CastR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
+openContextAt c rW rO (SubMult q sc) = SubMult (openContextAt c rW rO q) (substSubMultCo c rO (substSubMultCo (Succ c) rW sc))
 openContextAt c rW rO (Pack ty tw q) =
     Pack (substTy c rO (substTy (Succ c) rW ty)) (substTy c rO (substTy (Succ c) rW tw)) (openContextAt c rW rO q)
 openContextAt c rW rO (PrivateField ty orig q) =
@@ -897,10 +903,11 @@ openContextAt c rW rO (CaseLit q r ks arms def) =
         ks
         (substEs (Succ c) (shiftRepl Zero rO) (substEs (Succ (Succ c)) (shiftRepl Zero rW) arms))
         (substE (Succ c) (shiftRepl Zero rO) (substE (Succ (Succ c)) (shiftRepl Zero rW) def))
-openContextAt c rW rO (Case q r arms) =
-    Case (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW r)) (substEs c rO (substEs (Succ c) rW arms))
-openContextAt c rW rO (CaseR ix q co r arms) =
+openContextAt c rW rO (Case qm q r arms) =
+    Case (substTy c rO (substTy (Succ c) rW qm)) (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW r)) (substEs c rO (substEs (Succ c) rW arms))
+openContextAt c rW rO (CaseR qm ix q co r arms) =
     CaseR
+        (substTy c rO (substTy (Succ c) rW qm))
         (substTy c rO (substTy (Succ c) rW ix))
         (openContextAt c rW rO q)
         (substCo c rO (substCo (Succ c) rW co))
@@ -937,6 +944,7 @@ openFocusAt c rW rO (CtxCoApp q _) x = case openFocusAt c rW rO q x of Refl -> R
 openFocusAt c rW rO (CtxCoAppR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Cast q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CastR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (SubMult q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Pack _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (PrivateField _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (ObservedField _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
@@ -945,8 +953,8 @@ openFocusAt c rW rO (UnpackNested _ q _ _) x = case openFocusAt c rW rO q x of R
 openFocusAt c rW rO (UnpackCase _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Match q _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CaseLit q _ _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
-openFocusAt c rW rO (Case q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
-openFocusAt c rW rO (CaseR _ q _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Case _ q _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CaseR _ _ q _ _ _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (ConField _ _ _ _ _ _ fp q) x = case openFieldFocusAt c rW rO fp q x of Refl -> Refl
 
 -- | Opening at depth @c@ preserves 'FieldReady'.
@@ -968,7 +976,7 @@ openFieldReadyAt sig c src dst rW rO rObs (slot : slots) fp e0 op fr ok = case s
                             Refl -> FRAfterPrim Refl (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> case l of {}
         FAfterErased _ -> case fr of FRAfterErased er _ -> case er of {}
-    SField _ -> case fp of
+    SField _ _ -> case fp of
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
         FAfterLazy _ restFp -> case fr of
@@ -1043,6 +1051,7 @@ openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) (TyCast df _
 openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) (TyCastPrim df _) = CRCast (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) (TyCastR df _ _) = CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) (TyCastRPrim df _) = CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (SubMult q _) x op (CRSubMult rq) (TySubMult df _) = CRSubMult (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Pack _ _ q) x op (CRPack rq) (TyPack _ _ df) = CRPack (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (PrivateField _ _ q) x op (CRPrivateField rq) (TyPrivateField _ _ _ df _) = CRPrivateField (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (ObservedField _ q _) x op (CRObservedField rq) (TyObservedField _ df _ _) = CRObservedField (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
@@ -1051,8 +1060,8 @@ openCtxReadyAt sig c src dst rW rO rObs (UnpackNested _ q _ _) x op (CRUnpackNes
 openCtxReadyAt sig c src dst rW rO rObs (UnpackCase _ q _ _) x op (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) = CRUnpackCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Match q _ _ _) x op (CRMatch rq) (TyCaseMatch df _ _ _) = CRMatch (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CaseLit q _ _ _ _) x op (CRCaseLit rq) (TyCaseLit df _ _ _ _) = CRCaseLit (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (Case q _ _) x op (CRCase rq) (TyCase df _ _ _ _) = CRCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (CaseR _ q _ _ _) x op (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) = CRCaseR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Case _ q _ _) x op (CRCase rq) (TyCase _ df _ _ _ _) = CRCase (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CaseR _ _ q _ _ _) x op (CRCaseR rq) (TyCaseR _ df _ _ _ _ _ _) = CRCaseR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (ConField _ _ _ _ _ _ fp q) x op (CRConField fr rq) (TyCon ld lc _ ok) =
     case lookupVal sig ld of
         Is (MkDecl _ cs) -> case lookupVal cs lc of
@@ -1090,6 +1099,7 @@ sameSiblingsFrames ps ps' c rW rO (CtxCoAppR q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (Cast q _) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
 sameSiblingsFrames ps ps' c rW rO (CastR q _) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
+sameSiblingsFrames ps ps' c rW rO (SubMult q _) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
 sameSiblingsFrames ps ps' c rW rO (Pack _ _ q) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
 sameSiblingsFrames ps ps' c rW rO (PrivateField _ _ q) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
 sameSiblingsFrames ps ps' c rW rO (ObservedField _ q _) r0 r1 h eq = sameSiblingsFrames ps ps' c rW rO q r0 r1 h eq
@@ -1103,9 +1113,9 @@ sameSiblingsFrames ps ps' c rW rO (Match q _ _ _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (CaseLit q _ _ _ _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
-sameSiblingsFrames ps ps' c rW rO (Case q _ _) r0 r1 h eq = case eq of
+sameSiblingsFrames ps ps' c rW rO (Case _ q _ _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
-sameSiblingsFrames ps ps' c rW rO (CaseR _ q _ _ _) r0 r1 h eq = case eq of
+sameSiblingsFrames ps ps' c rW rO (CaseR _ _ q _ _ _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (ConField _ _ _ _ _ _ fp q) r0 r1 h eq = case eq of
     Refl -> case sameFieldSiblingsFrames ps ps' c rW rO fp q r0 r1 h Refl of Refl -> Refl

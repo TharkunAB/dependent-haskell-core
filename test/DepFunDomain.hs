@@ -13,7 +13,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 redex :: Expr
-redex = EApp (ELam TMatchability (EMatch Matchable)) (EMatch Unmatchable)
+redex = EApp (ELam TMultMany TMatchability (EMatch Matchable)) (EMatch Unmatchable)
 
 flagCo :: Co
 flagCo = CoSym (CoStep redex (EMatch Matchable))
@@ -28,7 +28,7 @@ schema :: Ty -> Ty
 schema m = TExists ExplicitExists (KFun matchableTy (KTy (TApp (TCon Zero) m)) KType) TMatchability
 
 sig :: Sig
-sig = [MkDecl [KTy TMatchability] [MkCon []], MkDecl [KTy (TApp (TCon Zero) matchableTy)] [], MkDecl [KTy TMatchability] [MkCon [SField (schema (TVar Zero))]]]
+sig = [MkDecl [KTy TMatchability] [MkCon []], MkDecl [KTy (TApp (TCon Zero) matchableTy)] [], MkDecl [KTy TMatchability] [MkCon [SField TMultMany (schema (TVar Zero))]]]
 
 witness :: Ty
 witness = TCon (Succ Zero)

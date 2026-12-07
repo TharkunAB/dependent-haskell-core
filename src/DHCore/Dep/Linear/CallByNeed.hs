@@ -145,12 +145,22 @@ user datatypes shifted by 1, existentials unwrapped).
 eraseLTy :: LTy -> LTy
 eraseLTy LBase = LBase
 eraseLTy LMatch = LCon Zero
+eraseLTy LMult = LMult
 eraseLTy (LCon d) = LCon (Succ d)
 eraseLTy (LArr m a b) = LArr m (eraseLTy a) (eraseLTy b)
 eraseLTy (LAll b) = LAll (eraseLTy b)
 eraseLTy (LAllM b) = LAllM (eraseLTy b)
 eraseLTy (LCoArr b) = LCoArr (eraseLTy b)
 eraseLTy (LExists a) = eraseLTy a
+
+-- | Erase a 'SubLTy' derivation through 'eraseLTy'.
+eraseSubLTy :: SubLTy sc a b -> SubLTy sc (eraseLTy a) (eraseLTy b)
+eraseSubLTy SLTCRefl = SLTCRefl
+eraseSubLTy (SLTCOne d) = SLTCOne d
+eraseSubLTy (SLTCArr s1 s2) = SLTCArr (eraseSubLTy s1) (eraseSubLTy s2)
+eraseSubLTy (SLTCAll s) = SLTCAll (eraseSubLTy s)
+eraseSubLTy (SLTCPi s) = SLTCPi (eraseSubLTy s)
+eraseSubLTy (SLTCTrans (Is mid) s1 s2) = SLTCTrans (Is (eraseLTy mid)) (eraseSubLTy s1) (eraseSubLTy s2)
 
 -- | Erase one environment entry.
 eraseLEntry :: LEntry -> LEntry
@@ -313,6 +323,20 @@ data NeedUsageOk lsig env e a delta where
     NULit ::
         Is env ->
         NeedUsageOk lsig env (RLit l) LBase (zeroCtx env)
+    NUMultOne ::
+        Is env ->
+        NeedUsageOk lsig env (RCon Zero (Succ (Succ Zero)) [] []) LMult (zeroCtx env)
+    NUMultMany ::
+        Is env ->
+        NeedUsageOk lsig env (RCon Zero (Succ (Succ (Succ Zero))) [] []) LMult (zeroCtx env)
+    NUMultMul ::
+        NeedUsageOk lsig env p LMult dp ->
+        NeedUsageOk lsig env q LMult dq ->
+        NeedUsageOk lsig env (RCon Zero (Succ (Succ (Succ (Succ Zero)))) [TagTm, TagTm] [p, q]) LMult (addCtx dp dq)
+    NUSubMult ::
+        SubLTy sc a b ->
+        NeedUsageOk lsig env e a delta ->
+        NeedUsageOk lsig env e b delta
     NULam ::
         NeedUsageOk lsig (LETerm a : env) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
@@ -449,6 +473,10 @@ rLitAltsUsageOkBF (RLUsCons d _ r) = case (needUsageOkLen d, needUsageOkBF d) of
 needUsageOkLen :: NeedUsageOk lsig env e a delta -> SameLen env delta
 needUsageOkLen (NUVar (Is env) (Is x) _) = singleCtxLen env x
 needUsageOkLen (NULit (Is env)) = zeroCtxLen env
+needUsageOkLen (NUMultOne (Is env)) = zeroCtxLen env
+needUsageOkLen (NUMultMany (Is env)) = zeroCtxLen env
+needUsageOkLen (NUMultMul dp dq) = addCtxLen (needUsageOkLen dp) (needUsageOkLen dq)
+needUsageOkLen (NUSubMult _ d) = needUsageOkLen d
 needUsageOkLen (NULam d _) = case needUsageOkLen d of SLCons _ _ l -> l
 needUsageOkLen (NUApp (Is pm) df da) = addCtxLen (needUsageOkLen df) (scaleCtxLen pm (needUsageOkLen da))
 needUsageOkLen (NUBox d _) = case needUsageOkLen d of SLCons _ _ l -> l
@@ -468,6 +496,14 @@ needUsageOkLen (NUAbsurd _ l) = l
 needUsageOkBF :: NeedUsageOk lsig env e a delta -> BotFreeCtx delta
 needUsageOkBF (NUVar (Is env) (Is x) _) = singleCtxBF env x
 needUsageOkBF (NULit (Is env)) = zeroCtxBF env
+needUsageOkBF (NUMultOne (Is env)) = zeroCtxBF env
+needUsageOkBF (NUMultMany (Is env)) = zeroCtxBF env
+needUsageOkBF (NUMultMul dp dq) =
+    addCtxBF
+        (sameLenTrans (sameLenSym (needUsageOkLen dp)) (needUsageOkLen dq))
+        (needUsageOkBF dp)
+        (needUsageOkBF dq)
+needUsageOkBF (NUSubMult _ d) = needUsageOkBF d
 needUsageOkBF (NULam d _) = case needUsageOkBF d of BFCCons _ _ bf -> bf
 needUsageOkBF (NUApp (Is pm) df da) =
     addCtxBF (sameLenTrans (sameLenSym (needUsageOkLen df)) (scaleCtxLen pm (needUsageOkLen da))) (needUsageOkBF df) (scaleCtxBF pm (needUsageOkBF da))
@@ -592,6 +628,15 @@ needUsageShift c ent (NUVar (Is env) (Is x) l) = case insertAtSingleCtx c ent en
     Refl -> NUVar (Is (insertAt c ent env)) (Is (shiftVar c x)) (lookupInsertAt c ent l)
 needUsageShift c ent (NULit (Is env)) = case insertAtZeroCtx c ent env of
     Refl -> NULit (Is (insertAt c ent env))
+needUsageShift c ent (NUMultOne (Is env)) = case insertAtZeroCtx c ent env of
+    Refl -> NUMultOne (Is (insertAt c ent env))
+needUsageShift c ent (NUMultMany (Is env)) = case insertAtZeroCtx c ent env of
+    Refl -> NUMultMany (Is (insertAt c ent env))
+needUsageShift c ent (NUMultMul dp dq) =
+    let l = sameLenTrans (sameLenSym (needUsageOkLen dp)) (needUsageOkLen dq)
+     in case insertAtAddCtx c UZero UZero l of
+            Refl -> NUMultMul (needUsageShift c ent dp) (needUsageShift c ent dq)
+needUsageShift c ent (NUSubMult s d) = NUSubMult s (needUsageShift c ent d)
 needUsageShift c ent (NULam d sub) = NULam (needUsageShift (Succ c) ent d) sub
 needUsageShift c ent (NUApp (Is pm) df da) =
     let lda = needUsageOkLen da
@@ -838,6 +883,18 @@ needUsageSubstIrrel c _ lc (NUVar (Is env) (Is x) lx) = case thickLookup env c x
             Refl -> NeedSubstResult (singleCtx (removeAt c env) y) (NUVar (Is (removeAt c env)) (Is y) ly) (subCtxRefl (singleCtx (removeAt c env) y))
 needUsageSubstIrrel c _ _ (NULit (Is env)) = case removeAtZeroCtx c env of
     Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NULit (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstIrrel c _ _ (NUMultOne (Is env)) = case removeAtZeroCtx c env of
+    Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NUMultOne (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstIrrel c _ _ (NUMultMany (Is env)) = case removeAtZeroCtx c env of
+    Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NUMultMany (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstIrrel c s lc (NUMultMul dp dq) =
+    let l = sameLenTrans (sameLenSym (needUsageOkLen dp)) (needUsageOkLen dq)
+     in case (needUsageSubstIrrel c s lc dp, needUsageSubstIrrel c s lc dq) of
+            (NeedSubstResult dp' dpD subP, NeedSubstResult dq' dqD subQ) ->
+                case removeAtAddCtx c l of
+                    Refl -> NeedSubstResult (addCtx dp' dq') (NUMultMul dpD dqD) (subCtxAdd subP subQ)
+needUsageSubstIrrel c s lc (NUSubMult subS d) = case needUsageSubstIrrel c s lc d of
+    NeedSubstResult d' de' sub -> NeedSubstResult d' (NUSubMult subS de') sub
 needUsageSubstIrrel c s lc (NULam d sub0) = case needUsageSubstIrrel (Succ c) (shiftRTerm Zero s) (LThere lc) d of
     NeedSubstResult dRes_ d' (SCCons _ u0 subH subT) -> case dRes_ of _ : db' -> NeedSubstResult db' (NULam d' (subUsageTrans u0 subH sub0)) subT
 needUsageSubstIrrel c s lc (NUApp (Is pm) df da) =
@@ -1098,6 +1155,34 @@ needUsageSubstTerm c _ _ dv (NULit (Is env)) =
                 Refl -> case scaleUZeroCtx ldv of
                     Refl -> case addCtxZeroR (zeroCtxLen (removeAt c env)) of
                         Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NULit (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstTerm c _ _ dv (NUMultOne (Is env)) =
+    let ldv = needUsageOkLen dv
+     in case removeAtZeroCtx c env of
+            Refl -> case usageAtZeroCtx c env of
+                Refl -> case scaleUZeroCtx ldv of
+                    Refl -> case addCtxZeroR (zeroCtxLen (removeAt c env)) of
+                        Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NUMultOne (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstTerm c _ _ dv (NUMultMany (Is env)) =
+    let ldv = needUsageOkLen dv
+     in case removeAtZeroCtx c env of
+            Refl -> case usageAtZeroCtx c env of
+                Refl -> case scaleUZeroCtx ldv of
+                    Refl -> case addCtxZeroR (zeroCtxLen (removeAt c env)) of
+                        Refl -> NeedSubstResult (zeroCtx (removeAt c env)) (NUMultMany (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
+needUsageSubstTerm c s lc dv (NUMultMul dp dq) =
+    let ldp = needUsageOkLen dp
+        ldq = needUsageOkLen dq
+        ldv = needUsageOkLen dv
+        l12 = sameLenTrans (sameLenSym ldp) ldq
+     in case (sameLenR ldp, sameLenR ldq, sameLenR ldv) of
+            (Is deltaP, Is deltaQ, Is deltaV) ->
+                case (needUsageSubstTerm c s lc dv dp, needUsageSubstTerm c s lc dv dq) of
+                    (NeedSubstResult dp' dpD subP, NeedSubstResult dq' dqD subQ) ->
+                        let lRemP = sameLenTrans (sameLenSym (removeAtLen c ldp)) ldv
+                            subComb = combineSubstAdd c deltaP deltaQ deltaV l12 lRemP (needUsageOkBF dp) (needUsageOkBF dq) (needUsageOkBF dv)
+                         in NeedSubstResult (addCtx dp' dq') (NUMultMul dpD dqD) (subCtxTrans (subCtxAdd subP subQ) subComb)
+needUsageSubstTerm c s lc dv (NUSubMult subS d) = case needUsageSubstTerm c s lc dv d of
+    NeedSubstResult d' de' sub -> NeedSubstResult d' (NUSubMult subS de') sub
 needUsageSubstTerm c s lc dv (NULam d sub0) = case (needUsageOkLen d, needUsageOkBF d, sameLenR (needUsageOkLen dv)) of
     (SLCons (LETerm a) u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
@@ -1376,12 +1461,19 @@ eraseUsageOk _ (EVar _) (UVar (Is env) (Is x) lx) = case singleCtxErase env x of
     Refl -> EraseUsageResult (singleCtx env x) (NUVar (Is (eraseLEnv env)) (Is x) (lookupEraseLEnv lx)) (subCtxRefl (singleCtx env x))
 eraseUsageOk _ (EMatch m) (UMatch (Is env)) = case zeroCtxErase env of
     Refl -> EraseUsageResult (zeroCtx env) (NUCon LHere (matchConLookup m) (RFUsNil (Is (eraseLEnv env)))) (subCtxRefl (zeroCtx env))
+eraseUsageOk _ EMultOne (UMultOne (Is env)) = case zeroCtxErase env of
+    Refl -> EraseUsageResult (zeroCtx env) (NUMultOne (Is (eraseLEnv env))) (subCtxRefl (zeroCtx env))
+eraseUsageOk _ EMultMany (UMultMany (Is env)) = case zeroCtxErase env of
+    Refl -> EraseUsageResult (zeroCtx env) (NUMultMany (Is (eraseLEnv env))) (subCtxRefl (zeroCtx env))
+eraseUsageOk lsig (EMultMul p q) (UMultMul dp dq) = case (eraseUsageOk lsig p dp, eraseUsageOk lsig q dq) of
+    (EraseUsageResult dp' dpD subP, EraseUsageResult dq' dqD subQ) ->
+        EraseUsageResult (addCtx dp' dq') (NUMultMul dpD dqD) (subCtxAdd subP subQ)
 eraseUsageOk _ (ELit _) (ULit (Is env)) = case zeroCtxErase env of
     Refl -> EraseUsageResult (zeroCtx env) (NULit (Is (eraseLEnv env))) (subCtxRefl (zeroCtx env))
-eraseUsageOk lsig (ELam _ b) (ULam d sub0) = case eraseUsageOk lsig b d of
+eraseUsageOk lsig (ELam _ _ b) (ULam d sub0) = case eraseUsageOk lsig b d of
     EraseUsageResult dRes_ d' (SCCons _ u0 h0 subB) -> case dRes_ of
         _ : db' -> EraseUsageResult db' (NULam d' (subUsageTrans u0 h0 sub0)) subB
-eraseUsageOk lsig (ELamR _ _ b) (ULamR d sub0) = case eraseUsageOk lsig b d of
+eraseUsageOk lsig (ELamR _ _ _ b) (ULamR d sub0) = case eraseUsageOk lsig b d of
     EraseUsageResult dRes_ d' (SCCons _ u0 h0 subB) -> case dRes_ of
         _ : db' -> EraseUsageResult db' (NULam d' (subUsageTrans u0 h0 sub0)) subB
 eraseUsageOk lsig (EApp f arg) (UApp (Is pm) df da) = case (eraseUsageOk lsig f df, eraseUsageOk lsig arg da) of
@@ -1404,13 +1496,15 @@ eraseUsageOk lsig (ECoAppR f _) (UCoAppR d) = case eraseUsageOk lsig f d of
     EraseUsageResult d' de' sub -> EraseUsageResult d' (NUCoApp de') sub
 eraseUsageOk lsig (ECast e _) (UCast d) = eraseUsageOk lsig e d
 eraseUsageOk lsig (ECastR e _) (UCastR d) = eraseUsageOk lsig e d
+eraseUsageOk lsig (ESubMult e _) (USubMult s d) = case eraseUsageOk lsig e d of
+    EraseUsageResult d' de' sub -> EraseUsageResult d' (NUSubMult (eraseSubLTy s) de') sub
 eraseUsageOk lsig (ECon _ _ _ _ _ _ es) (UCon ld li dfs) = case eraseFieldsUsageOk lsig es dfs of
     RFieldsSubstResult d' dfs' sub -> EraseUsageResult d' (NUCon (lookupEraseLinSig ld) (lookupEraseLinDecl li) dfs') sub
-eraseUsageOk lsig (ECase scrut _ alts) (UCase (Is q) ld ds da) = case lookupLinDecl lsig ld of
+eraseUsageOk lsig (ECase _ scrut _ alts) (UCase (Is q) ld ds da) = case lookupLinDecl lsig ld of
     Is cs -> case (eraseUsageOk lsig scrut ds, eraseAltsUsageOk lsig q cs alts da) of
         (EraseUsageResult ds' dsD subS, RAltsSubstResult da' daD subA) ->
             EraseUsageResult (addCtx (scaleCtx q ds') da') (NUCase (Is q) (lookupEraseLinSig ld) dsD daD) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) subA)
-eraseUsageOk lsig (ECaseR _ scrut _ _ alts) (UCaseR (Is q) ld ds da) = case lookupLinDecl lsig ld of
+eraseUsageOk lsig (ECaseR _ _ scrut _ _ alts) (UCaseR (Is q) ld ds da) = case lookupLinDecl lsig ld of
     Is cs -> case (eraseUsageOk lsig scrut ds, eraseAltsRUsageOk lsig q cs alts da) of
         (EraseUsageResult ds' dsD subS, RAltsRSubstResult da' daD subA) ->
             EraseUsageResult (addCtx (scaleCtx q ds') da') (NUCaseR (Is q) (lookupEraseLinSig ld) dsD daD) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) subA)
@@ -1426,7 +1520,7 @@ eraseUsageOk lsig (ECaseLit scrut _ _ _ _) (UCaseLit (Is q) (Is arms) (Is def) d
     Refl -> case (eraseUsageOk lsig scrut ds, eraseLitAltsUsageOk lsig (appendDef arms def) da) of
         (EraseUsageResult ds' dsD subS, RLitAltsSubstResult da' daD subA) ->
             EraseUsageResult (addCtx (scaleCtx q ds') da') (NUCaseLit (Is q) (Is (eraseTerms arms)) (Is (eraseTerm def)) dsD daD) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) subA)
-eraseUsageOk lsig (ELet _ rhs _) (ULet (Is pm) (Is b) de db sub0 _) = case (eraseUsageOk lsig rhs de, eraseUsageOk lsig b db) of
+eraseUsageOk lsig (ELet _ _ rhs _) (ULet (Is pm) (Is b) de db sub0 _) = case (eraseUsageOk lsig rhs de, eraseUsageOk lsig b db) of
     (EraseUsageResult de' deD subE, EraseUsageResult dRes_ dbD (SCCons _ u0 h0 subB)) -> case dRes_ of
         _ : db' -> EraseUsageResult (addCtx db' (scaleCtx pm de')) (NULetLive (Is pm) deD dbD (subUsageTrans u0 h0 sub0)) (subCtxAdd subB (subCtxScaleBF pm pm (needUsageOkBF deD) SMRefl subE))
 eraseUsageOk lsig (EFix _ body) (UFix de) = case eraseUsageOk lsig body de of
@@ -1434,14 +1528,14 @@ eraseUsageOk lsig (EFix _ body) (UFix de) = case eraseUsageOk lsig body de of
         _ : de' -> case needUsageOkBF deD of
             BFCCons _ _ bfDeD -> EraseUsageResult (scaleCtx MMany de') (NUFix deD) (subCtxScaleBF MMany MMany bfDeD SMRefl subE)
 eraseUsageOk lsig (EPack _ _ payload) (UPack d) = eraseUsageOk lsig payload d
-eraseUsageOk lsig (EUnpack _ p _ body) (UUnpack (Is q) dp db sub0 _) = case (eraseUsageOk lsig p dp, eraseUsageOk lsig body db) of
+eraseUsageOk lsig (EUnpack _ _ p _ body) (UUnpack (Is q) dp db sub0 _) = case (eraseUsageOk lsig p dp, eraseUsageOk lsig body db) of
     (EraseUsageResult dp' dpD subP, EraseUsageResult _ dbD (SCCons _ u0 h0 (SCCons _ _ _ subB))) ->
         case needUsageSubstIrrel (Succ Zero) RAbsurd (LThere LHere) dbD of
             NeedSubstResult dRes_ db2D (SCCons _ u0' h0' subB2) -> case dRes_ of
                 _ : db2 ->
                     let sub0' = subUsageTrans u0' h0' (subUsageTrans u0 h0 sub0)
                      in EraseUsageResult (addCtx db2 (scaleCtx q dp')) (NULetLive (Is q) dpD db2D sub0') (subCtxAdd (subCtxTrans subB2 subB) (subCtxScaleBF q q (needUsageOkBF dpD) SMRefl subP))
-eraseUsageOk lsig (EUnpackPack _ _ payload body) (UUnpackPack (Is q) dp db sub0 _) = case (eraseUsageOk lsig payload dp, eraseUsageOk lsig body db) of
+eraseUsageOk lsig (EUnpackPack _ _ _ payload body) (UUnpackPack (Is q) dp db sub0 _) = case (eraseUsageOk lsig payload dp, eraseUsageOk lsig body db) of
     (EraseUsageResult dp' dpD subP, EraseUsageResult _ dbD (SCCons _ u0 h0 (SCCons _ _ _ subB))) ->
         case needUsageSubstIrrel (Succ Zero) RAbsurd (LThere LHere) dbD of
             NeedSubstResult dRes_ db2D (SCCons _ u0' h0' subB2) -> case dRes_ of
@@ -2007,6 +2101,32 @@ needFieldDecompAt (NFAfterErased nf) q pre (NFRAfterErased er rdyF) rdyQ dfs = c
             FocusDecompFieldAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
                 FocusDecompFieldAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of RFieldsSubstResult d dr' sub -> RFieldsSubstResult d (RFUsCo dr') sub)
 
+needFieldReadyNil :: NeedFieldReady [] nf -> r
+needFieldReadyNil r = case r of {}
+
+needFieldReadyTwoTm :: NeedFieldReady (TagTm : TagTm : []) nf -> r
+needFieldReadyTwoTm (NFRAfterLazy LazyTm (NFRAfterLazy LazyTm r2)) = needFieldReadyNil r2
+needFieldReadyTwoTm (NFRAfterLazy LazyTm (NFRAfterErased e _)) = case e of {}
+needFieldReadyTwoTm (NFRAfterErased e _) = case e of {}
+
+fieldStepTwoTm :: FieldStep lit red (TagTm : TagTm : []) es es' -> r
+fieldStepTwoTm (FieldPastLazy LazyTm (FieldPastLazy LazyTm fs2)) = case fs2 of {}
+fieldStepTwoTm (FieldPastLazy LazyTm (FieldPastErased e _)) = case e of {}
+fieldStepTwoTm (FieldPastErased e _) = case e of {}
+
+liftFieldTwoTm :: LiftField (TagTm : TagTm : []) es rhs fs -> r
+liftFieldTwoTm (LFAfterLazy LazyTm (LFAfterLazy LazyTm lf2)) = case lf2 of {}
+liftFieldTwoTm (LFAfterLazy LazyTm (LFAfterErased e _)) = case e of {}
+liftFieldTwoTm (LFAfterErased e _) = case e of {}
+
+-- | Wrap a 'FocusDecompAt' replug continuation with 'NUSubMult'.
+liftFocusSub ::
+    SubLTy sc r r' ->
+    FocusDecompAt lsig pre envOuter a q r delta ->
+    FocusDecompAt lsig pre envOuter a q r' delta
+liftFocusSub s (FocusDecompAt ik ip iu ir io lp lo eq bfr sh rz replug) =
+    FocusDecompAt ik ip iu ir io lp lo eq bfr sh rz (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUSubMult s dPlug) sub)
+
 -- | Prefix-generalized demand decomposition across all 10 constructors of 'NeedCtx'.
 focusDecompAt ::
     forall lsig envOuter a r delta.
@@ -2014,183 +2134,203 @@ focusDecompAt ::
     NeedCtxReady q ->
     NeedUsageOk lsig (appendLEnv pre (LETerm a : envOuter)) (fillNeedCtx q (RVar (plus (ctxDepth q) (listLen pre)))) r delta ->
     FocusDecompAt lsig pre envOuter a q r delta
-focusDecompAt NCHole pre NCRHole (NUVar (Is env) _ lx) =
-    case lookupUnique lx (lookupAtPrefix @(LETerm a) @envOuter pre) of
-        Refl -> case lookupVal env lx of
-            Is entA -> case splitAtPre @(LETerm a) @envOuter pre (zeroCtxLen env) of
-                SplitAt _ _ _ _ lOut _ -> case sameLenL lOut of
-                    Is envOut -> case singleCtxAtPrefix pre entA envOut of
-                        Refl ->
-                            FocusDecompAt
-                                (Is MOne)
-                                (Is (zeroCtx pre))
-                                (Is (UMult MOne))
-                                (Is UZero)
-                                (Is (zeroCtx envOut))
-                                (zeroCtxLen pre)
-                                (zeroCtxLen envOut)
-                                Refl
-                                BFZero
-                                (SUMult SMRefl)
-                                notOneLeZero
-                                ( \dv ->
-                                    case sameLenR (needUsageOkLen dv) of
-                                        Is deltaV -> case scaleCtxOneEq deltaV of
-                                            Refl -> case addCtxZeroL (needUsageOkLen dv) of
-                                                Refl ->
-                                                    NeedStepResult
-                                                        (appendCtx (zeroCtx pre) (UZero : deltaV))
-                                                        (needUsageShiftN1 pre entA dv)
-                                                        (subCtxRefl (appendCtx (zeroCtx pre) (UZero : deltaV)))
-                                )
-focusDecompAt (NCApp q _) pre (NCRApp rdyQ) (NUApp (Is pm) df da) =
-    case (focusDecompAt q pre rdyQ df, splitAtPre @(LETerm a) pre (needUsageOkLen da)) of
-        (FocusDecompAt (Is k) (Is dPreF) (Is uF) (Is dRestF) (Is dOutF) lPreF lOutF eqF bfRestF subHeadF _ replugF, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
-            case (eqF, eqA) of
-                (Refl, Refl) ->
-                    case splitBFAt dPreA uA dOutA (needUsageOkBF da) of
-                        SplitBF _ bfUA _ ->
-                            let bfRest' = botFreeAdd bfRestF (botFreeScale pm bfUA)
-                                subHead' = addFocusSubHead k dRestF uF (uScale pm uA) subHeadF
-                                lPre = sameLenTrans (sameLenSym lPreF) (scaleCtxLen pm lPreA)
-                             in case appendCtxScale pm dPreA (uA : dOutA) of
-                                    Refl -> case appendCtxAdd lPre (uF : dOutF) (uScale pm uA : scaleCtx pm dOutA) of
-                                        Refl ->
-                                            FocusDecompAt
-                                                (Is k)
-                                                (Is (addCtx dPreF (scaleCtx pm dPreA)))
-                                                (Is (uAdd uF (uScale pm uA)))
-                                                (Is (uAdd dRestF (uScale pm uA)))
-                                                (Is (addCtx dOutF (scaleCtx pm dOutA)))
-                                                (addCtxLen lPreF (scaleCtxLen pm lPreA))
-                                                (addCtxLen lOutF (scaleCtxLen pm lOutA))
-                                                Refl
-                                                bfRest'
-                                                subHead'
-                                                (\subZ -> addNonZeroNotZero (uAdd dRestF (uScale pm uA)) k bfRest' (subUsageTrans (uAdd uF (uScale pm uA)) subHead' subZ))
-                                                ( \dv ->
-                                                    case (replugF dv, sameLenR (needUsageOkLen dv)) of
-                                                        (NeedStepResult outPlug dfPlug subPlug, Is deltaV) ->
-                                                            let lA = sameLenTrans (sameLenSym lOutF) (scaleCtxLen k (needUsageOkLen dv))
-                                                                lB = sameLenTrans (sameLenSym (scaleCtxLen k (needUsageOkLen dv))) (scaleCtxLen pm lOutA)
-                                                             in case appendCtxAdd lPre (dRestF : addCtx dOutF (scaleCtx k deltaV)) (uScale pm uA : scaleCtx pm dOutA) of
-                                                                    Refl -> case addCtxShuffle3 lA lB of
-                                                                        Refl ->
-                                                                            NeedStepResult
-                                                                                (addCtx outPlug (scaleCtx pm (appendCtx dPreA (uA : dOutA))))
-                                                                                (NUApp (Is pm) dfPlug da)
-                                                                                (subCtxAdd subPlug (subCtxRefl (appendCtx (scaleCtx pm dPreA) (uScale pm uA : scaleCtx pm dOutA))))
-                                                )
-focusDecompAt (NCUnbox q) pre (NCRUnbox rdyQ) (NUUnbox d) = case focusDecompAt q pre rdyQ d of
-    FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
-        FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUUnbox dPlug) sub)
-focusDecompAt (NCCoApp q) pre (NCRCoApp rdyQ) (NUCoApp d) = case focusDecompAt q pre rdyQ d of
-    FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
-        FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUCoApp dPlug) sub)
-focusDecompAt (NCCase q _) pre (NCRCase rdyQ) (NUCase (Is m) ld ds da) =
-    case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rAltsUsageOkLen da)) of
-        (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
-            case (eqS, eqA) of
-                (Refl, Refl) ->
-                    case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rAltsUsageOkBF da)) of
-                        (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
-                            let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
-                                subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
-                                lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
-                             in case appendCtxScale m dPreS (uS : dOutS) of
-                                    Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
-                                        Refl ->
-                                            FocusDecompAt
-                                                (Is (mMul m k))
-                                                (Is (addCtx (scaleCtx m dPreS) dPreA))
-                                                (Is (uAdd (uScale m uS) uA))
-                                                (Is (uAdd (uScale m dRestS) uA))
-                                                (Is (addCtx (scaleCtx m dOutS) dOutA))
-                                                (addCtxLen (scaleCtxLen m lPreS) lPreA)
-                                                (addCtxLen (scaleCtxLen m lOutS) lOutA)
-                                                Refl
-                                                bfRest'
-                                                subHead'
-                                                (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
-                                                ( \dv ->
-                                                    case (replugS dv, sameLenR (needUsageOkLen dv)) of
-                                                        (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
-                                                            NeedStepResult
-                                                                (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
-                                                                (NUCase (Is m) ld dPlug da)
-                                                                (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
-                                                )
-focusDecompAt (NCCaseR q _) pre (NCRCaseR rdyQ) (NUCaseR (Is m) ld ds da) =
-    case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rAltsRUsageOkLen da)) of
-        (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
-            case (eqS, eqA) of
-                (Refl, Refl) ->
-                    case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rAltsRUsageOkBF da)) of
-                        (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
-                            let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
-                                subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
-                                lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
-                             in case appendCtxScale m dPreS (uS : dOutS) of
-                                    Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
-                                        Refl ->
-                                            FocusDecompAt
-                                                (Is (mMul m k))
-                                                (Is (addCtx (scaleCtx m dPreS) dPreA))
-                                                (Is (uAdd (uScale m uS) uA))
-                                                (Is (uAdd (uScale m dRestS) uA))
-                                                (Is (addCtx (scaleCtx m dOutS) dOutA))
-                                                (addCtxLen (scaleCtxLen m lPreS) lPreA)
-                                                (addCtxLen (scaleCtxLen m lOutS) lOutA)
-                                                Refl
-                                                bfRest'
-                                                subHead'
-                                                (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
-                                                ( \dv ->
-                                                    case (replugS dv, sameLenR (needUsageOkLen dv)) of
-                                                        (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
-                                                            NeedStepResult
-                                                                (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
-                                                                (NUCaseR (Is m) ld dPlug da)
-                                                                (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
-                                                )
-focusDecompAt (NCCaseLit q _ _ _) pre (NCRCaseLit rdyQ) (NUCaseLit (Is m) (Is arms) (Is def) ds da) =
-    case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rLitAltsUsageOkLen da)) of
-        (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
-            case (eqS, eqA) of
-                (Refl, Refl) ->
-                    case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rLitAltsUsageOkBF da)) of
-                        (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
-                            let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
-                                subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
-                                lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
-                             in case appendCtxScale m dPreS (uS : dOutS) of
-                                    Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
-                                        Refl ->
-                                            FocusDecompAt
-                                                (Is (mMul m k))
-                                                (Is (addCtx (scaleCtx m dPreS) dPreA))
-                                                (Is (uAdd (uScale m uS) uA))
-                                                (Is (uAdd (uScale m dRestS) uA))
-                                                (Is (addCtx (scaleCtx m dOutS) dOutA))
-                                                (addCtxLen (scaleCtxLen m lPreS) lPreA)
-                                                (addCtxLen (scaleCtxLen m lOutS) lOutA)
-                                                Refl
-                                                bfRest'
-                                                subHead'
-                                                (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
-                                                ( \dv ->
-                                                    case (replugS dv, sameLenR (needUsageOkLen dv)) of
-                                                        (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
-                                                            NeedStepResult
-                                                                (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
-                                                                (NUCaseLit (Is m) (Is arms) (Is def) dPlug da)
-                                                                (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
-                                                )
-focusDecompAt (NCCon _ _ _ nf q) pre (NCRCon rdyF rdyQ) (NUCon ld li dfs) =
-    case needFieldDecompAt nf q pre rdyF rdyQ dfs of
-        FocusDecompFieldAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
-            FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of RFieldsSubstResult d dfs' sub -> NeedStepResult d (NUCon ld li dfs') sub)
-focusDecompAt (NCLet _ q) pre (NCRLet rdyQ) dLet = case dLet of
+focusDecompAt NCHole pre NCRHole d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt NCHole pre NCRHole d')
+    NUVar (Is env) _ lx ->
+        case lookupUnique lx (lookupAtPrefix @(LETerm a) @envOuter pre) of
+            Refl -> case lookupVal env lx of
+                Is entA -> case splitAtPre @(LETerm a) @envOuter pre (zeroCtxLen env) of
+                    SplitAt _ _ _ _ lOut _ -> case sameLenL lOut of
+                        Is envOut -> case singleCtxAtPrefix pre entA envOut of
+                            Refl ->
+                                FocusDecompAt
+                                    (Is MOne)
+                                    (Is (zeroCtx pre))
+                                    (Is (UMult MOne))
+                                    (Is UZero)
+                                    (Is (zeroCtx envOut))
+                                    (zeroCtxLen pre)
+                                    (zeroCtxLen envOut)
+                                    Refl
+                                    BFZero
+                                    (SUMult SMRefl)
+                                    notOneLeZero
+                                    ( \dv ->
+                                        case sameLenR (needUsageOkLen dv) of
+                                            Is deltaV -> case scaleCtxOneEq deltaV of
+                                                Refl -> case addCtxZeroL (needUsageOkLen dv) of
+                                                    Refl ->
+                                                        NeedStepResult
+                                                            (appendCtx (zeroCtx pre) (UZero : deltaV))
+                                                            (needUsageShiftN1 pre entA dv)
+                                                            (subCtxRefl (appendCtx (zeroCtx pre) (UZero : deltaV)))
+                                    )
+focusDecompAt (NCApp q arg) pre (NCRApp rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCApp q arg) pre (NCRApp rdyQ) d')
+    NUApp (Is pm) df da ->
+        case (focusDecompAt q pre rdyQ df, splitAtPre @(LETerm a) pre (needUsageOkLen da)) of
+            (FocusDecompAt (Is k) (Is dPreF) (Is uF) (Is dRestF) (Is dOutF) lPreF lOutF eqF bfRestF subHeadF _ replugF, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
+                case (eqF, eqA) of
+                    (Refl, Refl) ->
+                        case splitBFAt dPreA uA dOutA (needUsageOkBF da) of
+                            SplitBF _ bfUA _ ->
+                                let bfRest' = botFreeAdd bfRestF (botFreeScale pm bfUA)
+                                    subHead' = addFocusSubHead k dRestF uF (uScale pm uA) subHeadF
+                                    lPre = sameLenTrans (sameLenSym lPreF) (scaleCtxLen pm lPreA)
+                                 in case appendCtxScale pm dPreA (uA : dOutA) of
+                                        Refl -> case appendCtxAdd lPre (uF : dOutF) (uScale pm uA : scaleCtx pm dOutA) of
+                                            Refl ->
+                                                FocusDecompAt
+                                                    (Is k)
+                                                    (Is (addCtx dPreF (scaleCtx pm dPreA)))
+                                                    (Is (uAdd uF (uScale pm uA)))
+                                                    (Is (uAdd dRestF (uScale pm uA)))
+                                                    (Is (addCtx dOutF (scaleCtx pm dOutA)))
+                                                    (addCtxLen lPreF (scaleCtxLen pm lPreA))
+                                                    (addCtxLen lOutF (scaleCtxLen pm lOutA))
+                                                    Refl
+                                                    bfRest'
+                                                    subHead'
+                                                    (\subZ -> addNonZeroNotZero (uAdd dRestF (uScale pm uA)) k bfRest' (subUsageTrans (uAdd uF (uScale pm uA)) subHead' subZ))
+                                                    ( \dv ->
+                                                        case (replugF dv, sameLenR (needUsageOkLen dv)) of
+                                                            (NeedStepResult outPlug dfPlug subPlug, Is deltaV) ->
+                                                                let lA = sameLenTrans (sameLenSym lOutF) (scaleCtxLen k (needUsageOkLen dv))
+                                                                    lB = sameLenTrans (sameLenSym (scaleCtxLen k (needUsageOkLen dv))) (scaleCtxLen pm lOutA)
+                                                                 in case appendCtxAdd lPre (dRestF : addCtx dOutF (scaleCtx k deltaV)) (uScale pm uA : scaleCtx pm dOutA) of
+                                                                        Refl -> case addCtxShuffle3 lA lB of
+                                                                            Refl ->
+                                                                                NeedStepResult
+                                                                                    (addCtx outPlug (scaleCtx pm (appendCtx dPreA (uA : dOutA))))
+                                                                                    (NUApp (Is pm) dfPlug da)
+                                                                                    (subCtxAdd subPlug (subCtxRefl (appendCtx (scaleCtx pm dPreA) (uScale pm uA : scaleCtx pm dOutA))))
+                                                    )
+focusDecompAt (NCUnbox q) pre (NCRUnbox rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCUnbox q) pre (NCRUnbox rdyQ) d')
+    NUUnbox d0 -> case focusDecompAt q pre rdyQ d0 of
+        FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
+            FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUUnbox dPlug) sub)
+focusDecompAt (NCCoApp q) pre (NCRCoApp rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCoApp q) pre (NCRCoApp rdyQ) d')
+    NUCoApp d0 -> case focusDecompAt q pre rdyQ d0 of
+        FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
+            FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUCoApp dPlug) sub)
+focusDecompAt (NCCase q alts) pre (NCRCase rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCase q alts) pre (NCRCase rdyQ) d')
+    NUCase (Is m) ld ds da ->
+        case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rAltsUsageOkLen da)) of
+            (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
+                case (eqS, eqA) of
+                    (Refl, Refl) ->
+                        case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rAltsUsageOkBF da)) of
+                            (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
+                                let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
+                                    subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
+                                    lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
+                                 in case appendCtxScale m dPreS (uS : dOutS) of
+                                        Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
+                                            Refl ->
+                                                FocusDecompAt
+                                                    (Is (mMul m k))
+                                                    (Is (addCtx (scaleCtx m dPreS) dPreA))
+                                                    (Is (uAdd (uScale m uS) uA))
+                                                    (Is (uAdd (uScale m dRestS) uA))
+                                                    (Is (addCtx (scaleCtx m dOutS) dOutA))
+                                                    (addCtxLen (scaleCtxLen m lPreS) lPreA)
+                                                    (addCtxLen (scaleCtxLen m lOutS) lOutA)
+                                                    Refl
+                                                    bfRest'
+                                                    subHead'
+                                                    (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
+                                                    ( \dv ->
+                                                        case (replugS dv, sameLenR (needUsageOkLen dv)) of
+                                                            (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
+                                                                NeedStepResult
+                                                                    (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
+                                                                    (NUCase (Is m) ld dPlug da)
+                                                                    (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
+                                                    )
+focusDecompAt (NCCaseR q alts) pre (NCRCaseR rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCaseR q alts) pre (NCRCaseR rdyQ) d')
+    NUCaseR (Is m) ld ds da ->
+        case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rAltsRUsageOkLen da)) of
+            (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
+                case (eqS, eqA) of
+                    (Refl, Refl) ->
+                        case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rAltsRUsageOkBF da)) of
+                            (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
+                                let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
+                                    subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
+                                    lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
+                                 in case appendCtxScale m dPreS (uS : dOutS) of
+                                        Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
+                                            Refl ->
+                                                FocusDecompAt
+                                                    (Is (mMul m k))
+                                                    (Is (addCtx (scaleCtx m dPreS) dPreA))
+                                                    (Is (uAdd (uScale m uS) uA))
+                                                    (Is (uAdd (uScale m dRestS) uA))
+                                                    (Is (addCtx (scaleCtx m dOutS) dOutA))
+                                                    (addCtxLen (scaleCtxLen m lPreS) lPreA)
+                                                    (addCtxLen (scaleCtxLen m lOutS) lOutA)
+                                                    Refl
+                                                    bfRest'
+                                                    subHead'
+                                                    (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
+                                                    ( \dv ->
+                                                        case (replugS dv, sameLenR (needUsageOkLen dv)) of
+                                                            (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
+                                                                NeedStepResult
+                                                                    (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
+                                                                    (NUCaseR (Is m) ld dPlug da)
+                                                                    (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
+                                                    )
+focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d')
+    NUCaseLit (Is m) (Is arms) (Is def) ds da ->
+        case (focusDecompAt q pre rdyQ ds, splitAtPre @(LETerm a) pre (rLitAltsUsageOkLen da)) of
+            (FocusDecompAt (Is k) (Is dPreS) (Is uS) (Is dRestS) (Is dOutS) lPreS lOutS eqS bfRestS subHeadS _ replugS, SplitAt dPreA uA dOutA lPreA lOutA eqA) ->
+                case (eqS, eqA) of
+                    (Refl, Refl) ->
+                        case (splitBFAt dPreS uS dOutS (needUsageOkBF ds), splitBFAt dPreA uA dOutA (rLitAltsUsageOkBF da)) of
+                            (SplitBF _ _ bfOutS, SplitBF _ bfUA _) ->
+                                let bfRest' = botFreeAdd (botFreeScale m bfRestS) bfUA
+                                    subHead' = scaleFocusSubHead m k dRestS uS uA bfRestS subHeadS
+                                    lPre = sameLenTrans (sameLenSym (scaleCtxLen m lPreS)) lPreA
+                                 in case appendCtxScale m dPreS (uS : dOutS) of
+                                        Refl -> case appendCtxAdd lPre (uScale m uS : scaleCtx m dOutS) (uA : dOutA) of
+                                            Refl ->
+                                                FocusDecompAt
+                                                    (Is (mMul m k))
+                                                    (Is (addCtx (scaleCtx m dPreS) dPreA))
+                                                    (Is (uAdd (uScale m uS) uA))
+                                                    (Is (uAdd (uScale m dRestS) uA))
+                                                    (Is (addCtx (scaleCtx m dOutS) dOutA))
+                                                    (addCtxLen (scaleCtxLen m lPreS) lPreA)
+                                                    (addCtxLen (scaleCtxLen m lOutS) lOutA)
+                                                    Refl
+                                                    bfRest'
+                                                    subHead'
+                                                    (\subZ -> addNonZeroNotZero (uAdd (uScale m dRestS) uA) (mMul m k) bfRest' (subUsageTrans (uAdd (uScale m uS) uA) subHead' subZ))
+                                                    ( \dv ->
+                                                        case (replugS dv, sameLenR (needUsageOkLen dv)) of
+                                                            (NeedStepResult outPlug dPlug subPlug, Is deltaV) ->
+                                                                NeedStepResult
+                                                                    (addCtx (scaleCtx m outPlug) (appendCtx dPreA (uA : dOutA)))
+                                                                    (NUCaseLit (Is m) (Is arms) (Is def) dPlug da)
+                                                                    (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
+                                                    )
+focusDecompAt (NCCon dC iC ordC nf q) pre (NCRCon rdyF rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCon dC iC ordC nf q) pre (NCRCon rdyF rdyQ) d')
+    NUCon ld li dfs ->
+        case needFieldDecompAt nf q pre rdyF rdyQ dfs of
+            FocusDecompFieldAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ replug ->
+                FocusDecompAt (Is k) (Is dPre) (Is u) (Is dRest) (Is dOut) lPre lOut eq bfRest subHead refZ (\dv -> case replug dv of RFieldsSubstResult d' dfs' sub -> NeedStepResult d' (NUCon ld li dfs') sub)
+    NUMultOne _ -> needFieldReadyNil rdyF
+    NUMultMany _ -> needFieldReadyNil rdyF
+    NUMultMul _ _ -> needFieldReadyTwoTm rdyF
+focusDecompAt (NCLet eL q) pre (NCRLet rdyQ) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCLet eL q) pre (NCRLet rdyQ) d')
     NULetLive (Is pm) de db sub0 ->
         case needUsageOkLen db of
             SLCons (LETerm b) _ _ -> case plusSuccR (ctxDepth q) (listLen pre) of
@@ -2259,7 +2399,8 @@ focusDecompAt (NCLet _ q) pre (NCRLet rdyQ) dLet = case dLet of
                                                     _ : outPlug ->
                                                         NeedStepResult outPlug (NULetSpent (Is v) rv de dbPlug (subUsageTrans h0 subH sub0)) subTail
                                         )
-focusDecompAt (NCLetRhs qRhs qBody) pre (NCRLetRhs rdyRhs rdyBody) dLet = case dLet of
+focusDecompAt (NCLetRhs qRhs qBody) pre (NCRLetRhs rdyRhs rdyBody) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCLetRhs qRhs qBody) pre (NCRLetRhs rdyRhs rdyBody) d')
     NULetLive (Is pm) dRhs dBody sub0 ->
         case needUsageOkLen dBody of
             SLCons _ _ lb -> case (focusDecompAt qRhs pre rdyRhs dRhs, splitAtPre @(LETerm a) pre lb) of
@@ -2587,14 +2728,144 @@ data LiftFieldResult lsig env ord fs rhs fs' delta where
         SubCtx dBody delta ->
         LiftFieldResult lsig env ord fs v fs' delta
 
+-- | First-order chain of 'SubLTy' subtyping steps for call-by-need peeling.
+data NeedCast a b where
+    NCId :: NeedCast a a
+    NCStep :: SubLTy sc a b -> NeedCast b c -> NeedCast a c
+
+applyNeedCast :: NeedCast a b -> NeedUsageOk lsig env e a d -> NeedUsageOk lsig env e b d
+applyNeedCast NCId d = d
+applyNeedCast (NCStep s rest) d = applyNeedCast rest (NUSubMult s d)
+
+compNeedCast :: NeedCast a b -> NeedCast b c -> NeedCast a c
+compNeedCast NCId g = g
+compNeedCast (NCStep s f) g = NCStep s (compNeedCast f g)
+
+-- | View of a 'SubLTy' targeting an arrow 'LArr'.
+data SubLTyArrView a1 pm a2 r2 where
+    SLAV ::
+        Is m1 ->
+        a1 :~: LArr m1 a1Dom r1 ->
+        SubMult m1 pm ->
+        NeedCast a2 a1Dom ->
+        NeedCast r1 r2 ->
+        SubLTyArrView a1 pm a2 r2
+
+subLTyArrView :: foreach (pm :: Mult) -> SubLTy sc a1 (LArr pm a2 r2) -> SubLTyArrView a1 pm a2 r2
+subLTyArrView pm SLTCRefl = SLAV (Is pm) Refl SMRefl NCId NCId
+subLTyArrView _ (SLTCOne subOneW) = SLAV (Is MOne) Refl subOneW NCId NCId
+subLTyArrView pm (SLTCArr s1 s2) = SLAV (Is pm) Refl SMRefl (NCStep s1 NCId) (NCStep s2 NCId)
+subLTyArrView pm (SLTCPi s2) = SLAV (Is pm) Refl SMRefl NCId (NCStep s2 NCId)
+subLTyArrView pm (SLTCTrans _ s1 s2) = case subLTyArrView pm s2 of
+    SLAV (Is mMid) Refl subM2 fArg2 fRes2 -> case subLTyArrView mMid s1 of
+        SLAV (Is m1) Refl subM1 fArg1 fRes1 ->
+            SLAV (Is m1) Refl (SMTrans mMid subM1 subM2) (compNeedCast fArg2 fArg1) (compNeedCast fRes1 fRes2)
+
+-- | View of a 'SubLTy' targeting a polymorphic 'LAll'.
+data SubLTyAllView a1 r2 where
+    SLAllV ::
+        a1 :~: LAll r1 ->
+        NeedCast r1 r2 ->
+        SubLTyAllView a1 r2
+
+subLTyAllView :: SubLTy sc a1 (LAll r2) -> SubLTyAllView a1 r2
+subLTyAllView SLTCRefl = SLAllV Refl NCId
+subLTyAllView (SLTCAll s) = SLAllV Refl (NCStep s NCId)
+subLTyAllView (SLTCTrans _ s1 s2) = case subLTyAllView s2 of
+    SLAllV Refl f2 -> case subLTyAllView s1 of
+        SLAllV Refl f1 -> SLAllV Refl (compNeedCast f1 f2)
+
+-- | Peel 'NUSubMult' layers around an 'NULam' for 'NBeta'.
+nbetaPeel ::
+    foreach (pm :: Mult) ->
+    NeedUsageOk lsig env (RLam b) (LArr pm a r) df ->
+    NeedUsageOk lsig env arg a da ->
+    NeedStepResult lsig env (RLet arg b) r (addCtx df (scaleCtx pm da))
+nbetaPeel pm (NULam db sub0) de = case (needUsageOkLen db, sameLenR (needUsageOkLen de)) of
+    (SLCons _ _ lb, Is deltaE) -> case sameLenR lb of
+        Is deltaB -> NeedStepResult (addCtx deltaB (scaleCtx pm deltaE)) (NULetLive (Is pm) de db sub0) (subCtxRefl (addCtx deltaB (scaleCtx pm deltaE)))
+nbetaPeel pm (NUSubMult sub df') da = case subLTyArrView pm sub of
+    SLAV (Is m1) Refl subM fArg fRes -> case nbetaPeel m1 df' (applyNeedCast fArg da) of
+        NeedStepResult d' d'Der subD -> case (sameLenR (needUsageOkLen df'), sameLenR (needUsageOkLen da)) of
+            (Is deltaF, Is deltaA) ->
+                NeedStepResult
+                    d'
+                    (applyNeedCast fRes d'Der)
+                    (subCtxTrans subD (subCtxAdd (subCtxRefl deltaF) (subCtxScaleBF m1 pm (needUsageOkBF da) subM (subCtxRefl deltaA))))
+
+-- | Peel 'NUSubMult' layers around an 'NUBox' for 'NUnbox'.
+nunboxPeel ::
+    NeedUsageOk lsig env (RBox b) (LAll r) d ->
+    NeedStepResult lsig env (substRTerm Zero RAbsurd b) r d
+nunboxPeel (NUBox db _) = case needUsageSubstIrrel Zero RAbsurd LHere db of
+    NeedSubstResult d' d'Der sub -> NeedStepResult d' d'Der sub
+nunboxPeel (NUSubMult s d) = case subLTyAllView s of
+    SLAllV Refl f -> case nunboxPeel d of
+        NeedStepResult d' d'Der sub -> NeedStepResult d' (applyNeedCast f d'Der) sub
+
+-- | Peel 'NUSubMult' layers around an 'NUCoLam' for 'NCoBeta'.
+ncobetaPeel ::
+    NeedUsageOk lsig env (RCoLam b) (LCoArr r) d ->
+    NeedStepResult lsig env (substRTerm Zero RAbsurd b) r d
+ncobetaPeel (NUCoLam db _) = case needUsageSubstIrrel Zero RAbsurd LHere db of
+    NeedSubstResult d' d'Der sub -> NeedStepResult d' d'Der sub
+ncobetaPeel (NUSubMult s d) = case subLTyCoArrRefl s of Refl -> ncobetaPeel d
+
+-- | Peel 'NUSubMult' layers around an 'NUCon' at datatype type 'LCon'.
+data NeedConView lsig env d d' i ord es delta where
+    NCVCon ::
+        d :~: d' ->
+        Lookup lsig d cs ->
+        Lookup cs i (MkLinCon ord fs) ->
+        RFieldsUsageOk lsig env ord fs es delta ->
+        NeedConView lsig env d d' i ord es delta
+
+peelNeedCon :: NeedUsageOk lsig env (RCon d i ord es) (LCon d') delta -> NeedConView lsig env d d' i ord es delta
+peelNeedCon (NUCon ld li dfs) = NCVCon Refl ld li dfs
+peelNeedCon (NUSubMult s d) = case subLTyConRefl s of Refl -> peelNeedCon d
+
+-- | Peel 'NUSubMult' layers around an 'NULit'.
+data NeedLitView env delta where
+    NLVLit ::
+        Is env ->
+        delta :~: zeroCtx env ->
+        NeedLitView env delta
+
+peelNeedLit :: NeedUsageOk lsig env (RLit l) LBase delta -> NeedLitView env delta
+peelNeedLit (NULit ienv) = NLVLit ienv Refl
+peelNeedLit (NUSubMult s d) = case subLTyBaseRefl s of Refl -> peelNeedLit d
+
+-- | Peel 'NUSubMult' layers around an 'RLet' derivation.
+data NeedLetView lsig env e1 e2 a delta where
+    NLVLive ::
+        Is rho ->
+        NeedUsageOk lsig env e1 b de ->
+        NeedUsageOk lsig (LETerm b : env) e2 a (d0 : df) ->
+        SubUsage d0 (UMult rho) ->
+        NeedLetView lsig env e1 e2 a (addCtx df (scaleCtx rho de))
+    NLVSpent ::
+        Is v ->
+        RValue v ->
+        NeedUsageOk lsig env v b de ->
+        NeedUsageOk lsig (LETerm b : env) e2 a (d0 : df) ->
+        SubUsage d0 UZero ->
+        NeedLetView lsig env v e2 a df
+
+peelNeedLet :: NeedUsageOk lsig env (RLet e1 e2) a delta -> NeedLetView lsig env e1 e2 a delta
+peelNeedLet (NULetLive irho de df sub0) = NLVLive irho de df sub0
+peelNeedLet (NULetSpent iv rv de df sub0) = NLVSpent iv rv de df sub0
+peelNeedLet (NUSubMult s d) = case peelNeedLet d of
+    NLVLive irho de df sub0 -> NLVLive irho de (NUSubMult s df) sub0
+    NLVSpent iv rv de df sub0 -> NLVSpent iv rv de (NUSubMult s df) sub0
+
 liftFieldUsage ::
     RFieldsUsageOk lsig env ord fs es delta ->
     LiftField ord es rhs fs' ->
     LiftFieldResult lsig env ord fs rhs fs' delta
 liftFieldUsage dfs lf = case lf of
     LFHere -> case dfs of
-        RFUsPrim (Is m) dLet dr -> case dLet of
-            NULetLive (Is rho) dRhs dBody sub0 ->
+        RFUsPrim (Is m) dLet dr -> case peelNeedLet dLet of
+            NLVLive (Is rho) dRhs dBody sub0 ->
                 case (needUsageOkLen dBody, needUsageOkBF dBody) of
                     (SLCons (LETerm b) d0 lB, BFCCons _ bf0 bfB) ->
                         let dr' = rFieldsUsageShift Zero (LETerm b) dr
@@ -2616,7 +2887,7 @@ liftFieldUsage dfs lf = case lf of
                                                 (RFUsPrim (Is m) dBody dr')
                                                 (case uAddZeroR (uScale m d0) of Refl -> subUsageScaleBF m m d0 (UMult rho) bf0 SMRefl sub0)
                                                 (liftScaleBound m rho lBRhs lBR bfB (needUsageOkBF dRhs))
-            NULetSpent (Is v) rv dVal dBody sub0 ->
+            NLVSpent (Is v) rv dVal dBody sub0 ->
                 case (needUsageOkLen dBody, needUsageOkBF dBody) of
                     (SLCons (LETerm b) d0 lB, BFCCons _ bf0 _) ->
                         let dr' = rFieldsUsageShift Zero (LETerm b) dr
@@ -2738,11 +3009,11 @@ needUsagePreserve ::
     NeedUsageOk lsig env e a delta ->
     NeedStep e e' ->
     NeedStepResult lsig env e' a delta
+needUsagePreserve e (NUSubMult sub d) st = case needUsagePreserve e d st of
+    NeedStepResult d' d'Der subD -> NeedStepResult d' (NUSubMult sub d'Der) subD
 needUsagePreserve e d st = case st of
     NBeta -> case d of
-        NUApp (Is pm) (NULam db sub0) de -> case (needUsageOkLen db, sameLenR (needUsageOkLen de)) of
-            (SLCons _ _ lb, Is deltaE) -> case sameLenR lb of
-                Is deltaB -> NeedStepResult (addCtx deltaB (scaleCtx pm deltaE)) (NULetLive (Is pm) de db sub0) (subCtxRefl (addCtx deltaB (scaleCtx pm deltaE)))
+        NUApp (Is pm) dFun de -> nbetaPeel pm dFun de
     NFix -> case d of
         NUFix de -> case (needUsageOkLen de, needUsageOkBF de) of
             (SLCons _ d0 l, BFCCons _ _ bfe) -> case sameLenR l of
@@ -2753,31 +3024,29 @@ needUsagePreserve e d st = case st of
                             (NULetLive (Is MMany) (NUFix de) de (subUsageMany d0))
                             (subCtxFixAbsorbBF (UMult MMany) (BFMult MMany) bfe)
     NUnbox -> case d of
-        NUUnbox (NUBox db _) -> case needUsageSubstIrrel Zero RAbsurd LHere db of
-            NeedSubstResult d' d'Der sub -> NeedStepResult d' d'Der sub
+        NUUnbox dBox -> nunboxPeel dBox
     NCoBeta -> case d of
-        NUCoApp (NUCoLam db _) -> case needUsageSubstIrrel Zero RAbsurd LHere db of
-            NeedSubstResult d' d'Der sub -> NeedStepResult d' d'Der sub
-    NCase _ hit -> case e of
-        RCase scrut _ -> case scrut of
-            RCon _ _ _ es -> case d of
-                NUCase (Is q) ld (NUCon ld' li dfs) da -> case lookupUnique ld ld' of
+        NUCoApp dCoLam -> ncobetaPeel dCoLam
+    NCase _ hit -> case d of
+        NUCase (Is q) ld dCon da -> case e of
+            RCase (RCon _ _ _ es) _ -> case peelNeedCon dCon of
+                NCVCon Refl ld' li dfs -> case lookupUnique ld ld' of
                     Refl -> case rLookupAlt da li hit of
                         RAltFound _ dAlt subAlt -> case rApplyOrdUsage q es dAlt dfs of
                             NeedStepResult dOut dOutDer subOut -> case sameLenR (rFieldsUsageOkLen dfs) of
                                 Is dFields -> NeedStepResult dOut dOutDer (subCtxTrans subOut (subCtxAdd (subCtxRefl (scaleCtx q dFields)) subAlt))
-    NCaseR _ hit -> case e of
-        RCaseR scrut _ -> case scrut of
-            RCon _ _ _ es -> case d of
-                NUCaseR (Is q) ld (NUCon ld' li dfs) da -> case lookupUnique ld ld' of
+    NCaseR _ hit -> case d of
+        NUCaseR (Is q) ld dCon da -> case e of
+            RCaseR (RCon _ _ _ es) _ -> case peelNeedCon dCon of
+                NCVCon Refl ld' li dfs -> case lookupUnique ld ld' of
                     Refl -> case rLookupAltR da li hit of
                         RAltRFound _ dAlt subAlt -> case rApplyOrdUsage q es dAlt dfs of
                             NeedStepResult dOut dOutDer subOut -> case sameLenR (rFieldsUsageOkLen dfs) of
                                 Is dFields -> NeedStepResult dOut (NUCoApp dOutDer) (subCtxTrans subOut (subCtxAdd (subCtxRefl (scaleCtx q dFields)) subAlt))
-    NCaseLit -> case e of
-        RCaseLit scrut keys _ _ -> case scrut of
-            RLit l -> case d of
-                NUCaseLit (Is q) (Is arms) (Is def) (NULit (Is env)) da -> case scaleZeroCtx q env of
+    NCaseLit -> case d of
+        NUCaseLit (Is q) (Is arms) (Is def) dLit da -> case e of
+            RCaseLit (RLit l) keys _ _ -> case peelNeedLit dLit of
+                NLVLit (Is env) Refl -> case scaleZeroCtx q env of
                     Refl -> case addCtxZeroL (rLitAltsUsageOkLen da) of
                         Refl -> case rLookupLitBranch (findLit l keys) arms def da of
                             RLitBranchFound d0 _ dArmDer _ subArm -> case needUsageOkBF dArmDer of
@@ -2785,49 +3054,53 @@ needUsagePreserve e d st = case st of
                                     NeedSubstResult d' d'Der subSubst -> case scaleUZeroRCtx d0 env b0 of
                                         Refl -> case addCtxZeroR (subCtxLenR (rLitAltsUsageOkLen da) subArm) of
                                             Refl -> NeedStepResult d' d'Der (subCtxTrans subSubst subArm)
-    NConField fs -> case e of
-        RCon _ _ _ es -> case d of
-            NUCon ld li dfs -> case rFieldStepUsage es dfs fs of
+    NConField fs -> case d of
+        NUCon ld li dfs -> case e of
+            RCon _ _ _ es -> case rFieldStepUsage es dfs fs of
                 RFieldsSubstResult d' dfs' sub -> NeedStepResult d' (NUCon ld li dfs') sub
-    NAppL st' -> case e of
-        RApp f _ -> case d of
-            NUApp (Is pm) df da -> case needUsagePreserve f df st' of
+        NUMultOne _ -> case fs of {}
+        NUMultMany _ -> case fs of {}
+        NUMultMul _ _ -> fieldStepTwoTm fs
+    NAppL st' -> case d of
+        NUApp (Is pm) df da -> case e of
+            RApp f _ -> case needUsagePreserve f df st' of
                 NeedStepResult df' dfD subF -> case sameLenR (needUsageOkLen da) of
                     Is deltaA -> NeedStepResult (addCtx df' (scaleCtx pm deltaA)) (NUApp (Is pm) dfD da) (subCtxAdd subF (subCtxRefl (scaleCtx pm deltaA)))
-    NUnboxCong st' -> case e of
-        RUnbox e0 -> case d of
-            NUUnbox de -> case needUsagePreserve e0 de st' of
+    NUnboxCong st' -> case d of
+        NUUnbox de -> case e of
+            RUnbox e0 -> case needUsagePreserve e0 de st' of
                 NeedStepResult d' d'Der sub -> NeedStepResult d' (NUUnbox d'Der) sub
-    NCoAppCong st' -> case e of
-        RCoApp f -> case d of
-            NUCoApp df -> case needUsagePreserve f df st' of
+    NCoAppCong st' -> case d of
+        NUCoApp df -> case e of
+            RCoApp f -> case needUsagePreserve f df st' of
                 NeedStepResult d' d'Der sub -> NeedStepResult d' (NUCoApp d'Der) sub
-    NCaseScrut st' -> case e of
-        RCase scrut _ -> case d of
-            NUCase (Is q) ld ds da -> case needUsagePreserve scrut ds st' of
+    NCaseScrut st' -> case d of
+        NUCase (Is q) ld ds da -> case e of
+            RCase scrut _ -> case needUsagePreserve scrut ds st' of
                 NeedStepResult ds' dsD subS -> case sameLenR (rAltsUsageOkLen da) of
                     Is dAlts -> NeedStepResult (addCtx (scaleCtx q ds') dAlts) (NUCase (Is q) ld dsD da) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) (subCtxRefl dAlts))
-    NCaseRScrut st' -> case e of
-        RCaseR scrut _ -> case d of
-            NUCaseR (Is q) ld ds da -> case needUsagePreserve scrut ds st' of
+    NCaseRScrut st' -> case d of
+        NUCaseR (Is q) ld ds da -> case e of
+            RCaseR scrut _ -> case needUsagePreserve scrut ds st' of
                 NeedStepResult ds' dsD subS -> case sameLenR (rAltsRUsageOkLen da) of
                     Is dAlts -> NeedStepResult (addCtx (scaleCtx q ds') dAlts) (NUCaseR (Is q) ld dsD da) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) (subCtxRefl dAlts))
-    NCaseLitScrut st' -> case e of
-        RCaseLit scrut _ _ _ -> case d of
-            NUCaseLit (Is q) (Is arms) (Is def) ds da -> case needUsagePreserve scrut ds st' of
+    NCaseLitScrut st' -> case d of
+        NUCaseLit (Is q) (Is arms) (Is def) ds da -> case e of
+            RCaseLit scrut _ _ _ -> case needUsagePreserve scrut ds st' of
                 NeedStepResult ds' dsD subS -> case sameLenR (rLitAltsUsageOkLen da) of
                     Is dAlts -> NeedStepResult (addCtx (scaleCtx q ds') dAlts) (NUCaseLit (Is q) (Is arms) (Is def) dsD da) (subCtxAdd (subCtxScaleBF q q (needUsageOkBF dsD) SMRefl subS) (subCtxRefl dAlts))
-    NLetBody st' -> case e of
-        RLet _ b -> case d of
-            NULetLive (Is pm) de db sub0 -> case needUsagePreserve b db st' of
+    NLetBody st' -> case d of
+        NULetLive (Is pm) de db sub0 -> case e of
+            RLet _ b -> case needUsagePreserve b db st' of
                 NeedStepResult dRes_ dbD (SCCons _ u0 subH subB) -> case dRes_ of
                     _ : db' -> case sameLenR (needUsageOkLen de) of
                         Is deltaE -> NeedStepResult (addCtx db' (scaleCtx pm deltaE)) (NULetLive (Is pm) de dbD (subUsageTrans u0 subH sub0)) (subCtxAdd subB (subCtxRefl (scaleCtx pm deltaE)))
-            NULetSpent (Is v) rv dv db sub0 -> case needUsagePreserve b db st' of
+        NULetSpent (Is v) rv dv db sub0 -> case e of
+            RLet _ b -> case needUsagePreserve b db st' of
                 NeedStepResult dRes_ dbD (SCCons _ u0 subH subB) -> case dRes_ of _ : db' -> NeedStepResult db' (NULetSpent (Is v) rv dv dbD (subUsageTrans u0 subH sub0)) subB
-    NDeref (Is q) rv rdy -> case e of
-        RLet v _ -> case d of
-            NULetLive (Is pm) dv db sub0 -> case plusZeroR (ctxDepth q) of
+    NDeref (Is q) rv rdy -> case d of
+        NULetLive (Is pm) dv db sub0 -> case e of
+            RLet v _ -> case plusZeroR (ctxDepth q) of
                 Refl -> case focusDecompAt q [] rdy db of
                     FocusDecompAt (Is k) _ (Is d0) (Is dRest) (Is dOut) SLNil lOut Refl bfRest subHead _ replug ->
                         case (replug dv, sameLenR (needUsageOkLen dv)) of
@@ -2860,17 +3133,17 @@ needUsagePreserve e d st = case st of
                                                             (addCtx db' (scaleCtx pm deltaV))
                                                             (NULetLive (Is pm) dv db'Der (subUsageTrans (UMult r) subH (SUMult (SMTrans MMany SMMany subManyPi))))
                                                             (subCtxTrans subStep1 subStep2)
-            NULetSpent _ _ _ db sub0 -> case spentNotDemanded q rdy db sub0 of {}
-    NForce (Is q) rdy st' -> case e of
-        RLet e0 _ -> case d of
-            NULetLive (Is pm) de db sub0 -> case needUsagePreserve e0 de st' of
+        NULetSpent _ _ _ db sub0 -> case spentNotDemanded q rdy db sub0 of {}
+    NForce (Is q) rdy st' -> case d of
+        NULetLive (Is pm) de db sub0 -> case e of
+            RLet e0 _ -> case needUsagePreserve e0 de st' of
                 NeedStepResult de' deD subE -> case needUsageOkLen db of
                     SLCons _ _ lb -> case sameLenR lb of
                         Is dbTail -> NeedStepResult (addCtx dbTail (scaleCtx pm de')) (NULetLive (Is pm) deD db sub0) (subCtxAdd (subCtxRefl dbTail) (subCtxScaleBF pm pm (needUsageOkBF deD) SMRefl subE))
-            NULetSpent _ _ _ db sub0 -> case spentNotDemanded q rdy db sub0 of {}
+        NULetSpent _ _ _ db sub0 -> case spentNotDemanded q rdy db sub0 of {}
     NLiftLet -> case d of
-        NULetLive (Is pm) dInner db sub1 -> case dInner of
-            NULetLive (Is rho) de1 de2 sub2 ->
+        NULetLive (Is pm) dInner db sub1 -> case peelNeedLet dInner of
+            NLVLive (Is rho) de1 de2 sub2 ->
                 case (needUsageOkLen de2, needUsageOkBF de2, needUsageOkLen db, needUsageOkBF db) of
                     (SLCons (LETerm a1) d02 l2, BFCCons _ bf02 bf2, SLCons _ _ lb, BFCCons _ _ _) ->
                         let db' = needUsageShift (Succ Zero) (LETerm a1) db
@@ -2896,7 +3169,7 @@ needUsagePreserve e d st = case st of
                                                                 (subCtxScaleAddDistRev pm l12 bf2 (scaleCtxBF rho (needUsageOkBF de1)))
                                                             )
                                                 )
-            NULetSpent (Is v1) rv1 de1 de2 sub2 ->
+            NLVSpent (Is v1) rv1 de1 de2 sub2 ->
                 case (needUsageOkLen de2, needUsageOkBF de2, needUsageOkLen db) of
                     (SLCons (LETerm a1) d02 l2, BFCCons _ bf02 _, SLCons _ _ lb) ->
                         let db' = needUsageShift (Succ Zero) (LETerm a1) db
@@ -2910,8 +3183,8 @@ needUsagePreserve e d st = case st of
                                                 (subCtxRefl (addCtx dB (scaleCtx pm d2)))
         NULetSpent _ rv _ _ _ -> case rv of {}
     NLiftApp -> case d of
-        NUApp (Is pm) dFun da -> case dFun of
-            NULetLive (Is rho) de df sub0 -> case needUsageOkLen df of
+        NUApp (Is pm) dFun da -> case peelNeedLet dFun of
+            NLVLive (Is rho) de df sub0 -> case needUsageOkLen df of
                 SLCons (LETerm b) d0 lf ->
                     let da' = needUsageShift Zero (LETerm b) da
                         lE = needUsageOkLen de
@@ -2927,7 +3200,7 @@ needUsagePreserve e d st = case st of
                                                 (addCtx (addCtx dF (scaleCtx pm dA)) (scaleCtx rho dE))
                                                 (NULetLive (Is rho) de (NUApp (Is pm) df da') sub0)
                                                 (subCtxRefl (addCtx (addCtx dF (scaleCtx pm dA)) (scaleCtx rho dE)))
-            NULetSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
+            NLVSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
                 SLCons (LETerm b) d0 lf ->
                     let da' = needUsageShift Zero (LETerm b) da
                      in case (sameLenR lf, sameLenR (needUsageOkLen da)) of
@@ -2939,24 +3212,24 @@ needUsagePreserve e d st = case st of
                                             (NULetSpent (Is v) rv de (NUApp (Is pm) df da') sub0)
                                             (subCtxRefl (addCtx dF (scaleCtx pm dA)))
     NLiftUnbox -> case d of
-        NUUnbox dInner -> case dInner of
-            NULetLive (Is rho) de df sub0 -> case (needUsageOkLen df, sameLenR (needUsageOkLen de)) of
+        NUUnbox dInner -> case peelNeedLet dInner of
+            NLVLive (Is rho) de df sub0 -> case (needUsageOkLen df, sameLenR (needUsageOkLen de)) of
                 (SLCons _ _ lf, Is dE) -> case sameLenR lf of
                     Is dF -> NeedStepResult (addCtx dF (scaleCtx rho dE)) (NULetLive (Is rho) de (NUUnbox df) sub0) (subCtxRefl (addCtx dF (scaleCtx rho dE)))
-            NULetSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
+            NLVSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
                 SLCons _ _ lf -> case sameLenR lf of
                     Is dF -> NeedStepResult dF (NULetSpent (Is v) rv de (NUUnbox df) sub0) (subCtxRefl dF)
     NLiftCoApp -> case d of
-        NUCoApp dInner -> case dInner of
-            NULetLive (Is rho) de df sub0 -> case (needUsageOkLen df, sameLenR (needUsageOkLen de)) of
+        NUCoApp dInner -> case peelNeedLet dInner of
+            NLVLive (Is rho) de df sub0 -> case (needUsageOkLen df, sameLenR (needUsageOkLen de)) of
                 (SLCons _ _ lf, Is dE) -> case sameLenR lf of
                     Is dF -> NeedStepResult (addCtx dF (scaleCtx rho dE)) (NULetLive (Is rho) de (NUCoApp df) sub0) (subCtxRefl (addCtx dF (scaleCtx rho dE)))
-            NULetSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
+            NLVSpent (Is v) rv de df sub0 -> case needUsageOkLen df of
                 SLCons _ _ lf -> case sameLenR lf of
                     Is dF -> NeedStepResult dF (NULetSpent (Is v) rv de (NUCoApp df) sub0) (subCtxRefl dF)
     NLiftCase -> case d of
-        NUCase (Is q) ld dScrut da -> case dScrut of
-            NULetLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+        NUCase (Is q) ld dScrut da -> case peelNeedLet dScrut of
+            NLVLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 bfF) ->
                     let da' = rAltsUsageShift Zero (LETerm b) da
                         lE = needUsageOkLen de
@@ -2971,7 +3244,7 @@ needUsagePreserve e d st = case st of
                                             (addCtx (addCtx (scaleCtx q dF) dA) (scaleCtx (mMul q rho) dE))
                                             (NULetLive (Is (mMul q rho)) de (NUCase (Is q) ld df da') (subUsageScaleBF q q d0 (UMult rho) bf0 SMRefl sub0))
                                             (liftScaleBound q rho lFE lFA bfF (needUsageOkBF de))
-            NULetSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+            NLVSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 _) ->
                     let da' = rAltsUsageShift Zero (LETerm b) da
                      in case (sameLenR lf, sameLenR (rAltsUsageOkLen da)) of
@@ -2983,8 +3256,8 @@ needUsagePreserve e d st = case st of
                                             (NULetSpent (Is v) rv de (NUCase (Is q) ld df da') (subUsageScaleBF q q d0 UZero bf0 SMRefl sub0))
                                             (subCtxRefl (addCtx (scaleCtx q dF) dA))
     NLiftCaseR -> case d of
-        NUCaseR (Is q) ld dScrut da -> case dScrut of
-            NULetLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+        NUCaseR (Is q) ld dScrut da -> case peelNeedLet dScrut of
+            NLVLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 bfF) ->
                     let da' = rAltsRUsageShift Zero (LETerm b) da
                         lE = needUsageOkLen de
@@ -2999,7 +3272,7 @@ needUsagePreserve e d st = case st of
                                             (addCtx (addCtx (scaleCtx q dF) dA) (scaleCtx (mMul q rho) dE))
                                             (NULetLive (Is (mMul q rho)) de (NUCaseR (Is q) ld df da') (subUsageScaleBF q q d0 (UMult rho) bf0 SMRefl sub0))
                                             (liftScaleBound q rho lFE lFA bfF (needUsageOkBF de))
-            NULetSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+            NLVSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 _) ->
                     let da' = rAltsRUsageShift Zero (LETerm b) da
                      in case (sameLenR lf, sameLenR (rAltsRUsageOkLen da)) of
@@ -3011,8 +3284,8 @@ needUsagePreserve e d st = case st of
                                             (NULetSpent (Is v) rv de (NUCaseR (Is q) ld df da') (subUsageScaleBF q q d0 UZero bf0 SMRefl sub0))
                                             (subCtxRefl (addCtx (scaleCtx q dF) dA))
     NLiftCaseLit -> case d of
-        NUCaseLit (Is q) (Is arms) (Is def) dScrut da -> case dScrut of
-            NULetLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+        NUCaseLit (Is q) (Is arms) (Is def) dScrut da -> case peelNeedLet dScrut of
+            NLVLive (Is rho) de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 bfF) ->
                     let da' = rLitAltsUsageShift Zero (LETerm b) da
                         lE = needUsageOkLen de
@@ -3028,7 +3301,7 @@ needUsagePreserve e d st = case st of
                                                 (addCtx (addCtx (scaleCtx q dF) dA) (scaleCtx (mMul q rho) dE))
                                                 (NULetLive (Is (mMul q rho)) de (NUCaseLit (Is q) (Is (shiftRTerms (Succ Zero) arms)) (Is (shiftRTerm (Succ Zero) def)) df da') (subUsageScaleBF q q d0 (UMult rho) bf0 SMRefl sub0))
                                                 (liftScaleBound q rho lFE lFA bfF (needUsageOkBF de))
-            NULetSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
+            NLVSpent (Is v) rv de df sub0 -> case (needUsageOkLen df, needUsageOkBF df) of
                 (SLCons (LETerm b) d0 lf, BFCCons _ bf0 _) ->
                     let da' = rLitAltsUsageShift Zero (LETerm b) da
                      in case (sameLenR lf, sameLenR (rLitAltsUsageOkLen da)) of
@@ -3046,6 +3319,9 @@ needUsagePreserve e d st = case st of
                 NeedStepResult (addCtx dBody (scaleCtx pm dRhs)) (NULetLive (Is pm) dRhsD (NUCon ld li dfs') sub0) sub
             LFSpent (Is v) _ _ (Is dBody) rv dVal dfs' sub0 sub ->
                 NeedStepResult dBody (NULetSpent (Is v) rv dVal (NUCon ld li dfs') sub0) sub
+        NUMultOne _ -> case lf of {}
+        NUMultMany _ -> case lf of {}
+        NUMultMul _ _ -> liftFieldTwoTm lf
 
 -- | Multi-step graded call-by-need usage preservation across 'NeedStepsTo'.
 needUsagePreserveStar ::

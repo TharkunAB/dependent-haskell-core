@@ -85,7 +85,7 @@ badAppRejected = Refl
 -- | Second kernel at compile time: @unAge (MkAge Z)@ with @data Nat = Z | S Nat; newtype Age = MkAge Nat@.
 depNewtypeAccepted ::
     Dep.accepts
-        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon 0)]]
+        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField D.TMultMany (D.TCon 0)]]
         , DT.MkNewDecl [] (D.TCon 0)
         ]
         ( D.ECastR
@@ -98,13 +98,14 @@ depNewtypeAccepted = Refl
 -- | Second kernel at compile time: reject @case (MkAge Z) of ...@ on a newtype.
 depCaseNewtypeRejected ::
     Dep.accepts
-        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon 0)]]
+        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField D.TMultMany (D.TCon 0)]]
         , DT.MkNewDecl [] (D.TCon 0)
         ]
         ( D.ECase
+            D.TMultMany
             (D.ECastR (D.ECon 0 0 [] [] [] [] []) (D.RCoSym (D.RCoNew 1 [])))
             (D.TCon 0)
-            [D.ELam (D.TCon 0) (D.EVar 0)]
+            [D.ELam D.TMultMany (D.TCon 0) (D.EVar 0)]
         )
         :~: False
 depCaseNewtypeRejected = Refl
@@ -124,9 +125,11 @@ depSurfaceBoolNotAccepted ::
                 (MkName [B1 (B1 BZero)])
                 (STArr (STCon (MkName [BZero])) (STCon (MkName [BZero])))
                 ( SELam
+                    STMultMany
                     (MkName [B2 (B1 BZero)])
                     (STCon (MkName [BZero]))
                     ( SECase
+                        STMultMany
                         (SEVar (MkName [B2 (B1 BZero)]))
                         (STCon (MkName [BZero]))
                         (STCon (MkName [BZero]))
@@ -150,7 +153,7 @@ depSurfaceBadRejected ::
             ( SETLam
                 (MkName [BZero])
                 SKType
-                (SELam (MkName [B1 BZero]) (STVar (MkName [BZero])) (SEApp (SEVar (MkName [B1 BZero])) (SEVar (MkName [B1 BZero]))))
+                (SELam STMultMany (MkName [B1 BZero]) (STVar (MkName [BZero])) (SEApp (SEVar (MkName [B1 BZero])) (SEVar (MkName [B1 BZero]))))
             )
         )
         :~: False

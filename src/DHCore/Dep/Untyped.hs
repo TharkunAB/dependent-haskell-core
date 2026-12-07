@@ -199,7 +199,17 @@ uBullet =
         Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        , UBind
+            ( UNode
+                (Succ Zero)
+                Zero
+                [ UVisibility VisibleClass
+                , UNom (UCon Zero (Succ Zero) [])
+                , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
+                , UVar Zero
+                , UBind (UVar (Succ Zero))
+                ]
+            )
         ]
 
 -- | An application to many arguments.
@@ -256,7 +266,17 @@ nthU [] _ =
         Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        , UBind
+            ( UNode
+                (Succ Zero)
+                Zero
+                [ UVisibility VisibleClass
+                , UNom (UCon Zero (Succ Zero) [])
+                , UNom (UNode (Succ (Succ (Succ Zero))) Zero [])
+                , UVar Zero
+                , UBind (UVar (Succ Zero))
+                ]
+            )
         ]
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i
@@ -517,6 +537,7 @@ type UBullet1 =
                             [ 'AMany
                                 [ 'DCon ('TUVisibility 'VisibleClass) []
                                 , 'DCon 'TUNom ['AOne ('DCon ('TUCon 'Zero ('Succ 'Zero)) ['AMany []])]
+                                , 'DCon 'TUNom ['AOne ('DCon ('TUNode ('Succ ('Succ ('Succ 'Zero))) 'Zero) ['AMany []])]
                                 , 'DVar 'Zero
                                 , 'DCon 'TUBind ['AUnder ('AOne ('DVar ('Succ 'Zero)))]
                                 ]

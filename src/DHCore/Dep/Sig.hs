@@ -27,6 +27,17 @@ module DHCore.Dep.Sig (
     slotOrder (..),
     FieldsOf (..),
     fieldsOfUnique (..),
+    fieldsOfMultsUnique (..),
+    MultProd (..),
+    caseFieldMult (..),
+    caseFieldMultOk (..),
+    shiftMultProd (..),
+    substMultProd (..),
+    substParamsMultProd (..),
+    shiftSlotPis (..),
+    substSlotPis (..),
+    shiftFieldPis (..),
+    substFieldPis (..),
     galtTy (..),
     Sig,
     Found (..),
@@ -215,10 +226,10 @@ data Slot
     | -- | An equation.
       SEq Eqn
     | SEqR Eqn
-    | {- | A value field of the given type. It binds index 0 in the scope of
-      later slots, so later slot types can mention its value.
+    | {- | A value field with its multiplicity and type. It binds index 0 in the
+      scope of later slots, so later slot types can mention its value.
       -}
-      SField Ty
+      SField Ty Ty
     | -- | A strict field of a fixed primitive type. See Note [Strict primitive constructor fields].
       SPrimField PrimTy
     deriving (Eq, Show)
@@ -278,7 +289,7 @@ slotOrder (SEx (KCoFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
-slotOrder (SField _ : slots) = TagTm : slotOrder slots
+slotOrder (SField _ _ : slots) = TagTm : slotOrder slots
 
 {- | The entries of a telescope consed onto the front of a reversed environment
 @env@ in telescope order (most recent entry at index 0). 'SEq' consumes a
@@ -297,8 +308,8 @@ envTysFrom env (SEqR _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
 envTysFrom env (SEqR _ : _) _ [] _ = env
 envTysFrom env (SPrimField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
 envTysFrom env (SPrimField _ : _) _ _ [] = env
-envTysFrom env (SField _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
-envTysFrom env (SField _ : _) _ _ [] = env
+envTysFrom env (SField _ _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
+envTysFrom env (SField _ _ : _) _ _ [] = env
 
 {- | Instantiate slot type @k@ of @slots@ in the exact reversed environment of
 entries in scope before slot @k@. 'SEx' at 'KType' emits no slot type; 'SEx'
@@ -317,11 +328,11 @@ instSlotAt (SEx (KTy f) : _) Zero env _ _ _ = Just (substParamsD Zero env f)
 instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ _ =
-    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KCoFun t1 t2 k) : _) Zero env _ _ _ =
-    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KCoFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KCoFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
@@ -337,23 +348,157 @@ instSlotAt (SEqR _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
 instSlotAt (SPrimField _ : _) Zero _ _ _ _ = Nothing
 instSlotAt (SPrimField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
 instSlotAt (SPrimField _ : _) (Succ _) _ _ _ [] = Nothing
-instSlotAt (SField f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
-instSlotAt (SField _ : slots) (Succ k) env xs kos (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs kos es
-instSlotAt (SField _ : _) (Succ _) _ _ _ [] = Nothing
+instSlotAt (SField _ f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
+instSlotAt (SField _ _ : slots) (Succ k) env xs kos (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs kos es
+instSlotAt (SField _ _ : _) (Succ _) _ _ _ [] = Nothing
 
-{- | @FieldsOf slots fs@: every slot is a field, with the field types @fs@.
-The promoted constructors and the retained matches use only such constructors.
+{- | @FieldsOf slots mpis fs@: every slot is a value field, with field
+multiplicities @mpis@ and field types @fs@. The promoted constructors and the
+retained matches use only such constructors.
 -}
-type FieldsOf :: List Slot -> List Ty -> Type
-data FieldsOf slots fs where
-    FieldsOfNil :: FieldsOf [] []
-    FieldsOfCons :: FieldsOf slots fs -> FieldsOf (SField f : slots) (f : fs)
+type FieldsOf :: List Slot -> List Ty -> List Ty -> Type
+data FieldsOf slots mpis fs where
+    FieldsOfNil :: FieldsOf [] [] []
+    FieldsOfCons :: FieldsOf slots mpis fs -> FieldsOf (SField mpi f : slots) (mpi : mpis) (f : fs)
 
 -- | A telescope has at most one list of field types.
-fieldsOfUnique :: FieldsOf slots fs1 -> FieldsOf slots fs2 -> fs1 :~: fs2
+fieldsOfUnique :: FieldsOf slots mpis1 fs1 -> FieldsOf slots mpis2 fs2 -> fs1 :~: fs2
 fieldsOfUnique FieldsOfNil FieldsOfNil = Refl
 fieldsOfUnique (FieldsOfCons a) (FieldsOfCons b) = case fieldsOfUnique a b of
     Refl -> Refl
+
+-- | A telescope has at most one list of field multiplicities.
+fieldsOfMultsUnique :: FieldsOf slots mpis1 fs1 -> FieldsOf slots mpis2 fs2 -> mpis1 :~: mpis2
+fieldsOfMultsUnique FieldsOfNil FieldsOfNil = Refl
+fieldsOfMultsUnique (FieldsOfCons a) (FieldsOfCons b) = case fieldsOfMultsUnique a b of
+    Refl -> Refl
+
+{- | Substitution-invariant product @p * q = r@ of a case scrutinee multiplicity
+and a constructor field multiplicity (matching @GHC.Core.Lint.checkCaseLinearity@).
+Every constructor is stable under shifting, substitution, and parameter
+instantiation without requiring beta simplification on 'TMultMul'.
+-}
+type MultProd :: Ty -> Ty -> Ty -> Type
+data MultProd p q r where
+    MPOneL :: MultProd TMultOne q q
+    MPOneR :: MultProd p TMultOne p
+    MPManyL :: MultProd TMultMany q TMultMany
+    MPManyR :: MultProd p TMultMany TMultMany
+    MPMul :: MultProd p q (TMultMul p q)
+
+-- | Compute a canonical product when the left factor is neither 'TMultOne' nor 'TMultMany'.
+caseFieldMultOther :: Ty -> Ty -> Ty
+caseFieldMultOther p TMultOne = p
+caseFieldMultOther _ TMultMany = TMultMany
+caseFieldMultOther p q = TMultMul p q
+
+-- | Compute a canonical product of two multiplicities, matching 'MultProd'.
+caseFieldMult :: Ty -> Ty -> Ty
+caseFieldMult TMultOne q = q
+caseFieldMult TMultMany _ = TMultMany
+caseFieldMult p q = caseFieldMultOther p q
+
+-- | 'caseFieldMultOther' satisfies 'MultProd'.
+caseFieldMultOtherOk :: forall (a :: Ty). foreach (b :: Ty) -> MultProd a b (caseFieldMultOther a b)
+caseFieldMultOtherOk TMultOne = MPOneR
+caseFieldMultOtherOk TMultMany = MPManyR
+caseFieldMultOtherOk (TVar _) = MPMul
+caseFieldMultOtherOk TMatchability = MPMul
+caseFieldMultOtherOk TMultiplicity = MPMul
+caseFieldMultOtherOk (TMultMul _ _) = MPMul
+caseFieldMultOtherOk (TArr _ _ _ _) = MPMul
+caseFieldMultOtherOk (TAll _ _ _) = MPMul
+caseFieldMultOtherOk (TExists _ _ _) = MPMul
+caseFieldMultOtherOk (TPi _ _ _ _) = MPMul
+caseFieldMultOtherOk (TCoArr _ _ _) = MPMul
+caseFieldMultOtherOk (TCoArrR _ _ _) = MPMul
+caseFieldMultOtherOk (TCon _) = MPMul
+caseFieldMultOtherOk (TFam _ _) = MPMul
+caseFieldMultOtherOk (THidden _) = MPMul
+caseFieldMultOtherOk (TPrim _) = MPMul
+caseFieldMultOtherOk (TApp _ _) = MPMul
+caseFieldMultOtherOk (TCast _ _) = MPMul
+caseFieldMultOtherOk (TCApp _ _) = MPMul
+caseFieldMultOtherOk (TPro _ _ _ _) = MPMul
+caseFieldMultOtherOk (TTm _) = MPMul
+
+-- | 'caseFieldMult' satisfies 'MultProd'.
+caseFieldMultOk :: foreach (p :: Ty) (q :: Ty) -> MultProd p q (caseFieldMult p q)
+caseFieldMultOk TMultOne _ = MPOneL
+caseFieldMultOk TMultMany _ = MPManyL
+caseFieldMultOk (TVar _) q = caseFieldMultOtherOk q
+caseFieldMultOk TMatchability q = caseFieldMultOtherOk q
+caseFieldMultOk TMultiplicity q = caseFieldMultOtherOk q
+caseFieldMultOk (TMultMul _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TArr _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TAll _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TExists _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TPi _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCoArr _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCoArrR _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCon _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TFam _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (THidden _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TPrim _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TApp _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCast _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TCApp _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TPro _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TTm _) q = caseFieldMultOtherOk q
+
+-- | Shifting preserves 'MultProd'.
+shiftMultProd :: forall (c :: Nat) p q r. MultProd p q r -> MultProd (shiftTy c p) (shiftTy c q) (shiftTy c r)
+shiftMultProd MPOneL = MPOneL
+shiftMultProd MPOneR = MPOneR
+shiftMultProd MPManyL = MPManyL
+shiftMultProd MPManyR = MPManyR
+shiftMultProd MPMul = MPMul
+
+-- | Substitution preserves 'MultProd'.
+substMultProd :: forall (c :: Nat) (s :: Repl) p q r. MultProd p q r -> MultProd (substTy c s p) (substTy c s q) (substTy c s r)
+substMultProd MPOneL = MPOneL
+substMultProd MPOneR = MPOneR
+substMultProd MPManyL = MPManyL
+substMultProd MPManyR = MPManyR
+substMultProd MPMul = MPMul
+
+-- | Parameter substitution preserves 'MultProd'.
+substParamsMultProd :: forall (d :: Nat) (env :: List Arg) p q r. MultProd p q r -> MultProd (substParamsD d env p) (substParamsD d env q) (substParamsD d env r)
+substParamsMultProd MPOneL = MPOneL
+substParamsMultProd MPOneR = MPOneR
+substParamsMultProd MPManyL = MPManyL
+substParamsMultProd MPManyR = MPManyR
+substParamsMultProd MPMul = MPMul
+
+-- | Shift telescope-scoped field multiplicities of a constructor telescope at cutoff @c@.
+shiftSlotPis :: Nat -> List Slot -> List Ty -> List Ty
+shiftSlotPis _ [] pis = pis
+shiftSlotPis c (SEx _ : slots) pis = shiftSlotPis (Succ c) slots pis
+shiftSlotPis c (SEq _ : slots) pis = shiftSlotPis (Succ c) slots pis
+shiftSlotPis c (SEqR _ : slots) pis = shiftSlotPis (Succ c) slots pis
+shiftSlotPis c (SPrimField _ : slots) pis = shiftSlotPis c slots pis
+shiftSlotPis c (SField _ _ : slots) (altPi : pis) = shiftTy c altPi : shiftSlotPis (Succ c) slots pis
+shiftSlotPis _ (SField _ _ : _) [] = []
+
+-- | Substitute into telescope-scoped field multiplicities of a constructor telescope at cutoff @c@.
+substSlotPis :: Nat -> Repl -> List Slot -> List Ty -> List Ty
+substSlotPis _ _ [] pis = pis
+substSlotPis c s (SEx _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
+substSlotPis c s (SEq _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
+substSlotPis c s (SEqR _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
+substSlotPis c s (SPrimField _ : slots) pis = substSlotPis c s slots pis
+substSlotPis c s (SField _ _ : slots) (altPi : pis) = substTy c s altPi : substSlotPis (Succ c) (shiftRepl Zero s) slots pis
+substSlotPis _ _ (SField _ _ : _) [] = []
+
+-- | Shift telescope-scoped field multiplicities of an all-field constructor at cutoff @c@.
+shiftFieldPis :: Nat -> List Ty -> List Ty
+shiftFieldPis _ [] = []
+shiftFieldPis c (altPi : pis) = shiftTy c altPi : shiftFieldPis (Succ c) pis
+
+-- | Substitute into telescope-scoped field multiplicities of an all-field constructor at cutoff @c@.
+substFieldPis :: Nat -> Repl -> List Ty -> List Ty
+substFieldPis _ _ [] = []
+substFieldPis c s (altPi : pis) = substTy c s altPi : substFieldPis (Succ c) (shiftRepl Zero s) pis
 
 -- | A signature: the datatype declarations.
 type Sig = List Decl
@@ -416,19 +561,21 @@ roleSlack RRep = Succ Zero
 roleSlack RNom = Zero
 
 {- | The type of an alternative of an ordinary match on a constructor with
-the telescope @slots@, when the scrutinee has the reversed environment @env@
-and the match has the result type @r@: a function of the slots in telescope
-order. Each existential or retained-field binder conses index 0 onto @env@.
+the telescope @slots@, telescope-scoped field multiplicities @pis@, when the
+scrutinee has the reversed environment @env@ and the match has the result type
+@r@: a function of the slots in telescope order. Each existential or
+retained-field binder conses index 0 onto @env@.
 -}
-galtTy :: List Slot -> List Arg -> Ty -> Ty
-galtTy [] _ r = r
-galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SEq (MkEqn l rt) : slots) env r =
-    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SEqR (MkEqn l rt) : slots) env r =
-    TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SPrimField p : slots) env r = TArr (TTm (EMatch Unmatchable)) (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)) (galtTy slots env r)
-galtTy (SField f : slots) env r = mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy :: List Slot -> List Ty -> List Arg -> Ty -> Ty
+galtTy [] _ _ r = r
+galtTy (SEx k : slots) pis env r = TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SEq (MkEqn l rt) : slots) pis env r =
+    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SEqR (MkEqn l rt) : slots) pis env r =
+    TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SPrimField p : slots) pis env r = TArr (TTm (EMatch Unmatchable)) TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
+galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SField _ f : slots) [] env r = mkRetFun Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules

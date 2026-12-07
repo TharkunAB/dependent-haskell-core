@@ -26,6 +26,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SubMultCo (..),
     Ty (..),
     tConSpine,
     unmatchableTy,
@@ -62,15 +63,18 @@ isReflKernelCo rvs co = case co of
     CoAppL c -> isReflKernelCo rvs c
     CoAppR c -> isReflKernelCo rvs c
     CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
-    CoCase r s cs -> all (isReflKernelCo rvs) (r : s : cs)
-    CoCaseR i k1 k2 r s cs -> k1 == k2 && all (isReflKernelCo rvs) (i : r : s : cs)
+    CoCase _ r s cs -> all (isReflKernelCo rvs) (r : s : cs)
+    CoCaseR _ i k1 k2 r s cs -> k1 == k2 && all (isReflKernelCo rvs) (i : r : s : cs)
     CoCall _ cs -> all (isReflKernelCo rvs) cs
-    CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoMultMul c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSelMult c -> isReflKernelCo rvs c
+    CoSelMultR r -> isReflKernelRCo rvs r
+    CoArr _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
     CoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelCo (map Succ rvs) c
     CoExists _ c -> isReflKernelCo rvs c
-    CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
-    CoPiD vl vr c1 c2 -> vl == vr && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
+    CoPi vl vr _ _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
+    CoPiD vl vr cpi c1 c2 -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
     CoCoArr e1 e2 b -> isReflKernelCo rvs e1 && isReflKernelCo rvs e2 && isReflKernelCo (map Succ rvs) b
     CoPiDom c -> isReflKernelCo rvs c
     CoNth _ c -> isReflKernelCo rvs c
@@ -96,12 +100,12 @@ isReflKernelRCo rvs rco = case rco of
     RCoSub c -> isReflKernelCo rvs c
     RCoSym c -> isReflKernelRCo rvs c
     RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
-    RCoArr _ c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
+    RCoArr _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoAll _ _ c -> isReflKernelRCo (map Succ rvs) c
     RCoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelRCo (map Succ rvs) c
     RCoExists _ c -> isReflKernelRCo rvs c
-    RCoPi vl vr _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
-    RCoPiD vl vr c r -> vl == vr && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r
+    RCoPi vl vr _ _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
+    RCoPiD vl vr cpi c r -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r
     RCoCon _ rargs -> all isReflRArg rargs
     RCoApp r c -> isReflKernelRCo rvs r && isReflKernelCo rvs c
     RCoDom c -> isReflKernelRCo rvs c
@@ -123,6 +127,16 @@ isReflKernelRCo rvs rco = case rco of
     isReflRArg (RARep c) = isReflKernelRCo rvs c
     isReflRArg (RAPhant t1 t2) = t1 == t2
 
+-- | Whether a directed sub-multiplicity coercion is structurally reflexive.
+isReflKernelSubMultCo :: SubMultCo -> Bool
+isReflKernelSubMultCo = \case
+    SMCoRefl _ -> True
+    SMCoOne _ w _ _ -> w == TMultOne
+    SMCoArr _ _ sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
+    SMCoAll _ _ sc -> isReflKernelSubMultCo sc
+    SMCoPi _ _ _ sc -> isReflKernelSubMultCo sc
+    SMCoTrans sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
+
 {- | Change the first non-reflexive cast, coercion application or lambda, in
 pre-order: a coercion becomes its symmetric coercion, and a lambda binder
 type becomes @forall a. a@. Structurally reflexive coercions (including
@@ -140,19 +154,25 @@ mutate = go []
         ECastR e rco
             | isReflKernelRCo rvs rco -> (\e' -> ECastR e' rco) <$> go rvs e
             | otherwise -> Just (ECastR e (RCoSym rco))
+        ESubMult e sc
+            | isReflKernelSubMultCo sc -> (\e' -> ESubMult e' sc) <$> go rvs e
+            | otherwise -> ((\e' -> ESubMult e' sc) <$> go rvs e) <|> Just e
         ECoApp f co
             | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
             | otherwise -> Just (ECoApp f (CoSym co))
         ECoAppR f co
             | isReflKernelRCo rvs co -> (\f' -> ECoAppR f' co) <$> go rvs f
             | otherwise -> Just (ECoAppR f (RCoSym co))
-        ELam _ b -> Just (ELam (TAll unmatchableTy KType (TVar Zero)) b)
+        ELam mp _ b -> Just (ELam mp (TAll unmatchableTy KType (TVar Zero)) b)
         EMatch _ -> Nothing
+        EMultOne -> Nothing
+        EMultMany -> Nothing
+        EMultMul p q -> ((\p' -> EMultMul p' q) <$> go rvs p) <|> (EMultMul p <$> go rvs q)
         EVar _ -> Nothing
-        ELamR Specified a (ECoLam (TVar Zero) rhs body) ->
-            ((\body' -> ELamR Specified a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
-                <|> Just (ELamR Specified (TAll unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
-        ELamR vis _ b -> Just (ELamR vis (TAll unmatchableTy KType (TVar Zero)) b)
+        ELamR Specified mp a (ECoLam (TVar Zero) rhs body) ->
+            ((\body' -> ELamR Specified mp a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
+                <|> Just (ELamR Specified mp (TAll unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
+        ELamR vis mp _ b -> Just (ELamR vis mp (TAll unmatchableTy KType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
         ETLam k b -> ETLam k <$> go (map Succ rvs) b
         ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
@@ -171,8 +191,8 @@ mutate = go []
             (\e' -> ECaseLit e' r keys arms def) <$> go rvs e
                 <|> (\arms' -> ECaseLit e r keys arms' def) <$> mutateList (map Succ rvs) arms
                 <|> ECaseLit e r keys arms <$> go (map Succ rvs) def
-        ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
-        ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
+        ECase q e r alts -> (\e' -> ECase q e' r alts) <$> go rvs e <|> ECase q e r <$> mutateList rvs alts
+        ECaseR q i e co r alts -> (\e' -> ECaseR q i e' co r alts) <$> go rvs e <|> ECaseR q i e co r <$> mutateList rvs alts
         EPack declared w e -> EPack declared w <$> go rvs e
         EUnpackCase schema p r arms ->
             (\p' -> EUnpackCase schema p' r arms) <$> go rvs p
@@ -180,21 +200,21 @@ mutate = go []
         EUnpackNested schema p r arms ->
             (\p' -> EUnpackNested schema p' r arms) <$> go rvs p
                 <|> EUnpackNested schema p r <$> mutateList (map (Succ . Succ) rvs) arms
-        EUnpack schema p r body ->
-            (\p' -> EUnpack schema p' r body) <$> go rvs p
-                <|> EUnpack schema p r <$> go (map (Succ . Succ) rvs) body
+        EUnpack q schema p r body ->
+            (\p' -> EUnpack q schema p' r body) <$> go rvs p
+                <|> EUnpack q schema p r <$> go (map (Succ . Succ) rvs) body
         EPrivateField{} -> Nothing
         EObservedCase schema orig cur r arms ->
             (EObservedCase schema orig cur r <$> mutateList (map (Succ . Succ) rvs) arms)
                 <|> ((\q -> EObservedCase schema q q r arms) <$> go rvs orig)
         EObservedField{} -> Nothing
-        EUnpackPack declared w e body ->
-            (\e' -> EUnpackPack declared w e' body) <$> go rvs e
-                <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body
+        EUnpackPack q declared w e body ->
+            (\e' -> EUnpackPack q declared w e' body) <$> go rvs e
+                <|> EUnpackPack q declared w e <$> go (map (Succ . Succ) rvs) body
         ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; _ -> intLit 0))
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
-        ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
+        ELet mp a e b -> (\e' -> ELet mp a e' b) <$> go rvs e <|> ELet mp a e <$> go (map Succ rvs) b
         EFix a e -> EFix a <$> go (map Succ rvs) e
     mutateList _ [] = Nothing
     mutateList rvs (x : xs) = (: xs) <$> go rvs x <|> (x :) <$> mutateList rvs xs
@@ -203,6 +223,10 @@ mutate = go []
 prettyTy :: Ty -> String
 prettyTy t = case t of
     TMatchability -> "Matchability"
+    TMultiplicity -> "Multiplicity"
+    TMultOne -> "One"
+    TMultMany -> "Many"
+    TMultMul p q -> "(MultMul " ++ prettyTy p ++ " " ++ prettyTy q ++ ")"
     TTm (EMatch Matchable) -> "M"
     TTm (EMatch Unmatchable) -> "U"
     TVar x -> "#" ++ show (natToInt x)
@@ -212,10 +236,10 @@ prettyTy t = case t of
     TPrim PFloat -> "Float#"
     TPrim PDouble -> "Double#"
     TPrim PByteArray -> "ByteArray#"
-    TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
+    TArr m mp a b -> "(" ++ prettyTy a ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
     TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
-    TPi vis a b -> "(foreach " ++ binder vis (prettyTy a) ++ prettyTy b ++ ")"
+    TPi vis mp a b -> "(foreach " ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
@@ -229,10 +253,13 @@ prettyTy t = case t of
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
-    binder Required a = a ++ " -> "
-    binder Dictionary a = "(" ++ a ++ ") => "
-    binder Specified a = a ++ ". "
-    binder Inferred a = "{" ++ a ++ "}. "
+    multSuffix TMultMany = ""
+    multSuffix TMultOne = " %1"
+    multSuffix p = " %" ++ prettyTy p
+    binder Required mp a = a ++ multSuffix mp ++ " -> "
+    binder Dictionary _ a = "(" ++ a ++ ") => "
+    binder Specified mp a = a ++ multSuffix mp ++ ". "
+    binder Inferred mp a = "{" ++ a ++ multSuffix mp ++ "}. "
     separator ExplicitExists = " | "
     separator ImplicitExists = ". "
     prettyKind (KUnboxed IntRep) = "TYPE IntRep"

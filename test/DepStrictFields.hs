@@ -20,7 +20,7 @@ strictFieldTests = mapM report cases
     bit = TCon 0
     yes = ECon 0 1 [] [] [] [] []
     no = ECon 0 0 [] [] [] [] []
-    slots = [SField bit, SPrimField PInt, SPrimField PChar]
+    slots = [SField TMultMany bit, SPrimField PInt, SPrimField PChar]
     sig = [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon slots]]
     i = ELit (intLit 7)
     c = ELit (charLit 'a')
@@ -31,14 +31,17 @@ strictFieldTests = mapM report cases
     second = identityCase c PChar
     box = build first second
     ready = build i c
-    constTy p = TArr unmatchableTy TMatchability (TPrim p)
+    constTy p = TArr unmatchableTy TMultMany TMatchability (TPrim p)
     readField n = EApp (EVar n) (EMatch Matchable)
     observe =
         ELam
+            TMultMany
             bit
             ( ELam
+                TMultMany
                 (constTy PInt)
                 ( ELam
+                    TMultMany
                     (constTy PChar)
                     ( ECaseLit
                         (readField 1)
@@ -49,10 +52,10 @@ strictFieldTests = mapM report cases
                     )
                 )
             )
-    discard = ELam bit (ELam (constTy PInt) (ELam (constTy PChar) yes))
-    loop p = EApp (EFix (TArr unmatchableTy bit (TPrim p)) (EVar 0)) yes
+    discard = ELam TMultMany bit (ELam TMultMany (constTy PInt) (ELam TMultMany (constTy PChar) yes))
+    loop p = EApp (EFix (TArr unmatchableTy TMultMany bit (TPrim p)) (EVar 0)) yes
     stuck = build i (loop PChar)
-    outer = ECase stuck bit [discard]
+    outer = ECase TMultMany stuck bit [discard]
     castInput = build (ECastR i (RCoRefl (TPrim PInt))) c
     next e = case stepOf sig NoRoles e of
         Just (Stepped v _) -> Just v
@@ -71,7 +74,7 @@ strictFieldTests = mapM report cases
     boxedBits p lit =
         let ds = [MkDecl [] [MkCon [SPrimField p]]]
             store x = ECon 0 0 [] [TagPrim] [] [] [x]
-            expression = store (EApp (ELam TMatchability (ELit lit)) (EMatch Matchable))
+            expression = store (EApp (ELam TMultMany TMatchability (ELit lit)) (EMatch Matchable))
             expected = store (ELit lit)
          in case checkClosed ds expression of
                 Just (Checked ws _ t) -> case eval ds ws 5 expression t of
@@ -86,12 +89,12 @@ strictFieldTests = mapM report cases
                 && rStepOf (eraseTerm (build i second)) == Just (eraseTerm ready)
             )
         , ("ready constructor leaves its ordinary field lazy", run box ready && isNothing (rStepOf (eraseTerm ready)))
-        , ("alternate binder reads preserve primitive positions", run (ECase box bit [observe]) yes)
+        , ("alternate binder reads preserve primitive positions", run (ECase TMultMany box bit [observe]) yes)
         , ("an ignored strict field diverges before constructor observation", diverges outer && next outer == Just outer)
         , ("erased case demands an ignored strict field", rStepOf (eraseTerm outer) == Just (eraseTerm outer))
         , ("primitive cast is removed before storage", next castInput == Just ready && eraseTerm castInput == eraseTerm ready && run castInput ready)
-        , ("representational constructor push preserves the literal", run (ECase (ECastR ready (RCoRefl (TCon 1))) bit [observe]) yes)
-        , ("nominal constructor push preserves the literal", run (ECase (ECast ready (CoRefl (TCon 1))) bit [observe]) yes)
+        , ("representational constructor push preserves the literal", run (ECase TMultMany (ECastR ready (RCoRefl (TCon 1))) bit [observe]) yes)
+        , ("nominal constructor push preserves the literal", run (ECase TMultMany (ECast ready (CoRefl (TCon 1))) bit [observe]) yes)
         , ("strict boxed Float preserves the binary32 encoding", boxedBits PFloat (floatBits 0x3fc00000))
         , ("strict boxed Double preserves negative zero", boxedBits PDouble (doubleBits 0x8000000000000000))
         , ("boxed BigNat preserves a magnitude above two machine words", boxedBits PByteArray (bigNatLit (2 ^ (129 :: Int) + 3)))

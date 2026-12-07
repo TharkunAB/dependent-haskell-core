@@ -167,31 +167,35 @@ noTopETy :: Expr -> Bool
 noTopETy (ETy _) = False
 noTopETy (ECast e _) = noTopETy e
 noTopETy (ECastR e _) = noTopETy e
+noTopETy (ESubMult e _) = noTopETy e
 noTopETy (EVar _) = True
 noTopETy (EMatch _) = True
-noTopETy (ELam _ _) = True
-noTopETy (ELamR _ _ _) = True
+noTopETy EMultOne = True
+noTopETy EMultMany = True
+noTopETy (EMultMul _ _) = True
+noTopETy (ELam _ _ _) = True
+noTopETy (ELamR _ _ _ _) = True
 noTopETy (EApp _ _) = True
 noTopETy (ETLam _ _) = True
 noTopETy (ETApp _ _) = True
 noTopETy (ECoLam _ _ _) = True
 noTopETy (ECoLamR _ _ _) = True
 noTopETy (EPack _ _ _) = True
-noTopETy (EUnpackPack _ _ _ _) = True
+noTopETy (EUnpackPack _ _ _ _ _) = True
 noTopETy (EUnpackCase _ _ _ _) = True
 noTopETy (EUnpackNested _ _ _ _) = True
-noTopETy (EUnpack _ _ _ _) = True
+noTopETy (EUnpack _ _ _ _ _) = True
 noTopETy (EPrivateField _ _ _) = True
 noTopETy (EObservedCase _ _ _ _ _) = True
 noTopETy (EObservedField _ _ _) = True
 noTopETy (ECoApp _ _) = True
 noTopETy (ECoAppR _ _) = True
 noTopETy (ECon _ _ _ _ _ _ _) = True
-noTopETy (ECase _ _ _) = True
+noTopETy (ECase _ _ _ _) = True
 noTopETy (ECaseMatch _ _ _ _) = True
 noTopETy (ECaseLit _ _ _ _ _) = True
-noTopETy (ECaseR _ _ _ _ _) = True
-noTopETy (ELet _ _ _) = True
+noTopETy (ECaseR _ _ _ _ _ _) = True
+noTopETy (ELet _ _ _ _) = True
 noTopETy (EFix _ _) = True
 noTopETy (ELit _) = True
 noTopETy (EAbsurd _ _) = True
@@ -201,31 +205,35 @@ checkNoTopETy :: foreach (e :: Expr) -> Maybe (noTopETy e :~: True)
 checkNoTopETy (ETy _) = Nothing
 checkNoTopETy (ECast e _) = checkNoTopETy e
 checkNoTopETy (ECastR e _) = checkNoTopETy e
+checkNoTopETy (ESubMult e _) = checkNoTopETy e
 checkNoTopETy (EVar _) = Just Refl
 checkNoTopETy (EMatch _) = Just Refl
-checkNoTopETy (ELam _ _) = Just Refl
-checkNoTopETy (ELamR _ _ _) = Just Refl
+checkNoTopETy EMultOne = Just Refl
+checkNoTopETy EMultMany = Just Refl
+checkNoTopETy (EMultMul _ _) = Just Refl
+checkNoTopETy (ELam _ _ _) = Just Refl
+checkNoTopETy (ELamR _ _ _ _) = Just Refl
 checkNoTopETy (EApp _ _) = Just Refl
 checkNoTopETy (ETLam _ _) = Just Refl
 checkNoTopETy (ETApp _ _) = Just Refl
 checkNoTopETy (ECoLam _ _ _) = Just Refl
 checkNoTopETy (ECoLamR _ _ _) = Just Refl
 checkNoTopETy (EPack _ _ _) = Just Refl
-checkNoTopETy (EUnpackPack _ _ _ _) = Just Refl
+checkNoTopETy (EUnpackPack _ _ _ _ _) = Just Refl
 checkNoTopETy (EUnpackCase _ _ _ _) = Just Refl
 checkNoTopETy (EUnpackNested _ _ _ _) = Just Refl
-checkNoTopETy (EUnpack _ _ _ _) = Just Refl
+checkNoTopETy (EUnpack _ _ _ _ _) = Just Refl
 checkNoTopETy (EPrivateField _ _ _) = Just Refl
 checkNoTopETy (EObservedCase _ _ _ _ _) = Just Refl
 checkNoTopETy (EObservedField _ _ _) = Just Refl
 checkNoTopETy (ECoApp _ _) = Just Refl
 checkNoTopETy (ECoAppR _ _) = Just Refl
 checkNoTopETy (ECon _ _ _ _ _ _ _) = Just Refl
-checkNoTopETy (ECase _ _ _) = Just Refl
+checkNoTopETy (ECase _ _ _ _) = Just Refl
 checkNoTopETy (ECaseMatch _ _ _ _) = Just Refl
 checkNoTopETy (ECaseLit _ _ _ _ _) = Just Refl
-checkNoTopETy (ECaseR _ _ _ _ _) = Just Refl
-checkNoTopETy (ELet _ _ _) = Just Refl
+checkNoTopETy (ECaseR _ _ _ _ _ _) = Just Refl
+checkNoTopETy (ELet _ _ _ _) = Just Refl
 checkNoTopETy (EFix _ _) = Just Refl
 checkNoTopETy (ELit _) = Just Refl
 checkNoTopETy (EAbsurd _ _) = Just Refl
@@ -235,31 +243,35 @@ noTopETyShift :: foreach (c :: Nat) (e :: Expr) -> noTopETy e :~: True -> noTopE
 noTopETyShift _ (ETy _) eq = case eq of {}
 noTopETyShift c (ECast e _) eq = noTopETyShift c e eq
 noTopETyShift c (ECastR e _) eq = noTopETyShift c e eq
+noTopETyShift c (ESubMult e _) eq = noTopETyShift c e eq
 noTopETyShift _ (EVar _) _ = Refl
 noTopETyShift _ (EMatch _) _ = Refl
-noTopETyShift _ (ELam _ _) _ = Refl
-noTopETyShift _ (ELamR _ _ _) _ = Refl
+noTopETyShift _ EMultOne _ = Refl
+noTopETyShift _ EMultMany _ = Refl
+noTopETyShift _ (EMultMul _ _) _ = Refl
+noTopETyShift _ (ELam _ _ _) _ = Refl
+noTopETyShift _ (ELamR _ _ _ _) _ = Refl
 noTopETyShift _ (EApp _ _) _ = Refl
 noTopETyShift _ (ETLam _ _) _ = Refl
 noTopETyShift _ (ETApp _ _) _ = Refl
 noTopETyShift _ (ECoLam _ _ _) _ = Refl
 noTopETyShift _ (ECoLamR _ _ _) _ = Refl
 noTopETyShift _ (EPack _ _ _) _ = Refl
-noTopETyShift _ (EUnpackPack _ _ _ _) _ = Refl
+noTopETyShift _ (EUnpackPack _ _ _ _ _) _ = Refl
 noTopETyShift _ (EUnpackCase _ _ _ _) _ = Refl
 noTopETyShift _ (EUnpackNested _ _ _ _) _ = Refl
-noTopETyShift _ (EUnpack _ _ _ _) _ = Refl
+noTopETyShift _ (EUnpack _ _ _ _ _) _ = Refl
 noTopETyShift _ (EPrivateField _ _ _) _ = Refl
 noTopETyShift _ (EObservedCase _ _ _ _ _) _ = Refl
 noTopETyShift _ (EObservedField _ _ _) _ = Refl
 noTopETyShift _ (ECoApp _ _) _ = Refl
 noTopETyShift _ (ECoAppR _ _) _ = Refl
 noTopETyShift _ (ECon _ _ _ _ _ _ _) _ = Refl
-noTopETyShift _ (ECase _ _ _) _ = Refl
+noTopETyShift _ (ECase _ _ _ _) _ = Refl
 noTopETyShift _ (ECaseMatch _ _ _ _) _ = Refl
 noTopETyShift _ (ECaseLit _ _ _ _ _) _ = Refl
-noTopETyShift _ (ECaseR _ _ _ _ _) _ = Refl
-noTopETyShift _ (ELet _ _ _) _ = Refl
+noTopETyShift _ (ECaseR _ _ _ _ _ _) _ = Refl
+noTopETyShift _ (ELet _ _ _ _) _ = Refl
 noTopETyShift _ (EFix _ _) _ = Refl
 noTopETyShift _ (ELit _) _ = Refl
 noTopETyShift _ (EAbsurd _ _) _ = Refl
@@ -271,16 +283,25 @@ type DeclBoundTy :: Nat -> Ty -> Type
 data DeclBoundTy bound t where
     DBVar :: DeclBoundTy bound (TVar x)
     DBMatch :: DeclBoundTy bound TMatchability
+    DBMultiplicity :: DeclBoundTy bound TMultiplicity
+    DBMultOne :: DeclBoundTy bound TMultOne
+    DBMultMany :: DeclBoundTy bound TMultMany
+    DBMultMul ::
+        DeclBoundTy bound p ->
+        DeclBoundTy bound q ->
+        DeclBoundTy bound (TMultMul p q)
     DBPrim :: DeclBoundTy bound (TPrim p)
     DBArr ::
         DeclBoundTy bound mf ->
+        DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TArr mf a b)
+        DeclBoundTy bound (TArr mf mp a b)
     DBPi ::
+        DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TPi vis a b)
+        DeclBoundTy bound (TPi vis mp a b)
     DBAllIdx ::
         DeclBoundTy bound mf ->
         DeclBoundTy bound a ->
@@ -345,19 +366,31 @@ checkLT d bound = case tri d bound of
 checkDeclBoundTy :: foreach (bound :: Nat) (t :: Ty) -> Maybe (DeclBoundTy bound t)
 checkDeclBoundTy _ (TVar _) = Just DBVar
 checkDeclBoundTy _ TMatchability = Just DBMatch
-checkDeclBoundTy _ (TPrim _) = Just DBPrim
-checkDeclBoundTy bound (TArr mf a b) = case checkDeclBoundTy bound mf of
+checkDeclBoundTy _ TMultiplicity = Just DBMultiplicity
+checkDeclBoundTy _ TMultOne = Just DBMultOne
+checkDeclBoundTy _ TMultMany = Just DBMultMany
+checkDeclBoundTy bound (TMultMul p q) = case checkDeclBoundTy bound p of
     Nothing -> Nothing
-    Just dmf -> case checkDeclBoundTy bound a of
+    Just dp -> case checkDeclBoundTy bound q of
+        Nothing -> Nothing
+        Just dq -> Just (DBMultMul dp dq)
+checkDeclBoundTy _ (TPrim _) = Just DBPrim
+checkDeclBoundTy bound (TArr mf mp a b) = case checkDeclBoundTy bound mf of
+    Nothing -> Nothing
+    Just dmf -> case checkDeclBoundTy bound mp of
+        Nothing -> Nothing
+        Just dmp -> case checkDeclBoundTy bound a of
+            Nothing -> Nothing
+            Just da -> case checkDeclBoundTy bound b of
+                Nothing -> Nothing
+                Just db -> Just (DBArr dmf dmp da db)
+checkDeclBoundTy bound (TPi _ mp a b) = case checkDeclBoundTy bound mp of
+    Nothing -> Nothing
+    Just dmp -> case checkDeclBoundTy bound a of
         Nothing -> Nothing
         Just da -> case checkDeclBoundTy bound b of
             Nothing -> Nothing
-            Just db -> Just (DBArr dmf da db)
-checkDeclBoundTy bound (TPi _ a b) = case checkDeclBoundTy bound a of
-    Nothing -> Nothing
-    Just da -> case checkDeclBoundTy bound b of
-        Nothing -> Nothing
-        Just db -> Just (DBPi da db)
+            Just db -> Just (DBPi dmp da db)
 checkDeclBoundTy bound (TAll mf (KTy a) b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound a of
@@ -463,13 +496,15 @@ data StrictPosTy d ks penv t where
         StrictPosTy d ks penv t
     SPArr ::
         DeclBoundTy d mf ->
+        DeclBoundTy d mp ->
         DeclBoundTy d a ->
         StrictPosTy d ks penv b ->
-        StrictPosTy d ks penv (TArr mf a b)
+        StrictPosTy d ks penv (TArr mf mp a b)
     SPPi ::
+        DeclBoundTy d mp ->
         DeclBoundTy d a ->
         StrictPosTy d ks (Nothing : penv) b ->
-        StrictPosTy d ks penv (TPi vis a b)
+        StrictPosTy d ks penv (TPi vis mp a b)
     SPAllIdx ::
         DeclBoundTy d mf ->
         DeclBoundTy d a ->
@@ -512,9 +547,10 @@ data StrictPosSlots d ks penv slots where
         StrictPosSlots d ks penv slots ->
         StrictPosSlots d ks penv (SPrimField p : slots)
     SPSField ::
+        DeclBoundTy d mp ->
         StrictPosTy d ks penv f ->
         StrictPosSlots d ks (Nothing : penv) slots ->
-        StrictPosSlots d ks penv (SField f : slots)
+        StrictPosSlots d ks penv (SField mp f : slots)
 
 -- | Strict positivity of one constructor of declaration @d@.
 type StrictPosCon :: Nat -> List Kind -> Con -> Type
@@ -617,18 +653,22 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
     Nothing -> case checkSelfSpine d ks penv t (tConSpine t) Refl of
         Just sp -> Just sp
         Nothing -> case t of
-            TArr mf a b -> case checkDeclBoundTy d mf of
+            TArr mf mp a b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
-                Just dmf -> case checkDeclBoundTy d a of
+                Just dmf -> case checkDeclBoundTy d mp of
                     Nothing -> Nothing
-                    Just da -> case checkStrictPosTy d ks penv b of
+                    Just dmp -> case checkDeclBoundTy d a of
                         Nothing -> Nothing
-                        Just spb -> Just (SPArr dmf da spb)
-            TPi _ a b -> case checkDeclBoundTy d a of
+                        Just da -> case checkStrictPosTy d ks penv b of
+                            Nothing -> Nothing
+                            Just spb -> Just (SPArr dmf dmp da spb)
+            TPi _ mp a b -> case checkDeclBoundTy d mp of
                 Nothing -> Nothing
-                Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
+                Just dmp -> case checkDeclBoundTy d a of
                     Nothing -> Nothing
-                    Just spb -> Just (SPPi da spb)
+                    Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
+                        Nothing -> Nothing
+                        Just spb -> Just (SPPi dmp da spb)
             TAll mf (KTy a) b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
                 Just dmf -> case checkDeclBoundTy d a of
@@ -683,11 +723,13 @@ checkStrictPosSlots d ks penv (SEqR (MkEqn l r) : slots) = case checkDeclBoundTy
 checkStrictPosSlots d ks penv (SPrimField _ : slots) = case checkStrictPosSlots d ks penv slots of
     Nothing -> Nothing
     Just rest -> Just (SPSPrim rest)
-checkStrictPosSlots d ks penv (SField f : slots) = case checkStrictPosTy d ks penv f of
+checkStrictPosSlots d ks penv (SField mp f : slots) = case checkDeclBoundTy d mp of
     Nothing -> Nothing
-    Just sf -> case checkStrictPosSlots d ks (Nothing : penv) slots of
+    Just dmp -> case checkStrictPosTy d ks penv f of
         Nothing -> Nothing
-        Just rest -> Just (SPSField sf rest)
+        Just sf -> case checkStrictPosSlots d ks (Nothing : penv) slots of
+            Nothing -> Nothing
+            Just rest -> Just (SPSField dmp sf rest)
 
 -- | Decide 'StrictPosCon'.
 checkStrictPosCon ::
@@ -783,11 +825,16 @@ declBoundWeakenTy ::
     DeclBoundTy b2 t
 declBoundWeakenTy _ DBVar = DBVar
 declBoundWeakenTy _ DBMatch = DBMatch
+declBoundWeakenTy _ DBMultiplicity = DBMultiplicity
+declBoundWeakenTy _ DBMultOne = DBMultOne
+declBoundWeakenTy _ DBMultMany = DBMultMany
+declBoundWeakenTy le (DBMultMul dp dq) =
+    DBMultMul (declBoundWeakenTy le dp) (declBoundWeakenTy le dq)
 declBoundWeakenTy _ DBPrim = DBPrim
-declBoundWeakenTy le (DBArr dmf da db) =
-    DBArr (declBoundWeakenTy le dmf) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
-declBoundWeakenTy le (DBPi da db) =
-    DBPi (declBoundWeakenTy le da) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBArr dmf dmp da db) =
+    DBArr (declBoundWeakenTy le dmf) (declBoundWeakenTy le dmp) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBPi dmp da db) =
+    DBPi (declBoundWeakenTy le dmp) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
 declBoundWeakenTy le (DBAllIdx dmf da db) =
     DBAllIdx (declBoundWeakenTy le dmf) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
 declBoundWeakenTy le (DBCoArr d1 d2 db) =

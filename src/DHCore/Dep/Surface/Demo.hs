@@ -202,7 +202,7 @@ declBool = SDataDecl nmBool [] (SCon nmFalse [] : SCon nmTrue [] : [])
 
 -- | @data Nat = Z | S Nat@.
 declNat :: SDecl
-declNat = SDataDecl nmNat [] (SCon nmZ [] : SCon nmS (SSField (STCon nmNat) : []) : [])
+declNat = SDataDecl nmNat [] (SCon nmZ [] : SCon nmS (SSField STMultMany (STCon nmNat) : []) : [])
 
 -- | @data Tag (n :: Nat) = MkTag Bool@.
 declTag :: SDecl
@@ -210,7 +210,7 @@ declTag =
     SDataDecl
         nmTag
         (SParam nmN (SKTy (STCon nmNat)) : [])
-        (SCon nmMkTag (SSField (STCon nmBool) : []) : [])
+        (SCon nmMkTag (SSField STMultMany (STCon nmBool) : []) : [])
 
 -- | @data Vec (a :: Type) (n :: Nat) where VNil :: (n ~ 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n@.
 declVec :: SDecl
@@ -223,8 +223,8 @@ declVec =
                 nmVCons
                 ( SSEx nmM (SKTy (STCon nmNat))
                     : SSEq Nothing (STVar nmN) (STPro nmS [] (STVar nmM : []))
-                    : SSField (STVar nmA)
-                    : SSField (sTConApp nmVec (STVar nmA : STVar nmM : []))
+                    : SSField STMultMany (STVar nmA)
+                    : SSField STMultMany (sTConApp nmVec (STVar nmA : STVar nmM : []))
                     : []
                 )
             : []
@@ -242,9 +242,9 @@ declCmp =
         (SParam nmN (SKTy (STCon nmNat)) : [])
         ( SCon
             nmMkLt
-            ( SSRField nmZVar (STCon nmNat)
+            ( SSRField STMultMany nmZVar (STCon nmNat)
                 : SSEq Nothing (STVar nmN) (STPro nmS [] (STVar nmZVar : []))
-                : SSField (STCon nmBool)
+                : SSField STMultMany (STCon nmBool)
                 : []
             )
             : []
@@ -263,9 +263,11 @@ progBoolNot =
                 nmNot
                 (STArr boolTy boolTy)
                 ( SELam
+                    STMultMany
                     nmB
                     boolTy
                     ( SECase
+                        STMultMany
                         (SEVar nmB)
                         boolTy
                         boolTy
@@ -302,12 +304,15 @@ progPlusTag =
                 nmPlus
                 plusTy
                 ( SELam
+                    STMultMany
                     nmX
                     natTy
                     ( SELam
+                        STMultMany
                         nmY
                         natTy
                         ( SECase
+                            STMultMany
                             (SEVar nmX)
                             natTy
                             natTy
@@ -325,9 +330,11 @@ progPlusTag =
                 (STPi Required nmN natTy (tagTy (STVar nmN)))
                 ( SELamR
                     Required
+                    STMultMany
                     nmN
                     natTy
                     ( SECaseR
+                        STMultMany
                         (SEVar nmN)
                         natTy
                         (tagTy (STVar nmN))
@@ -359,6 +366,7 @@ progPlusTag =
                 (SCoCon nmTag (SCoEval (fuel20 Zero) sumExpr : []))
         entry =
             SECase
+                STMultMany
                 castTag
                 (tagTy (STTm twoE))
                 boolTy
@@ -388,9 +396,11 @@ progVecHead =
                     nmN
                     (SKTy natTy)
                     ( SELam
+                        STMultMany
                         nmXs
                         (vecTy (STVar nmA) (proS (STVar nmN)))
                         ( SECase
+                            STMultMany
                             (SEVar nmXs)
                             (vecTy (STVar nmA) (proS (STVar nmN)))
                             (STVar nmA)
@@ -438,9 +448,11 @@ progVecTail =
                     nmN
                     (SKTy natTy)
                     ( SELam
+                        STMultMany
                         nmXs
                         (vecTy (STVar nmA) (proS (STVar nmN)))
                         ( SECase
+                            STMultMany
                             (SEVar nmXs)
                             (vecTy (STVar nmA) (proS (STVar nmN)))
                             (vecTy (STVar nmA) (STVar nmN))
@@ -470,9 +482,11 @@ progVecTail =
                     nmN
                     (SKTy natTy)
                     ( SELam
+                        STMultMany
                         nmXs
                         (vecTy (STVar nmA) (proS (STVar nmN)))
                         ( SECase
+                            STMultMany
                             (SEVar nmXs)
                             (vecTy (STVar nmA) (proS (STVar nmN)))
                             (STVar nmA)
@@ -538,6 +552,7 @@ progRetainedCmp =
                 )
         entry =
             SECase
+                STMultMany
                 ltVal
                 cmpOneTy
                 boolTy
@@ -548,7 +563,7 @@ progRetainedCmp =
 progSysFId :: SProgram
 progSysFId =
     let idTy = STAll nmA SKType (STArr (STVar nmA) (STVar nmA))
-        idBody = SETLam nmA SKType (SELam nmX (STVar nmA) (SEVar nmX))
+        idBody = SETLam nmA SKType (SELam STMultMany nmX (STVar nmA) (SEVar nmX))
         entry = SEApp (SETApp (SEVar nmId) idTy) (SEVar nmId)
      in SProgram [] (SDefOpaque nmId idTy idBody : []) entry
 
@@ -570,7 +585,7 @@ modWithAssumed =
 -- | Negative control: ill-typed application @/\\a. \\(x :: a). x x@.
 progBadIllTyped :: SProgram
 progBadIllTyped =
-    SProgram [] [] (SETLam nmA SKType (SELam nmX (STVar nmA) (SEApp (SEVar nmX) (SEVar nmX))))
+    SProgram [] [] (SETLam nmA SKType (SELam STMultMany nmX (STVar nmA) (SEApp (SEVar nmX) (SEVar nmX))))
 
 -- | Negative control: unbound variable.
 progBadUnknownVar :: SProgram
@@ -584,6 +599,7 @@ progBadMissingAlt =
             (declBool : [])
             []
             ( SECase
+                STMultMany
                 (sCon nmFalse [] [])
                 boolTy
                 boolTy

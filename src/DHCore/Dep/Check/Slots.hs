@@ -48,6 +48,6 @@ checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
     bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
 checkSlots (SPrimField p : slots) xs kos (CheckTerm _ atType es) env =
     bindMaybeDep2 (atType (TPrim p)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsPrim d ds))
-checkSlots (SField f : slots) xs kos (CheckTerm (Is e) atType es) env =
+checkSlots (SField _ f : slots) xs kos (CheckTerm (Is e) atType es) env =
     bindMaybeDep2 (atType (substParamsD Zero env f)) (checkSlots slots xs kos es (ArgTy (reflect e) : env)) (\d ds -> Just (SlotsField d ds))
 checkSlots _ _ _ _ _ = Nothing

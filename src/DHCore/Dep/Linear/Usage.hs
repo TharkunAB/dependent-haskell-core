@@ -16,6 +16,14 @@ module DHCore.Dep.Linear.Usage (
     eqLTy,
     shiftLTy (..),
     substLTy (..),
+    SubLTy (..),
+    subLTyShift,
+    subLTySubst,
+    subLTyConRefl,
+    subLTyBaseRefl,
+    subLTyCoArrRefl,
+    subLTyMatchRefl,
+    subLTyMultRefl,
     LEntry (..),
     LEnv,
     LinField (..),
@@ -124,49 +132,28 @@ module DHCore.Dep.Linear.Usage (
 
     -- * Sound-by-construction algorithmic usage checker
     CheckedUsage (..),
+    CheckedFields (..),
+    CheckedAlts (..),
+    SynthUsage (..),
+    eqSlotTag,
+    eqSlotTags,
+    checkFields,
+    checkAlts,
     checkLetTermVarOk,
+    synthUsageOk,
     checkUsageOk,
     checkUsageClosed,
 ) where
 
 import DHCore.Dep.Fresh (
-    FreshCo,
-    FreshE,
-    FreshK,
-    FreshRArgs,
-    FreshRCo,
     FreshRepl,
-    FreshTy,
-    FreshTys,
-    freshDecCo,
-    freshDecE,
-    freshDecK,
-    freshDecRArgs,
-    freshDecRCo,
-    freshDecTy,
-    freshDecTys,
-    freshShiftCo,
-    freshShiftE,
-    freshShiftK,
-    freshShiftRArgs,
-    freshShiftRCo,
-    freshShiftRepl,
-    freshShiftTy,
-    freshShiftTys,
-    freshShiftedCo,
+    TypeUnusedE (..),
+    TypeUnusedEs (..),
     freshShiftedE,
-    freshShiftedK,
-    freshShiftedRArgs,
-    freshShiftedRCo,
-    freshShiftedTy,
-    freshShiftedTys,
-    freshSubstCo,
-    freshSubstE,
-    freshSubstK,
-    freshSubstRArgs,
-    freshSubstRCo,
-    freshSubstTy,
-    freshSubstTys,
+    freshToTypeUnusedE,
+    typeUnusedEDec,
+    typeUnusedShiftE,
+    typeUnusedSubstAbove,
  )
 import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Sig (Found (..), Is (..), LE (..), LTNat, Lookup (..), lookupAt)
@@ -175,15 +162,16 @@ import DHCore.Dep.Syntax (
     RArg (..),
     Repl (..),
     SlotTag (..),
+    SubMultCo (..),
     Ty (..),
     replE (..),
     shiftE (..),
-    shiftEs (..),
     shiftRepl (..),
+    shiftSubMultCo (..),
     substE (..),
-    substEs (..),
+    substSubMultCo (..),
  )
-import DHCore.Type (shiftVar (..), thick (..))
+import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -230,6 +218,7 @@ lambda parameters are substituted once at the call site.
 data LTy
     = LBase
     | LMatch
+    | LMult
     | LCon Nat
     | LArr Mult LTy LTy
     | LAll LTy
@@ -242,6 +231,7 @@ data LTy
 eqLTy :: foreach (a :: LTy) (b :: LTy) -> Maybe (a :~: b)
 eqLTy LBase LBase = Just Refl
 eqLTy LMatch LMatch = Just Refl
+eqLTy LMult LMult = Just Refl
 eqLTy (LCon d1) (LCon d2) = case eqNat d1 d2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
@@ -270,6 +260,7 @@ eqLTy _ _ = Nothing
 shiftLTy :: Nat -> LTy -> LTy
 shiftLTy _ LBase = LBase
 shiftLTy _ LMatch = LMatch
+shiftLTy _ LMult = LMult
 shiftLTy _ (LCon d) = LCon d
 shiftLTy c (LArr m a b) = LArr (shiftMult c m) (shiftLTy c a) (shiftLTy c b)
 shiftLTy c (LAll b) = LAll (shiftLTy c b)
@@ -281,12 +272,79 @@ shiftLTy c (LExists b) = LExists (shiftLTy c b)
 substLTy :: Nat -> Mult -> LTy -> LTy
 substLTy _ _ LBase = LBase
 substLTy _ _ LMatch = LMatch
+substLTy _ _ LMult = LMult
 substLTy _ _ (LCon d) = LCon d
 substLTy c s (LArr m a b) = LArr (substMult c s m) (substLTy c s a) (substLTy c s b)
 substLTy c s (LAll b) = LAll (substLTy c s b)
 substLTy c s (LAllM b) = LAllM (substLTy (Succ c) (shiftMult Zero s) b)
 substLTy c s (LCoArr b) = LCoArr (substLTy c s b)
 substLTy c s (LExists b) = LExists (substLTy c s b)
+
+{- | Strictly directional, non-symmetric sub-multiplicity relation on 'LTy'
+indexed by a kernel 'SubMultCo'. See Note [No symmetry on SubMult].
+-}
+type SubLTy :: SubMultCo -> LTy -> LTy -> Type
+data SubLTy sc a b where
+    SLTCRefl :: SubLTy (SMCoRefl t) a a
+    SLTCOne :: SubMult MOne w -> SubLTy (SMCoOne mf wTy aTy bTy) (LArr MOne a b) (LArr w a b)
+    SLTCArr ::
+        SubLTy sc1 a2 a1 ->
+        SubLTy sc2 b1 b2 ->
+        SubLTy (SMCoArr mf mp sc1 sc2) (LArr m a1 b1) (LArr m a2 b2)
+    SLTCAll ::
+        SubLTy sc b1 b2 ->
+        SubLTy (SMCoAll mf k sc) (LAll b1) (LAll b2)
+    SLTCPi ::
+        SubLTy sc b1 b2 ->
+        SubLTy (SMCoPi vis mp aTy sc) (LArr m a b1) (LArr m a b2)
+    SLTCTrans ::
+        Is mid ->
+        SubLTy sc1 a mid ->
+        SubLTy sc2 mid b ->
+        SubLTy (SMCoTrans sc1 sc2) a b
+
+-- | Shifting preserves 'SubLTy'.
+subLTyShift :: foreach (c :: Nat) -> SubLTy sc a b -> SubLTy (shiftSubMultCo c sc) a b
+subLTyShift _ SLTCRefl = SLTCRefl
+subLTyShift _ (SLTCOne d) = SLTCOne d
+subLTyShift c (SLTCArr s1 s2) = SLTCArr (subLTyShift c s1) (subLTyShift c s2)
+subLTyShift c (SLTCAll s) = SLTCAll (subLTyShift (Succ c) s)
+subLTyShift c (SLTCPi s) = SLTCPi (subLTyShift (Succ c) s)
+subLTyShift c (SLTCTrans imid s1 s2) = SLTCTrans imid (subLTyShift c s1) (subLTyShift c s2)
+
+-- | Substitution preserves 'SubLTy'.
+subLTySubst :: foreach (c :: Nat) (s :: Repl) -> SubLTy sc a b -> SubLTy (substSubMultCo c s sc) a b
+subLTySubst _ _ SLTCRefl = SLTCRefl
+subLTySubst _ _ (SLTCOne d) = SLTCOne d
+subLTySubst c s (SLTCArr s1 s2) = SLTCArr (subLTySubst c s s1) (subLTySubst c s s2)
+subLTySubst c s (SLTCAll s1) = SLTCAll (subLTySubst (Succ c) (shiftRepl Zero s) s1)
+subLTySubst c s (SLTCPi s1) = SLTCPi (subLTySubst (Succ c) (shiftRepl Zero s) s1)
+subLTySubst c s (SLTCTrans imid s1 s2) = SLTCTrans imid (subLTySubst c s s1) (subLTySubst c s s2)
+
+-- | 'SubLTy' never changes a datatype target.
+subLTyConRefl :: SubLTy sc a (LCon d) -> a :~: LCon d
+subLTyConRefl SLTCRefl = Refl
+subLTyConRefl (SLTCTrans _ s1 s2) = case subLTyConRefl s2 of Refl -> subLTyConRefl s1
+
+-- | 'SubLTy' never changes a primitive/base target.
+subLTyBaseRefl :: SubLTy sc a LBase -> a :~: LBase
+subLTyBaseRefl SLTCRefl = Refl
+subLTyBaseRefl (SLTCTrans _ s1 s2) = case subLTyBaseRefl s2 of Refl -> subLTyBaseRefl s1
+
+-- | 'SubLTy' never changes a coercion-arrow target.
+subLTyCoArrRefl :: SubLTy sc a (LCoArr r) -> a :~: LCoArr r
+subLTyCoArrRefl SLTCRefl = Refl
+subLTyCoArrRefl (SLTCTrans _ s1 s2) = case subLTyCoArrRefl s2 of Refl -> subLTyCoArrRefl s1
+
+-- | 'SubLTy' never changes a 'Matchability' target.
+subLTyMatchRefl :: SubLTy sc a LMatch -> a :~: LMatch
+subLTyMatchRefl SLTCRefl = Refl
+subLTyMatchRefl (SLTCTrans _ s1 s2) = case subLTyMatchRefl s2 of Refl -> subLTyMatchRefl s1
+
+-- | 'SubLTy' never changes a 'Multiplicity' target.
+subLTyMultRefl :: SubLTy sc a LMult -> a :~: LMult
+subLTyMultRefl SLTCRefl = Refl
+subLTyMultRefl (SLTCTrans _ s1 s2) = case subLTyMultRefl s2 of Refl -> subLTyMultRefl s1
 
 -- | One binder entry in the single de Bruijn namespace of 'UsageOk'.
 data LEntry
@@ -804,163 +862,20 @@ insertAtScaleUCtx (Succ _) _ _ [] = Refl
 insertAtScaleUCtx (Succ c) s u (_ : ds) = case insertAtScaleUCtx c s u ds of Refl -> Refl
 
 -- ---------------------------------------------------------------------------
--- CORE.md §3.2 let-bound TermVarTy check (built over DHCore.Dep.Fresh)
+-- CORE.md §3.2 let-bound TermVarTy check (delegating to DHCore.Dep.Fresh)
 -- ---------------------------------------------------------------------------
-
-{- | Witness that index @x@ never occurs in any type, kind, or coercion inside @e@.
-Runtime 'EVar' occurrences are allowed. See Note [Linear let-bound TermVarTy].
--}
-type TypeUnusedE :: Nat -> Expr -> Type
-data TypeUnusedE x e where
-    TUEVar :: TypeUnusedE x (EVar y)
-    TUEMatch :: TypeUnusedE x (EMatch m)
-    TUELit :: TypeUnusedE x (ELit l)
-    TUELam :: FreshTy x t -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELam t b)
-    TUELamR :: FreshTy x t -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELamR vis t b)
-    TUEApp :: TypeUnusedE x f -> TypeUnusedE x a -> TypeUnusedE x (EApp f a)
-    TUETLam :: FreshK x k -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ETLam k b)
-    TUETApp :: TypeUnusedE x e -> FreshTy x t -> TypeUnusedE x (ETApp e t)
-    TUECoLam :: FreshTy x t1 -> FreshTy x t2 -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ECoLam t1 t2 b)
-    TUECoLamR :: FreshTy x t1 -> FreshTy x t2 -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ECoLamR t1 t2 b)
-    TUEPack :: FreshTy x s -> FreshTy x w -> TypeUnusedE x e -> TypeUnusedE x (EPack s w e)
-    TUEUnpackPack :: FreshTy x s -> FreshTy x w -> TypeUnusedE x p -> TypeUnusedE (Succ (Succ x)) b -> TypeUnusedE x (EUnpackPack s w p b)
-    TUEUnpackCase :: FreshTy x s -> TypeUnusedE x p -> FreshTy x r -> TypeUnusedEs (Succ x) alts -> TypeUnusedE x (EUnpackCase s p r alts)
-    TUEUnpackNested :: FreshTy x s -> TypeUnusedE x p -> FreshTy x r -> TypeUnusedEs (Succ (Succ x)) alts -> TypeUnusedE x (EUnpackNested s p r alts)
-    TUEUnpack :: FreshTy x s -> TypeUnusedE x p -> FreshTy x r -> TypeUnusedE (Succ (Succ x)) b -> TypeUnusedE x (EUnpack s p r b)
-    TUEPrivateField :: FreshTy x s -> FreshE x o -> TypeUnusedE x cur -> TypeUnusedE x (EPrivateField s o cur)
-    TUEObservedCase :: FreshTy x s -> TypeUnusedE x o -> TypeUnusedE x p -> FreshTy x r -> TypeUnusedEs (Succ (Succ x)) alts -> TypeUnusedE x (EObservedCase s o p r alts)
-    TUEObservedField :: FreshTy x s -> TypeUnusedE x cur -> FreshE x term -> TypeUnusedE x (EObservedField s cur term)
-    TUECoApp :: TypeUnusedE x e -> FreshCo x co -> TypeUnusedE x (ECoApp e co)
-    TUECoAppR :: TypeUnusedE x e -> FreshRCo x rco -> TypeUnusedE x (ECoAppR e rco)
-    TUECast :: TypeUnusedE x e -> FreshCo x co -> TypeUnusedE x (ECast e co)
-    TUECastR :: TypeUnusedE x e -> FreshRCo x rco -> TypeUnusedE x (ECastR e rco)
-    TUECon :: FreshTys x ts -> FreshTys x xs -> FreshRArgs x kos -> TypeUnusedEs x es -> TypeUnusedE x (ECon d i ts ord xs kos es)
-    TUECase :: TypeUnusedE x e -> FreshTy x r -> TypeUnusedEs x alts -> TypeUnusedE x (ECase e r alts)
-    TUECaseMatch :: TypeUnusedE x e -> FreshTy x r -> TypeUnusedE x m -> TypeUnusedE x u -> TypeUnusedE x (ECaseMatch e r m u)
-    TUECaseR :: FreshTy x idx -> TypeUnusedE x e -> FreshCo x co -> FreshTy x r -> TypeUnusedEs x alts -> TypeUnusedE x (ECaseR idx e co r alts)
-    TUECaseLit :: TypeUnusedE x e -> FreshTy x r -> TypeUnusedEs (Succ x) arms -> TypeUnusedE (Succ x) def -> TypeUnusedE x (ECaseLit e r ks arms def)
-    TUELet :: FreshTy x t -> TypeUnusedE x e -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELet t e b)
-    TUEFix :: FreshTy x t -> TypeUnusedE (Succ x) e -> TypeUnusedE x (EFix t e)
-    TUETy :: FreshTy x t -> TypeUnusedE x (ETy t)
-    TUEAbsurd :: FreshTy x r -> FreshCo x co -> TypeUnusedE x (EAbsurd r co)
-
--- | 'TypeUnusedE' on a list of expressions.
-type TypeUnusedEs :: Nat -> List Expr -> Type
-data TypeUnusedEs x es where
-    TUENil :: TypeUnusedEs x []
-    TUECons :: TypeUnusedE x e -> TypeUnusedEs x es -> TypeUnusedEs x (e : es)
 
 -- | A shifted expression never mentions the cutoff index in any type, kind, or coercion.
 typeUnusedShiftedE :: foreach (c :: Nat) (e :: Expr) -> TypeUnusedE c (shiftE c e)
-typeUnusedShiftedE _ (EVar _) = TUEVar
-typeUnusedShiftedE _ (EMatch _) = TUEMatch
-typeUnusedShiftedE _ (ELit _) = TUELit
-typeUnusedShiftedE c (ELam t b) = TUELam (freshShiftedTy c t) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (ELamR _ t b) = TUELamR (freshShiftedTy c t) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (EApp f a) = TUEApp (typeUnusedShiftedE c f) (typeUnusedShiftedE c a)
-typeUnusedShiftedE c (ETLam k b) = TUETLam (freshShiftedK c k) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (ETApp e t) = TUETApp (typeUnusedShiftedE c e) (freshShiftedTy c t)
-typeUnusedShiftedE c (ECoLam t1 t2 b) = TUECoLam (freshShiftedTy c t1) (freshShiftedTy c t2) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (ECoLamR t1 t2 b) = TUECoLamR (freshShiftedTy c t1) (freshShiftedTy c t2) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (EPack s w e) = TUEPack (freshShiftedTy c s) (freshShiftedTy c w) (typeUnusedShiftedE c e)
-typeUnusedShiftedE c (EUnpackPack s w p b) =
-    TUEUnpackPack (freshShiftedTy c s) (freshShiftedTy c w) (typeUnusedShiftedE c p) (typeUnusedShiftedE (Succ (Succ c)) b)
-typeUnusedShiftedE c (EUnpackCase s p r alts) =
-    TUEUnpackCase (freshShiftedTy c s) (typeUnusedShiftedE c p) (freshShiftedTy c r) (typeUnusedShiftedEs (Succ c) alts)
-typeUnusedShiftedE c (EUnpackNested s p r alts) =
-    TUEUnpackNested (freshShiftedTy c s) (typeUnusedShiftedE c p) (freshShiftedTy c r) (typeUnusedShiftedEs (Succ (Succ c)) alts)
-typeUnusedShiftedE c (EUnpack s p r b) =
-    TUEUnpack (freshShiftedTy c s) (typeUnusedShiftedE c p) (freshShiftedTy c r) (typeUnusedShiftedE (Succ (Succ c)) b)
-typeUnusedShiftedE c (EPrivateField s o cur) =
-    TUEPrivateField (freshShiftedTy c s) (freshShiftedE c o) (typeUnusedShiftedE c cur)
-typeUnusedShiftedE c (EObservedCase s o p r alts) =
-    TUEObservedCase (freshShiftedTy c s) (typeUnusedShiftedE c o) (typeUnusedShiftedE c p) (freshShiftedTy c r) (typeUnusedShiftedEs (Succ (Succ c)) alts)
-typeUnusedShiftedE c (EObservedField s cur term) =
-    TUEObservedField (freshShiftedTy c s) (typeUnusedShiftedE c cur) (freshShiftedE c term)
-typeUnusedShiftedE c (ECoApp e co) = TUECoApp (typeUnusedShiftedE c e) (freshShiftedCo c co)
-typeUnusedShiftedE c (ECoAppR e rco) = TUECoAppR (typeUnusedShiftedE c e) (freshShiftedRCo c rco)
-typeUnusedShiftedE c (ECast e co) = TUECast (typeUnusedShiftedE c e) (freshShiftedCo c co)
-typeUnusedShiftedE c (ECastR e rco) = TUECastR (typeUnusedShiftedE c e) (freshShiftedRCo c rco)
-typeUnusedShiftedE c (ECon _ _ ts _ xs kos es) =
-    TUECon (freshShiftedTys c ts) (freshShiftedTys c xs) (freshShiftedRArgs c kos) (typeUnusedShiftedEs c es)
-typeUnusedShiftedE c (ECase e r alts) = TUECase (typeUnusedShiftedE c e) (freshShiftedTy c r) (typeUnusedShiftedEs c alts)
-typeUnusedShiftedE c (ECaseMatch e r m u) =
-    TUECaseMatch (typeUnusedShiftedE c e) (freshShiftedTy c r) (typeUnusedShiftedE c m) (typeUnusedShiftedE c u)
-typeUnusedShiftedE c (ECaseR idx e co r alts) =
-    TUECaseR (freshShiftedTy c idx) (typeUnusedShiftedE c e) (freshShiftedCo c co) (freshShiftedTy c r) (typeUnusedShiftedEs c alts)
-typeUnusedShiftedE c (ECaseLit e r _ arms def) =
-    TUECaseLit (typeUnusedShiftedE c e) (freshShiftedTy c r) (typeUnusedShiftedEs (Succ c) arms) (typeUnusedShiftedE (Succ c) def)
-typeUnusedShiftedE c (ELet t e b) = TUELet (freshShiftedTy c t) (typeUnusedShiftedE c e) (typeUnusedShiftedE (Succ c) b)
-typeUnusedShiftedE c (EFix t e) = TUEFix (freshShiftedTy c t) (typeUnusedShiftedE (Succ c) e)
-typeUnusedShiftedE c (ETy t) = TUETy (freshShiftedTy c t)
-typeUnusedShiftedE c (EAbsurd r co) = TUEAbsurd (freshShiftedTy c r) (freshShiftedCo c co)
-
--- | 'typeUnusedShiftedE' on a list of expressions.
-typeUnusedShiftedEs :: foreach (c :: Nat) (es :: List Expr) -> TypeUnusedEs c (shiftEs c es)
-typeUnusedShiftedEs _ [] = TUENil
-typeUnusedShiftedEs c (e : es) = TUECons (typeUnusedShiftedE c e) (typeUnusedShiftedEs c es)
+typeUnusedShiftedE c e = freshToTypeUnusedE (freshShiftedE c e)
 
 -- | Shifting preserves 'TypeUnusedE'.
 typeUnusedEShift :: forall x e. foreach (c :: Nat) -> TypeUnusedE x e -> TypeUnusedE (shiftVar c x) (shiftE c e)
-typeUnusedEShift _ TUEVar = TUEVar
-typeUnusedEShift _ TUEMatch = TUEMatch
-typeUnusedEShift _ TUELit = TUELit
-typeUnusedEShift c (TUELam ft fb) = TUELam (freshShiftTy c ft) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUELamR ft fb) = TUELamR (freshShiftTy c ft) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUEApp ff fa) = TUEApp (typeUnusedEShift c ff) (typeUnusedEShift c fa)
-typeUnusedEShift c (TUETLam fk fb) = TUETLam (freshShiftK c fk) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUETApp fe ft) = TUETApp (typeUnusedEShift c fe) (freshShiftTy c ft)
-typeUnusedEShift c (TUECoLam ft1 ft2 fb) = TUECoLam (freshShiftTy c ft1) (freshShiftTy c ft2) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUECoLamR ft1 ft2 fb) = TUECoLamR (freshShiftTy c ft1) (freshShiftTy c ft2) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUEPack fs fw fe) = TUEPack (freshShiftTy c fs) (freshShiftTy c fw) (typeUnusedEShift c fe)
-typeUnusedEShift c (TUEUnpackPack fs fw fp fb) =
-    TUEUnpackPack (freshShiftTy c fs) (freshShiftTy c fw) (typeUnusedEShift c fp) (typeUnusedEShift (Succ (Succ c)) fb)
-typeUnusedEShift c (TUEUnpackCase fs fp fr falts) =
-    TUEUnpackCase (freshShiftTy c fs) (typeUnusedEShift c fp) (freshShiftTy c fr) (typeUnusedEsShift (Succ c) falts)
-typeUnusedEShift c (TUEUnpackNested fs fp fr falts) =
-    TUEUnpackNested (freshShiftTy c fs) (typeUnusedEShift c fp) (freshShiftTy c fr) (typeUnusedEsShift (Succ (Succ c)) falts)
-typeUnusedEShift c (TUEUnpack fs fp fr fb) =
-    TUEUnpack (freshShiftTy c fs) (typeUnusedEShift c fp) (freshShiftTy c fr) (typeUnusedEShift (Succ (Succ c)) fb)
-typeUnusedEShift c (TUEPrivateField fs fo fcur) =
-    TUEPrivateField (freshShiftTy c fs) (freshShiftE c fo) (typeUnusedEShift c fcur)
-typeUnusedEShift c (TUEObservedCase fs fo fp fr falts) =
-    TUEObservedCase (freshShiftTy c fs) (typeUnusedEShift c fo) (typeUnusedEShift c fp) (freshShiftTy c fr) (typeUnusedEsShift (Succ (Succ c)) falts)
-typeUnusedEShift c (TUEObservedField fs fcur fterm) =
-    TUEObservedField (freshShiftTy c fs) (typeUnusedEShift c fcur) (freshShiftE c fterm)
-typeUnusedEShift c (TUECoApp fe fco) = TUECoApp (typeUnusedEShift c fe) (freshShiftCo c fco)
-typeUnusedEShift c (TUECoAppR fe frco) = TUECoAppR (typeUnusedEShift c fe) (freshShiftRCo c frco)
-typeUnusedEShift c (TUECast fe fco) = TUECast (typeUnusedEShift c fe) (freshShiftCo c fco)
-typeUnusedEShift c (TUECastR fe frco) = TUECastR (typeUnusedEShift c fe) (freshShiftRCo c frco)
-typeUnusedEShift c (TUECon fts fxs fkos fes) =
-    TUECon (freshShiftTys c fts) (freshShiftTys c fxs) (freshShiftRArgs c fkos) (typeUnusedEsShift c fes)
-typeUnusedEShift c (TUECase fe fr falts) = TUECase (typeUnusedEShift c fe) (freshShiftTy c fr) (typeUnusedEsShift c falts)
-typeUnusedEShift c (TUECaseMatch fe fr fm fu) =
-    TUECaseMatch (typeUnusedEShift c fe) (freshShiftTy c fr) (typeUnusedEShift c fm) (typeUnusedEShift c fu)
-typeUnusedEShift c (TUECaseR fidx fe fco fr falts) =
-    TUECaseR (freshShiftTy c fidx) (typeUnusedEShift c fe) (freshShiftCo c fco) (freshShiftTy c fr) (typeUnusedEsShift c falts)
-typeUnusedEShift c (TUECaseLit fe fr farms fdef) =
-    TUECaseLit (typeUnusedEShift c fe) (freshShiftTy c fr) (typeUnusedEsShift (Succ c) farms) (typeUnusedEShift (Succ c) fdef)
-typeUnusedEShift c (TUELet ft fe fb) = TUELet (freshShiftTy c ft) (typeUnusedEShift c fe) (typeUnusedEShift (Succ c) fb)
-typeUnusedEShift c (TUEFix ft fe) = TUEFix (freshShiftTy c ft) (typeUnusedEShift (Succ c) fe)
-typeUnusedEShift c (TUETy ft) = TUETy (freshShiftTy c ft)
-typeUnusedEShift c (TUEAbsurd fr fco) = TUEAbsurd (freshShiftTy c fr) (freshShiftCo c fco)
-
--- | 'typeUnusedEShift' on a list of expressions.
-typeUnusedEsShift :: forall x es. foreach (c :: Nat) -> TypeUnusedEs x es -> TypeUnusedEs (shiftVar c x) (shiftEs c es)
-typeUnusedEsShift _ TUENil = TUENil
-typeUnusedEsShift c (TUECons fe fes) = TUECons (typeUnusedEShift c fe) (typeUnusedEsShift c fes)
+typeUnusedEShift = typeUnusedShiftE
 
 -- | Shifting a replacement commutes with 'replE'.
 shiftReplE :: foreach (c :: Nat) (s :: Repl) -> shiftE c (replE s) :~: replE (shiftRepl c s)
 shiftReplE _ (Repl _ _ _) = Refl
-
--- | Helper: shift a 'TypeUnusedE' proof on @replE s@.
-typeUnusedEShiftRepl ::
-    foreach (c :: Nat) (s :: Repl) ->
-    TypeUnusedE x (replE s) ->
-    TypeUnusedE (shiftVar c x) (replE (shiftRepl c s))
-typeUnusedEShiftRepl c s tue = case shiftReplE c s of
-    Refl -> typeUnusedEShift c tue
 
 -- | Substitution above @x@ preserves 'TypeUnusedE' when the replacement is fresh at @x@.
 typeUnusedESubst ::
@@ -971,344 +886,11 @@ typeUnusedESubst ::
     TypeUnusedE x (replE s) ->
     TypeUnusedE x e ->
     TypeUnusedE x (substE c s e)
-typeUnusedESubst c _ (EVar y) _ _ tueS TUEVar = case thick c y of
-    Nothing -> tueS
-    Just _ -> TUEVar
-typeUnusedESubst _ _ (EMatch _) _ _ _ TUEMatch = TUEMatch
-typeUnusedESubst _ _ (ELit _) _ _ _ TUELit = TUELit
-typeUnusedESubst c s (ELam t b) lt fr tueS (TUELam ft fb) =
-    TUELam
-        (freshSubstTy c t lt fr ft)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (ELamR _ t b) lt fr tueS (TUELamR ft fb) =
-    TUELamR
-        (freshSubstTy c t lt fr ft)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (EApp f a) lt fr tueS (TUEApp ff fa) =
-    TUEApp (typeUnusedESubst c s f lt fr tueS ff) (typeUnusedESubst c s a lt fr tueS fa)
-typeUnusedESubst c s (ETLam k b) lt fr tueS (TUETLam fk fb) =
-    TUETLam
-        (freshSubstK c k lt fr fk)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (ETApp e t) lt fr tueS (TUETApp fe ft) =
-    TUETApp (typeUnusedESubst c s e lt fr tueS fe) (freshSubstTy c t lt fr ft)
-typeUnusedESubst c s (ECoLam t1 t2 b) lt fr tueS (TUECoLam ft1 ft2 fb) =
-    TUECoLam
-        (freshSubstTy c t1 lt fr ft1)
-        (freshSubstTy c t2 lt fr ft2)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (ECoLamR t1 t2 b) lt fr tueS (TUECoLamR ft1 ft2 fb) =
-    TUECoLamR
-        (freshSubstTy c t1 lt fr ft1)
-        (freshSubstTy c t2 lt fr ft2)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (EPack sc w e) lt fr tueS (TUEPack fs fw fe) =
-    TUEPack (freshSubstTy c sc lt fr fs) (freshSubstTy c w lt fr fw) (typeUnusedESubst c s e lt fr tueS fe)
-typeUnusedESubst c s (EUnpackPack sc w p b) lt fr tueS (TUEUnpackPack fs fw fp fb) =
-    let s1 = shiftRepl Zero s
-        tue1 = typeUnusedEShiftRepl Zero s tueS
-     in TUEUnpackPack
-            (freshSubstTy c sc lt fr fs)
-            (freshSubstTy c w lt fr fw)
-            (typeUnusedESubst c s p lt fr tueS fp)
-            (typeUnusedESubst (Succ (Succ c)) (shiftRepl Zero s1) b (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) (typeUnusedEShiftRepl Zero s1 tue1) fb)
-typeUnusedESubst c s (EUnpackCase sc p r alts) lt fr tueS (TUEUnpackCase fs fp frt falts) =
-    TUEUnpackCase
-        (freshSubstTy c sc lt fr fs)
-        (typeUnusedESubst c s p lt fr tueS fp)
-        (freshSubstTy c r lt fr frt)
-        (typeUnusedEsSubst (Succ c) (shiftRepl Zero s) alts (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) falts)
-typeUnusedESubst c s (EUnpackNested sc p r alts) lt fr tueS (TUEUnpackNested fs fp frt falts) =
-    let s1 = shiftRepl Zero s
-        tue1 = typeUnusedEShiftRepl Zero s tueS
-     in TUEUnpackNested
-            (freshSubstTy c sc lt fr fs)
-            (typeUnusedESubst c s p lt fr tueS fp)
-            (freshSubstTy c r lt fr frt)
-            (typeUnusedEsSubst (Succ (Succ c)) (shiftRepl Zero s1) alts (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) (typeUnusedEShiftRepl Zero s1 tue1) falts)
-typeUnusedESubst c s (EUnpack sc p r b) lt fr tueS (TUEUnpack fs fp frt fb) =
-    let s1 = shiftRepl Zero s
-        tue1 = typeUnusedEShiftRepl Zero s tueS
-     in TUEUnpack
-            (freshSubstTy c sc lt fr fs)
-            (typeUnusedESubst c s p lt fr tueS fp)
-            (freshSubstTy c r lt fr frt)
-            (typeUnusedESubst (Succ (Succ c)) (shiftRepl Zero s1) b (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) (typeUnusedEShiftRepl Zero s1 tue1) fb)
-typeUnusedESubst c s (EPrivateField sc o cur) lt fr tueS (TUEPrivateField fs fo fcur) =
-    TUEPrivateField (freshSubstTy c sc lt fr fs) (freshSubstE c o lt fr fo) (typeUnusedESubst c s cur lt fr tueS fcur)
-typeUnusedESubst c s (EObservedCase sc o p r alts) lt fr tueS (TUEObservedCase fs fo fp frt falts) =
-    let s1 = shiftRepl Zero s
-        tue1 = typeUnusedEShiftRepl Zero s tueS
-     in TUEObservedCase
-            (freshSubstTy c sc lt fr fs)
-            (typeUnusedESubst c s o lt fr tueS fo)
-            (typeUnusedESubst c s p lt fr tueS fp)
-            (freshSubstTy c r lt fr frt)
-            (typeUnusedEsSubst (Succ (Succ c)) (shiftRepl Zero s1) alts (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) (typeUnusedEShiftRepl Zero s1 tue1) falts)
-typeUnusedESubst c s (EObservedField sc cur term) lt fr tueS (TUEObservedField fs fcur fterm) =
-    TUEObservedField (freshSubstTy c sc lt fr fs) (typeUnusedESubst c s cur lt fr tueS fcur) (freshSubstE c term lt fr fterm)
-typeUnusedESubst c s (ECoApp e co) lt fr tueS (TUECoApp fe fco) =
-    TUECoApp (typeUnusedESubst c s e lt fr tueS fe) (freshSubstCo c co lt fr fco)
-typeUnusedESubst c s (ECoAppR e rco) lt fr tueS (TUECoAppR fe frco) =
-    TUECoAppR (typeUnusedESubst c s e lt fr tueS fe) (freshSubstRCo c rco lt fr frco)
-typeUnusedESubst c s (ECast e co) lt fr tueS (TUECast fe fco) =
-    TUECast (typeUnusedESubst c s e lt fr tueS fe) (freshSubstCo c co lt fr fco)
-typeUnusedESubst c s (ECastR e rco) lt fr tueS (TUECastR fe frco) =
-    TUECastR (typeUnusedESubst c s e lt fr tueS fe) (freshSubstRCo c rco lt fr frco)
-typeUnusedESubst c s (ECon _ _ ts _ xs kos es) lt fr tueS (TUECon fts fxs fkos fes) =
-    TUECon (freshSubstTys c ts lt fr fts) (freshSubstTys c xs lt fr fxs) (freshSubstRArgs c kos lt fr fkos) (typeUnusedEsSubst c s es lt fr tueS fes)
-typeUnusedESubst c s (ECase e r alts) lt fr tueS (TUECase fe frt falts) =
-    TUECase (typeUnusedESubst c s e lt fr tueS fe) (freshSubstTy c r lt fr frt) (typeUnusedEsSubst c s alts lt fr tueS falts)
-typeUnusedESubst c s (ECaseMatch e r m u) lt fr tueS (TUECaseMatch fe frt fm fu) =
-    TUECaseMatch
-        (typeUnusedESubst c s e lt fr tueS fe)
-        (freshSubstTy c r lt fr frt)
-        (typeUnusedESubst c s m lt fr tueS fm)
-        (typeUnusedESubst c s u lt fr tueS fu)
-typeUnusedESubst c s (ECaseR idx e co r alts) lt fr tueS (TUECaseR fidx fe fco frt falts) =
-    TUECaseR
-        (freshSubstTy c idx lt fr fidx)
-        (typeUnusedESubst c s e lt fr tueS fe)
-        (freshSubstCo c co lt fr fco)
-        (freshSubstTy c r lt fr frt)
-        (typeUnusedEsSubst c s alts lt fr tueS falts)
-typeUnusedESubst c s (ECaseLit e r _ arms def) lt fr tueS (TUECaseLit fe frt farms fdef) =
-    TUECaseLit
-        (typeUnusedESubst c s e lt fr tueS fe)
-        (freshSubstTy c r lt fr frt)
-        (typeUnusedEsSubst (Succ c) (shiftRepl Zero s) arms (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) farms)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) def (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fdef)
-typeUnusedESubst c s (ELet t e b) lt fr tueS (TUELet ft fe fb) =
-    TUELet
-        (freshSubstTy c t lt fr ft)
-        (typeUnusedESubst c s e lt fr tueS fe)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fb)
-typeUnusedESubst c s (EFix t e) lt fr tueS (TUEFix ft fe) =
-    TUEFix
-        (freshSubstTy c t lt fr ft)
-        (typeUnusedESubst (Succ c) (shiftRepl Zero s) e (LESucc lt) (freshShiftRepl fr) (typeUnusedEShiftRepl Zero s tueS) fe)
-typeUnusedESubst c _ (ETy t) lt fr _ (TUETy ft) = TUETy (freshSubstTy c t lt fr ft)
-typeUnusedESubst c _ (EAbsurd r co) lt fr _ (TUEAbsurd frt fco) = TUEAbsurd (freshSubstTy c r lt fr frt) (freshSubstCo c co lt fr fco)
-
--- | 'typeUnusedESubst' on a list of expressions.
-typeUnusedEsSubst ::
-    forall x.
-    foreach (c :: Nat) (s :: Repl) (es :: List Expr) ->
-    LTNat x c ->
-    FreshRepl x s ->
-    TypeUnusedE x (replE s) ->
-    TypeUnusedEs x es ->
-    TypeUnusedEs x (substEs c s es)
-typeUnusedEsSubst _ _ [] _ _ _ TUENil = TUENil
-typeUnusedEsSubst c s (e : es) lt fr tueS (TUECons fe fes) =
-    TUECons (typeUnusedESubst c s e lt fr tueS fe) (typeUnusedEsSubst c s es lt fr tueS fes)
+typeUnusedESubst c s e lt fr _ tue = typeUnusedSubstAbove c s e lt fr tue
 
 -- | Decidable check for 'TypeUnusedE'.
 checkTypeUnusedE :: foreach (x :: Nat) (e :: Expr) -> Maybe (TypeUnusedE x e)
-checkTypeUnusedE _ (EVar _) = Just TUEVar
-checkTypeUnusedE _ (EMatch _) = Just TUEMatch
-checkTypeUnusedE _ (ELit _) = Just TUELit
-checkTypeUnusedE x (ELam t b) = case freshDecTy x t of
-    Just ft -> case checkTypeUnusedE (Succ x) b of
-        Just fb -> Just (TUELam ft fb)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ELamR _ t b) = case freshDecTy x t of
-    Just ft -> case checkTypeUnusedE (Succ x) b of
-        Just fb -> Just (TUELamR ft fb)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EApp f a) = case checkTypeUnusedE x f of
-    Just ff -> case checkTypeUnusedE x a of
-        Just fa -> Just (TUEApp ff fa)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ETLam k b) = case freshDecK x k of
-    Just fk -> case checkTypeUnusedE (Succ x) b of
-        Just fb -> Just (TUETLam fk fb)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ETApp e t) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecTy x t of
-        Just ft -> Just (TUETApp fe ft)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECoLam t1 t2 b) = case freshDecTy x t1 of
-    Just ft1 -> case freshDecTy x t2 of
-        Just ft2 -> case checkTypeUnusedE (Succ x) b of
-            Just fb -> Just (TUECoLam ft1 ft2 fb)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECoLamR t1 t2 b) = case freshDecTy x t1 of
-    Just ft1 -> case freshDecTy x t2 of
-        Just ft2 -> case checkTypeUnusedE (Succ x) b of
-            Just fb -> Just (TUECoLamR ft1 ft2 fb)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EPack s w e) = case freshDecTy x s of
-    Just fs -> case freshDecTy x w of
-        Just fw -> case checkTypeUnusedE x e of
-            Just fe -> Just (TUEPack fs fw fe)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EUnpackPack s w p b) = case freshDecTy x s of
-    Just fs -> case freshDecTy x w of
-        Just fw -> case checkTypeUnusedE x p of
-            Just fp -> case checkTypeUnusedE (Succ (Succ x)) b of
-                Just fb -> Just (TUEUnpackPack fs fw fp fb)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EUnpackCase s p r alts) = case freshDecTy x s of
-    Just fs -> case checkTypeUnusedE x p of
-        Just fp -> case freshDecTy x r of
-            Just fr -> case checkTypeUnusedEs (Succ x) alts of
-                Just falts -> Just (TUEUnpackCase fs fp fr falts)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EUnpackNested s p r alts) = case freshDecTy x s of
-    Just fs -> case checkTypeUnusedE x p of
-        Just fp -> case freshDecTy x r of
-            Just fr -> case checkTypeUnusedEs (Succ (Succ x)) alts of
-                Just falts -> Just (TUEUnpackNested fs fp fr falts)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EUnpack s p r b) = case freshDecTy x s of
-    Just fs -> case checkTypeUnusedE x p of
-        Just fp -> case freshDecTy x r of
-            Just fr -> case checkTypeUnusedE (Succ (Succ x)) b of
-                Just fb -> Just (TUEUnpack fs fp fr fb)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EPrivateField s o cur) = case freshDecTy x s of
-    Just fs -> case freshDecE x o of
-        Just fo -> case checkTypeUnusedE x cur of
-            Just fcur -> Just (TUEPrivateField fs fo fcur)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EObservedCase s o p r alts) = case freshDecTy x s of
-    Just fs -> case checkTypeUnusedE x o of
-        Just fo -> case checkTypeUnusedE x p of
-            Just fp -> case freshDecTy x r of
-                Just fr -> case checkTypeUnusedEs (Succ (Succ x)) alts of
-                    Just falts -> Just (TUEObservedCase fs fo fp fr falts)
-                    Nothing -> Nothing
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EObservedField s cur term) = case freshDecTy x s of
-    Just fs -> case checkTypeUnusedE x cur of
-        Just fcur -> case freshDecE x term of
-            Just fterm -> Just (TUEObservedField fs fcur fterm)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECoApp e co) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecCo x co of
-        Just fco -> Just (TUECoApp fe fco)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECoAppR e rco) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecRCo x rco of
-        Just frco -> Just (TUECoAppR fe frco)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECast e co) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecCo x co of
-        Just fco -> Just (TUECast fe fco)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECastR e rco) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecRCo x rco of
-        Just frco -> Just (TUECastR fe frco)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECon _ _ ts _ xs kos es) = case freshDecTys x ts of
-    Just fts -> case freshDecTys x xs of
-        Just fxs -> case freshDecRArgs x kos of
-            Just fkos -> case checkTypeUnusedEs x es of
-                Just fes -> Just (TUECon fts fxs fkos fes)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECase e r alts) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecTy x r of
-        Just fr -> case checkTypeUnusedEs x alts of
-            Just falts -> Just (TUECase fe fr falts)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECaseMatch e r m u) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecTy x r of
-        Just fr -> case checkTypeUnusedE x m of
-            Just fm -> case checkTypeUnusedE x u of
-                Just fu -> Just (TUECaseMatch fe fr fm fu)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECaseR idx e co r alts) = case freshDecTy x idx of
-    Just fidx -> case checkTypeUnusedE x e of
-        Just fe -> case freshDecCo x co of
-            Just fco -> case freshDecTy x r of
-                Just fr -> case checkTypeUnusedEs x alts of
-                    Just falts -> Just (TUECaseR fidx fe fco fr falts)
-                    Nothing -> Nothing
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ECaseLit e r _ arms def) = case checkTypeUnusedE x e of
-    Just fe -> case freshDecTy x r of
-        Just fr -> case checkTypeUnusedEs (Succ x) arms of
-            Just farms -> case checkTypeUnusedE (Succ x) def of
-                Just fdef -> Just (TUECaseLit fe fr farms fdef)
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ELet t e b) = case freshDecTy x t of
-    Just ft -> case checkTypeUnusedE x e of
-        Just fe -> case checkTypeUnusedE (Succ x) b of
-            Just fb -> Just (TUELet ft fe fb)
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (EFix t e) = case freshDecTy x t of
-    Just ft -> case checkTypeUnusedE (Succ x) e of
-        Just fe -> Just (TUEFix ft fe)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkTypeUnusedE x (ETy t) = case freshDecTy x t of
-    Just ft -> Just (TUETy ft)
-    Nothing -> Nothing
-checkTypeUnusedE x (EAbsurd r co) = case freshDecTy x r of
-    Just fr -> case freshDecCo x co of
-        Just fco -> Just (TUEAbsurd fr fco)
-        Nothing -> Nothing
-    Nothing -> Nothing
-
--- | 'checkTypeUnusedE' on a list of expressions.
-checkTypeUnusedEs :: foreach (x :: Nat) (es :: List Expr) -> Maybe (TypeUnusedEs x es)
-checkTypeUnusedEs _ [] = Just TUENil
-checkTypeUnusedEs x (e : es) = case checkTypeUnusedE x e of
-    Just fe -> case checkTypeUnusedEs x es of
-        Just fes -> Just (TUECons fe fes)
-        Nothing -> Nothing
-    Nothing -> Nothing
+checkTypeUnusedE = typeUnusedEDec
 
 -- | Witness enforcing CORE.md §3.2 on 'ELet': non-@Many@ binders cannot occur as @TermVarTy@.
 type LetTermVarOk :: Mult -> Expr -> Type
@@ -1401,17 +983,27 @@ data UsageOk lsig env e a delta where
     UMatch ::
         Is env ->
         UsageOk lsig env (EMatch m) LMatch (zeroCtx env)
+    UMultOne ::
+        Is env ->
+        UsageOk lsig env EMultOne LMult (zeroCtx env)
+    UMultMany ::
+        Is env ->
+        UsageOk lsig env EMultMany LMult (zeroCtx env)
+    UMultMul ::
+        UsageOk lsig env p LMult dp ->
+        UsageOk lsig env q LMult dq ->
+        UsageOk lsig env (EMultMul p q) LMult (addCtx dp dq)
     ULit ::
         Is env ->
         UsageOk lsig env (ELit l) LBase (zeroCtx env)
     ULam ::
         UsageOk lsig (LETerm a : env) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        UsageOk lsig env (ELam ty b) (LArr pm a r) delta
+        UsageOk lsig env (ELam mp ty b) (LArr pm a r) delta
     ULamR ::
         UsageOk lsig (LETerm a : env) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        UsageOk lsig env (ELamR vis ty b) (LArr pm a r) delta
+        UsageOk lsig env (ELamR vis mp ty b) (LArr pm a r) delta
     UApp ::
         Is pm ->
         UsageOk lsig env f (LArr pm a r) df ->
@@ -1444,6 +1036,10 @@ data UsageOk lsig env e a delta where
     UCastR ::
         UsageOk lsig env e a delta ->
         UsageOk lsig env (ECastR e rco) a delta
+    USubMult ::
+        SubLTy sc a b ->
+        UsageOk lsig env e a delta ->
+        UsageOk lsig env (ESubMult e sc) b delta
     UCon ::
         Lookup lsig d cs ->
         Lookup cs i (MkLinCon ord fs) ->
@@ -1454,13 +1050,13 @@ data UsageOk lsig env e a delta where
         Lookup lsig d cs ->
         UsageOk lsig env scrut (LCon d) ds ->
         AltsUsageOk lsig env q cs alts r da ->
-        UsageOk lsig env (ECase scrut ty alts) r (addCtx (scaleCtx q ds) da)
+        UsageOk lsig env (ECase qm scrut ty alts) r (addCtx (scaleCtx q ds) da)
     UCaseR ::
         Is q ->
         Lookup lsig d cs ->
         UsageOk lsig env scrut (LCon d) ds ->
         AltsRUsageOk lsig env q cs alts r da ->
-        UsageOk lsig env (ECaseR idx scrut co ty alts) r (addCtx (scaleCtx q ds) da)
+        UsageOk lsig env (ECaseR qm idx scrut co ty alts) r (addCtx (scaleCtx q ds) da)
     UCaseMatch ::
         Is q ->
         UsageOk lsig env scrut LMatch ds ->
@@ -1481,7 +1077,7 @@ data UsageOk lsig env e a delta where
         UsageOk lsig (LETerm a : env) b r (d0 : db) ->
         SubUsage d0 (UMult pm) ->
         LetTermVarOk pm b ->
-        UsageOk lsig env (ELet ty e b) r (addCtx db (scaleCtx pm de))
+        UsageOk lsig env (ELet mp ty e b) r (addCtx db (scaleCtx pm de))
     UFix ::
         UsageOk lsig (LETerm a : env) e a (d0 : de) ->
         UsageOk lsig env (EFix ty e) a (scaleCtx MMany de)
@@ -1494,14 +1090,14 @@ data UsageOk lsig env e a delta where
         UsageOk lsig (LETerm a : LEIrrel : env) body r (d0 : d1 : db) ->
         SubUsage d0 (UMult q) ->
         SubUsage d1 UZero ->
-        UsageOk lsig env (EUnpack schema p ty body) r (addCtx db (scaleCtx q dp))
+        UsageOk lsig env (EUnpack qm schema p ty body) r (addCtx db (scaleCtx q dp))
     UUnpackPack ::
         Is q ->
         UsageOk lsig env payload a dp ->
         UsageOk lsig (LETerm a : LEIrrel : env) body r (d0 : d1 : db) ->
         SubUsage d0 (UMult q) ->
         SubUsage d1 UZero ->
-        UsageOk lsig env (EUnpackPack schema w payload body) r (addCtx db (scaleCtx q dp))
+        UsageOk lsig env (EUnpackPack qm schema w payload body) r (addCtx db (scaleCtx q dp))
     UUnpackCase ::
         Is q ->
         Lookup lsig d cs ->
@@ -1614,6 +1210,9 @@ litAltsUsageOkBF (LUsCons d _ r) = case (usageOkLen d, usageOkBF d) of
 usageOkLen :: UsageOk lsig env e a delta -> SameLen env delta
 usageOkLen (UVar (Is env) (Is x) _) = singleCtxLen env x
 usageOkLen (UMatch (Is env)) = zeroCtxLen env
+usageOkLen (UMultOne (Is env)) = zeroCtxLen env
+usageOkLen (UMultMany (Is env)) = zeroCtxLen env
+usageOkLen (UMultMul dp dq) = addCtxLen (usageOkLen dp) (usageOkLen dq)
 usageOkLen (ULit (Is env)) = zeroCtxLen env
 usageOkLen (ULam d _) = case usageOkLen d of SLCons _ _ l -> l
 usageOkLen (ULamR d _) = case usageOkLen d of SLCons _ _ l -> l
@@ -1626,6 +1225,7 @@ usageOkLen (UCoApp d) = usageOkLen d
 usageOkLen (UCoAppR d) = usageOkLen d
 usageOkLen (UCast d) = usageOkLen d
 usageOkLen (UCastR d) = usageOkLen d
+usageOkLen (USubMult _ d) = usageOkLen d
 usageOkLen (UCon _ _ dfs) = fieldsUsageOkLen dfs
 usageOkLen (UCase (Is q) _ ds da) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (altsUsageOkLen da)
 usageOkLen (UCaseR (Is q) _ ds da) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (altsRUsageOkLen da)
@@ -1648,6 +1248,13 @@ usageOkLen (UAbsurd _ l) = l
 usageOkBF :: UsageOk lsig env e a delta -> BotFreeCtx delta
 usageOkBF (UVar (Is env) (Is x) _) = singleCtxBF env x
 usageOkBF (UMatch (Is env)) = zeroCtxBF env
+usageOkBF (UMultOne (Is env)) = zeroCtxBF env
+usageOkBF (UMultMany (Is env)) = zeroCtxBF env
+usageOkBF (UMultMul dp dq) =
+    addCtxBF
+        (sameLenTrans (sameLenSym (usageOkLen dp)) (usageOkLen dq))
+        (usageOkBF dp)
+        (usageOkBF dq)
 usageOkBF (ULit (Is env)) = zeroCtxBF env
 usageOkBF (ULam d _) = case usageOkBF d of BFCCons _ _ bf -> bf
 usageOkBF (ULamR d _) = case usageOkBF d of BFCCons _ _ bf -> bf
@@ -1664,6 +1271,7 @@ usageOkBF (UCoApp d) = usageOkBF d
 usageOkBF (UCoAppR d) = usageOkBF d
 usageOkBF (UCast d) = usageOkBF d
 usageOkBF (UCastR d) = usageOkBF d
+usageOkBF (USubMult _ d) = usageOkBF d
 usageOkBF (UCon _ _ dfs) = fieldsUsageOkBF dfs
 usageOkBF (UCase (Is q) _ ds da) =
     addCtxBF
@@ -1860,6 +1468,13 @@ synthUsageOk lsig env e = case e of
         Just (Found (LETerm a) l) -> Just (SynthUsage a (singleCtx env x) (UVar (Is env) (Is x) l))
         _ -> Nothing
     EMatch _ -> Just (SynthUsage LMatch (zeroCtx env) (UMatch (Is env)))
+    EMultOne -> Just (SynthUsage LMult (zeroCtx env) (UMultOne (Is env)))
+    EMultMany -> Just (SynthUsage LMult (zeroCtx env) (UMultMany (Is env)))
+    EMultMul p q -> case checkUsageOk lsig env p LMult of
+        Just (CheckedUsage dp dP) -> case checkUsageOk lsig env q LMult of
+            Just (CheckedUsage dq dQ) -> Just (SynthUsage LMult (addCtx dp dq) (UMultMul dP dQ))
+            Nothing -> Nothing
+        Nothing -> Nothing
     ELit _ -> Just (SynthUsage LBase (zeroCtx env) (ULit (Is env)))
     EApp f arg -> case synthUsageOk lsig env f of
         Just (SynthUsage (LArr pm a r) df dF) -> case checkUsageOk lsig env arg a of
@@ -1899,17 +1514,30 @@ checkUsageOk lsig env e a = case e of
     EMatch _ -> case a of
         LMatch -> Just (CheckedUsage (zeroCtx env) (UMatch (Is env)))
         _ -> Nothing
+    EMultOne -> case a of
+        LMult -> Just (CheckedUsage (zeroCtx env) (UMultOne (Is env)))
+        _ -> Nothing
+    EMultMany -> case a of
+        LMult -> Just (CheckedUsage (zeroCtx env) (UMultMany (Is env)))
+        _ -> Nothing
+    EMultMul p q -> case a of
+        LMult -> case checkUsageOk lsig env p LMult of
+            Just (CheckedUsage dp dP) -> case checkUsageOk lsig env q LMult of
+                Just (CheckedUsage dq dQ) -> Just (CheckedUsage (addCtx dp dq) (UMultMul dP dQ))
+                Nothing -> Nothing
+            Nothing -> Nothing
+        _ -> Nothing
     ELit _ -> case a of
         LBase -> Just (CheckedUsage (zeroCtx env) (ULit (Is env)))
         _ -> Nothing
-    ELam _ b -> case a of
+    ELam _ _ b -> case a of
         LArr pm dom r -> case checkUsageOk lsig (LETerm dom : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 (UMult pm) of
                 Just sub -> Just (CheckedUsage db (ULam d sub))
                 Nothing -> Nothing
             _ -> Nothing
         _ -> Nothing
-    ELamR _ _ b -> case a of
+    ELamR _ _ _ b -> case a of
         LArr pm dom r -> case checkUsageOk lsig (LETerm dom : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 (UMult pm) of
                 Just sub -> Just (CheckedUsage db (ULamR d sub))
@@ -1978,7 +1606,7 @@ checkUsageOk lsig env e a = case e of
                 Nothing -> Nothing
             Nothing -> Nothing
         _ -> Nothing
-    ECase scrut _ alts -> case synthUsageOk lsig env scrut of
+    ECase _ scrut _ alts -> case synthUsageOk lsig env scrut of
         Just (SynthUsage (LCon d) ds dS) -> case lookupAt lsig d of
             Just (Found cs ld) -> case checkAlts lsig env MOne cs alts a of
                 Just (CheckedAlts da dA) -> Just (CheckedUsage (addCtx (scaleCtx MOne ds) da) (UCase (Is MOne) ld dS dA))

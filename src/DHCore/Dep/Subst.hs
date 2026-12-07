@@ -37,6 +37,7 @@ module DHCore.Dep.Subst (
     coSubst (..),
     rcoSubst (..),
     rcoArgsSubst (..),
+    subMultSubst (..),
     tySubst (..),
     runtimeSubst (..),
     valueSubst (..),
@@ -62,7 +63,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
-import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy)
+import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))
@@ -72,7 +73,7 @@ import DHCore.Dep.Rel (relWk, relWkCo, relWkKCo, relWkKind, relWkRCo, relWkWfKin
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFixBody, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
+import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -369,6 +370,11 @@ kindSubst ::
     HasKind sig g t k ->
     HasKind sig g' (substTy c (cohEvidence k0 e0) t) (substKind c (cohEvidence k0 e0) k)
 kindSubst _ _ _ _ _ _ TMatchability _ KMatchability = KMatchability
+kindSubst _ _ _ _ _ _ TMultiplicity _ KMultiplicity = KMultiplicity
+kindSubst _ _ _ _ _ _ TMultOne _ KMultOne = KMultOne
+kindSubst _ _ _ _ _ _ TMultMany _ KMultMany = KMultMany
+kindSubst sig c g g' k0 e0 (TMultMul p q) sub (KMultMul hp hq) =
+    KMultMul (kindSubst sig c g g' k0 e0 p sub hp) (kindSubst sig c g g' k0 e0 q sub hq)
 kindSubst _ c g _ _ _ (TVar _) sub (KVarT l) = case lookupSubst g sub l of
     LSMiss th l' -> case thickOf th of
         Refl -> KVarT l'
@@ -396,9 +402,10 @@ kindSubst sig c g g' _ _ (TVar _) sub (KVarO l) = case lookupSubst g sub l of
         Refl -> case hitOf sub of
             HitTerm (Is e) de -> reflectKind sig g' e de
 kindSubst _ _ _ _ _ _ (TPrim _) _ KPrim = KPrim
-kindSubst sig c g g' k0 e0 (TArr m a _) sub (KArrPrim km ka) = KArrPrim (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 a sub ka)
-kindSubst sig c g g' k0 e0 (TArr m a b) sub (KArr km ka kb) =
-    KArr (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
+kindSubst sig c g g' k0 e0 (TArr m mp a _) sub (KArrPrim km kpi ka) =
+    KArrPrim (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 mp sub kpi) (kindSubst sig c g g' k0 e0 a sub ka)
+kindSubst sig c g g' k0 e0 (TArr m mp a b) sub (KArr km kpi ka kb) =
+    KArr (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 mp sub kpi) (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 kindSubst sig c g g' k0 e0 (TAll m k b) sub (KAll km wk kb) = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         KAll
@@ -430,11 +437,12 @@ kindSubst sig c g g' k0 e0 (TExists _ k b) sub (KExists wk kb) = case shiftCohEv
                 (under sig c g' sub)
                 kb
             )
-kindSubst sig c g g' k0 e0 (TPi vis a b) sub (KPi Refl ka kb) = case substRetFun c (cohEvidence k0 e0) vis a b of
+kindSubst sig c g g' k0 e0 (TPi vis mp a b) sub (KPi Refl kpi ka kb) = case substRetFun c (cohEvidence k0 e0) vis mp a b of
     Refl -> case shiftCohEvidence Zero k0 e0 of
         Refl ->
             KPi
                 Refl
+                (kindSubst sig c g g' k0 e0 mp sub kpi)
                 (kindSubst sig c g g' k0 e0 a sub ka)
                 ( kindSubst
                     sig
@@ -679,7 +687,7 @@ coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k eq1 eq2 l1 l2) = case coEnd
             (lookupSubstTy @c @(cohEvidence k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthPro k l1 l2) =
     CNthPro (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy @c @(cohEvidence k0 e0) l1) (lookupSubstTy @c @(cohEvidence k0 e0) l2)
-coSubst sig c g g' k0 e0 (CoCaseR i k1 k2 r s ks) sub (CCaseR di dr ds dks dl du) = case coEnds sig g i di of
+coSubst sig c g g' k0 e0 (CoCaseR q i k1 k2 r s ks) sub (CCaseR di dr ds dks dl du) = case coEnds sig g i di of
     Is2 i1 i2 -> case coEnds sig g r dr of
         Is2 r1 r2 -> case coEnds sig g s ds of
             Is2 s1 s2 -> case coEndsArgs sig g ks dks of
@@ -693,9 +701,9 @@ coSubst sig c g g' k0 e0 (CoCaseR i k1 k2 r s ks) sub (CCaseR di dr ds dks dl du
                                         (coSubst sig c g g' k0 e0 r sub dr)
                                         (coSubst sig c g g' k0 e0 s sub ds)
                                         (coArgsSubst sig c g g' k0 e0 ks sub dks)
-                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (retainedCaseTerm i1 k1 r1 s1 as) (relSub g g' sub) dl)
-                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (retainedCaseTerm i2 k2 r2 s2 bs) (relSub g g' sub) du)
-coSubst sig c g g' k0 e0 (CoCase r s ks) sub (CCase dr ds dks dl du) = case coEnds sig g r dr of
+                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (retainedCaseTerm q i1 k1 r1 s1 as) (relSub g g' sub) dl)
+                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (retainedCaseTerm q i2 k2 r2 s2 bs) (relSub g g' sub) du)
+coSubst sig c g g' k0 e0 (CoCase q r s ks) sub (CCase dr ds dks dl du) = case coEnds sig g r dr of
     Is2 r1 r2 -> case coEnds sig g s ds of
         Is2 s1 s2 -> case coEndsArgs sig g ks dks of
             Is2 as bs -> case substUnreflect c k0 e0 s1 (hitCanon sig (hitOf sub)) of
@@ -707,14 +715,20 @@ coSubst sig c g g' k0 e0 (CoCase r s ks) sub (CCase dr ds dks dl du) = case coEn
                                     (coSubst sig c g g' k0 e0 r sub dr)
                                     (coSubst sig c g g' k0 e0 s sub ds)
                                     (coArgsSubst sig c g g' k0 e0 ks sub dks)
-                                    (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm r1 s1 as) (relSub g g' sub) dl)
-                                    (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm r2 s2 bs) (relSub g g' sub) du)
+                                    (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm q r1 s1 as) (relSub g g' sub) dl)
+                                    (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm q r2 s2 bs) (relSub g g' sub) du)
 coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
-coSubst sig c g g' k0 e0 (CoArr m c1 c2) sub (CArr km d1 d2) =
-    CArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoMultMul c1 c2) sub (CMultMul d1 d2) =
+    CMultMul (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoSelMult co) sub (CSelMult v1 v2 d) = case coEnds sig g co d of
+    Is2 t1 t2 -> CSelMult (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoSelMultR rco) sub (CSelMultR v1 v2 d) = case rcoEnds sig g rco d of
+    Is2 t1 t2 -> CSelMultR (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (rcoSubst sig c g g' k0 e0 rco sub d)
+coSubst sig c g g' k0 e0 (CoArr m cpi c1 c2) sub (CArr km dpi d1 d2) =
+    CArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 cpi sub dpi) (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
 coSubst sig c g g' k0 e0 (CoAll m k co) sub (CAll km wk d) = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         CAll
@@ -754,32 +768,37 @@ coSubst sig c g g' k0 e0 (CoExists _ scoped) sub (CExists d h1 h2) = case coEnds
             (coSubst sig c g g' k0 e0 scoped sub d)
             (kindSubst sig c g g' k0 e0 (TAll (TTm (EMatch Unmatchable)) k1 b1) sub h1)
             (kindSubst sig c g g' k0 e0 (TAll (TTm (EMatch Unmatchable)) k2 b2) sub h2)
-coSubst sig c g g' k0 e0 (CoPi vl vr a co) sub (CPi v ka k1 k2 d) = case coEnds sig (ERet a : g) co d of
-    Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl a b1 of
-        Refl -> case substRetFun c (cohEvidence k0 e0) vr a b2 of
+coSubst sig c g g' k0 e0 (CoPi vl vr mp a co) sub (CPi v kpi ka k1 k2 d) = case coEnds sig (ERet a : g) co d of
+    Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl mp a b1 of
+        Refl -> case substRetFun c (cohEvidence k0 e0) vr mp a b2 of
             Refl -> case shiftCohEvidence Zero k0 e0 of
                 Refl ->
                     CPi
                         v
+                        (kindSubst sig c g g' k0 e0 mp sub kpi)
                         (kindSubst sig c g g' k0 e0 a sub ka)
                         (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
                         (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
                         (coSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) co (under sig c g' sub) d)
-coSubst sig c g g' k0 e0 (CoPiD vl vr c1 c2) sub (CPiD v d1 ka1 ka2 k1 k2 d2) = case coEnds sig g c1 d1 of
-    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
-        Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl a1 b1 of
-            Refl -> case substRetFun c (cohEvidence k0 e0) vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
-                Refl -> case shiftCohEvidence Zero k0 e0 of
-                    Refl -> case substPiDRight c k0 e0 c1 b2 of
-                        Refl ->
-                            CPiD
-                                v
-                                (coSubst sig c g g' k0 e0 c1 sub d1)
-                                (kindSubst sig c g g' k0 e0 a1 sub ka1)
-                                (kindSubst sig c g g' k0 e0 a2 sub ka2)
-                                (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
-                                (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
-                                (coSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) c2 (under sig c g' sub) d2)
+coSubst sig c g g' k0 e0 (CoPiD vl vr cpi c1 c2) sub (CPiD v dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
+        Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
+            Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl mp1 a1 b1 of
+                Refl -> case substRetFun c (cohEvidence k0 e0) vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
+                    Refl -> case shiftCohEvidence Zero k0 e0 of
+                        Refl -> case substPiDRight c k0 e0 c1 b2 of
+                            Refl ->
+                                CPiD
+                                    v
+                                    (coSubst sig c g g' k0 e0 cpi sub dpi)
+                                    (kindSubst sig c g g' k0 e0 mp1 sub kpi1)
+                                    (kindSubst sig c g g' k0 e0 mp2 sub kpi2)
+                                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                                    (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                    (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                    (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
+                                    (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
+                                    (coSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) c2 (under sig c g' sub) d2)
 coSubst sig c g g' k0 e0 (CoCoArr e1 e2 b) sub (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) = case coEnds sig g e1 d1 of
     Is2 t1 t2 -> case coEnds sig g e2 d2 of
         Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) b db of
@@ -895,7 +914,7 @@ coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoKindDom kco) sub (CKindDom dk) = CKindDom (kcoSubst sig c g g' k0 e0 kco sub dk)
-coSubst sig c g g' k0 e0 (CoLam ca cb) sub (CLam da ka1 ka2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+coSubst sig c g g' k0 e0 (CoLam mp ca cb) sub (CLam kpi da ka1 ka2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
         Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
             Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
@@ -908,6 +927,7 @@ coSubst sig c g g' k0 e0 (CoLam ca cb) sub (CLam da ka1 ka2 db du1 fr1 du2 fr2) 
                                         subRel' = under sig c (relCtx g') (relSub g g' sub)
                                         a1' = substTy c (cohEvidence k0 e0) a1
                                      in CLam
+                                            (kindSubst sig c g g' k0 e0 mp sub kpi)
                                             (coSubst sig c g g' k0 e0 ca sub da)
                                             (kindSubst sig c g g' k0 e0 a1 sub ka1)
                                             (kindSubst sig c g g' k0 e0 a2 sub ka2)
@@ -916,7 +936,7 @@ coSubst sig c g g' k0 e0 (CoLam ca cb) sub (CLam da ka1 ka2 db du1 fr1 du2 fr2) 
                                             (freshSubstTy (Succ c) r1 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr1)
                                             (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
                                             (freshSubstTy (Succ c) r2 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr2)
-coSubst sig c g g' k0 e0 (CoLamR _ _ ca cb) sub (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) = case coEnds sig g ca da of
+coSubst sig c g g' k0 e0 (CoLamR _ _ mp ca cb) sub (CLamR v kpi da ka1 ka2 db kr1 du1 kr2 du2) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
         Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
             Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
@@ -930,6 +950,7 @@ coSubst sig c g g' k0 e0 (CoLamR _ _ ca cb) sub (CLamR v da ka1 ka2 db kr1 du1 k
                                         a1' = substTy c (cohEvidence k0 e0) a1
                                      in CLamR
                                             v
+                                            (kindSubst sig c g g' k0 e0 mp sub kpi)
                                             (coSubst sig c g g' k0 e0 ca sub da)
                                             (kindSubst sig c g g' k0 e0 a1 sub ka1)
                                             (kindSubst sig c g g' k0 e0 a2 sub ka2)
@@ -1014,7 +1035,7 @@ coSubst sig c g g' k0 e0 (CoFix ca cb) sub (CFix da ka1 ka2 db du1 du2) = case c
                                         (coSubst sig (Succ c) (ETerm a1 : g) (ETerm a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
                                         (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
                                         (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
-coSubst sig c g g' k0 e0 (CoLet ca ce cb) sub (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+coSubst sig c g g' k0 e0 (CoLet mp ca ce cb) sub (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig g ce de of
         Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
             Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
@@ -1031,6 +1052,7 @@ coSubst sig c g g' k0 e0 (CoLet ca ce cb) sub (CLet da ka1 ka2 de dv1 dv2 db du1
                                                     subRel' = under sig c (relCtx g') subRel
                                                     a1' = substTy c (cohEvidence k0 e0) a1
                                                  in CLet
+                                                        (kindSubst sig c g g' k0 e0 mp sub kpi)
                                                         (coSubst sig c g g' k0 e0 ca sub da)
                                                         (kindSubst sig c g g' k0 e0 a1 sub ka1)
                                                         (kindSubst sig c g g' k0 e0 a2 sub ka2)
@@ -1040,8 +1062,10 @@ coSubst sig c g g' k0 e0 (CoLet ca ce cb) sub (CLet da ka1 ka2 de dv1 dv2 db du1
                                                         (coSubst sig (Succ c) (ETerm a1 : g) (ETerm a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
                                                         (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
                                                         (freshSubstTy (Succ c) r1 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr1)
+                                                        (letIndexSubst c (cohEvidence k0 e0) mp (unreflect u1) li1)
                                                         (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
                                                         (freshSubstTy (Succ c) r2 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr2)
+                                                        (letIndexSubst c (cohEvidence k0 e0) mp (unreflect u2) li2)
 coSubst sig c g g' k0 e0 (CoAbsurd dr c1 c2) sub (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2) = case coEnds sig g dr ddr of
     Is2 r1 r2 ->
         CAbsurd
@@ -1107,8 +1131,8 @@ rcoSubst sig c g g' k0 e0 (RCoNew d ts) sub (RCNew ld ka) = case lookupVal sig l
             Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) rep of
                 Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
                     Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
-rcoSubst sig c g g' k0 e0 (RCoArr m r1 r2) sub (RCArr km d1 d2) =
-    RCArr (kindSubst sig c g g' k0 e0 m sub km) (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
+rcoSubst sig c g g' k0 e0 (RCoArr m cpi r1 r2) sub (RCArr km dpi d1 d2) =
+    RCArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 cpi sub dpi) (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
 rcoSubst sig c g g' k0 e0 (RCoAll m k r) sub (RCAll km wk d) = case shiftCohEvidence Zero k0 e0 of
     Refl ->
         RCAll
@@ -1148,32 +1172,37 @@ rcoSubst sig c g g' k0 e0 (RCoExists _ scoped) sub (RCExists d h1 h2) = case rco
             (rcoSubst sig c g g' k0 e0 scoped sub d)
             (kindSubst sig c g g' k0 e0 (TAll (TTm (EMatch Unmatchable)) k1 b1) sub h1)
             (kindSubst sig c g g' k0 e0 (TAll (TTm (EMatch Unmatchable)) k2 b2) sub h2)
-rcoSubst sig c g g' k0 e0 (RCoPi vl vr a r) sub (RCPi origin ka k1 k2 d) = case rcoEnds sig (ERet a : g) r d of
-    Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl a b1 of
-        Refl -> case substRetFun c (cohEvidence k0 e0) vr a b2 of
+rcoSubst sig c g g' k0 e0 (RCoPi vl vr mp a r) sub (RCPi origin kpi ka k1 k2 d) = case rcoEnds sig (ERet a : g) r d of
+    Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl mp a b1 of
+        Refl -> case substRetFun c (cohEvidence k0 e0) vr mp a b2 of
             Refl -> case shiftCohEvidence Zero k0 e0 of
                 Refl ->
                     RCPi
                         origin
+                        (kindSubst sig c g g' k0 e0 mp sub kpi)
                         (kindSubst sig c g g' k0 e0 a sub ka)
                         (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
                         (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
                         (rcoSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) r (under sig c g' sub) d)
-rcoSubst sig c g g' k0 e0 (RCoPiD vl vr c1 c2) sub (RCPiD origin d1 ka1 ka2 k1 k2 d2) = case coEnds sig g c1 d1 of
-    Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) c2 d2 of
-        Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl a1 b1 of
-            Refl -> case substRetFun c (cohEvidence k0 e0) vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
-                Refl -> case shiftCohEvidence Zero k0 e0 of
-                    Refl -> case substPiDRight c k0 e0 c1 b2 of
-                        Refl ->
-                            RCPiD
-                                origin
-                                (coSubst sig c g g' k0 e0 c1 sub d1)
-                                (kindSubst sig c g g' k0 e0 a1 sub ka1)
-                                (kindSubst sig c g g' k0 e0 a2 sub ka2)
-                                (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
-                                (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
-                                (rcoSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) c2 (under sig c g' sub) d2)
+rcoSubst sig c g g' k0 e0 (RCoPiD vl vr cpi c1 c2) sub (RCPiD origin dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) = case coEnds sig g cpi dpi of
+    Is2 mp1 mp2 -> case coEnds sig g c1 d1 of
+        Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) c2 d2 of
+            Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vl mp1 a1 b1 of
+                Refl -> case substRetFun c (cohEvidence k0 e0) vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
+                    Refl -> case shiftCohEvidence Zero k0 e0 of
+                        Refl -> case substPiDRight c k0 e0 c1 b2 of
+                            Refl ->
+                                RCPiD
+                                    origin
+                                    (coSubst sig c g g' k0 e0 cpi sub dpi)
+                                    (kindSubst sig c g g' k0 e0 mp1 sub kpi1)
+                                    (kindSubst sig c g g' k0 e0 mp2 sub kpi2)
+                                    (coSubst sig c g g' k0 e0 c1 sub d1)
+                                    (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                    (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                    (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
+                                    (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
+                                    (rcoSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) c2 (under sig c g' sub) d2)
 rcoSubst sig c g g' k0 e0 (RCoCon d rargs) sub (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts1 of
         Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts2 of
@@ -1296,6 +1325,57 @@ rcoArgsSubst sig c g g' k0 e0 (RARep r : rargs) sub (RCoArgsRep d rest) =
 rcoArgsSubst sig c g g' k0 e0 (RAPhant _ _ : rargs) sub (RCoArgsPhant rest) =
     RCoArgsPhant (rcoArgsSubst sig c g g' k0 e0 rargs sub rest)
 
+-- | Substitution for directed sub-multiplicity coercions.
+subMultSubst ::
+    forall h t1 t2.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (sc :: SubMultCo) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SubMultHas sig g sc t1 t2 ->
+    SubMultHas sig g' (substSubMultCo c (cohEvidence k0 e0) sc) (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) t2)
+subMultSubst _ _ _ _ _ _ (SMCoRefl _) _ SMRefl = SMRefl
+subMultSubst sig c g g' k0 e0 (SMCoOne mf w a b) sub (SMOne km kw ka kb) =
+    SMOne
+        (kindSubst sig c g g' k0 e0 mf sub km)
+        (kindSubst sig c g g' k0 e0 w sub kw)
+        (kindSubst sig c g g' k0 e0 a sub ka)
+        (runtimeSubst sig c g g' k0 e0 b sub kb)
+subMultSubst sig c g g' k0 e0 (SMCoArr mf mp sc1 sc2) sub (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
+    Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
+        Is2 b1 b2 ->
+            SMArr
+                (kindSubst sig c g g' k0 e0 mf sub km)
+                (kindSubst sig c g g' k0 e0 mp sub kpi)
+                (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                (runtimeSubst sig c g g' k0 e0 b1 sub kb1)
+                (runtimeSubst sig c g g' k0 e0 b2 sub kb2)
+                (subMultSubst sig c g g' k0 e0 sc1 sub d1)
+                (subMultSubst sig c g g' k0 e0 sc2 sub d2)
+subMultSubst sig c g g' k0 e0 (SMCoAll mf k sc) sub (SMAll km wk kb1 kb2 d) = case subMultEnds sig (EType k : g) sc d of
+    Is2 b1 b2 -> case shiftCohEvidence Zero k0 e0 of
+        Refl ->
+            SMAll
+                (kindSubst sig c g g' k0 e0 mf sub km)
+                (wfKindSubst sig c g g' k0 e0 k sub wk)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
+                (kindSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
+                (subMultSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) sc (under sig c g' sub) d)
+subMultSubst sig c g g' k0 e0 (SMCoPi vis mp a sc) sub (SMPi Refl Refl kpi ka kb1 kb2 d) = case subMultEnds sig (ERet a : g) sc d of
+    Is2 b1 b2 -> case substRetFun c (cohEvidence k0 e0) vis mp a b1 of
+        Refl -> case substRetFun c (cohEvidence k0 e0) vis mp a b2 of
+            Refl -> case shiftCohEvidence Zero k0 e0 of
+                Refl ->
+                    SMPi
+                        Refl
+                        Refl
+                        (kindSubst sig c g g' k0 e0 mp sub kpi)
+                        (kindSubst sig c g g' k0 e0 a sub ka)
+                        (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
+                        (kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
+                        (subMultSubst sig (Succ c) (ERet a : g) (ERet (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) sc (under sig c g' sub) d)
+subMultSubst sig c g g' k0 e0 (SMCoTrans c1 c2) sub (SMTrans d1 d2) =
+    SMTrans (subMultSubst sig c g g' k0 e0 c1 sub d1) (subMultSubst sig c g g' k0 e0 c2 sub d2)
+
 -- | Substitution for typing.
 tySubst ::
     forall h r.
@@ -1304,6 +1384,10 @@ tySubst ::
     HasType sig g e r ->
     HasType sig g' (substE c (cohEvidence k0 e0) e) (substTy c (cohEvidence k0 e0) r)
 tySubst _ _ _ _ _ _ (EMatch _) _ TyMatch = TyMatch
+tySubst _ _ _ _ _ _ EMultOne _ TyMultOne = TyMultOne
+tySubst _ _ _ _ _ _ EMultMany _ TyMultMany = TyMultMany
+tySubst sig c g g' k0 e0 (EMultMul p q) sub (TyMultMul dp dq) =
+    TyMultMul (tySubst sig c g g' k0 e0 p sub dp) (tySubst sig c g g' k0 e0 q sub dq)
 tySubst _ c g _ _ _ (EVar _) sub (TyVar l) = case lookupSubst g sub l of
     LSMiss th l' -> case thickOf th of
         Refl -> TyVar l'
@@ -1323,11 +1407,12 @@ tySubst _ c g _ _ _ (EVar _) sub (TyVarTR l) = case lookupSubst g sub l of
         Refl -> case hitOf sub of
             HitTypeR _ _ d -> d
 tySubst _ _ _ _ _ _ (ELit _) _ TyLit = TyLit
-tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
+tySubst sig c g g' k0 e0 (ELam mp a body) sub (TyLam kpi ka db fr) = case typeOfD sig (ETerm a : g) body db of
     Is b -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) b of
         Refl -> case shiftCohEvidence Zero k0 e0 of
             Refl ->
                 TyLam
+                    (kindSubst sig c g g' k0 e0 mp sub kpi)
                     (kindSubst sig c g g' k0 e0 a sub ka)
                     ( tySubst
                         sig
@@ -1341,11 +1426,12 @@ tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (
                         db
                     )
                     (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr)
-tySubst sig c g g' k0 e0 (ELamR vis a body) sub (TyLamR ka kb db) = case typeOfD sig (ERet a : g) body db of
-    Is b -> case substRetFun c (cohEvidence k0 e0) vis a b of
+tySubst sig c g g' k0 e0 (ELamR vis mp a body) sub (TyLamR kpi ka kb db) = case typeOfD sig (ERet a : g) body db of
+    Is b -> case substRetFun c (cohEvidence k0 e0) vis mp a b of
         Refl -> case shiftCohEvidence Zero k0 e0 of
             Refl ->
                 TyLamR
+                    (kindSubst sig c g g' k0 e0 mp sub kpi)
                     (kindSubst sig c g g' k0 e0 a sub ka)
                     ( kindSubst
                         sig
@@ -1472,13 +1558,14 @@ tySubst sig c g g' k0 e0 (EPack schema w e) sub (TyPack ks kw de) = case schema 
                         (kindSubst sig c g g' k0 e0 (TExists flag k b) sub ks)
                         (kindSubst sig c g g' k0 e0 w sub kw)
                         (tySubst sig c g g' k0 e0 e sub de)
-tySubst sig c g g' k0 e0 (EUnpack schema p r body) sub (TyUnpack trk ks dp db) = case schema of
+tySubst sig c g g' k0 e0 (EUnpack mp schema p r body) sub (TyUnpack kpi trk ks dp db) = case schema of
     TExists flag k b -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
             Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k0 e0)) (shiftTy Zero r) of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl ->
                         TyUnpack
+                            (kindSubst sig c g g' k0 e0 mp sub kpi)
                             (substKindTRK @c @(cohEvidence k0 e0) trk)
                             (kindSubst sig c g g' k0 e0 schema sub ks)
                             (tySubst sig c g g' k0 e0 p sub dp)
@@ -1525,7 +1612,7 @@ tySubst sig c g g' k0 e0 (EObservedCase schema@(TExists _ k b) p q r arms) sub (
                                                 l
                                                 (kargsSubst sig (Succ c) (EType k : g) g1 (shiftRArg Zero k0) (shiftE Zero e0) ts kinds [] (under sig c g' sub) ka)
                                                 (runtimeSubst sig c g g' k0 e0 r sub kr)
-                                                (altsSubst sig (Succ (Succ c)) (ETerm b : EType k : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (under sig (Succ c) g1 (under sig c g' sub)) da)
+                                                (altsSubst sig (Succ (Succ c)) (ETerm b : EType k : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (under sig (Succ c) g1 (under sig c g' sub)) da)
 tySubst sig c g g' k0 e0 (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) sub (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da) =
     let g1 = EType (substKind c (cohEvidence k0 e0) k1) : g'
         g2 = EType (substKind (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) k2) : g1
@@ -1545,7 +1632,7 @@ tySubst sig c g g' k0 e0 (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p
                                             l
                                             (kargsSubst sig (Succ (Succ c)) (EType k2 : EType k1 : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) ts kinds [] (under sig (Succ c) g1 (under sig c g' sub)) ka)
                                             (runtimeSubst sig c g g' k0 e0 r sub kr)
-                                            (altsSubst sig (Succ (Succ c)) (EType k2 : EType k1 : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) arms cs ts (shiftTy Zero (shiftTy Zero r)) (under sig (Succ c) g1 (under sig c g' sub)) da)
+                                            (altsSubst sig (Succ (Succ c)) (EType k2 : EType k1 : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) (under sig (Succ c) g1 (under sig c g' sub)) da)
 tySubst sig c g g' k0 e0 (EUnpackCase schema@(TExists _ k _) p r arms) sub (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
     case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
@@ -1561,14 +1648,15 @@ tySubst sig c g g' k0 e0 (EUnpackCase schema@(TExists _ k _) p r arms) sub (TyUn
                                 l
                                 (kargsSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) ts kinds [] (under sig c g' sub) ka)
                                 (runtimeSubst sig c g g' k0 e0 r sub kr)
-                                (altsSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) arms cs ts (shiftTy Zero r) (under sig c g' sub) da)
-tySubst sig c g g' k0 e0 (EUnpackPack schema w payload body) sub (TyUnpackPack (Is r) dp db) = case schema of
+                                (altsSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) TMultMany arms cs ts (shiftTy Zero r) (under sig c g' sub) da)
+tySubst sig c g g' k0 e0 (EUnpackPack mp schema w payload body) sub (TyUnpackPack kpi (Is r) dp db) = case schema of
     TExists flag k b -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
             Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k0 e0)) (shiftTy Zero r) of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl ->
                         TyUnpackPack
+                            (kindSubst sig c g g' k0 e0 mp sub kpi)
                             (Is (substTy c (cohEvidence k0 e0) r))
                             (tySubst sig c g g' k0 e0 (EPack (TExists flag k b) w payload) sub dp)
                             ( tySubst
@@ -1602,6 +1690,8 @@ tySubst sig c g g' k0 e0 (ECastR e rco) sub (TyCastR de drco kt) = case rcoEnds 
             (tySubst sig c g g' k0 e0 e sub de)
             (rcoSubst sig c g g' k0 e0 rco sub drco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
+tySubst sig c g g' k0 e0 (ESubMult e sc) sub (TySubMult de dsc) =
+    TySubMult (tySubst sig c g g' k0 e0 e sub de) (subMultSubst sig c g g' k0 e0 sc sub dsc)
 tySubst sig c g g' k0 e0 (ECon d _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) = case declKinds sig l of
     Is ks -> case consVal sig l of
         Is cs -> case lookupVal cs lc of
@@ -1618,36 +1708,39 @@ tySubst sig c g g' k0 e0 (ECaseLit e r _ arms def) sub (TyCaseLit de result vali
     Is (TPrim p) -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
         Refl -> case shiftCohEvidence Zero k0 e0 of
             Refl -> TyCaseLit (tySubst sig c g g' k0 e0 e sub de) (runtimeSubst sig c g g' k0 e0 r sub result) valid (litBranchesSubst sig (Succ c) (ETerm (TPrim p) : g) (ETerm (TPrim p) : g') (shiftRArg Zero k0) (shiftE Zero e0) arms (under sig c g' sub) ds) (tySubst sig (Succ c) (ETerm (TPrim p) : g) (ETerm (TPrim p) : g') (shiftRArg Zero k0) (shiftE Zero e0) def (under sig c g' sub) df)
-tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conPartsKArgs l (typeOfD sig g e de) ka of
+tySubst sig c g g' k0 e0 (ECase q e r alts) sub (TyCase kq de l ka kr ok) = case conPartsKArgs l (typeOfD sig g e de) ka of
     Is2 d ts -> case declKinds sig l of
         Is ks -> case consVal sig l of
             Is cs -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
                 Refl ->
                     TyCase
+                        (kindSubst sig c g g' k0 e0 q sub kq)
                         (tySubst sig c g g' k0 e0 e sub de)
                         l
                         (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                         (runtimeSubst sig c g g' k0 e0 r sub kr)
-                        (altsSubst sig c g g' k0 e0 alts cs ts r sub ok)
-tySubst sig c g g' k0 e0 (ECaseR i e co r alts) sub (TyCaseR de ki dco l ka kr ok) = case substReflect c k0 e0 e of
+                        (altsSubst sig c g g' k0 e0 q alts cs ts r sub ok)
+tySubst sig c g g' k0 e0 (ECaseR q i e co r alts) sub (TyCaseR kq de ki dco l ka kr ok) = case substReflect c k0 e0 e of
     Refl -> case conPartsKArgs l (typeOfD sig g e de) ka of
         Is2 d ts -> case declKinds sig l of
             Is ks -> case consVal sig l of
                 Is cs -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
                     Refl ->
                         TyCaseR
+                            (kindSubst sig c g g' k0 e0 q sub kq)
                             (tySubst sig c g g' k0 e0 e sub de)
                             (kindSubst sig c g g' k0 e0 i sub ki)
                             (coSubst sig c g g' k0 e0 co sub dco)
                             l
                             (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                             (kindSubst sig c g g' k0 e0 r sub kr)
-                            (altsRSubst sig c g g' k0 e0 alts cs ts i r sub ok)
-tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
+                            (altsRSubst sig c g g' k0 e0 q alts cs ts i r sub ok)
+tySubst sig c g g' k0 e0 (ELet mp a e b) sub (TyLet kpi ka de db fr li) = case typeOfD sig (ETerm a : g) b db of
     Is r -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl (CoRefl unitBody)) r of
         Refl -> case shiftCohEvidence Zero k0 e0 of
             Refl ->
                 TyLet
+                    (kindSubst sig c g g' k0 e0 mp sub kpi)
                     (kindSubst sig c g g' k0 e0 a sub ka)
                     (tySubst sig c g g' k0 e0 e sub de)
                     ( tySubst
@@ -1662,6 +1755,7 @@ tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig
                         db
                     )
                     (freshSubstTy (Succ c) r ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr)
+                    (letIndexSubst c (cohEvidence k0 e0) mp b li)
 tySubst sig c g g' k0 e0 (EFix a e) sub (TyFix ka de) = case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) a of
     Refl -> case shiftCohEvidence Zero k0 e0 of
         Refl ->
@@ -1686,34 +1780,37 @@ tySubst _ _ _ _ _ _ (ETy _) _ der = case der of {}
 altsSubst ::
     forall h.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) ->
-    foreach (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     SubstAt sig c g g' k0 e0 h ->
-    AltsOk sig g alts cs ts r ->
-    AltsOk sig g' (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r)
-altsSubst _ _ _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
-altsSubst sig c g g' k0 e0 (alt : alts) (MkCon slots : cs) ts r sub (AltsCons d ds) =
-    case substRevTys c (cohEvidence k0 e0) ts of
-        Refl -> case substGAltTy c k0 e0 (hitCanon sig (hitOf sub)) slots (revTys ts) r of
-            Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
-altsSubst _ _ _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
+    AltsOk sig g q alts cs ts r ->
+    AltsOk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) r)
+altsSubst _ _ _ _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
+altsSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts r sub (AltsCons sm d ds) =
+    case slotMultsPis q slots (tyArgs (revTys ts)) sm of
+        Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
+            Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                Refl -> case substGAltTy c k0 e0 (hitCanon sig (hitOf sub)) slots pis (revTys ts) r of
+                    Refl -> AltsCons (substSlotMultsOk c k0 e0 (hitCanon sig (hitOf sub)) q slots (tyArgs (revTys ts)) sm) (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 q alts cs ts r sub ds)
+altsSubst _ _ _ _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
 -- | 'tySubst' on the alternatives of a retained match.
 altsRSubst ::
     forall h d j.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) ->
-    foreach (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (r :: Ty) ->
+    foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (r :: Ty) ->
     SubstAt sig c g g' k0 e0 h ->
-    AltsROk sig g alts cs ts i d j r ->
-    AltsROk sig g' (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) i) d j (substTy c (cohEvidence k0 e0) r)
-altsRSubst _ _ _ _ _ _ [] [] _ _ _ _ AltsRNil = AltsRNil
-altsRSubst sig c g g' k0 e0 (alt : alts) (MkCon slots : cs) ts i r sub (AltsRCons fo d ds) =
-    case fieldsVal slots fo of
-        Is fs -> case substRevTys c (cohEvidence k0 e0) ts of
-            Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
-                Refl -> case substAltTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) fs (tyArgs (revTys ts)) i ts r [] of
-                    Refl -> AltsRCons fo (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts cs ts i r sub ds)
-altsRSubst _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
-altsRSubst _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
+    AltsROk sig g q alts cs ts i d j r ->
+    AltsROk sig g' (substTy c (cohEvidence k0 e0) q) (substEs c (cohEvidence k0 e0) alts) cs (substTys c (cohEvidence k0 e0) ts) (substTy c (cohEvidence k0 e0) i) d j (substTy c (cohEvidence k0 e0) r)
+altsRSubst _ _ _ _ _ _ _ [] [] _ _ _ _ AltsRNil = AltsRNil
+altsRSubst sig c g g' k0 e0 q (alt : alts) (MkCon slots : cs) ts i r sub (AltsRCons fo fm d ds) =
+    case fieldsMultsVal slots fo of
+        Is2 mpis fs -> case fieldMultsPis q mpis (tyArgs (revTys ts)) fm of
+            Is pis -> case substRevTys c (cohEvidence k0 e0) ts of
+                Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                    Refl -> case substAltTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) pis fs (tyArgs (revTys ts)) i ts r [] of
+                        Refl -> AltsRCons fo (substFieldMultsOk c k0 e0 (hitCanon sig (hitOf sub)) q mpis (tyArgs (revTys ts)) fm) (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 q alts cs ts i r sub ds)
+altsRSubst _ _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
+altsRSubst _ _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
 -- | Substitution on the arguments of a construction.
 slotsOkSubstEnv ::
@@ -1735,7 +1832,7 @@ slotsOkSubstEnv sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) 
     case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env l of
         Refl -> case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env rt of
             Refl -> SlotsEqR (rcoSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubstEnv sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsField de rest) =
+slotsOkSubstEnv sig c g g' k0 e0 (SField _ f : slots) xs kos (e : es) env sub (SlotsField de rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env f of
         Refl -> case substReflect c k0 e0 e of
             Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub rest)
@@ -1771,6 +1868,10 @@ tyHeadSubst THPro = THPro
 tyHeadSubst (THApp h) = THApp (rigidHeadSubst @c @s h)
 tyHeadSubst THExists = THExists
 tyHeadSubst THMatchability = THMatchability
+tyHeadSubst THMultiplicity = THMultiplicity
+tyHeadSubst THMultOne = THMultOne
+tyHeadSubst THMultMany = THMultMany
+tyHeadSubst THMultMul = THMultMul
 
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: forall (c :: Nat) (s :: Repl) t1 t2. Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)
@@ -2108,6 +2209,9 @@ valueSubst ::
     Value sig g' (substE c (cohEvidence k0 e0) v)
 valueSubst sig c g g' k0 e0 v sub val = case val of
     VMatch -> VMatch
+    VMultOne -> VMultOne
+    VMultMany -> VMultMany
+    VMultMul -> VMultMul
     VLam -> VLam
     VLamR -> VLamR
     VTLam -> VTLam
@@ -2117,6 +2221,9 @@ valueSubst sig c g g' k0 e0 v sub val = case val of
     VLit -> VLit
     VPack vp -> case v of
         EPack _ _ payload -> VPack (valueSubst sig c g g' k0 e0 payload sub vp)
+    VSubMult eq vp -> case v of
+        ESubMult body sc -> case isAtomSubMultSubst c (cohEvidence k0 e0) sc of
+            Refl -> VSubMult eq (valueSubst sig c g g' k0 e0 body sub vp)
     VCastR crv -> case v of
         ECastR body rco -> VCastR (castRValSubst sig c g g' k0 e0 body rco sub crv)
 
@@ -2127,10 +2234,16 @@ castRValSubst ::
     CastRValue sig g v rco ->
     CastRValue sig g' (substE c (cohEvidence k0 e0) v) (substRCo c (cohEvidence k0 e0) rco)
 castRValSubst _ _ _ _ _ _ _ _ _ CRVMatch = CRVMatch
+castRValSubst _ _ _ _ _ _ _ _ _ CRVMultOne = CRVMultOne
+castRValSubst _ _ _ _ _ _ _ _ _ CRVMultMany = CRVMultMany
+castRValSubst _ _ _ _ _ _ _ _ _ CRVMultMul = CRVMultMul
 castRValSubst _ _ _ _ _ _ _ _ _ CRVLit = CRVLit
 castRValSubst _ c _ _ k0 e0 _ _ _ (CRVLam lv) = CRVLam (lamSubst c (cohEvidence k0 e0) lv)
 castRValSubst sig c g g' k0 e0 v _ sub (CRVPack vp) = case v of
     EPack _ _ payload -> CRVPack (valueSubst sig c g g' k0 e0 payload sub vp)
+castRValSubst sig c g g' k0 e0 v _ sub (CRVSubMult eq vp) = case v of
+    ESubMult body sc -> case isAtomSubMultSubst c (cohEvidence k0 e0) sc of
+        Refl -> CRVSubMult eq (valueSubst sig c g g' k0 e0 body sub vp)
 castRValSubst sig c g g' k0 e0 (ECon _ _ _ _ _ _ es) rco sub (CRVNew ready neq drco eq) =
     case rcoEnds sig g rco drco of
         Is2 _ u -> case substTConSpine c (cohEvidence k0 e0) u eq of
@@ -2175,11 +2288,11 @@ stepSubst sig c g g' k0 e0 e sub st =
      in case st of
             SConField s -> case e of ECon _ _ _ _ _ _ es -> SConField (fieldSubst sig c g g' k0 e0 es sub s)
             SBeta -> case e of
-                EApp (ELam _ b) a -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
+                EApp (ELam _ _ b) a -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
                     Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) a of
                         Refl -> SBeta
             SBetaR -> case e of
-                EApp (ELamR _ _ b) a -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
+                EApp (ELamR _ _ _ b) a -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
                     Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) a of
                         Refl -> SBetaR
             STBeta -> case e of
@@ -2242,7 +2355,7 @@ stepSubst sig c g g' k0 e0 e sub st =
                                 Refl -> case substPackArms c k0 e0 k2 w marker arms ur of
                                     Refl -> SOpenCaseCast (valueSubst sig c g g' k0 e0 field sub v) (substSameKindTag c (cohEvidence k0 e0) k1 k2 tags)
             SUnpack trk -> case e of
-                EUnpack t@(TExists _ _ _) original _ b ->
+                EUnpack _ t@(TExists _ _ _) original _ b ->
                     let w = THidden original
                         p = EPrivateField t original original
                         s = cohEvidence k0 e0
@@ -2267,7 +2380,7 @@ stepSubst sig c g g' k0 e0 e sub st =
                                 Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
                                     Refl -> SSuspendCast (substKindTRK @c @(cohEvidence k0 e0) trk) (valueSubst sig c g g' k0 e0 field sub v) (substSameKindTag c (cohEvidence k0 e0) k1 k tags)
             SUnpackPack -> case e of
-                EUnpackPack _ w p b ->
+                EUnpackPack _ _ w p b ->
                     let s = cohEvidence k0 e0
                      in case substSubstE Zero c LEZero s (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
                             Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) p of
@@ -2278,9 +2391,33 @@ stepSubst sig c g g' k0 e0 e sub st =
                                                 Refl -> case substUnreflect c k0 e0 w ur of
                                                     Refl -> SUnpackPack
             SPackCong st' -> case e of EPack _ _ payload -> SPackCong (stepSubst sig c g g' k0 e0 payload sub st')
+            SSubMultRefl -> SSubMultRefl
+            SSubMultTrans -> SSubMultTrans
+            SSubMultCong eq st' -> case e of
+                ESubMult e1 sc -> case isAtomSubMultSubst c (cohEvidence k0 e0) sc of
+                    Refl -> SSubMultCong eq (stepSubst sig c g g' k0 e0 e1 sub st')
+            SSubMultAppOne vp -> case e of
+                EApp (ESubMult v _) _ -> SSubMultAppOne (valueSubst sig c g g' k0 e0 v sub vp)
+            SSubMultAppArr vp -> case e of
+                EApp (ESubMult v _) _ -> SSubMultAppArr (valueSubst sig c g g' k0 e0 v sub vp)
+            SSubMultTApp vp -> case e of
+                ETApp (ESubMult v (SMCoAll _ _ sc)) t -> case substSubstSubMultCo Zero c LEZero (cohEvidence k0 e0) (typeRepl t) sc of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect t) of
+                        Refl -> case substUnreflect c k0 e0 t ur of
+                            Refl -> SSubMultTApp (valueSubst sig c g g' k0 e0 v sub vp)
+            SSubMultAppPi vp -> case e of
+                EApp (ESubMult v (SMCoPi _ _ _ sc)) a -> case substSubstSubMultCo Zero c LEZero (cohEvidence k0 e0) (termRepl a) sc of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) a of
+                        Refl -> SSubMultAppPi (valueSubst sig c g g' k0 e0 v sub vp)
             SCastMatch -> SCastMatch
+            SCastMultOne -> SCastMultOne
+            SCastMultMany -> SCastMultMany
+            SCastMultMul -> SCastMultMul
             SCastLit -> SCastLit
             SCastPack vp -> case e of ECast (EPack _ _ payload) _ -> SCastPack (valueSubst sig c g g' k0 e0 payload sub vp)
+            SCastSubMult eq vp -> case e of
+                ECast (ESubMult v sc) _ -> case isAtomSubMultSubst c (cohEvidence k0 e0) sc of
+                    Refl -> SCastSubMult eq (valueSubst sig c g g' k0 e0 v sub vp)
             SCastCong eq st' -> case e of ECast e1 _ -> SCastCong (isCastSubst c (cohEvidence k0 e0) e1 eq st') (stepSubst sig c g g' k0 e0 e1 sub st')
             SCastLam lv -> SCastLam (lamSubst c (cohEvidence k0 e0) lv)
             SCastCon ready dco eq -> case e of
@@ -2315,11 +2452,20 @@ stepSubst sig c g g' k0 e0 e sub st =
                                     Refl -> SPushRCon (readySubst c (cohEvidence k0 e0) es ready) (rcoSubst sig c g g' k0 e0 rco sub drco) Refl
             SPushRApp -> SPushRApp
             SPushRAppR -> SPushRAppR
+            SPushRAppSM fsm vp -> case e of
+                EApp (ECastR (ESubMult v _) _) _ -> SPushRAppSM (funSubMultSubst c (cohEvidence k0 e0) fsm) (valueSubst sig c g g' k0 e0 v sub vp)
             SPushRTApp drco -> case e of ETApp (ECastR _ rco) _ -> SPushRTApp (rcoSubst sig c g g' k0 e0 rco sub drco)
             SPushRTAppK drco -> case e of
                 ETApp (ECastR _ rco) t -> case substUnreflect c k0 e0 t ur of
                     Refl -> SPushRTAppK (rcoSubst sig c g g' k0 e0 rco sub drco)
             SPushRTAppArr shk drco -> case e of ETApp (ECastR _ rco) _ -> SPushRTAppArr (substSameHigherKind @c @(cohEvidence k0 e0) shk) (rcoSubst sig c g g' k0 e0 rco sub drco)
+            SPushRTAppSM vp drco -> case e of
+                ETApp (ECastR (ESubMult v _) rco) _ -> SPushRTAppSM (valueSubst sig c g g' k0 e0 v sub vp) (rcoSubst sig c g g' k0 e0 rco sub drco)
+            SPushRTAppKSM vp drco -> case e of
+                ETApp (ECastR (ESubMult v _) rco) t -> case substUnreflect c k0 e0 t ur of
+                    Refl -> SPushRTAppKSM (valueSubst sig c g g' k0 e0 v sub vp) (rcoSubst sig c g g' k0 e0 rco sub drco)
+            SPushRTAppArrSM vp shk drco -> case e of
+                ETApp (ECastR (ESubMult v _) rco) _ -> SPushRTAppArrSM (valueSubst sig c g g' k0 e0 v sub vp) (substSameHigherKind @c @(cohEvidence k0 e0) shk) (rcoSubst sig c g g' k0 e0 rco sub drco)
             SPushRCoApp -> SPushRCoApp
             SPushRCoAppR -> SPushRCoAppR
             SCaseMatchScrut st' -> case e of ECaseMatch scrut _ _ _ -> SCaseMatchScrut (stepSubst sig c g g' k0 e0 scrut sub st')
@@ -2336,18 +2482,18 @@ stepSubst sig c g g' k0 e0 e sub st =
                 ECaseLit (ECastR (ELit l) rco) _ keys arms def -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of
                     Refl -> case substBranchAt (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (findLit l keys) arms def of
                         Refl -> SLitCaseCast (rcoSubst sig c g g' k0 e0 rco sub drco)
-            SCaseScrut st' -> case e of ECase e1 _ _ -> SCaseScrut (stepSubst sig c g g' k0 e0 e1 sub st')
+            SCaseScrut st' -> case e of ECase _ e1 _ _ -> SCaseScrut (stepSubst sig c g g' k0 e0 e1 sub st')
             SCase ready l -> case e of
-                ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
+                ECase _ (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
                     Is alt -> case substApplyOrd c (cohEvidence k0 e0) ord alt xs kos es of
                         Refl -> SCase (readySubst c (cohEvidence k0 e0) es ready) (lookupSubstE c (cohEvidence k0 e0) l)
-            SCaseRScrut st' -> case e of ECaseR _ e1 _ _ _ -> SCaseRScrut (stepSubst sig c g g' k0 e0 e1 sub st')
+            SCaseRScrut st' -> case e of ECaseR _ _ e1 _ _ _ -> SCaseRScrut (stepSubst sig c g g' k0 e0 e1 sub st')
             SCaseR ready l -> case e of
-                ECaseR _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
+                ECaseR _ _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
                     Is alt -> case substApplyOrd c (cohEvidence k0 e0) ord alt [] [] es of
                         Refl -> SCaseR (readySubst c (cohEvidence k0 e0) es ready) (lookupSubstE c (cohEvidence k0 e0) l)
             SLet -> case e of
-                ELet _ a b -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
+                ELet _ _ a b -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl a) b of
                     Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) a of
                         Refl -> SLet
             SFix -> case e of

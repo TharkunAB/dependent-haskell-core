@@ -19,14 +19,15 @@ import GHC.List (List)
 
 -- | Test the result-producing subterm for an internal observed cast.
 sourceResultForm :: Expr -> Bool
-sourceResultForm (ELam _ e) = sourceResultForm e
+sourceResultForm (ELam _ _ e) = sourceResultForm e
 sourceResultForm (EApp f _) = sourceResultForm f
 sourceResultForm (ETApp f _) = sourceResultForm f
-sourceResultForm (EUnpack _ _ _ body) = sourceResultForm body
-sourceResultForm (EUnpackPack _ _ _ body) = sourceResultForm body
+sourceResultForm (EUnpack _ _ _ _ body) = sourceResultForm body
+sourceResultForm (EUnpackPack _ _ _ _ body) = sourceResultForm body
 sourceResultForm (ECoApp f _) = sourceResultForm f
 sourceResultForm (ECoAppR f _) = sourceResultForm f
-sourceResultForm (ELet _ _ body) = sourceResultForm body
+sourceResultForm (ESubMult e _) = sourceResultForm e
+sourceResultForm (ELet _ _ _ body) = sourceResultForm body
 sourceResultForm (EObservedField _ _ (ECastR _ _)) = False
 sourceResultForm _ = True
 
@@ -40,21 +41,24 @@ sourceRuntime sig g (EVar _) wg _ (TyVar l) = case lookupEntryWf sig g wg l of T
 sourceRuntime sig g (EVar _) wg _ (TyVarR l) = case lookupEntryWf sig g wg l of RetEntry r -> r
 sourceRuntime sig g (EVar _) wg _ (TyVarTR l) = case lookupEntryWf sig g wg l of RelevantEntry r -> r
 sourceRuntime _ _ (EMatch _) _ _ TyMatch = LiftedResult KMatchability
+sourceRuntime _ _ EMultOne _ _ TyMultOne = LiftedResult KMultiplicity
+sourceRuntime _ _ EMultMany _ _ TyMultMany = LiftedResult KMultiplicity
+sourceRuntime _ _ (EMultMul _ _) _ _ (TyMultMul _ _) = LiftedResult KMultiplicity
 sourceRuntime _ _ (ELit _) _ _ TyLit = PrimitiveResult
-sourceRuntime sig g (ELam a e) wg ok (TyLam ka de fresh) = case typeOfD sig (ETerm a : g) e de of
-    Is b -> LiftedResult (lambdaResult sig g a b ka fresh (sourceRuntime sig (ETerm a : g) e (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok de))
-sourceRuntime sig g (ELamR vis a e) _ _ (TyLamR ka kb de) = case typeOfD sig (ERet a : g) e de of
-    Is b -> LiftedResult (retainedResult sig g vis a b ka kb)
+sourceRuntime sig g (ELam mp a e) wg ok (TyLam kpi ka de fresh) = case typeOfD sig (ETerm a : g) e de of
+    Is b -> LiftedResult (lambdaResult sig g mp a b kpi ka fresh (sourceRuntime sig (ETerm a : g) e (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok de))
+sourceRuntime sig g (ELamR vis mp a e) _ _ (TyLamR kpi ka kb de) = case typeOfD sig (ERet a : g) e de of
+    Is b -> LiftedResult (retainedResult sig g vis mp a b kpi ka kb)
 sourceRuntime sig g (EApp f _) wg ok (TyApp df _) = appResult (sourceRuntime sig g f wg ok df)
 sourceRuntime sig g (EApp f e) wg ok (TyAppR df de) = case piParts (typeOfD sig g f df) of
-    PiParts _ a b -> LiftedResult (appRetResult sig g a b e de (sourceRuntime sig g f wg ok df))
+    PiParts _ _ a b -> LiftedResult (appRetResult sig g a b e de (sourceRuntime sig g f wg ok df))
 sourceRuntime _ _ (ETLam _ _) _ _ (TyTLam wk kb _) = LiftedResult (KAll (KTm TyMatch Refl) wk kb)
 sourceRuntime sig g (ETApp e t) wg ok (TyTApp de kt) = case allParts (typeOfD sig g e de) of
     AllParts _ k b -> LiftedResult (appTypeResult sig g k b t kt (sourceRuntime sig g e wg ok de))
 sourceRuntime _ _ (ECoLam _ _ _) _ _ (TyCoLam k1 k2 kb _) = LiftedResult (KCoArr k1 k2 kb)
 sourceRuntime _ _ (ECoLamR _ _ _) _ _ (TyCoLamR k1 k2 kb _) = LiftedResult (KCoArrR k1 k2 kb)
 sourceRuntime _ _ (EPack _ _ _) _ _ (TyPack ks _ _) = LiftedResult ks
-sourceRuntime sig g (EUnpack (TExists _ k b) p r body) wg ok (TyUnpack trk (KExists wk kb) dp db) =
+sourceRuntime sig g (EUnpack _ (TExists _ k b) p r body) wg ok (TyUnpack _ trk (KExists wk kb) dp db) =
     openResult sig g k b (THidden p) r kb (KHidden trk (relWk g dp)) (sourceRuntime sig (ETerm b : EType k : g) body (ExtendCtx (TermEntry (LiftedResult kb)) (ExtendCtx (TypeEntry wk) wg)) ok db)
 sourceRuntime sig g (EPrivateField (TExists _ k b) p _) _ _ (TyPrivateField trk (KExists _ kb) dp _ _) =
     LiftedResult (schemaResult sig g k b (THidden p) kb (KHidden trk (relWk g dp)))
@@ -67,7 +71,7 @@ sourceRuntime sig g (EObservedField (TExists _ k b) _ terminal) _ ok (TyObserved
         CastWitness _ _ -> case ok of {}
 sourceRuntime _ _ (EUnpackNested _ _ _ _) _ _ (TyUnpackNested _ _ _ _ _ _ kr _) = kr
 sourceRuntime _ _ (EUnpackCase _ _ _ _) _ _ (TyUnpackCase _ _ _ _ _ _ kr _) = kr
-sourceRuntime sig g (EUnpackPack (TExists _ k b) w _ e) wg ok (TyUnpackPack (Is r) (TyPack (KExists wk kb) kw _) de) =
+sourceRuntime sig g (EUnpackPack _ (TExists _ k b) w _ e) wg ok (TyUnpackPack _ (Is r) (TyPack (KExists wk kb) kw _) de) =
     openResult sig g k b w r kb kw (sourceRuntime sig (ETerm b : EType k : g) e (ExtendCtx (TermEntry (LiftedResult kb)) (ExtendCtx (TypeEntry wk) wg)) ok de)
 sourceRuntime sig g (ECoApp e c) wg ok (TyCoApp de dc) = case coArrParts (typeOfD sig g e de) of
     CoArrParts a z b -> LiftedResult (appCoResult sig g a z b c dc (sourceRuntime sig g e wg ok de))
@@ -77,13 +81,15 @@ sourceRuntime _ _ (ECast _ _) _ _ (TyCastPrim _ _) = PrimitiveResult
 sourceRuntime _ _ (ECast _ _) _ _ (TyCast _ _ ku) = LiftedResult ku
 sourceRuntime _ _ (ECastR _ _) _ _ (TyCastRPrim _ _) = PrimitiveResult
 sourceRuntime _ _ (ECastR _ _) _ _ (TyCastR _ _ ku) = LiftedResult ku
+sourceRuntime sig g (ESubMult e sc) wg ok (TySubMult de dsc) =
+    subMultRuntime sig g sc (sourceRuntime sig g e wg ok de) dsc
 sourceRuntime sig _ (ECon d _ ts _ _ _ _) _ _ (TyCon l _ ka _) = case declKinds sig l of
     Is ks -> LiftedResult (kArgsToKind d ts ks Refl l ka)
 sourceRuntime _ _ (ECaseMatch _ _ _ _) _ _ (TyCaseMatch _ kr _ _) = kr
 sourceRuntime _ _ (ECaseLit _ _ _ _ _) _ _ (TyCaseLit _ kr _ _ _) = kr
-sourceRuntime _ _ (ECase _ _ _) _ _ (TyCase _ _ _ kr _) = kr
-sourceRuntime _ _ (ECaseR _ _ _ _ _) _ _ (TyCaseR _ _ _ _ _ kr _) = LiftedResult kr
-sourceRuntime sig g (ELet a _ b) wg ok (TyLet ka _ db fr) = case typeOfD sig (ETerm a : g) b db of
+sourceRuntime _ _ (ECase _ _ _ _) _ _ (TyCase _ _ _ _ kr _) = kr
+sourceRuntime _ _ (ECaseR _ _ _ _ _ _) _ _ (TyCaseR _ _ _ _ _ _ kr _) = LiftedResult kr
+sourceRuntime sig g (ELet _ a _ b) wg ok (TyLet _ ka _ db fr _) = case typeOfD sig (ETerm a : g) b db of
     Is r -> lowerFreshTerm sig g a r ka fr (sourceRuntime sig (ETerm a : g) b (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok db)
 sourceRuntime _ _ (EFix _ _) _ _ (TyFix ka _) = LiftedResult ka
 sourceRuntime _ _ (EAbsurd _ _) _ _ (TyAbsurd _ _ kr) = LiftedResult kr

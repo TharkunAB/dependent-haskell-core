@@ -191,10 +191,10 @@ assertRight label = \case
 testSig :: Sig
 testSig =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 1))]]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 0)), SField (TCon (nat 2))]]
-    , MkDecl [KTy (TCon (nat 1))] [MkCon [SField (TCon (nat 0))]]
-    , MkDecl [] [MkCon [SEx KType, SField (TCon (nat 0))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 1))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 0)), SField TMultMany (TCon (nat 2))]]
+    , MkDecl [KTy (TCon (nat 1))] [MkCon [SField TMultMany (TCon (nat 0))]]
+    , MkDecl [] [MkCon [SEx KType, SField TMultMany (TCon (nat 0))]]
     , MkDecl [] [MkCon [SPrimField PInt]]
     ]
 
@@ -483,21 +483,21 @@ testUnencodableLiterals = do
 miniSig :: Sig
 miniSig =
     [ MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 1))]]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 2)), SField (TCon (nat 2))]]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 2))]]
-    , MkDecl [] [MkCon [], MkCon [SField (TCon (nat 2)), SField (TCon (nat 4))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 1))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 2)), SField TMultMany (TCon (nat 2))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 2))]]
+    , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 2)), SField TMultMany (TCon (nat 4))]]
     , MkDecl
         []
         [ MkCon []
-        , MkCon [SField (TCon (nat 1))]
-        , MkCon [SField (TCon (nat 2)), SField (TCon (nat 5))]
-        , MkCon [SField (TCon (nat 5)), SField (TCon (nat 5))]
+        , MkCon [SField TMultMany (TCon (nat 1))]
+        , MkCon [SField TMultMany (TCon (nat 2)), SField TMultMany (TCon (nat 5))]
+        , MkCon [SField TMultMany (TCon (nat 5)), SField TMultMany (TCon (nat 5))]
         ]
     ]
 
 arrTy :: Ty -> Ty -> Ty
-arrTy = TArr unmatchableTy
+arrTy = TArr unmatchableTy TMultMany
 
 conE :: Int -> Int -> [Expr] -> Expr
 conE d i es = ECon (nat d) (nat i) [] (map (const TagTm) es) [] [] es
@@ -540,36 +540,39 @@ eEApp f a = conE 5 3 [f, a]
 -- | Closed kernel-typed program: @accepts prog@ where @accepts@ type-checks STLC.
 miniAcceptsExpr :: Expr -> Expr
 miniAcceptsExpr prog =
-    ELet eqTyType eqTyDef
-        $ ELet lookupType lookupDef
-        $ ELet synthType synthDef
-        $ ELet acceptsType acceptsDef
+    ELet TMultMany eqTyType eqTyDef
+        $ ELet TMultMany lookupType lookupDef
+        $ ELet TMultMany synthType synthDef
+        $ ELet TMultMany acceptsType acceptsDef
         $ EApp (EVar (nat 0)) prog
   where
     eqTyType = arrTy tTy (arrTy tTy tBool)
     eqTyDef =
         EFix eqTyType
-            $ ELam tTy
-            $ ELam tTy
+            $ ELam TMultMany tTy
+            $ ELam TMultMany tTy
             $
             -- 0 = b, 1 = a, 2 = eqTy
             ECase
+                TMultMany
                 (EVar (nat 1))
                 tBool
-                [ ECase (EVar (nat 0)) tBool [eTrue, ELam tTy (ELam tTy eFalse)]
-                , ELam tTy
-                    $ ELam tTy
+                [ ECase TMultMany (EVar (nat 0)) tBool [eTrue, ELam TMultMany tTy (ELam TMultMany tTy eFalse)]
+                , ELam TMultMany tTy
+                    $ ELam TMultMany tTy
                     $
                     -- 0 = a2, 1 = a1, 2 = b, 3 = a, 4 = eqTy
                     ECase
+                        TMultMany
                         (EVar (nat 2))
                         tBool
                         [ eFalse
-                        , ELam tTy
-                            $ ELam tTy
+                        , ELam TMultMany tTy
+                            $ ELam TMultMany tTy
                             $
                             -- 0 = b2, 1 = b1, 2 = a2, 3 = a1, 4 = b, 5 = a, 6 = eqTy
                             ECase
+                                TMultMany
                                 (EApp (EApp (EVar (nat 6)) (EVar (nat 3))) (EVar (nat 1)))
                                 tBool
                                 [ eFalse
@@ -581,73 +584,81 @@ miniAcceptsExpr prog =
     lookupType = arrTy tCtx (arrTy tNat tMaybeTy)
     lookupDef =
         EFix lookupType
-            $ ELam tCtx
-            $ ELam tNat
+            $ ELam TMultMany tCtx
+            $ ELam TMultMany tNat
             $
             -- 0 = n, 1 = g, 2 = lk, 3 = eqTy
             ECase
+                TMultMany
                 (EVar (nat 1))
                 tMaybeTy
                 [ eNothing
-                , ELam tTy
-                    $ ELam tCtx
+                , ELam TMultMany tTy
+                    $ ELam TMultMany tCtx
                     $
                     -- 0 = rest, 1 = t, 2 = n, 3 = g, 4 = lk
                     ECase
+                        TMultMany
                         (EVar (nat 2))
                         tMaybeTy
                         [ eJust (EVar (nat 1))
-                        , ELam tNat (EApp (EApp (EVar (nat 5)) (EVar (nat 1))) (EVar (nat 0)))
+                        , ELam TMultMany tNat (EApp (EApp (EVar (nat 5)) (EVar (nat 1))) (EVar (nat 0)))
                         ]
                 ]
 
     synthType = arrTy tCtx (arrTy tExp tMaybeTy)
     synthDef =
         EFix synthType
-            $ ELam tCtx
-            $ ELam tExp
+            $ ELam TMultMany tCtx
+            $ ELam TMultMany tExp
             $
             -- 0 = e, 1 = g, 2 = synth, 3 = lk, 4 = eqTy
             ECase
+                TMultMany
                 (EVar (nat 0))
                 tMaybeTy
                 [ eJust eTBool
-                , ELam tNat (EApp (EApp (EVar (nat 4)) (EVar (nat 2))) (EVar (nat 0)))
-                , ELam tTy
-                    $ ELam tExp
+                , ELam TMultMany tNat (EApp (EApp (EVar (nat 4)) (EVar (nat 2))) (EVar (nat 0)))
+                , ELam TMultMany tTy
+                    $ ELam TMultMany tExp
                     $
                     -- 0 = body, 1 = a, 2 = e, 3 = g, 4 = synth
                     ECase
+                        TMultMany
                         (EApp (EApp (EVar (nat 4)) (eCCons (EVar (nat 1)) (EVar (nat 3)))) (EVar (nat 0)))
                         tMaybeTy
                         [ eNothing
-                        , ELam tTy (eJust (eTArr (EVar (nat 2)) (EVar (nat 0))))
+                        , ELam TMultMany tTy (eJust (eTArr (EVar (nat 2)) (EVar (nat 0))))
                         ]
-                , ELam tExp
-                    $ ELam tExp
+                , ELam TMultMany tExp
+                    $ ELam TMultMany tExp
                     $
                     -- 0 = arg, 1 = f, 2 = e, 3 = g, 4 = synth, 5 = lk, 6 = eqTy
                     ECase
+                        TMultMany
                         (EApp (EApp (EVar (nat 4)) (EVar (nat 3))) (EVar (nat 1)))
                         tMaybeTy
                         [ eNothing
-                        , ELam tTy $
+                        , ELam TMultMany tTy $
                             -- 0 = tf, 1 = arg, 2 = f, 3 = e, 4 = g, 5 = synth, 6 = lk, 7 = eqTy
                             ECase
+                                TMultMany
                                 (EVar (nat 0))
                                 tMaybeTy
                                 [ eNothing
-                                , ELam tTy
-                                    $ ELam tTy
+                                , ELam TMultMany tTy
+                                    $ ELam TMultMany tTy
                                     $
                                     -- 0 = b, 1 = a, 2 = tf, 3 = arg, 4 = f, 5 = e, 6 = g, 7 = synth, 8 = lk, 9 = eqTy
                                     ECase
+                                        TMultMany
                                         (EApp (EApp (EVar (nat 7)) (EVar (nat 6))) (EVar (nat 3)))
                                         tMaybeTy
                                         [ eNothing
-                                        , ELam tTy $
+                                        , ELam TMultMany tTy $
                                             -- 0 = ta, 1 = b, 2 = a, ..., 10 = eqTy
                                             ECase
+                                                TMultMany
                                                 (EApp (EApp (EVar (nat 10)) (EVar (nat 2))) (EVar (nat 0)))
                                                 tMaybeTy
                                                 [ eNothing
@@ -661,12 +672,13 @@ miniAcceptsExpr prog =
     acceptsType = arrTy tExp tBool
     acceptsDef =
         -- 0 = synth, 1 = lk, 2 = eqTy
-        ELam tExp $
+        ELam TMultMany tExp $
             ECase
+                TMultMany
                 (EApp (EApp (EVar (nat 1)) eCNil) (EVar (nat 0)))
                 tBool
                 [ eFalse
-                , ELam tTy eTrue
+                , ELam TMultMany tTy eTrue
                 ]
 
 testProofToIota :: IO ()
@@ -852,23 +864,25 @@ testBLCAndCertificates = do
     assert "LF cert report verifies id and beta" ("= True" `isInfixOf` formatLFCertReport "id" idTerm)
     -- Verified kernel Gödel System T compiler (Layer 1 EFix-free, Layer 2 primrec Nat TRec, and fail-closed negatives)
     let eS x = conE 1 1 [x]
-        notBoolE = ELam tBool (ECase (EVar Zero) tBool [eTrue, eFalse])
+        notBoolE = ELam TMultMany tBool (ECase TMultMany (EVar Zero) tBool [eTrue, eFalse])
         notTrueE = EApp notBoolE eTrue
         plusNatE =
             EFix
                 (arrTy tNat (arrTy tNat tNat))
                 ( ELam
+                    TMultMany
                     tNat
                     ( ECase
+                        TMultMany
                         (EVar Zero)
                         (arrTy tNat tNat)
-                        [ ELam tNat (EVar Zero)
-                        , ELam tNat (ELam tNat (eS (EApp (EApp (EVar (nat 3)) (EVar (nat 1))) (EVar Zero))))
+                        [ ELam TMultMany tNat (EVar Zero)
+                        , ELam TMultMany tNat (ELam TMultMany tNat (eS (EApp (EApp (EVar (nat 3)) (EVar (nat 1))) (EVar Zero))))
                         ]
                     )
                 )
         plus23E = EApp (EApp plusNatE (eS (eS eZ))) (eS (eS (eS eZ)))
-        fixLoopBoolE = EFix (arrTy tBool tBool) (ELam tBool (EApp (EVar (nat 1)) (EVar Zero)))
+        fixLoopBoolE = EFix (arrTy tBool tBool) (ELam TMultMany tBool (EApp (EVar (nat 1)) (EVar Zero)))
         badGeneralRecE = miniAcceptsExpr (eEApp (eELam eTBool (eEVar eZ)) eEBool)
     case checkClosed miniSig notBoolE of
         Nothing -> do

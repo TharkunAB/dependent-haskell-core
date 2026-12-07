@@ -67,13 +67,13 @@ openCase :: forall {d :: Nat} {n :: Nat} g. foreach (sig :: Sig) (schema :: Ty (
 openCase sig _ (EPack _ w e) r arms = do
     v <- value sig e
     case openArms w arms of
-        ImageEs (Is as) Refl -> pure (Reduced (ECase e r as) (SOpenCasePack v))
+        ImageEs (Is as) Refl -> pure (Reduced (ECase TMultMany e r as) (SOpenCasePack v))
 openCase sig (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms = do
     v <- value sig e
     tags <- sameKindTagDec (forgetK k1) (forgetK k2)
     case pushPackage f k1 b1 k2 b2 w e co of
         Pushed (ImageTy (Is w2) Refl) (ImageE (Is field) Refl) -> case openArms w2 arms of
-            ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SOpenCaseCast v tags))
+            ImageEs (Is as) Refl -> pure (Reduced (ECase TMultMany field r as) (SOpenCaseCast v tags))
 openCase _ _ _ _ _ = Nothing
 
 -- | Expose the inner package at its actual schema before forcing its field.
@@ -123,13 +123,13 @@ observedCase :: forall {d :: Nat} {n :: Nat} g. foreach (sig :: Sig) (schema :: 
 observedCase sig schema original current@(EPack _ w field) r arms = do
     v <- value sig field
     case observedArms w (EObservedField schema original current) arms of
-        ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SObservedPack v))
+        ImageEs (Is as) Refl -> pure (Reduced (ECase TMultMany field r as) (SObservedPack v))
 observedCase sig schema@(TExists _ k2 b2) original current@(ECastR (EPack (TExists f k1 b1) w e) co) r arms = do
     v <- value sig e
     tags <- sameKindTagDec (forgetK k1) (forgetK k2)
     case pushPackage f k1 b1 k2 b2 w e co of
         Pushed (ImageTy (Is w2) Refl) (ImageE (Is field) Refl) -> case observedArms w2 (EObservedField schema original current) arms of
-            ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SObservedCast v tags))
+            ImageEs (Is as) Refl -> pure (Reduced (ECase TMultMany field r as) (SObservedCast v tags))
 observedCase _ _ _ _ _ _ = Nothing
 
 -- | A later use releases its field when its own evaluation reaches a package.

@@ -45,7 +45,7 @@ module DHCore.Dep.Logical.Typing (
     logicalToHasType (..),
 ) where
 
-import DHCore.Dep.Fresh (FreshTy)
+import DHCore.Dep.Fresh (FreshTy, LetIndexOk)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Prim (PrimLit, litType (..), primRep (..))
@@ -96,6 +96,7 @@ import DHCore.Dep.Typing (
     Apart,
     CoHas,
     Entry (..),
+    FieldMultsOk,
     HasKind (..),
     HasType (..),
     KArgs (..),
@@ -103,6 +104,7 @@ import DHCore.Dep.Typing (
     LookupEntry,
     RCoHas,
     RuntimeType (..),
+    SlotMultsOk,
     SlotsOk (..),
     WfKind (..),
     WfSig,
@@ -235,21 +237,25 @@ type LogicalKind :: Sig -> List Entry -> Level -> Ty -> Kind -> Type
 data LogicalKind sig g lvl t k where
     LKVarT :: LookupEntry g x (EType KType) -> LogicalKind sig g L0 (TVar x) KType
     LKMatchability :: LogicalKind sig g L0 TMatchability KType
+    LKMultiplicity :: LogicalKind sig g L0 TMultiplicity KType
     LKPrim :: LogicalKind sig g L0 (TPrim p) (KUnboxed (primRep p))
     LKArrPrim ::
         HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
-        LogicalKind sig g L0 (TArr mf a (TPrim p)) KType
+        LogicalKind sig g L0 (TArr mf mp a (TPrim p)) KType
     LKArr ::
         HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig g lvl b KType ->
-        LogicalKind sig g lvl (TArr mf a b) KType
+        LogicalKind sig g lvl (TArr mf mp a b) KType
     LKPi ::
-        mkRetFun vis a b :~: TPi vis a b ->
+        mkRetFun vis mp a b :~: TPi vis mp a b ->
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) lvl b KType ->
-        LogicalKind sig g lvl (TPi vis a b) KType
+        LogicalKind sig g lvl (TPi vis mp a b) KType
     LKAllIdx ::
         HasKind sig g mf (KTy TMatchability) ->
         LogicalWfIdxKind sig g k ->
@@ -372,26 +378,28 @@ data LogicalSlotsOk sig g slots xs kos es env where
     LSlotsField ::
         LogicalHasType sig g L0 e (substParamsD Zero env f) ->
         LogicalSlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
-        LogicalSlotsOk sig g (SField f : slots) xs kos (e : es) env
+        LogicalSlotsOk sig g (SField mp f : slots) xs kos (e : es) env
 
 -- | Alternatives of an ordinary logical match.
-type LogicalAltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Type
-data LogicalAltsOk sig g alts cs ts r where
-    LAltsNil :: LogicalAltsOk sig g [] [] ts r
+type LogicalAltsOk :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
+data LogicalAltsOk sig g q alts cs ts r where
+    LAltsNil :: LogicalAltsOk sig g q [] [] ts r
     LAltsCons ::
-        LogicalHasType sig g L0 alt (galtTy slots (tyArgs (revTys ts)) r) ->
-        LogicalAltsOk sig g alts cs ts r ->
-        LogicalAltsOk sig g (alt : alts) (MkCon slots : cs) ts r
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        LogicalHasType sig g L0 alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        LogicalAltsOk sig g q alts cs ts r ->
+        LogicalAltsOk sig g q (alt : alts) (MkCon slots : cs) ts r
 
 -- | Alternatives of a retained logical match.
-type LogicalAltsROk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
-data LogicalAltsROk sig g alts cs ts i d j r where
-    LAltsRNil :: LogicalAltsROk sig g [] [] ts i d j r
+type LogicalAltsROk :: Sig -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
+data LogicalAltsROk sig g q alts cs ts i d j r where
+    LAltsRNil :: LogicalAltsROk sig g q [] [] ts i d j r
     LAltsRCons ::
-        FieldsOf slots fs ->
-        LogicalHasType sig g L0 alt (altTy fs (tyArgs (revTys ts)) i d j ts r []) ->
-        LogicalAltsROk sig g alts cs ts i d (Succ j) r ->
-        LogicalAltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        LogicalHasType sig g L0 alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
+        LogicalAltsROk sig g q alts cs ts i d (Succ j) r ->
+        LogicalAltsROk sig g q (alt : alts) (MkCon slots : cs) ts i d j r
 
 {- | Standalone 'EFix'-free logical typing judgment over 'DHCore.Dep.Syntax'.
 See Note [Standalone logical sub-judgment without System DE].
@@ -411,23 +419,31 @@ data LogicalHasType sig g lvl e a where
         LogicalKind sig g L0 a KType ->
         LogicalHasType sig g L0 (EVar x) a
     LTyMatch :: LogicalHasType sig g L0 (EMatch m) TMatchability
+    LTyMultOne :: LogicalHasType sig g L0 EMultOne TMultiplicity
+    LTyMultMany :: LogicalHasType sig g L0 EMultMany TMultiplicity
+    LTyMultMul ::
+        LogicalHasType sig g L0 p TMultiplicity ->
+        LogicalHasType sig g L0 q TMultiplicity ->
+        LogicalHasType sig g L0 (EMultMul p q) TMultiplicity
     LTyLit :: LogicalHasType sig g L0 (ELit l) (TPrim (litType l))
     LTyLam ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalHasType sig (ETerm a : g) lvl e b ->
         FreshTy Zero b ->
-        LogicalHasType sig g lvl (ELam a e) (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
+        LogicalHasType sig g lvl (ELam mp a e) (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))
     LTyLamR ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) lvl b KType ->
         LogicalHasType sig (ERet a : g) lvl e b ->
-        LogicalHasType sig g lvl (ELamR vis a e) (mkRetFun vis a b)
+        LogicalHasType sig g lvl (ELamR vis mp a e) (mkRetFun vis mp a b)
     LTyApp ::
-        LogicalHasType sig g lvl f (TArr mf a b) ->
+        LogicalHasType sig g lvl f (TArr mf mp a b) ->
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g lvl (EApp f e) b
     LTyAppR ::
-        LogicalHasType sig g lvl f (TPi vis a b) ->
+        LogicalHasType sig g lvl f (TPi vis mp a b) ->
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g lvl (EApp f e) (instTm b e)
     LTyTLamIdx ::
@@ -505,27 +521,31 @@ data LogicalHasType sig g lvl e a where
         LogicalHasType sig (ETerm (TPrim p) : g) lvl def (shiftTy Zero r) ->
         LogicalHasType sig g lvl (ECaseLit e r ks arms def) r
     LTyCase ::
+        HasKind sig g q (KTy TMultiplicity) ->
         LogicalHasType sig g L0 e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
         LogicalKArgs sig g ts ks [] ->
         LogicalRuntimeType sig g L0 r ->
-        LogicalAltsOk sig g alts cs ts r ->
-        LogicalHasType sig g L0 (ECase e r alts) r
+        LogicalAltsOk sig g q alts cs ts r ->
+        LogicalHasType sig g L0 (ECase q e r alts) r
     LTyCaseR ::
+        HasKind sig g q (KTy TMultiplicity) ->
         LogicalHasType sig g L0 e (tConApp d ts) ->
         HasKind sig g i (KTy (tConApp d ts)) ->
         CoHas sig g co i (reflect e) ->
         Lookup sig d (MkDecl ks cs) ->
         LogicalKArgs sig g ts ks [] ->
         LogicalKind sig g L0 r KType ->
-        LogicalAltsROk sig g alts cs ts i d Zero r ->
-        LogicalHasType sig g L0 (ECaseR i e co r alts) r
+        LogicalAltsROk sig g q alts cs ts i d Zero r ->
+        LogicalHasType sig g L0 (ECaseR q i e co r alts) r
     LTyLet ::
+        HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g lvl1 a KType ->
         LogicalHasType sig g lvl1 e a ->
         LogicalHasType sig (ETerm a : g) lvl2 b r ->
         FreshTy Zero r ->
-        LogicalHasType sig g lvl2 (ELet a e b) (lowerTy r)
+        LetIndexOk mp b ->
+        LogicalHasType sig g lvl2 (ELet mp a e b) (lowerTy r)
     LTyAbsurd ::
         CoHas sig g co t1 t2 ->
         Apart t1 t2 ->
@@ -561,10 +581,11 @@ logicalToHasKind ::
     HasKind sig g t k
 logicalToHasKind _ (LKVarT l) = KVarT l
 logicalToHasKind _ LKMatchability = KMatchability
+logicalToHasKind _ LKMultiplicity = KMultiplicity
 logicalToHasKind _ LKPrim = KPrim
-logicalToHasKind sig (LKArrPrim km ka) = KArrPrim km (logicalToHasKind sig ka)
-logicalToHasKind sig (LKArr km ka kb) = KArr km (logicalToHasKind sig ka) (logicalToHasKind sig kb)
-logicalToHasKind sig (LKPi eq ka kb) = KPi eq (logicalToHasKind sig ka) (logicalToHasKind sig kb)
+logicalToHasKind sig (LKArrPrim km kmp ka) = KArrPrim km kmp (logicalToHasKind sig ka)
+logicalToHasKind sig (LKArr km kmp ka kb) = KArr km kmp (logicalToHasKind sig ka) (logicalToHasKind sig kb)
+logicalToHasKind sig (LKPi eq kmp ka kb) = KPi eq kmp (logicalToHasKind sig ka) (logicalToHasKind sig kb)
 logicalToHasKind sig (LKAllIdx km wk kb) = KAll km (logicalIdxToWfKind sig wk) (logicalToHasKind sig kb)
 logicalToHasKind sig (LKAllType km kb) = KAll km WfKType (logicalToHasKind sig kb)
 logicalToHasKind sig (LKCoArr k1 k2 kb) = KCoArr k1 k2 (logicalToHasKind sig kb)
@@ -605,19 +626,19 @@ logicalToSlotsOk sig (LSlotsField de rest) = SlotsField (logicalToHasType sig de
 -- | Embed ordinary logical case alternatives into kernel 'AltsOk'.
 logicalToAltsOk ::
     foreach (sig :: Sig) ->
-    LogicalAltsOk sig g alts cs ts r ->
-    AltsOk sig g alts cs ts r
+    LogicalAltsOk sig g q alts cs ts r ->
+    AltsOk sig g q alts cs ts r
 logicalToAltsOk _ LAltsNil = AltsNil
-logicalToAltsOk sig (LAltsCons d rest) = AltsCons (logicalToHasType sig d) (logicalToAltsOk sig rest)
+logicalToAltsOk sig (LAltsCons sm d rest) = AltsCons sm (logicalToHasType sig d) (logicalToAltsOk sig rest)
 
 -- | Embed retained logical case alternatives into kernel 'AltsROk'.
 logicalToAltsROk ::
     foreach (sig :: Sig) ->
-    LogicalAltsROk sig g alts cs ts i d j r ->
-    AltsROk sig g alts cs ts i d j r
+    LogicalAltsROk sig g q alts cs ts i d j r ->
+    AltsROk sig g q alts cs ts i d j r
 logicalToAltsROk _ LAltsRNil = AltsRNil
-logicalToAltsROk sig (LAltsRCons fo d rest) =
-    AltsRCons fo (logicalToHasType sig d) (logicalToAltsROk sig rest)
+logicalToAltsROk sig (LAltsRCons fo fm d rest) =
+    AltsRCons fo fm (logicalToHasType sig d) (logicalToAltsROk sig rest)
 
 {- | Every term typed by the standalone logical sub-judgment is a valid
 Dependent Core term under 'HasType'.
@@ -630,9 +651,12 @@ logicalToHasType _ (LTyVar l _) = TyVar l
 logicalToHasType _ (LTyVarR l _) = TyVarR l
 logicalToHasType _ (LTyVarTR l _) = TyVarTR l
 logicalToHasType _ LTyMatch = TyMatch
+logicalToHasType _ LTyMultOne = TyMultOne
+logicalToHasType _ LTyMultMany = TyMultMany
+logicalToHasType sig (LTyMultMul dp dq) = TyMultMul (logicalToHasType sig dp) (logicalToHasType sig dq)
 logicalToHasType _ LTyLit = TyLit
-logicalToHasType sig (LTyLam ka de fr) = TyLam (logicalToHasKind sig ka) (logicalToHasType sig de) fr
-logicalToHasType sig (LTyLamR ka kb de) = TyLamR (logicalToHasKind sig ka) (logicalToHasKind sig kb) (logicalToHasType sig de)
+logicalToHasType sig (LTyLam kmp ka de fr) = TyLam kmp (logicalToHasKind sig ka) (logicalToHasType sig de) fr
+logicalToHasType sig (LTyLamR kmp ka kb de) = TyLamR kmp (logicalToHasKind sig ka) (logicalToHasKind sig kb) (logicalToHasType sig de)
 logicalToHasType sig (LTyApp df de) = TyApp (logicalToHasType sig df) (logicalToHasType sig de)
 logicalToHasType sig (LTyAppR df de) = TyAppR (logicalToHasType sig df) (logicalToHasType sig de)
 logicalToHasType sig (LTyTLamIdx wk kb de) =
@@ -654,11 +678,11 @@ logicalToHasType sig (LTyCaseMatch de lr dm du) =
     TyCaseMatch (logicalToHasType sig de) (logicalToRuntimeType sig lr) (logicalToHasType sig dm) (logicalToHasType sig du)
 logicalToHasType sig (LTyCaseLit de lr vk lbs def) =
     TyCaseLit (logicalToHasType sig de) (logicalToRuntimeType sig lr) vk (logicalToLitBranches sig lbs) (logicalToHasType sig def)
-logicalToHasType sig (LTyCase de ld lka lr lalts) =
-    TyCase (logicalToHasType sig de) ld (logicalKArgsToKArgs sig lka) (logicalToRuntimeType sig lr) (logicalToAltsOk sig lalts)
-logicalToHasType sig (LTyCaseR de ki dco ld lka kr lalts) =
-    TyCaseR (logicalToHasType sig de) ki dco ld (logicalKArgsToKArgs sig lka) (logicalToHasKind sig kr) (logicalToAltsROk sig lalts)
-logicalToHasType sig (LTyLet ka de db fr) =
-    TyLet (logicalToHasKind sig ka) (logicalToHasType sig de) (logicalToHasType sig db) fr
+logicalToHasType sig (LTyCase kq de ld lka lr lalts) =
+    TyCase kq (logicalToHasType sig de) ld (logicalKArgsToKArgs sig lka) (logicalToRuntimeType sig lr) (logicalToAltsOk sig lalts)
+logicalToHasType sig (LTyCaseR kq de ki dco ld lka kr lalts) =
+    TyCaseR kq (logicalToHasType sig de) ki dco ld (logicalKArgsToKArgs sig lka) (logicalToHasKind sig kr) (logicalToAltsROk sig lalts)
+logicalToHasType sig (LTyLet kmp ka de db fr li) =
+    TyLet kmp (logicalToHasKind sig ka) (logicalToHasType sig de) (logicalToHasType sig db) fr li
 logicalToHasType sig (LTyAbsurd dco ap kr) = TyAbsurd dco ap (logicalToHasKind sig kr)
 logicalToHasType sig (LTy0To1 d) = logicalToHasType sig d

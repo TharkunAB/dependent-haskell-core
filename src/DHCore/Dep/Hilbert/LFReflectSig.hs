@@ -1855,7 +1855,7 @@ metaRuleFam MSlotOrderEq =
 metaRuleFam MSlotOrderEqR =
     piSorts [FTy, FTy, FSlots, FSlotTags] (lpi (famSlotOrder (LOVar (Succ Zero)) (LOVar Zero)) (famSlotOrder (loApp2 SSlotsCons (loApp2 SSEqR (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp2 SSlotTagsCons (synCon STagCo) (LOVar (Succ Zero)))))
 metaRuleFam MSlotOrderField =
-    piSorts [FTy, FSlots, FSlotTags] (lpi (famSlotOrder (LOVar (Succ Zero)) (LOVar Zero)) (famSlotOrder (loApp2 SSlotsCons (loApp1 SSField (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp2 SSlotTagsCons (synCon STagTm) (LOVar (Succ Zero)))))
+    piSorts [FBool, FTy, FSlots, FSlotTags] (lpi (famSlotOrder (LOVar (Succ Zero)) (LOVar Zero)) (famSlotOrder (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp2 SSlotTagsCons (synCon STagTm) (LOVar (Succ Zero)))))
 metaRuleFam MDeclKindNil =
     famDeclKind (synCon SKindsNil) (synCon SKType)
 metaRuleFam MDeclKindCons =
@@ -1978,7 +1978,7 @@ metaRuleFam MGaltTyField =
     -- p4: GaltTy slots (ArgTy (TVar 0) : senv) sr body
     -- p5: MkRetFun Required f' body res
     piSorts
-        [FTy, FSlots, FArgs, FTy, FTy, FArgs, FTy, FTy, FTy]
+        [FBool, FTy, FSlots, FArgs, FTy, FTy, FArgs, FTy, FTy, FTy]
         ( lpi
             (famSubstParamsD (synCon SZero) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
             ( lpi
@@ -1989,7 +1989,7 @@ metaRuleFam MGaltTyField =
                         (famGaltTy (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (loApp2 SArgsCons (loApp1 SArgTy (loApp1 STVar (synCon SZero))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
                         ( lpi
                             (famMkRetFun (synCon SRequired) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
-                            (famGaltTy (loApp2 SSlotsCons (loApp1 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))))
+                            (famGaltTy (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))))
                         )
                     )
                 )
@@ -2300,8 +2300,8 @@ judgeRuleFam JTRKFun =
 judgeRuleFam JFieldsOfNil =
     famFieldsOf (synCon SSlotsNil) (synCon STysNil)
 judgeRuleFam JFieldsOfCons =
-    -- f:2 slots:1 fs:0
-    piSorts [FTy, FSlots, FTys] (lpi (famFieldsOf (LOVar (Succ Zero)) (LOVar Zero)) (famFieldsOf (loApp2 SSlotsCons (loApp1 SSField (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp2 STysCons (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)))))
+    -- m:3 f:2 slots:1 fs:0
+    piSorts [FBool, FTy, FSlots, FTys] (lpi (famFieldsOf (LOVar (Succ Zero)) (LOVar Zero)) (famFieldsOf (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp2 STysCons (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ Zero)))))
 judgeRuleFam JNeqZeroSucc =
     piSorts [FNat] (famNeq (synCon SZero) (loApp1 SSucc (LOVar Zero)))
 judgeRuleFam JNeqSuccZero =
@@ -2779,13 +2779,13 @@ judgeRuleFam JSlotsEqR =
             )
         )
 judgeRuleFam JSlotsField =
-    -- g:9 f:8 slots:7 xs:6 kos:5 e:4 es:3 env:2 f':1 re:0
+    -- m:10 g:9 f:8 slots:7 xs:6 kos:5 e:4 es:3 env:2 f':1 re:0
     -- p1: SubstParamsD 0 env f f'
     -- p2: HasType g e f'
     -- p3: Reflect e re
     -- p4: SlotsOk g slots xs kos es (ArgTy re : env)
     piSorts
-        [FCtx, FTy, FSlots, FTys, FRArgs, FExpr, FExprs, FArgs, FTy, FTy]
+        [FBool, FCtx, FTy, FSlots, FTys, FRArgs, FExpr, FExprs, FArgs, FTy, FTy]
         ( lpi
             (famSubstParamsD (synCon SZero) (LOVar (Succ (Succ Zero))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ Zero)))
             ( lpi
@@ -2794,7 +2794,7 @@ judgeRuleFam JSlotsField =
                     (famReflect (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ Zero))))
                     ( lpi
                         (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (loApp2 SArgsCons (loApp1 SArgTy (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))))
-                        (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (loApp2 SSlotsCons (loApp1 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 SExprsCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                        (famSlotsOk (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (loApp2 SSlotsCons (loApp2 SSField (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 SExprsCons (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
                     )
                 )
             )

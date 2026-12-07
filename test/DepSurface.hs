@@ -236,12 +236,12 @@ runNamedBeta :: foreach (sigEnv :: SigEnv) (x :: Name) (bt :: Name) (tc :: Name)
 runNamedBeta sigEnv x bt tc =
     case inspect
         (runtimeResolve sigEnv [])
-        (SEApp (SELam x (STCon bt) (SEVar x)) (SECon tc [] [])) of
+        (SEApp (SELam STMultMany x (STCon bt) (SEVar x)) (SECon tc [] [])) of
         Reveal Nothing _ -> False
         Reveal (Just r1) eq1 ->
             case surfaceStepToRSteps
                 sigEnv
-                (SEApp (SELam x (STCon bt) (SEVar x)) (SECon tc [] []))
+                (SEApp (SELam STMultMany x (STCon bt) (SEVar x)) (SECon tc [] []))
                 (substSExpr x (SECon tc [] []) (SEVar x))
                 r1
                 eq1
@@ -316,6 +316,22 @@ dhsExprCongModule =
         , "def useAbsurdCo :: (c :: Nat ~ Bool) => (([absurd Nat c] ~ Nat) => Nat) -> (([absurd Nat c] ~ Nat) => Nat) = \\~(c :: Nat ~ Bool) -> \\(g :: ([absurd Nat c] ~ Nat) => Nat) -> cast g (coArr (_ :: absurdCo (refl Nat) c c ~ refl Nat) (refl Nat));"
         ]
 
+-- | Lossless Slice 9f Phase 1 linear forms in @.dhs@: @Multiplicity@, @One@/@Many@/@MultMul@, @%1@/@%m@, @submult@/@sm*@, and @multMul@/@selMult@/@selMultR@.
+dhsLinearModule :: String
+dhsLinearModule =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat %1 -> Nat; };"
+        , "data Tag (n :: Nat) where { MkTag :: Nat %1 -> Tag n; };"
+        , "def idLin :: forall (a :: Type). a %1 -> a = /\\(a :: Type) -> \\(x %1 :: a) -> x;"
+        , "def weaken :: forall (a :: Type) (m :: Multiplicity). (a %1 -> a) -> (a %m -> a) = /\\(a :: Type) -> /\\(m :: Multiplicity) -> \\(f :: a %1 -> a) -> submult f (smOne [Unmatchable] m a a);"
+        , "def multVal :: Multiplicity = MultMul One Many;"
+        , "def useSelMult :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) => ((m1 ~ m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~(c :: (Nat %m1 -> Nat) ~ (Nat %m2 -> Nat)) -> \\(k :: (m1 ~ m2) => Nat) -> k {~ selMult c};"
+        , "def useSelMultR :: forall (m1 :: Multiplicity) (m2 :: Multiplicity). ((Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) => ((m1 ~ m2) => Nat) -> Nat = /\\(m1 :: Multiplicity) -> /\\(m2 :: Multiplicity) -> \\~R(c :: (Nat %m1 -> Nat) ~R (Nat %m2 -> Nat)) -> \\(k :: (m1 ~ m2) => Nat) -> k {~ selMultR c};"
+        , "def useMultMulCo :: forall (m :: Multiplicity). ((MultMul One m ~ MultMul One m) => Nat) -> Nat = /\\(m :: Multiplicity) -> \\(k :: (MultMul One m ~ MultMul One m) => Nat) -> k {~ multMul (refl One) (refl m)};"
+        , "def useSmAllArrTrans :: forall (a :: Type). (forall (b :: Type). (a %1 -> a) -> (b %1 -> b)) -> (forall (b :: Type). (a %1 -> a) -> (b %Many -> b)) = /\\(a :: Type) -> \\(f :: forall (b :: Type). (a %1 -> a) -> (b %1 -> b)) -> submult f (smAll [Unmatchable] (b :: Type) (smArr [Unmatchable] Many (smRefl (a %1 -> a)) (smTrans (smRefl (b %1 -> b)) (smOne [Unmatchable] Many b b))));"
+        , "def useSmPi :: (foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> (foreach (n %1 :: Nat) -> Tag n %Many -> Tag n) = \\(f :: foreach (n %1 :: Nat) -> Tag n %1 -> Tag n) -> submult f (smPi req One (n :: Nat) (smOne [Unmatchable] Many (Tag n) (Tag n)));"
+        ]
+
 -- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
 testLosslessSurfaceForms :: Bool
 testLosslessSurfaceForms =
@@ -352,7 +368,13 @@ testLosslessSurfaceForms =
         exprCongElab = case elaborateModuleBytes (strToBytes dhsExprCongModule) of
             BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
             BytesErr _ -> False
-     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab && exprCongParsed && exprCongElab
+        linearParsed = case parseFile (strToBytes dhsLinearModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        linearElab = case elaborateModuleBytes (strToBytes dhsLinearModule) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab && exprCongParsed && exprCongElab && linearParsed && linearElab
 
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]

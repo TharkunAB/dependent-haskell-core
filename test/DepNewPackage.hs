@@ -22,7 +22,7 @@ signature :: Sig
 signature =
     [ MkDecl [] [MkCon []]
     , MkNewDecl [] (TCon Zero)
-    , MkDecl [KType, KType] [MkCon [SField (TVar (Succ Zero)), SField (TVar (Succ Zero))]]
+    , MkDecl [KType, KType] [MkCon [SField TMultMany (TVar (Succ Zero)), SField TMultMany (TVar (Succ Zero))]]
     , MkNewDecl
         [KType]
         ( TExists
@@ -51,9 +51,10 @@ probe sig n param = do
         cast = ECastR (EPack src w payload) path
         body =
             ECase
+                TMultMany
                 (EVar Zero)
                 (TCon Zero)
-                [ELam (TCon Zero) (ELam (TVar (Succ (Succ Zero))) (EVar (Succ Zero)))]
+                [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ (Succ Zero))) (EVar (Succ Zero)))]
     k1 <- checkKind sig cr [] s1 KType
     k2 <- checkKind sig cr [] s2 KType
     target <- checkKind sig cr [] (TAll (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType
@@ -62,24 +63,24 @@ probe sig n param = do
     dcast <- check sig cr [] cast tgt
     dpack <- check sig cr [] (EPack src w payload) src
     ktgt <- checkKind sig cr [] tgt KType
-    generalOpening <- check sig cr [] (EUnpack tgt cast (TCon Zero) body) (TCon Zero)
-    let replayed = case eval sig ws 80 (EUnpack tgt cast (TCon Zero) body) generalOpening of
+    generalOpening <- check sig cr [] (EUnpack TMultMany tgt cast (TCon Zero) body) (TCon Zero)
+    let replayed = case eval sig ws 80 (EUnpack TMultMany tgt cast (TCon Zero) body) generalOpening of
             Evaluated result _ _ final -> result == z && derivSize final > 0
             OutOfFuel _ _ _ -> False
-    let arms = [ELam (TCon Zero) (ELam (TVar (Succ Zero)) (EVar (Succ Zero)))]
+    let arms = [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ Zero)) (EVar (Succ Zero)))]
         demand = EUnpackCase (shiftTy Zero tgt) (EVar Zero) (TCon Zero) (shiftEs (Succ Zero) arms)
-        closedDemand = ELet tgt cast demand
+        closedDemand = ELet TMultMany tgt cast demand
         loop = EFix tgt (EVar Zero)
-        captured = ELet tgt loop (ELam (TCon Zero) (shiftE Zero demand))
+        captured = ELet TMultMany tgt loop (ELam TMultMany (TCon Zero) (shiftE Zero demand))
     dd <- check sig cr [] closedDemand (TCon Zero)
-    suspended <- check sig cr [] captured (TArr unmatchableTy (TCon Zero) (TCon Zero))
+    suspended <- check sig cr [] captured (TArr unmatchableTy TMultMany (TCon Zero) (TCon Zero))
     let observing = case eval sig ws 80 closedDemand dd of
             Evaluated result _ _ final -> result == z && derivSize final > 0 && evalRTerm 80 (eraseTerm closedDemand) == Just (eraseTerm z)
             OutOfFuel _ _ _ -> False
         lazy = case eval sig ws 5 captured suspended of
-            Evaluated closure@(ELam _ _) _ _ _ -> evalRTerm 5 (eraseTerm captured) == Just (eraseTerm closure)
+            Evaluated closure@(ELam _ _ _) _ _ _ -> evalRTerm 5 (eraseTerm captured) == Just (eraseTerm closure)
             _ -> False
-        badArm = EUnpackCase tgt cast (TCon Zero) [ELam (TCon Zero) (ELam (TVar (Succ Zero)) (EVar (Succ (Succ Zero))))]
+        badArm = EUnpackCase tgt cast (TCon Zero) [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ Zero)) (EVar (Succ (Succ Zero))))]
         hidden = case check sig cr [] badArm (TCon Zero) of
             Nothing -> True
             Just _ -> False
@@ -97,7 +98,7 @@ probe sig n param = do
                                 OutOfFuel _ _ _ -> pure False
                                 Evaluated value3 _ _ dv3 ->
                                     pure (private && derivSize dv3 > 0 && w3 == w && eraseTerm e3 == eraseTerm cast && evalRTerm 80 (eraseTerm value3) == evalRTerm 80 (eraseTerm cast))
-            let opened = EUnpackPack tgt w2 e2 body
+            let opened = EUnpackPack TMultMany tgt w2 e2 body
             openedProof <- check sig cr [] opened (TCon Zero)
             case eval sig ws 80 opened openedProof of
                 Evaluated v _ _ _ ->

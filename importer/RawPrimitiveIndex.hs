@@ -87,7 +87,7 @@ checkIndices platform = do
                 term = Core.Lam argument (Core.Lit value)
                 v = mkSysLocal (fsLit "scalar") top manyDataConTy (exprType term)
             case importBindsFor platform emptyExtEnv [Core.NonRec v term] of
-                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ (ELit n))) _])
+                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ _ (ELit n))) _])
                     | expected == n, Just (Checked _ actual _) <- checkClosed sig e, actual == ty -> pure ()
                 _ -> fail "floating literal did not preserve its bits"
         rejects target kind lit reason = do
@@ -142,9 +142,9 @@ dropAlternative _ e = e
 
 -- | Count only the generated impossible branches in these unary functions.
 absurdArms :: Expr -> Int
-absurdArms (ELam _ e) = absurdArms e
-absurdArms (ELet _ _ e) = absurdArms e
-absurdArms (ECase _ _ arms) = sum (map absurdArms arms)
+absurdArms (ELam _ _ e) = absurdArms e
+absurdArms (ELet _ _ _ e) = absurdArms e
+absurdArms (ECase _ _ _ arms) = sum (map absurdArms arms)
 absurdArms (ECoLam _ _ e) = absurdArms e
 absurdArms (EAbsurd _ _) = 1
 absurdArms _ = 0

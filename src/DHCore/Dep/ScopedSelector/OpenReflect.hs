@@ -140,16 +140,16 @@ absurdConSpine eq = case eq of {}
 -- | The function types eliminated by a term application.
 type FunctionHead :: Ty -> Type
 data FunctionHead t where
-    OrdinaryArrow :: FunctionHead (TArr mf a b)
-    RetainedArrow :: FunctionHead (TPi vis a b)
+    OrdinaryArrow :: FunctionHead (TArr mf mp a b)
+    RetainedArrow :: FunctionHead (TPi vis mp a b)
 
 -- | Recover the normalized function head of a retained lambda in any context.
 retainedLambdaHeadOpen ::
-    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (a :: Ty) (body :: Expr) ->
-    HasType sig g (ELamR vis a body) t ->
+    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (mp :: Ty) (a :: Ty) (body :: Expr) ->
+    HasType sig g (ELamR vis mp a body) t ->
     FunctionHead t
-retainedLambdaHeadOpen sig g vis a body (TyLamR _ _ db) = case typeOfD sig (ERet a : g) body db of
-    Is b -> case retFunction vis a b of
+retainedLambdaHeadOpen sig g vis mp a body (TyLamR _ _ _ db) = case typeOfD sig (ERet a : g) body db of
+    Is b -> case retFunction vis mp a b of
         OrdinaryFun -> OrdinaryArrow
         RetainedFun -> RetainedArrow
 
@@ -170,17 +170,26 @@ observePackageOpen sig rt g ws lr nc _ k2 _ (ECastR pkg co) (VCastR (CRVPack v))
             tags = rOpenAllSameKind sig rt g marker ws lr nc (RCPackKind v dp kt dc)
          in VisiblePackageOpen (CastWitness v tags)
 observePackageOpen _ _ _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
-observePackageOpen sig _ g _ _ _ _ _ _ (ELamR vis a body) VLamR dt = case retainedLambdaHeadOpen sig g vis a body dt of {}
+observePackageOpen sig _ g _ _ _ _ _ _ (ELamR vis mp a body) VLamR dt = case retainedLambdaHeadOpen sig g vis mp a body dt of {}
+observePackageOpen _ _ _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
 observePackageOpen sig rt g ws lr nc _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) =
     rOpenDataNotExists sig rt g co d ts k b ws lr nc l dc
 observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMatch) (TyCastR TyMatch dc _) =
     rOpenMatchNotHead sig rt g co ws lr nc dc NMExists
+observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultOne) (TyCastR TyMultOne dc _) =
+    rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
+observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMany) (TyCastR TyMultMany dc _) =
+    rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
+observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVMultMul) (TyCastR TyMultMul{} dc _) =
+    rOpenMultNotHead sig rt g co ws lr nc dc NMuExists
 observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) =
     rOpenPrimNotHead sig rt g co ws lr nc dc NPExists
 observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) =
     rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
-observePackageOpen sig rt g ws lr nc _ _ _ (ECastR (ELamR vis a e) co) (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) =
-    case retainedLambdaHeadOpen sig g vis a e dt of
+observePackageOpen sig rt g ws lr nc _ _ _ (ECastR (ELamR vis mp a e) co) (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) =
+    case retainedLambdaHeadOpen sig g vis mp a e dt of
         OrdinaryArrow -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
         RetainedArrow -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr nc (RCSym dc)
 observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) =
@@ -189,6 +198,13 @@ observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLam
     rOpenExistsNotCoArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
 observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) =
     rOpenExistsNotCoArrR sig rt g (RCoSym co) ws lr nc (RCSym dc)
+observePackageOpen sig rt g ws lr nc _ _ _ (ECastR _ co) (VCastR (CRVSubMult eq _)) (TyCastR (TySubMult _ dsc) dc _) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+    SMOne{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
+    SMArr{} -> rOpenExistsNotArr sig rt g (RCoSym co) ws lr nc (RCSym dc)
+    SMAll{} -> rOpenExistsNotAll sig rt g (RCoSym co) ws lr nc (RCSym dc)
+    SMPi{} -> rOpenExistsNotPi sig rt g (RCoSym co) ws lr nc (RCSym dc)
 
 -- | Coercion-free primitive values have a literal observation.
 primitiveObservationOpen ::
@@ -202,29 +218,46 @@ primitiveObservationOpen ::
     Observation ELit (PrimFieldReduction sig g) e
 primitiveObservationOpen _ _ _ _ _ _ (ELit l) VLit TyLit = Observed (Is l)
 primitiveObservationOpen _ _ _ _ _ _ _ VMatch d = case d of {}
+primitiveObservationOpen _ _ _ _ _ _ _ VMultOne d = case d of {}
+primitiveObservationOpen _ _ _ _ _ _ _ VMultMany d = case d of {}
+primitiveObservationOpen _ _ _ _ _ _ _ VMultMul d = case d of {}
 primitiveObservationOpen _ _ _ _ _ _ _ VLam d = case d of {}
-primitiveObservationOpen sig _ g _ _ _ (ELamR vis a body) VLamR d = case retainedLambdaHeadOpen sig g vis a body d of {}
+primitiveObservationOpen sig _ g _ _ _ (ELamR vis mp a body) VLamR d = case retainedLambdaHeadOpen sig g vis mp a body d of {}
 primitiveObservationOpen _ _ _ _ _ _ _ VTLam d = case d of {}
 primitiveObservationOpen _ _ _ _ _ _ _ VCoLam d = case d of {}
 primitiveObservationOpen _ _ _ _ _ _ _ VCoLamR d = case d of {}
 primitiveObservationOpen _ _ _ _ _ _ _ (VPack _) d = case d of {}
+primitiveObservationOpen _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
 primitiveObservationOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 primitiveObservationOpen _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
 primitiveObservationOpen sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) = case crv of
     CRVMatch -> case dv of TyMatch -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMatchability
+    CRVMultOne -> case dv of TyMultOne -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
+    CRVMultMany -> case dv of TyMultMany -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPMult
     CRVLit -> case v of
         ELit l -> case dv of
             TyLit -> case rOpenPrimEq sig rt g rco ws lr nc d of
                 Refl -> Reduces (Is (ELit l)) (FieldDropsCast d)
     CRVLam LVLam -> case dv of TyLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case retainedLambdaHeadOpen sig g vis a body dv of
+        ELamR vis mp a body -> case retainedLambdaHeadOpen sig g vis mp a body dv of
             OrdinaryArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
             RetainedArrow -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
     CRVLam LVTLam -> case dv of TyTLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPAll
     CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArr
     CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPExists
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
+            SMArr{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
+            SMAll{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPAll
+            SMPi{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
@@ -246,6 +279,9 @@ castStepOpen ::
     RuntimeType sig g t2 ->
     OpenStepProgress sig g (ECast v co)
 castStepOpen _ _ _ _ _ _ v co VMatch _ _ _ = OSNext (ECastR v (RCoSub co)) SCastMatch
+castStepOpen _ _ _ _ _ _ v co VMultOne _ _ _ = OSNext (ECastR v (RCoSub co)) SCastMultOne
+castStepOpen _ _ _ _ _ _ v co VMultMany _ _ _ = OSNext (ECastR v (RCoSub co)) SCastMultMany
+castStepOpen _ _ _ _ _ _ v co VMultMul _ _ _ = OSNext (ECastR v (RCoSub co)) SCastMultMul
 castStepOpen _ _ _ _ _ _ v co VLit _ _ _ = OSNext (ECastR v (RCoSub co)) SCastLit
 castStepOpen _ _ _ _ _ _ v co VLam _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVLam)
 castStepOpen _ _ _ _ _ _ v co VLamR _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVLamR)
@@ -253,6 +289,7 @@ castStepOpen _ _ _ _ _ _ v co VTLam _ _ _ = OSNext (ECastR v (RCoSub co)) (SCast
 castStepOpen _ _ _ _ _ _ v co VCoLam _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVCoLam)
 castStepOpen _ _ _ _ _ _ v co VCoLamR _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVCoLamR)
 castStepOpen _ _ _ _ _ _ v co (VPack vp) _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastPack vp)
+castStepOpen _ _ _ _ _ _ v co (VSubMult eq vv) _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastSubMult eq vv)
 castStepOpen _ _ _ _ _ _ v co (VCastR _) _ _ _ = case v of
     ECastR v0 rco -> OSNext (ECastR v0 (RCoTrans rco (RCoSub co))) SCastNomR
 castStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
@@ -308,6 +345,11 @@ castRConStepOpen ::
     OpenStepProgress sig g (ECastR (ECon d j ts ord xs kos es) rco)
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco TMatchability l drco KMatchability _ =
     rOpenDataNotMatch sig rt g rco d ts ws lr nc l drco
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco TMultiplicity l drco KMultiplicity _ =
+    rOpenDataNotMult sig rt g rco d ts ws lr nc l drco
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ TMultOne _ _ kt _ = case kt of {}
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ TMultMany _ _ kt _ = case kt of {}
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TMultMul _ _) _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (THidden _) _ drco (KHidden _ _) ready = OSDone (VCastR (CRVCast ready drco Refl))
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TFam _ _) _ drco (KFamily _ _) ready = OSDone (VCastR (CRVCast ready drco Refl))
 castRConStepOpen sig rt g ws lr nc d j ts ord xs kos es rco (TCon d2) l drco (KCon l2) ready =
@@ -321,15 +363,15 @@ castRConStepOpen sig rt g ws lr nc d j ts ord xs kos es rco (TApp f a) l drco kt
         OFSCast eqCast -> OSDone (VCastR (CRVCast ready drco (tConSpineAccCast f [] [a] eqCast)))
         OFSVar x ts2' Refl -> case applyTyArgsAppend (TVar x) ts2' [a] of
             Refl -> rOpenDataNotVarApp sig rt g rco d ts x (appendTys ts2' [a]) ws lr nc l drco
-castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TArr _ a b) l drco (KArrPrim _ _) _ =
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TArr _ _ a b) l drco (KArrPrim _ _ _) _ =
     rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
-castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TArr _ a b) l drco (KArr _ _ _) _ =
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TArr _ _ a b) l drco (KArr _ _ _ _) _ =
     rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TAll _ k b) l drco (KAll _ _ _) _ =
     rOpenDataNotAll sig rt g rco d ts k b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TExists _ k b) l drco (KExists _ _) _ =
     rOpenDataNotExists sig rt g rco d ts k b ws lr nc l drco
-castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TPi _ a b) l drco (KPi _ _ _) _ =
+castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TPi _ _ a b) l drco (KPi _ _ _ _) _ =
     rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArr t1 t2 b) l drco (KCoArr _ _ _) _ =
     rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr nc l drco
@@ -356,6 +398,9 @@ castRStepOpen ::
     RuntimeType sig g t2 ->
     OpenStepProgress sig g (ECastR v rco)
 castRStepOpen _ _ _ _ _ _ _ _ VMatch _ _ _ = OSDone (VCastR CRVMatch)
+castRStepOpen _ _ _ _ _ _ _ _ VMultOne _ _ _ = OSDone (VCastR CRVMultOne)
+castRStepOpen _ _ _ _ _ _ _ _ VMultMany _ _ _ = OSDone (VCastR CRVMultMany)
+castRStepOpen _ _ _ _ _ _ _ _ VMultMul _ _ _ = OSDone (VCastR CRVMultMul)
 castRStepOpen _ _ _ _ _ _ _ _ VLit _ _ _ = OSDone (VCastR CRVLit)
 castRStepOpen _ _ _ _ _ _ _ _ VLam _ _ _ = OSDone (VCastR (CRVLam LVLam))
 castRStepOpen _ _ _ _ _ _ _ _ VLamR _ _ _ = OSDone (VCastR (CRVLam LVLamR))
@@ -363,6 +408,7 @@ castRStepOpen _ _ _ _ _ _ _ _ VTLam _ _ _ = OSDone (VCastR (CRVLam LVTLam))
 castRStepOpen _ _ _ _ _ _ _ _ VCoLam _ _ _ = OSDone (VCastR (CRVLam LVCoLam))
 castRStepOpen _ _ _ _ _ _ _ _ VCoLamR _ _ _ = OSDone (VCastR (CRVLam LVCoLamR))
 castRStepOpen _ _ _ _ _ _ _ _ (VPack vp) _ _ _ = OSDone (VCastR (CRVPack vp))
+castRStepOpen _ _ _ _ _ _ _ _ (VSubMult eq vv) _ _ _ = OSDone (VCastR (CRVSubMult eq vv))
 castRStepOpen _ _ _ _ _ _ v r2 (VCastR _) _ _ _ = case v of
     ECastR v0 r1 -> OSNext (ECastR v0 (RCoTrans r1 r2)) SCastRTrans
 castRStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco PrimitiveResult =
@@ -404,7 +450,7 @@ strictFieldRValueOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) read
 strictFieldRValueOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) ready = case ready of
     ReadyErased _ r' -> skipErased EraseCo (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
     ReadyLazy l _ -> disjointFields EraseCo l
-strictFieldRValueOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) ready = case ready of
+strictFieldRValueOpen sig rt g ws lr nc (SField _ _ : slots) (e : es) (SlotsField _ rest) ready = case ready of
     ReadyLazy _ r' -> skipLazy e LazyTm (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
     ReadyErased er _ -> disjointFields er LazyTm
 strictFieldRValueOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) ready = case ready of
@@ -430,9 +476,12 @@ progressRValueOpen ::
     OpenStepProgress sig g e
 progressRValueOpen _ _ _ _ _ _ (EVar _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EMatch _) TyMatch _ = OSDone VMatch
+progressRValueOpen _ _ _ _ _ _ EMultOne TyMultOne _ = OSDone VMultOne
+progressRValueOpen _ _ _ _ _ _ EMultMany TyMultMany _ = OSDone VMultMany
+progressRValueOpen _ _ _ _ _ _ (EMultMul _ _) TyMultMul{} _ = OSDone VMultMul
 progressRValueOpen _ _ _ _ _ _ (ELit _) TyLit _ = OSDone VLit
-progressRValueOpen _ _ _ _ _ _ (ELam _ _) _ _ = OSDone VLam
-progressRValueOpen _ _ _ _ _ _ (ELamR _ _ _) _ _ = OSDone VLamR
+progressRValueOpen _ _ _ _ _ _ (ELam _ _ _) _ _ = OSDone VLam
+progressRValueOpen _ _ _ _ _ _ (ELamR _ _ _ _) _ _ = OSDone VLamR
 progressRValueOpen _ _ _ _ _ _ (ETLam _ _) _ _ = OSDone VTLam
 progressRValueOpen _ _ _ _ _ _ (ECoLam _ _ _) _ _ = OSDone VCoLam
 progressRValueOpen _ _ _ _ _ _ (ECoLamR _ _ _) _ _ = OSDone VCoLamR
@@ -474,6 +523,21 @@ progressRValueOpen sig rt g ws lr nc (ECastR e rco) (TyCastRPrim de drco) rv =
             OSDone v -> castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult
         IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
         IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
+progressRValueOpen sig rt g ws lr nc (ESubMult e sc) (TySubMult de _) rv = case sc of
+    SMCoRefl _ -> OSNext e SSubMultRefl
+    SMCoTrans c1 c2 -> OSNext (ESubMult (ESubMult e c1) c2) SSubMultTrans
+    SMCoOne _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> OSDone (VSubMult Refl v)
+    SMCoArr _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> OSDone (VSubMult Refl v)
+    SMCoAll _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> OSDone (VSubMult Refl v)
+    SMCoPi _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> OSDone (VSubMult Refl v)
 progressRValueOpen sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cur) (TyPrivateField trk _ _ dq _) rv =
     case progressRValueOpen sig rt g ws lr nc cur dq rv of
         OSNext q' st -> OSNext (EPrivateField schema orig q') (SSuspendScrut st)
@@ -497,16 +561,16 @@ progressRValueOpen _ _ _ _ _ _ (EApp _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ETApp _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECoApp _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECoAppR _ _) _ rv = case rv of {}
-progressRValueOpen _ _ _ _ _ _ (EUnpack _ _ _ _) _ rv = case rv of {}
-progressRValueOpen _ _ _ _ _ _ (EUnpackPack _ _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (EUnpack _ _ _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (EUnpackPack _ _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EUnpackCase _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EUnpackNested _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EObservedCase _ _ _ _ _) _ rv = case rv of {}
-progressRValueOpen _ _ _ _ _ _ (ECase _ _ _) _ rv = case rv of {}
-progressRValueOpen _ _ _ _ _ _ (ECaseR _ _ _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (ECase _ _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (ECaseR _ _ _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECaseLit _ _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECaseMatch _ _ _ _) _ rv = case rv of {}
-progressRValueOpen _ _ _ _ _ _ (ELet _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (ELet _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EFix _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EAbsurd _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ETy _) d _ = case d of {}
@@ -522,14 +586,24 @@ appStepOpen ::
     Value sig g f ->
     HasType sig g f t ->
     OpenStepProgress sig g (EApp f e)
-appStepOpen _ _ _ _ _ _ (ELam _ body) e _ VLam _ = OSNext (substE Zero (termRepl e) body) SBeta
-appStepOpen _ _ _ _ _ _ (ELamR _ _ body) e _ VLamR _ = OSNext (substE Zero (termRepl e) body) SBetaR
+appStepOpen _ _ _ _ _ _ (ELam _ _ body) e _ VLam _ = OSNext (substE Zero (termRepl e) body) SBeta
+appStepOpen _ _ _ _ _ _ (ELamR _ _ _ body) e _ VLamR _ = OSNext (substE Zero (termRepl e) body) SBetaR
 appStepOpen _ _ _ _ _ _ _ _ target VTLam TyTLam{} = case target of {}
 appStepOpen _ _ _ _ _ _ _ _ target VCoLam TyCoLam{} = case target of {}
 appStepOpen _ _ _ _ _ _ _ _ target VCoLamR TyCoLamR{} = case target of {}
 appStepOpen _ _ _ _ _ _ _ _ target (VPack _) TyPack{} = case target of {}
 appStepOpen _ _ _ _ _ _ _ _ target VMatch TyMatch = case target of {}
+appStepOpen _ _ _ _ _ _ _ _ target VMultOne TyMultOne = case target of {}
+appStepOpen _ _ _ _ _ _ _ _ target VMultMany TyMultMany = case target of {}
+appStepOpen _ _ _ _ _ _ _ _ target VMultMul TyMultMul{} = case target of {}
 appStepOpen _ _ _ _ _ _ _ _ target VLit TyLit = case target of {}
+appStepOpen _ _ _ _ _ _ (ESubMult v sc) e target (VSubMult eq vv) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+    SMAll{} -> case target of {}
+    SMOne{} -> case sc of SMCoOne _ _ _ _ -> OSNext (EApp v e) (SSubMultAppOne vv)
+    SMArr{} -> case sc of SMCoArr _ _ sc1 sc2 -> OSNext (ESubMult (EApp v (ESubMult e sc1)) sc2) (SSubMultAppArr vv)
+    SMPi{} -> case sc of SMCoPi _ _ _ sc2 -> OSNext (ESubMult (EApp v e) (substSubMultCo Zero (termRepl e) sc2)) (SSubMultAppPi vv)
 appStepOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ target (VCon _) TyCon{} = case target of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
     RetainedArrow -> absurdConSpine (tConSpineConApp d ts)
@@ -540,22 +614,34 @@ appStepOpen sig rt g ws lr nc (ECastR v rco) e target (VCastR crv) (TyCastR dv d
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
             Is2 (TAll _ k b1) t2 -> case target of
-                OrdinaryArrow -> case t2 of TArr _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr nc (RCSym drco)
-                RetainedArrow -> case t2 of TPi _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr nc drco
+                OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr nc (RCSym drco)
+                RetainedArrow -> case t2 of TPi _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr nc drco
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
             Is2 (TCoArr x y b1) t2 -> case target of
-                OrdinaryArrow -> case t2 of TArr _ a b -> rOpenArrNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
-                RetainedArrow -> case t2 of TPi _ a b -> rOpenPiNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
+                OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenArrNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
+                RetainedArrow -> case t2 of TPi _ _ a b -> rOpenPiNotCoArr sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case rcoEnds sig g rco drco of
             Is2 (TCoArrR x y b1) t2 -> case target of
-                OrdinaryArrow -> case t2 of TArr _ a b -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
-                RetainedArrow -> case t2 of TPi _ a b -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
+                OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
+                RetainedArrow -> case t2 of TPi _ _ a b -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a b x y b1 ws lr nc (RCSym drco)
     CRVMatch -> case dv of
         TyMatch -> case target of
             OrdinaryArrow -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMArr
             RetainedArrow -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMPi
+    CRVMultOne -> case dv of
+        TyMultOne -> case target of
+            OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
+            RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
+    CRVMultMany -> case dv of
+        TyMultMany -> case target of
+            OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
+            RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
+    CRVMultMul -> case dv of
+        TyMultMul{} -> case target of
+            OrdinaryArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuArr
+            RetainedArrow -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuPi
     CRVLit -> case dv of
         TyLit -> case target of
             OrdinaryArrow -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPArr
@@ -564,18 +650,29 @@ appStepOpen sig rt g ws lr nc (ECastR v rco) e target (VCastR crv) (TyCastR dv d
         TyPack{} -> case target of
             OrdinaryArrow -> rOpenExistsNotArr sig rt g rco ws lr nc drco
             RetainedArrow -> rOpenExistsNotPi sig rt g rco ws lr nc drco
+    CRVSubMult eq vv -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> OSNext (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppSM FSMOne vv)
+            SMArr{} -> OSNext (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppSM FSMArr vv)
+            SMPi{} -> OSNext (ECastR (EApp v (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e)) (SPushRAppSM FSMPi vv)
+            SMAll{} -> case rcoEnds sig g rco drco of
+                Is2 (TAll _ k b1) t2 -> case target of
+                    OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenArrNotAll sig rt g (RCoSym rco) a b k b1 ws lr nc (RCSym drco)
+                    RetainedArrow -> case t2 of TPi _ _ a b -> rOpenAllNotPi sig rt g rco k b1 a b ws lr nc drco
     CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ t2 -> case target of
-                    OrdinaryArrow -> case t2 of TArr _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
-                    RetainedArrow -> case t2 of TPi _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
+                    OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
+                    RetainedArrow -> case t2 of TPi _ _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
     CRVCast _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ t2 -> case target of
-                    OrdinaryArrow -> case t2 of TArr _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
-                    RetainedArrow -> case t2 of TPi _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
+                    OrdinaryArrow -> case t2 of TArr _ _ a b -> rOpenDataNotArr sig rt g rco d ts a b ws lr nc l drco
+                    RetainedArrow -> case t2 of TPi _ _ a b -> rOpenDataNotPi sig rt g rco d ts a b ws lr nc l drco
 
 -- | Type application of a value in a coercion-free context.
 tappStepOpen ::
@@ -591,13 +688,20 @@ tappStepOpen ::
 tappStepOpen _ _ _ _ _ _ e t VTLam _ = case e of
     ETLam _ body -> OSNext (substE Zero (typeRepl t) body) STBeta
 tappStepOpen _ _ _ _ _ _ _ _ VLam d = case d of {}
-tappStepOpen sig _ g _ _ _ (ELamR vis a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis a body d of {}
+tappStepOpen sig _ g _ _ _ (ELamR vis mp a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis mp a body d of {}
 tappStepOpen _ _ _ _ _ _ _ _ VCoLam d = case d of {}
 tappStepOpen _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
 tappStepOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 tappStepOpen _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
 tappStepOpen _ _ _ _ _ _ _ _ VMatch d = case d of {}
+tappStepOpen _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+tappStepOpen _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+tappStepOpen _ _ _ _ _ _ _ _ VMultMul d = case d of {}
 tappStepOpen _ _ _ _ _ _ _ _ VLit d = case d of {}
+tappStepOpen _ _ _ _ _ _ (ESubMult v sc) t (VSubMult eq vv) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+    SMAll{} -> case sc of SMCoAll _ _ sc2 -> OSNext (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc2)) (SSubMultTApp vv)
 tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVTLam -> case dv of
         TyTLam wk _ _ -> case v of
@@ -613,13 +717,13 @@ tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _)
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
-                ArrParts _ a1 b1 -> case allParts (Is u2) of
+                ArrParts _ _ a1 b1 -> case allParts (Is u2) of
                     AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case rcoEnds sig g rco drco of
-            Is2 u1 (TAll _ k2 b2) -> case retainedLambdaHeadOpen sig g vis a body dv of
-                OrdinaryArrow -> case u1 of TArr _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
-                RetainedArrow -> case u1 of TPi _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr nc (RCSym drco)
+        ELamR vis mp a body -> case rcoEnds sig g rco drco of
+            Is2 u1 (TAll _ k2 b2) -> case retainedLambdaHeadOpen sig g vis mp a body dv of
+                OrdinaryArrow -> case u1 of TArr _ _ a1 b1 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+                RetainedArrow -> case u1 of TPi _ _ a1 b1 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr nc (RCSym drco)
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case coArrParts (Is u1) of
@@ -631,8 +735,35 @@ tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _)
                 RCoArrParts t1' t2' b1 -> case allParts (Is u2) of
                     AllParts _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 t1' t2' b1 ws lr nc (RCSym drco)
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMAll
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuAll
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPAll
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotAll sig rt g rco ws lr nc drco
+    CRVSubMult eq vv -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case allParts (Is u2) of
+                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+            SMArr{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case allParts (Is u2) of
+                        AllParts _ k2 b2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 b2 ws lr nc drco
+            SMPi{} -> case rcoEnds sig g rco drco of
+                Is2 (TPi _ _ a1 b1) (TAll _ k2 b2) -> rOpenAllNotPi sig rt g (RCoSym rco) k2 b2 a1 b1 ws lr nc (RCSym drco)
+            SMAll _ wk _ _ _ -> case v of
+                ESubMult _ (SMCoAll _ (KUnboxed _) _) -> case wk of {}
+                ESubMult _ (SMCoAll _ KType _) -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
+                    SKType -> OSNext (ECastR (ETApp v t) (RCoInst rco t)) (SPushRTAppSM vv drco)
+                ESubMult _ (SMCoAll _ (KTy _) _) -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
+                    SKTy -> OSNext (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppKSM vv drco)
+                ESubMult _ (SMCoAll _ (KFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
+                    SKFun -> OSNext (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArrSM vv SHKFun drco)
+                ESubMult _ (SMCoAll _ (KCoFun _ _ _) _) -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
+                    SKCoFun -> OSNext (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArrSM vv SHKCoFun drco)
     CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
@@ -658,26 +789,32 @@ coappStepOpen ::
 coappStepOpen _ _ _ _ _ _ f co VCoLam _ = case f of
     ECoLam _ _ body -> OSNext (substE Zero (coerRepl co) body) SCoBeta
 coappStepOpen _ _ _ _ _ _ _ _ VLam d = case d of {}
-coappStepOpen sig _ g _ _ _ (ELamR vis a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis a body d of {}
+coappStepOpen sig _ g _ _ _ (ELamR vis mp a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis mp a body d of {}
 coappStepOpen _ _ _ _ _ _ _ _ VTLam d = case d of {}
 coappStepOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 coappStepOpen _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
 coappStepOpen _ _ _ _ _ _ _ _ VMatch d = case d of {}
+coappStepOpen _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+coappStepOpen _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+coappStepOpen _ _ _ _ _ _ _ _ VMultMul d = case d of {}
 coappStepOpen _ _ _ _ _ _ _ _ VLit d = case d of {}
 coappStepOpen _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+coappStepOpen _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
 coappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLam ->
         OSNext (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co)) SPushRCoApp
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
-                ArrParts _ a1 b1 -> case coArrParts (Is u2) of
+                ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
                     CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case rcoEnds sig g rco drco of
-            Is2 u1 (TCoArr v1 v2 b2) -> case retainedLambdaHeadOpen sig g vis a body dv of
-                OrdinaryArrow -> case u1 of TArr _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
-                RetainedArrow -> case u1 of TPi _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+        ELamR vis mp a body -> case rcoEnds sig g rco drco of
+            Is2 u1 (TCoArr v1 v2 b2) -> case retainedLambdaHeadOpen sig g vis mp a body dv of
+                OrdinaryArrow -> case u1 of TArr _ _ a1 b1 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                RetainedArrow -> case u1 of TPi _ _ a1 b1 -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case allParts (Is u1) of
@@ -685,8 +822,29 @@ coappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco 
                     CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr nc (RCSym drco)
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArr
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArr
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArr
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArr sig rt g rco ws lr nc drco
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
+                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+            SMArr{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case coArrParts (Is u2) of
+                        CoArrParts v1 v2 b2 -> rOpenArrNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+            SMAll{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case allParts (Is u1) of
+                    AllParts _ k1 b1 -> case coArrParts (Is u2) of
+                        CoArrParts v1 v2 b2 -> rOpenAllNotCoArr sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
+            SMPi{} -> case rcoEnds sig g rco drco of
+                Is2 (TPi _ _ a1 b1) (TCoArr v1 v2 b2) -> rOpenPiNotCoArr sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
@@ -712,26 +870,32 @@ rcoappStepOpen ::
 rcoappStepOpen _ _ _ _ _ _ f co VCoLamR _ = case f of
     ECoLamR _ _ body -> OSNext (substE Zero (repRepl co) body) SCoBetaR
 rcoappStepOpen _ _ _ _ _ _ _ _ VLam d = case d of {}
-rcoappStepOpen sig _ g _ _ _ (ELamR vis a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis a body d of {}
+rcoappStepOpen sig _ g _ _ _ (ELamR vis mp a body) _ VLamR d = case retainedLambdaHeadOpen sig g vis mp a body d of {}
 rcoappStepOpen _ _ _ _ _ _ _ _ VTLam d = case d of {}
 rcoappStepOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 rcoappStepOpen _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
 rcoappStepOpen _ _ _ _ _ _ _ _ VMatch d = case d of {}
+rcoappStepOpen _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+rcoappStepOpen _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+rcoappStepOpen _ _ _ _ _ _ _ _ VMultMul d = case d of {}
 rcoappStepOpen _ _ _ _ _ _ _ _ VLit d = case d of {}
 rcoappStepOpen _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+rcoappStepOpen _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
 rcoappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco _) = case crv of
     CRVLam LVCoLamR ->
         OSNext (ECastR (ECoAppR v (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co)) SPushRCoAppR
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
-                ArrParts _ a1 b1 -> case rcoArrParts (Is u2) of
+                ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
                     RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case rcoEnds sig g rco drco of
-            Is2 u1 (TCoArrR v1 v2 b2) -> case retainedLambdaHeadOpen sig g vis a body dv of
-                OrdinaryArrow -> case u1 of TArr _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
-                RetainedArrow -> case u1 of TPi _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+        ELamR vis mp a body -> case rcoEnds sig g rco drco of
+            Is2 u1 (TCoArrR v1 v2 b2) -> case retainedLambdaHeadOpen sig g vis mp a body dv of
+                OrdinaryArrow -> case u1 of TArr _ _ a1 b1 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+                RetainedArrow -> case u1 of TPi _ _ a1 b1 -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case allParts (Is u1) of
@@ -739,8 +903,29 @@ rcoappStepOpen sig rt g ws lr nc (ECastR v rco) co (VCastR crv) (TyCastR dv drco
                     RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
     CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenCoArrRoles sig rt g rco ws lr nc drco
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArrR
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc drco NMuCoArrR
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArrR sig rt g rco ws lr nc drco
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
+                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+            SMArr{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case arrParts (Is u1) of
+                    ArrParts _ _ a1 b1 -> case rcoArrParts (Is u2) of
+                        RCoArrParts v1 v2 b2 -> rOpenArrNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
+            SMAll{} -> case rcoEnds sig g rco drco of
+                Is2 u1 u2 -> case allParts (Is u1) of
+                    AllParts _ k1 b1 -> case rcoArrParts (Is u2) of
+                        RCoArrParts v1 v2 b2 -> rOpenAllNotCoArrR sig rt g rco k1 b1 v1 v2 b2 ws lr nc drco
+            SMPi{} -> case rcoEnds sig g rco drco of
+                Is2 (TPi _ _ a1 b1) (TCoArrR v1 v2 b2) -> rOpenPiNotCoArrR sig rt g rco a1 b1 v1 v2 b2 ws lr nc drco
     CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
@@ -765,28 +950,45 @@ matchStepOpen ::
     OpenStepProgress sig g (ECaseMatch e r m u)
 matchStepOpen _ _ _ _ _ _ (EMatch Matchable) m _ VMatch TyMatch = OSNext m SCaseMatchM
 matchStepOpen _ _ _ _ _ _ (EMatch Unmatchable) _ u VMatch TyMatch = OSNext u SCaseMatchU
+matchStepOpen _ _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+matchStepOpen _ _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+matchStepOpen _ _ _ _ _ _ _ _ _ VMultMul d = case d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ VLit d = case d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ VLam d = case d of {}
-matchStepOpen sig _ g _ _ _ (ELamR vis a body) _ _ VLamR d = case retainedLambdaHeadOpen sig g vis a body d of {}
+matchStepOpen sig _ g _ _ _ (ELamR vis mp a body) _ _ VLamR d = case retainedLambdaHeadOpen sig g vis mp a body d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ VTLam d = case d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ VCoLam d = case d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
 matchStepOpen _ _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+matchStepOpen _ _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
 matchStepOpen _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 matchStepOpen sig rt g ws lr nc (ECastR v rco) m u (VCastR crv) (TyCastR dv d _) = case crv of
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc d NPMatchability
     CRVMatch -> case v of
         EMatch Matchable -> OSNext m SCaseMatchCastM
         EMatch Unmatchable -> OSNext u SCaseMatchCastU
+    CRVMultOne -> case dv of TyMultOne -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
+    CRVMultMany -> case dv of TyMultMany -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenMultNotHead sig rt g rco ws lr nc d NMuMatchability
     CRVLam LVLam -> case dv of TyLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case retainedLambdaHeadOpen sig g vis a body dv of
+        ELamR vis mp a body -> case retainedLambdaHeadOpen sig g vis mp a body dv of
             OrdinaryArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
             RetainedArrow -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMPi
     CRVLam LVTLam -> case dv of TyTLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMAll
     CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArr
     CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMExists
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
+            SMArr{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMArr
+            SMAll{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMAll
+            SMPi{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMPi
     CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
     CRVCast _ _ _ -> case v of
@@ -823,11 +1025,11 @@ castRNotDataOpen ::
     OpenStepProgress sig g e
 castRNotDataOpen sig rt g ws lr nc v rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVLam -> case dv of
-        TyLam{} -> case u1 of TArr _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
+        TyLam{} -> case u1 of TArr _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
     CRVLam LVLamR -> case v of
-        ELamR vis a body -> case retainedLambdaHeadOpen sig g vis a body dv of
-            OrdinaryArrow -> case u1 of TArr _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
-            RetainedArrow -> case u1 of TPi _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
+        ELamR vis mp a body -> case retainedLambdaHeadOpen sig g vis mp a body dv of
+            OrdinaryArrow -> case u1 of TArr _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
+            RetainedArrow -> case u1 of TPi _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case u1 of TAll _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr nc l (RCSym drco)
     CRVLam LVCoLam -> case dv of
@@ -835,9 +1037,20 @@ castRNotDataOpen sig rt g ws lr nc v rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVCoLamR -> case dv of
         TyCoLamR{} -> case u1 of TCoArrR t1' t2' b1 -> rOpenDataNotCoArrR sig rt g (RCoSym rco) d2 ts2 t1' t2' b1 ws lr nc l (RCSym drco)
     CRVMatch -> case dv of TyMatch -> rOpenDataNotMatch sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco)
+    CRVMultOne -> case dv of TyMultOne -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco)
+    CRVMultMany -> case dv of TyMultMany -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco)
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenDataNotMult sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco)
     CRVLit -> case dv of TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d2 ts2 ws lr nc l (RCSym drco)
     CRVPack _ -> case dv of
         TyPack{} -> case u1 of TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d2 ts2 k b ws lr nc l (RCSym drco)
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> case u1 of TArr _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
+            SMArr{} -> case u1 of TArr _ _ a1 b1 -> rOpenDataNotArr sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
+            SMAll{} -> case u1 of TAll _ k1 b1 -> rOpenDataNotAll sig rt g (RCoSym rco) d2 ts2 k1 b1 ws lr nc l (RCSym drco)
+            SMPi{} -> case u1 of TPi _ _ a1 b1 -> rOpenDataNotPi sig rt g (RCoSym rco) d2 ts2 a1 b1 ws lr nc l (RCSym drco)
     CRVNew _ neq drco1 eq1 -> case rcoUnique drco1 drco of
         Eq2 Refl Refl -> case dv of
             TyCon l0 _ ka0 _ -> case conPartsKArgs l0 (Is u1) ka0 of
@@ -856,32 +1069,42 @@ caseStepOpen ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    foreach (d :: Nat) (ts :: List Ty) (e :: Expr) (r :: Ty) (alts :: List Expr) ->
+    foreach (q :: Ty) (d :: Nat) (ts :: List Ty) (e :: Expr) (r :: Ty) (alts :: List Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d ts) ->
     Lookup sig d (MkDecl ks cs) ->
-    AltsOk sig g alts cs ts r ->
-    OpenStepProgress sig g (ECase e r alts)
-caseStepOpen _ _ _ _ _ _ d ts e _ alts (VCon ready) (TyCon l' lc _ _) l ok = case e of
+    AltsOk sig g q alts cs ts r ->
+    OpenStepProgress sig g (ECase q e r alts)
+caseStepOpen _ _ _ _ _ _ _ d ts e _ alts (VCon ready) (TyCon l' lc _ _) l ok = case e of
     ECon d' _ ts' ord xs kos es -> case tConSpineConApp d ts of
         Refl -> case tConSpineConApp d' ts' of
             Refl -> case lookupUnique l l' of
                 Refl -> case pickAlt alts ok lc of
                     Picked alt la -> OSNext (applyOrd ord alt xs kos es) (SCase ready la)
-caseStepOpen sig rt g ws lr nc d ts e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
+caseStepOpen sig rt g ws lr nc _ d ts e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
         Is2 u1 _ -> castRNotDataOpen sig rt g ws lr nc v rco u1 d ts crv dv drco l
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen sig _ g _ _ _ d ts (ELamR vis a body) _ _ VLamR dt _ _ = case retainedLambdaHeadOpen sig g vis a body dt of
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VMultOne TyMultOne _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VMultMany TyMultMany _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VMultMul TyMultMul{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+    SMOne{} -> absurdConSpine (tConSpineConApp d ts)
+    SMArr{} -> absurdConSpine (tConSpineConApp d ts)
+    SMAll{} -> absurdConSpine (tConSpineConApp d ts)
+    SMPi{} -> absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen sig _ g _ _ _ _ d ts (ELamR vis mp a body) _ _ VLamR dt _ _ = case retainedLambdaHeadOpen sig g vis mp a body dt of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
     RetainedArrow -> absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VCoLam TyCoLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseStepOpen _ _ _ _ _ _ d ts _ _ _ VCoLamR TyCoLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VCoLam TyCoLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStepOpen _ _ _ _ _ _ _ d ts _ _ _ VCoLamR TyCoLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 
 -- | Retained match step on a value in a coercion-free context.
 caseRStepOpen ::
@@ -890,13 +1113,13 @@ caseRStepOpen ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    foreach (d :: Nat) (ts :: List Ty) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    foreach (q :: Ty) (d :: Nat) (ts :: List Ty) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
     Value sig g e ->
     HasType sig g e (tConApp d ts) ->
     Lookup sig d (MkDecl ks cs) ->
-    AltsROk sig g alts cs ts i d j0 r ->
-    OpenStepProgress sig g (ECaseR i e co r alts)
-caseRStepOpen _ _ _ _ _ _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
+    AltsROk sig g q alts cs ts i d j0 r ->
+    OpenStepProgress sig g (ECaseR q i e co r alts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
     ECon d' _ ts' ord [] [] es -> case dty of
         TyCon l' lc _ _ -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
@@ -915,20 +1138,30 @@ caseRStepOpen _ _ _ _ _ _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
                 Refl -> case lookupUnique l l' of
                     Refl -> case altsRVanilla ok lc of
                         IsVanilla fo -> slotsNoEq fo slotsOk
-caseRStepOpen sig rt g ws lr nc d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
+caseRStepOpen sig rt g ws lr nc _ d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
         Is2 u1 _ -> castRNotDataOpen sig rt g ws lr nc v rco u1 d ts crv dv drco l
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen sig _ g _ _ _ d ts _ (ELamR vis a body) _ _ _ VLamR dt _ _ = case retainedLambdaHeadOpen sig g vis a body dt of
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VMultOne TyMultOne _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VMultMany TyMultMany _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VMultMul TyMultMul{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+    SMOne{} -> absurdConSpine (tConSpineConApp d ts)
+    SMArr{} -> absurdConSpine (tConSpineConApp d ts)
+    SMAll{} -> absurdConSpine (tConSpineConApp d ts)
+    SMPi{} -> absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen sig _ g _ _ _ _ d ts _ (ELamR vis mp a body) _ _ _ VLamR dt _ _ = case retainedLambdaHeadOpen sig g vis mp a body dt of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
     RetainedArrow -> absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VCoLam TyCoLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
-caseRStepOpen _ _ _ _ _ _ d ts _ _ _ _ _ VCoLamR TyCoLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VCoLam TyCoLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStepOpen _ _ _ _ _ _ _ d ts _ _ _ _ _ VCoLamR TyCoLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 
 -- | Package case step on a value in a coercion-free context.
 openPackageCaseOpen ::
@@ -942,12 +1175,12 @@ openPackageCaseOpen ::
     OpenStepProgress sig g (EUnpackCase (TExists h k2 b2) p r arms)
 openPackageCaseOpen sig rt g ws lr nc h k2 b2 p r arms value d =
     case observePackageOpen sig rt g ws lr nc h k2 b2 p value d of
-        VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v)
+        VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase TMultMany e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v)
         VisiblePackageOpen (CastWitness v tags) -> case p of
             ECastR (EPack source w e) gamma -> case d of
                 TyCastR TyPack{} _ _ -> case source of
                     TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
-                        Is2 w2 e2 -> OSNext (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v tags)
+                        Is2 w2 e2 -> OSNext (ECase TMultMany e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v tags)
 
 -- | Nested package case step on a value in a coercion-free context.
 openNestedPackageOpen ::
@@ -989,7 +1222,7 @@ strictFieldRStepOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) fs =
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
 strictFieldRStepOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) fs =
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
-strictFieldRStepOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) fs = case pastLazy LazyTm fs of
+strictFieldRStepOpen sig rt g ws lr nc (SField _ _ : slots) (e : es) (SlotsField _ rest) fs = case pastLazy LazyTm fs of
     LazyTail fs' -> skipLazy e LazyTm (strictFieldRStepOpen sig rt g ws lr nc slots es rest fs')
 strictFieldRStepOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) fs = case fs of
     FieldHere rsE -> case progressRStepOpen sig rt g ws lr nc e de rsE of
@@ -1017,19 +1250,24 @@ progressRStepOpen ::
     OpenStepProgress sig g e
 progressRStepOpen _ _ _ _ _ _ (EVar _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (EMatch _) _ (RSConField fs) = case fs of {}
+progressRStepOpen _ _ _ _ _ _ EMultOne _ (RSConField fs) = case fs of {}
+progressRStepOpen _ _ _ _ _ _ EMultMany _ (RSConField fs) = case fs of {}
+progressRStepOpen _ _ _ _ _ _ (EMultMul _ _) _ (RSConField fs) = case pastLazy LazyTm fs of
+    LazyTail fs1 -> case pastLazy LazyTm fs1 of
+        LazyTail fs2 -> case fs2 of {}
 progressRStepOpen _ _ _ _ _ _ (ELit _) _ rs = case rs of {}
-progressRStepOpen _ _ _ _ _ _ (ELam _ _) _ rs = case rs of {}
-progressRStepOpen _ _ _ _ _ _ (ELamR _ _ _) _ rs = case rs of {}
+progressRStepOpen _ _ _ _ _ _ (ELam _ _ _) _ rs = case rs of {}
+progressRStepOpen _ _ _ _ _ _ (ELamR _ _ _ _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (ETLam _ _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (ECoLam _ _ _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (ECoLamR _ _ _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (EAbsurd _ _) _ rs = case rs of {}
 progressRStepOpen _ _ _ _ _ _ (ETy _) d _ = case d of {}
-progressRStepOpen _ _ _ _ _ _ (ELet _ e b) _ _ = OSNext (substE Zero (termRepl e) b) SLet
+progressRStepOpen _ _ _ _ _ _ (ELet _ _ e b) _ _ = OSNext (substE Zero (termRepl e) b) SLet
 progressRStepOpen _ _ _ _ _ _ (EFix a e) _ _ = OSNext (substE Zero (termRepl (EFix a e)) e) SFix
-progressRStepOpen _ _ _ _ _ _ (EUnpack schema@(TExists _ _ _) p _ body) (TyUnpack trk _ _ _) _ =
+progressRStepOpen _ _ _ _ _ _ (EUnpack _ schema@(TExists _ _ _) p _ body) (TyUnpack _ trk _ _ _) _ =
     OSNext (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk)
-progressRStepOpen _ _ _ _ _ _ (EUnpackPack _ w payload body) _ _ =
+progressRStepOpen _ _ _ _ _ _ (EUnpackPack _ _ w payload body) _ _ =
     OSNext (openPackBody w payload body) SUnpackPack
 progressRStepOpen sig rt g ws lr nc (EPack schema w e) (TyPack _ _ de) rs =
     case progressRStepOpen sig rt g ws lr nc e de rs of
@@ -1063,6 +1301,21 @@ progressRStepOpen sig rt g ws lr nc (ECastR e rco) (TyCastRPrim de _) rs =
             OSDone v -> case rValueNoStep (eraseValue v) rs of {}
         IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
         IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
+progressRStepOpen sig rt g ws lr nc (ESubMult e sc) (TySubMult de _) rs = case sc of
+    SMCoRefl _ -> OSNext e SSubMultRefl
+    SMCoTrans c1 c2 -> OSNext (ESubMult (ESubMult e c1) c2) SSubMultTrans
+    SMCoOne _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    SMCoArr _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    SMCoAll _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    SMCoPi _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+        OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
+        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
 progressRStepOpen sig rt g ws lr nc (EPrivateField schema orig cur) (TyPrivateField _ _ _ dq _) rs =
     case progressRStepOpen sig rt g ws lr nc cur dq rs of
         OSNext q' st -> OSNext (EPrivateField schema orig q') (SSuspendScrut st)
@@ -1124,22 +1377,22 @@ progressRStepOpen sig rt g ws lr nc (ECaseLit e r ks arms def) (TyCaseLit de _ _
     RSLitCase -> case progressRValueOpen sig rt g ws lr nc e de RVLit of
         OSNext e' st -> OSNext (ECaseLit e' r ks arms def) (SCaseLitScrut st)
         OSDone v -> literalStepOpen sig rt g ws lr nc e ks arms def v de
-progressRStepOpen sig rt g ws lr nc (ECase e r alts) (TyCase de l ka _ ok) rs = case rs of
+progressRStepOpen sig rt g ws lr nc (ECase q e r alts) (TyCase _ de l ka _ ok) rs = case rs of
     RSCaseScrut rsE -> case progressRStepOpen sig rt g ws lr nc e de rsE of
-        OSNext e' st -> OSNext (ECase e' r alts) (SCaseScrut st)
+        OSNext e' st -> OSNext (ECase q e' r alts) (SCaseScrut st)
         OSDone v -> case rValueNoStep (eraseValue v) rsE of {}
     RSCase ready _ -> case progressRValueOpen sig rt g ws lr nc e de (RVCon ready) of
-        OSNext e' st -> OSNext (ECase e' r alts) (SCaseScrut st)
+        OSNext e' st -> OSNext (ECase q e' r alts) (SCaseScrut st)
         OSDone v -> case conPartsKArgs l (typeOfD sig g e de) ka of
-            Is2 d ts -> caseStepOpen sig rt g ws lr nc d ts e r alts v de l ok
-progressRStepOpen sig rt g ws lr nc (ECaseR i e co r alts) (TyCaseR de _ _ l ka _ ok) rs = case rs of
+            Is2 d ts -> caseStepOpen sig rt g ws lr nc q d ts e r alts v de l ok
+progressRStepOpen sig rt g ws lr nc (ECaseR q i e co r alts) (TyCaseR _ de _ _ l ka _ ok) rs = case rs of
     RSCaseRScrut rsE -> case progressRStepOpen sig rt g ws lr nc e de rsE of
-        OSNext e' st -> OSNext (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st)
+        OSNext e' st -> OSNext (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st)
         OSDone v -> case rValueNoStep (eraseValue v) rsE of {}
     RSCaseR ready _ -> case progressRValueOpen sig rt g ws lr nc e de (RVCon ready) of
-        OSNext e' st -> OSNext (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st)
+        OSNext e' st -> OSNext (ECaseR q i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st)
         OSDone v -> case conPartsKArgs l (typeOfD sig g e de) ka of
-            Is2 d ts -> caseRStepOpen sig rt g ws lr nc d ts i e co r alts v de l ok
+            Is2 d ts -> caseRStepOpen sig rt g ws lr nc q d ts i e co r alts v de l ok
 progressRStepOpen sig rt g ws lr nc (EUnpackCase schema@(TExists h k2 b2) p r arms) (TyUnpackCase _ _ _ dp _ _ _ _) rs = case rs of
     RSCaseScrut rsP -> case progressRStepOpen sig rt g ws lr nc p dp rsP of
         OSNext p' st -> OSNext (EUnpackCase schema p' r arms) (SOpenCaseScrut st)
@@ -1161,10 +1414,10 @@ progressRStepOpen sig rt g ws lr nc (EObservedCase schema@(TExists h k2 b2) orig
     RSCase ready _ -> case progressRValueOpen sig rt g ws lr nc p dp (RVCon ready) of
         OSNext p' st -> OSNext (EObservedCase schema orig p' r arms) (SObservedScrut st)
         OSDone val -> case observePackageOpen sig rt g ws lr nc h k2 b2 p val dp of
-            VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase e r (openPackArms w (EObservedField schema orig p) arms)) (SObservedPack v)
+            VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OSNext (ECase TMultMany e r (openPackArms w (EObservedField schema orig p) arms)) (SObservedPack v)
             VisiblePackageOpen (CastWitness v tags) -> case p of
                 ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
-                    Is2 w2 e2 -> OSNext (ECase e2 r (openPackArms w2 (EObservedField schema orig p) arms)) (SObservedCast v tags)
+                    Is2 w2 e2 -> OSNext (ECase TMultMany e2 r (openPackArms w2 (EObservedField schema orig p) arms)) (SObservedCast v tags)
 progressRStepOpen sig rt g ws lr nc (ECon d i ts ord xs kos es) (TyCon ld lc _ ok) (RSConField fstep) =
     case lookupVal sig ld of
         Is (MkDecl _ cs) -> case lookupVal cs lc of
@@ -1393,7 +1646,7 @@ strictFieldProgressOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) =
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) =
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
-strictFieldProgressOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) =
+strictFieldProgressOpen sig rt g ws lr nc (SField _ _ : slots) (e : es) (SlotsField _ rest) =
     ofSkipLazy e LazyTm (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) =
     case progressOpenWith sig rt g ws lr nc e de of
@@ -1416,19 +1669,22 @@ progressOpenWith _ _ _ _ _ _ (EVar i) (TyVar l) = OpenBlocked (Is i) (At (Term l
 progressOpenWith _ _ _ _ _ _ (EVar i) (TyVarR l) = OpenBlocked (Is i) (At (Retained l))
 progressOpenWith _ _ _ _ _ _ (EVar i) (TyVarTR l) = OpenBlocked (Is i) (At (RelevantType l))
 progressOpenWith _ _ _ _ _ _ (EMatch _) TyMatch = OpenDone VMatch
+progressOpenWith _ _ _ _ _ _ EMultOne TyMultOne = OpenDone VMultOne
+progressOpenWith _ _ _ _ _ _ EMultMany TyMultMany = OpenDone VMultMany
+progressOpenWith _ _ _ _ _ _ (EMultMul _ _) TyMultMul{} = OpenDone VMultMul
 progressOpenWith _ _ _ _ _ _ (ELit _) TyLit = OpenDone VLit
-progressOpenWith _ _ _ _ _ _ (ELam _ _) _ = OpenDone VLam
-progressOpenWith _ _ _ _ _ _ (ELamR _ _ _) _ = OpenDone VLamR
+progressOpenWith _ _ _ _ _ _ (ELam _ _ _) _ = OpenDone VLam
+progressOpenWith _ _ _ _ _ _ (ELamR _ _ _ _) _ = OpenDone VLamR
 progressOpenWith _ _ _ _ _ _ (ETLam _ _) _ = OpenDone VTLam
 progressOpenWith _ _ _ _ _ _ (ECoLam _ _ _) _ = OpenDone VCoLam
 progressOpenWith _ _ _ _ _ _ (ECoLamR _ _ _) _ = OpenDone VCoLamR
 progressOpenWith sig rt g ws lr nc (EAbsurd _ co) (TyAbsurd dco ap _) = absurdOpenWith sig rt g ws lr nc co dco ap
 progressOpenWith _ _ _ _ _ _ (ETy _) d = case d of {}
-progressOpenWith _ _ _ _ _ _ (ELet _ e b) _ = OpenNext (Is (substE Zero (termRepl e) b)) SLet
+progressOpenWith _ _ _ _ _ _ (ELet _ _ e b) _ = OpenNext (Is (substE Zero (termRepl e) b)) SLet
 progressOpenWith _ _ _ _ _ _ (EFix a e) _ = OpenNext (Is (substE Zero (termRepl (EFix a e)) e)) SFix
-progressOpenWith _ _ _ _ _ _ (EUnpack schema@(TExists _ _ _) p _ body) (TyUnpack trk _ _ _) =
+progressOpenWith _ _ _ _ _ _ (EUnpack _ schema@(TExists _ _ _) p _ body) (TyUnpack _ trk _ _ _) =
     OpenNext (Is (openPackBody (THidden p) (EPrivateField schema p p) body)) (SUnpack trk)
-progressOpenWith _ _ _ _ _ _ (EUnpackPack _ w payload body) _ =
+progressOpenWith _ _ _ _ _ _ (EUnpackPack _ _ w payload body) _ =
     OpenNext (Is (openPackBody w payload body)) SUnpackPack
 progressOpenWith sig rt g ws lr nc (EPack schema w e) d@(TyPack _ _ de) =
     case progressOpenWith sig rt g ws lr nc e de of
@@ -1467,6 +1723,25 @@ progressOpenWith sig rt g ws lr nc (ECastR e rco) d@(TyCastRPrim de drco) =
             OpenDone v -> fromProgress (castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult)
         IsNomCast v c1 -> OpenNext (Is (ECastR v (RCoTrans (RCoSub c1) rco))) SCastRNom
         IsRepCast v r1 -> OpenNext (Is (ECastR v (RCoTrans r1 rco))) SCastRTrans
+progressOpenWith sig rt g ws lr nc (ESubMult e sc) d@(TySubMult de _) = case sc of
+    SMCoRefl _ -> OpenNext (Is e) SSubMultRefl
+    SMCoTrans c1 c2 -> OpenNext (Is (ESubMult (ESubMult e c1) c2)) SSubMultTrans
+    SMCoOne _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+        OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
+        OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
+        OpenDone v -> OpenDone (VSubMult Refl v)
+    SMCoArr _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+        OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
+        OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
+        OpenDone v -> OpenDone (VSubMult Refl v)
+    SMCoAll _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+        OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
+        OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
+        OpenDone v -> OpenDone (VSubMult Refl v)
+    SMCoPi _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+        OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
+        OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
+        OpenDone v -> OpenDone (VSubMult Refl v)
 progressOpenWith sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cur) d@(TyPrivateField trk _ _ dq _) =
     case progressOpenWith sig rt g ws lr nc cur dq of
         OpenNext (Is q') st -> OpenNext (Is (EPrivateField schema orig q')) (SSuspendScrut st)
@@ -1522,18 +1797,18 @@ progressOpenWith sig rt g ws lr nc (ECaseLit e r ks arms def) d@(TyCaseLit de _ 
         OpenNext (Is e') st -> OpenNext (Is (ECaseLit e' r ks arms def)) (SCaseLitScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d LiteralScrut act)
         OpenDone v -> fromProgress (literalStepOpen sig rt g ws lr nc e ks arms def v de)
-progressOpenWith sig rt g ws lr nc (ECase e r alts) d@(TyCase de l ka _ ok) =
+progressOpenWith sig rt g ws lr nc (ECase q e r alts) d@(TyCase _ de l ka _ ok) =
     case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECase e' r alts)) (SCaseScrut st)
+        OpenNext (Is e') st -> OpenNext (Is (ECase q e' r alts)) (SCaseScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d CaseScrut act)
         OpenDone v -> case conPartsKArgs l (typeOfD sig g e de) ka of
-            Is2 d0 ts -> fromProgress (caseStepOpen sig rt g ws lr nc d0 ts e r alts v de l ok)
-progressOpenWith sig rt g ws lr nc (ECaseR i e co r alts) d@(TyCaseR de _ _ l ka _ ok) =
+            Is2 d0 ts -> fromProgress (caseStepOpen sig rt g ws lr nc q d0 ts e r alts v de l ok)
+progressOpenWith sig rt g ws lr nc (ECaseR q i e co r alts) d@(TyCaseR _ de _ _ l ka _ ok) =
     case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECaseR i e' (CoTrans co (CoStep e e')) r alts)) (SCaseRScrut st)
+        OpenNext (Is e') st -> OpenNext (Is (ECaseR q i e' (CoTrans co (CoStep e e')) r alts)) (SCaseRScrut st)
         OpenBlocked idx act -> OpenBlocked idx (Through d RetainedScrut act)
         OpenDone v -> case conPartsKArgs l (typeOfD sig g e de) ka of
-            Is2 d0 ts -> fromProgress (caseRStepOpen sig rt g ws lr nc d0 ts i e co r alts v de l ok)
+            Is2 d0 ts -> fromProgress (caseRStepOpen sig rt g ws lr nc q d0 ts i e co r alts v de l ok)
 progressOpenWith sig rt g ws lr nc (EUnpackCase schema@(TExists h k2 b2) p r arms) d@(TyUnpackCase _ _ _ dp _ _ _ _) =
     case progressOpenWith sig rt g ws lr nc p dp of
         OpenNext (Is p') st -> OpenNext (Is (EUnpackCase schema p' r arms)) (SOpenCaseScrut st)
@@ -1549,10 +1824,10 @@ progressOpenWith sig rt g ws lr nc (EObservedCase schema@(TExists h k2 b2) orig 
         OpenNext (Is p') st -> OpenNext (Is (EObservedCase schema orig p' r arms)) (SObservedScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d ObservedScrut act)
         OpenDone val -> case observePackageOpen sig rt g ws lr nc h k2 b2 p val dp of
-            VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OpenNext (Is (ECase e r (openPackArms w (EObservedField schema orig p) arms))) (SObservedPack v)
+            VisiblePackageOpen (BareWitness v) -> case p of EPack _ w e -> OpenNext (Is (ECase TMultMany e r (openPackArms w (EObservedField schema orig p) arms))) (SObservedPack v)
             VisiblePackageOpen (CastWitness v tags) -> case p of
                 ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
-                    Is2 w2 e2 -> OpenNext (Is (ECase e2 r (openPackArms w2 (EObservedField schema orig p) arms))) (SObservedCast v tags)
+                    Is2 w2 e2 -> OpenNext (Is (ECase TMultMany e2 r (openPackArms w2 (EObservedField schema orig p) arms))) (SObservedCast v tags)
 progressOpenWith sig rt g ws lr nc (ECon d i ts ord xs kos es) dty@(TyCon ld lc _ ok) =
     case lookupVal sig ld of
         Is (MkDecl _ cs) -> case lookupVal cs lc of

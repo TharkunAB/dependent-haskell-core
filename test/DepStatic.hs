@@ -155,6 +155,12 @@ module DepStatic (
     depReflectLFDagHasKind,
     depReflectLFDagCoHas,
     depReflectLFDagRCoHas,
+    depDerivESubMult (..),
+    depEraseESubMultZero (..),
+    depDerivCoSelMult (..),
+    depDerivCoSelMultR (..),
+    depDerivCoMultMul (..),
+    depTyToMultMultToTy (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -243,7 +249,7 @@ import DHCore.Dep.EraseThm.CallByNeed (Answer, NeedStepsTo)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, NeedCompleteResult (..), devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
-import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
+import DHCore.Dep.Fresh (LetIndexOk (..), Neq (..), fEEMatch, fKKType, fTyTCon, fTyTMultMany, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
 import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
@@ -324,6 +330,7 @@ import DHCore.Dep.Linear (
     subCtxTrans,
     symSubMultBreaksLinearity,
  )
+import DHCore.Dep.Linear.Bridge (multToTy (..), tyToMult (..), tyToMultMultToTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Logical (
     EFixVoidExpr,
@@ -348,7 +355,7 @@ import DHCore.Dep.Logical (
  )
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Regularity (cappKindWf)
-import DHCore.Dep.Retained (mkRetFun (..))
+import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import qualified DHCore.Dep.Sized as Sz
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
@@ -363,7 +370,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.SystemDE (
     ClosedProof,
     DCo (..),
@@ -413,14 +420,14 @@ import GHC.Tuple (Tuple2)
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
 type AgeSig =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
     , MkNewDecl [] (TCon Zero)
     ]
 
 -- | Value-level copy of 'AgeSig' for retained compile-time theorem calls.
 ageSig :: Sig
 ageSig =
-    MkDecl [] (MkCon [] : MkCon (SField (TCon Zero) : []) : [])
+    MkDecl [] (MkCon [] : MkCon (SField TMultMany (TCon Zero) : []) : [])
         : MkNewDecl [] (TCon Zero)
         : []
 
@@ -429,13 +436,14 @@ depDerivId ::
     HasType
         sig
         []
-        (ETLam KType (ELam (TVar Zero) (EVar Zero)))
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+        (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 depDerivId =
     TyTLam
         WfKType
-        (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))
+        (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))
         ( TyLam
+            KMultMany
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
             (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
@@ -495,20 +503,24 @@ depTraceIdApp ::
     StepsTo
         AgeSig
         []
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
 depTraceIdApp = StarStep (SAppL STBeta) (StarStep SBeta StarRefl)
 
 -- | The erased reduction of @(/\a. \(x :: a). x) \@Nat Z@ takes 'RSUnbox' then 'RSBeta'.
 depErasedIdApp ::
     RStepsTo
-        (eraseTerm (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
+        (eraseTerm (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depErasedIdApp = StarStep (RSAppL RSUnbox) (StarStep RSBeta StarRefl)
 
 -- | Scope evidence for a constructor position at any telescope.
 scopedCon :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedTy d n (TCon j)
 scopedCon j = I.ImageTy (Is (I.TCon j)) Refl
+
+-- | Scope evidence for 'TMultMany' at any telescope.
+scopedMultMany :: forall (d :: Nat) (n :: Nat). ScopedTy d n TMultMany
+scopedMultMany = I.ImageTy (Is I.TMultMany) Refl
 
 -- | Scope evidence for an index kind headed by a constructor.
 scopedConKind :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedK d n (KTy (TCon j))
@@ -525,7 +537,7 @@ wfAgeSig =
         WfKindsNil
         ( WfConsCons
             (WfCon WfSlotsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField KMultMany scopedMultMany (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
         )
         (WfDeclsNew (WfNew WfKindsNil (KCon LHere) (scopedCon Zero)) WfDeclsNil)
 
@@ -533,13 +545,13 @@ wfAgeSig =
 depReflectIdApp ::
     ReflectSteps
         ageSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depReflectIdApp =
     reflectSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depErasedIdApp
 
@@ -548,11 +560,11 @@ depDerivRCoPiD ::
     RCoHas
         AgeSig
         []
-        (RCoPiD Specified Inferred (CoRefl (TCon Zero)) (RCoNew (Succ Zero) []))
-        (TPi Specified (TCon Zero) (TCon (Succ Zero)))
-        (TPi Inferred (TCon Zero) (TCon Zero))
+        (RCoPiD Specified Inferred (CoRefl TMultMany) (CoRefl (TCon Zero)) (RCoNew (Succ Zero) []))
+        (TPi Specified TMultMany (TCon Zero) (TCon (Succ Zero)))
+        (TPi Inferred TMultMany (TCon Zero) (TCon Zero))
 depDerivRCoPiD =
-    RCPiD Refl CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
+    RCPiD Refl CRefl KMultMany KMultMany CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
 
 -- | Lift @Age ~R Nat@ under the witness binder of an explicit existential.
 depDerivRCoExists ::
@@ -573,10 +585,10 @@ depDerivCoPiDom ::
     CoHas
         AgeSig
         []
-        (CoPiDom (CoPiD Specified Inferred (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
+        (CoPiDom (CoPiD Specified Inferred (CoRefl TMultMany) (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
         (TCon Zero)
         (TCon Zero)
-depDerivCoPiDom = CPiDom (CPiD SpecifiedInferred CRefl (KCon LHere) (KCon LHere) (KCon LHere) (KCon LHere) CRefl)
+depDerivCoPiDom = CPiDom (CPiD SpecifiedInferred CRefl KMultMany KMultMany CRefl (KCon LHere) (KCon LHere) (KCon LHere) (KCon LHere) CRefl)
 
 -- | Heterogeneous nominal coherence coercion 'CoGRefl' checked at compile time.
 depDerivCoGRefl ::
@@ -594,11 +606,11 @@ expression referencing parameter @n@ inside a constructor field slot (slice 8c).
 -}
 tmSlotSig :: Sig
 tmSlotSig =
-    MkDecl [] (MkCon [] : MkCon (SField (TCon Zero) : []) : [])
-        : MkDecl (KTy (TCon Zero) : []) (MkCon (SField (TCon Zero) : []) : [])
+    MkDecl [] (MkCon [] : MkCon (SField TMultMany (TCon Zero) : []) : [])
+        : MkDecl (KTy (TCon Zero) : []) (MkCon (SField TMultMany (TCon Zero) : []) : [])
         : MkDecl
             (KTy (TCon Zero) : [])
-            (MkCon (SField (TApp (TCon (Succ Zero)) (TTm (EApp (ELam (TCon Zero) (EVar Zero)) (EVar Zero)))) : []) : [])
+            (MkCon (SField TMultMany (TApp (TCon (Succ Zero)) (TTm (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (EVar Zero)))) : []) : [])
         : []
 
 -- | Compile-time well-formedness derivation for 'tmSlotSig' (slice 8c).
@@ -608,28 +620,30 @@ wfTmSlotSig =
         WfKindsNil
         ( WfConsCons
             (WfCon WfSlotsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField KMultMany scopedMultMany (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
         )
         ( WfDeclsCons
             (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField KMultMany scopedMultMany (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
             ( WfDeclsCons
                 (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
                 ( WfConsCons
                     ( WfCon
                         ( WfSlotsField
+                            KMultMany
+                            scopedMultMany
                             ( KApp
                                 (KCon (LThere LHere))
                                 ( KTm
                                     ( TyApp
-                                        (TyLam (KCon LHere) (TyVar EHere) (fTyTCon Zero))
+                                        (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero))
                                         (TyVarTR EHere)
                                     )
                                     Refl
                                 )
                                 TRKType
                             )
-                            (scopedField (I.TApp (I.TCon (Succ Zero)) (I.TTm (I.EApp (I.ELam (I.TCon Zero) (I.EVar FZ)) (I.EVar FZ))) :: I.Ty (I.Bounds (Succ Zero) (Succ Zero))))
+                            (scopedField (I.TApp (I.TCon (Succ Zero)) (I.TTm (I.EApp (I.ELam I.TMultMany (I.TCon Zero) (I.EVar FZ)) (I.EVar FZ))) :: I.Ty (I.Bounds (Succ Zero) (Succ Zero))))
                             WfSlotsNil
                         )
                     )
@@ -640,23 +654,23 @@ wfTmSlotSig =
         )
 
 -- | A required binder lowers an unused outer variable.
-requiredFresh :: mkRetFun Required TMatchability (TVar (Succ Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMatchability (TVar Zero)
+requiredFresh :: mkRetFun Required TMultMany TMatchability (TVar (Succ Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TVar Zero)
 requiredFresh = Refl
 
 -- | A free term occurrence keeps the required binder.
-requiredDependent :: mkRetFun Required TMatchability (TTm (EVar Zero)) :~: TPi Required TMatchability (TTm (EVar Zero))
+requiredDependent :: mkRetFun Required TMultMany TMatchability (TTm (EVar Zero)) :~: TPi Required TMultMany TMatchability (TTm (EVar Zero))
 requiredDependent = Refl
 
 -- | A specified binder preserves a vacuous codomain.
-specifiedFresh :: mkRetFun Specified TMatchability TMatchability :~: TPi Specified TMatchability TMatchability
+specifiedFresh :: mkRetFun Specified TMultMany TMatchability TMatchability :~: TPi Specified TMultMany TMatchability TMatchability
 specifiedFresh = Refl
 
 -- | An inferred binder preserves a vacuous codomain.
-inferredFresh :: mkRetFun Inferred TMatchability TMatchability :~: TPi Inferred TMatchability TMatchability
+inferredFresh :: mkRetFun Inferred TMultMany TMatchability TMatchability :~: TPi Inferred TMultMany TMatchability TMatchability
 inferredFresh = Refl
 
 -- | An inner binder can shadow the retained binder.
-nestedBound :: mkRetFun Required TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))
+nestedBound :: mkRetFun Required TMultMany TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))
 nestedBound = Refl
 
 {- | A substitution keeps the constructor of an environment entry. The type
@@ -773,11 +787,11 @@ depOpenReflectIrrel =
 
 -- | Compile-time check of C.20 part 1 typing determinacy on the polymorphic identity.
 depTyUniqueId ::
-    TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
-        :~: TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
+    TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+        :~: TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
 depTyUniqueId =
     tyUnique
-        (depDerivId :: HasType [] [] (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        (depDerivId :: HasType [] [] (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
         depDerivId
 
 {- | Unconditional preservation ('preserveOpen', Theorem C.46) holds in an
@@ -854,7 +868,7 @@ depTeleInstCo ::
         ageSig
         [ECoer (TCon Zero) TMatchability]
         ( CoCoInst
-            (CoInstR (CoInst (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TPi Specified (TVar Zero) (TCoArr (TVar (Succ Zero)) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))))) (CoVar Zero)) (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)))
+            (CoInstR (CoInst (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TPi Specified TMultMany (TVar Zero) (TCoArr (TVar (Succ Zero)) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))))) (CoVar Zero)) (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)))
             (CoRefl (TCon Zero))
             (CoRefl TMatchability)
         )
@@ -864,13 +878,13 @@ depTeleInstCo =
     teleInstCo
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+        (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
         [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
         [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
         [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
         CRefl
         ( TCVAll
@@ -886,12 +900,12 @@ depTeleInstCo =
         )
 
 -- | Compile-time check of C.76 bare value typing on the polymorphic identity.
-depBareValueType :: ValueTy [] (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+depBareValueType :: ValueTy [] (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 depBareValueType =
     bareValueType
         []
         []
-        (ETLam KType (ELam (TVar Zero) (EVar Zero)))
+        (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero)))
         BVTLam
         depDerivId
 
@@ -900,8 +914,8 @@ depLiftCo ::
     LiftedCo
         ageSig
         [ECoer (TCon Zero) TMatchability]
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TCon Zero) (TVar Zero)))
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMatchability (TVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TVar Zero)))
 depLiftCo =
     liftCoZero
         ageSig
@@ -910,7 +924,7 @@ depLiftCo =
         (TCon Zero)
         TMatchability
         (CoVar Zero)
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
         (KCon LHere)
         KMatchability
         (CVar EHere)
@@ -919,19 +933,19 @@ depLiftCo =
             (fTyTTm (fEEMatch Unmatchable))
             WfKType
             fKKType
-            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
+            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
         )
 
 -- | Compile-time check of the surface bridge forward erasure theorem.
 depSurfaceEraseId ::
     RStepsTo
-        (eraseTerm (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
+        (eraseTerm (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depSurfaceEraseId =
     surfaceEraseSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depTraceIdApp
 
@@ -939,13 +953,13 @@ depSurfaceEraseId =
 depSurfaceReflectId ::
     ReflectSteps
         ageSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depSurfaceReflectId =
     surfaceReflectSteps
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depErasedIdApp
 
@@ -955,28 +969,28 @@ depTeleVecCev ::
         []
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
 depTeleVecCev =
     teleVecToCev
         []
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer CRefl TVNil)))
 
 -- | Compile-time check of C.31 unified telescope application on a mixed two-binder spine.
 depExprTeleApp ::
     HasType
         []
-        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
         (applyExprSpine (EVar Zero) [EATy TMatchability, EATM (EMatch Matchable)])
         TMatchability
 depExprTeleApp =
     exprTeleApp
         []
-        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
         (EVar Zero)
-        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
         (TVar Zero)
         [EATy TMatchability, EATM (EMatch Matchable)]
         (TyVar EHere)
@@ -986,19 +1000,19 @@ depExprTeleApp =
 depAppSpineInvertKnown ::
     AppSpineKnownInv
         []
-        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
         [EATy TMatchability, EATM (EMatch Matchable)]
-        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
         (TVar Zero)
         TMatchability
 depAppSpineInvertKnown =
     appSpineInvertKnown
         []
-        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)] (TVar Zero))]
         (EVar Zero)
         []
         [EATy TMatchability, EATM (EMatch Matchable)]
-        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero)]
         (TVar Zero)
         depExprTeleApp
         (TyVar EHere)
@@ -1015,8 +1029,8 @@ depVecSubstType =
         []
         []
         [ETerm (TVar (Succ Zero))]
-        [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ETy TMatchability)
-        , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy TMatchability)
+        , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
         ]
         [EType KType, ECoer (TVar Zero) (TVar Zero)]
         (ECast (EVar Zero) (CoVar (Succ Zero)))
@@ -1045,13 +1059,13 @@ depLowerK4Adequacy = lowerToSKIBCYAdequacy (appProbesC (CComb CK4) (Succ (Succ (
 -- | End-to-end typed Core -> MicroHs head reduction on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
 depTypedToMhsIdApp ::
     CombHeadStepsTo
-        (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
+        (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
         (CProbe Zero)
 depTypedToMhsIdApp =
     typedToMhsCon
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1066,13 +1080,13 @@ depTypedToMhsIdApp =
 -- | End-to-end typed Core -> deterministic 1-rule Barker Iota head reduction checked at compile time.
 depTypedToIotaIdApp ::
     IotaHeadStepsTo
-        (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
+        (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
         (IProbe Zero)
 depTypedToIotaIdApp =
     typedToIotaCon
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1088,12 +1102,12 @@ depTypedToIotaIdApp =
 depIotaBoolIffIdApp ::
     Iff
         (Zero :~: Zero)
-        (IotaStepsTo (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (IProbe Zero))
+        (IotaStepsTo (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (IProbe Zero))
 depIotaBoolIffIdApp =
     iotaBoolIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1132,12 +1146,12 @@ depTypedToIotaHaltTrueHead =
 depTypedToIotaHaltIff ::
     Iff
         (Zero :~: Succ Zero)
-        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
+        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
 depTypedToIotaHaltIff =
     typedToIotaHaltIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1151,13 +1165,13 @@ depTypedToIotaHaltIff =
 -- | Total two-normal-form Barker Iota wrapper 'Iff' checked at compile time.
 depTypedToIotaTotalIff ::
     Tuple2
-        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
-        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
+        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
+        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
 depTypedToIotaTotalIff =
     typedToIotaTotalIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1211,7 +1225,7 @@ depSurfaceNamedBetaSim ::
 depSurfaceNamedBetaSim =
     surfaceStepToRSteps
         (MkSigEnv (MkRawSigTable [] []) [])
-        (SEApp (SELam (MkName []) STMatchability (SEVar (MkName []))) (SEMatch Matchable))
+        (SEApp (SELam STMultMany (MkName []) STMatchability (SEVar (MkName []))) (SEMatch Matchable))
         (SEMatch Matchable)
         (RApp (RLam (RVar Zero)) (RCon Zero Zero [] []))
         Refl
@@ -1221,12 +1235,12 @@ depSurfaceNamedBetaSim =
 depSurfaceClosedMhsIff ::
     Iff
         (Zero :~: Zero)
-        (CombHeadStepsTo (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (CProbe Zero))
+        (CombHeadStepsTo (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (CProbe Zero))
 depSurfaceClosedMhsIff =
     verifiedSurfaceClosedMhsIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1241,12 +1255,12 @@ depSurfaceClosedMhsIff =
 depSurfaceClosedIotaHaltIff ::
     Iff
         (Zero :~: Succ Zero)
-        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
+        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
 depSurfaceClosedIotaHaltIff =
     verifiedSurfaceClosedIotaHaltIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1260,13 +1274,13 @@ depSurfaceClosedIotaHaltIff =
 -- | End-to-end Surface-to-Iota total two-normal-form adequacy checked at compile time.
 depSurfaceClosedIotaTotalIff ::
     Tuple2
-        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
-        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
+        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
+        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
 depSurfaceClosedIotaTotalIff =
     verifiedSurfaceClosedIotaTotalIff
         ageSig
         wfAgeSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
@@ -1448,18 +1462,19 @@ depLogicalIdNorm ::
     LogicalWfSig VoidSig ->
     NormalizesTo
         VoidSig
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
 depLogicalIdNorm lws =
     logicalNormalize
         [MkDecl [] []]
-        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
         TMatchability
         lws
         ( LTyApp
             ( LTyTAppType
                 ( LTyTLamType
-                    (LK0To1 (LKArr (KTm TyMatch Refl) (LKVarT EHere) (LKVarT EHere)))
+                    (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
                     ( LTyLam
+                        KMultMany
                         (LKVarT EHere)
                         (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
                         (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
@@ -1612,11 +1627,12 @@ depDerivCoLam ::
     CoHas
         AgeSig
         []
-        (CoLam (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
-        (TTm (ELam (TCon Zero) (EVar Zero)))
-        (TTm (ELam (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+        (CoLam TMultMany (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
+        (TTm (ELam TMultMany (TCon Zero) (EVar Zero)))
+        (TTm (ELam TMultMany (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
 depDerivCoLam =
     CLam
+        KMultMany
         CRefl
         (KCon LHere)
         (KCon LHere)
@@ -1631,12 +1647,13 @@ depDerivCoLamR ::
     CoHas
         AgeSig
         []
-        (CoLamR Specified Inferred (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
-        (TTm (ELamR Specified (TCon Zero) (EVar Zero)))
-        (TTm (ELamR Inferred (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+        (CoLamR Specified Inferred TMultMany (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
+        (TTm (ELamR Specified TMultMany (TCon Zero) (EVar Zero)))
+        (TTm (ELamR Inferred TMultMany (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
 depDerivCoLamR =
     CLamR
         SpecifiedInferred
+        KMultMany
         CRefl
         (KCon LHere)
         (KCon LHere)
@@ -1711,11 +1728,12 @@ depDerivCoLet ::
     CoHas
         AgeSig
         []
-        (CoLet (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (CoRefl (TVar Zero)))
-        (TTm (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EVar Zero)))
-        (TTm (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+        (CoLet TMultMany (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (CoRefl (TVar Zero)))
+        (TTm (ELet TMultMany (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EVar Zero)))
+        (TTm (ELet TMultMany (TCon Zero) (ECon Zero Zero [] [] [] [] []) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
 depDerivCoLet =
     CLet
+        KMultMany
         CRefl
         (KCon LHere)
         (KCon LHere)
@@ -1725,8 +1743,10 @@ depDerivCoLet =
         CRefl
         (TyVar EHere)
         (fTyTCon Zero)
+        LetIndexMany
         (TyVar EHere)
         (fTyTCon Zero)
+        LetIndexMany
 
 -- | Slice 9b item 4: absurd congruence 'CAbsurd' under an apart nominal assumption.
 depDerivCoAbsurd ::
@@ -2132,3 +2152,65 @@ depReflectLFDagRCoHas ::
     checkLFDag (coreSig sig) dag (encodeJudgment (CJRCoHas g rco t1 t2)) :~: True ->
     RCoHas sig g rco t1 t2
 depReflectLFDagRCoHas = reflectLFDagRCoHas
+
+-- | Slice 9f Phase 1: directional sub-multiplicity weakening 'TySubMult' via 'SMCoOne'.
+depDerivESubMult ::
+    HasType
+        AgeSig
+        []
+        (ESubMult (ELam TMultOne (TCon Zero) (EVar Zero)) (SMCoOne (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))
+        (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
+depDerivESubMult =
+    TySubMult
+        (TyLam KMultOne (KCon LHere) (TyVar EHere) (fTyTCon Zero))
+        (SMOne (KTm TyMatch Refl) KMultMany (KCon LHere) (LiftedResult (KCon LHere)))
+
+-- | Slice 9f Phase 1: 'ESubMult' erases in zero steps to its underlying term.
+depEraseESubMultZero ::
+    foreach (e :: Expr) (sc :: SubMultCo) ->
+    eraseTerm (ESubMult e sc) :~: eraseTerm e
+depEraseESubMultZero _ _ = Refl
+
+-- | Slice 9f Phase 1: equational nominal multiplicity projection 'CSelMult'.
+depDerivCoSelMult ::
+    CoHas
+        AgeSig
+        []
+        (CoSelMult (CoArr (TTm (EMatch Unmatchable)) (CoRefl TMultOne) (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
+        TMultOne
+        TMultOne
+depDerivCoSelMult =
+    CSelMult
+        OrdinaryFun
+        OrdinaryFun
+        (CArr (KTm TyMatch Refl) CRefl CRefl CRefl)
+
+-- | Slice 9f Phase 1: equational representational multiplicity projection 'CSelMultR'.
+depDerivCoSelMultR ::
+    RCoHas
+        AgeSig
+        []
+        (RCoArr (TTm (EMatch Unmatchable)) (CoRefl TMultOne) (RCoRefl (TCon Zero)) (RCoNew (Succ Zero) []))
+        (TArr (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) (TCon (Succ Zero)))
+        (TArr (TTm (EMatch Unmatchable)) TMultOne (TCon Zero) (TCon Zero)) ->
+    CoHas
+        AgeSig
+        []
+        (CoSelMultR (RCoArr (TTm (EMatch Unmatchable)) (CoRefl TMultOne) (RCoRefl (TCon Zero)) (RCoNew (Succ Zero) [])))
+        TMultOne
+        TMultOne
+depDerivCoSelMultR r = CSelMultR OrdinaryFun OrdinaryFun r
+
+-- | Slice 9f Phase 1: equational multiplicity multiplication congruence 'CMultMul'.
+depDerivCoMultMul ::
+    CoHas
+        AgeSig
+        []
+        (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany))
+        (TMultMul TMultOne TMultMany)
+        (TMultMul TMultOne TMultMany)
+depDerivCoMultMul = CMultMul CRefl CRefl
+
+-- | Slice 9f Phase 1: syntactic bridge round-trip law 'tyToMultMultToTy'.
+depTyToMultMultToTy :: foreach (m :: Mult) -> tyToMult (multToTy m) :~: Just m
+depTyToMultMultToTy = tyToMultMultToTy

@@ -7,7 +7,7 @@ module RawVisibility (main) where
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), SubMultCo (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -73,16 +73,16 @@ checkVisibility flags = do
                 _ -> fail (label ++ ": unexpected translation " ++ show r)
     (_, ty, rhs) <- checked "hidden" term
     case (ty, rhs) of
-        (TPi Specified _ _, ECastR (ELam _ (EVar Zero)) (RCoPi Required Specified _ _)) -> pure ()
+        (TPi Specified _ _ _, ECastR (ELam _ _ (EVar Zero)) (RCoPi Required Specified _ _ _)) -> pure ()
         _ -> fail "hidden: the required-to-specified cast or its lambda was lost"
     (_, ty2, rhs2) <- checked "specificity" different
     case (ty2, rhs2) of
-        (TPi Inferred _ _, ECastR _ (RCoSub (CoPi Specified Inferred _ _))) -> pure ()
+        (TPi Inferred _ _ _, ECastR _ (RCoSub (CoPi Specified Inferred _ _ _))) -> pure ()
         _ -> fail "specificity: the nominal endpoints were lost"
     -- GHC also accepts a binding at the other invisible specificity without an explicit cast.
     (implicitSig, expected, implicit) <- convert "implicitSpecificity" (exprType different) term
     case implicit of
-        Right rhs'@(ECast _ (CoPi Specified Inferred _ _))
+        Right rhs'@(ECast _ (CoPi Specified Inferred _ _ _))
             | Just (Checked _ actual _) <- checkClosed implicitSig rhs', actual == expected -> pure ()
         _ -> fail "implicitSpecificity: missing nominal evidence for the declared binder"
     let vacuous = R.DepFunTy req binder boolTy
@@ -130,23 +130,23 @@ checkSubMultiplicity flags = do
             case importBinds [Core.NonRec b rhs] of
                 Right (Imported sig [Binding _ (Right ty) e _]) -> pure (sig, ty, e)
                 _ -> fail (label ++ ": missing binding")
-        rejects label source target prov deps = do
+        rejectsWith prefix label source target prov deps = do
             (_, _, e) <- submit label source target prov deps
             case e of
-                Left err | "unsupported nominal coercion:" `isPrefixOf` err -> pure ()
+                Left err | prefix `isPrefixOf` err -> pure ()
                 _ -> fail (label ++ ": unexpected nominal evidence " ++ show e)
     (sig, t, e) <- submit "relax" one (exprType many) R.SubMultProv []
     case e of
-        Right rhs@(ECastR _ (RCoSub (CoRefl _)))
+        Right rhs@(ESubMult _ (SMCoOne _ TMultMany _ _))
             | Just (Checked _ actual _) <- checkClosed sig rhs, actual == t -> pure ()
-        _ -> fail "relax: the kernel rejected exact multiplicity erasure"
-    rejects "wrongOrigin" one (exprType many) (R.PluginProv "role control") []
-    rejects "reverse" many (exprType one) R.SubMultProv []
-    rejects "changedArgument" one changedArg R.SubMultProv []
-    rejects "changedResult" one changedRes R.SubMultProv []
-    rejects "changedMatchability" one changedFlag R.SubMultProv []
+        _ -> fail ("relax: expected checked ESubMult (SMCoOne ... TMultMany ...), got " ++ show e)
+    rejectsWith "unsupported nominal coercion:" "wrongOrigin" one (exprType many) (R.PluginProv "role control") []
+    rejectsWith "unsupported sub-multiplicity coercion:" "reverse" many (exprType one) R.SubMultProv []
+    rejectsWith "unsupported sub-multiplicity coercion:" "changedArgument" one changedArg R.SubMultProv []
+    rejectsWith "unsupported sub-multiplicity coercion:" "changedResult" one changedRes R.SubMultProv []
+    rejectsWith "unsupported sub-multiplicity coercion:" "changedMatchability" one changedFlag R.SubMultProv []
     let cv = Var.mkCoVar (mkSystemVarName dependency (fsLit "evidence")) (mkNomEqPred boolTy boolTy)
-    rejects "nonemptyDependencies" one (exprType many) R.SubMultProv [R.CoVarCo cv]
+    rejectsWith "unsupported sub-multiplicity coercion:" "nonemptyDependencies" one (exprType many) R.SubMultProv [R.CoVarCo cv]
     -- Representational SubMultProv checks the same arrow shape and empty dependencies.
     let submitRep label rhs =
             let b = mkSysLocal (fsLit label) top manyDataConTy (exprType rhs)
@@ -163,12 +163,23 @@ checkSubMultiplicity flags = do
             case out of
                 Right term | Just (Checked _ actual _) <- checkClosed s term, actual == ty -> pure ()
                 _ -> fail (label ++ ": kernel rejected representational SubMultProv: " ++ show out)
-        rejectRep label rhs = do
+        rejectRepWith prefix label rhs = do
             (_, _, out) <- submitRep label rhs
             case out of
-                Left err | "unsupported representational coercion:" `isPrefixOf` err -> pure ()
+                Left err | prefix `isPrefixOf` err -> pure ()
                 _ -> fail (label ++ ": unexpected representational evidence " ++ show out)
+        rejectBindTypeWith prefix label rhs = do
+            let b = mkSysLocal (fsLit label) top manyDataConTy (exprType rhs)
+             in case importBinds [Core.NonRec b rhs] of
+                    Right (Imported _ [Binding _ (Left err) _ _]) | prefix `isPrefixOf` err -> pure ()
+                    Right (Imported _ [Binding _ ty out _]) -> fail (label ++ ": unexpected binding type result " ++ show (ty, out))
+                    _ -> fail (label ++ ": missing binding")
     acceptRep "repRelax" (repCast one (exprType many) R.SubMultProv [])
+    -- Inverted SymCo SubMultProv MUST fail closed at both nominal and representational roles.
+    let symNom = Core.Cast many (R.SubCo (R.SymCo (mkUnivCo R.SubMultProv [] R.Nominal (exprType one) (exprType many))))
+        symRep = Core.Cast many (R.SymCo (mkUnivCo R.SubMultProv [] R.Representational (exprType one) (exprType many)))
+    rejectRepWith "unsupported sub-multiplicity coercion:" "symSubMultNom" symNom
+    rejectRepWith "unsupported sub-multiplicity coercion:" "symSubMultRep" symRep
     let mVar = Var.mkTyVar (mkSysTvName um (fsLit "m")) multiplicityTy
         freeMVar = Var.mkTyVar (mkSysTvName ufreeM (fsLit "freeM")) multiplicityTy
         castMult = R.CastTy boolTy (mkUnivCo (R.PluginProv "bogus mult") [] R.Nominal liftedTypeKind multiplicityTy)
@@ -176,12 +187,13 @@ checkSubMultiplicity flags = do
         freeTarget = R.mkVisFunTy unmatchableDataConTy (R.TyVarTy freeMVar) boolTy boolTy
         castTarget = R.mkVisFunTy unmatchableDataConTy castMult boolTy boolTy
     acceptRep "repRelaxPolyMult" (Core.Lam mVar (repCast one polyTarget R.SubMultProv []))
-    rejectRep "repWrongOrigin" (repCast one (exprType many) (R.PluginProv "role control") [])
-    rejectRep "repReverse" (repCast many (exprType one) R.SubMultProv [])
-    rejectRep "repChangedArgument" (repCast one changedArg R.SubMultProv [])
-    rejectRep "repChangedResult" (repCast one changedRes R.SubMultProv [])
-    rejectRep "repChangedMatchability" (repCast one changedFlag R.SubMultProv [])
-    rejectRep
+    rejectRepWith "unsupported representational coercion:" "repWrongOrigin" (repCast one (exprType many) (R.PluginProv "role control") [])
+    rejectRepWith "unsupported sub-multiplicity coercion:" "repReverse" (repCast many (exprType one) R.SubMultProv [])
+    rejectRepWith "unsupported sub-multiplicity coercion:" "repChangedArgument" (repCast one changedArg R.SubMultProv [])
+    rejectRepWith "unsupported sub-multiplicity coercion:" "repChangedResult" (repCast one changedRes R.SubMultProv [])
+    rejectRepWith "unsupported sub-multiplicity coercion:" "repChangedMatchability" (repCast one changedFlag R.SubMultProv [])
+    rejectRepWith
+        "unsupported sub-multiplicity coercion:"
         "repNonArrow"
         ( Core.Cast
             (Core.Var (dataConWorkId trueDataCon))
@@ -193,9 +205,11 @@ checkSubMultiplicity flags = do
                 , R.uco_deps = R.NoUnivCoDeps
                 }
         )
-    rejectRep "repNonemptyDependencies" (Core.Lam cv (repCast one (exprType many) R.SubMultProv [R.CoVarCo cv]))
-    rejectRep "repFreeMultVar" (repCast one freeTarget R.SubMultProv [])
-    rejectRep "repCastMult" (repCast one castTarget R.SubMultProv [])
+    rejectRepWith "unsupported sub-multiplicity coercion:" "repNonemptyDependencies" (Core.Lam cv (repCast one (exprType many) R.SubMultProv [R.CoVarCo cv]))
+    -- Because multiplicities are now translated directly into TArr, free and bogus-cast
+    -- multiplicity metadata are rejected immediately when translating the binding type.
+    rejectBindTypeWith "free variable in a type:" "repFreeMultVar" (repCast one freeTarget R.SubMultProv [])
+    rejectBindTypeWith "unsupported " "repCastMult" (repCast one castTarget R.SubMultProv [])
     putStrLn "PASS nominal and representational sub-multiplicity relaxation and rejection controls"
 
 -- | Validate sub-coercions in reflexive ForAllCo, FunCo, and AppCo (Slice 11h).

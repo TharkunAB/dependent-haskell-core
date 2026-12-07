@@ -25,20 +25,20 @@ import GHC.List (List)
 
 -- | A principal elimination chooses the local binder or the actual constructor alternative.
 data Principal sig src dst where
-    Apply :: Principal sig (EApp (ELam a b) x) (substE Zero (termRepl x) b)
-    ApplyRetained :: Principal sig (EApp (ELamR v a b) x) (substE Zero (termRepl x) b)
+    Apply :: Principal sig (EApp (ELam mp a b) x) (substE Zero (termRepl x) b)
+    ApplyRetained :: Principal sig (EApp (ELamR v mp a b) x) (substE Zero (termRepl x) b)
     Instantiate :: Principal sig (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
     ApplyCo :: Principal sig (ECoApp (ECoLam t u b) c) (substE Zero (coerRepl c) b)
     ApplyCoR :: Principal sig (ECoAppR (ECoLamR t u b) c) (substE Zero (repRepl c) b)
     Match ::
         FieldsReady ELit ord es ->
         Lookup arms i alt ->
-        Principal sig (ECase (ECon d i ts ord xs cs es) r arms) (applyOrd ord alt xs cs es)
+        Principal sig (ECase q (ECon d i ts ord xs cs es) r arms) (applyOrd ord alt xs cs es)
     MatchRetained ::
         FieldsReady ELit ord es ->
         Lookup arms j alt ->
-        Principal sig (ECaseR t (ECon d j ts ord [] [] es) c r arms) (ECoApp (applyOrd ord alt [] [] es) c)
-    OpenReturned :: Value sig g v -> Principal sig (EUnpackPack schema w v b) (openPackBody w v b)
+        Principal sig (ECaseR q t (ECon d j ts ord [] [] es) c r arms) (ECoApp (applyOrd ord alt [] [] es) c)
+    OpenReturned :: Value sig g v -> Principal sig (EUnpackPack mp schema w v b) (openPackBody w v b)
 
 -- | The step uses the original body. Both nested configurations have the same packages.
 data Observed sig g r ps e u where
@@ -71,14 +71,14 @@ principalStep (OpenReturned _) = SUnpackPack
 
 -- | A ready principal redex has no silent cast to discharge.
 principalWeight :: foreach (e :: Expr) -> Principal sig e u -> headCastWeight e :~: Zero
-principalWeight (EApp (ELam _ _) _) Apply = Refl
-principalWeight (EApp (ELamR _ _ _) _) ApplyRetained = Refl
+principalWeight (EApp (ELam _ _ _) _) Apply = Refl
+principalWeight (EApp (ELamR _ _ _ _) _) ApplyRetained = Refl
 principalWeight (ETApp (ETLam _ _) _) Instantiate = Refl
 principalWeight (ECoApp (ECoLam _ _ _) _) ApplyCo = Refl
 principalWeight (ECoAppR (ECoLamR _ _ _) _) ApplyCoR = Refl
-principalWeight (ECase (ECon _ _ _ ord _ _ es) _ _) (Match ready _) = readyWeight ord es ready
-principalWeight (ECaseR _ (ECon _ _ _ ord _ _ es) _ _ _) (MatchRetained ready _) = readyWeight ord es ready
-principalWeight (EUnpackPack _ _ _ _) (OpenReturned _) = Refl
+principalWeight (ECase _ (ECon _ _ _ ord _ _ es) _ _) (Match ready _) = readyWeight ord es ready
+principalWeight (ECaseR _ _ (ECon _ _ _ ord _ _ es) _ _ _) (MatchRetained ready _) = readyWeight ord es ready
+principalWeight (EUnpackPack _ _ _ _ _) (OpenReturned _) = Refl
 
 -- | Eliminate the value in its local context. Package witnesses stay in that context.
 observe ::
@@ -92,17 +92,17 @@ observe sig g ps e (Nested frames de) headRule = case frameContext sig g ps fram
 
 -- | Substitute the actual argument into the local typing derivation.
 reduce :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e r -> Principal sig e u -> HasType sig g u r
-reduce sig g (EApp (ELam a body) e) (TyApp (TyLam _ db fr) de) Apply =
+reduce sig g (EApp (ELam _ a body) e) (TyApp (TyLam _ _ db fr) de) Apply =
     case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fr of
         Refl -> tySubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
-reduce _ _ (EApp (ELam _ _) _) (TyAppR df _) Apply = case df of {}
-reduce sig g (EApp (ELamR vis a body) e) (TyAppR (TyLamR _ _ db) de) ApplyRetained =
+reduce _ _ (EApp (ELam _ _ _) _) (TyAppR df _) Apply = case df of {}
+reduce sig g (EApp (ELamR vis mp a body) e) (TyAppR (TyLamR _ _ _ db) de) ApplyRetained =
     case typeOfD sig (ERet a : g) body db of
-        Is b -> case retFunView vis a b of
+        Is b -> case retFunView vis mp a b of
             KeptRetained -> tySubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
-reduce sig g (EApp (ELamR vis a body) e) (TyApp (TyLamR _ _ db) de) ApplyRetained =
+reduce sig g (EApp (ELamR vis mp a body) e) (TyApp (TyLamR _ _ _ db) de) ApplyRetained =
     case typeOfD sig (ERet a : g) body db of
-        Is b -> case retFunView vis a b of
+        Is b -> case retFunView vis mp a b of
             RequiredUnused fresh -> case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fresh of
                 Refl -> tySubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
 reduce sig g (ETApp (ETLam k body) t) (TyTApp (TyTLam _ _ db) kt) Instantiate =
@@ -111,6 +111,6 @@ reduce sig g (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ db) dc) App
     tySubst sig Zero (ECoer t1 t2 : g) g (RANom co) (ETy unitBody) body (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dc)) db
 reduce sig g (ECoAppR (ECoLamR t1 t2 body) co) (TyCoAppR (TyCoLamR _ _ _ db) dc) ApplyCoR =
     tySubst sig Zero (ECoerR t1 t2 : g) g (RARep co) (ETy unitBody) body (SZ (Is (ECoerR t1 t2)) (HitRep (Is co) dc)) db
-reduce sig g (ECase (ECon d i ts ord xs cs es) r arms) dcase (Match _ at) = observeCase sig g d i ts ord xs cs es r arms dcase at
-reduce sig g (ECaseR t (ECon d i ts ord [] [] es) c r arms) dcase (MatchRetained _ at) = observeCaseR sig g t d i ts ord es c r arms dcase at
-reduce sig g (EUnpackPack (TExists _ k a) w v b) (TyUnpackPack (Is r) (TyPack _ kw dv) db) (OpenReturned _) = openVisible sig g k a w v b r kw dv db
+reduce sig g (ECase q (ECon d i ts ord xs cs es) r arms) dcase (Match _ at) = observeCase sig g q d i ts ord xs cs es r arms dcase at
+reduce sig g (ECaseR q t (ECon d i ts ord [] [] es) c r arms) dcase (MatchRetained _ at) = observeCaseR sig g q t d i ts ord es c r arms dcase at
+reduce sig g (EUnpackPack _ (TExists _ k a) w v b) (TyUnpackPack _ (Is r) (TyPack _ kw dv) db) (OpenReturned _) = openVisible sig g k a w v b r kw dv db

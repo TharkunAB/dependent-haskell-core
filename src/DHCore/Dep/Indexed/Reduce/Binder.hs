@@ -64,8 +64,8 @@ openBody t x body st = case typeAt t of
 -- | Reduce a binder or observe a flag in its finite evaluation context.
 reduceBinder :: forall {d :: Nat} {n :: Nat} sig g. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (forgetE e))
 reduceBinder (EApp f x) = case f of
-    ELam _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBeta)
-    ELamR _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBetaR)
+    ELam _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBeta)
+    ELamR _ _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBetaR)
     _ -> do
         Reduced target st <- reduceBinder f
         pure (Reduced (EApp target x) (SAppL st))
@@ -84,15 +84,29 @@ reduceBinder (ECoAppR f k) = case f of
     _ -> do
         Reduced target st <- reduceBinder f
         pure (Reduced (ECoAppR target k) (SCoAppLR st))
-reduceBinder (ELet _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
+reduceBinder (ELet _ _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)
-reduceBinder (EUnpackPack _ t x body) = Just (openBody t x body SUnpackPack)
-reduceBinder (EUnpack (TExists f k b) p _ body) = do
+reduceBinder (EUnpackPack _ _ t x body) = Just (openBody t x body SUnpackPack)
+reduceBinder (EUnpack _ (TExists f k b) p _ body) = do
     trk <- typeRetKindDec (forgetK k)
     pure (openBody (THidden p) (EPrivateField (TExists f k b) p p) body (SUnpack trk))
 reduceBinder (EPack schema witness e) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (EPack schema witness target) (SPackCong st))
+reduceBinder (ESubMult e (SMCoRefl _)) = Just (Reduced e SSubMultRefl)
+reduceBinder (ESubMult e (SMCoTrans c1 c2)) = Just (Reduced (ESubMult (ESubMult e c1) c2) SSubMultTrans)
+reduceBinder (ESubMult e sc@(SMCoOne _ _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
+reduceBinder (ESubMult e sc@(SMCoArr _ _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
+reduceBinder (ESubMult e sc@(SMCoAll _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
+reduceBinder (ESubMult e sc@(SMCoPi _ _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
 reduceBinder (ECast e co) = case e of
     ECast inner c1 -> Just (Reduced (ECast inner (CoTrans c1 co)) SCastTrans)
     ECastR inner r1 -> Just (Reduced (ECastR inner (RCoTrans r1 (RCoSub co))) SCastNomR)
@@ -107,12 +121,12 @@ reduceBinder (ECastR e co) = case e of
         eq <- isCastNot (forgetE e)
         Reduced target st <- reduceBinder e
         pure (Reduced (ECastR target co) (SCastRCong eq st))
-reduceBinder (ECase e ty arms) = do
+reduceBinder (ECase q e ty arms) = do
     Reduced target st <- reduceBinder e
-    pure (Reduced (ECase target ty arms) (SCaseScrut st))
-reduceBinder (ECaseR arg e co ty arms) = do
+    pure (Reduced (ECase q target ty arms) (SCaseScrut st))
+reduceBinder (ECaseR q arg e co ty arms) = do
     Reduced target st <- reduceBinder e
-    pure (Reduced (ECaseR arg target (CoTrans co (CoStep e target)) ty arms) (SCaseRScrut st))
+    pure (Reduced (ECaseR q arg target (CoTrans co (CoStep e target)) ty arms) (SCaseRScrut st))
 reduceBinder (ECaseLit e ty keys arms def) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ECaseLit target ty keys arms def) (SCaseLitScrut st))

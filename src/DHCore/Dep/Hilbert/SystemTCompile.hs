@@ -281,6 +281,7 @@ decEqPrimTy _ _ = Nothing
 
 decEqSkel :: foreach (s1 :: SkelTy) (s2 :: SkelTy) -> Maybe (s1 :~: s2)
 decEqSkel SKMatch SKMatch = Just Refl
+decEqSkel SKMult SKMult = Just Refl
 decEqSkel (SKPrim p1) (SKPrim p2) = case decEqPrimTy p1 p2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
@@ -382,6 +383,7 @@ skelToDescSound ::
     skelToDesc tbl s :~: Just desc ->
     descToSkel desc :~: s
 skelToDescSound _ SKMatch _ Refl = Refl
+skelToDescSound _ SKMult _ eq = case eq of {}
 skelToDescSound _ (SKPrim _) _ eq = case eq of {}
 skelToDescSound tbl (SKArr a b) desc eq = case reveal (skelToDesc tbl a) of
     Reveal Nothing Refl -> case eq of {}
@@ -413,6 +415,7 @@ skelToDescSound _ (SKCon _ (_ : _)) _ eq = case eq of {}
 -- | Decide @DeclBoundSkel bound s@ on a concrete 'SkelTy'.
 checkDeclBoundSkel :: foreach (bound :: Nat) (s :: SkelTy) -> Maybe (DeclBoundSkel bound s)
 checkDeclBoundSkel _ SKMatch = Just DBSKMatch
+checkDeclBoundSkel _ SKMult = Just DBSKMult
 checkDeclBoundSkel _ (SKPrim _) = Just DBSKPrim
 checkDeclBoundSkel b (SKArr x y) = case checkDeclBoundSkel b x of
     Nothing -> Nothing
@@ -445,6 +448,7 @@ checkDeclBoundSkels b (x : xs) = case checkDeclBoundSkel b x of
 
 declBoundSkelWeaken :: LE b1 b2 -> DeclBoundSkel b1 s -> DeclBoundSkel b2 s
 declBoundSkelWeaken _ DBSKMatch = DBSKMatch
+declBoundSkelWeaken _ DBSKMult = DBSKMult
 declBoundSkelWeaken _ DBSKPrim = DBSKPrim
 declBoundSkelWeaken le (DBSKArr a b) = DBSKArr (declBoundSkelWeaken le a) (declBoundSkelWeaken le b)
 declBoundSkelWeaken le (DBSKBox b) = DBSKBox (declBoundSkelWeaken le b)
@@ -469,6 +473,7 @@ skelToDescAppend ::
     DeclBoundSkel (lenTbl pref) s ->
     skelToDesc (appendTbl pref suf) s :~: skelToDesc pref s
 skelToDescAppend _ _ SKMatch DBSKMatch = Refl
+skelToDescAppend _ _ SKMult DBSKMult = Refl
 skelToDescAppend _ _ (SKPrim _) DBSKPrim = Refl
 skelToDescAppend pref suf (SKArr a b) (DBSKArr da db) =
     case skelToDescAppend pref suf a da of
@@ -606,7 +611,7 @@ data WrapSlotsOk sig rt tbl d slots inner where
         ValidU sig rt (eraseTy f) ->
         skelToDesc tbl (skel0 sig rt f) :~: Just inner ->
         AllErasedSlots post ->
-        WrapSlotsOk sig rt tbl d (SField f : post) inner
+        WrapSlotsOk sig rt tbl d (SField mp f : post) inner
     WSOExIdx ::
         WrapSlotsOk sig rt tbl d rest inner ->
         WrapSlotsOk sig rt tbl d (SEx (KTy a) : rest) inner
@@ -628,7 +633,7 @@ weakenWrapSlotsOk ::
     LE d (lenTbl pref) ->
     WrapSlotsOk sig rt pref d slots inner ->
     WrapSlotsOk sig rt (appendTbl pref suf) d slots inner
-weakenWrapSlotsOk sig rt pref suf d (SField f : post) inner le (WSOField dbt dbs vu eq aet) =
+weakenWrapSlotsOk sig rt pref suf d (SField _ f : post) inner le (WSOField dbt dbs vu eq aet) =
     case skelToDescAppend pref suf (skel0 sig rt f) (declBoundSkelWeaken le dbs) of
         Refl -> WSOField dbt dbs vu eq aet
 weakenWrapSlotsOk sig rt pref suf d (SEx _ : rest) inner le (WSOExIdx w) =
@@ -642,7 +647,7 @@ weakenWrapSlotsOk sig rt pref suf d (SEqR _ : rest) inner le (WSOEqR w) =
 type DeclShapeOk :: Sig -> RoleTable -> SysTSigTable -> Nat -> Decl -> SysTDeclDesc -> Type
 data DeclShapeOk sig rt tbl d decl shape where
     DSOkNat ::
-        DeclShapeOk sig rt tbl d (MkDecl [] [MkCon [], MkCon [SField (TCon d)]]) SDNat
+        DeclShapeOk sig rt tbl d (MkDecl [] [MkCon [], MkCon [SField mp (TCon d)]]) SDNat
     DSOkEnum ::
         AllIndexKinds ks ->
         EnumConsOk cs k ords ->
@@ -857,12 +862,12 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl (VMNormal descA : modes) (ETerm a : g) body b descB ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ELam a body) ty (TDArr descA descB)
+        SystemTFragmentCore allowFix sig rt tbl modes g (ELam mp a body) ty (TDArr descA descB)
     STF_LamR ::
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl (VMNormal descA : modes) (ERet a : g) body b descB ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ELamR vis a body) ty (TDArr descA descB)
+        SystemTFragmentCore allowFix sig rt tbl modes g (ELamR vis mp a body) ty (TDArr descA descB)
     STF_App ::
         Is (descA :: SysTTyDesc) ->
         Is (descB :: SysTTyDesc) ->
@@ -941,14 +946,14 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDNat d) ->
         SystemTFragmentCore allowFix sig rt tbl modes g altZ zTy descR ->
         SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr (TDNat d) descR) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECase e r [altZ, altS]) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECase q e r [altZ, altS]) r descR
     STF_CaseRNat ::
         Is (d :: Nat) ->
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDNat d) ->
         SystemTFragmentCore allowFix sig rt tbl modes g altZ zTy (TDCoArr descR) ->
         SystemTFragmentCore allowFix sig rt tbl modes g altS sTy (TDArr (TDNat d) (TDCoArr descR)) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR idx e co r [altZ, altS]) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR q idx e co r [altZ, altS]) r descR
     STF_CaseEnum ::
         Is (d :: Nat) ->
         Is (k :: Nat) ->
@@ -956,7 +961,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDEnum d k ords) ->
         EnumAltsFrag allowFix sig rt tbl modes g alts ords descR ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECase e r alts) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECase q e r alts) r descR
     STF_CaseREnum ::
         Is (d :: Nat) ->
         Is (k :: Nat) ->
@@ -964,7 +969,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDEnum d k ords) ->
         EnumRAltsFrag allowFix sig rt tbl modes g alts ords descR ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR idx e co r alts) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR q idx e co r alts) r descR
     STF_CaseWrap ::
         Is (d :: Nat) ->
         Is (ord :: List SlotTag) ->
@@ -974,20 +979,20 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
         OneFieldTags ord ->
         WrapAltDescOk ord inner descR altDesc ->
         SystemTFragmentCore allowFix sig rt tbl modes g alt altTyW altDesc ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECase e r [alt]) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECase q e r [alt]) r descR
     STF_CaseRWrap ::
         Is (d :: Nat) ->
         Is (inner :: SysTTyDesc) ->
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e eTy (TDWrap d [TagTm] inner) ->
         SystemTFragmentCore allowFix sig rt tbl modes g alt altTyW (TDArr inner (TDCoArr descR)) ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR idx e co r [alt]) r descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ECaseR q idx e co r [alt]) r descR
     STF_Let ::
         Is (descA :: SysTTyDesc) ->
         Is (descR :: SysTTyDesc) ->
         SystemTFragmentCore allowFix sig rt tbl modes g e a descA ->
         SystemTFragmentCore allowFix sig rt tbl (VMNormal descA : modes) (ETerm a : g) b r descR ->
-        SystemTFragmentCore allowFix sig rt tbl modes g (ELet a e b) ty descR
+        SystemTFragmentCore allowFix sig rt tbl modes g (ELet mp a e b) ty descR
     STF_RecCall ::
         Is (descRes :: SysTTyDesc) ->
         LookupRecPair modes mIdx descRes ->
@@ -1023,7 +1028,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             tbl
             modes
             g
-            (EFix funTy (ELam (TCon d) (ECase (EVar Zero) resTy [altZ, ELam (TCon d) stepBody])))
+            (EFix funTy (ELam mp1 (TCon d) (ECase q (EVar Zero) resTy [altZ, ELam mp2 (TCon d) stepBody])))
             funTy
             (TDArr (TDNat d) descRes)
     STF_PrimRecNatLamR ::
@@ -1057,7 +1062,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             tbl
             modes
             g
-            (EFix funTy (ELamR vis (TCon d) (ECase (EVar Zero) resTy [altZ, ELamR vis2 (TCon d) stepBody])))
+            (EFix funTy (ELamR vis mp1 (TCon d) (ECase q (EVar Zero) resTy [altZ, ELamR vis2 mp2 (TCon d) stepBody])))
             funTy
             (TDArr (TDNat d) descRes)
     STF_PrimRecRNat ::
@@ -1091,7 +1096,7 @@ data SystemTFragmentCore allowFix sig rt tbl modes g e ty desc where
             tbl
             modes
             g
-            (EFix funTy (ELamR vis (TCon d) (ECaseR idx (EVar Zero) co resTy [altZ, ELamR vis2 (TCon d) stepBody])))
+            (EFix funTy (ELamR vis mp1 (TCon d) (ECaseR q idx (EVar Zero) co resTy [altZ, ELamR vis2 mp2 (TCon d) stepBody])))
             funTy
             (TDArr (TDNat d) descRes)
 
@@ -2188,7 +2193,7 @@ compileOpen modes e frag = case frag of
                         Refl -> rAdeqMatchIntro m
                 )
     STF_Lam (Is descA) (Is descB) dBody -> case Is e of
-        Is (ELam _ body) -> case compileOpen (VMNormal descA : modes) body dBody of
+        Is (ELam _ _ body) -> case compileOpen (VMNormal descA : modes) body dBody of
             MkCompiledOpen oBody hBody adBody ->
                 MkCompiledOpen
                     (absTO oBody)
@@ -2219,7 +2224,7 @@ compileOpen modes e frag = case frag of
                             )
                     )
     STF_LamR (Is descA) (Is descB) dBody -> case Is e of
-        Is (ELamR _ _ body) -> case compileOpen (VMNormal descA : modes) body dBody of
+        Is (ELamR _ _ _ body) -> case compileOpen (VMNormal descA : modes) body dBody of
             MkCompiledOpen oBody hBody adBody ->
                 MkCompiledOpen
                     (absTO oBody)
@@ -2486,7 +2491,7 @@ compileOpen modes e frag = case frag of
                                                 Reveal _ eq -> case eq of {}
                                 )
     STF_CaseNat (Is d) (Is descR) de dZ dS -> case Is e of
-        Is (ECase eScrut _ [altZ, altS]) -> case compileOpen modes eScrut de of
+        Is (ECase _ eScrut _ [altZ, altS]) -> case compileOpen modes eScrut de of
             MkCompiledOpen oE hE adE -> case compileOpen modes altZ dZ of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen modes altS dS of
                     MkCompiledOpen oS hS adS ->
@@ -2575,7 +2580,7 @@ compileOpen modes e frag = case frag of
                                                         Reveal _ eq -> case eq of {}
                                 )
     STF_CaseRNat (Is d) (Is descR) de dZ dS -> case Is e of
-        Is (ECaseR _ eScrut _ _ [altZ, altS]) -> case compileOpen modes eScrut de of
+        Is (ECaseR _ _ eScrut _ _ [altZ, altS]) -> case compileOpen modes eScrut de of
             MkCompiledOpen oE hE adE -> case compileOpen modes altZ dZ of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen modes altS dS of
                     MkCompiledOpen oS hS adS ->
@@ -2679,7 +2684,7 @@ compileOpen modes e frag = case frag of
                                                         Reveal _ eq -> case eq of {}
                                 )
     STF_CaseEnum _ _ (Is ords) (Is descR) de eAlts -> case Is e of
-        Is (ECase eScrut _ alts) -> case compileOpen modes eScrut de of
+        Is (ECase _ eScrut _ alts) -> case compileOpen modes eScrut de of
             MkCompiledOpen oE hE adE -> case compileEnumAlts modes alts ords descR eAlts of
                 MkCompiledBranches os bTyped bAdeq ->
                     let tR = descToTTy descR
@@ -2709,7 +2714,7 @@ compileOpen modes e frag = case frag of
                                                                                 (enumSwitch1Adeq descR us o0 osRest r0 rRest ord0 ordRest i (substTO us oE) rAlt ord ba lkR lkOrd numE)
                             )
     STF_CaseREnum _ _ (Is ords) (Is descR) de eAlts -> case Is e of
-        Is (ECaseR _ eScrut _ _ alts) -> case compileOpen modes eScrut de of
+        Is (ECaseR _ _ eScrut _ _ alts) -> case compileOpen modes eScrut de of
             MkCompiledOpen oE hE adE -> case compileEnumRAlts modes alts ords descR eAlts of
                 MkCompiledRBranches os bTyped bAdeq ->
                     let tR = descToTTy descR
@@ -2739,7 +2744,7 @@ compileOpen modes e frag = case frag of
                                                                                 (enumRSwitch1Adeq descR us o0 osRest r0 rRest ordRest i (substTO us oE) rAlt ord ba lkR lkOrd numE)
                             )
     STF_CaseWrap (Is d) (Is ord) (Is inner) (Is descR) de _ wad dAlt -> case Is e of
-        Is (ECase eScrut _ [alt]) -> case wrapAltDescVal inner descR wad of
+        Is (ECase _ eScrut _ [alt]) -> case wrapAltDescVal inner descR wad of
             Is altDesc -> case compileOpen modes eScrut de of
                 MkCompiledOpen oE hE adE -> case compileOpen modes alt dAlt of
                     MkCompiledOpen oAlt hAlt adAlt ->
@@ -2762,7 +2767,7 @@ compileOpen modes e frag = case frag of
                                                         (applyWrapAdeq ord inner descR altDesc us oAlt oE (closeR rs (eraseTerm alt)) x wad trE adX (adAlt us rs env))
                             )
     STF_CaseRWrap (Is d) (Is inner) (Is descR) de dAlt -> case Is e of
-        Is (ECaseR _ eScrut _ _ [alt]) -> case compileOpen modes eScrut de of
+        Is (ECaseR _ _ eScrut _ _ [alt]) -> case compileOpen modes eScrut de of
             MkCompiledOpen oE hE adE -> case compileOpen modes alt dAlt of
                 MkCompiledOpen oAlt hAlt adAlt ->
                     MkCompiledOpen
@@ -2784,7 +2789,7 @@ compileOpen modes e frag = case frag of
                                                     (adAlt us rs env (substTO us oE) x trE adX)
                         )
     STF_Let (Is descA) (Is descR) de db -> case Is e of
-        Is (ELet _ e1 b) -> case compileOpen modes e1 de of
+        Is (ELet _ _ e1 b) -> case compileOpen modes e1 de of
             MkCompiledOpen oE hE adE -> case compileOpen (VMNormal descA : modes) b db of
                 MkCompiledOpen oB hB adB ->
                     MkCompiledOpen
@@ -2823,7 +2828,7 @@ compileOpen modes e frag = case frag of
                                     Refl -> adRec
                 )
     STF_PrimRecNat (Is d) (Is descRes) _ dZ dStep -> case Is e of
-        Is (EFix _ (ELam _ (ECase _ _ [altZ, ELam _ stepBody]))) ->
+        Is (EFix _ (ELam _ _ (ECase _ _ _ [altZ, ELam _ _ stepBody]))) ->
             case compileOpen (VMNormal (TDNat d) : VMForbidden : modes) altZ dZ of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
@@ -2852,7 +2857,7 @@ compileOpen modes e frag = case frag of
                                         )
                                 )
     STF_PrimRecNatLamR (Is d) (Is descRes) _ dZ dStep -> case Is e of
-        Is (EFix _ (ELamR _ _ (ECase _ _ [altZ, ELamR _ _ stepBody]))) ->
+        Is (EFix _ (ELamR _ _ _ (ECase _ _ _ [altZ, ELamR _ _ _ stepBody]))) ->
             case compileOpen (VMNormal (TDNat d) : VMForbidden : modes) altZ dZ of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
@@ -2881,7 +2886,7 @@ compileOpen modes e frag = case frag of
                                         )
                                 )
     STF_PrimRecRNat (Is d) (Is descRes) _ dZ dStep -> case Is e of
-        Is (EFix _ (ELamR _ _ (ECaseR _ _ _ _ [altZ, ELamR _ _ stepBody]))) ->
+        Is (EFix _ (ELamR _ _ _ (ECaseR _ _ _ _ _ [altZ, ELamR _ _ _ stepBody]))) ->
             case compileOpen (VMNormal (TDNat d) : VMForbidden : modes) altZ dZ of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
@@ -3079,8 +3084,8 @@ compileSystemTExtToIota sig e ty dh frag =
 
 tySize :: Ty -> Nat
 tySize (S.TApp f a) = Succ (plus (tySize f) (tySize a))
-tySize (S.TArr _ a b) = Succ (plus (tySize a) (tySize b))
-tySize (TPi _ a b) = Succ (plus (tySize a) (tySize b))
+tySize (S.TArr _ _ a b) = Succ (plus (tySize a) (tySize b))
+tySize (TPi _ _ a b) = Succ (plus (tySize a) (tySize b))
 tySize (TAll _ (KTy a) b) = Succ (plus (tySize a) (tySize b))
 tySize (TAll _ _ b) = Succ (tySize b)
 tySize (TCoArr _ _ b) = Succ (tySize b)
@@ -3126,22 +3131,22 @@ recognizeLogicalKind0At ::
 recognizeLogicalKind0At Zero _ _ _ _ = Nothing
 recognizeLogicalKind0At _ _ _ (TVar _) (KVarT l) = Just (LKVarT l)
 recognizeLogicalKind0At _ _ _ TMatchability KMatchability = Just LKMatchability
-recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ a (TPrim _)) (KArrPrim km ka) =
+recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ _ a (TPrim _)) (KArrPrim km kmp ka) =
     case recognizeLogicalKind0At fuel sig g a ka of
         Nothing -> Nothing
-        Just lka -> Just (LKArrPrim km lka)
-recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ a b) (KArr km ka kb) =
+        Just lka -> Just (LKArrPrim km kmp lka)
+recognizeLogicalKind0At (Succ fuel) sig g (S.TArr _ _ a b) (KArr km kmp ka kb) =
     case recognizeLogicalKind0At fuel sig g a ka of
         Nothing -> Nothing
         Just lka -> case recognizeLogicalKind0At fuel sig g b kb of
             Nothing -> Nothing
-            Just lkb -> Just (LKArr km lka lkb)
-recognizeLogicalKind0At (Succ fuel) sig g (TPi _ a b) (KPi eq ka kb) =
+            Just lkb -> Just (LKArr km kmp lka lkb)
+recognizeLogicalKind0At (Succ fuel) sig g (TPi _ _ a b) (KPi eq kmp ka kb) =
     case recognizeLogicalKind0At fuel sig g a ka of
         Nothing -> Nothing
         Just lka -> case recognizeLogicalKind0At fuel sig (ERet a : g) b kb of
             Nothing -> Nothing
-            Just lkb -> Just (LKPi eq lka lkb)
+            Just lkb -> Just (LKPi eq kmp lka lkb)
 recognizeLogicalKind0At (Succ fuel) sig g (TAll _ (KTy (TPrim p)) b) (KAll km WfKPrimIndex kb) =
     case recognizeLogicalKind0At fuel sig (EType (KTy (TPrim p)) : g) b kb of
         Nothing -> Nothing
@@ -3334,7 +3339,7 @@ recognizeLogicalSlotsWithCtx sig g (SPrimField p : slots) xs kos (e : es) env ck
         Just lde -> case recognizeLogicalSlotsWithCtx sig g slots xs kos es env cko rest of
             Nothing -> Nothing
             Just lrest -> Just (LSlotsPrim lde lrest)
-recognizeLogicalSlotsWithCtx sig g (SField f : slots) xs kos (e : es) env cko (SlotsField de rest) =
+recognizeLogicalSlotsWithCtx sig g (SField _ f : slots) xs kos (e : es) env cko (SlotsField de rest) =
     case recognizeLogicalHasTypeWithCtx sig g e (substParamsD Zero env f) cko de of
         Nothing -> Nothing
         Just lde -> case recognizeLogicalSlotsWithCtx sig g slots xs kos es (ArgTy (reflect e) : env) cko rest of
@@ -3342,32 +3347,33 @@ recognizeLogicalSlotsWithCtx sig g (SField f : slots) xs kos (e : es) env cko (S
             Just lrest -> Just (LSlotsField lde lrest)
 
 recognizeLogicalAltsWithCtx ::
-    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     CtxKindOk sig g ->
-    AltsOk sig g alts cs ts r ->
-    Maybe (LogicalAltsOk sig g alts cs ts r)
-recognizeLogicalAltsWithCtx _ _ [] [] _ _ _ AltsNil = Just LAltsNil
-recognizeLogicalAltsWithCtx sig g (alt : alts) (MkCon slots : cs) ts r cko (AltsCons d rest) =
-    case recognizeLogicalHasTypeWithCtx sig g alt (galtTy slots (tyArgs (revTys ts)) r) cko d of
-        Nothing -> Nothing
-        Just ld -> case recognizeLogicalAltsWithCtx sig g alts cs ts r cko rest of
+    AltsOk sig g q alts cs ts r ->
+    Maybe (LogicalAltsOk sig g q alts cs ts r)
+recognizeLogicalAltsWithCtx _ _ _ [] [] _ _ _ AltsNil = Just LAltsNil
+recognizeLogicalAltsWithCtx sig g q (alt : alts) (MkCon _ : cs) ts r cko (AltsCons sm d rest) =
+    case typeOfD sig g alt d of
+        Is altTyW -> case recognizeLogicalHasTypeWithCtx sig g alt altTyW cko d of
             Nothing -> Nothing
-            Just lrest -> Just (LAltsCons ld lrest)
+            Just ld -> case recognizeLogicalAltsWithCtx sig g q alts cs ts r cko rest of
+                Nothing -> Nothing
+                Just lrest -> Just (LAltsCons sm ld lrest)
 
 recognizeLogicalAltsRWithCtx ::
-    foreach (sig :: Sig) (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) ->
     CtxKindOk sig g ->
-    AltsROk sig g alts cs ts i d j r ->
-    Maybe (LogicalAltsROk sig g alts cs ts i d j r)
-recognizeLogicalAltsRWithCtx _ _ [] [] _ _ _ _ _ _ AltsRNil = Just LAltsRNil
-recognizeLogicalAltsRWithCtx sig g (alt : alts) (MkCon _ : cs) ts i d j r cko (AltsRCons fo da rest) =
+    AltsROk sig g q alts cs ts i d j r ->
+    Maybe (LogicalAltsROk sig g q alts cs ts i d j r)
+recognizeLogicalAltsRWithCtx _ _ _ [] [] _ _ _ _ _ _ AltsRNil = Just LAltsRNil
+recognizeLogicalAltsRWithCtx sig g q (alt : alts) (MkCon _ : cs) ts i d j r cko (AltsRCons fo fm da rest) =
     case typeOfD sig g alt da of
         Is altTyW ->
             case recognizeLogicalHasTypeWithCtx sig g alt altTyW cko da of
                 Nothing -> Nothing
-                Just lda -> case recognizeLogicalAltsRWithCtx sig g alts cs ts i d (Succ j) r cko rest of
+                Just lda -> case recognizeLogicalAltsRWithCtx sig g q alts cs ts i d (Succ j) r cko rest of
                     Nothing -> Nothing
-                    Just lrest -> Just (LAltsRCons fo lda lrest)
+                    Just lrest -> Just (LAltsRCons fo fm lda lrest)
 
 recognizeLogicalHasTypeWithCtx ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (ty :: Ty) ->
@@ -3388,14 +3394,14 @@ recognizeLogicalHasTypeWithCtx sig g (EVar x) a cko (TyVarTR l) =
         Just lk -> Just (LTyVarTR l lk)
 recognizeLogicalHasTypeWithCtx _ _ (EMatch _) TMatchability _ TyMatch = Just LTyMatch
 recognizeLogicalHasTypeWithCtx _ _ (ELit _) _ _ TyLit = Just LTyLit
-recognizeLogicalHasTypeWithCtx sig g (ELam a body) _ cko (TyLam ka dBody fr) =
+recognizeLogicalHasTypeWithCtx sig g (ELam _ a body) _ cko (TyLam kmp ka dBody fr) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
         Just lka -> case typeOfD sig (ETerm a : g) body dBody of
             Is b -> case recognizeLogicalHasTypeWithCtx sig (ETerm a : g) body b (CKOTerm ka cko) dBody of
                 Nothing -> Nothing
-                Just ldBody -> Just (LTyLam lka ldBody fr)
-recognizeLogicalHasTypeWithCtx sig g (ELamR _ a body) _ cko (TyLamR ka kb dBody) =
+                Just ldBody -> Just (LTyLam kmp lka ldBody fr)
+recognizeLogicalHasTypeWithCtx sig g (ELamR _ _ a body) _ cko (TyLamR kmp ka kb dBody) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
         Just lka -> case typeOfD sig (ERet a : g) body dBody of
@@ -3403,7 +3409,7 @@ recognizeLogicalHasTypeWithCtx sig g (ELamR _ a body) _ cko (TyLamR ka kb dBody)
                 Nothing -> Nothing
                 Just lkb -> case recognizeLogicalHasTypeWithCtx sig (ERet a : g) body b (CKORet ka cko) dBody of
                     Nothing -> Nothing
-                    Just ldBody -> Just (LTyLamR lka lkb ldBody)
+                    Just ldBody -> Just (LTyLamR kmp lka lkb ldBody)
 recognizeLogicalHasTypeWithCtx sig g (EApp f arg) _ cko (TyApp df dArg) =
     case typeOfD sig g f df of
         Is fTy -> case typeOfD sig g arg dArg of
@@ -3504,7 +3510,7 @@ recognizeLogicalHasTypeWithCtx sig g (ECaseMatch e r m u) _ cko (TyCaseMatch de 
                 Just ldm -> case recognizeLogicalHasTypeWithCtx sig g u r cko du of
                     Nothing -> Nothing
                     Just ldu -> Just (LTyCaseMatch lde lrt ldm ldu)
-recognizeLogicalHasTypeWithCtx sig g (ECase e r alts) _ cko (TyCase de ld kar rt aok) =
+recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld kar rt aok) =
     case typeOfD sig g e de of
         it@(Is eTy) -> case conPartsKArgs ld it kar of
             Is2 _ ts -> case lookupVal sig ld of
@@ -3514,10 +3520,10 @@ recognizeLogicalHasTypeWithCtx sig g (ECase e r alts) _ cko (TyCase de ld kar rt
                         Nothing -> Nothing
                         Just lkar -> case recognizeLogicalRuntime0 sig g r rt of
                             Nothing -> Nothing
-                            Just lrt -> case recognizeLogicalAltsWithCtx sig g alts cs ts r cko aok of
+                            Just lrt -> case recognizeLogicalAltsWithCtx sig g q alts cs ts r cko aok of
                                 Nothing -> Nothing
-                                Just laok -> Just (LTyCase lde ld lkar lrt laok)
-recognizeLogicalHasTypeWithCtx sig g (ECaseR i e _ r alts) _ cko (TyCaseR de ki dco ld kar kr aok) =
+                                Just laok -> Just (LTyCase kq lde ld lkar lrt laok)
+recognizeLogicalHasTypeWithCtx sig g (ECaseR q i e _ r alts) _ cko (TyCaseR kq de ki dco ld kar kr aok) =
     case typeOfD sig g e de of
         it@(Is eTy) -> case conPartsKArgs ld it kar of
             Is2 d ts -> case lookupVal sig ld of
@@ -3527,10 +3533,10 @@ recognizeLogicalHasTypeWithCtx sig g (ECaseR i e _ r alts) _ cko (TyCaseR de ki 
                         Nothing -> Nothing
                         Just lkar -> case recognizeLogicalKind0 sig g r kr of
                             Nothing -> Nothing
-                            Just lkr -> case recognizeLogicalAltsRWithCtx sig g alts cs ts i d Zero r cko aok of
+                            Just lkr -> case recognizeLogicalAltsRWithCtx sig g q alts cs ts i d Zero r cko aok of
                                 Nothing -> Nothing
-                                Just laok -> Just (LTyCaseR lde ki dco ld lkar lkr laok)
-recognizeLogicalHasTypeWithCtx sig g (ELet a e b) _ cko (TyLet ka de db fr) =
+                                Just laok -> Just (LTyCaseR kq lde ki dco ld lkar lkr laok)
+recognizeLogicalHasTypeWithCtx sig g (ELet _ a e b) _ cko (TyLet kmp ka de db fr letIdxOk) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
         Just lka -> case recognizeLogicalHasTypeWithCtx sig g e a cko de of
@@ -3538,7 +3544,7 @@ recognizeLogicalHasTypeWithCtx sig g (ELet a e b) _ cko (TyLet ka de db fr) =
             Just lde -> case typeOfD sig (ETerm a : g) b db of
                 Is r -> case recognizeLogicalHasTypeWithCtx sig (ETerm a : g) b r (CKOTerm ka cko) db of
                     Nothing -> Nothing
-                    Just ldb -> Just (LTyLet lka lde ldb fr)
+                    Just ldb -> Just (LTyLet kmp lka lde ldb fr letIdxOk)
 recognizeLogicalHasTypeWithCtx _ _ _ _ _ _ = Nothing
 
 -- | Lift a closed kernel 'HasType sig [] e ty' derivation into Level-0 'LogicalHasType sig [] L0 e ty'.
@@ -3576,7 +3582,7 @@ checkWrapSlots ::
     NoTypeVarCtx ctx ->
     WfSlots sig ctx slots ->
     Maybe (CheckedWrapSlots sig rt tbl d slots)
-checkWrapSlots sig rt tbl d ctx (SField f : post) rsig ntv (WfSlotsField kf _ _) =
+checkWrapSlots sig rt tbl d ctx (SField _ f : post) rsig ntv (WfSlotsField _ _ kf _ _) =
     case checkDeclBoundTy d f of
         Nothing -> Nothing
         Just dbt -> case checkDeclBoundSkel d (skel0 sig rt f) of
@@ -3613,7 +3619,7 @@ data ClassifiedDecl sig rt pref d decl where
         ClassifiedDecl sig rt pref d decl
 
 data IsNatDecl d ks cs where
-    MkIsNatDecl :: IsNatDecl d [] [MkCon [], MkCon [SField (TCon d)]]
+    MkIsNatDecl :: IsNatDecl d [] [MkCon [], MkCon [SField mp (TCon d)]]
 
 checkNatDecl :: foreach (d :: Nat) (ks :: List Kind) (cs :: List Con) -> Maybe (IsNatDecl d ks cs)
 checkNatDecl d ks cs = case ks of
@@ -3626,7 +3632,7 @@ checkNatDecl d ks cs = case ks of
                             MkCon s1 -> case s1 of
                                 sl : sRest -> case sRest of
                                     [] -> case sl of
-                                        SField f -> case eqTy f (TCon d) of
+                                        SField _ f -> case eqTy f (TCon d) of
                                             Just Refl -> Just MkIsNatDecl
                                             Nothing -> Nothing
                                         SEx _ -> Nothing
@@ -3924,10 +3930,10 @@ data RecognizedCore allowFix sig rt tbl modes g e ty where
 recognizeEnumAlts ::
     foreach (allowFix :: Bool) (sig :: Sig) (rt :: RoleTable) (tbl :: SysTSigTable) (modes :: List VarMode) (g :: List Entry) (alts :: List Expr) (ords :: List (List SlotTag)) (descR :: SysTTyDesc) ->
     SysTSigOk sig rt tbl ->
-    AltsOk sig g alts cs ts r ->
+    AltsOk sig g q alts cs ts r ->
     Maybe (EnumAltsFrag allowFix sig rt tbl modes g alts ords descR)
 recognizeEnumAlts _ _ _ _ _ _ [] [] _ _ AltsNil = Just EAFNil
-recognizeEnumAlts af sig rt tbl modes g (alt : alts) (ord : ords) descR ok (AltsCons dAlt rest) =
+recognizeEnumAlts af sig rt tbl modes g (alt : alts) (ord : ords) descR ok (AltsCons _ dAlt rest) =
     case checkAllErasedTags ord of
         Nothing -> Nothing
         Just aet -> case typeOfD sig g alt dAlt of
@@ -3944,10 +3950,10 @@ recognizeEnumAlts _ _ _ _ _ _ _ _ _ _ _ = Nothing
 recognizeEnumRAlts ::
     foreach (allowFix :: Bool) (sig :: Sig) (rt :: RoleTable) (tbl :: SysTSigTable) (modes :: List VarMode) (g :: List Entry) (alts :: List Expr) (ords :: List (List SlotTag)) (descR :: SysTTyDesc) ->
     SysTSigOk sig rt tbl ->
-    AltsROk sig g alts cs ts i d j r ->
+    AltsROk sig g q alts cs ts i d j r ->
     Maybe (EnumRAltsFrag allowFix sig rt tbl modes g alts ords descR)
 recognizeEnumRAlts _ _ _ _ _ _ [] [] _ _ AltsRNil = Just ERAFNil
-recognizeEnumRAlts af sig rt tbl modes g (alt : alts) ([] : ords) descR ok (AltsRCons _ dAlt rest) =
+recognizeEnumRAlts af sig rt tbl modes g (alt : alts) ([] : ords) descR ok (AltsRCons _ _ dAlt rest) =
     case typeOfD sig g alt dAlt of
         Is altTyW -> case recognizeCore af sig rt tbl ok modes g alt altTyW dAlt of
             Nothing -> Nothing
@@ -4037,14 +4043,14 @@ checkTwoAlts alts = case alts of
 
 data PrimRecShape body where
     PRS_Lam ::
-        foreach (d :: Nat) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
-        PrimRecShape (ELam (TCon d) (ECase (EVar Zero) r [altZ, ELam (TCon d) stepBody]))
+        foreach (mp1 :: Ty) (q :: Ty) (mp2 :: Ty) (d :: Nat) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
+        PrimRecShape (ELam mp1 (TCon d) (ECase q (EVar Zero) r [altZ, ELam mp2 (TCon d) stepBody]))
     PRS_LamR ::
-        foreach (vis :: RetVis) (vis2 :: RetVis) (d :: Nat) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
-        PrimRecShape (ELamR vis (TCon d) (ECase (EVar Zero) r [altZ, ELamR vis2 (TCon d) stepBody]))
+        foreach (vis :: RetVis) (mp1 :: Ty) (q :: Ty) (vis2 :: RetVis) (mp2 :: Ty) (d :: Nat) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
+        PrimRecShape (ELamR vis mp1 (TCon d) (ECase q (EVar Zero) r [altZ, ELamR vis2 mp2 (TCon d) stepBody]))
     PRS_CaseR ::
-        foreach (vis :: RetVis) (vis2 :: RetVis) (d :: Nat) (idx :: Ty) (co :: Co) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
-        PrimRecShape (ELamR vis (TCon d) (ECaseR idx (EVar Zero) co r [altZ, ELamR vis2 (TCon d) stepBody]))
+        foreach (vis :: RetVis) (mp1 :: Ty) (q :: Ty) (vis2 :: RetVis) (mp2 :: Ty) (d :: Nat) (idx :: Ty) (co :: Co) (r :: Ty) (altZ :: Expr) (stepBody :: Expr) ->
+        PrimRecShape (ELamR vis mp1 (TCon d) (ECaseR q idx (EVar Zero) co r [altZ, ELamR vis2 mp2 (TCon d) stepBody]))
 
 data IsEVarZero e where
     MkIsEVarZero :: IsEVarZero (EVar Zero)
@@ -4061,52 +4067,52 @@ checkTConTy (TCon d) = Just (MkIsTConTy d)
 checkTConTy _ = Nothing
 
 data IsELamOf d e where
-    MkIsELamOf :: foreach (stepBody :: Expr) -> IsELamOf d (ELam (TCon d) stepBody)
+    MkIsELamOf :: foreach (mp :: Ty) (stepBody :: Expr) -> IsELamOf d (ELam mp (TCon d) stepBody)
 
 checkELamOf :: foreach (d :: Nat) (e :: Expr) -> Maybe (IsELamOf d e)
-checkELamOf d (ELam t stepBody) = case eqTy t (TCon d) of
-    Just Refl -> Just (MkIsELamOf stepBody)
+checkELamOf d (ELam mp t stepBody) = case eqTy t (TCon d) of
+    Just Refl -> Just (MkIsELamOf mp stepBody)
     Nothing -> Nothing
 checkELamOf _ _ = Nothing
 
 data IsELamROf d e where
-    MkIsELamROf :: foreach (vis :: RetVis) (stepBody :: Expr) -> IsELamROf d (ELamR vis (TCon d) stepBody)
+    MkIsELamROf :: foreach (vis :: RetVis) (mp :: Ty) (stepBody :: Expr) -> IsELamROf d (ELamR vis mp (TCon d) stepBody)
 
 checkELamROf :: foreach (d :: Nat) (e :: Expr) -> Maybe (IsELamROf d e)
-checkELamROf d (ELamR vis t stepBody) = case eqTy t (TCon d) of
-    Just Refl -> Just (MkIsELamROf vis stepBody)
+checkELamROf d (ELamR vis mp t stepBody) = case eqTy t (TCon d) of
+    Just Refl -> Just (MkIsELamROf vis mp stepBody)
     Nothing -> Nothing
 checkELamROf _ _ = Nothing
 
 checkPrimRecShape :: foreach (body :: Expr) -> Maybe (PrimRecShape body)
-checkPrimRecShape (ELam t inner) = case checkTConTy t of
+checkPrimRecShape (ELam mp1 t inner) = case checkTConTy t of
     Nothing -> Nothing
     Just (MkIsTConTy d) -> case inner of
-        ECase scrut r alts -> case checkEVarZero scrut of
+        ECase q scrut r alts -> case checkEVarZero scrut of
             Nothing -> Nothing
             Just MkIsEVarZero -> case checkTwoAlts alts of
                 Nothing -> Nothing
                 Just (MkIsTwoAlts altZ altS) -> case checkELamOf d altS of
                     Nothing -> Nothing
-                    Just (MkIsELamOf stepBody) -> Just (PRS_Lam d r altZ stepBody)
+                    Just (MkIsELamOf mp2 stepBody) -> Just (PRS_Lam mp1 q mp2 d r altZ stepBody)
         _ -> Nothing
-checkPrimRecShape (ELamR vis t inner) = case checkTConTy t of
+checkPrimRecShape (ELamR vis mp1 t inner) = case checkTConTy t of
     Nothing -> Nothing
     Just (MkIsTConTy d) -> case inner of
-        ECase scrut r alts -> case checkEVarZero scrut of
+        ECase q scrut r alts -> case checkEVarZero scrut of
             Nothing -> Nothing
             Just MkIsEVarZero -> case checkTwoAlts alts of
                 Nothing -> Nothing
                 Just (MkIsTwoAlts altZ altS) -> case checkELamROf d altS of
                     Nothing -> Nothing
-                    Just (MkIsELamROf vis2 stepBody) -> Just (PRS_LamR vis vis2 d r altZ stepBody)
-        ECaseR idx scrut co r alts -> case checkEVarZero scrut of
+                    Just (MkIsELamROf vis2 mp2 stepBody) -> Just (PRS_LamR vis mp1 q vis2 mp2 d r altZ stepBody)
+        ECaseR q idx scrut co r alts -> case checkEVarZero scrut of
             Nothing -> Nothing
             Just MkIsEVarZero -> case checkTwoAlts alts of
                 Nothing -> Nothing
                 Just (MkIsTwoAlts altZ altS) -> case checkELamROf d altS of
                     Nothing -> Nothing
-                    Just (MkIsELamROf vis2 stepBody) -> Just (PRS_CaseR vis vis2 d idx co r altZ stepBody)
+                    Just (MkIsELamROf vis2 mp2 stepBody) -> Just (PRS_CaseR vis mp1 q vis2 mp2 d idx co r altZ stepBody)
         _ -> Nothing
 checkPrimRecShape _ = Nothing
 
@@ -4139,8 +4145,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
             Nothing -> Nothing
     EMatch _ -> case dh of
         TyMatch -> Just (MkRecognizedCore TDMatch Refl STF_Match)
-    ELam a body -> case dh of
-        TyLam _ dBody _ -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
+    ELam _ a body -> case dh of
+        TyLam _ _ dBody _ -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
             Reveal Nothing _ -> Nothing
             Reveal (Just descA) _ -> case typeOfD sig (ETerm a : g) body dBody of
                 Is b -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ETerm a : g) body b dBody of
@@ -4149,8 +4155,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                         case decEqSkel (descToSkel (TDArr descA descB)) (skel0 sig rt ty) of
                             Just eqSk -> Just (MkRecognizedCore (TDArr descA descB) eqSk (STF_Lam (Is descA) (Is descB) coreB))
                             Nothing -> Nothing
-    ELamR _ a body -> case dh of
-        TyLamR _ _ dBody -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
+    ELamR _ _ a body -> case dh of
+        TyLamR _ _ _ dBody -> case reveal (skelToDesc tbl (skel0 sig rt a)) of
             Reveal Nothing _ -> Nothing
             Reveal (Just descA) _ -> case typeOfD sig (ERet a : g) body dBody of
                 Is b -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ERet a : g) body b dBody of
@@ -4318,14 +4324,14 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                     Just Refl -> Just (MkRecognizedCore descR eqR (STF_CaseMatch (Is descR) coreE coreM coreU))
                                     Nothing -> Nothing
             Just _ -> Nothing
-    ECase e1 r alts -> case dh of
-        TyCase de _ _ _ aok -> case typeOfD sig g e1 de of
+    ECase _ e1 r alts -> case dh of
+        TyCase _ de _ _ _ aok -> case typeOfD sig g e1 de of
             Is eTy -> case recognizeCore af sig rt tbl ok modes g e1 eTy de of
                 Nothing -> Nothing
                 Just (MkRecognizedCore descE _ coreE) -> case descE of
                     TDNat d -> case checkTwoAlts alts of
                         Just (MkIsTwoAlts altZ altS) -> case aok of
-                            AltsCons dZ (AltsCons dS AltsNil) ->
+                            AltsCons _ dZ (AltsCons _ dS AltsNil) ->
                                 case typeOfD sig g altZ dZ of
                                     Is zTy -> case typeOfD sig g altS dS of
                                         Is sTy -> case recognizeCore af sig rt tbl ok modes g altZ zTy dZ of
@@ -4353,7 +4359,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                         Just (MkRecognizedCore descR (skelToDescSound tbl (skel0 sig rt r) descR eqDesc) (STF_CaseEnum (Is d) (Is k) (Is ords) (Is descR) coreE eAlts))
                     TDWrap d ord inner -> case checkOneAlt alts of
                         Just (MkIsOneAlt alt) -> case aok of
-                            AltsCons dAlt AltsNil ->
+                            AltsCons _ dAlt AltsNil ->
                                 case checkOneFieldTags ord of
                                     Nothing -> Nothing
                                     Just oft -> case reveal (skelToDesc tbl (skel0 sig rt r)) of
@@ -4377,14 +4383,14 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     TDBox _ -> Nothing
                     TDCoArr _ -> Nothing
                     TDCoArrR _ -> Nothing
-    ECaseR _ e1 _ r alts -> case dh of
-        TyCaseR de _ _ _ _ _ aok -> case typeOfD sig g e1 de of
+    ECaseR _ _ e1 _ r alts -> case dh of
+        TyCaseR _ de _ _ _ _ _ aok -> case typeOfD sig g e1 de of
             Is eTy -> case recognizeCore af sig rt tbl ok modes g e1 eTy de of
                 Nothing -> Nothing
                 Just (MkRecognizedCore descE _ coreE) -> case descE of
                     TDNat d -> case checkTwoAlts alts of
                         Just (MkIsTwoAlts altZ altS) -> case aok of
-                            AltsRCons _ dZ (AltsRCons _ dS AltsRNil) ->
+                            AltsRCons _ _ dZ (AltsRCons _ _ dS AltsRNil) ->
                                 case typeOfD sig g altZ dZ of
                                     Is zTy -> case typeOfD sig g altS dS of
                                         Is sTy -> case recognizeCore af sig rt tbl ok modes g altZ zTy dZ of
@@ -4414,7 +4420,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     TDWrap d ord inner -> case checkSingleTagTm ord of
                         Just MkIsSingleTagTm -> case checkOneAlt alts of
                             Just (MkIsOneAlt alt) -> case aok of
-                                AltsRCons _ dAlt AltsRNil ->
+                                AltsRCons _ _ dAlt AltsRNil ->
                                     case reveal (skelToDesc tbl (skel0 sig rt r)) of
                                         Reveal Nothing _ -> Nothing
                                         Reveal (Just descR) eqDesc -> case typeOfD sig g alt dAlt of
@@ -4440,8 +4446,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     TDBox _ -> Nothing
                     TDCoArr _ -> Nothing
                     TDCoArrR _ -> Nothing
-    ELet a e1 b -> case dh of
-        TyLet _ de db _ -> case recognizeCore af sig rt tbl ok modes g e1 a de of
+    ELet _ a e1 b -> case dh of
+        TyLet _ _ de db _ _ -> case recognizeCore af sig rt tbl ok modes g e1 a de of
             Nothing -> Nothing
             Just (MkRecognizedCore descA _ coreE) -> case typeOfD sig (ETerm a : g) b db of
                 Is r -> case recognizeCore af sig rt tbl ok (VMNormal descA : modes) (ETerm a : g) b r db of
@@ -4455,9 +4461,9 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
         True -> case dh of
             TyFix _ dBody -> case checkPrimRecShape body of
                 Nothing -> Nothing
-                Just (PRS_Lam d _ altZ stepBody) ->
+                Just (PRS_Lam _ _ _ d _ altZ stepBody) ->
                     case dBody of
-                        TyLam _ (TyCase _ _ _ _ (AltsCons dZ (AltsCons (TyLam _ dStep _) AltsNil))) _ ->
+                        TyLam _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLam _ _ dStep _) AltsNil))) _ ->
                             case reveal (lookupDeclDesc tbl d) of
                                 Reveal (Just SDNat) eqTbl ->
                                     case typeOfD sig (ETerm (TCon d) : ETerm funTy : g) altZ dZ of
@@ -4493,9 +4499,9 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                                         )
                                                                                 Nothing -> Nothing
                                 _ -> Nothing
-                Just (PRS_LamR _ _ d _ altZ stepBody) ->
+                Just (PRS_LamR _ _ _ _ _ d _ altZ stepBody) ->
                     case dBody of
-                        TyLamR _ _ (TyCase _ _ _ _ (AltsCons dZ (AltsCons (TyLamR _ _ dStep) AltsNil))) ->
+                        TyLamR _ _ _ (TyCase _ _ _ _ _ (AltsCons _ dZ (AltsCons _ (TyLamR _ _ _ dStep) AltsNil))) ->
                             case reveal (lookupDeclDesc tbl d) of
                                 Reveal (Just SDNat) eqTbl ->
                                     case typeOfD sig (ERet (TCon d) : ETerm funTy : g) altZ dZ of
@@ -4531,9 +4537,9 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                                                         )
                                                                                 Nothing -> Nothing
                                 _ -> Nothing
-                Just (PRS_CaseR _ _ d _ _ _ altZ stepBody) ->
+                Just (PRS_CaseR _ _ _ _ _ d _ _ _ altZ stepBody) ->
                     case dBody of
-                        TyLamR _ _ (TyCaseR _ _ _ _ _ _ (AltsRCons _ dZ (AltsRCons _ (TyLamR _ _ dStep) AltsRNil))) ->
+                        TyLamR _ _ _ (TyCaseR _ _ _ _ _ _ _ (AltsRCons _ _ dZ (AltsRCons _ _ (TyLamR _ _ _ dStep) AltsRNil))) ->
                             case reveal (lookupDeclDesc tbl d) of
                                 Reveal (Just SDNat) eqTbl ->
                                     case typeOfD sig (ERet (TCon d) : ETerm funTy : g) altZ dZ of
@@ -4572,10 +4578,14 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                                 Just _ -> Nothing
                                 _ -> Nothing
     EPack _ _ _ -> Nothing
-    EUnpackPack _ _ _ _ -> Nothing
+    EUnpackPack _ _ _ _ _ -> Nothing
     EUnpackCase _ _ _ _ -> Nothing
     EUnpackNested _ _ _ _ -> Nothing
-    EUnpack _ _ _ _ -> Nothing
+    EUnpack _ _ _ _ _ -> Nothing
+    ESubMult _ _ -> Nothing
+    EMultOne -> Nothing
+    EMultMany -> Nothing
+    EMultMul _ _ -> Nothing
     EPrivateField _ _ _ -> Nothing
     EObservedCase _ _ _ _ _ -> Nothing
     EObservedField _ _ _ -> Nothing

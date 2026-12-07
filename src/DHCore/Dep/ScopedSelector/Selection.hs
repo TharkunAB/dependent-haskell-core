@@ -31,17 +31,17 @@ position p (_ : as) (LThere h) = LThere (position p as h)
 -- | The stored witness is erased at every branch of an ordinary case.
 eraseWitness ::
     foreach (w :: Ty) (arms :: List Expr) ->
-    AltsOk sig (EType ki : g) arms cs ts r ->
+    AltsOk sig (EType ki : g) q arms cs ts r ->
     eraseTerms (substEs Zero (typeRepl w) arms) :~: substRTerms Zero RAbsurd (eraseTerms arms)
 eraseWitness w arms ds = case eraseSubstEs Zero (typeRepl w) arms of
     Refl -> go w arms ds
   where
     go ::
         foreach (a :: Ty) (es :: List Expr) ->
-        AltsOk sg (EType j : ctx) es cons args ret ->
+        AltsOk sg (EType j : ctx) qm es cons args ret ->
         substRTerms Zero (eraseTerm (unreflect a)) (eraseTerms es) :~: substRTerms Zero RAbsurd (eraseTerms es)
     go _ [] AltsNil = Refl
-    go a (e : es) (AltsCons de ds') = case irrelSubst Zero (eraseTerm (unreflect a)) e (AtIrrelType EHere) de of
+    go a (e : es) (AltsCons _ de ds') = case irrelSubst Zero (eraseTerm (unreflect a)) e (AtIrrelType EHere) de of
         Refl -> case go a es ds' of Refl -> Refl
 
 -- | Both simulations have the exact same scoped target.

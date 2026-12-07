@@ -130,7 +130,11 @@ import DHCore.Dep.Syntax (
 import DHCore.Dep.Typing (Entry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
+
+revealBool :: foreach (b :: Bool) -> Inspect b
+revealBool b = Reveal b Refl
 
 --------------------------------------------------------------------------------
 -- Part 1: Reflection of all 110 syntax constructor rules
@@ -310,7 +314,7 @@ reflectSynRule _ _ _ _ STArr _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TArr x0 x1 x2) (supTArr s0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TArr x0 TMultMany x1 x2) (supTArr s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ STAll _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -342,7 +346,7 @@ reflectSynRule _ _ _ _ STPi _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TPi x0 x1 x2) (supTPi x0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FTy (RVTy (TPi x0 TMultMany x1 x2) (supTPi x0 s1 s2) Refl))
 reflectSynRule _ _ _ _ STCoArr _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -546,7 +550,7 @@ reflectSynRule _ _ _ _ SCoArr _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FCo (RVCo (CoArr x0 x1 x2) (supCoArr s0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FCo (RVCo (CoArr x0 (CoRefl TMultMany) x1 x2) (supCoArr s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ SCoAll _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -650,7 +654,7 @@ reflectSynRule _ _ _ _ SRCoArr _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FRCo (RVRCo (RCoArr x0 x1 x2) (supRCoArr s0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FRCo (RVRCo (RCoArr x0 (CoRefl TMultMany) x1 x2) (supRCoArr s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ SRCoAll _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -738,7 +742,7 @@ reflectSynRule _ _ _ _ SELam _ _ eqIdx eqCon cur0 =
                         Refl -> case eqCon of
                             Refl -> case eqSp0 of
                                 Refl -> case eqSp1 of
-                                    Refl -> finishCursor NPCon Refl cur2 (RV0 FExpr (RVExpr (ELam x0 x1) (supELam s0 s1) Refl))
+                                    Refl -> finishCursor NPCon Refl cur2 (RV0 FExpr (RVExpr (ELam TMultMany x0 x1) (supELam s0 s1) Refl))
 reflectSynRule _ _ _ _ SELamR _ _ eqIdx eqCon cur0 =
     case popRetVis cur0 of
         PopRetVisPi res -> res
@@ -754,7 +758,7 @@ reflectSynRule _ _ _ _ SELamR _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ELamR x0 x1 x2) (supELamR x0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ELamR x0 TMultMany x1 x2) (supELamR x0 s1 s2) Refl))
 reflectSynRule _ _ _ _ SEApp _ _ eqIdx eqCon cur0 =
     case popExpr cur0 of
         PopExprPi res -> res
@@ -918,7 +922,7 @@ reflectSynRule _ _ _ _ SECase _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ECase x0 x1 x2) (supECase s0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ECase TMultMany x0 x1 x2) (supECase s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ SECaseMatch _ _ eqIdx eqCon cur0 =
     case popExpr cur0 of
         PopExprPi res -> res
@@ -962,7 +966,7 @@ reflectSynRule _ _ _ _ SECaseR _ _ eqIdx eqCon cur0 =
                                                             Refl -> case eqSp2 of
                                                                 Refl -> case eqSp3 of
                                                                     Refl -> case eqSp4 of
-                                                                        Refl -> finishCursor NPCon Refl cur5 (RV0 FExpr (RVExpr (ECaseR x0 x1 x2 x3 x4) (supECaseR s0 s1 s2 s3 s4) Refl))
+                                                                        Refl -> finishCursor NPCon Refl cur5 (RV0 FExpr (RVExpr (ECaseR TMultMany x0 x1 x2 x3 x4) (supECaseR s0 s1 s2 s3 s4) Refl))
 reflectSynRule _ _ _ _ SELet _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -978,7 +982,7 @@ reflectSynRule _ _ _ _ SELet _ _ eqIdx eqCon cur0 =
                                     Refl -> case eqSp0 of
                                         Refl -> case eqSp1 of
                                             Refl -> case eqSp2 of
-                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ELet x0 x1 x2) (supELet s0 s1 s2) Refl))
+                                                Refl -> finishCursor NPCon Refl cur3 (RV0 FExpr (RVExpr (ELet TMultMany x0 x1 x2) (supELet s0 s1 s2) Refl))
 reflectSynRule _ _ _ _ SEFix _ _ eqIdx eqCon cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -1180,13 +1184,19 @@ reflectSynRule _ _ _ _ SSEqR _ _ eqIdx eqCon cur0 =
                                 Refl -> case eqSp1 of
                                     Refl -> finishCursor NPCon Refl cur2 (RV0 FSlot (RVSlot (SEqR (MkEqn x0 x1)) (supSEqR s0 s1) Refl))
 reflectSynRule _ _ _ _ SSField _ _ eqIdx eqCon cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 eqSp0 cur1 ->
-            case eqIdx of
-                Refl -> case eqCon of
-                    Refl -> case eqSp0 of
-                        Refl -> finishCursor NPCon Refl cur1 (RV0 FSlot (RVSlot (SField x0) (supSField s0) Refl))
+    case popBool cur0 of
+        PopBoolPi res -> res
+        PopBoolOk m _ eqSp0 cur1 ->
+            case popTy cur1 of
+                PopTyPi res -> res
+                PopTyOk x0 _ s0 eqSp1 cur2 ->
+                    case eqIdx of
+                        Refl -> case eqCon of
+                            Refl -> case eqSp0 of
+                                Refl -> case eqSp1 of
+                                    Refl -> case revealBool m of
+                                        Reveal False Refl -> finishCursor NPCon Refl cur2 (RV0 FSlot (RVSlot (SField TMultMany x0) (supSField False s0) Refl))
+                                        Reveal True Refl -> finishCursor NPCon Refl cur2 (RV0 FSlot (RVSlot (SField TMultOne x0) (supSField True s0) Refl))
 reflectSynRule _ _ _ _ SSlotsNil _ _ eqIdx eqCon cur0 =
     case eqIdx of
         Refl -> case eqCon of
@@ -1445,7 +1455,7 @@ reflectMetaRule _ _ _ MShiftTyArr _ _ _ cur0 =
                                                                                                 Refl ->
                                                                                                     case peq2 of
                                                                                                         Refl ->
-                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftTy (RVShiftTy x0 (TArr x1 x2 x3) (TArr x4 x5 x6) Refl))
+                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftTy (RVShiftTy x0 (TArr x1 TMultMany x2 x3) (TArr x4 TMultMany x5 x6) Refl))
 reflectMetaRule _ _ _ MShiftTyAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -1513,7 +1523,7 @@ reflectMetaRule _ _ _ MShiftTyPi _ _ _ cur0 =
                                                                         Refl ->
                                                                             case peq1 of
                                                                                 Refl ->
-                                                                                    finishCursor NPApp Refl cur8 (RV3 FShiftTy (RVShiftTy x0 (TPi x1 x2 x3) (TPi x1 x4 x5) Refl))
+                                                                                    finishCursor NPApp Refl cur8 (RV3 FShiftTy (RVShiftTy x0 (TPi x1 TMultMany x2 x3) (TPi x1 TMultMany x4 x5) Refl))
 reflectMetaRule _ _ _ MShiftTyCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -1916,7 +1926,7 @@ reflectMetaRule _ _ _ MShiftCoArr _ _ _ cur0 =
                                                                                                 Refl ->
                                                                                                     case peq2 of
                                                                                                         Refl ->
-                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftCo (RVShiftCo x0 (CoArr x1 x2 x3) (CoArr x4 x5 x6) Refl))
+                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftCo (RVShiftCo x0 (CoArr x1 (CoRefl TMultMany) x2 x3) (CoArr x4 (CoRefl TMultMany) x5 x6) Refl))
 reflectMetaRule _ _ _ MShiftCoAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -2134,7 +2144,7 @@ reflectMetaRule _ _ _ MShiftRCoArr _ _ _ cur0 =
                                                                                                 Refl ->
                                                                                                     case peq2 of
                                                                                                         Refl ->
-                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftRCo (RVShiftRCo x0 (RCoArr x1 x2 x3) (RCoArr x4 x5 x6) Refl))
+                                                                                                            finishCursor NPApp Refl cur10 (RV3 FShiftRCo (RVShiftRCo x0 (RCoArr x1 (CoRefl TMultMany) x2 x3) (RCoArr x4 (CoRefl TMultMany) x5 x6) Refl))
 reflectMetaRule _ _ _ MShiftRCoAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -2838,7 +2848,7 @@ reflectMetaRule _ _ _ MSubstTyArr _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstTy (RVSubstTy x0 x1 (TArr x2 x3 x4) (TArr x5 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstTy (RVSubstTy x0 x1 (TArr x2 TMultMany x3 x4) (TArr x5 TMultMany x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstTyAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -2928,7 +2938,7 @@ reflectMetaRule _ _ _ MSubstTyPi _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstTy (RVSubstTy x0 x1 (TPi x3 x4 x5) (TPi x3 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstTy (RVSubstTy x0 x1 (TPi x3 TMultMany x4 x5) (TPi x3 TMultMany x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstTyCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -3425,7 +3435,7 @@ reflectMetaRule _ _ _ MSubstCoVarRep _ _ _ cur0 =
                     case popExpr cur2 of
                         PopExprPi res -> res
                         PopExprOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV3 FSubstCoVar (RVSubstCoVar (Repl x0 (RARep x1) x2) Nothing (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) Refl))
+                            finishCursor NPApp Refl cur3 (RV3 FSubstCoVar (RVSubstCoVar (Repl x0 (RARep x1) x2) Nothing (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) Refl))
 reflectMetaRule _ _ _ MSubstCoVarPhant _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -3439,7 +3449,7 @@ reflectMetaRule _ _ _ MSubstCoVarPhant _ _ _ cur0 =
                             case popExpr cur3 of
                                 PopExprPi res -> res
                                 PopExprOk x3 _ s3 _ cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FSubstCoVar (RVSubstCoVar (Repl x0 (RAPhant x1 x2) x3) Nothing (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) Refl))
+                                    finishCursor NPApp Refl cur4 (RV3 FSubstCoVar (RVSubstCoVar (Repl x0 (RAPhant x1 x2) x3) Nothing (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) Refl))
 reflectMetaRule _ _ _ MSubstCoVar _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -3685,7 +3695,7 @@ reflectMetaRule _ _ _ MSubstCoArr _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstCo (RVSubstCo x0 x1 (CoArr x2 x3 x4) (CoArr x5 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstCo (RVSubstCo x0 x1 (CoArr x2 (CoRefl TMultMany) x3 x4) (CoArr x5 (CoRefl TMultMany) x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstCoAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -3816,7 +3826,7 @@ reflectMetaRule _ _ _ MSubstRCoVarPhant _ _ _ cur0 =
                             case popExpr cur3 of
                                 PopExprPi res -> res
                                 PopExprOk x3 _ s3 _ cur4 ->
-                                    finishCursor NPApp Refl cur4 (RV3 FSubstRCoVar (RVSubstRCoVar (Repl x0 (RAPhant x1 x2) x3) Nothing (RCoSub (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) Refl))
+                                    finishCursor NPApp Refl cur4 (RV3 FSubstRCoVar (RVSubstRCoVar (Repl x0 (RAPhant x1 x2) x3) Nothing (RCoSub (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) Refl))
 reflectMetaRule _ _ _ MSubstRCoVar _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -3993,7 +4003,7 @@ reflectMetaRule _ _ _ MSubstRCoArr _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstRCo (RVSubstRCo x0 x1 (RCoArr x2 x3 x4) (RCoArr x5 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstRCo (RVSubstRCo x0 x1 (RCoArr x2 (CoRefl TMultMany) x3 x4) (RCoArr x5 (CoRefl TMultMany) x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstRCoAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -4153,7 +4163,7 @@ reflectMetaRule _ _ _ MArgAtNil _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
         PopNatOk x0 _ _ cur1 ->
-            finishCursor NPApp Refl cur1 (RV3 FArgAt (RVArgAt [] x0 (ArgTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) Refl))
+            finishCursor NPApp Refl cur1 (RV3 FArgAt (RVArgAt [] x0 (ArgTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) Refl))
 reflectMetaRule _ _ _ MArgAtZero _ _ _ cur0 =
     case popArg cur0 of
         PopArgPi res -> res
@@ -4190,7 +4200,7 @@ reflectMetaRule _ _ _ MArgTyCo _ _ _ cur0 =
     case popCo cur0 of
         PopCoPi res -> res
         PopCoOk x0 _ s0 _ cur1 ->
-            finishCursor NPApp Refl cur1 (RV2 FArgTy (RVArgTy (ArgCo x0) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) Refl))
+            finishCursor NPApp Refl cur1 (RV2 FArgTy (RVArgTy (ArgCo x0) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) Refl))
 reflectMetaRule _ _ _ MSubstParamsKindType _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -4342,7 +4352,7 @@ reflectMetaRule _ _ _ MSubstParamsArr _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TArr x2 x3 x4) (TArr x5 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TArr x2 TMultMany x3 x4) (TArr x5 TMultMany x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstParamsAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -4432,7 +4442,7 @@ reflectMetaRule _ _ _ MSubstParamsPi _ _ _ cur0 =
                                                                                                         Refl ->
                                                                                                             case peq2 of
                                                                                                                 Refl ->
-                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TPi x3 x4 x5) (TPi x3 x6 x7) Refl))
+                                                                                                                    finishCursor NPApp Refl cur11 (RV4 FSubstParamsD (RVSubstParamsD x0 x1 (TPi x3 TMultMany x4 x5) (TPi x3 TMultMany x6 x7) Refl))
 reflectMetaRule _ _ _ MSubstParamsCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -5065,7 +5075,7 @@ reflectMetaRule _ _ _ MFreshFlagTyArr _ _ _ cur0 =
                                                                                                                                                 Refl ->
                                                                                                                                                     case peq4 of
                                                                                                                                                         Refl ->
-                                                                                                                                                            finishCursor NPApp Refl cur14 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TArr x1 x2 x3) x8 Refl))
+                                                                                                                                                            finishCursor NPApp Refl cur14 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TArr x1 TMultMany x2 x3) x8 Refl))
 reflectMetaRule _ _ _ MFreshFlagTyAll _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -5157,7 +5167,7 @@ reflectMetaRule _ _ _ MFreshFlagTyPi _ _ _ cur0 =
                                                                                                 Refl ->
                                                                                                     case peq2 of
                                                                                                         Refl ->
-                                                                                                            finishCursor NPApp Refl cur10 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TPi x1 x2 x3) x6 Refl))
+                                                                                                            finishCursor NPApp Refl cur10 (RV3 FFreshFlagTy (RVFreshFlagTy x0 (TPi x1 TMultMany x2 x3) x6 Refl))
 reflectMetaRule _ _ _ MFreshFlagTyCoArr _ _ _ cur0 =
     case popNat cur0 of
         PopNatPi res -> res
@@ -5758,7 +5768,7 @@ reflectMetaRule _ _ _ MReflectLam _ _ _ cur0 =
             case popExpr cur1 of
                 PopExprPi res -> res
                 PopExprOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV2 FReflect (RVReflect (ELam x0 x1) (TTm (ELam x0 x1)) Refl))
+                    finishCursor NPApp Refl cur2 (RV2 FReflect (RVReflect (ELam TMultMany x0 x1) (TTm (ELam TMultMany x0 x1)) Refl))
 reflectMetaRule _ _ _ MReflectLamR _ _ _ cur0 =
     case popRetVis cur0 of
         PopRetVisPi res -> res
@@ -5769,7 +5779,7 @@ reflectMetaRule _ _ _ MReflectLamR _ _ _ cur0 =
                     case popExpr cur2 of
                         PopExprPi res -> res
                         PopExprOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ELamR x0 x1 x2) (TTm (ELamR x0 x1 x2)) Refl))
+                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ELamR x0 TMultMany x1 x2) (TTm (ELamR x0 TMultMany x1 x2)) Refl))
 reflectMetaRule _ _ _ MReflectApp _ _ _ cur0 =
     case popExpr cur0 of
         PopExprPi res -> res
@@ -5858,7 +5868,7 @@ reflectMetaRule _ _ _ MReflectCase _ _ _ cur0 =
                     case popExprs cur2 of
                         PopExprsPi res -> res
                         PopExprsOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ECase x0 x1 x2) (TTm (ECase x0 x1 x2)) Refl))
+                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ECase TMultMany x0 x1 x2) (TTm (ECase TMultMany x0 x1 x2)) Refl))
 reflectMetaRule _ _ _ MReflectCaseMatch _ _ _ cur0 =
     case popExpr cur0 of
         PopExprPi res -> res
@@ -5889,7 +5899,7 @@ reflectMetaRule _ _ _ MReflectCaseR _ _ _ cur0 =
                                     case popExprs cur4 of
                                         PopExprsPi res -> res
                                         PopExprsOk x4 _ s4 _ cur5 ->
-                                            finishCursor NPApp Refl cur5 (RV2 FReflect (RVReflect (ECaseR x0 x1 x2 x3 x4) (TTm (ECaseR x0 x1 x2 x3 x4)) Refl))
+                                            finishCursor NPApp Refl cur5 (RV2 FReflect (RVReflect (ECaseR TMultMany x0 x1 x2 x3 x4) (TTm (ECaseR TMultMany x0 x1 x2 x3 x4)) Refl))
 reflectMetaRule _ _ _ MReflectLet _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -5900,7 +5910,7 @@ reflectMetaRule _ _ _ MReflectLet _ _ _ cur0 =
                     case popExpr cur2 of
                         PopExprPi res -> res
                         PopExprOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ELet x0 x1 x2) (TTm (ELet x0 x1 x2)) Refl))
+                            finishCursor NPApp Refl cur3 (RV2 FReflect (RVReflect (ELet TMultMany x0 x1 x2) (TTm (ELet TMultMany x0 x1 x2)) Refl))
 reflectMetaRule _ _ _ MReflectFix _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6018,7 +6028,7 @@ reflectMetaRule _ _ _ MUnreflectArr _ _ _ cur0 =
                     case popTy cur2 of
                         PopTyPi res -> res
                         PopTyOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TArr x0 x1 x2) (ETy (TArr x0 x1 x2)) Refl))
+                            finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TArr x0 TMultMany x1 x2) (ETy (TArr x0 TMultMany x1 x2)) Refl))
 reflectMetaRule _ _ _ MUnreflectAll _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6040,7 +6050,7 @@ reflectMetaRule _ _ _ MUnreflectPi _ _ _ cur0 =
                     case popTy cur2 of
                         PopTyPi res -> res
                         PopTyOk x2 _ s2 _ cur3 ->
-                            finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TPi x0 x1 x2) (ETy (TPi x0 x1 x2)) Refl))
+                            finishCursor NPApp Refl cur3 (RV2 FUnreflect (RVUnreflect (TPi x0 TMultMany x1 x2) (ETy (TPi x0 TMultMany x1 x2)) Refl))
 reflectMetaRule _ _ _ MUnreflectCoArr _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6260,21 +6270,25 @@ reflectMetaRule _ _ _ MSlotOrderEqR _ _ _ cur0 =
                                                 Refl ->
                                                     finishCursor NPApp Refl cur5 (RV2 FSlotOrder (RVSlotOrder ((SEqR (MkEqn x0 x1)) : x2) (TagCo : x3) Refl))
 reflectMetaRule _ _ _ MSlotOrderField _ _ _ cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 _ cur1 ->
-            case popSlots cur1 of
-                PopSlotsPi res -> res
-                PopSlotsOk x1 _ s1 _ cur2 ->
-                    case popSlotTags cur2 of
-                        PopSlotTagsPi res -> res
-                        PopSlotTagsOk x2 _ _ cur3 ->
-                            case popSlotOrder x1 x2 s1 Refl cur3 of
-                                PopPremPi res -> res
-                                PopPremOk _ _ peq0 cur4 ->
-                                    case peq0 of
-                                        Refl ->
-                                            finishCursor NPApp Refl cur4 (RV2 FSlotOrder (RVSlotOrder ((SField x0) : x1) (TagTm : x2) Refl))
+    case popBool cur0 of
+        PopBoolPi res -> res
+        PopBoolOk m _ _ cur0b ->
+            case popTy cur0b of
+                PopTyPi res -> res
+                PopTyOk x0 _ s0 _ cur1 ->
+                    case popSlots cur1 of
+                        PopSlotsPi res -> res
+                        PopSlotsOk x1 _ s1 _ cur2 ->
+                            case popSlotTags cur2 of
+                                PopSlotTagsPi res -> res
+                                PopSlotTagsOk x2 _ _ cur3 ->
+                                    case popSlotOrder x1 x2 s1 Refl cur3 of
+                                        PopPremPi res -> res
+                                        PopPremOk _ _ peq0 cur4 ->
+                                            case peq0 of
+                                                Refl -> case revealBool m of
+                                                    Reveal False Refl -> finishCursor NPApp Refl cur4 (RV2 FSlotOrder (RVSlotOrder ((SField TMultMany x0) : x1) (TagTm : x2) Refl))
+                                                    Reveal True Refl -> finishCursor NPApp Refl cur4 (RV2 FSlotOrder (RVSlotOrder ((SField TMultOne x0) : x1) (TagTm : x2) Refl))
 reflectMetaRule _ _ _ MDeclKindNil _ _ _ cur0 =
     finishCursor NPApp Refl cur0 (RV2 FDeclKind (RVDeclKind [] KType Refl))
 reflectMetaRule _ _ _ MDeclKindCons _ _ _ cur0 =
@@ -6381,14 +6395,14 @@ reflectMetaRule _ _ _ MMkRetFunReqTrue _ _ _ cur0 =
                             case popFreshFlagTy Zero x1 True s1 Refl cur3 of
                                 PopPremPi res -> res
                                 PopPremOk _ _ peq0 cur4 ->
-                                    case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) x1 x2 supLowerRepl s1 s2 Refl cur4 of
+                                    case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x1 x2 supLowerRepl s1 s2 Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ peq1 cur5 ->
                                             case peq0 of
                                                 Refl ->
                                                     case peq1 of
                                                         Refl ->
-                                                            finishCursor NPApp Refl cur5 (RV4 FMkRetFun (RVMkRetFun Required x0 x1 (TArr (TTm (EMatch Unmatchable)) x0 x2) Refl))
+                                                            finishCursor NPApp Refl cur5 (RV4 FMkRetFun (RVMkRetFun Required x0 x1 (TArr (TTm (EMatch Unmatchable)) TMultMany x0 x2) Refl))
 reflectMetaRule _ _ _ MMkRetFunReqFalse _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6401,7 +6415,7 @@ reflectMetaRule _ _ _ MMkRetFunReqFalse _ _ _ cur0 =
                         PopPremOk _ _ peq0 cur3 ->
                             case peq0 of
                                 Refl ->
-                                    finishCursor NPApp Refl cur3 (RV4 FMkRetFun (RVMkRetFun Required x0 x1 (TPi Required x0 x1) Refl))
+                                    finishCursor NPApp Refl cur3 (RV4 FMkRetFun (RVMkRetFun Required x0 x1 (TPi Required TMultMany x0 x1) Refl))
 reflectMetaRule _ _ _ MMkRetFunSpec _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6409,7 +6423,7 @@ reflectMetaRule _ _ _ MMkRetFunSpec _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Specified x0 x1 (TPi Specified x0 x1) Refl))
+                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Specified x0 x1 (TPi Specified TMultMany x0 x1) Refl))
 reflectMetaRule _ _ _ MMkRetFunInf _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6417,7 +6431,7 @@ reflectMetaRule _ _ _ MMkRetFunInf _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Inferred x0 x1 (TPi Inferred x0 x1) Refl))
+                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Inferred x0 x1 (TPi Inferred TMultMany x0 x1) Refl))
 reflectMetaRule _ _ _ MMkRetFunDict _ _ _ cur0 =
     case popTy cur0 of
         PopTyPi res -> res
@@ -6425,7 +6439,7 @@ reflectMetaRule _ _ _ MMkRetFunDict _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Dictionary x0 x1 (TPi Dictionary x0 x1) Refl))
+                    finishCursor NPApp Refl cur2 (RV4 FMkRetFun (RVMkRetFun Dictionary x0 x1 (TPi Dictionary TMultMany x0 x1) Refl))
 reflectMetaRule _ _ _ MGaltTyNil _ _ _ cur0 =
     case popArgs cur0 of
         PopArgsPi res -> res
@@ -6595,59 +6609,63 @@ reflectMetaRule _ _ _ MGaltTyEqR _ _ _ cur0 =
                                                                                                                                                                 Refl ->
                                                                                                                                                                     finishCursor NPApp Refl cur15 (RV4 FGaltTy (RVGaltTy ((SEqR (MkEqn x0 x1)) : x2) x3 x4 (TCoArrR x5 x6 x9) Refl))
 reflectMetaRule _ _ _ MGaltTyField _ _ _ cur0 =
-    case popTy cur0 of
-        PopTyPi res -> res
-        PopTyOk x0 _ s0 _ cur1 ->
-            case popSlots cur1 of
-                PopSlotsPi res -> res
-                PopSlotsOk x1 _ s1 _ cur2 ->
-                    case popArgs cur2 of
-                        PopArgsPi res -> res
-                        PopArgsOk x2 _ s2 _ cur3 ->
-                            case popTy cur3 of
-                                PopTyPi res -> res
-                                PopTyOk x3 _ s3 _ cur4 ->
-                                    case popTy cur4 of
+    case popBool cur0 of
+        PopBoolPi res -> res
+        PopBoolOk m _ _ cur0b ->
+            case popTy cur0b of
+                PopTyPi res -> res
+                PopTyOk x0 _ s0 _ cur1 ->
+                    case popSlots cur1 of
+                        PopSlotsPi res -> res
+                        PopSlotsOk x1 _ s1 _ cur2 ->
+                            case popArgs cur2 of
+                                PopArgsPi res -> res
+                                PopArgsOk x2 _ s2 _ cur3 ->
+                                    case popTy cur3 of
                                         PopTyPi res -> res
-                                        PopTyOk x4 _ s4 _ cur5 ->
-                                            case popArgs cur5 of
-                                                PopArgsPi res -> res
-                                                PopArgsOk x5 _ s5 _ cur6 ->
-                                                    case popTy cur6 of
-                                                        PopTyPi res -> res
-                                                        PopTyOk x6 _ s6 _ cur7 ->
-                                                            case popTy cur7 of
+                                        PopTyOk x3 _ s3 _ cur4 ->
+                                            case popTy cur4 of
+                                                PopTyPi res -> res
+                                                PopTyOk x4 _ s4 _ cur5 ->
+                                                    case popArgs cur5 of
+                                                        PopArgsPi res -> res
+                                                        PopArgsOk x5 _ s5 _ cur6 ->
+                                                            case popTy cur6 of
                                                                 PopTyPi res -> res
-                                                                PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popTy cur8 of
+                                                                PopTyOk x6 _ s6 _ cur7 ->
+                                                                    case popTy cur7 of
                                                                         PopTyPi res -> res
-                                                                        PopTyOk x8 _ s8 _ cur9 ->
-                                                                            case popSubstParamsD Zero x2 x0 x4 s2 s0 s4 Refl cur9 of
-                                                                                PopPremPi res -> res
-                                                                                PopPremOk _ _ peq0 cur10 ->
-                                                                                    case popShiftArgs Zero x2 x5 s2 s5 Refl cur10 of
+                                                                        PopTyOk x7 _ s7 _ cur8 ->
+                                                                            case popTy cur8 of
+                                                                                PopTyPi res -> res
+                                                                                PopTyOk x8 _ s8 _ cur9 ->
+                                                                                    case popSubstParamsD Zero x2 x0 x4 s2 s0 s4 Refl cur9 of
                                                                                         PopPremPi res -> res
-                                                                                        PopPremOk _ _ peq1 cur11 ->
-                                                                                            case popShiftTy Zero x3 x6 s3 s6 Refl cur11 of
+                                                                                        PopPremOk _ _ peq0 cur10 ->
+                                                                                            case popShiftArgs Zero x2 x5 s2 s5 Refl cur10 of
                                                                                                 PopPremPi res -> res
-                                                                                                PopPremOk _ _ peq2 cur12 ->
-                                                                                                    case popGaltTy x1 ((ArgTy (TVar Zero)) : x5) x6 x7 s1 (supArgsCons (supArgTy (supTVar Zero)) s5) s6 s7 Refl cur12 of
+                                                                                                PopPremOk _ _ peq1 cur11 ->
+                                                                                                    case popShiftTy Zero x3 x6 s3 s6 Refl cur11 of
                                                                                                         PopPremPi res -> res
-                                                                                                        PopPremOk _ _ peq3 cur13 ->
-                                                                                                            case popMkRetFun Required x4 x7 x8 s4 s7 s8 Refl cur13 of
+                                                                                                        PopPremOk _ _ peq2 cur12 ->
+                                                                                                            case popGaltTy x1 ((ArgTy (TVar Zero)) : x5) x6 x7 s1 (supArgsCons (supArgTy (supTVar Zero)) s5) s6 s7 Refl cur12 of
                                                                                                                 PopPremPi res -> res
-                                                                                                                PopPremOk _ _ peq4 cur14 ->
-                                                                                                                    case peq0 of
-                                                                                                                        Refl ->
-                                                                                                                            case peq1 of
+                                                                                                                PopPremOk _ _ peq3 cur13 ->
+                                                                                                                    case popMkRetFun Required x4 x7 x8 s4 s7 s8 Refl cur13 of
+                                                                                                                        PopPremPi res -> res
+                                                                                                                        PopPremOk _ _ peq4 cur14 ->
+                                                                                                                            case peq0 of
                                                                                                                                 Refl ->
-                                                                                                                                    case peq2 of
+                                                                                                                                    case peq1 of
                                                                                                                                         Refl ->
-                                                                                                                                            case peq3 of
+                                                                                                                                            case peq2 of
                                                                                                                                                 Refl ->
-                                                                                                                                                    case peq4 of
+                                                                                                                                                    case peq3 of
                                                                                                                                                         Refl ->
-                                                                                                                                                            finishCursor NPApp Refl cur14 (RV4 FGaltTy (RVGaltTy ((SField x0) : x1) x2 x3 x8 Refl))
+                                                                                                                                                            case peq4 of
+                                                                                                                                                                Refl -> case revealBool m of
+                                                                                                                                                                    Reveal False Refl -> finishCursor NPApp Refl cur14 (RV4 FGaltTy (RVGaltTy ((SField TMultMany x0) : x1) x2 x3 x8 Refl))
+                                                                                                                                                                    Reveal True Refl -> finishCursor NPApp Refl cur14 (RV4 FGaltTy (RVGaltTy ((SField TMultOne x0) : x1) x2 x3 x8 Refl))
 reflectMetaRule _ _ _ MAltTyNil _ _ _ cur0 =
     case popArgs cur0 of
         PopArgsPi res -> res
@@ -6771,4 +6789,4 @@ reflectMetaRule _ _ _ MAltTyCons _ _ _ cur0 =
                                                                                                                                                                                                                                         Refl ->
                                                                                                                                                                                                                                             case peq6 of
                                                                                                                                                                                                                                                 Refl ->
-                                                                                                                                                                                                                                                    finishCursor NPApp Refl cur23 (RV9 FAltTy (RVAltTy (x0 : x1) x2 x3 x4 x5 x6 x7 x8 (TPi Required x9 x15) Refl))
+                                                                                                                                                                                                                                                    finishCursor NPApp Refl cur23 (RV9 FAltTy (RVAltTy (x0 : x1) x2 x3 x4 x5 x6 x7 x8 (TPi Required TMultMany x9 x15) Refl))

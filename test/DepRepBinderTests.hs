@@ -17,8 +17,8 @@ repBinderTests = do
             [ MkDecl [] [MkCon [], MkCon []]
             , MkNewDecl [] bit
             , MkDecl [KType, KType] [MkCon [SEqR (MkEqn (TVar 1) (TVar 0))]]
-            , MkDecl [KType, KType] [MkCon [SField bit, SEqR (MkEqn (TVar 2) (TVar 1)), SEq (MkEqn bit bit)]]
-            , MkDecl [KType] [MkCon [SField (TCoArrR (TVar 0) bit bit)]]
+            , MkDecl [KType, KType] [MkCon [SField TMultMany bit, SEqR (MkEqn (TVar 2) (TVar 1)), SEq (MkEqn bit bit)]]
+            , MkDecl [KType] [MkCon [SField TMultMany (TCoArrR (TVar 0) bit bit)]]
             ]
         v = ECon 0 1 [] [] [] [] []
         n = RCoNew 1 []
@@ -26,13 +26,13 @@ repBinderTests = do
         dict = ECon 2 0 [age, bit] [TagCo] [] [RARep n] []
         body = ECastR a (RCoVar 0)
         alt = ECoLamR age bit body
-        unpack scrut = ECase scrut bit [alt]
+        unpack scrut = ECase TMultMany scrut bit [alt]
         dt = tConApp 2 [age, bit]
         loop = EFix dt (EVar 0)
         changedDict = RCoCon 2 [RARep n, RARep (RCoRefl bit)]
         arrow = RCoField 0 0 [] [] [alt] (RCoCon 4 [RARep n])
         pushedCall = ECoAppR (ECastR alt arrow) (RCoRefl bit)
-        pushedDict = ECase (ECastR dict changedDict) bit [ECoLamR bit bit (ECastR v (RCoVar 0))]
+        pushedDict = ECase TMultMany (ECastR dict changedDict) bit [ECoLamR bit bit (ECastR v (RCoVar 0))]
         mixed args = ECon 3 0 [age, bit] [TagTm, TagCo, TagCo] [] args [v]
         nom = RANom (CoRefl bit)
         rep = RARep n

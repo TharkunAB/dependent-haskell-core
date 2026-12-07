@@ -68,7 +68,7 @@ checkProjections flags = do
             _ -> fail (label ++ ": missing binding or declared type")
         contains side (ETLam _ e) = contains side e
         contains side (ECoLam _ _ e) = contains side e
-        contains side (ELam _ e) = contains side e
+        contains side (ELam _ _ e) = contains side e
         contains CLeft (ECastR _ (RCoSub (CoApp (CoAppL (CoVar _)) _))) = True
         contains CRight (ECastR _ (RCoSub (CoAppR (CoVar _)))) = True
         contains _ _ = False
@@ -121,7 +121,7 @@ checkProjections flags = do
                 Nothing -> pure ()
             (sig, t, translated) <- imported label (exprType term) term
             case (t, translated) of
-                (TArr arrow dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
+                (TArr arrow _ dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
                     case checkClosed sig expr of
                         Just (Checked _ actual _) | actual == t -> pure ()
                         _ -> fail (label ++ ": kernel rejected the identity")
@@ -130,7 +130,7 @@ checkProjections flags = do
         underFlags (mTy, expected) = do
             let arrow = R.mkVisFunTyMany mTy boolTy boolTy
                 quantified = R.ForAllTy mTy (Var.Bndr a Var.coreTyLamForAllTyFlag) (R.TyVarTy a)
-            keep "arrowFlag" arrow (\t -> case t of TArr m' _ _ -> m' == expected; _ -> False)
+            keep "arrowFlag" arrow (\t -> case t of TArr m' _ _ _ -> m' == expected; _ -> False)
             keep "forallFlag" quantified (\t -> case t of TAll m' KType _ -> m' == expected; _ -> False)
     mapM_ underFlags [(matchableDataConTy, matchableTy), (unmatchableDataConTy, unmatchableTy)]
     let literal (dc, flag) = do
@@ -178,7 +178,7 @@ checkProjections flags = do
                 _ -> fail (label ++ ": expected case rejection: " ++ show translated)
     (_, withDefault) <- checkedCase "covered" covered
     case withDefault of
-        ELam TMatchability (ECaseMatch (EVar Zero) _ (ELam _ (EMatch Matchable)) (ELam _ (EMatch Unmatchable))) -> pure ()
+        ELam _ TMatchability (ECaseMatch (EVar Zero) _ (ELam _ _ (EMatch Matchable)) (ELam _ _ (EMatch Unmatchable))) -> pure ()
         _ -> fail "the default arm lost its case binder under a lambda"
     (caseSig, strict) <- checkedCase "strictDefault" defaultOnly
     let loop = EApp strict (EFix TMatchability (EVar Zero))
@@ -256,7 +256,7 @@ checkSelectors flags = do
     let fEq = Var.mkCoVar (mkSystemVarName uco (fsLit "feq")) (mkNomEqPred f1 f2)
         selMatchVar = foldr Core.Lam (Core.Cast (Core.Var x) (R.SubCo (R.AppCo (R.Refl tp) (R.SelCo (R.SelFun R.SelMatch) (R.CoVarCo fEq))))) [p, m1, m2, fEq, x]
     reject "selMatchVar" "unsupported nominal coercion:" selMatchVar
-    -- SelFun SelMult fails closed with a dedicated reason.
+    -- SelFun SelMult over nominal CoVarCo, representational CoVarCo, and FunCo all check in the kernel (Slice 9f).
     let w1 = tv uw1 "w1" multiplicityTy
         w2 = tv uw2 "w2" multiplicityTy
         q = tv uq "q" (R.mkVisFunTyMany matchableDataConTy multiplicityTy liftedTypeKind)
@@ -264,9 +264,16 @@ checkSelectors flags = do
         fw1 = R.mkVisFunTy matchableDataConTy tw1 boolTy boolTy
         fw2 = R.mkVisFunTy matchableDataConTy tw2 boolTy boolTy
         wEq = Var.mkCoVar (mkSystemVarName uco (fsLit "weq")) (mkNomEqPred fw1 fw2)
+        wEqR = Var.mkCoVar (mkSystemVarName uco (fsLit "weqR")) (mkReprEqPred fw1 fw2)
+        mMultEq = Var.mkCoVar (mkSystemVarName uco (fsLit "mMultEq")) (mkNomEqPred tw1 tw2)
+        funMultCo = R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T (R.Refl matchableDataConTy) (R.CoVarCo mMultEq) (R.Refl boolTy) (R.Refl boolTy)
         xw = mkSysLocal (fsLit "xw") ux manyDataConTy (mkAppTy tq tw1)
         selMult = foldr Core.Lam (Core.Cast (Core.Var xw) (R.SubCo (R.AppCo (R.Refl tq) (R.SelCo (R.SelFun R.SelMult) (R.CoVarCo wEq))))) [q, w1, w2, wEq, xw]
-    reject "selMult" "unsupported multiplicity selection:" selMult
+        selMultRep = foldr Core.Lam (Core.Cast (Core.Var xw) (R.SubCo (R.AppCo (R.Refl tq) (R.SelCo (R.SelFun R.SelMult) (R.CoVarCo wEqR))))) [q, w1, w2, wEqR, xw]
+        selMultFunCo = foldr Core.Lam (Core.Cast (Core.Var xw) (R.SubCo (R.AppCo (R.Refl tq) (R.SelCo (R.SelFun R.SelMult) funMultCo)))) [q, w1, w2, mMultEq, xw]
+    accept "selMult" selMult
+    accept "selMultRep" selMultRep
+    accept "selMultFunCo" selMultFunCo
     -- SelForAll SelFAMatch fails closed.
     let a = tv ua "a" liftedTypeKind
         faCo = R.ForAllCo a Var.coreTyLamForAllTyFlag Var.coreTyLamForAllTyFlag (R.CoVarCo mEq) R.MRefl (R.Refl (R.TyVarTy a))

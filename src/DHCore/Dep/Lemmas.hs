@@ -18,6 +18,7 @@ module DHCore.Dep.Lemmas (
     substShiftRCo (..),
     substShiftRArg (..),
     substShiftRArgs (..),
+    substShiftSubMultCo (..),
     substShiftE (..),
     substShiftEs (..),
     substShiftRepl (..),
@@ -30,6 +31,7 @@ module DHCore.Dep.Lemmas (
     shiftShiftRCo (..),
     shiftShiftRArg (..),
     shiftShiftRArgs (..),
+    shiftShiftSubMultCo (..),
     shiftShiftE (..),
     shiftShiftEs (..),
     shiftShiftRepl (..),
@@ -42,6 +44,7 @@ module DHCore.Dep.Lemmas (
     shiftSubstRCo (..),
     shiftSubstRArg (..),
     shiftSubstRArgs (..),
+    shiftSubstSubMultCo (..),
     shiftSubstE (..),
     shiftSubstEs (..),
     shiftSubstRepl (..),
@@ -54,6 +57,7 @@ module DHCore.Dep.Lemmas (
     shiftInstRCo (..),
     shiftInstRArg (..),
     shiftInstRArgs (..),
+    shiftInstSubMultCo (..),
     shiftInstE (..),
     shiftInstEs (..),
     shiftInstRepl (..),
@@ -66,6 +70,7 @@ module DHCore.Dep.Lemmas (
     substSubstRCo (..),
     substSubstRArg (..),
     substSubstRArgs (..),
+    substSubstSubMultCo (..),
     substSubstE (..),
     substSubstEs (..),
     substSubstRepl (..),
@@ -73,6 +78,8 @@ module DHCore.Dep.Lemmas (
     substCastKindVar (..),
     shiftCastKindVarRepl (..),
     substCastKindVarRepl (..),
+    isAtomSubMultShift (..),
+    isAtomSubMultSubst (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -160,6 +167,14 @@ substShiftRArgs _ _ [] = Refl
 substShiftRArgs c s (x : xs) = case substShiftRArg c s x of
     Refl -> case substShiftRArgs c s xs of Refl -> Refl
 
+-- | 'substShiftK' for 'SubMultCo'.
+substShiftSubMultCo :: foreach (c :: Nat) (s :: Repl) (t :: SubMultCo) -> substSubMultCo c s (shiftSubMultCo c t) :~: t
+substShiftSubMultCo c s t =
+    toDescSubMultCoInj (substSubMultCo c s (shiftSubMultCo c t)) t $
+        case toSubstSubMultCo c s (shiftSubMultCo c t) of
+            Refl -> case toShiftSubMultCo c t of
+                Refl -> substShift4 c (toDescRepl s) (toDescSubMultCo t)
+
 -- | 'substShiftK' for 'Expr'.
 substShiftE :: foreach (c :: Nat) (s :: Repl) (t :: Expr) -> substE c s (shiftE c t) :~: t
 substShiftE c s t =
@@ -237,6 +252,12 @@ shiftShiftRArgs :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: List RA
 shiftShiftRArgs _ [] = Refl
 shiftShiftRArgs le (x : xs) = case shiftShiftRArg le x of
     Refl -> case shiftShiftRArgs le xs of Refl -> Refl
+
+-- | 'shiftShiftK' for 'SubMultCo'.
+shiftShiftSubMultCo :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: SubMultCo) -> shiftSubMultCo (Succ c) (shiftSubMultCo i t) :~: shiftSubMultCo i (shiftSubMultCo c t)
+shiftShiftSubMultCo le t = case fromShift2SubMultCo @(Succ c) @i t of
+    Refl -> case fromShift2SubMultCo @i @c t of
+        Refl -> case shiftShift4 le (toDescSubMultCo t) of Refl -> Refl
 
 -- | 'shiftShiftK' for 'Expr'.
 shiftShiftE :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: Expr) -> shiftE (Succ c) (shiftE i t) :~: shiftE i (shiftE c t)
@@ -343,6 +364,17 @@ shiftSubstRArgs :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl
 shiftSubstRArgs _ _ _ _ [] = Refl
 shiftSubstRArgs i c le s (x : xs) = case shiftSubstRArg i c le s x of
     Refl -> case shiftSubstRArgs i c le s xs of Refl -> Refl
+
+-- | 'shiftSubstK' for 'SubMultCo'.
+shiftSubstSubMultCo :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: SubMultCo) -> substSubMultCo (Succ c) (shiftRepl i s) (shiftSubMultCo i t) :~: shiftSubMultCo i (substSubMultCo c s t)
+shiftSubstSubMultCo i c le s t =
+    toDescSubMultCoInj (substSubMultCo (Succ c) (shiftRepl i s) (shiftSubMultCo i t)) (shiftSubMultCo i (substSubMultCo c s t)) $
+        case toSubstSubMultCo (Succ c) (shiftRepl i s) (shiftSubMultCo i t) of
+            Refl -> case toShiftRepl i s of
+                Refl -> case toShiftSubMultCo i t of
+                    Refl -> case toShiftSubMultCo i (substSubMultCo c s t) of
+                        Refl -> case toSubstSubMultCo c s t of
+                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescSubMultCo t)
 
 -- | 'shiftSubstK' for 'Expr'.
 shiftSubstE :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: Expr) -> substE (Succ c) (shiftRepl i s) (shiftE i t) :~: shiftE i (substE c s t)
@@ -454,6 +486,17 @@ shiftInstRArgs :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl)
 shiftInstRArgs _ _ _ _ [] = Refl
 shiftInstRArgs j c le t (x : xs) = case shiftInstRArg j c le t x of
     Refl -> case shiftInstRArgs j c le t xs of Refl -> Refl
+
+-- | 'shiftInstK' for 'SubMultCo'.
+shiftInstSubMultCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: SubMultCo) -> shiftSubMultCo c (substSubMultCo j t b) :~: substSubMultCo j (shiftRepl c t) (shiftSubMultCo (Succ c) b)
+shiftInstSubMultCo j c le t b =
+    toDescSubMultCoInj (shiftSubMultCo c (substSubMultCo j t b)) (substSubMultCo j (shiftRepl c t) (shiftSubMultCo (Succ c) b)) $
+        case toShiftSubMultCo c (substSubMultCo j t b) of
+            Refl -> case toSubstSubMultCo j t b of
+                Refl -> case toSubstSubMultCo j (shiftRepl c t) (shiftSubMultCo (Succ c) b) of
+                    Refl -> case toShiftRepl c t of
+                        Refl -> case toShiftSubMultCo (Succ c) b of
+                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescSubMultCo b)
 
 -- | 'shiftInstK' for 'Expr'.
 shiftInstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: Expr) -> shiftE c (substE j t b) :~: substE j (shiftRepl c t) (shiftE (Succ c) b)
@@ -572,6 +615,18 @@ substSubstRArgs _ _ _ _ _ [] = Refl
 substSubstRArgs j c le s t (x : xs) = case substSubstRArg j c le s t x of
     Refl -> case substSubstRArgs j c le s t xs of Refl -> Refl
 
+-- | 'substSubstK' for 'SubMultCo'.
+substSubstSubMultCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: SubMultCo) -> substSubMultCo c s (substSubMultCo j t b) :~: substSubMultCo j (substRepl c s t) (substSubMultCo (Succ c) (shiftRepl j s) b)
+substSubstSubMultCo j c le s t b =
+    toDescSubMultCoInj (substSubMultCo c s (substSubMultCo j t b)) (substSubMultCo j (substRepl c s t) (substSubMultCo (Succ c) (shiftRepl j s) b)) $
+        case toSubstSubMultCo c s (substSubMultCo j t b) of
+            Refl -> case toSubstSubMultCo j t b of
+                Refl -> case toSubstSubMultCo j (substRepl c s t) (substSubMultCo (Succ c) (shiftRepl j s) b) of
+                    Refl -> case toSubstRepl c s t of
+                        Refl -> case toSubstSubMultCo (Succ c) (shiftRepl j s) b of
+                            Refl -> case toShiftRepl j s of
+                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescSubMultCo b)
+
 -- | 'substSubstK' for 'Expr'.
 substSubstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: Expr) -> substE c s (substE j t b) :~: substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)
 substSubstE j c le s t b =
@@ -627,3 +682,21 @@ substCastKindVarRepl _ _ (KUnboxed _) _ = Refl
 substCastKindVarRepl c s (KTy _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVarRepl c s (KFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
 substCastKindVarRepl c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+
+-- | Shifting preserves 'isAtomSubMult'.
+isAtomSubMultShift :: foreach (c :: Nat) (sc :: SubMultCo) -> isAtomSubMult (shiftSubMultCo c sc) :~: isAtomSubMult sc
+isAtomSubMultShift _ (SMCoRefl _) = Refl
+isAtomSubMultShift _ (SMCoOne _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoArr _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoAll _ _ _) = Refl
+isAtomSubMultShift _ (SMCoPi _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoTrans _ _) = Refl
+
+-- | Substitution preserves 'isAtomSubMult'.
+isAtomSubMultSubst :: foreach (c :: Nat) (s :: Repl) (sc :: SubMultCo) -> isAtomSubMult (substSubMultCo c s sc) :~: isAtomSubMult sc
+isAtomSubMultSubst _ _ (SMCoRefl _) = Refl
+isAtomSubMultSubst _ _ (SMCoOne _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoArr _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoAll _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoPi _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoTrans _ _) = Refl

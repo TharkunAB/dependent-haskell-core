@@ -188,14 +188,20 @@ shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
 -- | A shift moves into the canonical expression of a type.
 shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
 shiftUnreflect _ (TVar _) = Refl
-shiftUnreflect _ (TArr _ _ _) = Refl
+shiftUnreflect _ (TArr _ _ _ _) = Refl
 shiftUnreflect _ (TAll _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
-shiftUnreflect _ (TPi _ _ _) = Refl
+shiftUnreflect _ (TPi _ _ _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
 shiftUnreflect _ (TCoArrR _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
 shiftUnreflect _ TMatchability = Refl
+shiftUnreflect _ TMultiplicity = Refl
+shiftUnreflect _ TMultOne = Refl
+shiftUnreflect _ TMultMany = Refl
+shiftUnreflect c (TMultMul p q) = case shiftUnreflect c p of
+    Refl -> case shiftUnreflect c q of
+        Refl -> Refl
 shiftUnreflect _ (TPrim _) = Refl
 shiftUnreflect _ (THidden _) = Refl
 shiftUnreflect _ (TFam _ _) = Refl
@@ -239,14 +245,20 @@ substUnreflect ::
     unreflect (reflect e0) :~: e0 ->
     substE c (cohEvidence k0 e0) (unreflect t) :~: unreflect (substTy c (cohEvidence k0 e0) t)
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
-substUnreflect _ _ _ (TArr _ _ _) _ = Refl
+substUnreflect _ _ _ (TArr _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TAll _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
-substUnreflect _ _ _ (TPi _ _ _) _ = Refl
+substUnreflect _ _ _ (TPi _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArrR _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
 substUnreflect _ _ _ TMatchability _ = Refl
+substUnreflect _ _ _ TMultiplicity _ = Refl
+substUnreflect _ _ _ TMultOne _ = Refl
+substUnreflect _ _ _ TMultMany _ = Refl
+substUnreflect c k0 e0 (TMultMul p q) ur = case substUnreflect c k0 e0 p ur of
+    Refl -> case substUnreflect c k0 e0 q ur of
+        Refl -> Refl
 substUnreflect _ _ _ (TPrim _) _ = Refl
 substUnreflect _ _ _ (THidden _) _ = Refl
 substUnreflect _ _ _ (TFam _ _) _ = Refl
@@ -742,14 +754,20 @@ substParamsUnreflectD ::
     foreach (d :: Nat) (ts :: List Arg) (u :: Ty) ->
     substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)
 substParamsUnreflectD _ _ (TVar _) = Refl
-substParamsUnreflectD _ _ (TArr _ _ _) = Refl
+substParamsUnreflectD _ _ (TArr _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TAll _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
-substParamsUnreflectD _ _ (TPi _ _ _) = Refl
+substParamsUnreflectD _ _ (TPi _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArrR _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
 substParamsUnreflectD _ _ TMatchability = Refl
+substParamsUnreflectD _ _ TMultiplicity = Refl
+substParamsUnreflectD _ _ TMultOne = Refl
+substParamsUnreflectD _ _ TMultMany = Refl
+substParamsUnreflectD d ts (TMultMul p q) = case substParamsUnreflectD d ts p of
+    Refl -> case substParamsUnreflectD d ts q of
+        Refl -> Refl
 substParamsUnreflectD _ _ (TPrim _) = Refl
 substParamsUnreflectD _ _ (THidden _) = Refl
 substParamsUnreflectD _ _ (TFam _ _) = Refl

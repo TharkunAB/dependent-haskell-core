@@ -349,28 +349,80 @@ shiftShiftRepl4 le (Repl4 t co rco e) = case shiftShift4 le t of
         Refl -> case shiftShift4 le rco of
             Refl -> case shiftShift4 le e of Refl -> Refl
 
-shiftSubstVar4 ::
+shiftSubstVar4With ::
     forall {tag}.
     foreach (v :: VarSort) (x :: Nat) (i :: Nat) (c :: Nat) ->
     LE i c ->
-    foreach (r :: Repl4 tag) ->
+    foreach (r :: Repl4 tag) (ri :: Repl4 tag) ->
+    (shiftRepl4 i r :~: ri) ->
     Tri x c ->
     Dich i x ->
-    substVar4 v (shiftRepl4 i r) (thick (Succ c) (shiftVar i x)) :~: shiftTm4 i (substVar4 v r (thick c x))
-shiftSubstVar4 _ x i c _ _ (TriLt xc) (DichGt xi) = case thickLt c x xc of
+    substVar4 v ri (thick (Succ c) (shiftVar i x)) :~: shiftTm4 i (substVar4 v r (thick c x))
+shiftSubstVar4With _ x i c _ _ _ _ (TriLt xc) (DichGt xi) = case thickLt c x xc of
     Refl -> case shiftVarLt i x xi of
         Refl -> case thickLt (Succ c) x (ltSuccR xc) of Refl -> Refl
-shiftSubstVar4 _ x i c _ _ (TriLt xc) (DichLe ix) = case thickLt c x xc of
+shiftSubstVar4With _ x i c _ _ _ _ (TriLt xc) (DichLe ix) = case thickLt c x xc of
     Refl -> case shiftVarGe i x ix of
         Refl -> case thickLt (Succ c) (Succ x) (LESucc xc) of Refl -> Refl
-shiftSubstVar4 v _ i c le r (TriEq Refl) _ = case thickEq c of
+shiftSubstVar4With v _ i c le r _ eq (TriEq Refl) _ = case thickEq c of
     Refl -> case shiftVarGe i c le of
         Refl -> case thickEq (Succ c) of
-            Refl -> pickShift4 v i r
-shiftSubstVar4 _ _ i c le _ (TriGt y Refl cy) _ = case thickGt c y cy of
+            Refl -> case eq of Refl -> pickShift4 v i r
+shiftSubstVar4With _ _ i c le _ _ _ (TriGt y Refl cy) _ = case thickGt c y cy of
     Refl -> case shiftVarGe i y (leTrans le cy) of
         Refl -> case shiftVarGe i (Succ y) (leSuccR (leTrans le cy)) of
             Refl -> case thickGt (Succ c) (Succ y) (LESucc cy) of Refl -> Refl
+
+shiftSubst4With ::
+    forall {tag}.
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (r :: Repl4 tag) (ri :: Repl4 tag) ->
+    (shiftRepl4 i r :~: ri) ->
+    foreach (t :: Tm4 tag) ->
+    substTm4 (Succ c) ri (shiftTm4 i t) :~: shiftTm4 i (substTm4 c r t)
+shiftSubst4With i c le r ri eq (DVar v x) = shiftSubstVar4With v x i c le r ri eq (tri x c) (dich i x)
+shiftSubst4With i c le r ri eq (DCon _ args) = case shiftSubstArgs4With i c le r ri eq args of Refl -> Refl
+
+shiftSubstList4With ::
+    forall {tag}.
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (r :: Repl4 tag) (ri :: Repl4 tag) ->
+    (shiftRepl4 i r :~: ri) ->
+    foreach (ts :: List (Tm4 tag)) ->
+    substTms4 (Succ c) ri (shiftTms4 i ts) :~: shiftTms4 i (substTms4 c r ts)
+shiftSubstList4With _ _ _ _ _ _ [] = Refl
+shiftSubstList4With i c le r ri eq (t : ts) = case shiftSubst4With i c le r ri eq t of
+    Refl -> case shiftSubstList4With i c le r ri eq ts of Refl -> Refl
+
+shiftSubstArg4With ::
+    forall {tag}.
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (r :: Repl4 tag) (ri :: Repl4 tag) ->
+    (shiftRepl4 i r :~: ri) ->
+    foreach (a :: Arg4 tag) ->
+    substArg4 (Succ c) ri (shiftArg4 i a) :~: shiftArg4 i (substArg4 c r a)
+shiftSubstArg4With i c le r ri eq (AOne t) = case shiftSubst4With i c le r ri eq t of Refl -> Refl
+shiftSubstArg4With i c le r ri eq (AMany ts) = case shiftSubstList4With i c le r ri eq ts of Refl -> Refl
+shiftSubstArg4With i c le r ri eq (AUnder a) =
+    let eq' = case shiftShiftRepl4 (LEZero :: LE Zero i) r of
+            Refl -> case eq of Refl -> Refl
+     in case shiftSubstArg4With (Succ i) (Succ c) (LESucc le) (shiftRepl4 Zero r) (shiftRepl4 Zero ri) eq' a of
+            Refl -> Refl
+
+shiftSubstArgs4With ::
+    forall {tag}.
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (r :: Repl4 tag) (ri :: Repl4 tag) ->
+    (shiftRepl4 i r :~: ri) ->
+    foreach (as :: List (Arg4 tag)) ->
+    substArgs4 (Succ c) ri (shiftArgs4 i as) :~: shiftArgs4 i (substArgs4 c r as)
+shiftSubstArgs4With _ _ _ _ _ _ [] = Refl
+shiftSubstArgs4With i c le r ri eq (a : as) = case shiftSubstArg4With i c le r ri eq a of
+    Refl -> case shiftSubstArgs4With i c le r ri eq as of Refl -> Refl
 
 -- | Law 3: shifting commutes with substitution above it for @i <= c@.
 shiftSubst4 ::
@@ -379,8 +431,7 @@ shiftSubst4 ::
     LE i c ->
     foreach (r :: Repl4 tag) (t :: Tm4 tag) ->
     substTm4 (Succ c) (shiftRepl4 i r) (shiftTm4 i t) :~: shiftTm4 i (substTm4 c r t)
-shiftSubst4 i c le r (DVar v x) = shiftSubstVar4 v x i c le r (tri x c) (dich i x)
-shiftSubst4 i c le r (DCon _ args) = case shiftSubstArgs4 i c le r args of Refl -> Refl
+shiftSubst4 i c le r t = shiftSubst4With i c le r (shiftRepl4 i r) Refl t
 
 -- | 'shiftSubst4' on each term of a list.
 shiftSubstList4 ::
@@ -389,30 +440,7 @@ shiftSubstList4 ::
     LE i c ->
     foreach (r :: Repl4 tag) (ts :: List (Tm4 tag)) ->
     substTms4 (Succ c) (shiftRepl4 i r) (shiftTms4 i ts) :~: shiftTms4 i (substTms4 c r ts)
-shiftSubstList4 _ _ _ _ [] = Refl
-shiftSubstList4 i c le r (t : ts) = case shiftSubst4 i c le r t of
-    Refl -> case shiftSubstList4 i c le r ts of Refl -> Refl
-
-shiftSubstArg4 ::
-    forall {tag}.
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (r :: Repl4 tag) (a :: Arg4 tag) ->
-    substArg4 (Succ c) (shiftRepl4 i r) (shiftArg4 i a) :~: shiftArg4 i (substArg4 c r a)
-shiftSubstArg4 i c le r (AOne t) = case shiftSubst4 i c le r t of Refl -> Refl
-shiftSubstArg4 i c le r (AMany ts) = case shiftSubstList4 i c le r ts of Refl -> Refl
-shiftSubstArg4 i c le r (AUnder a) = case shiftShiftRepl4 (LEZero :: LE Zero i) r of
-    Refl -> case shiftSubstArg4 (Succ i) (Succ c) (LESucc le) (shiftRepl4 Zero r) a of Refl -> Refl
-
-shiftSubstArgs4 ::
-    forall {tag}.
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (r :: Repl4 tag) (as :: List (Arg4 tag)) ->
-    substArgs4 (Succ c) (shiftRepl4 i r) (shiftArgs4 i as) :~: shiftArgs4 i (substArgs4 c r as)
-shiftSubstArgs4 _ _ _ _ [] = Refl
-shiftSubstArgs4 i c le r (a : as) = case shiftSubstArg4 i c le r a of
-    Refl -> case shiftSubstArgs4 i c le r as of Refl -> Refl
+shiftSubstList4 i c le r ts = shiftSubstList4With i c le r (shiftRepl4 i r) Refl ts
 
 -- | 'shiftSubst4' on replacements.
 shiftSubstRepl4 ::
@@ -426,21 +454,73 @@ shiftSubstRepl4 i c le s (Repl4 t co rco e) = case shiftSubst4 i c le s t of
         Refl -> case shiftSubst4 i c le s rco of
             Refl -> case shiftSubst4 i c le s e of Refl -> Refl
 
-shiftInstVar4 ::
+shiftInstVar4With ::
     forall {tag}.
     foreach (v :: VarSort) (x :: Nat) (j :: Nat) (c :: Nat) ->
     LE j c ->
-    foreach (r :: Repl4 tag) ->
+    foreach (r :: Repl4 tag) (rc :: Repl4 tag) ->
+    (shiftRepl4 c r :~: rc) ->
     Tri x j ->
-    shiftTm4 c (substVar4 v r (thick j x)) :~: substVar4 v (shiftRepl4 c r) (thick j (shiftVar (Succ c) x))
-shiftInstVar4 _ x j c le _ (TriLt xj) = case thickLt j x xj of
+    shiftTm4 c (substVar4 v r (thick j x)) :~: substVar4 v rc (thick j (shiftVar (Succ c) x))
+shiftInstVar4With _ x j c le _ _ _ (TriLt xj) = case thickLt j x xj of
     Refl -> case shiftVarLt c x (ltLeTrans xj le) of
         Refl -> case shiftVarLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of Refl -> Refl
-shiftInstVar4 v _ j c le r (TriEq Refl) = case thickEq j of
+shiftInstVar4With v _ j c le r _ eq (TriEq Refl) = case thickEq j of
     Refl -> case shiftVarLt (Succ c) j (leToLtSucc le) of
-        Refl -> case pickShift4 v c r of Refl -> Refl
-shiftInstVar4 _ _ j c _ _ (TriGt y Refl jy) = case thickGt j y jy of
+        Refl -> case eq of Refl -> case pickShift4 v c r of Refl -> Refl
+shiftInstVar4With _ _ j c _ _ _ _ (TriGt y Refl jy) = case thickGt j y jy of
     Refl -> case thickGt j (shiftVar c y) (leTrans jy (leShiftVar c y)) of Refl -> Refl
+
+shiftInst4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (r :: Repl4 tag) (rc :: Repl4 tag) ->
+    (shiftRepl4 c r :~: rc) ->
+    foreach (b :: Tm4 tag) ->
+    shiftTm4 c (substTm4 j r b) :~: substTm4 j rc (shiftTm4 (Succ c) b)
+shiftInst4With j c le r rc eq (DVar v x) = shiftInstVar4With v x j c le r rc eq (tri x j)
+shiftInst4With j c le r rc eq (DCon _ args) = case shiftInstArgs4With j c le r rc eq args of Refl -> Refl
+
+shiftInstList4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (r :: Repl4 tag) (rc :: Repl4 tag) ->
+    (shiftRepl4 c r :~: rc) ->
+    foreach (bs :: List (Tm4 tag)) ->
+    shiftTms4 c (substTms4 j r bs) :~: substTms4 j rc (shiftTms4 (Succ c) bs)
+shiftInstList4With _ _ _ _ _ _ [] = Refl
+shiftInstList4With j c le r rc eq (b : bs) = case shiftInst4With j c le r rc eq b of
+    Refl -> case shiftInstList4With j c le r rc eq bs of Refl -> Refl
+
+shiftInstArg4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (r :: Repl4 tag) (rc :: Repl4 tag) ->
+    (shiftRepl4 c r :~: rc) ->
+    foreach (a :: Arg4 tag) ->
+    shiftArg4 c (substArg4 j r a) :~: substArg4 j rc (shiftArg4 (Succ c) a)
+shiftInstArg4With j c le r rc eq (AOne b) = case shiftInst4With j c le r rc eq b of Refl -> Refl
+shiftInstArg4With j c le r rc eq (AMany bs) = case shiftInstList4With j c le r rc eq bs of Refl -> Refl
+shiftInstArg4With j c le r rc eq (AUnder a) =
+    let eq' = case shiftShiftRepl4 (LEZero :: LE Zero c) r of
+            Refl -> case eq of Refl -> Refl
+     in case shiftInstArg4With (Succ j) (Succ c) (LESucc le) (shiftRepl4 Zero r) (shiftRepl4 Zero rc) eq' a of
+            Refl -> Refl
+
+shiftInstArgs4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (r :: Repl4 tag) (rc :: Repl4 tag) ->
+    (shiftRepl4 c r :~: rc) ->
+    foreach (as :: List (Arg4 tag)) ->
+    shiftArgs4 c (substArgs4 j r as) :~: substArgs4 j rc (shiftArgs4 (Succ c) as)
+shiftInstArgs4With _ _ _ _ _ _ [] = Refl
+shiftInstArgs4With j c le r rc eq (a : as) = case shiftInstArg4With j c le r rc eq a of
+    Refl -> case shiftInstArgs4With j c le r rc eq as of Refl -> Refl
 
 -- | Law 4: shifting above a substitution moves into it for @j <= c@.
 shiftInst4 ::
@@ -449,8 +529,7 @@ shiftInst4 ::
     LE j c ->
     foreach (r :: Repl4 tag) (b :: Tm4 tag) ->
     shiftTm4 c (substTm4 j r b) :~: substTm4 j (shiftRepl4 c r) (shiftTm4 (Succ c) b)
-shiftInst4 j c le r (DVar v x) = shiftInstVar4 v x j c le r (tri x j)
-shiftInst4 j c le r (DCon _ args) = case shiftInstArgs4 j c le r args of Refl -> Refl
+shiftInst4 j c le r b = shiftInst4With j c le r (shiftRepl4 c r) Refl b
 
 -- | 'shiftInst4' on each term of a list.
 shiftInstList4 ::
@@ -459,30 +538,7 @@ shiftInstList4 ::
     LE j c ->
     foreach (r :: Repl4 tag) (bs :: List (Tm4 tag)) ->
     shiftTms4 c (substTms4 j r bs) :~: substTms4 j (shiftRepl4 c r) (shiftTms4 (Succ c) bs)
-shiftInstList4 _ _ _ _ [] = Refl
-shiftInstList4 j c le r (b : bs) = case shiftInst4 j c le r b of
-    Refl -> case shiftInstList4 j c le r bs of Refl -> Refl
-
-shiftInstArg4 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (r :: Repl4 tag) (a :: Arg4 tag) ->
-    shiftArg4 c (substArg4 j r a) :~: substArg4 j (shiftRepl4 c r) (shiftArg4 (Succ c) a)
-shiftInstArg4 j c le r (AOne b) = case shiftInst4 j c le r b of Refl -> Refl
-shiftInstArg4 j c le r (AMany bs) = case shiftInstList4 j c le r bs of Refl -> Refl
-shiftInstArg4 j c le r (AUnder a) = case shiftShiftRepl4 (LEZero :: LE Zero c) r of
-    Refl -> case shiftInstArg4 (Succ j) (Succ c) (LESucc le) (shiftRepl4 Zero r) a of Refl -> Refl
-
-shiftInstArgs4 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (r :: Repl4 tag) (as :: List (Arg4 tag)) ->
-    shiftArgs4 c (substArgs4 j r as) :~: substArgs4 j (shiftRepl4 c r) (shiftArgs4 (Succ c) as)
-shiftInstArgs4 _ _ _ _ [] = Refl
-shiftInstArgs4 j c le r (a : as) = case shiftInstArg4 j c le r a of
-    Refl -> case shiftInstArgs4 j c le r as of Refl -> Refl
+shiftInstList4 j c le r bs = shiftInstList4With j c le r (shiftRepl4 c r) Refl bs
 
 -- | 'shiftInst4' on replacements.
 shiftInstRepl4 ::
@@ -496,42 +552,108 @@ shiftInstRepl4 j c le r (Repl4 t co rco e) = case shiftInst4 j c le r t of
         Refl -> case shiftInst4 j c le r rco of
             Refl -> case shiftInst4 j c le r e of Refl -> Refl
 
-substSubstAbove4 ::
+substSubstAbove4With ::
     forall {tag}.
     foreach (v :: VarSort) (y :: Nat) (j :: Nat) (c :: Nat) ->
     LE j c ->
-    foreach (s :: Repl4 tag) (t :: Repl4 tag) ->
+    foreach (s :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (shiftRepl4 j s :~: sj) ->
     LE j y ->
     Tri y c ->
     substTm4 c s (DVar v y)
-        :~: substTm4 j (substRepl4 c s t) (substVar4 v (shiftRepl4 j s) (thick (Succ c) (Succ y)))
-substSubstAbove4 _ y j c _ _ _ jy (TriLt yc) = case thickLt c y yc of
+        :~: substTm4 j st (substVar4 v sj (thick (Succ c) (Succ y)))
+substSubstAbove4With _ y j c _ _ _ _ _ jy (TriLt yc) = case thickLt c y yc of
     Refl -> case thickLt (Succ c) (Succ y) (LESucc yc) of
         Refl -> case thickGt j y jy of Refl -> Refl
-substSubstAbove4 v _ j c _ s t _ (TriEq Refl) = case thickEq c of
+substSubstAbove4With v _ j c _ s st _ eqSJ _ (TriEq Refl) = case thickEq c of
     Refl -> case thickEq (Succ c) of
-        Refl -> case pickShift4 v j s of
-            Refl -> case substShift4 j (substRepl4 c s t) (pick4 v s) of Refl -> Refl
-substSubstAbove4 _ _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
+        Refl -> case eqSJ of
+            Refl -> case pickShift4 v j s of
+                Refl -> case substShift4 j st (pick4 v s) of Refl -> Refl
+substSubstAbove4With _ _ j c le _ _ _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
     Refl -> case thickGt (Succ c) (Succ z) (LESucc cz) of
         Refl -> case thickGt j z (leTrans le cz) of Refl -> Refl
 
-substSubstVar4 ::
+substSubstVar4With ::
     forall {tag}.
     foreach (v :: VarSort) (x :: Nat) (j :: Nat) (c :: Nat) ->
     LE j c ->
-    foreach (s :: Repl4 tag) (t :: Repl4 tag) ->
+    foreach (s :: Repl4 tag) (t :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (substRepl4 c s t :~: st) ->
+    (shiftRepl4 j s :~: sj) ->
     Tri x j ->
     substTm4 c s (substVar4 v t (thick j x))
-        :~: substTm4 j (substRepl4 c s t) (substVar4 v (shiftRepl4 j s) (thick (Succ c) x))
-substSubstVar4 _ x j c le _ _ (TriLt xj) = case thickLt j x xj of
+        :~: substTm4 j st (substVar4 v sj (thick (Succ c) x))
+substSubstVar4With _ x j c le _ _ _ _ _ _ (TriLt xj) = case thickLt j x xj of
     Refl -> case thickLt c x (ltLeTrans xj le) of
         Refl -> case thickLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of Refl -> Refl
-substSubstVar4 v _ j c le s t (TriEq Refl) = case thickEq j of
+substSubstVar4With v _ j c le s t _ _ eqST _ (TriEq Refl) = case thickEq j of
     Refl -> case thickLt (Succ c) j (leToLtSucc le) of
-        Refl -> case pickSubst4 v c s t of Refl -> Refl
-substSubstVar4 v _ j c le s t (TriGt y Refl jy) = case thickGt j y jy of
-    Refl -> substSubstAbove4 v y j c le s t jy (tri y c)
+        Refl -> case eqST of
+            Refl -> case pickSubst4 v c s t of Refl -> Refl
+substSubstVar4With v _ j c le s _ st sj _ eqSJ (TriGt y Refl jy) = case thickGt j y jy of
+    Refl -> substSubstAbove4With v y j c le s st sj eqSJ jy (tri y c)
+
+substSubst4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (s :: Repl4 tag) (t :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (substRepl4 c s t :~: st) ->
+    (shiftRepl4 j s :~: sj) ->
+    foreach (b :: Tm4 tag) ->
+    substTm4 c s (substTm4 j t b)
+        :~: substTm4 j st (substTm4 (Succ c) sj b)
+substSubst4With j c le s t st sj eqST eqSJ (DVar v x) = substSubstVar4With v x j c le s t st sj eqST eqSJ (tri x j)
+substSubst4With j c le s t st sj eqST eqSJ (DCon _ args) = case substSubstArgs4With j c le s t st sj eqST eqSJ args of Refl -> Refl
+
+substSubstList4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (s :: Repl4 tag) (t :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (substRepl4 c s t :~: st) ->
+    (shiftRepl4 j s :~: sj) ->
+    foreach (bs :: List (Tm4 tag)) ->
+    substTms4 c s (substTms4 j t bs)
+        :~: substTms4 j st (substTms4 (Succ c) sj bs)
+substSubstList4With _ _ _ _ _ _ _ _ _ [] = Refl
+substSubstList4With j c le s t st sj eqST eqSJ (b : bs) = case substSubst4With j c le s t st sj eqST eqSJ b of
+    Refl -> case substSubstList4With j c le s t st sj eqST eqSJ bs of Refl -> Refl
+
+substSubstArg4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (s :: Repl4 tag) (t :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (substRepl4 c s t :~: st) ->
+    (shiftRepl4 j s :~: sj) ->
+    foreach (a :: Arg4 tag) ->
+    substArg4 c s (substArg4 j t a)
+        :~: substArg4 j st (substArg4 (Succ c) sj a)
+substSubstArg4With j c le s t st sj eqST eqSJ (AOne b) = case substSubst4With j c le s t st sj eqST eqSJ b of Refl -> Refl
+substSubstArg4With j c le s t st sj eqST eqSJ (AMany bs) = case substSubstList4With j c le s t st sj eqST eqSJ bs of Refl -> Refl
+substSubstArg4With j c le s t st sj eqST eqSJ (AUnder a) =
+    let eqST' = case shiftSubstRepl4 Zero c LEZero s t of
+            Refl -> case eqST of Refl -> Refl
+        eqSJ' = case shiftShiftRepl4 (LEZero :: LE Zero j) s of
+            Refl -> case eqSJ of Refl -> Refl
+     in case substSubstArg4With (Succ j) (Succ c) (LESucc le) (shiftRepl4 Zero s) (shiftRepl4 Zero t) (shiftRepl4 Zero st) (shiftRepl4 Zero sj) eqST' eqSJ' a of
+            Refl -> Refl
+
+substSubstArgs4With ::
+    forall {tag}.
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (s :: Repl4 tag) (t :: Repl4 tag) (st :: Repl4 tag) (sj :: Repl4 tag) ->
+    (substRepl4 c s t :~: st) ->
+    (shiftRepl4 j s :~: sj) ->
+    foreach (as :: List (Arg4 tag)) ->
+    substArgs4 c s (substArgs4 j t as)
+        :~: substArgs4 j st (substArgs4 (Succ c) sj as)
+substSubstArgs4With _ _ _ _ _ _ _ _ _ [] = Refl
+substSubstArgs4With j c le s t st sj eqST eqSJ (a : as) = case substSubstArg4With j c le s t st sj eqST eqSJ a of
+    Refl -> case substSubstArgs4With j c le s t st sj eqST eqSJ as of Refl -> Refl
 
 -- | Law 5: two substitutions commute for @j <= c@.
 substSubst4 ::
@@ -541,8 +663,7 @@ substSubst4 ::
     foreach (s :: Repl4 tag) (t :: Repl4 tag) (b :: Tm4 tag) ->
     substTm4 c s (substTm4 j t b)
         :~: substTm4 j (substRepl4 c s t) (substTm4 (Succ c) (shiftRepl4 j s) b)
-substSubst4 j c le s t (DVar v x) = substSubstVar4 v x j c le s t (tri x j)
-substSubst4 j c le s t (DCon _ args) = case substSubstArgs4 j c le s t args of Refl -> Refl
+substSubst4 j c le s t b = substSubst4With j c le s t (substRepl4 c s t) (shiftRepl4 j s) Refl Refl b
 
 -- | 'substSubst4' on each term of a list.
 substSubstList4 ::
@@ -552,34 +673,7 @@ substSubstList4 ::
     foreach (s :: Repl4 tag) (t :: Repl4 tag) (bs :: List (Tm4 tag)) ->
     substTms4 c s (substTms4 j t bs)
         :~: substTms4 j (substRepl4 c s t) (substTms4 (Succ c) (shiftRepl4 j s) bs)
-substSubstList4 _ _ _ _ _ [] = Refl
-substSubstList4 j c le s t (b : bs) = case substSubst4 j c le s t b of
-    Refl -> case substSubstList4 j c le s t bs of Refl -> Refl
-
-substSubstArg4 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Repl4 tag) (t :: Repl4 tag) (a :: Arg4 tag) ->
-    substArg4 c s (substArg4 j t a)
-        :~: substArg4 j (substRepl4 c s t) (substArg4 (Succ c) (shiftRepl4 j s) a)
-substSubstArg4 j c le s t (AOne b) = case substSubst4 j c le s t b of Refl -> Refl
-substSubstArg4 j c le s t (AMany bs) = case substSubstList4 j c le s t bs of Refl -> Refl
-substSubstArg4 j c le s t (AUnder a) = case shiftSubstRepl4 Zero c LEZero s t of
-    Refl -> case shiftShiftRepl4 (LEZero :: LE Zero j) s of
-        Refl -> case substSubstArg4 (Succ j) (Succ c) (LESucc le) (shiftRepl4 Zero s) (shiftRepl4 Zero t) a of
-            Refl -> Refl
-
-substSubstArgs4 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Repl4 tag) (t :: Repl4 tag) (as :: List (Arg4 tag)) ->
-    substArgs4 c s (substArgs4 j t as)
-        :~: substArgs4 j (substRepl4 c s t) (substArgs4 (Succ c) (shiftRepl4 j s) as)
-substSubstArgs4 _ _ _ _ _ [] = Refl
-substSubstArgs4 j c le s t (a : as) = case substSubstArg4 j c le s t a of
-    Refl -> case substSubstArgs4 j c le s t as of Refl -> Refl
+substSubstList4 j c le s t bs = substSubstList4With j c le s t (substRepl4 c s t) (shiftRepl4 j s) Refl Refl bs
 
 -- | 'substSubst4' on replacements.
 substSubstRepl4 ::

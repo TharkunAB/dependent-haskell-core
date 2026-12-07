@@ -19,7 +19,7 @@ packed :: Expr
 packed = EPack schema TMatchability (EMatch Matchable)
 
 original :: Expr
-original = ELet schema packed (EVar Zero)
+original = ELet TMultMany schema packed (EVar Zero)
 
 loop :: Expr
 loop = EFix schema (EVar Zero)
@@ -37,7 +37,7 @@ atStep fuel e = case checkClosed [] e of
 occurrences :: Bool
 occurrences =
     let body = ECaseMatch (EVar Zero) TMatchability (EVar Zero) (EMatch Unmatchable)
-        source = EUnpack schema original TMatchability body
+        source = EUnpack TMultMany schema original TMatchability body
         first = ECaseMatch (EPrivateField schema original original) TMatchability (EPrivateField schema original original) (EMatch Unmatchable)
         second = ECaseMatch (EPrivateField schema original packed) TMatchability (EPrivateField schema original original) (EMatch Unmatchable)
      in atStep 1 source == Just first
@@ -51,7 +51,7 @@ witnessOnly :: Bool
 witnessOnly =
     let body = EPack schema (TVar (Succ Zero)) (EMatch Unmatchable)
         result = EPack schema (THidden loop) (EMatch Unmatchable)
-     in atStep 5 (EUnpack schema loop schema body) == Just result && unreflect (THidden loop) == ETy (THidden loop)
+     in atStep 5 (EUnpack TMultMany schema loop schema body) == Just result && unreflect (THidden loop) == ETy (THidden loop)
 
 -- | Only the typed reduction can produce private fields and their replay evidence.
 privateBoundary :: Bool
@@ -65,23 +65,23 @@ privateBoundary = case wfSig [] of
                 && isNothing (checkKind [] cr [] (THidden original) (KTy TMatchability))
                 && isNothing (checkClosed [] (EPrivateField schema original packed))
                 && isNothing (checkRCoClosed [] (RCoReplay TMatchability TMatchability original packed))
-                && isNothing (checkClosed [] (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
-                && isNothing (stepOf [] cr (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
-                && isNothing (stepOf [] cr (EUnpack (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
+                && isNothing (checkClosed [] (EUnpack TMultMany indexPackage indexValue TMatchability (EVar Zero)))
+                && isNothing (stepOf [] cr (EUnpack TMultMany indexPackage indexValue TMatchability (EVar Zero)))
+                && isNothing (stepOf [] cr (EUnpack TMultMany (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
 
 -- | Repacking the later occurrence must replay its own let after the first real observation.
 observedAgain :: Bool
 observedAgain =
-    let sg = [MkDecl [KTy TMatchability] [MkCon [SField TMatchability]]]
+    let sg = [MkDecl [KTy TMatchability] [MkCon [SField TMultMany TMatchability]]]
         sch = TExists ExplicitExists (KTy TMatchability) (TApp (TCon Zero) (TVar Zero))
         w = matchableTy
         x = ECon Zero Zero [w] [TagTm] [] [] [EMatch Matchable]
         end = EPack sch w x
         other = EPack sch unmatchableTy (ECon Zero Zero [unmatchableTy] [TagTm] [] [] [EMatch Matchable])
-        original = ELet sch end (EVar Zero)
-        arm = ELam TMatchability (EPack sch (TVar 2) (EVar 1))
+        original = ELet TMultMany sch end (EVar Zero)
+        arm = ELam TMultMany TMatchability (EPack sch (TVar 2) (EVar 1))
         src = EObservedCase sch original original sch [arm]
-        wrongArm = ELam TMatchability (EPack sch unmatchableTy (EVar 1))
+        wrongArm = ELam TMultMany TMatchability (EPack sch unmatchableTy (EVar 1))
         at fuel = case checkClosed sg src of
             Just (Checked ws _ de) -> case eval sg ws fuel src de of
                 OutOfFuel e _ d | derivSize d > 0 -> Just e

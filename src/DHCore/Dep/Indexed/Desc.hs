@@ -466,6 +466,50 @@ forgetSReplaceE4 ::
 forgetSReplaceE4 _ (Just _) = Refl
 forgetSReplaceE4 (SRepl4 _ _ _ _) Nothing = Refl
 
+-- | 'sreplaceTy4' agrees with 'substVar4' at 'VTy', forcing the replacement proof only on a hit.
+forgetSReplaceTy4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin n)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceTy4 s p) :~: substVar4 VTy r (forgetPosition p)
+forgetSReplaceTy4With _ _ (Just _) _ = Refl
+forgetSReplaceTy4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+
+-- | 'sreplaceCo4' agrees with 'substVar4' at 'VCo', forcing the replacement proof only on a hit.
+forgetSReplaceCo4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin d)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceCo4 s p) :~: substVar4 VCo r (forgetPosition p)
+forgetSReplaceCo4With _ _ (Just _) _ = Refl
+forgetSReplaceCo4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+
+-- | 'sreplaceRCo4' agrees with 'substVar4' at 'VRCo', forcing the replacement proof only on a hit.
+forgetSReplaceRCo4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin d)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceRCo4 s p) :~: substVar4 VRCo r (forgetPosition p)
+forgetSReplaceRCo4With _ _ (Just _) _ = Refl
+forgetSReplaceRCo4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+
+-- | 'sreplaceE4' agrees with 'substVar4' at 'VEx', forcing the replacement proof only on a hit.
+forgetSReplaceE4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin n)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceE4 s p) :~: substVar4 VEx r (forgetPosition p)
+forgetSReplaceE4With _ _ (Just _) _ = Refl
+forgetSReplaceE4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+
+-- | Shift a deferred replacement-equality proof under one local binder.
+forgetSUnderBinder4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) ->
+    forgetRepl4 s :~: r ->
+    forgetRepl4 (sunderBinder4 s) :~: shiftRepl4 Zero r
+forgetSUnderBinder4With s _ Refl = forgetSUnderBinder4 s
+
 -- | Substitute a bounded generic replacement at a finite cutoff.
 ssubstTm4 :: forall {tag} {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> SRepl4 tag (Bounds d n) -> STm4 tag (Bounds (Succ d) (Succ n)) -> STm4 tag (Bounds d n)
 ssubstTm4 _ t s (SDVarTy x) = sreplaceTy4 s (thickFin t x)
@@ -490,6 +534,66 @@ ssubstArgs4 :: forall {tag} {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) 
 ssubstArgs4 _ _ _ [] = []
 ssubstArgs4 c t s (a : as) = ssubstArg4 c t s a : ssubstArgs4 c t s as
 
+-- | Bounded generic substitution commutes with forgetting bounds (lazy in binder shifts).
+forgetSSubstTm4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) ->
+    finToNat c :~: finToNat t ->
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) ->
+    forgetRepl4 s :~: r ->
+    foreach (v :: STm4 tag (Bounds (Succ d) (Succ n))) ->
+    forgetTm4 (ssubstTm4 c t s v) :~: substTm4 (finToNat t) r (forgetTm4 v)
+forgetSSubstTm4With _ t Refl s r eqS (SDVarTy x) = case forgetThick t x of
+    Refl -> forgetSReplaceTy4With s r (thickFin t x) eqS
+forgetSSubstTm4With c _ Refl s r eqS (SDVarCo x) = case forgetThick c x of
+    Refl -> forgetSReplaceCo4With s r (thickFin c x) eqS
+forgetSSubstTm4With c _ Refl s r eqS (SDVarRCo x) = case forgetThick c x of
+    Refl -> forgetSReplaceRCo4With s r (thickFin c x) eqS
+forgetSSubstTm4With _ t Refl s r eqS (SDVarE x) = case forgetThick t x of
+    Refl -> forgetSReplaceE4With s r (thickFin t x) eqS
+forgetSSubstTm4With c t Refl s r eqS (SDCon _ args) = case forgetSSubstArgs4With c t Refl s r eqS args of Refl -> Refl
+
+-- | 'forgetSSubstTm4With' on a generic term list.
+forgetSSubstTms4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) ->
+    finToNat c :~: finToNat t ->
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) ->
+    forgetRepl4 s :~: r ->
+    foreach (vs :: List (STm4 tag (Bounds (Succ d) (Succ n)))) ->
+    forgetTms4 (ssubstTms4 c t s vs) :~: substTms4 (finToNat t) r (forgetTms4 vs)
+forgetSSubstTms4With _ _ _ _ _ _ [] = Refl
+forgetSSubstTms4With c t Refl s r eqS (v : vs) = case forgetSSubstTm4With c t Refl s r eqS v of
+    Refl -> case forgetSSubstTms4With c t Refl s r eqS vs of Refl -> Refl
+
+-- | 'forgetSSubstTm4With' on one generic field.
+forgetSSubstArg4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) ->
+    finToNat c :~: finToNat t ->
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) ->
+    forgetRepl4 s :~: r ->
+    foreach (a :: SArg4 tag (Bounds (Succ d) (Succ n))) ->
+    forgetArg4 (ssubstArg4 c t s a) :~: substArg4 (finToNat t) r (forgetArg4 a)
+forgetSSubstArg4With c t Refl s r eqS (SAOne x) = case forgetSSubstTm4With c t Refl s r eqS x of Refl -> Refl
+forgetSSubstArg4With c t Refl s r eqS (SAMany xs) = case forgetSSubstTms4With c t Refl s r eqS xs of Refl -> Refl
+forgetSSubstArg4With c t Refl s r eqS (SAUnder a) =
+    case forgetSSubstArg4With (FS c) (FS t) Refl (sunderBinder4 s) (shiftRepl4 Zero r) (forgetSUnderBinder4With s r eqS) a of
+        Refl -> Refl
+
+-- | 'forgetSSubstArg4With' on a generic field list.
+forgetSSubstArgs4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) ->
+    finToNat c :~: finToNat t ->
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) ->
+    forgetRepl4 s :~: r ->
+    foreach (as :: List (SArg4 tag (Bounds (Succ d) (Succ n)))) ->
+    forgetArgs4 (ssubstArgs4 c t s as) :~: substArgs4 (finToNat t) r (forgetArgs4 as)
+forgetSSubstArgs4With _ _ _ _ _ _ [] = Refl
+forgetSSubstArgs4With c t Refl s r eqS (a : as) = case forgetSSubstArg4With c t Refl s r eqS a of
+    Refl -> case forgetSSubstArgs4With c t Refl s r eqS as of Refl -> Refl
+
 -- | Bounded generic substitution commutes with forgetting bounds.
 forgetSSubstTm4 ::
     forall {tag} {d :: Nat} {n :: Nat}.
@@ -497,15 +601,7 @@ forgetSSubstTm4 ::
     finToNat c :~: finToNat t ->
     foreach (s :: SRepl4 tag (Bounds d n)) (v :: STm4 tag (Bounds (Succ d) (Succ n))) ->
     forgetTm4 (ssubstTm4 c t s v) :~: substTm4 (finToNat t) (forgetRepl4 s) (forgetTm4 v)
-forgetSSubstTm4 _ t Refl s (SDVarTy x) = case forgetThick t x of
-    Refl -> forgetSReplaceTy4 s (thickFin t x)
-forgetSSubstTm4 c _ Refl s (SDVarCo x) = case forgetThick c x of
-    Refl -> forgetSReplaceCo4 s (thickFin c x)
-forgetSSubstTm4 c _ Refl s (SDVarRCo x) = case forgetThick c x of
-    Refl -> forgetSReplaceRCo4 s (thickFin c x)
-forgetSSubstTm4 _ t Refl s (SDVarE x) = case forgetThick t x of
-    Refl -> forgetSReplaceE4 s (thickFin t x)
-forgetSSubstTm4 c t Refl s (SDCon _ args) = case forgetSSubstArgs4 c t Refl s args of Refl -> Refl
+forgetSSubstTm4 c t eq s v = forgetSSubstTm4With c t eq s (forgetRepl4 s) Refl v
 
 -- | 'forgetSSubstTm4' on a generic term list.
 forgetSSubstTms4 ::
@@ -514,9 +610,7 @@ forgetSSubstTms4 ::
     finToNat c :~: finToNat t ->
     foreach (s :: SRepl4 tag (Bounds d n)) (vs :: List (STm4 tag (Bounds (Succ d) (Succ n)))) ->
     forgetTms4 (ssubstTms4 c t s vs) :~: substTms4 (finToNat t) (forgetRepl4 s) (forgetTms4 vs)
-forgetSSubstTms4 _ _ _ _ [] = Refl
-forgetSSubstTms4 c t Refl s (v : vs) = case forgetSSubstTm4 c t Refl s v of
-    Refl -> case forgetSSubstTms4 c t Refl s vs of Refl -> Refl
+forgetSSubstTms4 c t eq s vs = forgetSSubstTms4With c t eq s (forgetRepl4 s) Refl vs
 
 -- | 'forgetSSubstTm4' on one generic field.
 forgetSSubstArg4 ::
@@ -525,10 +619,7 @@ forgetSSubstArg4 ::
     finToNat c :~: finToNat t ->
     foreach (s :: SRepl4 tag (Bounds d n)) (a :: SArg4 tag (Bounds (Succ d) (Succ n))) ->
     forgetArg4 (ssubstArg4 c t s a) :~: substArg4 (finToNat t) (forgetRepl4 s) (forgetArg4 a)
-forgetSSubstArg4 c t Refl s (SAOne x) = case forgetSSubstTm4 c t Refl s x of Refl -> Refl
-forgetSSubstArg4 c t Refl s (SAMany xs) = case forgetSSubstTms4 c t Refl s xs of Refl -> Refl
-forgetSSubstArg4 c t Refl s (SAUnder a) = case forgetSUnderBinder4 s of
-    Refl -> case forgetSSubstArg4 (FS c) (FS t) Refl (sunderBinder4 s) a of Refl -> Refl
+forgetSSubstArg4 c t eq s a = forgetSSubstArg4With c t eq s (forgetRepl4 s) Refl a
 
 -- | 'forgetSSubstArg4' on a generic field list.
 forgetSSubstArgs4 ::
@@ -537,9 +628,7 @@ forgetSSubstArgs4 ::
     finToNat c :~: finToNat t ->
     foreach (s :: SRepl4 tag (Bounds d n)) (as :: List (SArg4 tag (Bounds (Succ d) (Succ n)))) ->
     forgetArgs4 (ssubstArgs4 c t s as) :~: substArgs4 (finToNat t) (forgetRepl4 s) (forgetArgs4 as)
-forgetSSubstArgs4 _ _ _ _ [] = Refl
-forgetSSubstArgs4 c t Refl s (a : as) = case forgetSSubstArg4 c t Refl s a of
-    Refl -> case forgetSSubstArgs4 c t Refl s as of Refl -> Refl
+forgetSSubstArgs4 c t eq s as = forgetSSubstArgs4With c t eq s (forgetRepl4 s) Refl as
 
 -- | Force a finite variable up to its outermost binder.
 positionSize :: forall {n :: Nat}. Fin n -> Int

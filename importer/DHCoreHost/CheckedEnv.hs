@@ -48,6 +48,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SubMultCo (..),
     Ty (..),
     reflect,
     shiftTy,
@@ -284,13 +285,14 @@ evalInCheckedEnv env ty e
     | otherwise = Nothing
   where
     isDataResult TMatchability = True
+    isDataResult TMultiplicity = True
     isDataResult t = case tConSpine t of
         IsConSpine _ _ -> True
         _ -> False
     fuel = iterate Succ Zero !! 10000
-    wrapStep body (CloseOpaque a ex) = ELet a ex body
+    wrapStep body (CloseOpaque a ex) = ELet TMultMany a ex body
     wrapStep body (CloseTransparent a ex) =
-        ECoApp (EApp (ELamR Specified a (ECoLam (TVar Zero) (shiftTy Zero (reflect ex)) body)) ex) (CoRefl (reflect ex))
+        ECoApp (EApp (ELamR Specified TMultMany a (ECoLam (TVar Zero) (shiftTy Zero (reflect ex)) body)) ex) (CoRefl (reflect ex))
     evalClosed steps =
         let (prunedSteps, prunedExpr) = pruneCloseChain steps e
             closed = foldl wrapStep prunedExpr prunedSteps
@@ -364,11 +366,15 @@ localAssumptions ty mBody past
         | otherwise = case t of
             TVar y -> goVar d y st
             TMatchability -> st
+            TMultiplicity -> st
+            TMultOne -> st
+            TMultMany -> st
+            TMultMul p q -> goTy d q (goTy d p st)
             THidden e -> goExpr d e st
-            TArr m a b -> goTy d b (goTy d a (goTy d m st))
+            TArr m mp a b -> goTy d b (goTy d a (goTy d mp (goTy d m st)))
             TAll m k b -> goTy (d + 1) b (goKind d k (goTy d m st))
             TExists _ k b -> goTy (d + 1) b (goKind d k st)
-            TPi _ a b -> goTy (d + 1) b (goTy d a st)
+            TPi _ mp a b -> goTy (d + 1) b (goTy d a (goTy d mp st))
             TCoArr t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
             TCoArrR t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
             TCon _ -> st
@@ -409,18 +415,21 @@ localAssumptions ty mBody past
             CoStep e1 e2 -> goExpr d e2 (goExpr d e1 st)
             CoNth _ c1 -> goCo d c1 st
             CoCall f cs -> goList goCo d cs (goExpr d f st)
-            CoCase c1 c2 cs -> goList goCo d cs (goCo d c2 (goCo d c1 st))
-            CoCaseR c1 c2 c3 c4 c5 cs -> goList goCo d cs (goCo d c5 (goCo d c4 (goCo d c3 (goCo d c2 (goCo d c1 st)))))
+            CoCase q c1 c2 cs -> goList goCo d cs (goCo d c2 (goCo d c1 (goTy d q st)))
+            CoCaseR q c1 c2 c3 c4 c5 cs -> goList goCo d cs (goCo d c5 (goCo d c4 (goCo d c3 (goCo d c2 (goCo d c1 (goTy d q st))))))
             CoFieldR _ _ xs kos es rco -> goRCo d rco (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
             CoCoArrL rco -> goRCo d rco st
             CoCoArrR rco -> goRCo d rco st
             CoKindDom kco -> goKCo d kco st
-            CoArr m c1 c2 -> goCo d c2 (goCo d c1 (goTy d m st))
+            CoMultMul c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSelMult c1 -> goCo d c1 st
+            CoSelMultR rco -> goRCo d rco st
+            CoArr m cpi c1 c2 -> goCo d c2 (goCo d c1 (goCo d cpi (goTy d m st)))
             CoAll mf k c1 -> goCo (d + 1) c1 (goKind d k (goTy d mf st))
             CoAllD cm kco c1 -> goCo (d + 1) c1 (goKCo d kco (goCo d cm st))
             CoExists _ c1 -> goCo d c1 st
-            CoPi _ _ a c1 -> goCo (d + 1) c1 (goTy d a st)
-            CoPiD _ _ c1 c2 -> goCo (d + 1) c2 (goCo d c1 st)
+            CoPi _ _ mp a c1 -> goCo (d + 1) c1 (goTy d a (goTy d mp st))
+            CoPiD _ _ cpi c1 c2 -> goCo (d + 1) c2 (goCo d c1 (goCo d cpi st))
             CoCoArr e1 e2 b -> goCo (d + 1) b (goCo d e2 (goCo d e1 st))
             CoPiDom c1 -> goCo d c1 st
             CoDom c1 -> goCo d c1 st
@@ -430,12 +439,12 @@ localAssumptions ty mBody past
             CoCoInst c1 a1 a2 -> goCo d a2 (goCo d a1 (goCo d c1 st))
             CoGRefl t c1 -> goCo d c1 (goTy d t st)
             CoGReflFun t kco -> goKCo d kco (goTy d t st)
-            CoLam ca cb -> goCo (d + 1) cb (goCo d ca st)
-            CoLamR _ _ ca cb -> goCo (d + 1) cb (goCo d ca st)
+            CoLam mp ca cb -> goCo (d + 1) cb (goCo d ca (goTy d mp st))
+            CoLamR _ _ mp ca cb -> goCo (d + 1) cb (goCo d ca (goTy d mp st))
             CoTLam kco cb -> goCo (d + 1) cb (goKCo d kco st)
             CoCoLam e1 e2 cb -> goCo (d + 1) cb (goCo d e2 (goCo d e1 st))
             CoFix ca cb -> goCo (d + 1) cb (goCo d ca st)
-            CoLet ca ce cb -> goCo (d + 1) cb (goCo d ce (goCo d ca st))
+            CoLet mp ca ce cb -> goCo (d + 1) cb (goCo d ce (goCo d ca (goTy d mp st)))
             CoAbsurd dr c1 c2 -> goCo d c2 (goCo d c1 (goCo d dr st))
 
     goRCo !d rc st
@@ -449,12 +458,12 @@ localAssumptions ty mBody past
             RCoTrans r1 r2 -> goRCo d r2 (goRCo d r1 st)
             RCoSub c1 -> goCo d c1 st
             RCoNew _ ts -> goList goTy d ts st
-            RCoArr m r1 r2 -> goRCo d r2 (goRCo d r1 (goTy d m st))
+            RCoArr m cpi r1 r2 -> goRCo d r2 (goRCo d r1 (goCo d cpi (goTy d m st)))
             RCoAll mf k r1 -> goRCo (d + 1) r1 (goKind d k (goTy d mf st))
             RCoAllD cm kco r1 -> goRCo (d + 1) r1 (goKCo d kco (goCo d cm st))
             RCoExists _ r1 -> goRCo d r1 st
-            RCoPi _ _ a r1 -> goRCo (d + 1) r1 (goTy d a st)
-            RCoPiD _ _ c1 r2 -> goRCo (d + 1) r2 (goCo d c1 st)
+            RCoPi _ _ mp a r1 -> goRCo (d + 1) r1 (goTy d a (goTy d mp st))
+            RCoPiD _ _ cpi c1 r2 -> goRCo (d + 1) r2 (goCo d c1 (goCo d cpi st))
             RCoCon _ rargs -> goList goRArg d rargs st
             RCoApp r1 c2 -> goCo d c2 (goRCo d r1 st)
             RCoDom r1 -> goRCo d r1 st
@@ -479,36 +488,50 @@ localAssumptions ty mBody past
             RARep r1 -> goRCo d r1 st
             RAPhant t1 t2 -> goTy d t2 (goTy d t1 st)
 
+    goSubMultCo !d sc st
+        | IntMap.null (fst st) = st
+        | otherwise = case sc of
+            SMCoRefl t -> goTy d t st
+            SMCoOne mf w a b -> goTy d b (goTy d a (goTy d w (goTy d mf st)))
+            SMCoArr mf mp sc1 sc2 -> goSubMultCo d sc2 (goSubMultCo d sc1 (goTy d mp (goTy d mf st)))
+            SMCoAll mf k sc1 -> goSubMultCo (d + 1) sc1 (goKind d k (goTy d mf st))
+            SMCoPi _ mp a sc1 -> goSubMultCo (d + 1) sc1 (goTy d a (goTy d mp st))
+            SMCoTrans sc1 sc2 -> goSubMultCo d sc2 (goSubMultCo d sc1 st)
+
     goExpr !d e st
         | IntMap.null (fst st) = st
         | otherwise = case e of
             EVar y -> goVar d y st
             EMatch _ -> st
-            ELam a b -> goExpr (d + 1) b (goTy d a st)
-            ELamR _ a b -> goExpr (d + 1) b (goTy d a st)
+            EMultOne -> st
+            EMultMany -> st
+            EMultMul p q -> goExpr d q (goExpr d p st)
+            ELam mp a b -> goExpr (d + 1) b (goTy d a (goTy d mp st))
+            ELamR _ mp a b -> goExpr (d + 1) b (goTy d a (goTy d mp st))
             EApp f x -> goExpr d x (goExpr d f st)
             ETLam k b -> goExpr (d + 1) b (goKind d k st)
             ETApp f t -> goTy d t (goExpr d f st)
             ECoLam t1 t2 b -> goExpr (d + 1) b (goTy d t2 (goTy d t1 st))
             ECoLamR t1 t2 b -> goExpr (d + 1) b (goTy d t2 (goTy d t1 st))
             EPack s w x -> goExpr d x (goTy d w (goTy d s st))
-            EUnpack s p r b -> goExpr (d + 2) b (goTy d r (goExpr d p (goTy d s st)))
+            EUnpack q s p r b -> goExpr (d + 2) b (goTy d r (goExpr d p (goTy d s (goTy d q st))))
             EObservedCase s orig cur r arms -> goList goExpr (d + 2) arms (goTy d r (goExpr d cur (goExpr d orig (goTy d s st))))
             EObservedField s cur term -> goExpr d term (goExpr d cur (goTy d s st))
             EPrivateField s orig cur -> goExpr d cur (goExpr d orig (goTy d s st))
             EUnpackNested s pkg r arms -> goList goExpr (d + 2) arms (goTy d r (goExpr d pkg (goTy d s st)))
             EUnpackCase s pkg r arms -> goList goExpr (d + 1) arms (goTy d r (goExpr d pkg (goTy d s st)))
-            EUnpackPack s w payload b -> goExpr (d + 2) b (goExpr d payload (goTy d w (goTy d s st)))
+            EUnpackPack q s w payload b -> goExpr (d + 2) b (goExpr d payload (goTy d w (goTy d s (goTy d q st))))
             ECoApp f c1 -> goCo d c1 (goExpr d f st)
             ECoAppR f r1 -> goRCo d r1 (goExpr d f st)
             ECast x c1 -> goCo d c1 (goExpr d x st)
             ECastR x r1 -> goRCo d r1 (goExpr d x st)
+            ESubMult x sc -> goSubMultCo d sc (goExpr d x st)
             ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
             ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
-            ECase x r alts -> goList goExpr d alts (goTy d r (goExpr d x st))
+            ECase q x r alts -> goList goExpr d alts (goTy d r (goExpr d x (goTy d q st)))
             ECaseMatch x r m u -> goExpr d u (goExpr d m (goTy d r (goExpr d x st)))
-            ECaseR i x c1 r alts -> goList goExpr d alts (goTy d r (goCo d c1 (goExpr d x (goTy d i st))))
-            ELet a x b -> goExpr (d + 1) b (goExpr d x (goTy d a st))
+            ECaseR q i x c1 r alts -> goList goExpr d alts (goTy d r (goCo d c1 (goExpr d x (goTy d i (goTy d q st)))))
+            ELet mp a x b -> goExpr (d + 1) b (goExpr d x (goTy d a (goTy d mp st)))
             EFix a b -> goExpr (d + 1) b (goTy d a st)
             ELit _ -> st
             ETy t -> goTy d t st
@@ -542,7 +565,7 @@ validation".
 whose types do not kind-check].
 -}
 placeholderTy :: Ty
-placeholderTy = TAll unmatchableTy KType (TArr unmatchableTy (TVar Zero) (TVar Zero))
+placeholderTy = TAll unmatchableTy KType (TArr unmatchableTy TMultMany (TVar Zero) (TVar Zero))
 
 {- | The names of the entries whose types do not kind-check and that are not
 fresh by the given test. See Note [Assumed rows whose types do not

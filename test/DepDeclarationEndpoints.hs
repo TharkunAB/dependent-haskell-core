@@ -51,7 +51,7 @@ caseResult cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], MkDecl [] []]
     ax = CoFamily Zero Zero [] []
     r = if cyclic then ax else CoTrans ax (CoSym ax)
     scrut = CoRefl (TTm (fixAt (TCon box)))
-    select = CoNth Zero (CoCon box [CoRefl TMatchability, CoCase r scrut []])
+    select = CoNth Zero (CoCon box [CoRefl TMatchability, CoCase TMultMany r scrut []])
     rhs = con tag [TTm (ECast (EMatch Matchable) select)]
 
 newtypeResult :: Bool -> [Decl]
@@ -60,7 +60,7 @@ newtypeResult cyclic = [MkNewDecl [] rep, MkDecl [KTy TMatchability] []]
     ax = RCoNew Zero []
     roundTrip = RCoTrans (RCoSym ax) ax
     sel = if cyclic then RCoApp (RCoCod roundTrip) (CoRefl TMatchability) else RCoDom roundTrip
-    rep = TArr unmatchableTy TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
+    rep = TArr unmatchableTy TMultMany TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
 
 -- | Each equation use replaces a variable head by the next rigid argument.
 specialized :: Int -> Int -> [Decl]
@@ -96,7 +96,7 @@ closedArgument wrap arg =
 declarationEndpointTests :: [(String, Bool)]
 declarationEndpointTests =
     let tc = MkDecl [KType] []
-        promoted = MkDecl [] [MkCon [SField TMatchability]]
+        promoted = MkDecl [] [MkCon [SField TMultMany TMatchability]]
         cases =
             [ ("nominal constructor argument", projected (\c -> CoNth Zero (CoCon box [c])) tc)
             , ("promoted constructor field", projected (\c -> CoNth Zero (CoPro box Zero [] [c])) promoted)
@@ -114,8 +114,8 @@ declarationEndpointTests =
             ++ [ ("signature specializes " ++ show n ++ " parameters with " ++ show k ++ " rigid arguments", formed (specialized n k))
                | (n, k) <- [(1, 0), (1, 3), (1, 9), (2, 0), (3, 0), (4, 0)]
                ]
-            ++ [ ("closed checking validates a family argument containing a let", closedArgument id (TTm (ELet TMatchability (EMatch Matchable) (EVar Zero))))
-               , ("a projected family application retains its computed argument", closedArgument (\c -> CoNth Zero (CoCon box [c])) (TTm (ELet TMatchability (EMatch Matchable) (EVar Zero))))
-               , ("the last constructor argument retains its computed family input", closedArgument (\c -> CoAppR (CoCon box [c])) (TTm (ELet TMatchability (EMatch Matchable) (EVar Zero))))
+            ++ [ ("closed checking validates a family argument containing a let", closedArgument id (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
+               , ("a projected family application retains its computed argument", closedArgument (\c -> CoNth Zero (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
+               , ("the last constructor argument retains its computed family input", closedArgument (\c -> CoAppR (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
                , ("closed checking rejects a family argument with the wrong sort", not (closedArgument id (TTm (ETLam KType (EMatch Matchable)))))
                ]

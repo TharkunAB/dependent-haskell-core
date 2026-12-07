@@ -25,16 +25,16 @@ fieldEndpointTests =
         n3 = Succ n2
         f = Succ (Succ n2)
         i = Succ (Succ f)
-        higher = MkDecl [] [MkCon [SEx (KFun matchableTy KType KType), SField (TApp (TVar Zero) TMatchability)]]
-        prim = MkDecl [] [MkCon [SEx (KTy (TPrim PInt)), SField (TApp (TCon i) (TVar Zero))]]
-        flagFields = [SEx (KTy TMatchability), SField TMatchability, SField (TArr (TVar Zero) TMatchability TMatchability), SEq (MkEqn (TArr (TVar n2) TMatchability TMatchability) (TArr (TVar n2) TMatchability TMatchability))]
+        higher = MkDecl [] [MkCon [SEx (KFun matchableTy KType KType), SField TMultMany (TApp (TVar Zero) TMatchability)]]
+        prim = MkDecl [] [MkCon [SEx (KTy (TPrim PInt)), SField TMultMany (TApp (TCon i) (TVar Zero))]]
+        flagFields = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany (TArr (TVar Zero) TMultMany TMatchability TMatchability), SEq (MkEqn (TArr (TVar n2) TMultMany TMatchability TMatchability) (TArr (TVar n2) TMultMany TMatchability TMatchability))]
         param = TVar n2
-        dependentField = TArr (TVar Zero) param param
-        equationType = TArr (TVar n2) (TVar n3) (TVar n3)
-        slots = [SEx (KTy TMatchability), SField TMatchability, SField dependentField, SEq (MkEqn equationType equationType)]
-        coBindSlots = [SField (TVar Zero), SEq (MkEqn (TVar n1) TMatchability), SField (TArr (TTm (ECast (EVar n1) (CoVar Zero))) TMatchability TMatchability)]
+        dependentField = TArr (TVar Zero) TMultMany param param
+        equationType = TArr (TVar n2) TMultMany (TVar n3) (TVar n3)
+        slots = [SEx (KTy TMatchability), SField TMultMany TMatchability, SField TMultMany dependentField, SEq (MkEqn equationType equationType)]
+        coBindSlots = [SField TMultMany (TVar Zero), SEq (MkEqn (TVar n1) TMatchability), SField TMultMany (TArr (TTm (ECast (EVar n1) (CoVar Zero))) TMultMany TMatchability TMatchability)]
      in run
-            [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
+            [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
             slots
             flagFields
             coBindSlots
@@ -51,10 +51,10 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             ctx = [EType KType]
             src = CoCon Zero [CoRefl t]
             rsrc = RCoSub src
-            field = TArr unmatchableTy t t
-            eqt = TArr matchableTy t t
+            field = TArr unmatchableTy TMultMany t t
+            eqt = TArr matchableTy TMultMany t t
             xs = [matchableTy]
-            es = [EMatch Unmatchable, ELam t (EVar Zero)]
+            es = [EMatch Unmatchable, ELam TMultMany t (EVar Zero)]
             ds = [RANom (CoRefl eqt)]
             k0 = kpushParams [KType] src (CoRefl (substParams [] (conPushTy [KType] slots))) Zero
             kEx = CoKindDom (KCoAllDom (RCoSub k0))
@@ -62,7 +62,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             kRet = CoPiDom k1
             k2 = CoInstR k1 (CoGRefl (TTm (EMatch Unmatchable)) kRet)
             kFld = CoPiDom k2
-            k3 = CoInstR k2 (CoGRefl (TTm (ELam t (EVar Zero))) kFld)
+            k3 = CoInstR k2 (CoGRefl (TTm (ELam TMultMany t (EVar Zero))) kFld)
             kEqL = CoCoArrL (RCoSub k3)
             nrep i = nominal sig ws roles ctx (CoFieldR Zero i xs ds es rsrc)
             rep i = repr sig ws roles ctx (RCoField Zero i xs ds es rsrc)
@@ -75,12 +75,12 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             target = TApp (TCon one) TMatchability
             local = [ETerm TMatchability, ECoer TMatchability target]
             varied = CoApp (CoRefl (TCon three)) (CoVar one)
-            simple = CoPiDom (kpushParams [KType] varied (CoRefl (substParams [] (conPushTy [KType] [SField (TVar Zero)]))) Zero)
+            simple = CoPiDom (kpushParams [KType] varied (CoRefl (substParams [] (conPushTy [KType] [SField TMultMany (TVar Zero)]))) Zero)
             simpleR = RCoField Zero Zero [] [] [EVar Zero] (RCoSub varied)
-            nextRetN = TArr (TTm (ECast (EMatch Unmatchable) kRet)) t t
-            nextExN = TArr (TTm (ECast (EMatch Matchable) kEx)) t t
-            nextRetR = TArr (TTm (ECastR (EMatch Unmatchable) (RCoField Zero one xs ds es rsrc))) t t
-            nextExR = TArr (TTm (ECast (EMatch Matchable) (CoFieldR Zero Zero xs ds es rsrc))) t t
+            nextRetN = TArr (TTm (ECast (EMatch Unmatchable) kRet)) TMultMany t t
+            nextExN = TArr (TTm (ECast (EMatch Matchable) kEx)) TMultMany t t
+            nextRetR = TArr (TTm (ECastR (EMatch Unmatchable) (RCoField Zero one xs ds es rsrc))) TMultMany t t
+            nextExR = TArr (TTm (ECast (EMatch Matchable) (CoFieldR Zero Zero xs ds es rsrc))) TMultMany t t
             four = Succ three
             five = Succ four
             six = Succ five
@@ -89,7 +89,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             coBindSrc = CoCon eight [CoRefl TMatchability]
             coBindRSrc = RCoSub coBindSrc
             coBindKs = [RANom (CoRefl TMatchability)]
-            coBindFieldL = TArr (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMatchability TMatchability
+            coBindFieldL = TArr (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMultMany TMatchability TMatchability
             coBindEs = [EMatch Unmatchable, EFix coBindFieldL (EVar Zero)]
             cb0 = kpushParams [KType] coBindSrc (CoRefl (substParams [] (conPushTy [KType] coBindSlots))) Zero
             cbRet = CoPiDom cb0
@@ -109,6 +109,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
                             cbEq'
                         )
                     )
+                    TMultMany
                     TMatchability
                     TMatchability
             coBindFieldRR =
@@ -119,6 +120,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
                             (CoTrans (CoSym (coBindProjRN one)) (CoTrans (CoRefl TMatchability) (coBindProjRN two)))
                         )
                     )
+                    TMultMany
                     TMatchability
                     TMatchability
             h = TCon one
@@ -134,10 +136,10 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             pEs = [EFix pTy (EVar Zero)]
             pCast = TTm (ECast lit (CoFieldR Zero Zero [pArg] [] pEs pSrc))
             pProjection = RCoField Zero one [pArg] [] pEs pSrc
-            redex = EApp (ELam TMatchability (EMatch Matchable)) (EMatch Unmatchable)
+            redex = EApp (ELam TMultMany TMatchability (EMatch Matchable)) (EMatch Unmatchable)
             change = CoSym (CoStep redex (EMatch Matchable))
-            args = [EMatch Unmatchable, ELam TMatchability (EVar Zero)]
-            eqs = [RANom (CoRefl (TArr matchableTy TMatchability TMatchability))]
+            args = [EMatch Unmatchable, ELam TMultMany TMatchability (EVar Zero)]
+            eqs = [RANom (CoRefl (TArr matchableTy TMultMany TMatchability TMatchability))]
             parent = CoCon (Succ six) [change]
             repParent = RCoSub parent
             p0 = kpushParams [KTy TMatchability] parent (CoRefl (substParams [] (conPushTy [KTy TMatchability] flagFields))) Zero
@@ -150,7 +152,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             fldRep i = RCoField Zero i xs eqs args repParent
             liftBox c = CoApp (CoRefl (TCon one)) c
             boxedField c slot = case coSynth sig roles [] (liftBox c) of
-                Just (CoSynth _ z _) -> z == TApp (TCon one) (TArr (TTm slot) TMatchability TMatchability)
+                Just (CoSynth _ z _) -> z == TApp (TCon one) (TArr (TTm slot) TMultMany TMatchability TMatchability)
                 _ -> False
             m = Just (TMatchability, KType)
             same x = Just (x, x)
@@ -169,7 +171,7 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             , ("a primitive-index witness uses a representation-checked nominal cast", repr sig ws roles [] pProjection == Just (Just (pTy, KType), Just (TApp (TCon six) pCast, KType)))
             , ("finite build_kpush_co demand recovers a CoStep source and pushes the retained argument", boxedField pFld (ECast (EMatch Unmatchable) pRet))
             , ("finite nominal projection of a representational field pushes the existential under CoStep", boxedField (fldNom three) (ECast (EMatch Matchable) (fldNom Zero)))
-            , ("finite representational field demand checks the changed constructor parameter", fieldCasted sig (fldRep two) (TArr (TTm (ECastR (EMatch Unmatchable) (fldRep one))) TMatchability TMatchability))
+            , ("finite representational field demand checks the changed constructor parameter", fieldCasted sig (fldRep two) (TArr (TTm (ECastR (EMatch Unmatchable) (fldRep one))) TMultMany TMatchability TMatchability))
             , ("equal datatype endpoints reuse the right evidence to kind the changed retained argument", reuseRight sig ws roles ctx (RCoField Zero two xs ds es rsrc) nextRetR)
             , ("a raw field projection can return a type with no kind in a well-formed signature", malformedField)
             , ("a partial data spine yields the requested argument kind", nominal sig ws roles ctx (CoNth one partial) == same m)
@@ -197,7 +199,7 @@ pair _ _ = Nothing
 
 -- | Constructor fields store term typings. An unchecked local term can have an ill-kinded annotation.
 malformedField :: Bool
-malformedField = rawField [MkDecl [KType] [MkCon [SField (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (RCoField Zero Zero [] [] [EVar Zero] (RCoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (RCField RCRefl Refl Refl LHere LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
+malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (RCoField Zero Zero [] [] [EVar Zero] (RCoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (RCField RCRefl Refl Refl LHere LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
 
 rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: RCo) -> RCoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
 rawField sig g c d = case wfSig sig of
@@ -238,7 +240,7 @@ reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig
 reuseRight _ _ _ _ _ _ = False
 
 fieldCasted :: foreach (sig :: Sig) (c :: RCo) -> Ty -> Bool
-fieldCasted sig c want = case checkClosed sig (ECastR (ELam TMatchability (EVar Zero)) c) of
+fieldCasted sig c want = case checkClosed sig (ECastR (ELam TMultMany TMatchability (EVar Zero)) c) of
     Just (Checked _ z _) -> z == want
     _ -> False
 

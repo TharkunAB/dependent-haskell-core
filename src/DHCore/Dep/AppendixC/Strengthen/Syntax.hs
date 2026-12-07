@@ -21,6 +21,7 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     shiftCoInj (..),
     shiftRCoInj (..),
     shiftRArgInj (..),
+    shiftSubMultCoInj (..),
     shiftEInj (..),
     shiftEsInj (..),
     shiftUInj (..),
@@ -31,6 +32,7 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     shiftSubstFreshCo (..),
     shiftSubstFreshRCo (..),
     shiftSubstFreshRArg (..),
+    shiftSubstFreshSubMultCo (..),
     shiftSubstFreshE (..),
     shiftSubstFreshEs (..),
     freshZeroUnshift (..),
@@ -74,6 +76,7 @@ import DHCore.Dep.Fresh (
     FreshRArg,
     FreshRCo,
     FreshRepl (..),
+    FreshSubMultCo,
     FreshTy,
     FreshTys,
     adjacentShiftCo,
@@ -82,6 +85,7 @@ import DHCore.Dep.Fresh (
     adjacentShiftK,
     adjacentShiftRArg,
     adjacentShiftRCo,
+    adjacentShiftSubMultCo,
     adjacentShiftTy,
     adjacentShiftTys,
     fCoCoRefl,
@@ -99,6 +103,7 @@ import DHCore.Dep.Lemmas (
     shiftSubstK,
     shiftSubstRArg,
     shiftSubstRCo,
+    shiftSubstSubMultCo,
     shiftSubstTy,
     shiftSubstTys,
     substShiftCo,
@@ -108,6 +113,7 @@ import DHCore.Dep.Lemmas (
     substShiftRArg,
     substShiftRArgs,
     substShiftRCo,
+    substShiftSubMultCo,
     substShiftTy,
     substShiftTys,
  )
@@ -134,6 +140,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     Repl (..),
+    SubMultCo (..),
     Ty (..),
     cohEvidence (..),
     shiftCo (..),
@@ -144,6 +151,7 @@ import DHCore.Dep.Syntax (
     shiftRArgs (..),
     shiftRCo (..),
     shiftRepl (..),
+    shiftSubMultCo (..),
     shiftTy (..),
     shiftTys (..),
     substCo (..),
@@ -153,6 +161,7 @@ import DHCore.Dep.Syntax (
     substRArg (..),
     substRArgs (..),
     substRCo (..),
+    substSubMultCo (..),
     substTy (..),
     substTys (..),
     tConSpine (..),
@@ -238,6 +247,13 @@ shiftRArgInj c a1 a2 eq = case substShiftRArg c (cohEvidence (RANom (CoRefl unit
         Refl -> case eq of
             Refl -> Refl
 
+-- | 'shiftSubMultCo' at any cutoff is injective.
+shiftSubMultCoInj :: foreach (c :: Nat) (s1 :: SubMultCo) (s2 :: SubMultCo) -> shiftSubMultCo c s1 :~: shiftSubMultCo c s2 -> s1 :~: s2
+shiftSubMultCoInj c s1 s2 eq = case substShiftSubMultCo c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) s1 of
+    Refl -> case substShiftSubMultCo c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) s2 of
+        Refl -> case eq of
+            Refl -> Refl
+
 -- | 'shiftE' at any cutoff is injective.
 shiftEInj :: foreach (c :: Nat) (e1 :: Expr) (e2 :: Expr) -> shiftE c e1 :~: shiftE c e2 -> e1 :~: e2
 shiftEInj c e1 e2 eq = case substShiftE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e1 of
@@ -319,6 +335,15 @@ shiftSubstFreshRArg ::
 shiftSubstFreshRArg c s a fr = case shiftSubstRArg c c (leRefl c) s a of
     Refl -> case adjacentShiftRArg fr of
         Refl -> substShiftRArg (Succ c) (shiftRepl c s) a
+
+-- | A fresh sub-multiplicity coercion equals the shift of its lowered form.
+shiftSubstFreshSubMultCo ::
+    foreach (c :: Nat) (s :: Repl) (sc :: SubMultCo) ->
+    FreshSubMultCo c sc ->
+    shiftSubMultCo c (substSubMultCo c s sc) :~: sc
+shiftSubstFreshSubMultCo c s sc fr = case shiftSubstSubMultCo c c (leRefl c) s sc of
+    Refl -> case adjacentShiftSubMultCo fr of
+        Refl -> substShiftSubMultCo (Succ c) (shiftRepl c s) sc
 
 -- | A fresh expression equals the shift of its lowered form.
 shiftSubstFreshE ::
@@ -551,15 +576,19 @@ rigidHeadUnshift c (TApp f _) (RigidApp h) = RigidApp (rigidHeadUnshift c f h)
 
 -- | 'TyHead' strengthens past a shift.
 tyHeadUnshift :: foreach (c :: Nat) (t :: Ty) -> TyHead (shiftTy c t) h -> TyHead t h
-tyHeadUnshift _ (TArr _ _ _) THArr = THArr
+tyHeadUnshift _ (TArr _ _ _ _) THArr = THArr
 tyHeadUnshift _ (TAll _ _ _) THAll = THAll
-tyHeadUnshift _ (TPi _ _ _) THPi = THPi
+tyHeadUnshift _ (TPi _ _ _ _) THPi = THPi
 tyHeadUnshift _ (TCoArr _ _ _) THCoArr = THCoArr
 tyHeadUnshift _ (TCoArrR _ _ _) THCoArrR = THCoArrR
 tyHeadUnshift _ (TCon _) THCon = THCon
 tyHeadUnshift _ (TPro _ _ _ _) THPro = THPro
 tyHeadUnshift c (TApp f _) (THApp h) = THApp (rigidHeadUnshift c f h)
 tyHeadUnshift _ TMatchability THMatchability = THMatchability
+tyHeadUnshift _ TMultiplicity THMultiplicity = THMultiplicity
+tyHeadUnshift _ TMultOne THMultOne = THMultOne
+tyHeadUnshift _ TMultMany THMultMany = THMultMany
+tyHeadUnshift _ (TMultMul _ _) THMultMul = THMultMul
 tyHeadUnshift _ (TPrim _) THPrim = THPrim
 tyHeadUnshift _ (TExists _ _ _) THExists = THExists
 
@@ -567,27 +596,29 @@ tyHeadUnshift _ (TExists _ _ _) THExists = THExists
 apartStrengthen :: foreach (c :: Nat) (t1 :: Ty) (t2 :: Ty) -> Apart (shiftTy c t1) (shiftTy c t2) -> Apart t1 t2
 apartStrengthen _ (TTm (ELit _)) (TTm (ELit _)) (ApartLit same order) = ApartLit same order
 apartStrengthen _ (TTm (EMatch _)) (TTm (EMatch _)) (ApartMatch n) = ApartMatch n
-apartStrengthen _ (TArr (TTm (EMatch _)) _ _) (TArr (TTm (EMatch _)) _ _) (ApartArrMatch n) = ApartArrMatch n
+apartStrengthen _ (TArr (TTm (EMatch _)) _ _ _) (TArr (TTm (EMatch _)) _ _ _) (ApartArrMatch n) = ApartArrMatch n
 apartStrengthen _ (TPro _ _ _ _) (TPro _ _ _ _) (ApartPro n) = ApartPro n
 apartStrengthen _ (TCon _) (TCon _) (ApartCon n) = ApartCon n
 apartStrengthen c t1 t2 (ApartHead h1 h2 n) = ApartHead (tyHeadUnshift c t1 h1) (tyHeadUnshift c t2 h2) n
 
 -- | Outcome of strengthening a 'FunView' past a shift.
-type FunViewUnshift :: Nat -> Ty -> Ty -> Ty -> Type
-data FunViewUnshift c t a' b' where
+type FunViewUnshift :: Nat -> Ty -> Ty -> Ty -> Ty -> Type
+data FunViewUnshift c t mp' a' b' where
     FunViewUnshift ::
+        Is mp ->
         Is a ->
         Is b ->
+        mp' :~: shiftTy c mp ->
         a' :~: shiftTy c a ->
         b' :~: shiftTy (Succ c) b ->
-        FunView t a b ->
-        FunViewUnshift c t a' b'
+        FunView t mp a b ->
+        FunViewUnshift c t mp' a' b'
 
--- | Invert @FunView (shiftTy c t) a' b'@.
-funViewUnshift :: foreach (c :: Nat) (t :: Ty) -> FunView (shiftTy c t) a' b' -> FunViewUnshift c t a' b'
-funViewUnshift c (TArr _ a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
-    Refl -> FunViewUnshift (Is a) (Is (shiftTy Zero b)) Refl Refl OrdinaryFun
-funViewUnshift _ (TPi _ a b) RetainedFun = FunViewUnshift (Is a) (Is b) Refl Refl RetainedFun
+-- | Invert @FunView (shiftTy c t) mp' a' b'@.
+funViewUnshift :: foreach (c :: Nat) (t :: Ty) -> FunView (shiftTy c t) mp' a' b' -> FunViewUnshift c t mp' a' b'
+funViewUnshift c (TArr _ mp a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
+    Refl -> FunViewUnshift (Is mp) (Is a) (Is (shiftTy Zero b)) Refl Refl Refl OrdinaryFun
+funViewUnshift _ (TPi _ mp a b) RetainedFun = FunViewUnshift (Is mp) (Is a) (Is b) Refl Refl Refl RetainedFun
 
 -- | Strengthen a family branch selection past a shift.
 selectedStrengthen ::
