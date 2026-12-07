@@ -93,11 +93,17 @@ Bridging type safety to logical soundness requires four additions, tracked as
      `DHCore.Dep.Logical` as an orthogonal top-level sibling `DHCore.Dep.Sized` with bounded `Size`,
      `<#`/`<=#` entailment, `ExtSize`/`Infty`, polarized size variance, and
      sized inductive/coinductive NbE without modifying core syntax.
-   - **Slice 10b (long-term — with `system-de` and `sized-types`):** Connect
-     `system-de`'s surface and Core `%L`/`%P` termination modality, `GHC.Size`,
-     positivity checks, and logical universe discipline to the Slice 10a NbE
-     theorems, establishing end-to-end logical soundness for the logical
-     fragment.
+   - **Slice 10b (implemented on branch `team/system-de` — standalone
+     `DHCore.Dep.SystemDE`):** Formalizes System DE (Liu & Weirich, ICFP 2023)
+     `%L`/`%P` mode separation, Variant A `L0`/`L1` universe stratification,
+     scoped equality reflection (`E_Reflect`), branching tree induction
+     (`DTreeInd`), progress at both modes, erasure simulation, call-by-need
+     adequacy, a fail-closed Variant A `-XLogicalTypes` signature checker
+     (certified by cross-module `Refl`), flagship proofs (`mirrorSizeProof`,
+     `reflectEqMirrorSize`, `addCommProof`), and five necessity
+     counterexamples at 100% totality and 0 non-positive datatypes. Importer
+     integration with the fork's Core `%L`/`%P` modality and `GHC.Size`
+     follows once `system-de` and `sized-types` merge into GHC.
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a

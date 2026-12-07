@@ -2069,3 +2069,68 @@ incompleteness boundary]` in `DHCore.Dep.Logical.Typing`.
   Equality Reflection"*, ICFP 2023 (System DE).
 * Antonius J. C. Hurkens, *"A Simplification of Girard's Paradox"*, TLCA 1995
   (Hurkens' paradox).
+
+## Slice 10b: System DE (`%L`/`%P` mode separation) and Variant A `-XLogicalTypes`
+
+Slice 10b lives exclusively in `src/DHCore/Dep/SystemDE/` (`Syntax`, `Par`,
+`Typing`, `LogicalRel`, `Soundness`, and facade `DHCore.Dep.SystemDE`), with
+zero edits to the core kernel, `importer/DHCore/DepImport.hs`,
+`DHCore.Dep.Logical.*`, or `DHCore.Dep.Sized.*`.
+
+### Scope and relation to Liu & Weirich (ICFP 2023)
+
+* **Modes and relevance (`DHCore.Dep.SystemDE.Syntax`):** `Mode` (`ModeL` <=
+  `ModeP`) and `Rel` (`RRel` / `RIrrel`) track logical vs. programmatic terms
+  and runtime erasure. Erasure maps both to the paper's `DErased` calculus
+  (`eraseDTm`) and directly to the kernel's call-by-need runtime `RTerm`
+  (`eraseToRTerm`), where `DInd` and `DTreeInd` erase to `RFix`/`RCase` loops
+  and `DConv`/`DReify`/irrelevant arguments erase away.
+* **Variant A `L0`/`L1` stratification (`DHCore.Dep.SystemDE.Typing`):**
+  Programmatic mode retains `Type : Type` (`T_TypeP`), whereas logical mode
+  stratifies `DType0 : DType1` (`T_Type0`) and forbids `DType : DType`,
+  `DType0 : DType0`, `DType1 : DType1`, `DType1 : DType0`, and impredicative
+  `DAllL0 b : DType0`. Rank-1 logical polymorphism (`DAllL0`, `DTLamL0`,
+  `DTAppL0`) quantifies strictly over `L0` types (`DType0`).
+* **Scoped equality reflection (`E_Reflect`):** `DDefEq g g0 m c a b` carries
+  a local scope `g0` of binders introduced under `E_AbsCong` or `E_TLamL0Cong`.
+  `E_Reflect` requires `g0 ~ []` and a `ModeL` equality proof, so open lambda
+  binders cannot reflect inconsistent assumptions and programmatic terms
+  (which admit `Type : Type`) cannot inject non-termination into logical
+  equality.
+* **Branching induction (`DTreeInd`):** Beyond `DNat`/`DInd` and `DVoid`,
+  built-in `DTree` (`DLeaf`, `DFork`, `DTreeInd`) supports structural
+  induction with two recursive sub-trees, exercising `mirrorSizeProof` and
+  zero-cost reflected transport (`reflectEqMirrorSize`).
+* **Strictly positive first-order logical relation (`DHCore.Dep.SystemDE.LogicalRel`):**
+  To satisfy GHC's strict positivity and totality checks with zero risky
+  existentials, semantic environments are computed by a closed type family
+  `MkEnv :: List Bool -> DVal -> List (DTm -> Type)` instead of existential
+  `List (DTm -> Type)` indices. `SN0` is a closed type family recursive on
+  `LTy` depth (`sn_def.v`-style), and `SN1` sits strictly above `SN0` to
+  interpret Rank-1 `DAllL0` polymorphism (`semTyping`, `semDefEq`).
+* **Progress, erasure, call-by-need adequacy, and fail-closed Variant A
+  checker (`DHCore.Dep.SystemDE.Soundness` & `DHCore.Dep.SystemDE`):**
+  Proves `progressClosed` for both `ModeL` and `ModeP` via coercion-value
+  flattening (`flattenCoVal`), Lemmas 3.8 and 3.9 erasure simulation on
+  `DErased`, `RTerm` simulation (`rSimReds`) via length-indexed `DRedsN`,
+  and call-by-need adequacy (`systemDENeedNorm`) via `needCompleteDirect`.
+  The executable checker `checkLogicalSig`/`checkLogicalTy` is fail-closed on
+  unknown TyCons, open type families, `TRUSTED`/`TERMINATING` declarations,
+  direct negative recursion, contravariant wrapper TyCons (tracking visited
+  TyCons so positive recursive wrappers terminate cleanly), and non-positive
+  or impredicative GADT equality specs and theta constraints. Nine cross-module
+  `Refl` proofs in `DHCore.Dep.SystemDE` certify the checker at compile time.
+
+### Deviations and future extensions
+
+* **Built-in `DNat`/`DTree`/`DVoid` instead of user-defined inductive
+  signatures in the core calculus:** Keeps `SN0` structurally recursive on
+  finite `LTy` depth without an inductive universe decoder, while
+  `checkLogicalSig`/`checkLogicalTy` validates arbitrary closed signatures
+  against Variant A positivity and stratification rules. Connecting the
+  executable checker directly to general inductive eliminators and GHC Core's
+  `%L`/`%P` importer is deferred until `system-de` merges into GHC.
+* **No `EFix` in `ModeP`:** `ModeP` already demonstrates full non-termination
+  and mode separation via `T_TypeP` (`Type : Type`, Girard/Hurkens) while
+  keeping progress and preservation exact for both modes. Adding explicit
+  programmatic `EFix` is a straightforward strict extension in `ModeP`.
