@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
@@ -185,9 +186,18 @@ import DHCore.Dep.Hilbert.LFSyntax (
 import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Type (thick (..))
+import Data.Codec.PrefixBit.Dependent (
+    DivMod2Spec (..),
+    decodeNatBinAtFuelGo,
+    decodeNatListAtFuel,
+    divMod2Spec,
+    lenEncodeNatBinAt,
+    lenEncodeNatListAcc,
+ )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
-import Data.Nat.Order.Dependent (leRefl)
+import Data.Nat.Dependent.Properties (eqNatLTFalse, eqNatRefl, eqNatSound)
+import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -195,22 +205,6 @@ import GHC.Tuple (Tuple2)
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
-
-eqNatSound :: foreach (a :: Nat) (b :: Nat) -> eqNat a b :~: True -> a :~: b
-eqNatSound Zero Zero _ = Refl
-eqNatSound (Succ a) (Succ b) eq = case eqNatSound a b eq of Refl -> Refl
-eqNatSound Zero (Succ _) eq = case eq of {}
-eqNatSound (Succ _) Zero eq = case eq of {}
-
-eqNatRefl :: foreach (a :: Nat) -> eqNat a a :~: True
-eqNatRefl Zero = Refl
-eqNatRefl (Succ a) = eqNatRefl a
-
-eqNatLTFalse :: foreach (i :: Nat) (n :: Nat) -> LTNat i n -> eqNat i n :~: False
-eqNatLTFalse Zero Zero lt = case lt of {}
-eqNatLTFalse Zero (Succ _) _ = Refl
-eqNatLTFalse (Succ _) Zero lt = case lt of {}
-eqNatLTFalse (Succ i) (Succ n) (LESucc lt) = eqNatLTFalse i n lt
 
 andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
 andBoolSound True True _ = (Refl, Refl)
@@ -1113,46 +1107,24 @@ divMod2Sound ::
     case divMod2 m of
         (q, False) -> doubleNat q :~: m
         (q, True) -> Succ (doubleNat q) :~: m
-divMod2Sound Zero = Refl
-divMod2Sound (Succ Zero) = Refl
-divMod2Sound (Succ (Succ m)) = case reveal (divMod2 m) of
-    Reveal (q, False) eq -> case eq of
-        Refl -> case divMod2Sound m of Refl -> Refl
-    Reveal (q, True) eq -> case eq of
-        Refl -> case divMod2Sound m of Refl -> Refl
+divMod2Sound m = case divMod2Spec m of
+    DivMod2Even _ eq _ -> eq
+    DivMod2Odd _ eq _ -> eq
 
 -- | Quotient of 'divMod2' is always @<= m@.
 divMod2LE ::
     foreach (m :: Nat) ->
     case divMod2 m of
         (q, _) -> LE q m
-divMod2LE Zero = LEZero
-divMod2LE (Succ Zero) = LEZero
-divMod2LE (Succ (Succ m)) = case reveal (divMod2 m) of
-    Reveal (q, _) eq -> case eq of
-        Refl -> LESucc (leSuccR (divMod2LE m))
+divMod2LE m = case divMod2Spec m of
+    DivMod2Even _ _ le -> le
+    DivMod2Odd _ _ le -> le
 
--- | Exact bit length of 'encodeBinNatAt'.
+-- | Exact bit length of 'encodeBinNatAt', re-exported from @dependent-math@.
 lenEncodeBinNatAt ::
     foreach (fuel :: Nat) (n :: Nat) (acc :: List Bit) ->
     lenBits (encodeBinNatAt fuel n acc) :~: plus (binNatBitLenAt fuel n) (lenBits acc)
-lenEncodeBinNatAt Zero _ _ = Refl
-lenEncodeBinNatAt (Succ _) Zero _ = Refl
-lenEncodeBinNatAt (Succ fuel) (Succ m) acc = case reveal (divMod2 m) of
-    Reveal (q, False) eq -> case eq of
-        Refl -> case lenEncodeBinNatAt fuel q acc of Refl -> Refl
-    Reveal (q, True) eq -> case eq of
-        Refl -> case lenEncodeBinNatAt fuel q acc of Refl -> Refl
-
--- | Exact bit length of 'encodeNatListAcc'.
-lenEncodeNatListAcc ::
-    foreach (xs :: List Nat) (acc :: List Bit) ->
-    lenBits (encodeNatListAcc xs acc) :~: plus (natListBitLen xs) (lenBits acc)
-lenEncodeNatListAcc [] _ = Refl
-lenEncodeNatListAcc (x : xs) acc =
-    case lenEncodeBinNatAt x x (encodeNatListAcc xs acc) of
-        Refl -> case lenEncodeNatListAcc xs acc of
-            Refl -> case plusAssoc (binNatBitLen x) (natListBitLen xs) (lenBits acc) of Refl -> Refl
+lenEncodeBinNatAt = lenEncodeNatBinAt
 
 -- | Exact bit length of 'encodeDagEntryAcc'.
 lenEncodeDagEntryAcc ::
@@ -1178,54 +1150,13 @@ lfDagBitLenExact :: foreach (dag :: LFDag) -> lenBits (encodeLFDagBits dag) :~: 
 lfDagBitLenExact dag = case lenEncodeLFDagAcc dag [] of
     Refl -> plusZeroR (lfDagBitLen dag)
 
-leAddR :: foreach (a :: Nat) (b :: Nat) -> LE a (plus a b)
-leAddR Zero _ = LEZero
-leAddR (Succ a) b = LESucc (leAddR a b)
-
-leAddL :: foreach (a :: Nat) (b :: Nat) -> LE b (plus a b)
-leAddL Zero b = leRefl b
-leAddL (Succ a) b = leSuccR (leAddL a b)
-
--- | Fuel-bounded prefix decoding of bijective-base-2 'Nat'.
+-- | Fuel-bounded prefix decoding of bijective-base-2 'Nat', re-exported from @dependent-math@.
 decodeBinNatAtFuel ::
     foreach (encFuel :: Nat) (n :: Nat) (decFuel :: Nat) (rest :: List Bit) ->
     LE n encFuel ->
     LE (binNatBitLenAt encFuel n) decFuel ->
     decodeBinNatAt decFuel (encodeBinNatAt encFuel n rest) :~: Just (n, rest)
-decodeBinNatAtFuel Zero Zero Zero _ _ leD = case leD of {}
-decodeBinNatAtFuel Zero Zero (Succ _) _ _ _ = Refl
-decodeBinNatAtFuel Zero (Succ _) _ _ leE _ = case leE of {}
-decodeBinNatAtFuel (Succ _) Zero Zero _ _ leD = case leD of {}
-decodeBinNatAtFuel (Succ _) Zero (Succ _) _ _ _ = Refl
-decodeBinNatAtFuel (Succ _) (Succ _) Zero _ _ leD = case leD of {}
-decodeBinNatAtFuel (Succ ef) (Succ m) (Succ df) rest (LESucc leE) (LESucc leD) =
-    case reveal (divMod2 m) of
-        Reveal (q, False) eq -> case eq of
-            Refl ->
-                let leQ = leTrans (divMod2LE m) leE
-                    leDQ = leTrans (leSuccR (leRefl (binNatBitLenAt ef q))) leD
-                 in case decodeBinNatAtFuel ef q df rest leQ leDQ of
-                        Refl -> case divMod2Sound m of Refl -> Refl
-        Reveal (q, True) eq -> case eq of
-            Refl ->
-                let leQ = leTrans (divMod2LE m) leE
-                    leDQ = leTrans (leSuccR (leRefl (binNatBitLenAt ef q))) leD
-                 in case decodeBinNatAtFuel ef q df rest leQ leDQ of
-                        Refl -> case divMod2Sound m of Refl -> Refl
-
--- | Fuel-bounded prefix decoding of 'List Nat'.
-decodeNatListAtFuel ::
-    foreach (xs :: List Nat) (fuel :: Nat) (rest :: List Bit) ->
-    LE (natListBitLen xs) fuel ->
-    decodeNatListAt fuel (encodeNatListAcc xs rest) :~: Just (xs, rest)
-decodeNatListAtFuel [] Zero _ le = case le of {}
-decodeNatListAtFuel [] (Succ _) _ _ = Refl
-decodeNatListAtFuel (_ : _) Zero _ le = case le of {}
-decodeNatListAtFuel (x : xs) (Succ k) rest (LESucc le) =
-    let leX = leTrans (leAddR (binNatBitLen x) (natListBitLen xs)) le
-        leXs = leTrans (leAddL (binNatBitLen x) (natListBitLen xs)) le
-     in case decodeBinNatAtFuel x x k (encodeNatListAcc xs rest) (leRefl x) leX of
-            Refl -> case decodeNatListAtFuel xs k rest leXs of Refl -> Refl
+decodeBinNatAtFuel = decodeNatBinAtFuelGo
 
 -- | Fuel-bounded prefix decoding of 'LFDagEntry'.
 decodeDagEntryAtFuel ::
@@ -1233,7 +1164,7 @@ decodeDagEntryAtFuel ::
     LE (dagEntryBitLen e) fuel ->
     decodeDagEntryAt fuel (encodeDagEntryAcc e rest) :~: Just (e, rest)
 decodeDagEntryAtFuel (DagApp c args) fuel rest le =
-    let leC = leTrans (leAddR (binNatBitLen c) (natListBitLen args)) le
+    let leC = leTrans (leAddR @(natListBitLen args) (binNatBitLen c)) le
         leArgs = leTrans (leAddL (binNatBitLen c) (natListBitLen args)) le
      in case decodeBinNatAtFuel c c fuel (encodeNatListAcc args rest) (leRefl c) leC of
             Refl -> case decodeNatListAtFuel args fuel rest leArgs of Refl -> Refl
@@ -1247,7 +1178,7 @@ decodeLFDagAtFuel [] Zero _ le = case le of {}
 decodeLFDagAtFuel [] (Succ _) _ _ = Refl
 decodeLFDagAtFuel (_ : _) Zero _ le = case le of {}
 decodeLFDagAtFuel (e : es) (Succ k) rest (LESucc le) =
-    let leE = leTrans (leAddR (dagEntryBitLen e) (lfDagBitLen es)) le
+    let leE = leTrans (leAddR @(lfDagBitLen es) (dagEntryBitLen e)) le
         leEs = leTrans (leAddL (dagEntryBitLen e) (lfDagBitLen es)) le
      in case decodeDagEntryAtFuel e k (encodeLFDagAcc es rest) leE of
             Refl -> case decodeLFDagAtFuel es k rest leEs of Refl -> Refl

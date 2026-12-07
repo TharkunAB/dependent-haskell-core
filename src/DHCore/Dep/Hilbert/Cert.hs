@@ -145,9 +145,10 @@ import DHCore.Dep.Hilbert.Syntax (
     eqForm (..),
  )
 import DHCore.Dep.Sig (Is (..))
+import Data.Codec.PrefixBit.Dependent (decodeNatUnaryAtFuel, lenEncodeNatUnaryAcc)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Order.Dependent (leRefl)
+import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -370,20 +371,11 @@ checkHilbertCertSound tier cert res eq = checkHilbertStepsSound tier [] cert res
 -- Part 2: Exact prefix bit-length and lossless codec round-trip
 --------------------------------------------------------------------------------
 
-leAddL :: foreach (a :: Nat) (b :: Nat) -> LE b (plus a b)
-leAddL Zero b = leRefl b
-leAddL (Succ a) b = leSuccR (leAddL a b)
-
-leAddR :: foreach (a :: Nat) (b :: Nat) -> LE a (plus a b)
-leAddR Zero _ = LEZero
-leAddR (Succ a) b = LESucc (leAddR a b)
-
--- | Exact bit length of 'encodeNatAcc'.
+-- | Exact bit length of 'encodeNatAcc', re-exported from @dependent-math@.
 lenEncodeNatAcc ::
     foreach (n :: Nat) (acc :: List Bit) ->
     lenBits (encodeNatAcc n acc) :~: plus (natBitLen n) (lenBits acc)
-lenEncodeNatAcc Zero _ = Refl
-lenEncodeNatAcc (Succ n) acc = case lenEncodeNatAcc n acc of Refl -> Refl
+lenEncodeNatAcc = lenEncodeNatUnaryAcc
 
 -- | Exact bit length of 'encodeFormAcc'.
 lenEncodeFormAcc ::
@@ -469,16 +461,12 @@ lenEncodeCertAcc (st : rest) acc =
 certBitLenExact :: foreach (c :: HilbertCert) -> lenBits (encodeCertBits c) :~: certBitLen c
 certBitLenExact c = case lenEncodeCertAcc c [] of Refl -> plusZeroR (certBitLen c)
 
--- | Fuel-bounded prefix decoding of 'Nat' recovers @(n, rest)@.
+-- | Fuel-bounded prefix decoding of 'Nat' recovers @(n, rest)@, re-exported from @dependent-math@.
 decodeNatAtFuel ::
     foreach (n :: Nat) (fuel :: Nat) (rest :: List Bit) ->
     LE (natBitLen n) fuel ->
     decodeNatAt fuel (encodeNatAcc n rest) :~: Just (n, rest)
-decodeNatAtFuel Zero Zero _ le = case le of {}
-decodeNatAtFuel Zero (Succ _) _ _ = Refl
-decodeNatAtFuel (Succ _) Zero _ le = case le of {}
-decodeNatAtFuel (Succ n) (Succ k) rest (LESucc le) =
-    case decodeNatAtFuel n k rest le of Refl -> Refl
+decodeNatAtFuel = decodeNatUnaryAtFuel
 
 -- | Fuel-bounded prefix decoding of 'Form' recovers @(f, rest)@.
 decodeFormAtFuel ::
@@ -490,7 +478,7 @@ decodeFormAtFuel (FAtom n) (Succ k) rest (LESucc le) =
     case decodeNatAtFuel n k rest le of Refl -> Refl
 decodeFormAtFuel (FArr _ _) Zero _ le = case le of {}
 decodeFormAtFuel (FArr a b) (Succ k) rest (LESucc le) =
-    let leA = leTrans (leAddR (formBitLen a) (formBitLen b)) le
+    let leA = leTrans (leAddR @(formBitLen b) (formBitLen a)) le
         leB = leTrans (leAddL (formBitLen a) (formBitLen b)) le
      in case decodeFormAtFuel a k (encodeFormAcc b rest) leA of
             Refl -> case decodeFormAtFuel b k rest leB of Refl -> Refl
@@ -504,9 +492,9 @@ decodeFSubstAtFuel FSNil Zero _ le = case le of {}
 decodeFSubstAtFuel FSNil (Succ _) _ _ = Refl
 decodeFSubstAtFuel (FSCons _ _ _) Zero _ le = case le of {}
 decodeFSubstAtFuel (FSCons x f s) (Succ k) rest (LESucc le) =
-    let leX = leTrans (leAddR (natBitLen x) (plus (formBitLen f) (fsubstBitLen s))) le
+    let leX = leTrans (leAddR @(plus (formBitLen f) (fsubstBitLen s)) (natBitLen x)) le
         leRest1 = leTrans (leAddL (natBitLen x) (plus (formBitLen f) (fsubstBitLen s))) le
-        leF = leTrans (leAddR (formBitLen f) (fsubstBitLen s)) leRest1
+        leF = leTrans (leAddR @(fsubstBitLen s) (formBitLen f)) leRest1
         leS = leTrans (leAddL (formBitLen f) (fsubstBitLen s)) leRest1
      in case decodeNatAtFuel x k (encodeFormAcc f (encodeFSubstAcc s rest)) leX of
             Refl -> case decodeFormAtFuel f k (encodeFSubstAcc s rest) leF of
@@ -522,18 +510,18 @@ decodeStepAtFuel ::
     decodeStepAt fuel (encodeStepAcc st rest) :~: Just (st, rest)
 decodeStepAtFuel (HSB a b c) fuel rest le0 =
     let le = drop4LE (plus (formBitLen a) (plus (formBitLen b) (formBitLen c))) fuel le0
-        leA = leTrans (leAddR (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
+        leA = leTrans (leAddR @(plus (formBitLen b) (formBitLen c)) (formBitLen a)) le
         leBC = leTrans (leAddL (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
-        leB = leTrans (leAddR (formBitLen b) (formBitLen c)) leBC
+        leB = leTrans (leAddR @(formBitLen c) (formBitLen b)) leBC
         leC = leTrans (leAddL (formBitLen b) (formBitLen c)) leBC
      in case decodeFormAtFuel a fuel (encodeFormAcc b (encodeFormAcc c rest)) leA of
             Refl -> case decodeFormAtFuel b fuel (encodeFormAcc c rest) leB of
                 Refl -> case decodeFormAtFuel c fuel rest leC of Refl -> Refl
 decodeStepAtFuel (HSC a b c) fuel rest le0 =
     let le = drop4LE (plus (formBitLen a) (plus (formBitLen b) (formBitLen c))) fuel le0
-        leA = leTrans (leAddR (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
+        leA = leTrans (leAddR @(plus (formBitLen b) (formBitLen c)) (formBitLen a)) le
         leBC = leTrans (leAddL (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
-        leB = leTrans (leAddR (formBitLen b) (formBitLen c)) leBC
+        leB = leTrans (leAddR @(formBitLen c) (formBitLen b)) leBC
         leC = leTrans (leAddL (formBitLen b) (formBitLen c)) leBC
      in case decodeFormAtFuel a fuel (encodeFormAcc b (encodeFormAcc c rest)) leA of
             Refl -> case decodeFormAtFuel b fuel (encodeFormAcc c rest) leB of
@@ -542,40 +530,40 @@ decodeStepAtFuel (HSI a) fuel rest le0 =
     case decodeFormAtFuel a fuel rest (drop4LE (formBitLen a) fuel le0) of Refl -> Refl
 decodeStepAtFuel (HSK a b) fuel rest le0 =
     let le = drop4LE (plus (formBitLen a) (formBitLen b)) fuel le0
-        leA = leTrans (leAddR (formBitLen a) (formBitLen b)) le
+        leA = leTrans (leAddR @(formBitLen b) (formBitLen a)) le
         leB = leTrans (leAddL (formBitLen a) (formBitLen b)) le
      in case decodeFormAtFuel a fuel (encodeFormAcc b rest) leA of
             Refl -> case decodeFormAtFuel b fuel rest leB of Refl -> Refl
 decodeStepAtFuel (HSW a b) fuel rest le0 =
     let le = drop4LE (plus (formBitLen a) (formBitLen b)) fuel le0
-        leA = leTrans (leAddR (formBitLen a) (formBitLen b)) le
+        leA = leTrans (leAddR @(formBitLen b) (formBitLen a)) le
         leB = leTrans (leAddL (formBitLen a) (formBitLen b)) le
      in case decodeFormAtFuel a fuel (encodeFormAcc b rest) leA of
             Refl -> case decodeFormAtFuel b fuel rest leB of Refl -> Refl
 decodeStepAtFuel (HSS a b c) fuel rest le0 =
     let le = drop4LE (plus (formBitLen a) (plus (formBitLen b) (formBitLen c))) fuel le0
-        leA = leTrans (leAddR (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
+        leA = leTrans (leAddR @(plus (formBitLen b) (formBitLen c)) (formBitLen a)) le
         leBC = leTrans (leAddL (formBitLen a) (plus (formBitLen b) (formBitLen c))) le
-        leB = leTrans (leAddR (formBitLen b) (formBitLen c)) leBC
+        leB = leTrans (leAddR @(formBitLen c) (formBitLen b)) leBC
         leC = leTrans (leAddL (formBitLen b) (formBitLen c)) leBC
      in case decodeFormAtFuel a fuel (encodeFormAcc b (encodeFormAcc c rest)) leA of
             Refl -> case decodeFormAtFuel b fuel (encodeFormAcc c rest) leB of
                 Refl -> case decodeFormAtFuel c fuel rest leC of Refl -> Refl
 decodeStepAtFuel (HSSubst i s) fuel rest le0 =
     let le = drop4LE (plus (natBitLen i) (fsubstBitLen s)) fuel le0
-        leI = leTrans (leAddR (natBitLen i) (fsubstBitLen s)) le
+        leI = leTrans (leAddR @(fsubstBitLen s) (natBitLen i)) le
         leS = leTrans (leAddL (natBitLen i) (fsubstBitLen s)) le
      in case decodeNatAtFuel i fuel (encodeFSubstAcc s rest) leI of
             Refl -> case decodeFSubstAtFuel s fuel rest leS of Refl -> Refl
 decodeStepAtFuel (HSMP i j) fuel rest le0 =
     let le = drop4LE (plus (natBitLen i) (natBitLen j)) fuel le0
-        leI = leTrans (leAddR (natBitLen i) (natBitLen j)) le
+        leI = leTrans (leAddR @(natBitLen j) (natBitLen i)) le
         leJ = leTrans (leAddL (natBitLen i) (natBitLen j)) le
      in case decodeNatAtFuel i fuel (encodeNatAcc j rest) leI of
             Refl -> case decodeNatAtFuel j fuel rest leJ of Refl -> Refl
 decodeStepAtFuel (HSCD i j) fuel rest le0 =
     let le = drop4LE (plus (natBitLen i) (natBitLen j)) fuel le0
-        leI = leTrans (leAddR (natBitLen i) (natBitLen j)) le
+        leI = leTrans (leAddR @(natBitLen j) (natBitLen i)) le
         leJ = leTrans (leAddL (natBitLen i) (natBitLen j)) le
      in case decodeNatAtFuel i fuel (encodeNatAcc j rest) leI of
             Refl -> case decodeNatAtFuel j fuel rest leJ of Refl -> Refl
@@ -589,7 +577,7 @@ decodeCertAtFuel [] Zero _ le = case le of {}
 decodeCertAtFuel [] (Succ _) _ _ = Refl
 decodeCertAtFuel (_ : _) Zero _ le = case le of {}
 decodeCertAtFuel (st : cs) (Succ k) rest (LESucc le) =
-    let leSt = leTrans (leAddR (stepBitLen st) (certBitLen cs)) le
+    let leSt = leTrans (leAddR @(certBitLen cs) (stepBitLen st)) le
         leCs = leTrans (leAddL (stepBitLen st) (certBitLen cs)) le
      in case decodeStepAtFuel st k (encodeCertAcc cs rest) leSt of
             Refl -> case decodeCertAtFuel cs k rest leCs of Refl -> Refl

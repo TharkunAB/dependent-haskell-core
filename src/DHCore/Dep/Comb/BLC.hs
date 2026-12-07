@@ -141,7 +141,8 @@ import DHCore.Dep.Typing (HasType, WfSig)
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
-import Data.Nat.Order.Dependent (leRefl)
+import Data.Nat.Dependent.Properties (eqNatSound)
+import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), StepTarget, starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
@@ -463,14 +464,6 @@ blcBitLenExact :: foreach (t :: LTerm) -> PureLam t -> lenBits (encodeBLC t) :~:
 blcBitLenExact t pt = case lenEncodeBLCAcc t [] pt of
     Refl -> plusZeroR (blcBitLen t)
 
-leAddL :: foreach (a :: Nat) (b :: Nat) -> LE b (plus a b)
-leAddL Zero b = leRefl b
-leAddL (Succ a) b = leSuccR (leAddL a b)
-
-leAddRF :: foreach (a :: Nat) (b :: Nat) -> LE a (plus a b)
-leAddRF Zero _ = LEZero
-leAddRF (Succ a) b = LESucc (leAddRF a b)
-
 -- | Variable-tail decoder inverts 'encodeVarAcc' cleanly.
 decodeBLCVarRest ::
     foreach (k :: Nat) (n :: Nat) (rest :: List Bit) ->
@@ -498,7 +491,7 @@ decodeBLCAtFuel (LLam b) (Succ k) rest (PLLam pb) (LESucc le1) =
 decodeBLCAtFuel (LApp _ _) Zero _ (PLApp _ _) le = case le of {}
 decodeBLCAtFuel (LApp f a) (Succ k) rest (PLApp pf pa) (LESucc le1) =
     let leSum = leTrans (leSuccR (leRefl (plus (blcBitLen f) (blcBitLen a)))) le1
-        leF = leTrans (leAddRF (blcBitLen f) (blcBitLen a)) leSum
+        leF = leTrans (leAddR @(blcBitLen a) (blcBitLen f)) leSum
         leA = leTrans (leAddL (blcBitLen f) (blcBitLen a)) leSum
      in case decodeBLCAtFuel f k (encodeBLCAcc a rest) pf leF of
             Refl -> case decodeBLCAtFuel a k rest pa leA of
@@ -636,12 +629,6 @@ elimYLamStepsJoin a (StarStep st rest) = case lamStepTarget a st of
 --------------------------------------------------------------------------------
 -- Part 4: Soundness of dead/linear beta-contraction and duplicate hoisting
 --------------------------------------------------------------------------------
-
-eqNatSound :: foreach (x :: Nat) (y :: Nat) -> eqNat x y :~: True -> x :~: y
-eqNatSound Zero Zero _ = Refl
-eqNatSound (Succ x) (Succ y) eq = case eqNatSound x y eq of Refl -> Refl
-eqNatSound Zero (Succ _) eq = case eq of {}
-eqNatSound (Succ _) Zero eq = case eq of {}
 
 andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
 andBoolSound True True _ = (Refl, Refl)

@@ -124,6 +124,24 @@ import DHCore.Dep.Hilbert.LFSyntax (
  )
 import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Type (shiftVar (..), thick (..))
+import Data.Codec.PrefixBit.Dependent (
+    decodeNatBinAt (..),
+    decodeNatBinStep (..),
+    decodeNatListAt (..),
+    decodeNatListCons1 (..),
+    decodeNatListCons2 (..),
+    divMod2 (..),
+    divMod2Step (..),
+    doubleNat (..),
+    encodeNatBinAcc (..),
+    encodeNatBinAt (..),
+    encodeNatBinStep (..),
+    encodeNatListAcc (..),
+    natBinLen (..),
+    natBinLenAt (..),
+    natBinLenStep (..),
+    natListBitLen (..),
+ )
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -550,54 +568,29 @@ unfoldDag dag = unfoldDagGo Zero [] dag
 -- Compact bijective-base-2 prefix bit codec (O(log n) bits per Nat)
 --------------------------------------------------------------------------------
 
--- | Helper advancing @divMod2@ by one step.
-divMod2Step :: Tuple2 Nat Bool -> Tuple2 Nat Bool
-divMod2Step (q, b) = (Succ q, b)
-
--- | Compute @(q, b)@ with @m = 2*q + (if b then 1 else 0)@ structurally on @m@.
-divMod2 :: Nat -> Tuple2 Nat Bool
-divMod2 Zero = (Zero, False)
-divMod2 (Succ Zero) = (Zero, True)
-divMod2 (Succ (Succ m)) = divMod2Step (divMod2 m)
-
 -- | Helper computing bit length from a 'divMod2' quotient.
 binNatBitLenStep :: Nat -> Tuple2 Nat Bool -> Nat
-binNatBitLenStep fuel (q, _) = Succ (Succ (binNatBitLenAt fuel q))
+binNatBitLenStep fuel p = natBinLenStep fuel p
 
 -- | Fuel-bounded bit length of bijective-base-2 coded 'Nat'.
 binNatBitLenAt :: Nat -> Nat -> Nat
-binNatBitLenAt Zero _ = Succ Zero
-binNatBitLenAt (Succ _) Zero = Succ Zero
-binNatBitLenAt (Succ fuel) (Succ m) = binNatBitLenStep fuel (divMod2 m)
+binNatBitLenAt fuel n = natBinLenAt fuel n
 
 -- | Exact bit length of bijective-base-2 coded 'Nat'.
 binNatBitLen :: Nat -> Nat
-binNatBitLen n = binNatBitLenAt n n
+binNatBitLen n = natBinLen n
 
 -- | Emit one bijective-base-2 digit (@10@ for odd @2q+1@, @11@ for even @2q+2@).
 encodeBinNatStep :: Nat -> Tuple2 Nat Bool -> List Bit -> List Bit
-encodeBinNatStep fuel (q, False) acc = B1 : B0 : encodeBinNatAt fuel q acc
-encodeBinNatStep fuel (q, True) acc = B1 : B1 : encodeBinNatAt fuel q acc
+encodeBinNatStep fuel p acc = encodeNatBinStep fuel p acc
 
 -- | Fuel-bounded bijective-base-2 prefix encoder for 'Nat'.
 encodeBinNatAt :: Nat -> Nat -> List Bit -> List Bit
-encodeBinNatAt Zero _ acc = B0 : acc
-encodeBinNatAt (Succ _) Zero acc = B0 : acc
-encodeBinNatAt (Succ fuel) (Succ m) acc = encodeBinNatStep fuel (divMod2 m) acc
+encodeBinNatAt fuel n acc = encodeNatBinAt fuel n acc
 
 -- | Append compact O(log n) bijective-base-2 prefix code of 'Nat' onto @acc@.
 encodeBinNatAcc :: Nat -> List Bit -> List Bit
-encodeBinNatAcc n acc = encodeBinNatAt n n acc
-
--- | Exact bit length of prefix-coded 'List Nat'.
-natListBitLen :: List Nat -> Nat
-natListBitLen [] = Succ Zero
-natListBitLen (x : xs) = Succ (plus (binNatBitLen x) (natListBitLen xs))
-
--- | Append prefix-coded 'List Nat' (@0@ for nil, @1 ++ x ++ rest@ for cons).
-encodeNatListAcc :: List Nat -> List Bit -> List Bit
-encodeNatListAcc [] acc = B0 : acc
-encodeNatListAcc (x : xs) acc = B1 : encodeBinNatAcc x (encodeNatListAcc xs acc)
+encodeBinNatAcc n acc = encodeNatBinAcc n acc
 
 -- | Exact bit length of one prefix-coded 'LFDagEntry'.
 dagEntryBitLen :: LFDagEntry -> Nat
@@ -621,42 +614,13 @@ encodeLFDagAcc (e : es) acc = B1 : encodeDagEntryAcc e (encodeLFDagAcc es acc)
 encodeLFDagBits :: LFDag -> List Bit
 encodeLFDagBits dag = encodeLFDagAcc dag []
 
--- | Double a Peano 'Nat'.
-doubleNat :: Nat -> Nat
-doubleNat Zero = Zero
-doubleNat (Succ n) = Succ (Succ (doubleNat n))
-
 -- | Reconstruct @2q+1@ or @2q+2@ from a decoded quotient @q@.
 decodeBinNatStep :: Bool -> Maybe (Tuple2 Nat (List Bit)) -> Maybe (Tuple2 Nat (List Bit))
-decodeBinNatStep _ Nothing = Nothing
-decodeBinNatStep False (Just (q, rest)) = Just (Succ (doubleNat q), rest)
-decodeBinNatStep True (Just (q, rest)) = Just (Succ (Succ (doubleNat q)), rest)
+decodeBinNatStep b m = decodeNatBinStep b m
 
 -- | Fuel-bounded prefix decoder for bijective-base-2 'Nat'.
 decodeBinNatAt :: Nat -> List Bit -> Maybe (Tuple2 Nat (List Bit))
-decodeBinNatAt Zero _ = Nothing
-decodeBinNatAt (Succ _) [] = Nothing
-decodeBinNatAt (Succ _) (B0 : bs) = Just (Zero, bs)
-decodeBinNatAt (Succ _) (B1 : []) = Nothing
-decodeBinNatAt (Succ k) (B1 : B0 : bs) = decodeBinNatStep False (decodeBinNatAt k bs)
-decodeBinNatAt (Succ k) (B1 : B1 : bs) = decodeBinNatStep True (decodeBinNatAt k bs)
-
--- | Combine decoded head and tail of 'List Nat'.
-decodeNatListCons2 :: Nat -> Maybe (Tuple2 (List Nat) (List Bit)) -> Maybe (Tuple2 (List Nat) (List Bit))
-decodeNatListCons2 _ Nothing = Nothing
-decodeNatListCons2 x (Just (xs, rest)) = Just (x : xs, rest)
-
--- | Continue decoding a 'List Nat' after its head element.
-decodeNatListCons1 :: Nat -> Maybe (Tuple2 Nat (List Bit)) -> Maybe (Tuple2 (List Nat) (List Bit))
-decodeNatListCons1 _ Nothing = Nothing
-decodeNatListCons1 k (Just (x, rest)) = decodeNatListCons2 x (decodeNatListAt k rest)
-
--- | Fuel-bounded prefix decoder for 'List Nat'.
-decodeNatListAt :: Nat -> List Bit -> Maybe (Tuple2 (List Nat) (List Bit))
-decodeNatListAt Zero _ = Nothing
-decodeNatListAt (Succ _) [] = Nothing
-decodeNatListAt (Succ _) (B0 : bs) = Just ([], bs)
-decodeNatListAt (Succ k) (B1 : bs) = decodeNatListCons1 k (decodeBinNatAt k bs)
+decodeBinNatAt k bs = decodeNatBinAt k bs
 
 -- | Finish decoding a 'DagApp' entry after its constant ID.
 decodeDagEntry2 :: Nat -> Maybe (Tuple2 (List Nat) (List Bit)) -> Maybe (Tuple2 LFDagEntry (List Bit))

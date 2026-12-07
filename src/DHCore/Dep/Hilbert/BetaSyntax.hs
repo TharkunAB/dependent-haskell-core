@@ -109,6 +109,7 @@ import DHCore.Dep.Hilbert.Syntax (
     shiftForm (..),
     substP (..),
  )
+import Data.Codec.PrefixBit.Dependent (Bit (..), decodeFinish (..), lenBits (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -141,12 +142,6 @@ without eta-conversion):
     fails the occurs check and has no simple type ('iotaIotaUntypable' in
     "DHCore.Dep.Hilbert.LinearBasis").
 -}
-
--- | Binary bit for prefix-free one-point tree codes and BLC streams.
-data Bit
-    = B0
-    | B1
-    deriving (Eq, Show)
 
 -- | Binary application tree over a single combinator leaf.
 data BetaTree
@@ -187,13 +182,7 @@ decodeBetaAt (Succ k) (B0 : bs) = decodeBetaStep k (decodeBetaAt k bs)
 
 -- | Accept a decoded 'BetaTree' only when the entire bit stream is consumed.
 decodeBetaFinish :: Maybe (Tuple2 BetaTree (List Bit)) -> Maybe BetaTree
-decodeBetaFinish (Just (t, [])) = Just t
-decodeBetaFinish _ = Nothing
-
--- | Length of a bit list (provides exact decoding fuel).
-lenBits :: List Bit -> Nat
-lenBits [] = Zero
-lenBits (_ : bs) = Succ (lenBits bs)
+decodeBetaFinish m = decodeFinish m
 
 -- | Decode a complete bit list into a 'BetaTree'.
 decodeBetaBits :: List Bit -> Maybe BetaTree

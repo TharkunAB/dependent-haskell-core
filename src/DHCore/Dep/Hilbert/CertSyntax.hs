@@ -87,6 +87,13 @@ import DHCore.Dep.Hilbert.Syntax (
     condensedDetach (..),
     eqForm (..),
  )
+import Data.Codec.PrefixBit.Dependent (
+    decodeFinish (..),
+    decodeNatUnaryAt (..),
+    decodeNatUnaryStep (..),
+    encodeNatUnaryAcc (..),
+    natUnaryLen (..),
+ )
 import Data.Nat.Dependent (Nat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -224,13 +231,11 @@ checkHilbertCert tier cert = checkHilbertSteps tier [] cert
 
 -- | Exact bit length of unary prefix coding of 'Nat' (@1^n 0@).
 natBitLen :: Nat -> Nat
-natBitLen Zero = Succ Zero
-natBitLen (Succ n) = Succ (natBitLen n)
+natBitLen n = natUnaryLen n
 
 -- | Append unary prefix code @1^n 0@ onto an accumulator bit list.
 encodeNatAcc :: Nat -> List Bit -> List Bit
-encodeNatAcc Zero acc = B0 : acc
-encodeNatAcc (Succ n) acc = B1 : encodeNatAcc n acc
+encodeNatAcc n acc = encodeNatUnaryAcc n acc
 
 -- | Exact bit length of prefix-coded 'Form'.
 formBitLen :: Form -> Nat
@@ -296,15 +301,11 @@ encodeCertBits cert = encodeCertAcc cert []
 
 -- | Increment a decoded 'Nat'.
 decodeNatSucc :: Maybe (Tuple2 Nat (List Bit)) -> Maybe (Tuple2 Nat (List Bit))
-decodeNatSucc Nothing = Nothing
-decodeNatSucc (Just (n, rest)) = Just (Succ n, rest)
+decodeNatSucc m = decodeNatUnaryStep m
 
 -- | Fuel-bounded prefix decoder for unary 'Nat'.
 decodeNatAt :: Nat -> List Bit -> Maybe (Tuple2 Nat (List Bit))
-decodeNatAt Zero _ = Nothing
-decodeNatAt (Succ _) [] = Nothing
-decodeNatAt (Succ _) (B0 : bs) = Just (Zero, bs)
-decodeNatAt (Succ k) (B1 : bs) = decodeNatSucc (decodeNatAt k bs)
+decodeNatAt k bs = decodeNatUnaryAt k bs
 
 -- | Wrap a decoded 'Nat' as 'FAtom'.
 decodeFormAtom :: Maybe (Tuple2 Nat (List Bit)) -> Maybe (Tuple2 Form (List Bit))
@@ -466,9 +467,7 @@ decodeCertAt (Succ k) (B1 : bs) = decodeCertCons1 k (decodeStepAt k bs)
 
 -- | Accept a decoded 'HilbertCert' only when no trailing bits remain.
 decodeCertFinish :: Maybe (Tuple2 HilbertCert (List Bit)) -> Maybe HilbertCert
-decodeCertFinish Nothing = Nothing
-decodeCertFinish (Just (c, [])) = Just c
-decodeCertFinish (Just (_, _ : _)) = Nothing
+decodeCertFinish m = decodeFinish m
 
 -- | Decode a complete bit stream into a 'HilbertCert'.
 decodeCertBits :: List Bit -> Maybe HilbertCert

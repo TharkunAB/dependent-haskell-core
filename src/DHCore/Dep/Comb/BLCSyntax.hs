@@ -52,6 +52,7 @@ import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
 import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax (Expr)
+import Data.Codec.PrefixBit.Dependent (decodeFinish (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -140,9 +141,7 @@ decodeBLCAt (Succ k) (B0 : B1 : bs) = decodeBLCApp k (decodeBLCAt k bs)
 
 -- | Accept a decoded 'LTerm' only when the entire bit stream is consumed.
 decodeBLCFinish :: Maybe (Tuple2 LTerm (List Bit)) -> Maybe LTerm
-decodeBLCFinish Nothing = Nothing
-decodeBLCFinish (Just (t, [])) = Just t
-decodeBLCFinish (Just (_, _ : _)) = Nothing
+decodeBLCFinish m = decodeFinish m
 
 -- | Decode a complete Tromp BLC bit stream into an 'LTerm'.
 decodeBLC :: List Bit -> Maybe LTerm
