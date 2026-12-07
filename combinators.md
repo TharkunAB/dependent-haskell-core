@@ -472,8 +472,192 @@ validation in `scripts/check.sh`.
 
 ---
 
-## 7. References
+## 7. Substructural Hilbert Calculi, One-Point Bases, System T, and Selectable Proof Certificates
 
+Barker Iota (`--cert=iota`) remains the **default** certificate target everywhere.
+Alongside Iota and MicroHs `.comb`, the `DHCore.Dep.Hilbert.*` and
+`DHCore.Dep.Comb.BLC*` modules mechanize the full 4-corner substructural
+Hilbert square, verified single-combinator bases, strongly-normalizing Gödel
+System T combinators, John Tromp's Binary Lambda Calculus (BLC), compact
+flat-step Hilbert/MM0 certificates, and compact Edinburgh LF / $\lambda\Pi$-modulo
+certificates (all 100% compiler-verified `total` with `0 TyVarTrap`).
+
+### 7.1 The 4-corner substructural square (`DHCore.Dep.Hilbert.Bracket`)
+
+Implicational natural deduction and Hilbert combinators form an exact 4-corner
+inclusion diamond indexed by variable multiplicity:
+
+```text
+                BCI  (= 1, linear: {B, C, I})
+               /                             \
+              ▼                               ▼
+  BCK  (<= 1, affine: {B, C, K})     BCIW  (>= 1, relevant R_->: {B, C, I, W})
+               \                             /
+                ▼                           ▼
+                SK  (>= 0, intuitionistic: {S, K})
+```
+
+| Corner | Variable use | Combinator basis | Structural rules | Deduction Theorem & Erasure |
+| --- | --- | --- | --- | --- |
+| `BCI` | Exactly once (`= 1`) | `{B, C, I}` | Exchange only | `deductionBCI`, `ndToHilbertBCI`, `eraseHilbertBCI` |
+| `BCK` | At most once (`<= 1`) | `{B, C, K}` (`I = C K K`) | Exchange + Weakening | `deductionBCK`, `ndToHilbertBCK`, `eraseHilbertBCK` |
+| `BCIW` | At least once (`>= 1`, Church $\lambda I$) | `{B, C, I, W}` (zero `K`) | Exchange + Contraction | `deductionBCIW`, `ndToHilbertBCIW`, `eraseHilbertBCIW` |
+| `SK` | Unrestricted (`>= 0`) | `{S, K}` | Exchange + Weakening + Contraction | `deductionSK`, `ndToHilbertSK`, `eraseHilbertSK` |
+
+Every constructive Deduction Theorem compiles resource-indexed natural deduction
+to a typed Hilbert combinator derivation. Diamond embeddings (`bciToBCK`,
+`bciToBCIW`, `bckToSK`, `bciwToSK`) and sound erasure into
+`DHCore.Dep.Comb.Elim.InBasis` are proved inside the kernel.
+`DHCore.Dep.Hilbert.Detachment` further proves Robinson (1965) disagreement-set
+unification soundness, idempotent MGU principality, occurs-check refutation,
+variable-elimination completeness, and Hindley–Meredith Condensed Detachment
+(Rule D: `condensedDetachSound`, `condensedDetachPrincipal`).
+
+### 7.2 Pure-$\beta$ single-combinator (one-point) bases and the Hindley typability contrast (`DHCore.Dep.Hilbert.LinearBasis`)
+
+Every corner of the substructural square admits a verified single-combinator
+basis whose generated combinators reduce in exact pure-$\beta$ normal form
+(all 13 normal-form reductions are machine-checked in `LinearBasis.hs`):
+
+| Basis | Single generator | Generated combinators (leaf counts) | Simple typability |
+| --- | --- | --- | --- |
+| `β_BCI` (`--cert=beta-bci`) | `λf. f C B I` | `B` (2), `C` (4), `I` (7) | Linearly typable (`betaBCITyped`, `inferBetaTreeBCISound` types `B, C, I`) |
+| `β_BCK` (`--cert=beta-bck`) | `λf. f K* B C` | `I` (4), `K` (5), `C` (5), `B` (6) | Affinely typable (`betaBCKTyped`, `inferBetaTreeBCKSound` types `I, K, C, B`) |
+| `β_BCIW` (`--cert=beta-bciw`) | `λf. f W I B C` | `W` (6), `C` (6), `B` (7), `I` (16) | Relevant $\lambda I$, zero `K` weakening |
+| Rosser `ρ` (1935) | `λf. f J I I` | `I` (6), `J` (7) | Classical $\lambda I$ basis (`J = λabcd. ab(adc)`) |
+| Barker `ι` (**DEFAULT**, `--cert=iota`) | `λf. f S K` | `I` (2), `K` (4), `S` (5) | **Untypable self-application**: `iotaIotaUntypable` refutes `HasNDSK [] (ι ι) a` via an occurs-check contradiction on `sizeForm` |
+
+Unlike `ι ι`, which cannot receive any simple type in intuitionistic logic
+(`iotaIotaUntypable`), every tree over `β_BCI` or `β_BCK` whose Hindley (1989)
+iterated Condensed Detachment type inference succeeds carries a machine-checked
+linear or affine natural-deduction proof (`inferBetaTreeBCISound`,
+`inferBetaTreeBCKSound`).
+
+### 7.3 Two-tier strongly-normalizing target for `DHCore.Dep.Logical`: Gödel System T (`DHCore.Dep.Hilbert.SystemT`)
+
+Untyped combinator calculi (`SK + Y`, `BLC`, and `ι`) admit divergent terms
+such as `Ω = (S I I)(S I I)`. For the strongly-normalizing logical fragment
+(`DHCore.Dep.Logical` and strictly linear bindings), `SystemT.hs` provides a
+two-tier target:
+
+1. **Tier 1 — Strongly-normalizing Gödel System T combinators (`{S, K, Z, Succ, Rec}`, zero `Y`):**
+   - `evalSysT` interprets every well-typed System T term in Gödel's (1958)
+     hereditary functional model (`Sem TNat = Nat`, `Sem (TArr a b) = Sem a -> Sem b`),
+     verifying primitive-recursive combinators such as `tAddTerm` and `tMulTerm`
+     directly inside the kernel (`evalSysTAdd`, `evalSysTMul`).
+   - `evalWhnfCert` and `evalNumeralCert` execute System T terms operationally
+     and emit exact `TWhnfStepsTo` and `HaltsNat` derivations.
+2. **Tier 2 — Verified embeddings into execution targets:**
+   - `embedSystemTtoLam`, `embedSystemTtoMhs`, `embedSystemTtoSK`, and
+     `embedSystemTtoIota` lower every numeral-certified System T computation
+     into Scott lambda terms, MicroHs `.comb`, pure `{S, K}`, and Barker `ι`
+     while preserving exact observable probe adequacy.
+
+### 7.4 Verified Tromp BLC backend and semantics-preserving optimization (`DHCore.Dep.Comb.BLC`, `DHCoreHost.BLC`)
+
+John Tromp's Binary Lambda Calculus encodes de Bruijn lambda terms directly
+without combinator-abstraction blowup: `00` for `λ`, `01` for application, and
+`1^(n+1) 0` for variable `n`.
+
+* **25-bit `Y_Tromp`:** `elimYLam` lowers `LY` to
+  `Y_Tromp = λf. (λx. x x) (λx. f (x x))` (`0001000110100001110011010`,
+  25 bits, `yTrompBitLen`). `yTrompJoin` proves exact full-$\beta$ joinability
+  (`Y_Tromp f ->^3 f (w w) <-^2 f (Y_Tromp f)`), and `elimYLamStepsJoin` lifts
+  every `LamStepsTo` trace via `betaConfluentR`.
+* **Exact prefix round-trip:** `blcBitLenExact` and `blcRoundTrip` prove
+  `decodeBLC (encodeBLC t) == Just t` for every pure lambda term.
+* **Proved-sound optimization (`compileBLCOpt`):**
+  - `optLam` / `optLamIter` contracts dead (`0` uses) and linear (`1` use)
+    $\beta$-redexes bottom-up without duplicating work (`optLamSound`,
+    `optLamIterSound`).
+  - `hoistDup` hoists identical adjacent compound arguments `(e x) x` into
+    `(λh. (shift 0 e) h h) x`, preserving exact backward $\beta$-reduction
+    (`hoistDupSound`, `blcOptJoin`).
+  - `typedStepsToBLC` and `typedStepsToBLCOpt` compose with `typedStepsToLam`
+    for end-to-end Dependent Core adequacy.
+
+### 7.5 Compact Hilbert/MM0 and LF/$\lambda\Pi$-modulo proof certificates (`Cert.hs`, `LF.hs`)
+
+* **`DHCore.Dep.Hilbert.Cert` (`--cert=hilbert`):** Flat reverse-indexed DAG
+  proof tapes (`HSB`, `HSC`, `HSI`, `HSK`, `HSW`, `HSS`, `HSSubst`, `HSMP`,
+  `HSCD` Condensed Detachment) gated across all 4 substructural tiers, verified
+  by the ~60-line linear-time total checker `checkHilbertCert` with machine-checked
+  soundness (`checkHilbertCertSound`) and prefix bit round-trip
+  (`certBitsRoundTrip`).
+* **`DHCore.Dep.Hilbert.LF` (`--cert=lf`):** Compact Edinburgh LF /
+  $\lambda\Pi$-modulo proof certificates (`LFKind`, `LFFam`, `LFObj`, explicit
+  $\beta$ and signature-rewrite witnesses `LOEq`/`LFEq`), verified by the
+  AST-size-bounded bidirectional checker `checkLFObj` with machine-checked
+  soundness (`checkLFObjSound`).
+
+### 7.6 Unified CLI selector and stratified mix-and-match lowering (`dhcore-comb --cert=...`)
+
+`dhcore-comb` keeps **`--cert=iota` as the default** and remains 100% GHC-free
+(verified via `ldd`):
+
+| Flag | Target | Properties |
+| --- | --- | --- |
+| `--cert=iota` (**DEFAULT**) | Barker `ι` (raw / `--wrap halt` / `--wrap total`) + `.comb` | 1-combinator universal basis, 1-rule evaluator |
+| `--cert=blc` | Tromp BLC (25-bit `Y_Tromp`) | Direct de Bruijn bit stream, verified round-trip + `evalBLC` |
+| `--cert=blc-opt` | Optimized Tromp BLC (`optLamIter 4` + `hoistDup`) | Proved-sound dead/linear contraction + duplicate hoisting |
+| `--cert=beta-bci` | Linear one-point `β_BCI = λf. f C B I` | Linear (`= 1`) prefix bit-code, simply typable |
+| `--cert=beta-bck` | Affine one-point `β_BCK = λf. f K* B C` | Affine (`<= 1`) prefix bit-code, simply typable |
+| `--cert=beta-bciw` | Relevant one-point `β_BCIW = λf. f W I B C` | Relevant (`>= 1`, zero `K`) prefix bit-code |
+| `--cert=system-t` | Gödel System T (`S, K, Z, Succ, Rec`) | Strongly normalizing, no general fixpoint `Y` |
+| `--cert=hilbert` | Flat-step Hilbert / MM0 DAG certificate | Linear-time `checkHilbertCert` + prefix bit-code |
+| `--cert=lf` | Compact $\lambda\Pi$ / LF certificate | Bidirectional `checkLFObj` with explicit $\beta$/rewrite witnesses |
+| `--cert=auto` | Stratified mix-and-match per-binding selector | Classifies each binding to strongest tier (`β_BCI` → `β_BCK` → `β_BCIW` → `SystemT` → `BLC-opt` / `ι`) |
+
+### 7.7 Exact measured bit-size comparison (`BLC` vs `BLC-opt` vs Barker `ι` vs MicroHs `.comb`)
+
+Measured directly from the verified kernel (`test/DepHilbert.hs`) and the
+GHC-free `TestComb` proof-to-combinator suite (`accepts` mini Core type-checker):
+
+| Program | `BLC` (raw) | `BLC-opt` | Barker `ι` (leaves / prefix bits) | MicroHs `.comb` | `BLC-opt` vs `ι` |
+| --- | --- | --- | --- | --- | --- |
+| `id` (`\x -> x`) | `4` bits | `4` bits | `2 ι` (`3` bits) | `1` node | `0.75×` |
+| `not` | `21` bits | `21` bits | `138 ι` (`275` bits) | `5` nodes | **`13.1×` smaller** |
+| `not True` | `29` bits | **`7` bits** | `144 ι` (`287` bits) | `7` nodes | **`41.0×` smaller** |
+| `plus` (recursive `EFix`) | `72` bits | **`64` bits** | `407 ι` (`813` bits) | `23` nodes | **`12.7×` smaller** |
+| `plus 1 2` | `114` bits | **`106` bits** | `595 ι` (`1,189` bits) | `39` nodes | **`11.2×` smaller** |
+| `proof-to-blc`: `accepts ((\x:Bool. x) True)` | `648` bits (`84` steps) | **`581` bits** (`75` steps) | `7,318 ι` (`14,635` bits, `15,222` steps) | `120` steps | **`25.2×` smaller (`203×` fewer steps)** |
+| `proof-to-blc`: `accepts (True True)` | `618` bits (`34` steps) | **`547` bits** (`29` steps) | `7,078 ι` (`14,155` bits, `5,704` steps) | `48` steps | **`25.9×` smaller (`197×` fewer steps)** |
+
+---
+
+## 8. References
+
+* **Substructural Hilbert calculi, Condensed Detachment, unification, and one-point bases:**
+  * J. Barkley Rosser, *"A Mathematical Logic Without Variables"*, Annals of
+    Mathematics 36(1), 127–150 (1935).
+    [DOI: 10.2307/1968669](https://doi.org/10.2307/1968669)
+  * Carew A. Meredith, *"Single Axioms for the Systems (C, N), (C, 0) and (A, N)
+    of the Two-Valued Propositional Calculus"*, Journal of Computing Systems
+    1, 155–164 (1953).
+  * Kurt Gödel, *"Über eine bisher noch nicht benützte Erweiterung des finiten
+    Standpunktes"*, Dialectica 12, 280–287 (1958) (System T).
+    [DOI: 10.1111/j.1746-8361.1958.tb01464.x](https://doi.org/10.1111/j.1746-8361.1958.tb01464.x)
+  * J. Alan Robinson, *"A Machine-Oriented Logic Based on the Resolution
+    Principle"*, Journal of the ACM 12(1), 23–41 (1965).
+    [DOI: 10.1145/321250.321253](https://doi.org/10.1145/321250.321253)
+  * William W. Tait, *"Intensional Interpretations of Functionals of Finite
+    Type I"*, Journal of Symbolic Logic 32(2), 198–212 (1967).
+    [DOI: 10.2307/2271658](https://doi.org/10.2307/2271658)
+  * J. Roger Hindley, *"BCK-Combinators and Linear λ-Terms Have Types"*,
+    Theoretical Computer Science 64(1), 97–105 (1989).
+    [DOI: 10.1016/0304-3975(89)90100-X](https://doi.org/10.1016/0304-3975(89)90100-X)
+  * J. Roger Hindley and David Meredith, *"Principal Type-Schemes and Condensed
+    Detachment"*, Journal of Symbolic Logic 55(1), 90–105 (1990).
+    [DOI: 10.2307/2274956](https://doi.org/10.2307/2274956)
+  * Robert Harper, Furio Honsell, and Gordon Plotkin, *"A Framework for
+    Defining Logics"*, Journal of the ACM 40(1), 143–184 (1993) (Edinburgh LF).
+    [DOI: 10.1145/138027.138060](https://doi.org/10.1145/138027.138060)
+  * Denis Cousineau and Gilles Dowek, *"Embedding Pure Type Systems in the
+    Lambda-Pi-Calculus Modulo"*, TLCA 2007, LNCS 4583, 102–117 (2007).
+    [DOI: 10.1007/978-3-540-73228-0_9](https://doi.org/10.1007/978-3-540-73228-0_9)
+  * Mario Carneiro, *"Metamath Zero: Designing a Theorem Prover Prover"*,
+    CICM 2020, LNCS 12236, 71–88 (2020).
+    [arXiv:1910.10703](https://arxiv.org/abs/1910.10703)
 * **Combinatory logic, bracket abstraction, and MicroHs:**
   * Moses Schönfinkel, *"Über die Bausteine der mathematischen Logik"*,
     Mathematische Annalen 92, 305–316 (1924).

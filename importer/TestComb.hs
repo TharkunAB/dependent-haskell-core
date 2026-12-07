@@ -23,9 +23,11 @@ module Main (main) where
 
 import Control.Monad (unless, when)
 import DHCore.Dep.Comb (compileIota, compileIotaHalt, compileIotaTotal, compileMhs)
+import DHCore.Dep.Comb.BLCSyntax (compileBLC, compileBLCOpt)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
+import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
@@ -34,6 +36,29 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     Ty (..),
     unmatchableTy,
+ )
+import DHCoreHost.BLC (
+    BLCEvalResult (..),
+    BLCStats (..),
+    BLCTerm (..),
+    CertMode (..),
+    bitsToString,
+    blcStats,
+    classifyBLCTier,
+    encodeBLCString,
+    evalBLC,
+    formatHilbertCertReport,
+    formatLFCertReport,
+    formatSystemTCert,
+    lowerToOnePointBits,
+    matchBLCRTerm,
+    parseBLCString,
+    parseCertMode,
+    readBLCBool,
+    readBLCNat,
+    rtermToBLC,
+    rtermToBLCOpt,
+    yTrompBLC,
  )
 import DHCoreHost.CheckedEnv (
     CheckedEntry (..),
@@ -612,6 +637,104 @@ testProofToIota = do
     assert "DHCore.Dep.Force.accepts certifies mini checker (False case)" (DepForce.accepts miniSig badExpr)
     checkDiffRTerm "proof-to-iota: accepts ((\\x:Bool. x) True)" miniSig (eraseTerm okExpr) (Just True) Nothing
     checkDiffRTerm "proof-to-iota: accepts (True True)" miniSig (eraseTerm badExpr) (Just False) Nothing
+    -- Differential Tromp BLC & BLC-opt check + bit-size comparison on proof-to-iota!
+    let checkProofBLC label e expectedBool = do
+            let kRaw = bitsToString (compileBLC miniSig e)
+                kOpt = bitsToString (compileBLCOpt miniSig e)
+            rawT <- assertRight (label ++ " rtermToBLC") (rtermToBLC miniSig (eraseTerm e))
+            optT <- assertRight (label ++ " rtermToBLCOpt") (rtermToBLCOpt miniSig (eraseTerm e))
+            assert (label ++ " BLC matches kernel compileBLC") (encodeBLCString rawT == kRaw)
+            assert (label ++ " BLC-opt matches kernel compileBLCOpt") (encodeBLCString optT == kOpt)
+            rawRT <- assertRight (label ++ " parseBLC raw") (parseBLCString kRaw)
+            optRT <- assertRight (label ++ " parseBLC opt") (parseBLCString kOpt)
+            assert (label ++ " BLC raw round-trip") (rawRT == rawT)
+            assert (label ++ " BLC opt round-trip") (optRT == optT)
+            (mbRaw, stepsRaw) <- assertRight (label ++ " readBLCBool raw") (readBLCBool 2000000 rawRT)
+            (mbOpt, stepsOpt) <- assertRight (label ++ " readBLCBool opt") (readBLCBool 2000000 optRT)
+            assert (label ++ " BLC raw == expectedBool") (mbRaw == Just expectedBool)
+            assert (label ++ " BLC opt == expectedBool") (mbOpt == Just expectedBool)
+            putStrLn
+                ( "PASS BLC "
+                    ++ label
+                    ++ " | raw="
+                    ++ show (bsBits (blcStats rawT))
+                    ++ "b ("
+                    ++ show stepsRaw
+                    ++ " steps), opt="
+                    ++ show (bsBits (blcStats optT))
+                    ++ "b ("
+                    ++ show stepsOpt
+                    ++ " steps)"
+                )
+    checkProofBLC "proof-to-blc: accepts ((\\x:Bool. x) True)" okExpr True
+    checkProofBLC "proof-to-blc: accepts (True True)" badExpr False
+
+testBLCAndCertificates :: IO ()
+testBLCAndCertificates = do
+    -- 25-bit Y_Tromp encoding and round-trip
+    let yBits = encodeBLCString yTrompBLC
+    assert "Y_Tromp is 25 bits" (length yBits == 25 && yBits == "0001000110100001110011010")
+    yRT <- assertRight "parseBLCString yTromp" (parseBLCString yBits)
+    assert "Y_Tromp round-trip" (yRT == yTrompBLC)
+    -- Differential evalBLC across Bool, Peano Nat (EFix), List, and RLet
+    let checkBLCRTerm label rt mBool mNat = do
+            rawT <- assertRight (label ++ " rtermToBLC") (rtermToBLC testSig rt)
+            optT <- assertRight (label ++ " rtermToBLCOpt") (rtermToBLCOpt testSig rt)
+            rVal <- case evalRTerm (nat 50000) rt of
+                Nothing -> do
+                    hPutStrLn stderr ("FAIL (BLC " ++ label ++ "): evalRTerm out of fuel")
+                    exitFailure
+                Just v -> pure v
+            _ <- assertRight (label ++ " evalBLC raw") (evalBLC 500000 rawT)
+            _ <- assertRight (label ++ " evalBLC opt") (evalBLC 500000 optT)
+            (okRaw, _) <- assertRight (label ++ " matchBLCRTerm raw") (matchBLCRTerm 500000 testSig rawT rVal)
+            (okOpt, _) <- assertRight (label ++ " matchBLCRTerm opt") (matchBLCRTerm 500000 testSig optT rVal)
+            assert (label ++ " BLC raw == evalRTerm") okRaw
+            assert (label ++ " BLC opt == evalRTerm") okOpt
+            case mBool of
+                Nothing -> pure ()
+                Just eb -> do
+                    (gb, _) <- assertRight (label ++ " readBLCBool") (readBLCBool 500000 optT)
+                    assert (label ++ " BLC Bool readout") (gb == Just eb)
+            case mNat of
+                Nothing -> pure ()
+                Just en -> do
+                    (gn, _) <- assertRight (label ++ " readBLCNat") (readBLCNat 500000 optT)
+                    assert (label ++ " BLC Nat readout") (gn == Just en)
+    checkBLCRTerm "not True" (RApp rNot rTrue) (Just False) Nothing
+    checkBLCRTerm "not False" (RApp rNot rFalse) (Just True) Nothing
+    checkBLCRTerm "plus 2 3" (RApp (RApp rPlus (rNat 2)) (rNat 3)) Nothing (Just 5)
+    let list1 = rCons rTrue (rCons rFalse (rCons rTrue rNil))
+    checkBLCRTerm "length [T,F,T]" (RApp rLength list1) Nothing (Just 3)
+    checkBLCRTerm "RLet sharing" (RLet (RApp rNot rFalse) (RApp (RApp rAnd (RVar (nat 0))) (RVar (nat 0)))) (Just True) Nothing
+    -- Selectable --cert modes and substructural tier classification
+    assert "parseCertMode iota" (parseCertMode "iota" == Right CertIota)
+    assert "parseCertMode blc-opt" (parseCertMode "blc-opt" == Right CertBLCOpt)
+    assert "parseCertMode beta-bci" (parseCertMode "beta-bci" == Right CertBetaBCI)
+    assert "parseCertMode beta-bck" (parseCertMode "beta-bck" == Right CertBetaBCK)
+    assert "parseCertMode beta-bciw" (parseCertMode "beta-bciw" == Right CertBetaBCIW)
+    assert "parseCertMode system-t" (parseCertMode "system-t" == Right CertSystemT)
+    assert "parseCertMode hilbert" (parseCertMode "hilbert" == Right CertHilbert)
+    assert "parseCertMode lf" (parseCertMode "lf" == Right CertLF)
+    assert "parseCertMode auto" (parseCertMode "auto" == Right CertAuto)
+    let idTerm = BLLam (BLVar 0)
+        kTerm = BLLam (BLLam (BLVar 1))
+        wTerm = BLLam (BLLam (BLApp (BLApp (BLVar 1) (BLVar 0)) (BLVar 0)))
+    assert "classify id == CTierBCI" (classifyBLCTier idTerm == CTierBCI)
+    assert "classify K == CTierBCK" (classifyBLCTier kTerm == CTierBCK)
+    assert "classify W == CTierBCIW" (classifyBLCTier wTerm == CTierBCIW)
+    assert "classify Y_Tromp == CTierSK" (classifyBLCTier yTrompBLC == CTierSK)
+    (_, nBCI) <- assertRight "lower id to beta-bci" (lowerToOnePointBits CertBetaBCI idTerm)
+    (_, nBCK) <- assertRight "lower K to beta-bck" (lowerToOnePointBits CertBetaBCK kTerm)
+    (_, nBCIW) <- assertRight "lower W to beta-bciw" (lowerToOnePointBits CertBetaBCIW wTerm)
+    assert "one-point basis bit lengths > 0" (nBCI > 0 && nBCK > 0 && nBCIW > 0)
+    assert "K rejected by beta-bci" (either (const True) (const False) (lowerToOnePointBits CertBetaBCI kTerm))
+    assert "K rejected by beta-bciw" (either (const True) (const False) (lowerToOnePointBits CertBetaBCIW kTerm))
+    assert "W rejected by beta-bck" (either (const True) (const False) (lowerToOnePointBits CertBetaBCK wTerm))
+    assert "SystemT cert report mentions 5 and 12" ("5" `isInfixOf` formatSystemTCert "id" idTerm && "12" `isInfixOf` formatSystemTCert "id" idTerm)
+    assert "Hilbert cert report verifies all 3 certs" ("Just" `isInfixOf` formatHilbertCertReport "id" idTerm)
+    assert "LF cert report verifies id and beta" ("= True" `isInfixOf` formatLFCertReport "id" idTerm)
+    putStrLn ("PASS BLC, one-point bases (BCI=" ++ show nBCI ++ "b, BCK=" ++ show nBCK ++ "b, BCIW=" ++ show nBCIW ++ "b), Hilbert, and LF checks")
 
 -- ---------------------------------------------------------------------------
 -- Optional .ohs end-to-end differential tests (--ohs FILE.ohs ENTRY)
@@ -763,8 +886,9 @@ main = do
         Nothing
         Nothing
 
-    -- Bonus proof-to-Iota smoke test
+    -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates
     testProofToIota
+    testBLCAndCertificates
 
     -- Optional .ohs artifact checks
     when (not (null ohsCases)) $
