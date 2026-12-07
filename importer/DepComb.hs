@@ -10,7 +10,7 @@ Combinate JSON) and Chris Barker's Iota calculus (raw, single-@ι@ halt-wrapped,
 and total two-normal-form wrapped).
 
 Usage:
-  @dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
+  @dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
 
 This executable validates every @.ohs@ artifact (including any @--dep@ upstream
 modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
@@ -72,6 +72,7 @@ import DHCoreHost.BLC (
     formatSystemTCert,
     lowerToOnePointBits,
     matchBLCRTerm,
+    packBitstream,
     parseCertMode,
     readBLCBool,
     readBLCNat,
@@ -119,13 +120,14 @@ import DHCoreHost.OHS (
     OhsStatus (..),
     readOhsFile,
  )
+import qualified Data.ByteString as BS
 import Data.Kind (Type)
 import Data.List (stripPrefix)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStrLn, stderr, stdout)
 
 data OutputFormat
     = FmtComb
@@ -134,6 +136,7 @@ data OutputFormat
     | FmtIota
     | FmtBLC
     | FmtBLCOpt
+    | FmtBin
     | FmtSexp
     | FmtEval
     deriving (Eq, Show)
@@ -178,7 +181,7 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
@@ -231,9 +234,10 @@ parseArgs = go defaultOpts
         "iota" -> Right FmtIota
         "blc" -> Right FmtBLC
         "blc-opt" -> Right FmtBLCOpt
+        "bin" -> Right FmtBin
         "sexp" -> Right FmtSexp
         "eval" -> Right FmtEval
-        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|comb-print|json|iota|blc|blc-opt|sexp|eval)")
+        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval)")
 
     parseWrap = \case
         "raw" -> Right WrapRaw
@@ -280,6 +284,10 @@ chooseEntry modName Nothing env =
 writeOutput :: Maybe FilePath -> String -> IO ()
 writeOutput Nothing text = putStr text
 writeOutput (Just outPath) text = writeFile outPath text
+
+writeBinaryOutput :: Maybe FilePath -> BS.ByteString -> IO ()
+writeBinaryOutput Nothing bs = BS.hPut stdout bs
+writeBinaryOutput (Just outPath) bs = BS.writeFile outPath bs
 
 -- ---------------------------------------------------------------------------
 -- Verified kernel compilation bridge (CheckedDefs Complete -> DHCore.Dep.Comb)
@@ -701,12 +709,10 @@ main = do
         else do
             entryName <- either die pure (chooseEntry (ohsModuleName ohs) (optEntry opts) env)
             let sig = checkedEnvSig env
-                wrapValid = case optFormat opts of
-                    FmtIota -> True
-                    FmtSexp -> True
-                    FmtEval -> True
-                    _ -> optWrap opts == WrapRaw
-            unless wrapValid (die "--wrap halt|total only applies to --format iota|sexp|eval")
+                wrapValid =
+                    optWrap opts == WrapRaw
+                        || (optCert opts == CertIota && optFormat opts `elem` [FmtIota, FmtBin, FmtSexp, FmtEval])
+            unless wrapValid (die "--wrap halt|total only applies to --cert iota with --format iota|bin|sexp|eval")
             arts <-
                 either
                     die
@@ -735,6 +741,10 @@ main = do
                     FmtBLCOpt -> do
                         bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                         writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                    FmtBin -> do
+                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                        packed <- either die pure (packBitstream CertIota (encodeIotaBits tree))
+                        writeBinaryOutput (optOutput opts) packed
                     FmtSexp -> do
                         tree <- either die pure (selectIotaTree (optWrap opts) arts)
                         writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
@@ -749,6 +759,10 @@ main = do
                         case res of
                             Left err -> die err
                             Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                    FmtBin -> do
+                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                        packed <- either die pure (packBitstream CertBLC (encodeBLCString bt))
+                        writeBinaryOutput (optOutput opts) packed
                     _ -> do
                         bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                         writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
@@ -758,30 +772,50 @@ main = do
                         case res of
                             Left err -> die err
                             Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                    FmtBin -> do
+                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                        packed <- either die pure (packBitstream CertBLCOpt (encodeBLCString bt))
+                        writeBinaryOutput (optOutput opts) packed
                     _ -> do
                         bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                         writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                 CertZeta -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertZeta bt)
-                    writeOutput (optOutput opts) (bits ++ "\n")
+                    case optFormat opts of
+                        FmtBin -> do
+                            packed <- either die pure (packBitstream CertZeta bits)
+                            writeBinaryOutput (optOutput opts) packed
+                        _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertKappa -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertKappa bt)
-                    writeOutput (optOutput opts) (bits ++ "\n")
+                    case optFormat opts of
+                        FmtBin -> do
+                            packed <- either die pure (packBitstream CertKappa bits)
+                            writeBinaryOutput (optOutput opts) packed
+                        _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertRho -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertRho bt)
-                    writeOutput (optOutput opts) (bits ++ "\n")
+                    case optFormat opts of
+                        FmtBin -> do
+                            packed <- either die pure (packBitstream CertRho bits)
+                            writeBinaryOutput (optOutput opts) packed
+                        _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertSystemT -> do
+                    unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                     writeOutput (optOutput opts) (formatSystemTCert entryName bt)
                 CertHilbert -> do
+                    unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                     writeOutput (optOutput opts) (formatHilbertCertReport entryName bt)
                 CertLF -> do
+                    unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                     writeOutput (optOutput opts) (formatLFCertReport entryName bt)
                 CertAuto -> do
+                    unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                     writeOutput (optOutput opts) (formatAutoCertReport env entryName bt)

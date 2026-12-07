@@ -44,6 +44,7 @@ import DHCoreHost.BLC (
     CertMode (..),
     bitsToString,
     blcStats,
+    certModeMagic,
     classifyBLCTier,
     encodeBLCString,
     evalBLC,
@@ -52,12 +53,14 @@ import DHCoreHost.BLC (
     formatSystemTCert,
     lowerToOnePointBits,
     matchBLCRTerm,
+    packBitstream,
     parseBLCString,
     parseCertMode,
     readBLCBool,
     readBLCNat,
     rtermToBLC,
     rtermToBLCOpt,
+    unpackBitstream,
     yTrompBLC,
  )
 import DHCoreHost.CheckedEnv (
@@ -108,6 +111,7 @@ import DHCoreHost.Iota (
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import System.Environment (getArgs)
@@ -732,11 +736,34 @@ testBLCAndCertificates = do
     assert "classify W == CTierBCIW" (classifyBLCTier wTerm == CTierBCIW)
     -- Tromp's Y_Tromp uses f once and each x twice (zero K weakening): genuine lambda-I / Rosser rho!
     assert "classify Y_Tromp == CTierBCIW (Rosser rho)" (classifyBLCTier yTrompBLC == CTierBCIW)
-    (_, nZeta) <- assertRight "lower id to zeta" (lowerToOnePointBits CertZeta idTerm)
-    (_, nKappa) <- assertRight "lower K to kappa" (lowerToOnePointBits CertKappa kTerm)
-    (_, nRhoW) <- assertRight "lower W to Rosser rho" (lowerToOnePointBits CertRho wTerm)
-    (_, nRhoY) <- assertRight "lower Y_Tromp to Rosser rho" (lowerToOnePointBits CertRho yTrompBLC)
+    (zetaBits, nZeta) <- assertRight "lower id to zeta" (lowerToOnePointBits CertZeta idTerm)
+    (kappaBits, nKappa) <- assertRight "lower K to kappa" (lowerToOnePointBits CertKappa kTerm)
+    (rhoWBits, nRhoW) <- assertRight "lower W to Rosser rho" (lowerToOnePointBits CertRho wTerm)
+    (rhoYBits, nRhoY) <- assertRight "lower Y_Tromp to Rosser rho" (lowerToOnePointBits CertRho yTrompBLC)
     assert "one-point basis bit lengths > 0" (nZeta > 0 && nKappa > 0 && nRhoW > 0 && nRhoY > 0)
+    -- Packed binary bitstream round-trips (.iota, .rho, .kappa, .zeta, .blc)
+    let checkBinRoundTrip label mode expectedMode expectedMagic asciiBits = do
+            assert (label ++ " magic matches") (certModeMagic mode == Just expectedMagic)
+            packed <- assertRight (label ++ " packBitstream") (packBitstream mode asciiBits)
+            let expectedLen = 8 + (length asciiBits + 7) `div` 8
+            assert (label ++ " packed byte length") (BS.length packed == expectedLen)
+            assert (label ++ " magic prefix") (BS.take 4 packed == expectedMagic)
+            (gotMode, gotBits) <- assertRight (label ++ " unpackBitstream") (unpackBitstream packed)
+            assert (label ++ " unpacked mode") (gotMode == expectedMode)
+            assert (label ++ " bit-for-bit equality") (gotBits == asciiBits)
+    checkBinRoundTrip ".iota (S)" CertIota CertIota (BS.pack [73, 79, 84, 65]) (encodeIotaBits iotaS)
+    checkBinRoundTrip ".iota (1-bit leaf)" CertIota CertIota (BS.pack [73, 79, 84, 65]) "1"
+    checkBinRoundTrip ".iota (8-bit boundary)" CertIota CertIota (BS.pack [73, 79, 84, 65]) "01010101"
+    checkBinRoundTrip ".rho (W)" CertRho CertRho (BS.pack [82, 72, 79, 0]) rhoWBits
+    checkBinRoundTrip ".rho (Y_Tromp)" CertRho CertRho (BS.pack [82, 72, 79, 0]) rhoYBits
+    checkBinRoundTrip ".kappa (K)" CertKappa CertKappa (BS.pack [75, 65, 80, 65]) kappaBits
+    checkBinRoundTrip ".zeta (id)" CertZeta CertZeta (BS.pack [90, 69, 84, 65]) zetaBits
+    checkBinRoundTrip ".blc (Y_Tromp)" CertBLC CertBLC (BS.pack [66, 76, 67, 0]) yBits
+    checkBinRoundTrip ".blc-opt (Y_Tromp)" CertBLCOpt CertBLC (BS.pack [66, 76, 67, 0]) yBits
+    assert "packBitstream rejects CertAuto" (either (const True) (const False) (packBitstream CertAuto "1"))
+    assert "unpackBitstream rejects truncated header" (either (const True) (const False) (unpackBitstream (BS.pack [73, 79, 84])))
+    assert "unpackBitstream rejects unknown magic" (either (const True) (const False) (unpackBitstream (BS.pack [88, 88, 88, 88, 0, 0, 0, 1, 128])))
+    assert "unpackBitstream rejects non-zero trailing pad" (either (const True) (const False) (unpackBitstream (BS.pack [73, 79, 84, 65, 0, 0, 0, 1, 129])))
     assert "K rejected by zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta kTerm))
     assert "K rejected by rho" (either (const True) (const False) (lowerToOnePointBits CertRho kTerm))
     assert "W rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa wTerm))
