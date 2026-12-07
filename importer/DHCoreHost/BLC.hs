@@ -50,8 +50,8 @@ module DHCoreHost.BLC (
     formatLFCertReport,
     formatAutoCertReport,
 
-    -- * Packed binary bitstreams (.iota, .rho, .kappa, .zeta, .blc)
-    certModeMagic,
+    -- * Identity-framed self-evaluating binary bitstreams (.iota, .rho, .kappa, .zeta, .blc)
+    certModeIdentityPrefix,
     packBitstream,
     unpackBitstream,
 ) where
@@ -81,12 +81,13 @@ import DHCore.Dep.Sig (Decl (..), Sig)
 import DHCore.Dep.Syntax (SlotTag (..))
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
-import Data.Bits (setBit, shiftL, shiftR, testBit, (.&.), (.|.))
+import Data.Bits (setBit, shiftR, testBit, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isSpace)
+import Data.List (stripPrefix)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
-import Data.Word (Word32, Word8)
+import Data.Word (Word8)
 
 {- Note [Call-by-need Krivine graph reduction for BLC]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -790,144 +791,131 @@ formatAutoCertReport env entryName entryTerm =
             )
 
 -- ---------------------------------------------------------------------------
--- Packed binary bitstreams (.iota, .rho, .kappa, .zeta, .blc)
+-- Identity-framed self-evaluating binary bitstreams (.iota, .rho, .kappa, .zeta, .blc)
 -- ---------------------------------------------------------------------------
 
-{- Note [Packed binary bitstream format]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A packed binary bitstream stores 1 bit per prefix-tree node (8x smaller than
-ASCII @'0'@/@'1'@ text):
+{- Note [Identity-framed self-evaluating binary format]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Each packed binary bitstream (@--format bin@) stores the MSB-first packed bits
+of @I_basis payload@, with no ASCII magic header and no explicit length field
+(zero-padded to the next byte boundary):
 
-  * Bytes 0..3: 4-byte ASCII magic identifying the calculus:
-      @"IOTA"@ (Barker @ι@), @"RHO\0"@ (Rosser @ρ@), @"KAPA"@ (affine @κ@),
-      @"ZETA"@ (linear @ζ@), or @"BLC\0"@ (Tromp Binary Lambda Calculus).
-  * Bytes 4..7: 4-byte big-endian 'Word32' exact bit count @N > 0@.
-  * Bytes 8..:  @ceil(N / 8)@ MSB-first packed payload bytes; unused trailing
-                low bits in the final byte must be zero.
+  * @.iota@  ('CertIota'):           @0@ + @011@             = @"0011"@           (4 bits, @(ι ι) payload@)
+  * @.kappa@ ('CertKappa'):          @0@ + @0010111@         = @"00010111"@       (8 bits, @((κ (κ κ)) κ) payload@)
+  * @.rho@   ('CertRho'):            @0@ + @01010011011@     = @"001010011011"@   (12 bits, @(ρ (ρ ((ρ ρ) (ρ ρ)))) payload@)
+  * @.zeta@  ('CertZeta'):           @0@ + @0100100110111@   = @"00100100110111"@ (14 bits, @(ζ ((ζ ((ζ ζ) (ζ ζ))) ζ)) payload@)
+  * @.blc@   ('CertBLC'/'CertBLCOpt'): @01@ + @0010@         = @"010010"@         (6 bits, @(λx. x) payload@)
+
+All five prefixes are pairwise prefix-free, self-delimiting (every valid
+combinator tree or BLC term terminates at an exact bit boundary), and valid
+executable terms in their own calculus (@I_basis e ->* e@, preserving WHNF).
 -}
 
-magicIota, magicRho, magicKappa, magicZeta, magicBLC :: BS.ByteString
-magicIota = BS.pack [73, 79, 84, 65] -- "IOTA"
-magicRho = BS.pack [82, 72, 79, 0] -- "RHO\0"
-magicKappa = BS.pack [75, 65, 80, 65] -- "KAPA"
-magicZeta = BS.pack [90, 69, 84, 65] -- "ZETA"
-magicBLC = BS.pack [66, 76, 67, 0] -- "BLC\0"
+idPrefixIota, idPrefixKappa, idPrefixRho, idPrefixZeta, idPrefixBLC :: String
+idPrefixIota = "0011"
+idPrefixKappa = "00010111"
+idPrefixRho = "001010011011"
+idPrefixZeta = "00100100110111"
+idPrefixBLC = "010010"
 
--- | Return the 4-byte binary file magic for a bitstream-producing 'CertMode'.
-certModeMagic :: CertMode -> Maybe BS.ByteString
-certModeMagic = \case
-    CertIota -> Just magicIota
-    CertRho -> Just magicRho
-    CertKappa -> Just magicKappa
-    CertZeta -> Just magicZeta
-    CertBLC -> Just magicBLC
-    CertBLCOpt -> Just magicBLC
+-- | Return the self-evaluating identity-application prefix bits for a bitstream 'CertMode'.
+certModeIdentityPrefix :: CertMode -> Maybe String
+certModeIdentityPrefix = \case
+    CertIota -> Just idPrefixIota
+    CertKappa -> Just idPrefixKappa
+    CertRho -> Just idPrefixRho
+    CertZeta -> Just idPrefixZeta
+    CertBLC -> Just idPrefixBLC
+    CertBLCOpt -> Just idPrefixBLC
     CertSystemT -> Nothing
     CertHilbert -> Nothing
     CertLF -> Nothing
     CertAuto -> Nothing
 
--- | Pack an ASCII @'0'@/@'1'@ bitstream into the 8-byte header + MSB-first binary format.
+-- | Scan one complete prefix binary combinator tree (@0@ = app, @1@ = leaf).
+scanPrefixTreeBits :: String -> Either String (String, String)
+scanPrefixTreeBits = go (1 :: Int) []
+  where
+    go 0 acc rest = Right (reverse acc, rest)
+    go _ _ [] = Left "truncated binary combinator tree"
+    go !need acc ('0' : rest) = go (need + 1) ('0' : acc) rest
+    go !need acc ('1' : rest) = go (need - 1) ('1' : acc) rest
+    go _ _ (c : _) = Left ("invalid bit character in combinator tree: " ++ show c)
+
+-- | Scan one complete Tromp BLC term (@00@ = lam, @01@ = app, @1+0@ = var).
+scanBLCBits :: String -> Either String (String, String)
+scanBLCBits = go (1 :: Int) []
+  where
+    go 0 acc rest = Right (reverse acc, rest)
+    go _ _ [] = Left "truncated BLC bit stream"
+    go !need acc ('0' : '0' : rest) = go need ('0' : '0' : acc) rest
+    go !need acc ('0' : '1' : rest) = go (need + 1) ('1' : '0' : acc) rest
+    go _ _ ('0' : []) = Left "truncated BLC constructor tag"
+    go !need acc ('1' : rest) = scanVar (need - 1) ('1' : acc) rest
+    go _ _ (c : _) = Left ("invalid bit character in BLC bit stream: " ++ show c)
+
+    scanVar !need acc ('1' : rest) = scanVar need ('1' : acc) rest
+    scanVar !need acc ('0' : rest) = go need ('0' : acc) rest
+    scanVar _ _ [] = Left "unterminated unary de Bruijn index in BLC bit stream"
+    scanVar _ _ (c : _) = Left ("invalid bit character in BLC de Bruijn index: " ++ show c)
+
+-- | Pack a complete ASCII @'0'@/@'1'@ bitstream as an identity-framed MSB-first binary file.
 packBitstream :: CertMode -> String -> Either String BS.ByteString
 packBitstream mode bits = do
-    magic <- case certModeMagic mode of
-        Just m -> Right m
+    prefix <- case certModeIdentityPrefix mode of
+        Just p -> Right p
         Nothing -> Left ("--format bin is not supported for --cert=" ++ certModeName mode)
-    (bitCount, payload) <- packBits bits
-    if bitCount <= 0 || toInteger bitCount > toInteger (maxBound :: Word32)
-        then Left ("bitstream length out of Word32 range: " ++ show bitCount)
-        else
-            let w :: Word32
-                w = fromIntegral bitCount
-                lenBytes =
-                    BS.pack
-                        [ fromIntegral (w `shiftR` 24)
-                        , fromIntegral (w `shiftR` 16)
-                        , fromIntegral (w `shiftR` 8)
-                        , fromIntegral w
-                        ]
-             in Right (BS.concat [magic, lenBytes, BS.pack payload])
+    (parsed, trailing) <- case mode of
+        CertBLC -> scanBLCBits bits
+        CertBLCOpt -> scanBLCBits bits
+        _ -> scanPrefixTreeBits bits
+    if not (null trailing)
+        then Left ("trailing bits after complete term: " ++ take 16 trailing)
+        else Right (BS.pack (packMSB (prefix ++ parsed)))
   where
-    packBits :: String -> Either String (Int, [Word8])
-    packBits [] = Left "cannot pack empty bitstream"
-    packBits cs = go 0 7 0 [] cs
+    packMSB :: String -> [Word8]
+    packMSB = go 7 0 []
+      where
+        go !pos !acc accBytes [] =
+            reverse (if pos == 7 then accBytes else acc : accBytes)
+        go !pos !acc accBytes (c : rest) =
+            let acc' = if c == '1' then setBit acc pos else acc
+             in if pos == 0
+                    then go 7 0 (acc' : accBytes) rest
+                    else go (pos - 1) acc' accBytes rest
 
-    go :: Int -> Int -> Word8 -> [Word8] -> String -> Either String (Int, [Word8])
-    go !n !pos !acc accBytes [] =
-        let finalBytes = if pos == 7 then accBytes else acc : accBytes
-         in Right (n, reverse finalBytes)
-    go !n !pos !acc accBytes (c : rest) = do
-        acc' <- case c of
-            '0' -> Right acc
-            '1' -> Right (setBit acc pos)
-            _ -> Left ("invalid bit character in packed bitstream: " ++ show c)
-        if pos == 0
-            then go (n + 1) 7 0 (acc' : accBytes) rest
-            else go (n + 1) (pos - 1) acc' accBytes rest
-
--- | Unpack a binary bitstream, validating magic, length, and zero trailing padding bits.
+-- | Unpack an identity-framed MSB-first binary bitstream, validating prefix, complete term, and zero padding.
 unpackBitstream :: BS.ByteString -> Either String (CertMode, String)
 unpackBitstream bs
-    | BS.length bs < 8 = Left "packed bitstream is shorter than 8-byte header"
+    | BS.null bs = Left "empty packed bitstream"
     | otherwise = do
-        let magic = BS.take 4 bs
-        mode <-
-            if magic == magicIota
-                then Right CertIota
-                else
-                    if magic == magicRho
-                        then Right CertRho
-                        else
-                            if magic == magicKappa
-                                then Right CertKappa
-                                else
-                                    if magic == magicZeta
-                                        then Right CertZeta
-                                        else
-                                            if magic == magicBLC
-                                                then Right CertBLC
-                                                else Left ("unrecognized bitstream magic: " ++ show magic)
-        let w :: Word32
-            w =
-                (fromIntegral (BS.index bs 4) `shiftL` 24)
-                    .|. (fromIntegral (BS.index bs 5) `shiftL` 16)
-                    .|. (fromIntegral (BS.index bs 6) `shiftL` 8)
-                    .|. fromIntegral (BS.index bs 7)
-            bitCount = fromIntegral w :: Int
-            expectedBytes = (bitCount + 7) `div` 8
-            payload = BS.drop 8 bs
-        if bitCount <= 0
-            then Left "packed bitstream declares zero bit length"
+        let allBits = unpackAllBits bs
+        (mode, afterPrefix) <- matchPrefix allBits
+        (payload, pad) <- case mode of
+            CertBLC -> scanBLCBits afterPrefix
+            _ -> scanPrefixTreeBits afterPrefix
+        if length pad >= 8
+            then Left "packed bitstream has unexpected trailing bytes"
             else
-                if BS.length payload /= expectedBytes
-                    then
-                        Left
-                            ( "packed bitstream payload size mismatch: expected "
-                                ++ show expectedBytes
-                                ++ " bytes for "
-                                ++ show bitCount
-                                ++ " bits, got "
-                                ++ show (BS.length payload)
-                            )
-                    else do
-                        let remBits = bitCount `mod` 8
-                        if remBits /= 0
-                            then
-                                let lastByte = BS.index payload (expectedBytes - 1)
-                                    padMask :: Word8
-                                    padMask = (1 `shiftL` (8 - remBits)) - 1
-                                 in if (lastByte .&. padMask) /= 0
-                                        then Left "packed bitstream has non-zero trailing padding bits"
-                                        else Right (mode, unpackBits bitCount payload)
-                            else Right (mode, unpackBits bitCount payload)
+                if any (/= '0') pad
+                    then Left "packed bitstream has non-zero trailing padding bits"
+                    else Right (mode, payload)
   where
-    unpackBits :: Int -> BS.ByteString -> String
-    unpackBits total payload = go 0
+    matchPrefix bits
+        | Just rest <- stripPrefix idPrefixIota bits = Right (CertIota, rest)
+        | Just rest <- stripPrefix idPrefixKappa bits = Right (CertKappa, rest)
+        | Just rest <- stripPrefix idPrefixRho bits = Right (CertRho, rest)
+        | Just rest <- stripPrefix idPrefixZeta bits = Right (CertZeta, rest)
+        | Just rest <- stripPrefix idPrefixBLC bits = Right (CertBLC, rest)
+        | otherwise = Left ("unrecognized identity-framed bitstream prefix: " ++ take 16 bits)
+
+    unpackAllBits :: BS.ByteString -> String
+    unpackAllBits payload = go 0
       where
+        total = BS.length payload * 8
         go !i
             | i >= total = []
             | otherwise =
                 let byte = BS.index payload (i `shiftR` 3)
-                    bitPos = 7 - (i .&. 7)
-                    ch = if testBit byte bitPos then '1' else '0'
+                    ch = if testBit byte (7 - (i .&. 7)) then '1' else '0'
                  in ch : go (i + 1)

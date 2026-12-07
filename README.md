@@ -104,7 +104,7 @@ dup (+W)        ρ  (BCIW / IJ,  ≥ 1)  ───────▶   ι  (BCIWK /
 
 See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), packed binary bitstreams (`--format bin` for `.iota`, `.rho`, `.kappa`, `.zeta`, `.blc`), and the full bibliography.
 
-`dhcore-comb --format bin` writes packed binary bitstreams (4-byte magic `"IOTA"`, `"RHO\0"`, `"KAPA"`, `"ZETA"`, or `"BLC\0"`, 4-byte big-endian `Word32` bit count, and MSB-first packed bytes). `scripts/render-htree.hs` renders packed binary or ASCII `.iota`/`.rho`/`.kappa`/`.zeta` files directly to standalone H-tree SVGs using only `base` and `bytestring`:
+`dhcore-comb --format bin` writes native self-evaluating identity-framed binary bitstreams (`I_basis payload`, MSB-first zero-padded, with no ASCII magic and no length header): `0011` for `.iota`, `00010111` for `.kappa`, `001010011011` for `.rho`, `00100100110111` for `.zeta`, and `010010` for `.blc`. Every packed file is a valid executable term in its own calculus (`I_basis e ->* e`). `scripts/render-htree.hs` renders identity-framed binary or ASCII `.iota`/`.rho`/`.kappa`/`.zeta` files directly to standalone H-tree SVGs using only `base` and `bytestring` (stripping the outer `I_basis` marker by default; pass `--keep-marker` to draw the full framed tree):
 
 ```sh
 _build/dhcore-comb --cert=iota --format bin --entry tagTwo -o tagTwo.iota DepTag.checked.ohs

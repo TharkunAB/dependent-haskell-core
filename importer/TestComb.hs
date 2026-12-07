@@ -44,7 +44,7 @@ import DHCoreHost.BLC (
     CertMode (..),
     bitsToString,
     blcStats,
-    certModeMagic,
+    certModeIdentityPrefix,
     classifyBLCTier,
     encodeBLCString,
     evalBLC,
@@ -741,29 +741,38 @@ testBLCAndCertificates = do
     (rhoWBits, nRhoW) <- assertRight "lower W to Rosser rho" (lowerToOnePointBits CertRho wTerm)
     (rhoYBits, nRhoY) <- assertRight "lower Y_Tromp to Rosser rho" (lowerToOnePointBits CertRho yTrompBLC)
     assert "one-point basis bit lengths > 0" (nZeta > 0 && nKappa > 0 && nRhoW > 0 && nRhoY > 0)
-    -- Packed binary bitstream round-trips (.iota, .rho, .kappa, .zeta, .blc)
-    let checkBinRoundTrip label mode expectedMode expectedMagic asciiBits = do
-            assert (label ++ " magic matches") (certModeMagic mode == Just expectedMagic)
+    -- Identity-framed self-evaluating binary bitstream round-trips (.iota, .rho, .kappa, .zeta, .blc)
+    let checkBinRoundTrip label mode expectedMode expectedPrefix asciiBits = do
+            assert (label ++ " identity prefix matches") (certModeIdentityPrefix mode == Just expectedPrefix)
             packed <- assertRight (label ++ " packBitstream") (packBitstream mode asciiBits)
-            let expectedLen = 8 + (length asciiBits + 7) `div` 8
+            let expectedLen = (length expectedPrefix + length asciiBits + 7) `div` 8
             assert (label ++ " packed byte length") (BS.length packed == expectedLen)
-            assert (label ++ " magic prefix") (BS.take 4 packed == expectedMagic)
             (gotMode, gotBits) <- assertRight (label ++ " unpackBitstream") (unpackBitstream packed)
             assert (label ++ " unpacked mode") (gotMode == expectedMode)
             assert (label ++ " bit-for-bit equality") (gotBits == asciiBits)
-    checkBinRoundTrip ".iota (S)" CertIota CertIota (BS.pack [73, 79, 84, 65]) (encodeIotaBits iotaS)
-    checkBinRoundTrip ".iota (1-bit leaf)" CertIota CertIota (BS.pack [73, 79, 84, 65]) "1"
-    checkBinRoundTrip ".iota (8-bit boundary)" CertIota CertIota (BS.pack [73, 79, 84, 65]) "01010101"
-    checkBinRoundTrip ".rho (W)" CertRho CertRho (BS.pack [82, 72, 79, 0]) rhoWBits
-    checkBinRoundTrip ".rho (Y_Tromp)" CertRho CertRho (BS.pack [82, 72, 79, 0]) rhoYBits
-    checkBinRoundTrip ".kappa (K)" CertKappa CertKappa (BS.pack [75, 65, 80, 65]) kappaBits
-    checkBinRoundTrip ".zeta (id)" CertZeta CertZeta (BS.pack [90, 69, 84, 65]) zetaBits
-    checkBinRoundTrip ".blc (Y_Tromp)" CertBLC CertBLC (BS.pack [66, 76, 67, 0]) yBits
-    checkBinRoundTrip ".blc-opt (Y_Tromp)" CertBLCOpt CertBLC (BS.pack [66, 76, 67, 0]) yBits
+    checkBinRoundTrip ".iota (S)" CertIota CertIota "0011" (encodeIotaBits iotaS)
+    checkBinRoundTrip ".iota (1-bit leaf)" CertIota CertIota "0011" "1"
+    checkBinRoundTrip ".iota (I itself)" CertIota CertIota "0011" (encodeIotaBits iotaI)
+    checkBinRoundTrip ".rho (W)" CertRho CertRho "001010011011" rhoWBits
+    checkBinRoundTrip ".rho (Y_Tromp)" CertRho CertRho "001010011011" rhoYBits
+    checkBinRoundTrip ".kappa (K)" CertKappa CertKappa "00010111" kappaBits
+    checkBinRoundTrip ".zeta (id)" CertZeta CertZeta "00100100110111" zetaBits
+    checkBinRoundTrip ".blc (Y_Tromp)" CertBLC CertBLC "010010" yBits
+    checkBinRoundTrip ".blc-opt (Y_Tromp)" CertBLCOpt CertBLC "010010" yBits
+    -- Verify exact packed byte payloads (0011 + 1 -> 0x38; 0011 + 011 -> 0x36; 010010 + 0010 -> 0x48, 0x80)
+    assert "packed .iota leaf byte == [0x38]" (packBitstream CertIota "1" == Right (BS.pack [0x38]))
+    assert "packed .iota I byte == [0x36]" (packBitstream CertIota "011" == Right (BS.pack [0x36]))
+    assert "packed .blc id bytes == [0x48, 0x80]" (packBitstream CertBLC "0010" == Right (BS.pack [0x48, 0x80]))
+    assert "packed .kappa K prefix byte == 0x17" (fmap (BS.take 1) (packBitstream CertKappa kappaBits) == Right (BS.pack [0x17]))
     assert "packBitstream rejects CertAuto" (either (const True) (const False) (packBitstream CertAuto "1"))
-    assert "unpackBitstream rejects truncated header" (either (const True) (const False) (unpackBitstream (BS.pack [73, 79, 84])))
-    assert "unpackBitstream rejects unknown magic" (either (const True) (const False) (unpackBitstream (BS.pack [88, 88, 88, 88, 0, 0, 0, 1, 128])))
-    assert "unpackBitstream rejects non-zero trailing pad" (either (const True) (const False) (unpackBitstream (BS.pack [73, 79, 84, 65, 0, 0, 0, 1, 129])))
+    assert "packBitstream rejects incomplete combinator tree" (either (const True) (const False) (packBitstream CertIota "01"))
+    assert "packBitstream rejects trailing combinator bits" (either (const True) (const False) (packBitstream CertIota "0111"))
+    assert "packBitstream rejects truncated BLC term" (either (const True) (const False) (packBitstream CertBLC "001"))
+    assert "unpackBitstream rejects empty bytestring" (either (const True) (const False) (unpackBitstream BS.empty))
+    assert "unpackBitstream rejects unknown prefix" (either (const True) (const False) (unpackBitstream (BS.pack [0xFF])))
+    assert "unpackBitstream rejects truncated tree" (either (const True) (const False) (unpackBitstream (BS.pack [0x30])))
+    assert "unpackBitstream rejects non-zero trailing pad" (either (const True) (const False) (unpackBitstream (BS.pack [0x39])))
+    assert "unpackBitstream rejects extra trailing zero byte" (either (const True) (const False) (unpackBitstream (BS.pack [0x38, 0x00])))
     assert "K rejected by zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta kTerm))
     assert "K rejected by rho" (either (const True) (const False) (lowerToOnePointBits CertRho kTerm))
     assert "W rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa wTerm))

@@ -6,13 +6,15 @@
 (@.iota@, @.rho@, @.kappa@, @.zeta@).
 
 Uses only GHC boot packages (@base@ and @bytestring@) with zero repository
-source imports. Reads packed binary bitstreams (4-byte magic @"IOTA"@,
-@"RHO\0"@, @"KAPA"@, or @"ZETA"@ + 4-byte big-endian 'Word32' bit count +
-MSB-first packed bytes) and plain ASCII prefix bitstreams (@'0'@/@'1'@ or
-Barker @'*'@/@'i'@).
+source imports. Reads self-evaluating identity-framed binary bitstreams
+(@I_basis payload@: @0011@ for @ι@, @00010111@ for @κ@, @001010011011@ for
+@ρ@, @00100100110111@ for @ζ@, MSB-first zero-padded), legacy 12-byte @"IOTA"@
+binary streams, and plain ASCII prefix bitstreams (@'0'@/@'1'@ or Barker
+@'*'@/@'i'@). By default strips the outer @I_basis@ framing marker before
+rendering; pass @--keep-marker@ to render the full self-evaluating tree.
 
 Usage:
-  @runhaskell -package-env=- scripts/render-htree.hs INPUT.{iota,rho,kappa,zeta} [-o OUT.svg] [--size 800] [--theme light|dark]@
+  @runhaskell -package-env=- scripts/render-htree.hs INPUT.{iota,rho,kappa,zeta} [-o OUT.svg] [--size 800] [--theme light|dark] [--keep-marker]@
 -}
 module Main (main) where
 
@@ -39,6 +41,7 @@ data Opts = Opts
     , optOutput :: !(Maybe FilePath)
     , optSize :: !Double
     , optTheme :: !Theme
+    , optKeepMarker :: !Bool
     }
 
 data Palette = Palette
@@ -58,13 +61,13 @@ viewBoxSize = 260.0
 viewBoxPad = 12.0
 
 usage :: String
-usage = "usage: runhaskell -package-env=- scripts/render-htree.hs INPUT.{iota,rho,kappa,zeta} [-o OUT.svg] [--size 800] [--theme light|dark]"
+usage = "usage: runhaskell -package-env=- scripts/render-htree.hs INPUT.{iota,rho,kappa,zeta} [-o OUT.svg] [--size 800] [--theme light|dark] [--keep-marker]"
 
 dieMsg :: String -> IO a
 dieMsg msg = hPutStrLn stderr ("render-htree: " ++ msg) >> exitFailure
 
 parseArgs :: [String] -> Either String Opts
-parseArgs = go (Opts Nothing Nothing 800.0 ThemeLight)
+parseArgs = go (Opts Nothing Nothing 800.0 ThemeLight False)
   where
     go o [] = Right o
     go _ ["-o"] = Left "missing path for -o"
@@ -78,6 +81,7 @@ parseArgs = go (Opts Nothing Nothing 800.0 ThemeLight)
         "light" -> go o{optTheme = ThemeLight} rest
         "dark" -> go o{optTheme = ThemeDark} rest
         _ -> Left ("invalid --theme: " ++ t ++ " (expected light|dark)")
+    go o ("--keep-marker" : rest) = go o{optKeepMarker = True} rest
     go o (arg : rest)
         | Just s <- stripPrefix "--size=" arg = go o ("--size" : s : rest)
         | Just t <- stripPrefix "--theme=" arg = go o ("--theme" : t : rest)
@@ -85,12 +89,17 @@ parseArgs = go (Opts Nothing Nothing 800.0 ThemeLight)
         | Nothing <- optInput o = go o{optInput = Just arg} rest
         | otherwise = Left ("unexpected extra argument: " ++ arg)
 
-magicIota, magicRho, magicKappa, magicZeta, magicBLC :: BS.ByteString
-magicIota = BS.pack [73, 79, 84, 65]
-magicRho = BS.pack [82, 72, 79, 0]
-magicKappa = BS.pack [75, 65, 80, 65]
-magicZeta = BS.pack [90, 69, 84, 65]
-magicBLC = BS.pack [66, 76, 67, 0]
+-- | Self-evaluating identity prefixes (pairwise prefix-free).
+idPrefixIota, idPrefixKappa, idPrefixRho, idPrefixZeta, idPrefixBLC :: String
+idPrefixIota = "0011"
+idPrefixKappa = "00010111"
+idPrefixRho = "001010011011"
+idPrefixZeta = "00100100110111"
+idPrefixBLC = "010010"
+
+legacyMagicIota, legacyMagicBLC :: BS.ByteString
+legacyMagicIota = BS.pack [73, 79, 84, 65] -- "IOTA"
+legacyMagicBLC = BS.pack [66, 76, 67, 0] -- "BLC\0"
 
 basisFromPath :: FilePath -> Basis
 basisFromPath path
@@ -128,53 +137,108 @@ readBE32 bs off =
         .|. (fromIntegral (BS.index bs (off + 2)) `shiftL` 8)
         .|. fromIntegral (BS.index bs (off + 3))
 
-decodePayload :: Int -> BS.ByteString -> Either String String
-decodePayload bitCount payload
-    | bitCount <= 0 = Left "packed bitstream declares zero bit length"
-    | BS.length payload /= expectedBytes =
-        Left ("packed bitstream size mismatch: expected " ++ show expectedBytes ++ " bytes, got " ++ show (BS.length payload))
-    | remBits /= 0 && (BS.index payload (expectedBytes - 1) .&. padMask) /= 0 =
-        Left "packed bitstream has non-zero trailing padding bits"
-    | otherwise = Right (unpack 0)
+unpackAllBits :: BS.ByteString -> String
+unpackAllBits payload = go 0
   where
-    expectedBytes = (bitCount + 7) `div` 8
-    remBits = bitCount `mod` 8
-    padMask :: Word8
-    padMask = (1 `shiftL` (8 - remBits)) - 1
-    unpack !i
-        | i >= bitCount = []
+    total = BS.length payload * 8
+    go !i
+        | i >= total = []
         | otherwise =
             let byte = BS.index payload (i `shiftR` 3)
                 ch = if testBit byte (7 - (i .&. 7)) then '1' else '0'
-             in ch : unpack (i + 1)
+             in ch : go (i + 1)
 
-decodeInput :: FilePath -> BS.ByteString -> Either String (Basis, String)
-decodeInput path raw
-    | BS.length raw >= 4 && magic == magicBLC =
-        Left "BLC bitstreams encode de Bruijn lambda terms, not binary combinator H-trees"
-    | Just basis <- matchMagic = unpackBinary basis
-    | otherwise = do
+scanPrefixTree :: String -> Either String (String, String)
+scanPrefixTree = go (1 :: Int) []
+  where
+    go 0 acc rest = Right (reverse acc, rest)
+    go _ _ [] = Left "truncated binary combinator tree"
+    go !need acc ('0' : rest) = go (need + 1) ('0' : acc) rest
+    go !need acc ('1' : rest) = go (need - 1) ('1' : acc) rest
+    go _ _ (c : _) = Left ("unexpected bit: " ++ show c)
+
+scanBLCTerm :: String -> Either String (String, String)
+scanBLCTerm = go (1 :: Int) []
+  where
+    go 0 acc rest = Right (reverse acc, rest)
+    go _ _ [] = Left "truncated BLC bit stream"
+    go !need acc ('0' : '0' : rest) = go need ('0' : '0' : acc) rest
+    go !need acc ('0' : '1' : rest) = go (need + 1) ('1' : '0' : acc) rest
+    go _ _ ('0' : []) = Left "truncated BLC constructor tag"
+    go !need acc ('1' : rest) = scanVar (need - 1) ('1' : acc) rest
+    go _ _ (c : _) = Left ("unexpected bit: " ++ show c)
+
+    scanVar !need acc ('1' : rest) = scanVar need ('1' : acc) rest
+    scanVar !need acc ('0' : rest) = go need ('0' : acc) rest
+    scanVar _ _ [] = Left "unterminated BLC variable"
+    scanVar _ _ (c : _) = Left ("unexpected bit: " ++ show c)
+
+isAsciiBitByte :: Word8 -> Bool
+isAsciiBitByte w =
+    w == 48 -- '0'
+        || w == 49 -- '1'
+        || w == 42 -- '*'
+        || w == 105 -- 'i'
+        || w == 73 -- 'I'
+        || w == 32 -- ' '
+        || w == 9 -- '\t'
+        || w == 10 -- '\n'
+        || w == 13 -- '\r'
+
+decodeLegacyIota12 :: BS.ByteString -> Either String (Basis, String)
+decodeLegacyIota12 raw =
+    let bitCount = fromIntegral (readBE32 raw 8) :: Int
+        expectedBytes = (bitCount + 7) `div` 8
+        payload = BS.drop 12 raw
+        remBits = bitCount `mod` 8
+        padMask :: Word8
+        padMask = (1 `shiftL` (8 - remBits)) - 1
+     in if bitCount <= 0
+            then Left "legacy IOTA bitstream declares zero bit length"
+            else
+                if BS.length payload /= expectedBytes
+                    then Left "legacy IOTA bitstream payload size mismatch"
+                    else
+                        if remBits /= 0 && (BS.index payload (expectedBytes - 1) .&. padMask) /= 0
+                            then Left "legacy IOTA bitstream has non-zero trailing padding bits"
+                            else Right (BasisIota, take bitCount (unpackAllBits payload))
+
+decodeInput :: Bool -> FilePath -> BS.ByteString -> Either String (Basis, String)
+decodeInput keepMarker path raw
+    | BS.null raw = Left "empty bitstream"
+    | BS.length raw >= 4 && BS.take 4 raw == legacyMagicBLC =
+        Left blcErr
+    | Just blcRest <- stripPrefix idPrefixBLC allBits
+    , Right (_, pad) <- scanBLCTerm blcRest
+    , length pad < 8 && all (== '0') pad =
+        Left blcErr
+    | Right ok <- decodeIdentityFramed = Right ok
+    | BS.length raw >= 12 && BS.take 4 raw == legacyMagicIota && readBE32 raw 4 == 0 =
+        decodeLegacyIota12 raw
+    | BS.all isAsciiBitByte raw = do
         bits <- parseAscii (BSC.unpack raw)
         Right (basisFromPath path, bits)
+    | otherwise = decodeIdentityFramed
   where
-    magic = BS.take 4 raw
-    matchMagic
-        | BS.length raw < 4 = Nothing
-        | magic == magicIota = Just BasisIota
-        | magic == magicRho = Just BasisRho
-        | magic == magicKappa = Just BasisKappa
-        | magic == magicZeta = Just BasisZeta
-        | otherwise = Nothing
+    blcErr = "BLC bitstreams encode de Bruijn lambda terms, not binary combinator H-trees"
+    allBits = unpackAllBits raw
 
-    unpackBinary basis
-        | BS.length raw < 8 = Left "packed bitstream is shorter than 8-byte header"
-        | w32 == 0 && basis == BasisIota && BS.length raw >= 12 =
-            -- Accept legacy 12-byte uint64 IOTA header from scripts/emit-iota.sh.
-            decodePayload (fromIntegral (readBE32 raw 8)) (BS.drop 12 raw) >>= \bits -> Right (basis, bits)
-        | otherwise =
-            decodePayload (fromIntegral w32) (BS.drop 8 raw) >>= \bits -> Right (basis, bits)
-      where
-        w32 = readBE32 raw 4
+    decodeIdentityFramed = do
+        (basis, prefix, afterPrefix) <- matchPrefix allBits
+        (payload, pad) <- scanPrefixTree afterPrefix
+        if length pad >= 8
+            then Left "packed bitstream has unexpected trailing bytes"
+            else
+                if any (/= '0') pad
+                    then Left "packed bitstream has non-zero trailing padding bits"
+                    else Right (basis, if keepMarker then prefix ++ payload else payload)
+
+    matchPrefix bits
+        | Just rest <- stripPrefix idPrefixIota bits = Right (BasisIota, idPrefixIota, rest)
+        | Just rest <- stripPrefix idPrefixKappa bits = Right (BasisKappa, idPrefixKappa, rest)
+        | Just rest <- stripPrefix idPrefixRho bits = Right (BasisRho, idPrefixRho, rest)
+        | Just rest <- stripPrefix idPrefixZeta bits = Right (BasisZeta, idPrefixZeta, rest)
+        | otherwise = Left "unrecognized binary bitstream prefix (expected identity-framed .iota/.kappa/.rho/.zeta or ASCII bits)"
 
     parseAscii :: String -> Either String String
     parseAscii [] = Right []
@@ -322,7 +386,7 @@ main = do
     opts <- either (\e -> dieMsg (e ++ "\n" ++ usage)) pure (parseArgs args)
     inPath <- maybe (dieMsg ("missing INPUT\n" ++ usage)) pure (optInput opts)
     raw <- if inPath == "-" then BS.getContents else BS.readFile inPath
-    (basis, bits) <- either dieMsg pure (decodeInput inPath raw)
+    (basis, bits) <- either dieMsg pure (decodeInput (optKeepMarker opts) inPath raw)
     tree <- either dieMsg pure (parseTree bits)
     let svg = renderSvg basis (optTheme opts) (optSize opts) tree
     case optOutput opts of
