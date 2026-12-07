@@ -102,7 +102,14 @@ dup (+W)        ρ  (BCIW / IJ,  ≥ 1)  ───────▶   ι  (BCIWK /
 | `hilbert` | — | Flat-step Hilbert / MM0 DAG certificate | Classifies `.ohs` entries and verifies kernel Hilbert/CD certificates; full `HasType -> Hilbert` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
 | `lf` | — | Compact Edinburgh LF / $\lambda\Pi$-modulo certificate | Reports `.ohs` `BLC-opt` size and verifies kernel LF certificates; full `.ohs` `HasType -> LF` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
 
-See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), and the full bibliography.
+See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), packed binary bitstreams (`--format bin` for `.iota`, `.rho`, `.kappa`, `.zeta`, `.blc`), and the full bibliography.
+
+`dhcore-comb --format bin` writes packed binary bitstreams (4-byte magic `"IOTA"`, `"RHO\0"`, `"KAPA"`, `"ZETA"`, or `"BLC\0"`, 4-byte big-endian `Word32` bit count, and MSB-first packed bytes). `scripts/render-htree.hs` renders packed binary or ASCII `.iota`/`.rho`/`.kappa`/`.zeta` files directly to standalone H-tree SVGs using only `base` and `bytestring`:
+
+```sh
+_build/dhcore-comb --cert=iota --format bin --entry tagTwo -o tagTwo.iota DepTag.checked.ohs
+runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --size 800 --theme light
+```
 
 ## Architecture
 
@@ -196,8 +203,8 @@ _build/dhcore-check --show-assumptions --write-checked DepTag.checked.ohs DepTag
 _build/dhcore-check --inspect DepTag.checked.ohs
 
 # 4. Lower a verified binding to Tromp BLC-opt or inspect the auto-selected tier
-_build/dhcore-comb --cert=blc-opt --entry deepTwo DepTag.checked.ohs
-_build/dhcore-comb --cert=auto --entry deepTwo DepTag.checked.ohs
+_build/dhcore-comb --cert=blc-opt --entry tagTwo DepTag.checked.ohs
+_build/dhcore-comb --cert=auto --entry tagTwo DepTag.checked.ohs
 ```
 
 Using an installed Cabal package database (with `dependent-base`, `dependent-math`, and `dependent-transformers`):

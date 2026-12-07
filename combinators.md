@@ -619,6 +619,13 @@ without combinator-abstraction blowup: `00` for `λ`, `01` for application, and
 | `--cert=lf` | Compact $\lambda\Pi$ / LF certificate | Reports `.ohs` `BLC-opt` witness & verifies kernel LF format certificates (full `.ohs` `HasType -> LF` exporter planned in `PLAN.md`) |
 | `--cert=auto` | Stratified mix-and-match per-binding selector | Classifies each `.ohs` binding to strongest tier (`ζ` → `κ` → `ρ` → `BLC-opt` / default `ι`) |
 
+**Packed binary bitstreams (`--format bin`) and standalone H-tree SVG rendering:** Pass `--format bin` with `--cert=iota|rho|kappa|zeta|blc|blc-opt` to emit a packed binary file (`.iota`, `.rho`, `.kappa`, `.zeta`, `.blc`): 4-byte magic (`"IOTA"`, `"RHO\0"`, `"KAPA"`, `"ZETA"`, or `"BLC\0"`), 4-byte big-endian `Word32` bit count, and MSB-first packed bytes (`1` bit per node, zero-padded in the final byte). `scripts/render-htree.hs` reads packed binary or ASCII `.iota`/`.rho`/`.kappa`/`.zeta` files with only GHC boot packages (`base`, `bytestring`) and writes a standalone H-tree SVG:
+
+```sh
+_build/dhcore-comb --cert=iota --format bin --entry tagTwo -o tagTwo.iota DepTag.checked.ohs
+runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --size 800 --theme light
+```
+
 ### 7.7 Exact measured bit-size comparison (`BLC` vs `BLC-opt` vs Barker `ι` vs MicroHs `.comb`)
 
 Measured directly from the verified kernel (`test/DepHilbert.hs`) and the
