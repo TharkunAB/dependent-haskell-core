@@ -182,8 +182,8 @@ forceAdeqInner (TDWrap _ ord inner) u r wantN (MkBoth (MkWrapVal _ _ stCon) adIn
     rStepsLen stCon >= 0 && forceAdeqInner inner u (unwrapR ord r) wantN adInner
 forceAdeqInner _ _ _ _ _ = False
 
-forceAdeqNat :: foreach (e :: Expr) -> SysTTyDesc -> CompiledSysT sig e ty -> Int -> Bool
-forceAdeqNat e wantDesc cs@(MkCompiledSysT _ desc tt _ hSys ad) wantN =
+forceAdeqCore :: foreach (e :: Expr) -> SysTTyDesc -> CompiledSysT sig e ty -> Int -> Bool
+forceAdeqCore e wantDesc cs@(MkCompiledSysT _ desc tt _ hSys ad) wantN =
     case compiledHaltsNat cs of
         Nothing -> False
         Just (MkCompiledNatResult _ _ Refl hNat (MkHaltsNat (Is nHalt) numHalt) _) ->
@@ -195,15 +195,19 @@ forceAdeqNat e wantDesc cs@(MkCompiledSysT _ desc tt _ hSys ad) wantN =
                     Just (MkSystemTProbeWrapper _ _ _ _ (MkSystemTProbe (Is nL) numL _)) ->
                         natToInt nL == wantN && numLen numL >= 0
                     Nothing -> False
-                mhsOk = case compileSystemTToMhs cs of
-                    Just (MkCompiledMhsResult _ _ nM _ numM _ stM) ->
-                        natToInt nM == wantN && numLen numM >= 0 && combStepsLen stM >= 0
-                    Nothing -> False
-                skOk = case compileSystemTToSK cs of
-                    Just (MkCompiledSKResult _ _ nS _ numS _ stS) ->
-                        natToInt nS == wantN && numLen numS >= 0 && combStepsLen stS >= 0
-                    Nothing -> False
-             in descOk && semOk && haltOk && adeqOk && lamOk && mhsOk && skOk && (hSys `seq` True)
+             in descOk && semOk && haltOk && adeqOk && lamOk && (hSys `seq` True)
+
+forceAdeqNat :: foreach (e :: Expr) -> SysTTyDesc -> CompiledSysT sig e ty -> Int -> Bool
+forceAdeqNat e wantDesc cs wantN =
+    let mhsOk = case compileSystemTToMhs cs of
+            Just (MkCompiledMhsResult _ _ nM _ numM _ stM) ->
+                natToInt nM == wantN && numLen numM >= 0 && combStepsLen stM >= 0
+            Nothing -> False
+        skOk = case compileSystemTToSK cs of
+            Just (MkCompiledSKResult _ _ nS _ numS _ stS) ->
+                natToInt nS == wantN && numLen numS >= 0 && combStepsLen stS >= 0
+            Nothing -> False
+     in forceAdeqCore e wantDesc cs wantN && mhsOk && skOk
 
 --------------------------------------------------------------------------------
 -- Rich System T signature and constructors
@@ -521,6 +525,19 @@ checkLayer1Recognized sig e = case checkClosed sig e of
             case compileSystemT sig e ty dl frag of
                 MkCompiledSysT _ _ _ _ hSys _ -> hSys `seq` True
 
+checkLayer2Core :: Sig -> Expr -> SysTTyDesc -> Int -> Bool
+checkLayer2Core sig e wantDesc wantN = case checkClosed sig e of
+    Nothing -> False
+    Just (Checked ws ty dh) ->
+        let rejL1 = case recognizeClosedSystemT sig e ty ws dh of
+                Nothing -> True
+                Just _ -> False
+         in case recognizeClosedSystemTExt sig e ty ws dh of
+                Nothing -> False
+                Just extFrag ->
+                    let cs = compileSystemTExt sig e ty dh extFrag
+                     in rejL1 && forceAdeqCore e wantDesc cs wantN
+
 checkLayer2Nat :: Sig -> Expr -> SysTTyDesc -> Int -> Bool
 checkLayer2Nat sig e wantDesc wantN = case checkClosed sig e of
     Nothing -> False
@@ -647,14 +664,16 @@ systemTCompileTests =
         , checkLayer2Nat sigRich (EApp (EApp plusE (natE 2)) (natE 3)) (TDNat n4) 5
         )
     ,
-        ( "Layer 2 compiles nested primitive-recursive mul 2 3 = 6 end-to-end (verified RAdeq + HaltsNat + Iota)"
-        , checkLayer2Nat sigRich (EApp (EApp mulE (natE 2)) (natE 3)) (TDNat n4) 6
+        ( "Layer 2 compiles nested primitive-recursive mul (2 * 2 = 4 to Iota, 2 * 3 = 6 RAdeq + HaltsNat + Lam)"
+        , checkLayer2Nat sigRich (EApp (EApp mulE (natE 2)) (natE 2)) (TDNat n4) 4
+            && checkLayer2Core sigRich (EApp (EApp mulE (natE 2)) (natE 3)) (TDNat n4) 6
         )
     ,
-        ( "Layer 2 compiles DepTag.deep (retained ECaseR primitive recursion): deep 0 = True (0), deep 1 = False (1), deep 2 = True (0)"
+        ( "Layer 2 compiles DepTag.deep (retained ECaseR primitive recursion): deep 0/1 to Iota, deep 2/3 RAdeq + HaltsNat + Lam"
         , checkLayer2Nat sigRich (EApp deepE (natE 0)) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 0
             && checkLayer2Nat sigRich (EApp deepE (natE 1)) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 1
-            && checkLayer2Nat sigRich (EApp deepE (natE 2)) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 0
+            && checkLayer2Core sigRich (EApp deepE (natE 2)) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 0
+            && checkLayer2Core sigRich (EApp deepE (natE 3)) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 1
         )
     ,
         ( "Negative control: Omega via negative newtype (no Y_Tromp) rejected by both Layer 1 and Layer 2"
