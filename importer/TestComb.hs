@@ -25,12 +25,24 @@ import Control.Monad (unless, when)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb (compileIota, compileIotaHalt, compileIotaTotal, compileMhs)
 import DHCore.Dep.Comb.BLCSyntax (compileBLC, compileBLCOpt)
+import qualified DHCore.Dep.Comb.Lambda as KLambda
+import qualified DHCore.Dep.Comb.Syntax as KCombSyntax
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
+import DHCore.Dep.Hilbert.LF (sigHilbertLF)
+import DHCore.Dep.Hilbert.LFDag (dagHilbertExample, dagHilbertExampleTy)
 import DHCore.Dep.Hilbert.LFDagSyntax (checkLFDag, decodeLFDagBits, encodeLFDagBits)
-import DHCore.Dep.Hilbert.LFReflect (CoreJudgment (..), coreSig, encodeJudgment)
+import DHCore.Dep.Hilbert.LFReflect (
+    CoreJudgment (..),
+    coreDagIdExample,
+    coreDagIdJudgment,
+    coreDagIdSig,
+    coreSig,
+    encodeJudgment,
+ )
+import DHCore.Dep.Hilbert.LFSyntax (LFFam (..), LFSig (..))
 import DHCore.Dep.Hilbert.Syntax (HTerm (..))
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
@@ -116,11 +128,19 @@ import DHCoreHost.Iota (
  )
 import DHCoreHost.LFDagExport (
     LFDagReport (..),
+    applyCheckLFDagCombPre,
+    encodeBitsBLC,
+    encodeLFDagBLC,
+    encodeLFFamBLC,
+    encodeLFSigBLC,
     exportAndVerifyOhsEntry,
     exportHasTypeToLFDag,
     formatLFDagReport,
+    precompileLFSigComb,
     tamperLFDagDropLast,
+    tamperLFDagMutateFirstRule,
     tamperLFDagMutateRule,
+    unpackCheckLFDagBLC,
  )
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
@@ -920,108 +940,296 @@ testOhsEntry path entryName = do
             ++ ")"
         )
 
-parseOhsArgs :: [String] -> IO [(FilePath, String)]
-parseOhsArgs [] = pure []
-parseOhsArgs ("--ohs" : path : entry : rest) = ((path, entry) :) <$> parseOhsArgs rest
-parseOhsArgs bad = do
-    hPutStrLn stderr ("unexpected arguments: " ++ unwords bad)
-    exitFailure
+data BootSpec = BootSpec
+    { bsCheckBlc :: !FilePath
+    , bsCheckBitsBlc :: !FilePath
+    , bsCheckBundle :: !FilePath
+    , bsTargetOhs :: !FilePath
+    , bsTargetEntry :: !String
+    , bsEmitCombDir :: !(Maybe FilePath)
+    }
+
+testLFDagBoot :: Bool -> BootSpec -> IO ()
+testLFDagBoot fastBoot bs = do
+    let fuel = 50000000
+    checkBlcBytes <- BS.readFile (bsCheckBlc bs)
+    checkBitsBlcBytes <- BS.readFile (bsCheckBitsBlc bs)
+    checkBlcTerm <- assertRight ("unpackCheckLFDagBLC " ++ bsCheckBlc bs) (unpackCheckLFDagBLC checkBlcBytes)
+    checkBitsBlcTerm <- assertRight ("unpackCheckLFDagBLC " ++ bsCheckBitsBlc bs) (unpackCheckLFDagBLC checkBitsBlcBytes)
+    checkOhs <- readOhsFile (bsCheckBundle bs) >>= assertRight ("readOhsFile " ++ bsCheckBundle bs)
+    (_, checkEnv) <- assertRight ("checkLinkedOhs " ++ bsCheckBundle bs) (checkLinkedOhs True False False [] checkOhs)
+    let qualCheck = ohsModuleName checkOhs ++ ".checkLFDag"
+        checkEntryName =
+            if qualCheck `elem` [ceName e | e <- checkedEnvEntries checkEnv]
+                then qualCheck
+                else "checkLFDag"
+    (_, checkRTerm) <- assertRight ("compileCheckedEntry " ++ checkEntryName) (compileCheckedEntry checkEnv checkEntryName)
+    checkCombExpr <-
+        assertRight
+            ("verified compileMhs " ++ checkEntryName)
+            (fromKernelCombTerm (KCombSyntax.compileOpt (KLambda.rtermToLam (checkedEnvSig checkEnv) checkRTerm)))
+    let runBlcCase label sigBlc dag target want = do
+            let term = BLApp (BLApp (BLApp checkBlcTerm sigBlc) (encodeLFDagBLC dag)) (encodeLFFamBLC target)
+            (got, steps) <- assertRight (label ++ " checkLFDag.blc") (readBLCBool fuel term)
+            assert (label ++ " checkLFDag.blc == " ++ show want ++ " (got " ++ show got ++ ")") (got == Just want)
+            pure steps
+        runBitsCase label sigBlc bits target want = do
+            let term = BLApp (BLApp (BLApp checkBitsBlcTerm sigBlc) (encodeBitsBLC bits)) (encodeLFFamBLC target)
+            (got, steps) <- assertRight (label ++ " checkLFDagBits.blc") (readBLCBool fuel term)
+            assert (label ++ " checkLFDagBits.blc == " ++ show want ++ " (got " ++ show got ++ ")") (got == Just want)
+            pure steps
+        emitCombOnly label sigC dag target mOutFile = do
+            applied <- assertRight (label ++ " applyCheckLFDagCombPre") (applyCheckLFDagCombPre checkCombExpr sigC dag target)
+            case (bsEmitCombDir bs, mOutFile) of
+                (Just dir, Just fname) -> do
+                    combPrint <- assertRight (label ++ " emitCombV84PrintExpr") (emitCombV84PrintExpr "main" applied)
+                    writeFile (dir ++ "/" ++ fname) (combPrint ++ "\n")
+                _ -> pure ()
+            pure applied
+        runCombCase label sigC dag target want mOutFile = do
+            applied <- emitCombOnly label sigC dag target mOutFile
+            let cm = CombModule "main" [("main", applied)]
+            (got, steps) <- assertRight (label ++ " readCombBool") (readCombBool fuel cm)
+            assert (label ++ " checkLFDag.comb == " ++ show want ++ " (got " ++ show got ++ ")") (got == Just want)
+            pure steps
+    -- 1. Hilbert LF example (2 nodes)
+    let sigHilbAtom = case sigHilbertLF of
+            MkLFSig fk ods eqs -> MkLFSig fk (ods ++ [LFCon Zero]) eqs
+        sigHilbBlc = encodeLFSigBLC sigHilbAtom
+        hilbBits = encodeLFDagBits dagHilbertExample
+    sigHilbComb <- assertRight "precompileLFSigComb Hilbert" (precompileLFSigComb sigHilbAtom)
+    sH1 <- runBlcCase "Hilbert valid" sigHilbBlc dagHilbertExample dagHilbertExampleTy True
+    sHB1 <- runBitsCase "Hilbert bits valid" sigHilbBlc hilbBits dagHilbertExampleTy True
+    _ <- runBlcCase "Hilbert tamper-rule" sigHilbBlc (tamperLFDagMutateRule dagHilbertExample) dagHilbertExampleTy False
+    _ <- runBlcCase "Hilbert tamper-trunc" sigHilbBlc (tamperLFDagDropLast dagHilbertExample) dagHilbertExampleTy False
+    _ <- runBlcCase "Hilbert wrong-target" sigHilbBlc dagHilbertExample (LFCon Zero) False
+    _ <- runBitsCase "Hilbert tamper-bits" sigHilbBlc (drop 1 hilbBits) dagHilbertExampleTy False
+    sHC1 <- runCombCase "Hilbert valid comb" sigHilbComb dagHilbertExample dagHilbertExampleTy True (Just "boot_hilbert_ok.comb")
+    _ <- runCombCase "Hilbert tamper comb" sigHilbComb (tamperLFDagMutateRule dagHilbertExample) dagHilbertExampleTy False (Just "boot_hilbert_tamper.comb")
+    putStrLn
+        ( "PASS boot Hilbert (2 nodes) | checkLFDag.blc="
+            ++ show sH1
+            ++ " steps, checkLFDagBits.blc="
+            ++ show sHB1
+            ++ " steps, checkLFDag.comb="
+            ++ show sHC1
+            ++ " steps + 4 tamper controls False"
+        )
+    -- 2. Dependent Core id :: Bool -> Bool (35 nodes, 946 bits, full 470-rule coreSig!)
+    let idSig = coreSig coreDagIdSig
+        idSigBlc = encodeLFSigBLC idSig
+        idTarget = encodeJudgment coreDagIdJudgment
+        idWrongTarget = encodeJudgment (CJHasType [] (ECon Zero Zero [] [] [] [] []) (TCon Zero))
+        idBits = encodeLFDagBits coreDagIdExample
+    idSigComb <- assertRight "precompileLFSigComb Core id" (precompileLFSigComb idSig)
+    sI1 <- runBlcCase "Core id valid" idSigBlc coreDagIdExample idTarget True
+    sIB1 <- runBitsCase "Core id bits valid (946b)" idSigBlc idBits idTarget True
+    _ <- runBlcCase "Core id tamper-rule" idSigBlc (tamperLFDagMutateRule coreDagIdExample) idTarget False
+    _ <- runBlcCase "Core id tamper-trunc" idSigBlc (tamperLFDagDropLast coreDagIdExample) idTarget False
+    _ <- runBlcCase "Core id wrong-target" idSigBlc coreDagIdExample idWrongTarget False
+    _ <- runBitsCase "Core id tamper-bits" idSigBlc (drop 1 idBits) idTarget False
+    sIC1 <- runCombCase "Core id valid comb" idSigComb coreDagIdExample idTarget True (Just "boot_core_id_ok.comb")
+    _ <- runCombCase "Core id tamper comb" idSigComb (tamperLFDagMutateRule coreDagIdExample) idTarget False (Just "boot_core_id_tamper.comb")
+    putStrLn
+        ( "PASS boot Core id (35 nodes, "
+            ++ show (length idBits)
+            ++ "b) | checkLFDag.blc="
+            ++ show sI1
+            ++ " steps, checkLFDagBits.blc="
+            ++ show sIB1
+            ++ " steps, checkLFDag.comb="
+            ++ show sIC1
+            ++ " steps + 4 tamper controls False"
+        )
+    -- 3. Real exported .ohs entry (e.g. DepTag.isZero, full coreSig + live reflectLFDagHasType!)
+    targetOhs <- readOhsFile (bsTargetOhs bs) >>= assertRight ("readOhsFile " ++ bsTargetOhs bs)
+    (_, targetEnv) <- assertRight ("checkLinkedOhs " ++ bsTargetOhs bs) (checkLinkedOhs True False False [] targetOhs)
+    let qualTarget = ohsModuleName targetOhs ++ "." ++ bsTargetEntry bs
+        targetName =
+            if qualTarget `elem` [ceName e | e <- checkedEnvEntries targetEnv]
+                then qualTarget
+                else bsTargetEntry bs
+    lfRep <- assertRight ("exportAndVerifyOhsEntry " ++ targetName) (exportAndVerifyOhsEntry targetEnv targetName)
+    assert (targetName ++ " live reflectLFDagHasType derivSize > 0") (ldrCheckOk lfRep && ldrRoundTripOk lfRep && ldrReflectedDerivSize lfRep > 0)
+    let depSig = coreSig (checkedEnvSig targetEnv)
+        depSigBlc = encodeLFSigBLC depSig
+        depDag = ldrDag lfRep
+        depTarget = encodeJudgment (CJHasType [] (ldrClosedExpr lfRep) (ldrClosedTy lfRep))
+        depWrongTarget = encodeJudgment (CJHasType [] (ECon Zero Zero [] [] [] [] []) (TCon Zero))
+        depBits = encodeLFDagBits depDag
+    depSigComb <- assertRight ("precompileLFSigComb " ++ targetName) (precompileLFSigComb depSig)
+    _ <- emitCombOnly (targetName ++ " tamper comb") depSigComb (tamperLFDagMutateRule depDag) depTarget (Just "boot_deptag_tamper.comb")
+    if fastBoot
+        then do
+            _ <- emitCombOnly (targetName ++ " valid comb") depSigComb depDag depTarget (Just "boot_deptag_ok.comb")
+            _ <- runBlcCase (targetName ++ " tamper-rule-0") depSigBlc (tamperLFDagMutateFirstRule depDag) depTarget False
+            _ <- runBlcCase (targetName ++ " tamper-trunc-1") depSigBlc (take 1 depDag) depTarget False
+            _ <- runBitsCase (targetName ++ " tamper-bits") depSigBlc (drop 1 depBits) depTarget False
+            putStrLn
+                ( "PASS boot "
+                    ++ targetName
+                    ++ " ("
+                    ++ show (ldrDagNodes lfRep)
+                    ++ " nodes, "
+                    ++ show (ldrDagBits lfRep)
+                    ++ "b, reflected derivSize="
+                    ++ show (ldrReflectedDerivSize lfRep)
+                    ++ ") | fast-boot emitted .comb + 3 tamper controls False"
+                )
+        else do
+            sD1 <- runBlcCase (targetName ++ " valid") depSigBlc depDag depTarget True
+            sDB1 <- runBitsCase (targetName ++ " bits valid") depSigBlc depBits depTarget True
+            _ <- runBlcCase (targetName ++ " tamper-rule") depSigBlc (tamperLFDagMutateRule depDag) depTarget False
+            _ <- runBlcCase (targetName ++ " tamper-trunc") depSigBlc (tamperLFDagDropLast depDag) depTarget False
+            _ <- runBlcCase (targetName ++ " wrong-target") depSigBlc depDag depWrongTarget False
+            _ <- runBitsCase (targetName ++ " tamper-bits") depSigBlc (drop 1 depBits) depTarget False
+            sDC1 <- runCombCase (targetName ++ " valid comb") depSigComb depDag depTarget True (Just "boot_deptag_ok.comb")
+            putStrLn
+                ( "PASS boot "
+                    ++ targetName
+                    ++ " ("
+                    ++ show (ldrDagNodes lfRep)
+                    ++ " nodes, "
+                    ++ show (ldrDagBits lfRep)
+                    ++ "b, reflected derivSize="
+                    ++ show (ldrReflectedDerivSize lfRep)
+                    ++ ") | checkLFDag.blc="
+                    ++ show sD1
+                    ++ " steps, checkLFDagBits.blc="
+                    ++ show sDB1
+                    ++ " steps, checkLFDag.comb="
+                    ++ show sDC1
+                    ++ " steps + 4 tamper controls False"
+                )
+
+data TestArgs = TestArgs
+    { taOhsCases :: ![(FilePath, String)]
+    , taBootCases :: ![BootSpec]
+    , taOnlyBoot :: !Bool
+    , taFastBoot :: !Bool
+    }
+
+parseTestArgs :: [String] -> IO TestArgs
+parseTestArgs = go (TestArgs [] [] False False)
+  where
+    go acc [] = pure acc{taOhsCases = reverse (taOhsCases acc), taBootCases = reverse (taBootCases acc)}
+    go acc ("--ohs" : path : entry : rest) =
+        go acc{taOhsCases = (path, entry) : taOhsCases acc} rest
+    go acc ("--only-boot" : rest) =
+        go acc{taOnlyBoot = True} rest
+    go acc ("--fast-boot" : rest) =
+        go acc{taFastBoot = True} rest
+    go acc ("--lfdag-boot" : checkBlc : checkBitsBlc : checkBundle : targetOhs : targetEntry : rest) =
+        let (mDir, rest') = case rest of
+                ("--emit-boot-comb" : dir : r) -> (Just dir, r)
+                _ -> (Nothing, rest)
+            spec = BootSpec checkBlc checkBitsBlc checkBundle targetOhs targetEntry mDir
+         in go acc{taBootCases = spec : taBootCases acc} rest'
+    go _ bad = do
+        hPutStrLn stderr ("unexpected arguments: " ++ unwords bad)
+        exitFailure
 
 main :: IO ()
 main = do
-    ohsCases <- getArgs >>= parseOhsArgs
-    testCanonicalIota
-    testBasisCombinators
-    testUnencodableLiterals
+    targs <- getArgs >>= parseTestArgs
+    let ohsCases = taOhsCases targs
+    unless (taOnlyBoot targs) $ do
+        testCanonicalIota
+        testBasisCombinators
+        testUnencodableLiterals
 
-    -- Booleans and MatchFlag
-    checkDiffRTerm "not True" testSig (RApp rNot rTrue) (Just False) Nothing
-    checkDiffRTerm "not False" testSig (RApp rNot rFalse) (Just True) Nothing
-    checkDiffRTerm "and True False" testSig (RApp (RApp rAnd rTrue) rFalse) (Just False) Nothing
-    checkDiffRTerm "and True True" testSig (RApp (RApp rAnd rTrue) rTrue) (Just True) Nothing
-    checkDiffRTerm "MatchFlag case" testSig (RCase (RCon Zero (nat 1) [] []) [rFalse, rTrue]) (Just True) Nothing
+        -- Booleans and MatchFlag
+        checkDiffRTerm "not True" testSig (RApp rNot rTrue) (Just False) Nothing
+        checkDiffRTerm "not False" testSig (RApp rNot rFalse) (Just True) Nothing
+        checkDiffRTerm "and True False" testSig (RApp (RApp rAnd rTrue) rFalse) (Just False) Nothing
+        checkDiffRTerm "and True True" testSig (RApp (RApp rAnd rTrue) rTrue) (Just True) Nothing
+        checkDiffRTerm "MatchFlag case" testSig (RCase (RCon Zero (nat 1) [] []) [rFalse, rTrue]) (Just True) Nothing
 
-    -- Peano Nat (RFix + recursion)
-    checkDiffRTerm "double 2" testSig (RApp rDouble (rNat 2)) Nothing (Just 4)
-    checkDiffRTerm "plus 2 3" testSig (RApp (RApp rPlus (rNat 2)) (rNat 3)) Nothing (Just 5)
+        -- Peano Nat (RFix + recursion)
+        checkDiffRTerm "double 2" testSig (RApp rDouble (rNat 2)) Nothing (Just 4)
+        checkDiffRTerm "plus 2 3" testSig (RApp (RApp rPlus (rNat 2)) (rNat 3)) Nothing (Just 5)
 
-    -- List (O / K encoding, length, append)
-    let list1 = rCons rTrue (rCons rFalse (rCons rTrue rNil))
-        list2 = rCons rFalse rNil
-        list3 = rCons rTrue (rCons rFalse rNil)
-    checkDiffRTerm "length [T,F,T]" testSig (RApp rLength list1) Nothing (Just 3)
-    checkDiffRTerm "length (append [F] [T,F])" testSig (RApp rLength (RApp (RApp rAppend list2) list3)) Nothing (Just 3)
-    checkDiffRTerm "append [F] [T,F]" testSig (RApp (RApp rAppend list2) list3) Nothing Nothing
+        -- List (O / K encoding, length, append)
+        let list1 = rCons rTrue (rCons rFalse (rCons rTrue rNil))
+            list2 = rCons rFalse rNil
+            list3 = rCons rTrue (rCons rFalse rNil)
+        checkDiffRTerm "length [T,F,T]" testSig (RApp rLength list1) Nothing (Just 3)
+        checkDiffRTerm "length (append [F] [T,F])" testSig (RApp rLength (RApp (RApp rAppend list2) list3)) Nothing (Just 3)
+        checkDiffRTerm "append [F] [T,F]" testSig (RApp (RApp rAppend list2) list3) Nothing Nothing
 
-    -- Tag and retained match (RCaseR)
-    checkDiffRTerm "tag Z (RCaseR)" testSig (RApp rTag rZ) Nothing Nothing
-    checkDiffRTerm "tag (S Z) (RCaseR)" testSig (RApp rTag (rS rZ)) Nothing Nothing
-    checkDiffRTerm "deep (S (S Z)) (RCaseR + RFix)" testSig (RApp rDeep (rNat 2)) Nothing Nothing
+        -- Tag and retained match (RCaseR)
+        checkDiffRTerm "tag Z (RCaseR)" testSig (RApp rTag rZ) Nothing Nothing
+        checkDiffRTerm "tag (S Z) (RCaseR)" testSig (RApp rTag (rS rZ)) Nothing Nothing
+        checkDiffRTerm "deep (S (S Z)) (RCaseR + RFix)" testSig (RApp rDeep (rNat 2)) Nothing Nothing
 
-    -- RBox/RUnbox, RCoLam/RCoApp, RLet, existential slots, RAbsurd
-    checkDiffRTerm
-        "RUnbox (RBox _) + RCoApp (RCoLam _)"
-        testSig
-        (RCoApp (RCoLam (RUnbox (RBox rTrue))))
-        (Just True)
-        Nothing
-    checkDiffRTerm
-        "RLet sharing"
-        testSig
-        (RLet (RApp rNot rFalse) (RApp (RApp rAnd (RVar (nat 0))) (RVar (nat 0))))
-        (Just True)
-        Nothing
-    checkDiffRTerm
-        "existential/coercion slots"
-        testSig
-        (RCase (rMkExBox rTrue) [RBox (RCoLam (RLam (RVar (nat 0))))])
-        (Just True)
-        Nothing
-    checkDiffRTerm
-        "dead RAbsurd branch"
-        testSig
-        (RCase rTrue [RAbsurd, rTrue])
-        (Just True)
-        Nothing
+        -- RBox/RUnbox, RCoLam/RCoApp, RLet, existential slots, RAbsurd
+        checkDiffRTerm
+            "RUnbox (RBox _) + RCoApp (RCoLam _)"
+            testSig
+            (RCoApp (RCoLam (RUnbox (RBox rTrue))))
+            (Just True)
+            Nothing
+        checkDiffRTerm
+            "RLet sharing"
+            testSig
+            (RLet (RApp rNot rFalse) (RApp (RApp rAnd (RVar (nat 0))) (RVar (nat 0))))
+            (Just True)
+            Nothing
+        checkDiffRTerm
+            "existential/coercion slots"
+            testSig
+            (RCase (rMkExBox rTrue) [RBox (RCoLam (RLam (RVar (nat 0))))])
+            (Just True)
+            Nothing
+        checkDiffRTerm
+            "dead RAbsurd branch"
+            testSig
+            (RCase rTrue [RAbsurd, rTrue])
+            (Just True)
+            Nothing
 
-    -- Strict primitive fields (TagPrim) and RCaseLit
-    checkDiffRTerm
-        "TagPrim IBox 7#"
-        testSig
-        (RCase (rMkIBox (RLit (intLit 7))) [RLam (RApp (RVar (nat 0)) (RCon Zero Zero [] []))])
-        Nothing
-        Nothing
-    checkDiffRTerm
-        "RCaseLit match key"
-        testSig
-        (RCaseLit (RLit (wordLit 3)) [wordLit 1, wordLit 3] [rFalse, rTrue] rFalse)
-        (Just True)
-        Nothing
-    checkDiffRTerm
-        "RCaseLit default with bound scrutinee"
-        testSig
-        (RCaseLit (RLit (intLit 4)) [intLit 1, intLit 2] [RLit (intLit 9), RLit (intLit 8)] (RVar (nat 0)))
-        Nothing
-        Nothing
-    checkDiffRTerm
-        "RCaseLit char match"
-        testSig
-        (RCaseLit (RLit (charLit 'A')) [charLit 'A', charLit 'B'] [rTrue, rFalse] rFalse)
-        (Just True)
-        Nothing
-    checkDiffRTerm
-        "RCaseLit empty keys default"
-        testSig
-        (RCaseLit (RLit (intLit 5)) [] [] (RVar (nat 0)))
-        Nothing
-        Nothing
+        -- Strict primitive fields (TagPrim) and RCaseLit
+        checkDiffRTerm
+            "TagPrim IBox 7#"
+            testSig
+            (RCase (rMkIBox (RLit (intLit 7))) [RLam (RApp (RVar (nat 0)) (RCon Zero Zero [] []))])
+            Nothing
+            Nothing
+        checkDiffRTerm
+            "RCaseLit match key"
+            testSig
+            (RCaseLit (RLit (wordLit 3)) [wordLit 1, wordLit 3] [rFalse, rTrue] rFalse)
+            (Just True)
+            Nothing
+        checkDiffRTerm
+            "RCaseLit default with bound scrutinee"
+            testSig
+            (RCaseLit (RLit (intLit 4)) [intLit 1, intLit 2] [RLit (intLit 9), RLit (intLit 8)] (RVar (nat 0)))
+            Nothing
+            Nothing
+        checkDiffRTerm
+            "RCaseLit char match"
+            testSig
+            (RCaseLit (RLit (charLit 'A')) [charLit 'A', charLit 'B'] [rTrue, rFalse] rFalse)
+            (Just True)
+            Nothing
+        checkDiffRTerm
+            "RCaseLit empty keys default"
+            testSig
+            (RCaseLit (RLit (intLit 5)) [] [] (RVar (nat 0)))
+            Nothing
+            Nothing
 
-    -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates
-    testProofToIota
-    testBLCAndCertificates
+        -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates
+        testProofToIota
+        testBLCAndCertificates
 
     -- Optional .ohs artifact checks
     when (not (null ohsCases)) $
         mapM_ (uncurry testOhsEntry) ohsCases
+
+    -- Optional live self-bootstrapping execution of compiled checkLFDag (.blc / .comb)
+    when (not (null (taBootCases targs))) $
+        mapM_ (testLFDagBoot (taFastBoot targs)) (taBootCases targs)
 
     putStrLn "ALL TESTCOMB CHECKS PASSED"

@@ -33,7 +33,23 @@ module DHCoreHost.LFDagExport (
 
     -- * Negative tamper helpers
     tamperLFDagDropLast,
+    tamperLFDagMutateFirstRule,
     tamperLFDagMutateRule,
+
+    -- * Live self-bootstrapping execution of compiled checkLFDag (.blc / .comb)
+    encodeNatBLC,
+    encodeBitsBLC,
+    encodeLFFamBLC,
+    encodeLFDagBLC,
+    encodeLFSigBLC,
+    unpackCheckLFDagBLC,
+    applyCheckLFDagBLC,
+    applyCheckLFDagBitsBLC,
+    runCompiledCheckLFDagBLC,
+    runCompiledCheckLFDagBitsBLC,
+    precompileLFSigComb,
+    applyCheckLFDagCombPre,
+    applyCheckLFDagComb,
 ) where
 
 import Control.Monad (when)
@@ -58,6 +74,7 @@ import DHCore.Dep.Fresh (
     freshFlagTys,
     freshIndex,
  )
+import DHCore.Dep.Hilbert.BetaSyntax (Bit (..))
 import DHCore.Dep.Hilbert.LFDagSyntax (
     DagSlot (..),
     LFDag,
@@ -85,7 +102,7 @@ import DHCore.Dep.Hilbert.LFReflectSyntax (
     lenSynRules,
     synRuleNat,
  )
-import DHCore.Dep.Hilbert.LFSyntax (LFSig)
+import DHCore.Dep.Hilbert.LFSyntax (LFEq (..), LFFam (..), LFKind (..), LFObj (..), LFSig (..), LOEq (..))
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
@@ -198,10 +215,19 @@ import DHCore.Dep.Typing (
     shiftEntry,
  )
 import DHCore.Type (shiftVar, thick)
-import DHCoreHost.BLC (bitsToString)
+import DHCoreHost.BLC (
+    BLCTerm (..),
+    CertMode (..),
+    bitsToString,
+    parseBLCString,
+    readBLCBool,
+    unpackBitstream,
+ )
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
+import qualified DHCoreHost.Combinators as Comb
 import DHCoreHost.OHS (OhsStatus (..))
 import Data.Array (Array, listArray, (!))
+import qualified Data.ByteString as BS
 import Data.Kind (Type)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -4557,6 +4583,11 @@ tamperLFDagDropLast [] = []
 tamperLFDagDropLast [_] = []
 tamperLFDagDropLast (x : xs) = x : tamperLFDagDropLast xs
 
+-- | Tamper with an 'LFDag' by replacing the first entry's rule ID with @c + 1@.
+tamperLFDagMutateFirstRule :: LFDag -> LFDag
+tamperLFDagMutateFirstRule [] = []
+tamperLFDagMutateFirstRule (DagApp c args : xs) = DagApp (Succ c) args : xs
+
 -- | Tamper with an 'LFDag' by replacing the final entry's rule ID with @c + 1@.
 tamperLFDagMutateRule :: LFDag -> LFDag
 tamperLFDagMutateRule [] = []
@@ -4586,3 +4617,196 @@ diagnoseDagFailure lfSig = go 0 []
                     ++ show (map natToInt args)
             Just fam ->
                 go (idx + 1) (MkDagSlot e fam : tape) rest
+
+-- ---------------------------------------------------------------------------
+-- Live self-bootstrapping execution of compiled checkLFDag (.blc and .comb)
+-- ---------------------------------------------------------------------------
+
+scottConBLC :: Int -> Int -> [BLCTerm] -> BLCTerm
+scottConBLC n i args = wrapLams n (foldl BLApp (BLVar (n - 1 - i)) args)
+  where
+    wrapLams 0 t = t
+    wrapLams k t = BLLam (wrapLams (k - 1) t)
+
+encodeListBLC :: (a -> BLCTerm) -> [a] -> BLCTerm
+encodeListBLC _ [] = scottConBLC 2 0 []
+encodeListBLC f (x : xs) = scottConBLC 2 1 [f x, encodeListBLC f xs]
+
+encodeTuple2BLC :: (a -> BLCTerm) -> (b -> BLCTerm) -> (a, b) -> BLCTerm
+encodeTuple2BLC fa fb (a, b) = scottConBLC 1 0 [fa a, fb b]
+
+-- | Scott-encode a 'Nat' as a closed 'BLCTerm' matching "DHCore.Dep.Comb.Lambda".
+encodeNatBLC :: Nat -> BLCTerm
+encodeNatBLC Zero = scottConBLC 2 0 []
+encodeNatBLC (Succ n) = scottConBLC 2 1 [encodeNatBLC n]
+
+-- | Scott-encode a 'Bit' list as a closed 'BLCTerm'.
+encodeBitsBLC :: [Bit] -> BLCTerm
+encodeBitsBLC = encodeListBLC encodeBit
+  where
+    encodeBit B0 = scottConBLC 2 0 []
+    encodeBit B1 = scottConBLC 2 1 []
+
+encodeLFKindBLC :: LFKind -> BLCTerm
+encodeLFKindBLC LKType = scottConBLC 2 0 []
+encodeLFKindBLC (LKPi a k) = scottConBLC 2 1 [encodeLFFamBLC a, encodeLFKindBLC k]
+
+-- | Scott-encode an 'LFFam' as a closed 'BLCTerm'.
+encodeLFFamBLC :: LFFam -> BLCTerm
+encodeLFFamBLC (LFCon c) = scottConBLC 3 0 [encodeNatBLC c]
+encodeLFFamBLC (LFPi a b) = scottConBLC 3 1 [encodeLFFamBLC a, encodeLFFamBLC b]
+encodeLFFamBLC (LFApp a m) = scottConBLC 3 2 [encodeLFFamBLC a, encodeLFObjBLC m]
+
+encodeLFObjBLC :: LFObj -> BLCTerm
+encodeLFObjBLC (LOVar x) = scottConBLC 5 0 [encodeNatBLC x]
+encodeLFObjBLC (LOCon c) = scottConBLC 5 1 [encodeNatBLC c]
+encodeLFObjBLC (LOLam a m) = scottConBLC 5 2 [encodeLFFamBLC a, encodeLFObjBLC m]
+encodeLFObjBLC (LOApp f a) = scottConBLC 5 3 [encodeLFObjBLC f, encodeLFObjBLC a]
+encodeLFObjBLC (LOCast m eq) = scottConBLC 5 4 [encodeLFObjBLC m, encodeLFEqBLC eq]
+
+encodeLOEqBLC :: LOEq -> BLCTerm
+encodeLOEqBLC (LOERefl m) = scottConBLC 6 0 [encodeLFObjBLC m]
+encodeLOEqBLC (LOESym p) = scottConBLC 6 1 [encodeLOEqBLC p]
+encodeLOEqBLC (LOETrans p q) = scottConBLC 6 2 [encodeLOEqBLC p, encodeLOEqBLC q]
+encodeLOEqBLC (LOEBeta a b arg) = scottConBLC 6 3 [encodeLFFamBLC a, encodeLFObjBLC b, encodeLFObjBLC arg]
+encodeLOEqBLC (LOELam a p) = scottConBLC 6 4 [encodeLFFamBLC a, encodeLOEqBLC p]
+encodeLOEqBLC (LOEApp p q) = scottConBLC 6 5 [encodeLOEqBLC p, encodeLOEqBLC q]
+
+encodeLFEqBLC :: LFEq -> BLCTerm
+encodeLFEqBLC (LEQRefl a) = scottConBLC 6 0 [encodeLFFamBLC a]
+encodeLFEqBLC (LEQSym p) = scottConBLC 6 1 [encodeLFEqBLC p]
+encodeLFEqBLC (LEQTrans p q) = scottConBLC 6 2 [encodeLFEqBLC p, encodeLFEqBLC q]
+encodeLFEqBLC (LEQPi p q) = scottConBLC 6 3 [encodeLFEqBLC p, encodeLFEqBLC q]
+encodeLFEqBLC (LEQApp p q) = scottConBLC 6 4 [encodeLFEqBLC p, encodeLOEqBLC q]
+encodeLFEqBLC (LEQRule i a b) = scottConBLC 6 5 [encodeNatBLC i, encodeLFFamBLC a, encodeLFFamBLC b]
+
+-- | Scott-encode an 'LFSig' as a closed 'BLCTerm'.
+encodeLFSigBLC :: LFSig -> BLCTerm
+encodeLFSigBLC (MkLFSig ks ods eqs) =
+    scottConBLC
+        1
+        0
+        [ encodeListBLC encodeLFKindBLC ks
+        , encodeListBLC encodeLFFamBLC ods
+        , encodeListBLC (encodeTuple2BLC encodeLFFamBLC encodeLFFamBLC) eqs
+        ]
+
+-- | Scott-encode an 'LFDag' as a closed 'BLCTerm'.
+encodeLFDagBLC :: LFDag -> BLCTerm
+encodeLFDagBLC = encodeListBLC encodeEntry
+  where
+    encodeEntry (DagApp r args) = scottConBLC 1 0 [encodeNatBLC r, encodeListBLC encodeNatBLC args]
+
+-- | Apply a compiled @checkLFDag@ 'BLCTerm' to Scott-encoded @(sig, dag, target)@.
+applyCheckLFDagBLC :: BLCTerm -> LFSig -> LFDag -> LFFam -> BLCTerm
+applyCheckLFDagBLC checker sig dag target =
+    BLApp (BLApp (BLApp checker (encodeLFSigBLC sig)) (encodeLFDagBLC dag)) (encodeLFFamBLC target)
+
+-- | Apply a compiled @checkLFDagBits@ 'BLCTerm' to Scott-encoded @(sig, bits, target)@.
+applyCheckLFDagBitsBLC :: BLCTerm -> LFSig -> [Bit] -> LFFam -> BLCTerm
+applyCheckLFDagBitsBLC checker sig bits target =
+    BLApp (BLApp (BLApp checker (encodeLFSigBLC sig)) (encodeBitsBLC bits)) (encodeLFFamBLC target)
+
+-- | Unpack and parse an identity-framed @.blc@ binary into a closed 'BLCTerm'.
+unpackCheckLFDagBLC :: BS.ByteString -> Either String BLCTerm
+unpackCheckLFDagBLC packedBlc = do
+    (mode, bits) <- unpackBitstream packedBlc
+    case mode of
+        CertBLC -> parseBLCString bits
+        other -> Left ("expected packed .blc bitstream, got " ++ show other)
+
+-- | Unpack an identity-framed @.blc@ @checkLFDag@ binary and execute it live via call-by-need 'readBLCBool'.
+runCompiledCheckLFDagBLC :: Int -> BS.ByteString -> LFSig -> LFDag -> LFFam -> Either String (Maybe Bool, Int)
+runCompiledCheckLFDagBLC fuel packedBlc sig dag target = do
+    checker <- unpackCheckLFDagBLC packedBlc
+    readBLCBool fuel (applyCheckLFDagBLC checker sig dag target)
+
+-- | Unpack an identity-framed @.blc@ @checkLFDagBits@ binary and execute it live via call-by-need 'readBLCBool'.
+runCompiledCheckLFDagBitsBLC :: Int -> BS.ByteString -> LFSig -> [Bit] -> LFFam -> Either String (Maybe Bool, Int)
+runCompiledCheckLFDagBitsBLC fuel packedBlc sig bits target = do
+    checker <- unpackCheckLFDagBLC packedBlc
+    readBLCBool fuel (applyCheckLFDagBitsBLC checker sig bits target)
+
+scottConComb :: Int -> Int -> [Comb.CombExpr] -> Comb.CombExpr
+scottConComb 2 0 [] = Comb.CComb Comb.CK
+scottConComb 2 1 [] = Comb.CComb Comb.CA
+scottConComb n i args =
+    let body = foldl (\acc a -> Comb.CApp (Comb.CApp (Comb.CComb Comb.CC) acc) a) (Comb.CComb Comb.CI) args
+        dropTail 0 e = e
+        dropTail k e = dropTail (k - 1) (Comb.CApp (Comb.CApp (Comb.CComb Comb.CB) (Comb.CComb Comb.CK)) e)
+        dropHead 0 e = e
+        dropHead k e = dropHead (k - 1) (Comb.CApp (Comb.CComb Comb.CK) e)
+     in dropHead i (dropTail (n - 1 - i) body)
+
+encodeListComb :: (a -> Comb.CombExpr) -> [a] -> Comb.CombExpr
+encodeListComb _ [] = scottConComb 2 0 []
+encodeListComb f (x : xs) = scottConComb 2 1 [f x, encodeListComb f xs]
+
+encodeTuple2Comb :: (a -> Comb.CombExpr) -> (b -> Comb.CombExpr) -> (a, b) -> Comb.CombExpr
+encodeTuple2Comb fa fb (a, b) = scottConComb 1 0 [fa a, fb b]
+
+encodeNatComb :: Nat -> Comb.CombExpr
+encodeNatComb Zero = scottConComb 2 0 []
+encodeNatComb (Succ n) = scottConComb 2 1 [encodeNatComb n]
+
+encodeLFKindComb :: LFKind -> Comb.CombExpr
+encodeLFKindComb LKType = scottConComb 2 0 []
+encodeLFKindComb (LKPi a k) = scottConComb 2 1 [encodeLFFamComb a, encodeLFKindComb k]
+
+encodeLFFamComb :: LFFam -> Comb.CombExpr
+encodeLFFamComb (LFCon c) = scottConComb 3 0 [encodeNatComb c]
+encodeLFFamComb (LFPi a b) = scottConComb 3 1 [encodeLFFamComb a, encodeLFFamComb b]
+encodeLFFamComb (LFApp a m) = scottConComb 3 2 [encodeLFFamComb a, encodeLFObjComb m]
+
+encodeLFObjComb :: LFObj -> Comb.CombExpr
+encodeLFObjComb (LOVar x) = scottConComb 5 0 [encodeNatComb x]
+encodeLFObjComb (LOCon c) = scottConComb 5 1 [encodeNatComb c]
+encodeLFObjComb (LOLam a m) = scottConComb 5 2 [encodeLFFamComb a, encodeLFObjComb m]
+encodeLFObjComb (LOApp f a) = scottConComb 5 3 [encodeLFObjComb f, encodeLFObjComb a]
+encodeLFObjComb (LOCast m eq) = scottConComb 5 4 [encodeLFObjComb m, encodeLFEqComb eq]
+
+encodeLOEqComb :: LOEq -> Comb.CombExpr
+encodeLOEqComb (LOERefl m) = scottConComb 6 0 [encodeLFObjComb m]
+encodeLOEqComb (LOESym p) = scottConComb 6 1 [encodeLOEqComb p]
+encodeLOEqComb (LOETrans p q) = scottConComb 6 2 [encodeLOEqComb p, encodeLOEqComb q]
+encodeLOEqComb (LOEBeta a b arg) = scottConComb 6 3 [encodeLFFamComb a, encodeLFObjComb b, encodeLFObjComb arg]
+encodeLOEqComb (LOELam a p) = scottConComb 6 4 [encodeLFFamComb a, encodeLOEqComb p]
+encodeLOEqComb (LOEApp p q) = scottConComb 6 5 [encodeLOEqComb p, encodeLOEqComb q]
+
+encodeLFEqComb :: LFEq -> Comb.CombExpr
+encodeLFEqComb (LEQRefl a) = scottConComb 6 0 [encodeLFFamComb a]
+encodeLFEqComb (LEQSym p) = scottConComb 6 1 [encodeLFEqComb p]
+encodeLFEqComb (LEQTrans p q) = scottConComb 6 2 [encodeLFEqComb p, encodeLFEqComb q]
+encodeLFEqComb (LEQPi p q) = scottConComb 6 3 [encodeLFEqComb p, encodeLFEqComb q]
+encodeLFEqComb (LEQApp p q) = scottConComb 6 4 [encodeLFEqComb p, encodeLOEqComb q]
+encodeLFEqComb (LEQRule i a b) = scottConComb 6 5 [encodeNatComb i, encodeLFFamComb a, encodeLFFamComb b]
+
+encodeLFSigComb :: LFSig -> Comb.CombExpr
+encodeLFSigComb (MkLFSig ks ods eqs) =
+    scottConComb
+        1
+        0
+        [ encodeListComb encodeLFKindComb ks
+        , encodeListComb encodeLFFamComb ods
+        , encodeListComb (encodeTuple2Comb encodeLFFamComb encodeLFFamComb) eqs
+        ]
+
+encodeLFDagComb :: LFDag -> Comb.CombExpr
+encodeLFDagComb = encodeListComb encodeEntry
+  where
+    encodeEntry (DagApp r args) = scottConComb 1 0 [encodeNatComb r, encodeListComb encodeNatComb args]
+
+-- | Precompile a Scott-encoded 'LFSig' directly into a linear-time MicroHs 'Comb.CombExpr'.
+precompileLFSigComb :: LFSig -> Either String Comb.CombExpr
+precompileLFSigComb = Right . encodeLFSigComb
+
+-- | Apply a compiled MicroHs @checkLFDag@ 'Comb.CombExpr' to a precompiled signature and @(dag, target)@.
+applyCheckLFDagCombPre :: Comb.CombExpr -> Comb.CombExpr -> LFDag -> LFFam -> Either String Comb.CombExpr
+applyCheckLFDagCombPre checker sigC dag target =
+    Right (Comb.CApp (Comb.CApp (Comb.CApp checker sigC) (encodeLFDagComb dag)) (encodeLFFamComb target))
+
+-- | Apply a compiled MicroHs @checkLFDag@ 'Comb.CombExpr' to Scott-encoded @(sig, dag, target)@.
+applyCheckLFDagComb :: Comb.CombExpr -> LFSig -> LFDag -> LFFam -> Either String Comb.CombExpr
+applyCheckLFDagComb checker sig dag target = do
+    sigC <- precompileLFSigComb sig
+    applyCheckLFDagCombPre checker sigC dag target
