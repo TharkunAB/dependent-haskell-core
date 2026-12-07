@@ -69,6 +69,7 @@ module DHCore.Dep.SystemDE.Typing (
     defEqUnique,
     typingParGrade,
     cTypingParGrade,
+    defEqParGrade,
     lenCtxMeetRel,
     lenCtxApp,
     dIsTypeAtPiDom,
@@ -114,6 +115,7 @@ module DHCore.Dep.SystemDE.Typing (
 
     -- * Substitution and closed valuations
     closedDTmOf,
+    DCtxSubst (..),
     substCtxOk,
     substPolyBody,
     substIsTypeAt,
@@ -131,6 +133,11 @@ module DHCore.Dep.SystemDE.Typing (
     substValTyping,
     substValIsTypeAt,
     substValPolyBody,
+    substValDefEq,
+    natStepCodInst,
+    treeStepDomLInst,
+    treeStepDomRInst,
+    treeStepCodInst,
 
     -- * Parallel-reduction soundness and type preservation
     substVarZeroShiftOne,
@@ -255,6 +262,10 @@ import DHCore.Dep.SystemDE.Syntax (
     substValAt (..),
     substValAtCons,
     substValAtNil,
+    substValCo (..),
+    substValCoAt (..),
+    substValCoAtCons,
+    substValCoAtNil,
  )
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
@@ -1164,12 +1175,14 @@ data DDefEq (g :: DCtx) (g0 :: DCtx) (m :: Mode) (co :: DCo) (a :: DTm) (b :: DT
         DDefEq (meetCtxRel (appCtx g0 g)) [] m g3 ty1 ty2 ->
         DDefEq g g0 m (DCoTAppL0Cong g1 a1 a2 g3) (DConv (DTAppL0 f1 a1) g3) (DTAppL0 f2 a2)
     E_PiFst ::
+        forall g g0 m1 a1 a2 r0 m_dom b1 b2 co.
+        foreach (m0 :: Mode) ->
         ModeLe m_dom m1 ->
         DDefEq g g0 m0 co (DPi (MkDelta r0 m_dom) a1 b1) (DPi (MkDelta r0 m_dom) a2 b2) ->
         DDefEq g g0 m1 (DCoPiFst m0 co) a1 a2
     E_PiSnd ::
-        forall g g0 m m0 m1 r1 ty1 ty2 co g1.
-        foreach (a1 :: DTm) (a2 :: DTm) (b1 :: DTm) (b2 :: DTm) (g2 :: DCo) ->
+        forall g g0 m m1 r1 ty1 ty2 co g1.
+        foreach (m0 :: Mode) (a1 :: DTm) (a2 :: DTm) (b1 :: DTm) (b2 :: DTm) (g2 :: DCo) ->
         ModeLe m0 m ->
         DDefEq g g0 m0 co (DPi (MkDelta r1 m1) ty1 b1) (DPi (MkDelta r1 m1) ty2 b2) ->
         DDefEq g g0 m1 g1 a1 a2 ->
@@ -1181,7 +1194,7 @@ data DDefEq (g :: DCtx) (g0 :: DCtx) (m :: Mode) (co :: DCo) (a :: DTm) (b :: DT
         forall g g0 m co.
         foreach (a :: DTm) (b1 :: DTm) (b2 :: DTm) ->
         DDefEq g g0 m co (DAllL0 b1) (DAllL0 b2) ->
-        DHasType (meetCtxRel (appCtx g0 g)) ModeL a DType0 ->
+        DHasType (appCtx g0 g) ModeL a DType0 ->
         DDefEq g g0 m (DCoAllL0Inst co a) (substDTm Zero a b1) (substDTm Zero a b2)
     E_SuccCong ::
         DDefEq g g0 m co a b ->
@@ -1528,8 +1541,8 @@ defEqCtxOk (E_AllL0Cong d _ _) = case defEqCtxOk d of
     CtxConsL0Var ok -> ok
 defEqCtxOk (E_TLamL0Cong _ d) = typingCtxOk d
 defEqCtxOk (E_TAppL0Cong d _ _ _ _ _) = defEqCtxOk d
-defEqCtxOk (E_PiFst _ d) = defEqCtxOk d
-defEqCtxOk (E_PiSnd _ _ _ _ _ _ d _ _ _ _) = defEqCtxOk d
+defEqCtxOk (E_PiFst _ _ d) = defEqCtxOk d
+defEqCtxOk (E_PiSnd _ _ _ _ _ _ _ d _ _ _ _) = defEqCtxOk d
 defEqCtxOk (E_AllL0Inst _ _ _ d _) = defEqCtxOk d
 defEqCtxOk (E_SuccCong d _) = defEqCtxOk d
 defEqCtxOk (E_IndCong d _ _ _ _ _) = defEqCtxOk d
@@ -1609,9 +1622,9 @@ defEqUnique (E_TLamL0Cong d1 _) (E_TLamL0Cong d2 _) = case defEqUnique d1 d2 of
     (Refl, Refl) -> (Refl, Refl)
 defEqUnique (E_TAppL0Cong d1 _ _ _ _ _) (E_TAppL0Cong d2 _ _ _ _ _) = case defEqUnique d1 d2 of
     (Refl, Refl) -> (Refl, Refl)
-defEqUnique (E_PiFst _ d1) (E_PiFst _ d2) = case defEqUnique d1 d2 of
+defEqUnique (E_PiFst _ _ d1) (E_PiFst _ _ d2) = case defEqUnique d1 d2 of
     (Refl, Refl) -> (Refl, Refl)
-defEqUnique (E_PiSnd _ _ _ _ _ _ d11 d12 _ _ _) (E_PiSnd _ _ _ _ _ _ d21 d22 _ _ _) = case defEqUnique d11 d21 of
+defEqUnique (E_PiSnd _ _ _ _ _ _ _ d11 d12 _ _ _) (E_PiSnd _ _ _ _ _ _ _ d21 d22 _ _ _) = case defEqUnique d11 d21 of
     (Refl, Refl) -> case defEqUnique d12 d22 of
         (Refl, Refl) -> (Refl, Refl)
 defEqUnique (E_AllL0Inst _ _ _ d1 _) (E_AllL0Inst _ _ _ d2 _) = case defEqUnique d1 d2 of
@@ -2155,9 +2168,9 @@ subModeDefEq le (E_AllL0Cong d b1 b2) = E_AllL0Cong (subModeDefEq le d) (subMode
 subModeDefEq le (E_TLamL0Cong d dLam) = E_TLamL0Cong (subModeDefEq le d) (subModeTyping le dLam)
 subModeDefEq le (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
     E_TAppL0Cong (subModeDefEq le d1) a1 a2 (subModeTyping le t1) (subModeTyping le t2) (subModeDefEq le d3)
-subModeDefEq le (E_PiFst le0 d) = E_PiFst (modeLeTrans le0 le) d
-subModeDefEq le (E_PiSnd a1 a2 b1 b2 g2 le0 d d1 da2 dg2 dconv) =
-    E_PiSnd a1 a2 b1 b2 g2 (modeLeTrans le0 le) d d1 da2 dg2 dconv
+subModeDefEq le (E_PiFst m0 le0 d) = E_PiFst m0 (modeLeTrans le0 le) d
+subModeDefEq le (E_PiSnd m0 a1 a2 b1 b2 g2 le0 d d1 da2 dg2 dconv) =
+    E_PiSnd m0 a1 a2 b1 b2 g2 (modeLeTrans le0 le) d d1 da2 dg2 dconv
 subModeDefEq le (E_AllL0Inst a b1 b2 d da) = E_AllL0Inst a b1 b2 (subModeDefEq le d) da
 subModeDefEq le (E_SuccCong d da) = E_SuccCong (subModeDefEq le d) (subModeTyping le da)
 subModeDefEq le (E_IndCong d1 d2 d3 t1 t2 d4) =
@@ -2351,9 +2364,10 @@ narrowCtxDefEq g01 le le0 (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
                 (narrowCtxTyping (dCtxLeApp le0 le) t1)
                 (narrowCtxTyping (dCtxLeApp le0 le) t2)
                 d3
-narrowCtxDefEq g01 le le0 (E_PiFst leM d) = E_PiFst leM (narrowCtxDefEq g01 le le0 d)
-narrowCtxDefEq g01 le le0 (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
+narrowCtxDefEq g01 le le0 (E_PiFst m0 leM d) = E_PiFst m0 leM (narrowCtxDefEq g01 le le0 d)
+narrowCtxDefEq g01 le le0 (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
     E_PiSnd
+        m0
         a1
         a2
         b1
@@ -2366,8 +2380,7 @@ narrowCtxDefEq g01 le le0 (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
         (narrowCtxDefEq [] (dCtxLeApp le0 le) DCLeNil dg2)
         (narrowCtxTyping (dCtxLeApp le0 le) dconv)
 narrowCtxDefEq g01 le le0 (E_AllL0Inst a b1 b2 d da) =
-    case dCtxLeMeetRel (dCtxLeApp le0 le) of
-        Refl -> E_AllL0Inst a b1 b2 (narrowCtxDefEq g01 le le0 d) da
+    E_AllL0Inst a b1 b2 (narrowCtxDefEq g01 le le0 d) (narrowCtxTyping (dCtxLeApp le0 le) da)
 narrowCtxDefEq g01 le le0 (E_SuccCong d da) =
     E_SuccCong (narrowCtxDefEq g01 le le0 d) (narrowCtxTyping (dCtxLeApp le0 le) da)
 narrowCtxDefEq g01 le le0 (E_IndCong d1 d2 d3 t1 t2 d4) =
@@ -2766,12 +2779,13 @@ weakenDefEqG0 c g0' g ins ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
         (weakenTyping c (appCtx g0' g) (dCtxInsAppG0 @g ins) ok' t1)
         (weakenTyping c (appCtx g0' g) (dCtxInsAppG0 @g ins) ok' t2)
         (weakenDefEqG c [] (meetCtxRel (appCtx g0' g)) (dCtxInsMeetRel (dCtxInsAppG0 @g ins)) (ctxOkMeetRel (appCtx g0' g) ok') d3)
-weakenDefEqG0 c g0' g ins ok' (E_PiFst leM d) = E_PiFst leM (weakenDefEqG0 c g0' g ins ok' d)
-weakenDefEqG0 c g0' g ins ok' (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
+weakenDefEqG0 c g0' g ins ok' (E_PiFst m0 leM d) = E_PiFst m0 leM (weakenDefEqG0 c g0' g ins ok' d)
+weakenDefEqG0 c g0' g ins ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
     case shiftInstDTm Zero c LEZero (DConv a1 g2) b1 of
         Refl -> case shiftInstDTm Zero c LEZero a2 b2 of
             Refl ->
                 E_PiSnd
+                    m0
                     (shiftDTm c a1)
                     (shiftDTm c a2)
                     (shiftDTm (Succ c) b1)
@@ -2792,7 +2806,7 @@ weakenDefEqG0 c g0' g ins ok' (E_AllL0Inst a b1 b2 d da) =
                     (shiftDTm (Succ c) b1)
                     (shiftDTm (Succ c) b2)
                     (weakenDefEqG0 c g0' g ins ok' d)
-                    (weakenTyping c (meetCtxRel (appCtx g0' g)) (dCtxInsMeetRel (dCtxInsAppG0 @g ins)) (ctxOkMeetRel (appCtx g0' g) ok') da)
+                    (weakenTyping c (appCtx g0' g) (dCtxInsAppG0 @g ins) ok' da)
 weakenDefEqG0 c g0' g ins ok' (E_SuccCong d da) =
     E_SuccCong
         (weakenDefEqG0 c g0' g ins ok' d)
@@ -3039,12 +3053,13 @@ weakenDefEqG c g0 g' ins ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
             d3
         )
-weakenDefEqG c g0 g' ins ok' (E_PiFst leM d) = E_PiFst leM (weakenDefEqG c g0 g' ins ok' d)
-weakenDefEqG c g0 g' ins ok' (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
+weakenDefEqG c g0 g' ins ok' (E_PiFst m0 leM d) = E_PiFst m0 leM (weakenDefEqG c g0 g' ins ok' d)
+weakenDefEqG c g0 g' ins ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
     case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero (DConv a1 g2) b1 of
         Refl -> case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero a2 b2 of
             Refl ->
                 E_PiSnd
+                    m0
                     (shiftDTm (addNat (lenCtx g0) c) a1)
                     (shiftDTm (addNat (lenCtx g0) c) a2)
                     (shiftDTm (Succ (addNat (lenCtx g0) c)) b1)
@@ -3065,13 +3080,7 @@ weakenDefEqG c g0 g' ins ok' (E_AllL0Inst a b1 b2 d da) =
                     (shiftDTm (Succ (addNat (lenCtx g0) c)) b1)
                     (shiftDTm (Succ (addNat (lenCtx g0) c)) b2)
                     (weakenDefEqG c g0 g' ins ok' d)
-                    ( weakenTyping
-                        (addNat (lenCtx g0) c)
-                        (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
-                        (dCtxInsMeetRel (dCtxInsAppG g0 ins))
-                        (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
-                        da
-                    )
+                    (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da)
 weakenDefEqG c g0 g' ins ok' (E_SuccCong d da) =
     E_SuccCong
         (weakenDefEqG c g0 g' ins ok' d)
@@ -3372,13 +3381,12 @@ defEqShiftAt c le (E_TAppL0Cong d1 a1 a2 t1 _ d3) = case defEqShiftAt c le d1 of
         Refl -> case typingShiftAt c le a1 of
             Refl -> case typingShiftAt c le a2 of
                 Refl -> case defEqShiftAt c le d3 of Refl -> Refl
-defEqShiftAt c le (E_PiFst _ d) = case defEqShiftAt c le d of Refl -> Refl
-defEqShiftAt c le (E_PiSnd _ _ _ _ _ _ d d1 _ dg2 _) = case defEqShiftAt c le d of
+defEqShiftAt c le (E_PiFst _ _ d) = case defEqShiftAt c le d of Refl -> Refl
+defEqShiftAt c le (E_PiSnd _ _ _ _ _ _ _ d d1 _ dg2 _) = case defEqShiftAt c le d of
     Refl -> case defEqShiftAt c le d1 of
         Refl -> case defEqShiftAt c le dg2 of Refl -> Refl
 defEqShiftAt c le (E_AllL0Inst _ _ _ d da) = case defEqShiftAt c le d of
-    Refl -> case ctxOkLenMeetRel (defEqCtxOk d) of
-        Refl -> case typingShiftAt c le da of Refl -> Refl
+    Refl -> case typingShiftAt c le da of Refl -> Refl
 defEqShiftAt c le (E_SuccCong d _) = case defEqShiftAt c le d of Refl -> Refl
 defEqShiftAt c le (E_IndCong d1 d2 d3 t1 _ d4) = case defEqShiftAt c le d1 of
     Refl -> case defEqShiftAt c le d2 of
@@ -3931,12 +3939,13 @@ substDefEqG0 c g0 g s' Refl sub ds ok (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
         (substTyping c (appCtx g0 g) s' Refl (dCtxSubstAppG0 @g sub) ds ok t1)
         (substTyping c (appCtx g0 g) s' Refl (dCtxSubstAppG0 @g sub) ds ok t2)
         (substDefEqG c [] (meetCtxRel (appCtx g0 g)) s' Refl (dCtxSubstMeetRel (dCtxSubstAppG0 @g sub)) (cHasTypeMeetRel (appCtx g0 g) ds) (ctxOkMeetRel (appCtx g0 g) ok) d3)
-substDefEqG0 c g0 g s' Refl sub ds ok (E_PiFst leM d) = E_PiFst leM (substDefEqG0 c g0 g s' Refl sub ds ok d)
-substDefEqG0 c g0 g s' Refl sub ds ok (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
+substDefEqG0 c g0 g s' Refl sub ds ok (E_PiFst m0 leM d) = E_PiFst m0 leM (substDefEqG0 c g0 g s' Refl sub ds ok d)
+substDefEqG0 c g0 g s' Refl sub ds ok (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
     case substSubstDTm Zero c LEZero s' (DConv a1 g2) b1 of
         Refl -> case substSubstDTm Zero c LEZero s' a2 b2 of
             Refl ->
                 E_PiSnd
+                    m0
                     (substDTm c s' a1)
                     (substDTm c s' a2)
                     (substDTm (Succ c) (shiftDTm Zero s') b1)
@@ -3957,7 +3966,7 @@ substDefEqG0 c g0 g s' Refl sub ds ok (E_AllL0Inst a b1 b2 d da) =
                     (substDTm (Succ c) (shiftDTm Zero s') b1)
                     (substDTm (Succ c) (shiftDTm Zero s') b2)
                     (substDefEqG0 c g0 g s' Refl sub ds ok d)
-                    (substTyping c (meetCtxRel (appCtx g0 g)) s' Refl (dCtxSubstMeetRel (dCtxSubstAppG0 @g sub)) (cHasTypeMeetRel (appCtx g0 g) ds) (ctxOkMeetRel (appCtx g0 g) ok) da)
+                    (substTyping c (appCtx g0 g) s' Refl (dCtxSubstAppG0 @g sub) ds ok da)
 substDefEqG0 c g0 g s' Refl sub ds ok (E_SuccCong d da) =
     E_SuccCong
         (substDefEqG0 c g0 g s' Refl sub ds ok d)
@@ -4474,12 +4483,13 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             (ctxOkMeetRel (appCtx (substCtxAt c s' g0) g) ok')
             d3
         )
-substDefEqG c g0 g s' Refl sub ds ok' (E_PiFst leM d) = E_PiFst leM (substDefEqG c g0 g s' Refl sub ds ok' d)
-substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
+substDefEqG c g0 g s' Refl sub ds ok' (E_PiFst m0 leM d) = E_PiFst m0 leM (substDefEqG c g0 g s' Refl sub ds ok' d)
+substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
     case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') (DConv a1 g2) b1 of
         Refl -> case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a2 b2 of
             Refl ->
                 E_PiSnd
+                    m0
                     (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a1)
                     (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a2)
                     (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b1)
@@ -4530,12 +4540,12 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AllL0Inst a b1 b2 d da) =
                     (substDefEqG c g0 g s' Refl sub ds ok' d)
                     ( substTyping
                         (addNat (lenCtx g0) c)
-                        (meetCtxRel (appCtx (substCtxAt c s' g0) g))
+                        (appCtx (substCtxAt c s' g0) g)
                         (shiftDTmN (lenCtx g0) Zero s')
                         Refl
-                        (dCtxSubstMeetRel (dCtxSubstAppG g0 s' sub))
-                        (cHasTypeMeetRel (appCtx (substCtxAt c s' g0) g) (weakenCHasTypeForSubstG c g0 g s' Refl sub ok' ds))
-                        (ctxOkMeetRel (appCtx (substCtxAt c s' g0) g) ok')
+                        (dCtxSubstAppG g0 s' sub)
+                        (weakenCHasTypeForSubstG c g0 g s' Refl sub ok' ds)
+                        ok'
                         da
                     )
 substDefEqG c g0 g s' Refl sub ds ok' (E_SuccCong d da) =
@@ -4999,6 +5009,67 @@ substValIsTypeAt ::
 substValIsTypeAt a' Refl vt (IsTyPoly d) = IsTyPoly (substValPolyBody a' Refl vt d)
 substValIsTypeAt a' Refl vt (IsTyProg d) = IsTyProg (substValTyping a' DType Refl Refl vt d)
 
+substValDefEqAtMid ::
+    forall g xi m co a b.
+    foreach (gMid :: DCtx) (co' :: DCo) (a' :: DTm) (b' :: DTm) ->
+    co' :~: co ->
+    a' :~: a ->
+    b' :~: b ->
+    ValTyped g xi ->
+    DDefEq (appCtx gMid g) [] m co a b ->
+    DDefEq
+        (substValCtxAt Zero xi gMid)
+        []
+        m
+        (substValCoAt (lenCtx gMid) xi co)
+        (substValAt (lenCtx gMid) xi a)
+        (substValAt (lenCtx gMid) xi b)
+substValDefEqAtMid gMid co' a' b' Refl Refl Refl VTNil d =
+    case appCtxNilR gMid of
+        Refl -> case substValCtxAtNil Zero gMid of
+            Refl -> case substValCoAtNil (lenCtx gMid) co' of
+                Refl -> case substValAtNil (lenCtx gMid) a' of
+                    Refl -> case substValAtNil (lenCtx gMid) b' of
+                        Refl -> d
+substValDefEqAtMid gMid co' a' b' Refl Refl Refl (VTCons r0 m0 v ty0 gRest xiRest clV dv vtRest) d =
+    case appCtxSnoc gMid (MkDCtxEntry (MkDelta r0 m0) ty0) gRest of
+        Refl -> case substValDefEqAtMid (snocDCtx gMid (MkDCtxEntry (MkDelta r0 m0) ty0)) co' a' b' Refl Refl Refl vtRest d of
+            d1 -> case lenCtxSnoc gMid (MkDCtxEntry (MkDelta r0 m0) ty0) of
+                Refl -> case substValCtxAtSnoc xiRest gMid (MkDelta r0 m0) ty0 of
+                    Refl -> case substCtxOk (substValCtxAt (Succ Zero) xiRest gMid) [] v Refl CtxNil (cHasTypeClosed r0 dv) (defEqCtxOk d1) of
+                        okOut ->
+                            case lenCtxSubstValCtxAt (Succ Zero) xiRest gMid of
+                                Refl -> case addNatZeroR (lenCtx gMid) of
+                                    Refl -> case shiftClosedDTmN (lenCtx gMid) v clV of
+                                        Refl -> case substValCoAtCons (lenCtx gMid) v xiRest co' clV of
+                                            Refl -> case substValAtCons (lenCtx gMid) v xiRest a' clV of
+                                                Refl -> case substValAtCons (lenCtx gMid) v xiRest b' clV of
+                                                    Refl -> case appCtxNilR (substCtxAt Zero v (substValCtxAt (Succ Zero) xiRest gMid)) of
+                                                        Refl -> case substCtxSubstValCtxAt gMid v xiRest clV of
+                                                            Refl ->
+                                                                substDefEqG
+                                                                    (lenCtx gMid)
+                                                                    []
+                                                                    (substValCtxAt Zero (v : xiRest) gMid)
+                                                                    v
+                                                                    Refl
+                                                                    (dCtxSubstAppG (substValCtxAt (Succ Zero) xiRest gMid) v (DCSubZ :: DCtxSubst Zero (MkDelta r0 m0) (substVal xiRest ty0) v [MkDCtxEntry (MkDelta r0 m0) (substVal xiRest ty0)] []))
+                                                                    (weakenCHasTypeForSubstG Zero (substValCtxAt (Succ Zero) xiRest gMid) [] v Refl (DCSubZ :: DCtxSubst Zero (MkDelta r0 m0) (substVal xiRest ty0) v [MkDCtxEntry (MkDelta r0 m0) (substVal xiRest ty0)] []) okOut (cHasTypeClosed r0 dv))
+                                                                    okOut
+                                                                    d1
+
+-- | Apply a closed well-typed valuation to a closed-scope definitional equality derivation.
+substValDefEq ::
+    forall g xi m co a b.
+    foreach (co' :: DCo) (a' :: DTm) (b' :: DTm) ->
+    co' :~: co ->
+    a' :~: a ->
+    b' :~: b ->
+    ValTyped g xi ->
+    DDefEq g [] m co a b ->
+    DDefEq [] [] m (substValCo xi co) (substVal xi a) (substVal xi b)
+substValDefEq co' a' b' Refl Refl Refl vt d = substValDefEqAtMid [] co' a' b' Refl Refl Refl vt d
+
 --------------------------------------------------------------------------------
 -- Type preservation (ICFP 2023, Theorem 4.10) and parallel-reduction soundness
 --------------------------------------------------------------------------------
@@ -5021,7 +5092,7 @@ preserveAbsPush g r0 mDom m0 co ty1 ty2 b1 b2 a1 (T_Conv (T_Abs _ _ _ tyPi1 dBod
                                 okG' ->
                                     case CtxCons (ctxOkMeetRel g okG) (dIsTypeAtPiDom tyPi2) of
                                         okMeetG' ->
-                                            case E_PiFst ModeLeRefl dco of
+                                            case E_PiFst m0 ModeLeRefl dco of
                                                 dg1 ->
                                                     case weakenDefEqG Zero [] (MkDCtxEntry (MkDelta RRel mDom) ty2 : meetCtxRel g) DCInsZ okMeetG' dg1 of
                                                         dg1W ->
@@ -5050,6 +5121,7 @@ preserveAbsPush g r0 mDom m0 co ty1 ty2 b1 b2 a1 (T_Conv (T_Abs _ _ _ tyPi1 dBod
                                                                                                                                     dBodyS
                                                                                                                                     (dIsTypeAtPiCod tyPi2)
                                                                                                                                     ( E_PiSnd
+                                                                                                                                        m0
                                                                                                                                         (DVar Zero)
                                                                                                                                         (DVar Zero)
                                                                                                                                         (shiftDTm (Succ Zero) b1)
@@ -5774,3 +5846,86 @@ redsJoins g a b d (Rs_Step mid rStep rest) =
     joinsTrans
         (redJoins g a mid d rStep)
         (redsJoins g mid b (preserveRed g d rStep) rest)
+
+parShiftN ::
+    forall g a.
+    foreach (g0 :: DCtx) ->
+    DPar (eraseCtx g) a a ->
+    DPar (eraseCtx (appCtx g0 g)) (shiftDTmN (lenCtx g0) Zero a) (shiftDTmN (lenCtx g0) Zero a)
+parShiftN [] p = p
+parShiftN (MkDCtxEntry (MkDelta _ _) _ : g0) p = parShift Zero ECInsZ (parShiftN @g g0 p)
+
+aBetaParGradeL :: DABeta g m a b -> DPar (eraseCtx g) a a
+aBetaParGradeL (AB_ConvRefl d _) = typingParGrade d
+aBetaParGradeL (AB_AppAbs _ _ d) = typingParGrade d
+aBetaParGradeL (AB_TAppL0Beta _ _ d) = typingParGrade d
+aBetaParGradeL (AB_Combine d) = typingParGrade d
+aBetaParGradeL (AB_AbsPush _ _ _ _ _ _ _ _ _ d _ _) = typingParGrade d
+aBetaParGradeL (AB_TLamL0Push _ _ _ d _ _) = typingParGrade d
+aBetaParGradeL (AB_IndZero d) = typingParGrade d
+aBetaParGradeL (AB_IndSucc _ _ _ d) = typingParGrade d
+aBetaParGradeL (AB_TreeIndLeaf d) = typingParGrade d
+aBetaParGradeL (AB_TreeIndFork _ _ _ _ d) = typingParGrade d
+
+-- | Both endpoints of any definitional equality derivation are reflexive under 'DPar'.
+defEqParGrade ::
+    forall g g0 m co a b.
+    DDefEq g g0 m co a b ->
+    Tuple2 (DPar (eraseCtx (appCtx g0 g)) a a) (DPar (eraseCtx (appCtx g0 g)) b b)
+defEqParGrade (E_Reflect g0 _ _ _ _ _ _ da db) =
+    (parShiftN @g g0 (typingParGrade da), parShiftN @g g0 (typingParGrade db))
+defEqParGrade (E_Refl d) = (typingParGrade d, typingParGrade d)
+defEqParGrade (E_Sym d) = case defEqParGrade d of (pa, pb) -> (pb, pa)
+defEqParGrade (E_Trans d1 d2) = case defEqParGrade d1 of
+    (pa, _) -> case defEqParGrade d2 of (_, pb) -> (pa, pb)
+defEqParGrade (E_Red ab d) = (aBetaParGradeL ab, typingParGrade d)
+defEqParGrade (E_ConvCong _ d1 d2) = (typingParGrade d1, typingParGrade d2)
+defEqParGrade (E_EqCong m0 d1 d2 _) = case defEqParGrade d1 of
+    (pa1, pa2) -> case defEqParGrade d2 of
+        (pb1, pb2) -> (P_Eq m0 pa1 pb1, P_Eq m0 pa2 pb2)
+defEqParGrade (E_ReifyCong m0 _ _ _) = (P_Reify m0, P_Reify m0)
+defEqParGrade (E_PiCong r0 m0 g1 _ _ d1 d2 _ _) = case defEqParGrade d1 of
+    (pa1, pa2) -> case defEqParGrade d2 of
+        (pb1, pb2) ->
+            ( P_Pi (MkDelta r0 m0) pa1 pb1
+            , P_Pi
+                (MkDelta r0 m0)
+                pa2
+                ( parSubstZero
+                    (DConv (DVar Zero) (DCoSym (shiftDCo Zero g1)))
+                    (parShift (Succ Zero) (ECInsS ECInsZ) pb2)
+                    ( CP_Rel
+                        ( P_ConvCong (P_Var Zero LEHere) ::
+                            DPar
+                                (RRel : eraseCtx (appCtx g0 g))
+                                (DConv (DVar Zero) (DCoSym (shiftDCo Zero g1)))
+                                (DConv (DVar Zero) (DCoSym (shiftDCo Zero g1)))
+                        )
+                    )
+                )
+            )
+defEqParGrade (E_AbsCong r0 m0 _ _ d _) = case defEqParGrade d of
+    (pa1, pa2) -> (P_Abs r0 m0 pa1, P_Abs r0 m0 pa2)
+defEqParGrade (E_AppCong _ _ _ t1 t2 _) = (P_ConvCong (typingParGrade t1), typingParGrade t2)
+defEqParGrade (E_AppCongIrrel _ _ _ _ t1 t2 _) = (P_ConvCong (typingParGrade t1), typingParGrade t2)
+defEqParGrade (E_AllL0Cong d _ _) = case defEqParGrade d of (pb1, pb2) -> (P_AllL0 pb1, P_AllL0 pb2)
+defEqParGrade (E_TLamL0Cong d _) = case defEqParGrade d of (pb1, pb2) -> (P_TLamL0 pb1, P_TLamL0 pb2)
+defEqParGrade (E_TAppL0Cong _ _ _ t1 t2 _) = (P_ConvCong (typingParGrade t1), typingParGrade t2)
+defEqParGrade (E_PiFst _ _ d) = case defEqParGrade d of
+    (P_Pi _ pa1 _, P_Pi _ pa2 _) -> (pa1, pa2)
+defEqParGrade (E_PiSnd _ a1 a2 _ _ g2 _ d _ da2 _ dconv) = case defEqParGrade d of
+    (P_Pi _ _ pb1, P_Pi _ _ pb2) ->
+        ( parSubstZero (DConv a1 g2) pb1 (CP_Rel (typingParGrade dconv))
+        , parSubstZero a2 pb2 (CP_Rel (typingParGrade da2))
+        )
+defEqParGrade (E_AllL0Inst a _ _ d da) = case defEqParGrade d of
+    (P_AllL0 pb1, P_AllL0 pb2) ->
+        ( parSubstZero a pb1 (CP_Rel (typingParGrade da))
+        , parSubstZero a pb2 (CP_Rel (typingParGrade da))
+        )
+defEqParGrade (E_SuccCong d _) = case defEqParGrade d of (pa, pb) -> (P_Succ pa, P_Succ pb)
+defEqParGrade (E_IndCong _ _ _ t1 t2 _) = (P_ConvCong (typingParGrade t1), typingParGrade t2)
+defEqParGrade (E_ForkCong d1 d2 _ _) = case defEqParGrade d1 of
+    (pl1, pl2) -> case defEqParGrade d2 of
+        (pr1, pr2) -> (P_Fork pl1 pr1, P_Fork pl2 pr2)
+defEqParGrade (E_TreeIndCong _ _ _ t1 t2 _) = (P_ConvCong (typingParGrade t1), typingParGrade t2)
