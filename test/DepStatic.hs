@@ -1,5 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -freduction-depth=2000 #-}
 
 {- | Compile-time tests for the second kernel: typing derivations,
 representational coercions, reduction traces, and type-erasure simulations
@@ -125,6 +126,21 @@ module DepStatic (
     depBadInftyVoid,
     depBadAgda1946Void,
     depBadSymSubVoid,
+    depSystemDEConsistent,
+    depSystemDENoFalseEq,
+    depSystemDENoFalseTreeEq,
+    depSystemDENoTypeInTypeL,
+    depSystemDENoType0InType0L,
+    depSystemDEImpredRejected,
+    depSystemDETypeInTypeP,
+    depSystemDEMirrorSize,
+    depSystemDEAddComm,
+    depSystemDEProgReflLogic,
+    depSystemDEIdL0AtNat,
+    depSystemDECopyTreeNeed,
+    depSystemDEModeSep,
+    depSystemDEProgressNatAdd,
+    depSystemDEWeakNormCopyTree,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -292,6 +308,41 @@ import DHCore.Dep.Surface.Comb (
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.SystemDE (
+    ClosedProof,
+    DCo (..),
+    DHasType,
+    DNeedNormalizes,
+    DNormalizes,
+    DProgress,
+    DTm (..),
+    Delta (..),
+    Mode (..),
+    ModeSepWitness,
+    Rel (..),
+    addCommProof,
+    addCommTy (..),
+    copyTreeNeedNorm,
+    copyTreeTm (..),
+    copyTreeTyped,
+    idL0AtNatTyped,
+    idL0Tm (..),
+    impredAllL0NotInType0,
+    logicalWeakNorm,
+    mirrorSizeProof,
+    mirrorSizeProofTy (..),
+    natAddTm (..),
+    natAddTyped,
+    noFalseEqL,
+    noFalseTreeEqL,
+    noType0InType0L,
+    noTypeInTypeL,
+    progReflLogicTyped,
+    progressClosed,
+    systemDEConsistent,
+    typeInTypeAllowedP,
+    typeInTypeModeSeparation,
+ )
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
@@ -1824,3 +1875,64 @@ depBadAgda1946Void = Sz.badAgda1946InhabitsVoid
 -- | Slice 10a-2 compile-time check: necessity counterexample 3 (Wall 6, symmetric 'SizeSub').
 depBadSymSubVoid :: Sz.BadSymHasType Sz.voidSig [] [] Sz.badSymSubTerm (Sz.STMu Zero Sz.EInfty [])
 depBadSymSubVoid = Sz.badSymmetricSubInhabitsVoid
+
+-- | Slice 10b (System DE): closed logical consistency ('DVoid' uninhabited).
+depSystemDEConsistent :: DHasType [] ModeL e DVoid -> Void
+depSystemDEConsistent = systemDEConsistent
+
+-- | Slice 10b (System DE): no closed logical proof of @0 ~_L 1@.
+depSystemDENoFalseEq :: DHasType [] ModeL e (DEq ModeL DZero (DSucc DZero)) -> Void
+depSystemDENoFalseEq = noFalseEqL
+
+-- | Slice 10b (System DE): no closed logical proof of @Leaf ~_L Fork Leaf Leaf@.
+depSystemDENoFalseTreeEq :: DHasType [] ModeL e (DEq ModeL DLeaf (DFork DLeaf DLeaf)) -> Void
+depSystemDENoFalseTreeEq = noFalseTreeEqL
+
+-- | Slice 10b (System DE): @Type : Type@ is uninhabited in 'ModeL'.
+depSystemDENoTypeInTypeL :: DHasType [] ModeL DType DType -> Void
+depSystemDENoTypeInTypeL = noTypeInTypeL
+
+-- | Slice 10b (System DE): Variant A stratification rejects @Type0 : Type0@ in 'ModeL'.
+depSystemDENoType0InType0L :: DHasType [] ModeL DType0 DType0 -> Void
+depSystemDENoType0InType0L = noType0InType0L
+
+-- | Slice 10b (System DE): Rank-1 @forall (a : L0). b@ cannot inhabit @Type0@.
+depSystemDEImpredRejected :: DHasType [] ModeL (DAllL0 b) DType0 -> Void
+depSystemDEImpredRejected = impredAllL0NotInType0
+
+-- | Slice 10b (System DE): programmatic mode 'ModeP' retains @Type : Type@.
+depSystemDETypeInTypeP :: DHasType [] ModeP DType DType
+depSystemDETypeInTypeP = typeInTypeAllowedP
+
+-- | Slice 10b (System DE): branching tree induction proof @size (mirror t) ~_L size t@.
+depSystemDEMirrorSize :: ClosedProof mirrorSizeProofTy
+depSystemDEMirrorSize = mirrorSizeProof
+
+-- | Slice 10b (System DE): addition commutativity proof @add m n ~_L add n m@.
+depSystemDEAddComm :: ClosedProof addCommTy
+depSystemDEAddComm = addCommProof
+
+-- | Slice 10b (System DE): reflecting a programmatic equality from a logical witness.
+depSystemDEProgReflLogic :: DNormalizes (DAbs (MkDelta RRel ModeP) DNat (DAbs (MkDelta RRel ModeP) DNat (DAbs (MkDelta RRel ModeL) (DEq ModeP (DVar (Succ Zero)) (DVar Zero)) (DReify ModeP (DCoSym (DCoReflect (DVar Zero)))))))
+depSystemDEProgReflLogic = logicalWeakNorm progReflLogicTyped
+
+-- | Slice 10b (System DE): Rank-1 Variant A polymorphic identity instantiated at 'DNat'.
+depSystemDEIdL0AtNat ::
+    DHasType [] ModeL (DTAppL0 idL0Tm DNat) (DPi (MkDelta RRel ModeL) DNat DNat)
+depSystemDEIdL0AtNat = idL0AtNatTyped
+
+-- | Slice 10b (System DE): call-by-need adequacy witness on @copyTree (Fork Leaf (Fork Leaf Leaf))@.
+depSystemDECopyTreeNeed :: DNeedNormalizes (DApp copyTreeTm (MkDelta RRel ModeL) (DFork DLeaf (DFork DLeaf DLeaf)))
+depSystemDECopyTreeNeed = copyTreeNeedNorm
+
+-- | Slice 10b (System DE): mode separation witness (@Type:Type@ in 'ModeP', stratified in 'ModeL').
+depSystemDEModeSep :: ModeSepWitness
+depSystemDEModeSep = typeInTypeModeSeparation
+
+-- | Slice 10b (System DE): progress witness on closed 'natAddTm'.
+depSystemDEProgressNatAdd :: DProgress ModeL natAddTm
+depSystemDEProgressNatAdd = progressClosed ModeL natAddTyped
+
+-- | Slice 10b (System DE): weak normalization witness on closed 'copyTreeTm'.
+depSystemDEWeakNormCopyTree :: DNormalizes copyTreeTm
+depSystemDEWeakNormCopyTree = logicalWeakNorm copyTreeTyped

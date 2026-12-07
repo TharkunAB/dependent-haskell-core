@@ -1380,10 +1380,30 @@ four ingredients, also tracked in `GOALS.md`:
      productivity (`sizedObserveStreamN`, `sizedObserveCoInfStreamN`), and
      formal necessity counterexamples for Walls 1, 3, and 6. Keeps existing core
      kernel modules and `importer/DHCore/DepImport.hs` untouched until Slice 10b.
-   - **Slice 10b (after `system-de` and `sized-types` integration):** Connect
-     the compiler's `%L`/`%P` termination modality, positivity checks,
-     Variant A `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core
-     extensions to the Slice 10a-1 and 10a-2 NbE proofs.
+   - **Slice 10b (implemented, orthogonal top-level `src/DHCore/Dep/SystemDE/`,
+     zero edits to core kernel, importer, `Logical.*`, or `Sized.*`):**
+     Formalizes System DE (Liu & Weirich, ICFP 2023) with `%L`/`%P` mode
+     separation, Variant A `L0`/`L1` universe stratification (`DType0`,
+     `DType1`, `DAllL0`, `DTLamL0`, `DTAppL0`), scoped equality reflection
+     (`E_Reflect`, `T_Reify`, `DConv`), built-in `DNat`, `DTree` (branching
+     structural induction `DTreeInd`), and `DVoid`. Proves Takahashi-confluent
+     parallel reduction (`Par`), preservation for `DCoStep`/`DABeta`/`DRed`
+     (`Typing`), a strictly positive first-order stratified logical relation via
+     closed `MkEnv` (`LogicalRel`), weak normalization, canonical forms,
+     consistency (`noFalseEqL`, `noFalseTreeEqL`, `noFalseFunNatEqL`), progress
+     at both `ModeL` and `ModeP` (`progressClosed`), erasure simulation
+     (Lemmas 3.8 and 3.9), runtime `RTerm` simulation and call-by-need adequacy
+     (`systemDENeedNorm`), and a fail-closed executable Variant A
+     `-XLogicalTypes` checker (`checkLogicalSig`, `checkLogicalTy`) with 9
+     cross-module certified `Refl` evaluations rejecting contravariant wrappers,
+     non-positive or impredicative GADT constraints, open type families,
+     `TRUSTED`/`TERMINATING` declarations, and direct negative recursion.
+     Includes flagship proofs (`natAdd`, `addZeroRProof`, `addSuccRProof`,
+     `addCommProof`, `treeSize`, `treeMirror`, `mirrorSizeProof`,
+     `reflectEqMirrorSize`, `progReflLogic`, `idL0`, `constL0`,
+     `copyTreeNeedNorm`) and five necessity counterexamples. Connecting the
+     fork's `%L`/`%P` Core modality and wired-in `GHC.Size` importer follows
+     once `system-de` and `sized-types` merge into GHC.
 
 ## Slice 11: Alignment with Pico and the fork
 

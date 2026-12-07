@@ -99,11 +99,17 @@ Bridging type safety to logical soundness requires four additions, tracked as
      termination, inductive and coinductive consistency (`sizedConsistent`,
      `sizedConsistentCoind`), coinductive stream prefix productivity, and
      necessity counterexamples for each weakened soundness wall.
-   - **Slice 10b (with System DE and sized-types Core integration):** Connect
-     `system-de`'s `%L`/`%P` termination modality, positivity checks, Variant A
-     `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core extensions
-     to the Slice 10a-1 and 10a-2 NbE theorems, establishing end-to-end
-     logical soundness.
+   - **Slice 10b (satisfied — standalone `DHCore.Dep.SystemDE`):** Formalizes
+     System DE (Liu & Weirich, ICFP 2023) `%L`/`%P` mode separation, Variant A
+     `L0`/`L1` universe stratification, scoped equality reflection
+     (`E_Reflect`), branching tree induction (`DTreeInd`), progress at both
+     modes, erasure simulation, call-by-need adequacy, a fail-closed Variant A
+     `-XLogicalTypes` signature checker (certified by cross-module `Refl`),
+     flagship proofs (`mirrorSizeProof`, `reflectEqMirrorSize`,
+     `addCommProof`), and five necessity counterexamples at 100% totality and
+     0 non-positive datatypes. Importer integration with the fork's Core
+     `%L`/`%P` modality and `GHC.Size` follows once `system-de` and
+     `sized-types` merge into GHC.
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a
