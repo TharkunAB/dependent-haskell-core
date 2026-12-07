@@ -33,7 +33,7 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     substTOClosedEq,
     natToTOpenTyped,
     zeroOfTOTyped,
-    recAdapterTOTyped,
+    recStepTOTyped,
     tKConstOpen,
     tSKKOpen,
     tSArgZOpen,
@@ -99,6 +99,7 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     closeRTermsAt (..),
     closeRTerms,
     closeRVar,
+    closeRAtAbove,
     unwrapRConSteps,
 
     -- * Strictly positive runtime adequacy logical relation (RAdeq)
@@ -158,7 +159,6 @@ import DHCore.Dep.Hilbert.SystemT (
     tWhnfStepsTrans,
  )
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (
-    RecAdapterTO,
     SysTTyDesc (..),
     TIOpen,
     TOpen (..),
@@ -171,6 +171,7 @@ import DHCore.Dep.Hilbert.SystemTCompileSyntax (
     natToRCon (..),
     natToTOpen (..),
     nthTTerm (..),
+    recStepTO (..),
     shiftRTermN (..),
     substTO (..),
     unwrapR (..),
@@ -391,41 +392,48 @@ zeroOfTOTyped :: foreach (ty :: TTy) -> HasTOpen g (zeroOfTOpen ty) ty
 zeroOfTOTyped TNat = HTOZ
 zeroOfTOTyped (TArr a b) = tKConstOpen (Is a) (zeroOfTOTyped b)
 
--- | Typing derivation for 'recAdapterTO' adapting @rec -> arg -> m -> res@ into @m -> rec -> res@.
-recAdapterTOTyped ::
+-- | Typing derivation for 'recStepTO' adapting @h :: res -> arg -> m -> res@ into @m -> res -> res@.
+recStepTOTyped ::
     foreach (tRes :: TTy) ->
-    HasTOpen g RecAdapterTO (TArr (TArr tRes (TArr TNat (TArr TNat tRes))) (TArr TNat (TArr tRes tRes)))
-recAdapterTOTyped tRes =
+    HasTOpen g oH (TArr tRes (TArr TNat (TArr TNat tRes))) ->
+    HasTOpen g (recStepTO oH) (TArr TNat (TArr tRes tRes))
+recStepTOTyped tRes hH =
     let tH = TArr tRes (TArr TNat (TArr TNat tRes))
-        body =
-            TOApp
-                (TOApp (TOApp (TOVar (Succ (Succ Zero))) (TOVar Zero)) (TOApp TOSucc (TOVar (Succ Zero))))
-                (TOVar (Succ Zero))
-        hBody :: HasTOpen (tRes : TNat : tH : g) body tRes
-        hBody =
+        tRN = TArr tRes TNat
+        tRNR = TArr tRes (TArr TNat tRes)
+        tRR = TArr tRes tRes
+        h1 = HTOApp (Is tH) (Is (TArr tRN tRNR)) (HTOS (Is tRes) (Is TNat) (Is (TArr TNat tRes))) hH
+        h2 = HTOApp (Is (TArr tRN tRNR)) (Is (TArr TNat (TArr tRN tRNR))) (HTOK (Is (TArr tRN tRNR)) (Is TNat)) h1
+        hKK = HTOApp (Is (TArr TNat tRN)) (Is (TArr TNat (TArr TNat tRN))) (HTOK (Is (TArr TNat tRN)) (Is TNat)) (HTOK (Is TNat) (Is tRes))
+        h3 =
             HTOApp
-                (Is TNat)
-                (Is tRes)
-                ( HTOApp
-                    (Is TNat)
-                    (Is (TArr TNat tRes))
-                    ( HTOApp
-                        (Is tRes)
-                        (Is (TArr TNat (TArr TNat tRes)))
-                        (HTOVar (Is tH) (LThere (LThere LHere)))
-                        (HTOVar (Is tRes) LHere)
-                    )
-                    (HTOApp (Is TNat) (Is TNat) HTOSucc (HTOVar (Is TNat) (LThere LHere)))
-                )
-                (HTOVar (Is TNat) (LThere LHere))
-     in absTOTyped
-            (absTO (absTO body))
-            (Is tH)
-            ( absTOTyped
-                (absTO body)
-                (Is TNat)
-                (absTOTyped body (Is tRes) hBody)
-            )
+                (Is (TArr TNat TNat))
+                (Is (TArr TNat tRN))
+                (HTOApp (Is (TArr TNat (TArr TNat tRN))) (Is (TArr (TArr TNat TNat) (TArr TNat tRN))) (HTOS (Is TNat) (Is TNat) (Is tRN)) hKK)
+                HTOSucc
+        h4 =
+            HTOApp
+                (Is (TArr TNat tRN))
+                (Is (TArr TNat tRNR))
+                (HTOApp (Is (TArr TNat (TArr tRN tRNR))) (Is (TArr (TArr TNat tRN) (TArr TNat tRNR))) (HTOS (Is TNat) (Is tRN) (Is tRNR)) h2)
+                h3
+        hKS =
+            HTOApp
+                (Is (TArr tRNR (TArr tRN tRR)))
+                (Is (TArr TNat (TArr tRNR (TArr tRN tRR))))
+                (HTOK (Is (TArr tRNR (TArr tRN tRR))) (Is TNat))
+                (HTOS (Is tRes) (Is TNat) (Is tRes))
+        h5 =
+            HTOApp
+                (Is (TArr TNat tRNR))
+                (Is (TArr TNat (TArr tRN tRR)))
+                (HTOApp (Is (TArr TNat (TArr tRNR (TArr tRN tRR)))) (Is (TArr (TArr TNat tRNR) (TArr TNat (TArr tRN tRR)))) (HTOS (Is TNat) (Is tRNR) (Is (TArr tRN tRR))) hKS)
+                h4
+     in HTOApp
+            (Is (TArr TNat tRN))
+            (Is (TArr TNat tRR))
+            (HTOApp (Is (TArr TNat (TArr tRN tRR))) (Is (TArr (TArr TNat tRN) (TArr TNat tRR))) (HTOS (Is TNat) (Is tRN) (Is tRR)) h5)
+            (HTOK (Is TNat) (Is tRes))
 
 --------------------------------------------------------------------------------
 -- Section 2: Weak-head determinism and numeral uniqueness

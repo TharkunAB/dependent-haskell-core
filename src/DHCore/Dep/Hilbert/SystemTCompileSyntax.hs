@@ -24,9 +24,7 @@ module DHCore.Dep.Hilbert.SystemTCompileSyntax (
     substTO (..),
     natToTOpen (..),
     zeroOfTOpen (..),
-    RecAdapterBody,
-    RecAdapterTO,
-    recAdapterTO,
+    recStepTO (..),
     applyErasedTO (..),
     applyWrapTag (..),
     applyWrapTO (..),
@@ -40,6 +38,8 @@ module DHCore.Dep.Hilbert.SystemTCompileSyntax (
     SysTTyDesc (..),
     SysTDeclDesc (..),
     SysTSigTable,
+    appendTbl (..),
+    lenTbl (..),
     descToTTy (..),
     descToSkel (..),
     lookupDeclDesc (..),
@@ -193,29 +193,18 @@ zeroOfTOpen :: TTy -> TOpen
 zeroOfTOpen TNat = TOZ
 zeroOfTOpen (TArr _ b) = TOApp TOK (zeroOfTOpen b)
 
--- | Type-level body of the recursion adapter @h rec (Succ m) m@.
-type RecAdapterBody =
+-- | Adapt a curried step body @h :: res -> arg -> m -> res@ into @TRec@'s @m -> res -> res@.
+recStepTO :: TOpen -> TOpen
+recStepTO oH =
     TOApp
-        (TOApp (TOApp (TOVar (Succ (Succ Zero))) (TOVar Zero)) (TOApp TOSucc (TOVar (Succ Zero))))
-        (TOVar (Succ Zero))
-
--- | Type-level abbreviation for 'recAdapterTO'.
-type RecAdapterTO = absTO (absTO (absTO RecAdapterBody))
-
-{- | Closed adapter combinator @\h m rec -> h rec (Succ m) m@ used to wire
-primitive-recursive 'Nat' step bodies into 'TORec'.
--}
-recAdapterTO :: TOpen
-recAdapterTO =
-    absTO
-        ( absTO
-            ( absTO
-                ( TOApp
-                    (TOApp (TOApp (TOVar (Succ (Succ Zero))) (TOVar Zero)) (TOApp TOSucc (TOVar (Succ Zero))))
-                    (TOVar (Succ Zero))
-                )
+        ( TOApp
+            TOS
+            ( TOApp
+                (TOApp TOS (TOApp TOK TOS))
+                (TOApp (TOApp TOS (TOApp TOK (TOApp TOS oH))) (TOApp (TOApp TOS (TOApp TOK TOK)) TOSucc))
             )
         )
+        TOK
 
 -- | Strip erased constructor telescope slots by applying dummy 'TOZ' arguments.
 applyErasedTO :: List SlotTag -> TOpen -> TOpen
@@ -294,6 +283,16 @@ data SysTDeclDesc
 
 -- | Signature table mapping each declaration index to its optional System T shape.
 type SysTSigTable = List (Maybe SysTDeclDesc)
+
+-- | Append two signature tables.
+appendTbl :: SysTSigTable -> SysTSigTable -> SysTSigTable
+appendTbl [] ys = ys
+appendTbl (x : xs) ys = x : appendTbl xs ys
+
+-- | Length of a signature table prefix.
+lenTbl :: SysTSigTable -> Nat
+lenTbl [] = Zero
+lenTbl (_ : xs) = Succ (lenTbl xs)
 
 -- | Map an acyclic System T descriptor to its target Gödel System T type.
 descToTTy :: SysTTyDesc -> TTy
