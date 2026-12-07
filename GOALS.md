@@ -78,16 +78,27 @@ Bridging type safety to logical soundness requires four additions, tracked as
    consistency requires stratified universes (`Type 0 : Type 1 : ...`) or a
    predicative level discipline for logical quantification.
 4. **Slice 10 — Normalization by Evaluation (NbE) and logical consistency:**
-   - **Slice 10a (viable before System DE merges):** Define the `EFix`-free,
+   - **Slice 10a-1 (viable before System DE merges):** Define the `EFix`-free,
      strictly positive, universe-stratified logical sub-judgment over
      `DHCore.Dep.Syntax`, and prove Normalization by Evaluation (semantic
      domains, reification, reflection, fundamental theorem, and canonical
      forms). Together with progress, this yields logical consistency
      (`Not (LogicalHasType sig [] e Void)`).
-   - **Slice 10b (with System DE):** Connect `system-de`'s surface and Core
-     termination modality, positivity checks, and logical universe discipline
-     to the Slice 10a NbE theorem, establishing end-to-end logical soundness
-     for the logical fragment.
+   - **Slice 10a-2 (standalone sized types, `DHCore.Dep.Sized.*`):**
+     Formalize Agda/AVW17 sized inductive recursion and guarded coinduction as
+     an orthogonal top-level sibling of `DHCore.Dep.Logical.*` and
+     `DHCore.Dep.Linear.*`, following Abel (LMCS 2008, MiniAgda 2010, FICS
+     2012), Abel–Pientka (ICFP 2013, JFP 2016), Abel–Vezzosi–Winterhalter
+     (ICFP 2017, AVW17), and Agda issues `#1201`/`#1946`/`#2820`/`#3026`.
+     Prove weak-head normalization, exact `RTerm` erasure and call-by-need
+     termination, inductive and coinductive consistency (`sizedConsistent`,
+     `sizedConsistentCoind`), coinductive stream prefix productivity, and
+     necessity counterexamples for each weakened soundness wall.
+   - **Slice 10b (with System DE and sized-types Core integration):** Connect
+     `system-de`'s `%L`/`%P` termination modality, positivity checks, Variant A
+     `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core extensions
+     to the Slice 10a-1 and 10a-2 NbE theorems, establishing end-to-end
+     logical soundness.
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a

@@ -1348,14 +1348,31 @@ four ingredients, also tracked in `GOALS.md`:
    universes (`Type 0 : Type 1 : ...`) in the logical fragment when
    `Type : Type` arrives, to rule out Hurkens' paradox.
 4. **Normalization by Evaluation (NbE):**
-   - **Slice 10a (viable before `system-de` merges):** Formalize an
+   - **Slice 10a-1 (viable before `system-de` merges):** Formalize an
      `EFix`-free, strictly positive, universe-stratified logical sub-judgment
      over `DHCore.Dep.Syntax`, build a semantic NbE model (domains,
      reification, reflection, fundamental theorem), and derive canonical forms
      and consistency (`Not (LogicalHasType sig [] e Void)`).
-   - **Slice 10b (after `system-de` integration):** Connect the compiler's
-     logical modality, positivity checks, and universe discipline to the
-     Slice 10a NbE proof.
+   - **Slice 10a-2 (standalone sized types, `DHCore.Dep.Sized.*`):**
+     Formalize Agda/AVW17 sized inductive and guarded coinductive types as an
+     orthogonal top-level hierarchy alongside `DHCore.Dep.Logical.*` and
+     `DHCore.Dep.Linear.*` (`DHCore.Dep.Sized.{Algebra,Variance,Typing,NbE,Consistency}`
+     and `DHCore.Dep.Sized`), following Abel (LMCS 2008, MiniAgda 2010, FICS
+     2012), Abel–Pientka (ICFP 2013, JFP 2016), Abel–Vezzosi–Winterhalter
+     (ICFP 2017, AVW17), and Agda issues `#1201`/`#1946`/`#2820`/`#3026`.
+     Prove two-kind `Size`/`ExtSize` separation (making `Infty <# Infty`
+     unrepresentable), polarized size variance and directional `SizeSub`,
+     `Nat`-stratified ordinal NbE with Abel LMCS 2008 `EInfty` co-continuity,
+     exact `RTerm` erasure simulation and call-by-need termination via
+     `needCompleteDirect`, inductive and coinductive consistency
+     (`sizedConsistent`, `sizedConsistentCoind`), coinductive stream prefix
+     productivity (`sizedObserveStreamN`, `sizedObserveCoInfStreamN`), and
+     formal necessity counterexamples for Walls 1, 3, and 6. Keep existing core
+     kernel modules and `importer/DHCore/DepImport.hs` untouched until Slice 10b.
+   - **Slice 10b (after `system-de` and `sized-types` integration):** Connect
+     the compiler's `%L`/`%P` termination modality, positivity checks,
+     Variant A `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core
+     extensions to the Slice 10a-1 and 10a-2 NbE proofs.
 
 ## Slice 11: Alignment with Pico and the fork
 
