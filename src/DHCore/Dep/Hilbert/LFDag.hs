@@ -916,29 +916,28 @@ checkDagArgsSound _ _ _ _ (DFApp _ _) (_ : _) _ _ _ _ _ eq = case eq of {}
 checkDagArgsSound sig n tape headObj (DFPi dom cod) (i : rest) outFam vt drb (FRBPi _ frbCod) ht eq =
     case reveal (lookupDag n i tape) of
         Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-        Reveal (Just slot) eqL -> case eqL of
-            Refl -> case slot of
-                MkDagSlot eI tyI ->
-                    checkDagArgsEqSound
-                        sig
-                        n
-                        tape
-                        headObj
-                        dom
-                        cod
-                        i
-                        rest
-                        outFam
-                        eI
-                        tyI
-                        (eqDagFam (eqDagFuel n tyI dom) n tape tyI dom)
-                        vt
-                        drb
-                        frbCod
-                        ht
-                        eqL
-                        Refl
-                        eq
+        Reveal (Just (MkDagSlot eI tyI)) eqL -> case eqL of
+            Refl ->
+                checkDagArgsEqSound
+                    sig
+                    n
+                    tape
+                    headObj
+                    dom
+                    cod
+                    i
+                    rest
+                    outFam
+                    eI
+                    tyI
+                    (eqDagFam (eqDagFuel n tyI dom) n tape tyI dom)
+                    vt
+                    drb
+                    frbCod
+                    ht
+                    Refl
+                    Refl
+                    eq
 
 checkDagArgsEqSound ::
     foreach (sig :: LFSig) (n :: Nat) (tape :: List DagSlot) (headObj :: DagObj) (dom :: DagFam) (cod :: DagFam) (i :: Nat) (rest :: List Nat) (outFam :: DagFam) (eI :: LFDagEntry) (tyI :: DagFam) (ok :: Bool) ->
