@@ -31,6 +31,7 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
+import qualified DHCore.Dep.Hilbert.BetaSyntax as KBeta
 import DHCore.Dep.Hilbert.LF (sigHilbertLF)
 import DHCore.Dep.Hilbert.LFDag (dagHilbertExample, dagHilbertExampleTy)
 import DHCore.Dep.Hilbert.LFDagSyntax (checkLFDag, decodeLFDagBits, encodeLFDagBits)
@@ -58,17 +59,21 @@ import DHCoreHost.BLC (
     BLCStats (..),
     BLCTerm (..),
     CertMode (..),
+    SystemTReport (..),
     abstractToHTerm,
     bitsToString,
     blcStats,
     certModeIdentityPrefix,
     classifyBLCTier,
+    compileAndVerifyChecked,
+    compileAndVerifySystemTEntry,
     encodeBLCString,
     evalBLC,
     formatAutoModeReport,
     formatHilbertCertReport,
     formatLFCertReport,
-    formatSystemTCert,
+    formatSystemTReport,
+    lowerAutoBLCBits,
     lowerToOnePointBits,
     matchBLCRTerm,
     packBitstream,
@@ -832,20 +837,52 @@ testBLCAndCertificates = do
     assert "W rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa wTerm))
     assert "Y_Tromp rejected by strongly-normalizing zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta yTrompBLC))
     assert "Y_Tromp rejected by strongly-normalizing kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa yTrompBLC))
-    let sysTReport = formatSystemTCert "id" idTerm
-        hilbReport = formatHilbertCertReport "id" idTerm
-    assert "SystemT cert report mentions 5 and 12" ("5" `isInfixOf` sysTReport && "12" `isInfixOf` sysTReport)
-    assert "SystemT cert report does not make false fixpoint-free SN claim" (not ("fixpoint-free (classified" `isInfixOf` sysTReport))
+    -- Omega contains zero Y_Tromp yet is cleanly rejected by verified kernel zeta/kappa (no containsYTromp heuristic)
+    assert "classify Omega == CTierBCIW" (classifyBLCTier omegaBLC == CTierBCIW)
+    assert "Omega rejected by zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta omegaBLC))
+    assert "Omega rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa omegaBLC))
+    -- Verified kernel lowerAutoOnePointBits agrees with classifyBLCTier + lowerToOnePointBits on all 3 substructural corners
+    assert "lowerAutoBLCBits id matches zeta" (lowerAutoBLCBits idTerm == (CTierBCI, zetaBits, nZeta))
+    assert "lowerAutoBLCBits K matches kappa" (lowerAutoBLCBits kTerm == (CTierBCK, kappaBits, nKappa))
+    assert "lowerAutoBLCBits W matches rho" (lowerAutoBLCBits wTerm == (CTierBCIW, rhoWBits, nRhoW))
+    assert "lowerAutoBLCBits Y_Tromp matches rho" (lowerAutoBLCBits yTrompBLC == (CTierBCIW, rhoYBits, nRhoY))
+    let hilbReport = formatHilbertCertReport "id" idTerm
     assert "Hilbert cert report verifies all 3 certs" ("Just" `isInfixOf` hilbReport)
     assert "Hilbert cert report points Dependent Core proofs to --cert=lf" ("--cert=lf" `isInfixOf` hilbReport)
     assert "LF cert report verifies id and beta" ("= True" `isInfixOf` formatLFCertReport "id" idTerm)
-    -- Host LFDagExport round-trip, checkLFDag, live reflectLFDagHasType, and tamper controls on kernel-checked Bool id/not
-    let notBoolE = ELam tBool (ECase (EVar Zero) tBool [eTrue, eFalse])
+    -- Verified kernel Gödel System T compiler (Layer 1 EFix-free, Layer 2 primrec Nat TRec, and fail-closed negatives)
+    let eS x = conE 1 1 [x]
+        notBoolE = ELam tBool (ECase (EVar Zero) tBool [eTrue, eFalse])
+        notTrueE = EApp notBoolE eTrue
+        plusNatE =
+            EFix
+                (arrTy tNat (arrTy tNat tNat))
+                ( ELam
+                    tNat
+                    ( ECase
+                        (EVar Zero)
+                        (arrTy tNat tNat)
+                        [ ELam tNat (EVar Zero)
+                        , ELam tNat (ELam tNat (eS (EApp (EApp (EVar (nat 3)) (EVar (nat 1))) (EVar Zero))))
+                        ]
+                    )
+                )
+        plus23E = EApp (EApp plusNatE (eS (eS eZ))) (eS (eS (eS eZ)))
+        fixLoopBoolE = EFix (arrTy tBool tBool) (ELam tBool (EApp (EVar (nat 1)) (EVar Zero)))
+        badGeneralRecE = miniAcceptsExpr (eEApp (eELam eTBool (eEVar eZ)) eEBool)
     case checkClosed miniSig notBoolE of
         Nothing -> do
             hPutStrLn stderr "FAIL: checkClosed miniSig notBoolE returned Nothing"
             exitFailure
-        Just (Checked _ notTy notDeriv) -> do
+        Just chk@(Checked _ notTy notDeriv) -> do
+            sysNotRep <- assertRight "SystemT Layer 1 notBool" (compileAndVerifyChecked "notBool" miniSig notBoolE chk)
+            assert "SystemT Layer 1 notBool mode" (strMode sysNotRep == "logical (EFix-free)")
+            assert "SystemT Layer 1 notBool tty" (strTTy sysNotRep == KBeta.TArr KBeta.TNat KBeta.TNat)
+            assert "SystemT Layer 1 notBool evalSysT == Nothing (function)" (strEvalNat sysNotRep == Nothing)
+            assert "SystemT Layer 1 notBool sizes > 0" (strTTermNodes sysNotRep > 0 && strIotaBits sysNotRep > 0)
+            let sysNotTxt = formatSystemTReport sysNotRep
+            assert "SystemT Layer 1 report header & mode" ("DHCore.Dep.Hilbert.SystemTCompile" `isInfixOf` sysNotTxt && "logical (EFix-free)" `isInfixOf` sysNotTxt)
+            -- Host LFDagExport round-trip, checkLFDag, live reflectLFDagHasType, and tamper controls on kernel-checked Bool id/not
             dag <- assertRight "exportHasTypeToLFDag notBool" (exportHasTypeToLFDag miniSig [] notBoolE notDeriv)
             let lfSig = coreSig miniSig
                 targetJ = CJHasType [] notBoolE notTy
@@ -857,7 +894,42 @@ testBLCAndCertificates = do
             assert "LFDagExport notBool tamper mutate-rule rejected" (not (checkLFDag lfSig (tamperLFDagMutateRule dag) targetFam))
             assert "LFDagExport notBool wrong judgment rejected" (not (checkLFDag lfSig dag (encodeJudgment (CJHasType [] eTrue tBool))))
             assert "LFDagExport notBool truncated bits rejected" (decodeLFDagBits (drop 1 bits) /= Just dag)
-    putStrLn ("PASS BLC, one-point bases (zeta=" ++ show nZeta ++ "b, kappa=" ++ show nKappa ++ "b, rho(W)=" ++ show nRhoW ++ "b, rho(Y)=" ++ show nRhoY ++ "b), WHNF eta, Hilbert, and LFDag checks")
+    case checkClosed miniSig notTrueE of
+        Nothing -> do
+            hPutStrLn stderr "FAIL: checkClosed miniSig notTrueE returned Nothing"
+            exitFailure
+        Just chk -> do
+            rep <- assertRight "SystemT Layer 1 not True" (compileAndVerifyChecked "notTrue" miniSig notTrueE chk)
+            assert "SystemT Layer 1 notTrue mode" (strMode rep == "logical (EFix-free)")
+            assert "SystemT Layer 1 notTrue tty == TNat" (strTTy rep == KBeta.TNat)
+            assert "SystemT Layer 1 notTrue evalSysT == Just 0" (strEvalNat rep == Just 0)
+    case checkClosed miniSig plus23E of
+        Nothing -> do
+            hPutStrLn stderr "FAIL: checkClosed miniSig plus23E returned Nothing"
+            exitFailure
+        Just chk -> do
+            rep <- assertRight "SystemT Layer 2 plus 2 3" (compileAndVerifyChecked "plus23" miniSig plus23E chk)
+            assert "SystemT Layer 2 plus23 mode" (strMode rep == "primrec (Nat TRec)")
+            assert "SystemT Layer 2 plus23 tty == TNat" (strTTy rep == KBeta.TNat)
+            assert "SystemT Layer 2 plus23 evalSysT == Just 5" (strEvalNat rep == Just 5)
+            assert "SystemT Layer 2 plus23 report mentions 5" ("evalSysT:  5" `isInfixOf` formatSystemTReport rep)
+    case checkClosed miniSig fixLoopBoolE of
+        Nothing -> do
+            hPutStrLn stderr "FAIL: checkClosed miniSig fixLoopBoolE returned Nothing"
+            exitFailure
+        Just chk ->
+            assert
+                "SystemT fails closed on non-Nat EFix loop"
+                (either (const True) (const False) (compileAndVerifyChecked "fixLoopBool" miniSig fixLoopBoolE chk))
+    case checkClosed miniSig badGeneralRecE of
+        Nothing -> do
+            hPutStrLn stderr "FAIL: checkClosed miniSig badGeneralRecE returned Nothing"
+            exitFailure
+        Just chk ->
+            assert
+                "SystemT fails closed on general recursive miniAcceptsExpr"
+                (either (const True) (const False) (compileAndVerifyChecked "miniAccepts" miniSig badGeneralRecE chk))
+    putStrLn ("PASS BLC, one-point bases (zeta=" ++ show nZeta ++ "b, kappa=" ++ show nKappa ++ "b, rho(W)=" ++ show nRhoW ++ "b, rho(Y)=" ++ show nRhoY ++ "b), WHNF eta, SystemT, Hilbert, and LFDag checks")
 
 -- ---------------------------------------------------------------------------
 -- Optional .ohs end-to-end differential tests (--ohs FILE.ohs ENTRY)
@@ -908,6 +980,11 @@ testOhsEntry path entryName = do
     assert (entryName ++ " LFDag tamper mutate-rule rejected") (not (checkLFDag lfSig (tamperLFDagMutateRule (ldrDag lfRep)) lfTarget))
     let lfTxt = formatLFDagReport lfRep Nothing Nothing (Just (length bits))
     assert (entryName ++ " LFDag report mentions reflected OK") ("reflected: OK" `isInfixOf` lfTxt && "checkLFDag: True" `isInfixOf` lfTxt)
+    when (entryName == "deepTwo") $ do
+        sysRep <- assertRight (entryName ++ " compileAndVerifySystemTEntry") (compileAndVerifySystemTEntry env targetEntry)
+        assert (entryName ++ " SystemT mode == primrec (Nat TRec)") (strMode sysRep == "primrec (Nat TRec)")
+        assert (entryName ++ " SystemT evalSysT == Just 1") (strEvalNat sysRep == Just 1)
+        assert (entryName ++ " SystemT report mentions primrec") ("primrec (Nat TRec)" `isInfixOf` formatSystemTReport sysRep)
     -- Verify split --cert=auto-tier / --cert=auto-size / --cert=auto reports
     blcEntry <- assertRight (entryName ++ " rtermToBLC") (rtermToBLC sig closedRT)
     let tierRep = formatAutoModeReport CertAutoTier env targetEntry (Just (length bits)) blcEntry

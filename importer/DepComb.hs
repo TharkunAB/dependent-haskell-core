@@ -64,11 +64,12 @@ import DHCoreHost.BLC (
     CertMode (..),
     blcStats,
     certModeName,
+    compileAndVerifySystemTEntry,
     encodeBLCString,
     evalBLC,
     formatAutoModeReport,
     formatHilbertCertReport,
-    formatSystemTCert,
+    formatSystemTReport,
     lowerToOnePointBits,
     matchBLCRTerm,
     packBitstream,
@@ -716,73 +717,80 @@ main = do
                     optWrap opts == WrapRaw
                         || (optCert opts == CertIota && optFormat opts `elem` [FmtIota, FmtBin, FmtSexp, FmtEval])
             unless wrapValid (die "--wrap halt|total only applies to --cert iota with --format iota|bin|sexp|eval")
-            arts <-
-                either
-                    die
-                    pure
-                    ( if optVerified opts
-                        then compileVerifiedArtifacts env entryName
-                        else compileHostArtifacts env entryName
-                    )
+            let loadArts =
+                    either
+                        die
+                        pure
+                        ( if optVerified opts
+                            then compileVerifiedArtifacts env entryName
+                            else compileHostArtifacts env entryName
+                        )
             case optCert opts of
-                CertIota -> case optFormat opts of
-                    FmtComb -> do
-                        out <- either die pure (emitCombV84 (caCombMod arts))
-                        writeOutput (optOutput opts) (out ++ "\n")
-                    FmtCombPrint -> do
-                        out <- either die pure (emitCombV84Print (caCombMod arts))
-                        writeOutput (optOutput opts) (out ++ "\n")
-                    FmtJson -> do
-                        out <- either die pure (emitCombinateJson (caCombMod arts))
-                        writeOutput (optOutput opts) (out ++ "\n")
-                    FmtIota -> do
-                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
-                        writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
-                    FmtBLC -> do
-                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
-                    FmtBLCOpt -> do
-                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
-                    FmtBin -> do
-                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
-                        packed <- either die pure (packBitstream CertIota (encodeIotaBits tree))
-                        writeBinaryOutput (optOutput opts) packed
-                    FmtSexp -> do
-                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
-                        writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
-                    FmtEval -> do
-                        res <- runEvalReport (optFuel opts) sig entryName (optWrap opts) arts
-                        case res of
-                            Left err -> die err
-                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
-                CertBLC -> case optFormat opts of
-                    FmtEval -> do
-                        res <- runBLCEvalReport (optFuel opts) sig entryName CertBLC arts
-                        case res of
-                            Left err -> die err
-                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
-                    FmtBin -> do
-                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                        packed <- either die pure (packBitstream CertBLC (encodeBLCString bt))
-                        writeBinaryOutput (optOutput opts) packed
-                    _ -> do
-                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
-                CertBLCOpt -> case optFormat opts of
-                    FmtEval -> do
-                        res <- runBLCEvalReport (optFuel opts) sig entryName CertBLCOpt arts
-                        case res of
-                            Left err -> die err
-                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
-                    FmtBin -> do
-                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                        packed <- either die pure (packBitstream CertBLCOpt (encodeBLCString bt))
-                        writeBinaryOutput (optOutput opts) packed
-                    _ -> do
-                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                CertIota -> do
+                    arts <- loadArts
+                    case optFormat opts of
+                        FmtComb -> do
+                            out <- either die pure (emitCombV84 (caCombMod arts))
+                            writeOutput (optOutput opts) (out ++ "\n")
+                        FmtCombPrint -> do
+                            out <- either die pure (emitCombV84Print (caCombMod arts))
+                            writeOutput (optOutput opts) (out ++ "\n")
+                        FmtJson -> do
+                            out <- either die pure (emitCombinateJson (caCombMod arts))
+                            writeOutput (optOutput opts) (out ++ "\n")
+                        FmtIota -> do
+                            tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                            writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
+                        FmtBLC -> do
+                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                        FmtBLCOpt -> do
+                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                        FmtBin -> do
+                            tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                            packed <- either die pure (packBitstream CertIota (encodeIotaBits tree))
+                            writeBinaryOutput (optOutput opts) packed
+                        FmtSexp -> do
+                            tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                            writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
+                        FmtEval -> do
+                            res <- runEvalReport (optFuel opts) sig entryName (optWrap opts) arts
+                            case res of
+                                Left err -> die err
+                                Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                CertBLC -> do
+                    arts <- loadArts
+                    case optFormat opts of
+                        FmtEval -> do
+                            res <- runBLCEvalReport (optFuel opts) sig entryName CertBLC arts
+                            case res of
+                                Left err -> die err
+                                Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                        FmtBin -> do
+                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            packed <- either die pure (packBitstream CertBLC (encodeBLCString bt))
+                            writeBinaryOutput (optOutput opts) packed
+                        _ -> do
+                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                CertBLCOpt -> do
+                    arts <- loadArts
+                    case optFormat opts of
+                        FmtEval -> do
+                            res <- runBLCEvalReport (optFuel opts) sig entryName CertBLCOpt arts
+                            case res of
+                                Left err -> die err
+                                Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                        FmtBin -> do
+                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            packed <- either die pure (packBitstream CertBLCOpt (encodeBLCString bt))
+                            writeBinaryOutput (optOutput opts) packed
+                        _ -> do
+                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                 CertZeta -> do
+                    arts <- loadArts
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertZeta bt)
                     case optFormat opts of
@@ -791,6 +799,7 @@ main = do
                             writeBinaryOutput (optOutput opts) packed
                         _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertKappa -> do
+                    arts <- loadArts
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertKappa bt)
                     case optFormat opts of
@@ -799,6 +808,7 @@ main = do
                             writeBinaryOutput (optOutput opts) packed
                         _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertRho -> do
+                    arts <- loadArts
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                     (bits, _) <- either die pure (lowerToOnePointBits CertRho bt)
                     case optFormat opts of
@@ -808,22 +818,24 @@ main = do
                         _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertSystemT -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
-                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                    writeOutput (optOutput opts) (formatSystemTCert entryName bt)
+                    rep <- either die pure (compileAndVerifySystemTEntry env entryName)
+                    writeOutput (optOutput opts) (formatSystemTReport rep)
                 CertHilbert -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
+                    arts <- loadArts
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                     writeOutput (optOutput opts) (formatHilbertCertReport entryName bt)
                 CertLF -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
+                    arts <- loadArts
                     rep <- either die pure (exportAndVerifyOhsEntry env entryName)
                     ohsBytes <- BS.length <$> BS.readFile ohsPath
                     let mBlcOptBits = either (const Nothing) (Just . bsBits . blcStats) (rtermToBLCOpt sig (caClosedRTerm arts))
                         mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
                     writeOutput (optOutput opts) (formatLFDagReport rep (Just ohsBytes) mBlcOptBits mIotaBits)
-                CertAuto -> runAutoMode CertAuto sig env entryName arts (optFormat opts) (optOutput opts)
-                CertAutoTier -> runAutoMode CertAutoTier sig env entryName arts (optFormat opts) (optOutput opts)
-                CertAutoSize -> runAutoMode CertAutoSize sig env entryName arts (optFormat opts) (optOutput opts)
+                CertAuto -> loadArts >>= \arts -> runAutoMode CertAuto sig env entryName arts (optFormat opts) (optOutput opts)
+                CertAutoTier -> loadArts >>= \arts -> runAutoMode CertAutoTier sig env entryName arts (optFormat opts) (optOutput opts)
+                CertAutoSize -> loadArts >>= \arts -> runAutoMode CertAutoSize sig env entryName arts (optFormat opts) (optOutput opts)
 
 runAutoMode :: CertMode -> Sig -> CheckedEnv -> String -> CompiledArtifacts -> OutputFormat -> Maybe FilePath -> IO ()
 runAutoMode mode sig env entryName arts fmt outPath = do

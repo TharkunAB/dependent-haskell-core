@@ -1,4 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -43,10 +45,16 @@ module DHCoreHost.BLC (
     CertMode (..),
     parseCertMode,
     certModeName,
+    blcToPTerm,
     classifyBLCTier,
     abstractToHTerm,
     lowerToOnePointBits,
-    formatSystemTCert,
+    lowerAutoBLCBits,
+    SystemTReport (..),
+    compileAndVerifyChecked,
+    compileAndVerifyClosedSystemT,
+    compileAndVerifySystemTEntry,
+    formatSystemTReport,
     formatHilbertCertReport,
     formatLFCertReport,
     formatAutoCertReport,
@@ -59,37 +67,78 @@ module DHCoreHost.BLC (
 ) where
 
 import Control.Monad.ST (ST, runST)
+import DHCore.Dep.Check (CheckRoles, Checked (..), checkedRolesOf, wfSig)
 import qualified DHCore.Dep.Comb.BLCSyntax as KBLC
+import qualified DHCore.Dep.Comb.IotaSyntax as KIota
 import qualified DHCore.Dep.Comb.Lambda as KLam
+import qualified DHCore.Dep.Comb.Syntax as KComb
+import DHCore.Dep.Env (
+    CheckedDefs (..),
+    CheckedExt (..),
+    ClosedTerm (..),
+    EnvMode (Complete),
+    TransparentExt (..),
+    closeCheckedDefs,
+    extendCheckedIn,
+    extendTransparentIn,
+ )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm)
+import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Hilbert.BetaSyntax (
     BasisComb (..),
     Bit (..),
     CertTier (..),
+    TTerm (..),
+    TTy (..),
     basisCombTree,
-    compileBCIToZeta,
-    compileBCIWToRho,
-    compileBCKToKappa,
-    encodeBetaBits,
+    eraseTTermToLam,
+    natToScottBoolLam,
  )
 import DHCore.Dep.Hilbert.Cert (certComposeBB_BCI, certIdentityBCI, certIdentitySK)
 import DHCore.Dep.Hilbert.CertSyntax (checkHilbertCert, encodeCertBits)
 import DHCore.Dep.Hilbert.LF (lfBetaCastObj, lfBetaCastTy, lfProofIdObj, lfProofIdTy, sigHilbertLF)
 import DHCore.Dep.Hilbert.LFSyntax (checkLFObj)
-import DHCore.Dep.Hilbert.Syntax (HTerm (..), Tier (..))
-import DHCore.Dep.Hilbert.SystemT (evalSysTAdd, evalSysTMul)
-import DHCore.Dep.Sig (Decl (..), Sig)
-import DHCore.Dep.Syntax (SlotTag (..))
+import qualified DHCore.Dep.Hilbert.SubstructuralSyntax as KSub
+import DHCore.Dep.Hilbert.Syntax (HTerm (..), PTerm (..), Tier (..))
+import DHCore.Dep.Hilbert.SystemT (
+    HaltsNat (..),
+    IsNumeral (..),
+    TWhnfStepsTo (..),
+    evalSysT,
+ )
+import DHCore.Dep.Hilbert.SystemTCompile (
+    CompiledNatResult (..),
+    CompiledSysT (..),
+    RecognizedLogicalSysT (..),
+    compileSystemT,
+    compileSystemTExt,
+    compiledHaltsNat,
+    descToTTy,
+    recognizeClosedSystemT,
+    recognizeClosedSystemTExt,
+ )
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.LocalContext (WfCtx (..))
+import DHCore.Dep.Logical.Positivity (checkLogicalSig)
+import DHCore.Dep.Sig (Decl (..), Is (..), Sig)
+import DHCore.Dep.Syntax (Expr, SlotTag (..), Ty)
+import DHCore.Dep.Typing (HasType, WfSig)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
+import DHCoreHost.Traverse (declRefs, remapDecl, remapExpr, remapTy, toNat)
 import Data.Bits (setBit, shiftR, testBit, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isSpace)
+import Data.Graph (flattenSCC, stronglyConnComp)
+import qualified Data.IntMap.Strict as IntMap
+import qualified Data.IntSet as IntSet
 import Data.List (minimumBy, stripPrefix)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Ord (comparing)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
+import Data.Type.Equality ((:~:) (Refl))
 import Data.Word (Word8)
 
 {- Note [Call-by-need Krivine graph reduction for BLC]
@@ -229,11 +278,7 @@ stringToBits = go []
         | otherwise = Left ("invalid bit character: " ++ show c)
 
 intToNat :: Int -> Nat
-intToNat = go Zero
-  where
-    go acc n
-        | n <= 0 = acc
-        | otherwise = go (Succ acc) (n - 1)
+intToNat = toNat
 
 -- | Tromp's 25-bit fixed-point combinator @\f. (\x. x x) (\x. f (x x))@.
 yTrompBLC :: BLCTerm
@@ -573,44 +618,27 @@ runMatch fuel sig term expected = do
 -- Substructural tier classifier and selectable certificate emitters
 -- ---------------------------------------------------------------------------
 
--- | Count occurrences of free de Bruijn variable @c@ in a 'BLCTerm'.
-countFreeBLC :: Int -> BLCTerm -> Int
-countFreeBLC c = \case
-    BLVar x -> if x == c then 1 else 0
-    BLLam b -> countFreeBLC (c + 1) b
-    BLApp f a -> countFreeBLC c f + countFreeBLC c a
+-- | Convert a host 'BLCTerm' into the kernel pure lambda term 'PTerm'.
+blcToPTerm :: BLCTerm -> PTerm
+blcToPTerm = \case
+    BLVar x -> PVar (intToNat x)
+    BLLam b -> PLam (blcToPTerm b)
+    BLApp f a -> PApp (blcToPTerm f) (blcToPTerm a)
 
--- | Detect whether a 'BLCTerm' contains Tromp's 25-bit 'yTrompBLC' fixpoint.
-containsYTromp :: BLCTerm -> Bool
-containsYTromp t
-    | t == yTrompBLC = True
-    | otherwise = case t of
-        BLVar _ -> False
-        BLLam b -> containsYTromp b
-        BLApp f a -> containsYTromp f || containsYTromp a
+tierToCertTier :: Tier -> CertTier
+tierToCertTier = \case
+    TierBCI -> CTierBCI
+    TierBCK -> CTierBCK
+    TierBCIW -> CTierBCIW
+    TierSK -> CTierSK
 
-{- | Classify a closed 'BLCTerm' into the strongest substructural certificate tier it inhabits.
+{- | Classify a closed 'BLCTerm' into the strongest substructural certificate tier it inhabits
+via the verified total kernel classifier 'KSub.classifyPTier'.
 Note that Tromp's @Y_Tromp = \f. (\x. x x) (\x. f (x x))@ uses @f@ once and each @x@ twice
 (zero @K@ weakening), so it naturally classifies as relevant 'CTierBCIW' (Rosser @rho@).
 -}
 classifyBLCTier :: BLCTerm -> CertTier
-classifyBLCTier = go
-  where
-    joinTier CTierBCI t = t
-    joinTier t CTierBCI = t
-    joinTier CTierBCK CTierBCK = CTierBCK
-    joinTier CTierBCIW CTierBCIW = CTierBCIW
-    joinTier _ _ = CTierSK
-
-    go (BLVar _) = CTierBCI
-    go (BLApp f a) = joinTier (go f) (go a)
-    go (BLLam b) =
-        let uses = countFreeBLC 0 b
-            binderTier
-                | uses == 1 = CTierBCI
-                | uses == 0 = CTierBCK
-                | otherwise = CTierBCIW
-         in joinTier binderTier (go b)
+classifyBLCTier = tierToCertTier . KSub.classifyPTier . blcToPTerm
 
 {- Note [Eta contraction and observable WHNF]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -618,127 +646,346 @@ Eta contraction (@\x. f x -> f@) is unsound under lazy evaluation with
 observable weak head normal forms. For example, @\x. Omega x@ is already a
 WHNF value, while @Omega@ diverges without reaching WHNF.
 
-In 'elimVar', the right-only case @(False, True)@ does not contract @f x@ to
-@f@. It emits @B f I@ (@HApp (HApp HB (unshiftH c f)) HI@). Because @B@ is
-3-ary, @B f I@ is a 2-argument partial application and is already a WHNF
-value, while applying an argument @v@ reduces @(B f I) v -> f (I v) -> f v@.
+'abstractToHTerm' and 'lowerToOnePointBits' delegate directly to the verified
+total kernel definitions 'KSub.abstractPTerm' and 'KSub.lowerPTermToOnePointBits'
+in "DHCore.Dep.Hilbert.SubstructuralSyntax". That kernel module omits eta
+contraction, emits @B f' I@ for the right-only case, and carries a machine-checked
+WHNF-preserving operational simulation proof in "DHCore.Dep.Hilbert.Substructural".
 
-This matches the eta-free bracket abstraction in "DHCore.Dep.Comb.Bracket"
-and Note [WHNF-preserving substructural bracket abstraction] in
+See Note [WHNF-preserving substructural bracket abstraction] in
 "DHCore.Dep.Hilbert.SubstructuralSyntax".
 -}
 
--- | Bracket-abstract a closed 'BLCTerm' into an 'HTerm' in the requested substructural tier.
+explainSubstructuralReject :: Tier -> Tier -> String
+explainSubstructuralReject want got = case (want, got) of
+    (TierBCI, TierBCK) ->
+        "term weakens an unused binder; outside linear BCI / zeta (use --cert=kappa or --cert=iota)"
+    (TierBCI, TierBCIW) ->
+        "term duplicates a binder; outside linear BCI / zeta (use --cert=rho or --cert=iota)"
+    (TierBCI, TierSK) ->
+        "term weakens and duplicates binders; outside linear BCI / zeta (use --cert=iota)"
+    (TierBCK, TierBCIW) ->
+        "term duplicates a binder; outside affine BCK / kappa (use --cert=rho or --cert=iota)"
+    (TierBCK, TierSK) ->
+        "term duplicates a binder; outside affine BCK / kappa (use --cert=rho or --cert=iota)"
+    (TierBCIW, TierBCK) ->
+        "term weakens an unused binder; outside relevant BCIW / Rosser rho (use --cert=kappa or --cert=iota)"
+    (TierBCIW, TierSK) ->
+        "term weakens an unused binder; outside relevant BCIW / Rosser rho (use --cert=kappa or --cert=iota)"
+    _ -> "term is outside requested substructural tier " ++ show want
+
+-- | Bracket-abstract a closed 'BLCTerm' into an 'HTerm' via verified 'KSub.abstractPTerm'.
 abstractToHTerm :: CertTier -> BLCTerm -> Either String HTerm
-abstractToHTerm tier = go 0
-  where
-    go :: Int -> BLCTerm -> Either String HTerm
-    go _ (BLVar x) = Right (HVar (intToNat x))
-    go d (BLApp f a) = HApp <$> go d f <*> go d a
-    go d (BLLam b) = do
-        hb <- go (d + 1) b
-        elimVar tier 0 hb
-
-    freeIn :: Int -> HTerm -> Bool
-    freeIn c = \case
-        HVar x -> natToInt x == c
-        HApp f a -> freeIn c f || freeIn c a
-        _ -> False
-
-    unshiftH :: Int -> HTerm -> HTerm
-    unshiftH c = \case
-        HVar x ->
-            let xi = natToInt x
-             in HVar (intToNat (if xi > c then xi - 1 else xi))
-        HApp f a -> HApp (unshiftH c f) (unshiftH c a)
-        comb -> comb
-
-    elimVar :: CertTier -> Int -> HTerm -> Either String HTerm
-    elimVar t c e
-        | not (freeIn c e) = case t of
-            CTierBCI -> Left "term weakens an unused binder; outside linear BCI / zeta (use --cert=kappa or --cert=iota)"
-            CTierBCIW -> Left "term weakens an unused binder; outside relevant BCIW / Rosser rho (use --cert=kappa or --cert=iota)"
-            _ -> Right (HApp HK (unshiftH c e))
-        | otherwise = case e of
-            HVar x | natToInt x == c -> Right HI
-            HApp f a -> case (freeIn c f, freeIn c a) of
-                -- See Note [Eta contraction and observable WHNF].
-                (False, True) -> do
-                    a' <- elimVar t c a
-                    Right (HApp (HApp HB (unshiftH c f)) a')
-                (True, False) -> do
-                    f' <- elimVar t c f
-                    Right (HApp (HApp HC f') (unshiftH c a))
-                (True, True) -> case t of
-                    CTierBCI -> Left "term duplicates a binder; outside linear BCI / zeta (use --cert=rho or --cert=iota)"
-                    CTierBCK -> Left "term duplicates a binder; outside affine BCK / kappa (use --cert=rho or --cert=iota)"
-                    CTierBCIW -> do
-                        f' <- elimVar t c f
-                        a' <- elimVar t c a
-                        -- Exact relevant identity: (B (C B a') f') x y = (f' x) (a' y),
-                        -- so W (B (C B a') f') x = (f' x) (a' x) with zero K weakening.
-                        Right (HApp HW (HApp (HApp HB (HApp (HApp HC HB) a')) f'))
-                    _ -> do
-                        f' <- elimVar t c f
-                        a' <- elimVar t c a
-                        Right (HApp (HApp HS f') a')
-                (False, False) -> Left "internal invariant error in elimVar"
-            _ -> Left "internal invariant error in elimVar"
+abstractToHTerm ctier term =
+    let pt = blcToPTerm term
+        tier = KSub.certToTier ctier
+     in case KSub.abstractPTerm tier pt of
+            Just ht -> Right ht
+            Nothing -> Left (explainSubstructuralReject tier (KSub.classifyPTier pt))
 
 {- | Compile a closed 'BLCTerm' into one-point prefix bit-code for @zeta@ (@BCI@),
-@kappa@ (@BCK@), or Rosser @rho@ (@BCIW@ / @{I, J}@).
-Rejects 'yTrompBLC' only in strongly-normalizing @zeta@ and @kappa@; Rosser @rho@
-is a full lambda-I basis and accepts @Y_Tromp@ directly whenever there is no @K@ weakening.
+@kappa@ (@BCK@), or Rosser @rho@ (@BCIW@ / @{I, J}@) via verified
+'KSub.lowerPTermToOnePointBits'.
+
+Duplicating terms (including @Omega@ and @Y_Tromp@) fail closed in @zeta@ and
+@kappa@ because the verified kernel rejects contraction in 'TierBCI' and
+'TierBCK'. Rosser @rho@ ('TierBCIW') accepts @Y_Tromp@ whenever there is no
+@K@ weakening.
 -}
 lowerToOnePointBits :: CertMode -> BLCTerm -> Either String (String, Int)
 lowerToOnePointBits mode term = case mode of
-    CertZeta
-        | containsYTromp term ->
-            Left "term contains fixpoint Y_Tromp; outside strongly-normalizing zeta / BCI (use --cert=rho, --cert=blc-opt, or --cert=iota)"
-        | otherwise -> do
-            ht <- abstractToHTerm CTierBCI term
-            let bt = compileBCIToZeta ht
-                bits = bitsToString (encodeBetaBits bt)
-            Right (bits, length bits)
-    CertKappa
-        | containsYTromp term ->
-            Left "term contains fixpoint Y_Tromp; outside strongly-normalizing kappa / BCK (use --cert=rho, --cert=blc-opt, or --cert=iota)"
-        | otherwise -> do
-            ht <- abstractToHTerm CTierBCK term
-            let bt = compileBCKToKappa ht
-                bits = bitsToString (encodeBetaBits bt)
-            Right (bits, length bits)
-    CertRho -> do
-        ht <- abstractToHTerm CTierBCIW term
-        let bt = compileBCIWToRho ht
-            bits = bitsToString (encodeBetaBits bt)
-        Right (bits, length bits)
+    CertZeta -> lowerForTier TierBCI
+    CertKappa -> lowerForTier TierBCK
+    CertRho -> lowerForTier TierBCIW
     _ -> Left ("lowerToOnePointBits called with non-one-point mode: " ++ certModeName mode)
+  where
+    pt = blcToPTerm term
+    lowerForTier tier = case KSub.lowerPTermToOnePointBits tier pt of
+        Just bs ->
+            let s = bitsToString bs
+             in Right (s, length s)
+        Nothing -> Left (explainSubstructuralReject tier (KSub.classifyPTier pt))
 
--- | Format a Gödel System T classification and kernel evaluator report for a closed 'BLCTerm'.
-formatSystemTCert :: String -> BLCTerm -> String
-formatSystemTCert entryName term =
-    let tier = classifyBLCTier term
-        st = blcStats term
-        opt = optBLCTerm term
-        stOpt = blcStats opt
-        add23 = natToInt (evalSysTAdd (Succ (Succ Zero)) (Succ (Succ (Succ Zero))))
-        mul34 = natToInt (evalSysTMul (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero)))))
-        snStatus =
-            if containsYTromp term
-                then "contains Tromp Y_Tromp fixpoint (outside System T; falls back to Rosser rho / BLC-opt / default Barker iota)"
-                else
-                    "no syntactic Y_Tromp detected (classified in "
-                        ++ show tier
-                        ++ "; untyped BLC absence of Y_Tromp does not prove strong normalization, e.g. Omega; typed LogicalHasType -> SystemT lowering is planned)"
+-- | Classify and lower a 'BLCTerm' to its strongest one-point basis via verified 'KSub.lowerAutoOnePointBits'.
+lowerAutoBLCBits :: BLCTerm -> (CertTier, String, Int)
+lowerAutoBLCBits term =
+    let (tier, bs) = KSub.lowerAutoOnePointBits (blcToPTerm term)
+        s = bitsToString bs
+     in (tierToCertTier tier, s, length s)
+
+-- ---------------------------------------------------------------------------
+-- Verified Gödel System T fragment compiler (DHCore.Dep.Hilbert.SystemTCompile)
+-- ---------------------------------------------------------------------------
+
+-- | Verified Gödel System T recognition and compilation report for a closed entry.
+data SystemTReport = SystemTReport
+    { strEntry :: !String
+    , strMode :: !String
+    , strTTy :: !TTy
+    , strTTerm :: !TTerm
+    , strTTermNodes :: !Int
+    , strEvalNat :: !(Maybe Int)
+    , strHaltsWitnessSteps :: !(Maybe Int)
+    , strIotaBits :: !Int
+    , strIotaLeaves :: !Int
+    }
+    deriving (Eq, Show)
+
+data SysTReplayScope (sig :: Sig) where
+    SysTReplayScope ::
+        forall (sig :: Sig) (n :: Nat).
+        Is n ->
+        foreach (g :: IC.Context n) ->
+        WfCtx sig (IC.forgetContext g) ->
+        CheckedDefs Complete sig (IC.forgetContext g) ->
+        SysTReplayScope sig
+
+tTermSize :: TTerm -> Int
+tTermSize = \case
+    TS -> 1
+    TK -> 1
+    TZ -> 1
+    TSucc -> 1
+    TRec -> 1
+    TApp f a -> 1 + tTermSize f + tTermSize a
+
+tWhnfStepsLen :: TWhnfStepsTo a b -> Int
+tWhnfStepsLen TWStepsRefl = 0
+tWhnfStepsLen (TWStepsCons _ rest) = 1 + tWhnfStepsLen rest
+
+numeralStepsLen :: IsNumeral e n -> Int
+numeralStepsLen (NumZero st) = tWhnfStepsLen st
+numeralStepsLen (NumSucc st rest) = 1 + tWhnfStepsLen st + numeralStepsLen rest
+
+iotaTermLeaves :: KIota.IotaTerm -> Int
+iotaTermLeaves = \case
+    KIota.IApp f a -> iotaTermLeaves f + iotaTermLeaves a
+    _ -> 1
+
+buildSystemTReport ::
+    String ->
+    String ->
+    CompiledSysT sig e ty ->
+    Either String SystemTReport
+buildSystemTReport entryName modeTag cs@(MkCompiledSysT _ desc tt _ hSys _) =
+    let tty = descToTTy desc
+        nodes = tTermSize tt
+        (mEval, mSteps, iotaTree) = case compiledHaltsNat cs of
+            Just (MkCompiledNatResult _ _ Refl hNat (MkHaltsNat (Is nHalt) numHalt) _) ->
+                let semVal = natToInt (evalSysT hNat)
+                    haltVal = natToInt nHalt
+                    steps = numeralStepsLen numHalt
+                    tree = KIota.skToIota (KComb.lowerToSK (KComb.compileOpt (natToScottBoolLam tt)))
+                 in if semVal == haltVal && steps >= 0
+                        then (Just semVal, Just steps, tree)
+                        else (Nothing, Nothing, tree)
+            Nothing ->
+                let tree = KIota.skToIota (KComb.lowerToSK (KComb.compileOpt (eraseTTermToLam tt)))
+                 in (Nothing, Nothing, tree)
+        leaves = iotaTermLeaves iotaTree
+        bits = 2 * leaves - 1
+     in case (tty, mEval) of
+            (TNat, Nothing) ->
+                Left ("internal invariant error: evalSysT disagreed with compiledHaltsNat for " ++ entryName)
+            _ ->
+                hSys `seq`
+                    Right
+                        SystemTReport
+                            { strEntry = entryName
+                            , strMode = modeTag
+                            , strTTy = tty
+                            , strTTerm = tt
+                            , strTTermNodes = nodes
+                            , strEvalNat = mEval
+                            , strHaltsWitnessSteps = mSteps
+                            , strIotaBits = bits
+                            , strIotaLeaves = leaves
+                            }
+
+{- | Recognize and compile a closed, kernel-checked Dependent Core expression into
+Gödel System T via "DHCore.Dep.Hilbert.SystemTCompile".
+
+Tries Layer 1 ('recognizeClosedSystemT' -> @logical (EFix-free)@) first, then
+Layer 2 ('recognizeClosedSystemTExt' -> @primrec (Nat TRec)@). Fails closed
+outside the verified fragment.
+-}
+compileAndVerifyClosedSystemT ::
+    String ->
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    ClosedTerm sig ->
+    Either String SystemTReport
+compileAndVerifyClosedSystemT entryName sig ws (ClosedTerm (Is e) (Is ty) dh) =
+    case recognizeClosedSystemT sig e ty ws dh of
+        Just (MkRecognizedLogicalSysT dl frag) ->
+            buildSystemTReport entryName "logical (EFix-free)" (compileSystemT sig e ty dl frag)
+        Nothing -> case recognizeClosedSystemTExt sig e ty ws dh of
+            Just extFrag ->
+                buildSystemTReport entryName "primrec (Nat TRec)" (compileSystemTExt sig e ty dh extFrag)
+            Nothing -> case checkLogicalSig sig of
+                Nothing ->
+                    Left
+                        ( "signature failed strict positivity / LogicalWfSig check; outside Gödel System T: "
+                            ++ entryName
+                        )
+                Just _ ->
+                    Left
+                        ( "entry is outside the verified Gödel System T fragment (neither Layer 1 logical EFix-free nor Layer 2 primrec Nat TRec): "
+                            ++ entryName
+                        )
+
+-- | Convenience wrapper running 'compileAndVerifyClosedSystemT' on a 'Checked' result from 'checkClosed'.
+compileAndVerifyChecked ::
+    String ->
+    foreach (sig :: Sig) (e :: Expr) ->
+    Checked sig e ->
+    Either String SystemTReport
+compileAndVerifyChecked entryName sig e (Checked ws ty dh) =
+    compileAndVerifyClosedSystemT entryName sig ws (ClosedTerm (Is e) (Is ty) dh)
+
+{- Note [Topological signature canonicalization for System T]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+"DHCoreHost.OHS" places module-local datatype declarations before imported
+external declarations (for example, @DepTag.Tag@ at index 1 references
+@GHC.Internal.Types.Bool@ at index 2). "DHCore.Dep.Logical.Positivity"
+requires telescopic declaration order: every non-self reference from
+declaration @d@ must point to an earlier declaration @d' < d@.
+
+'topoSortSigAndEntries' computes a dependency-first permutation via
+'stronglyConnComp' and remaps every declaration, type, and expression through
+"DHCoreHost.Traverse". 'compileAndVerifySystemTEntry' then replays the entire
+remapped signature and entry list from scratch through the verified kernel
+('wfSig', 'extendCheckedIn', 'extendTransparentIn', 'closeCheckedDefs',
+'recognizeClosedSystemT', 'recognizeClosedSystemTExt'). The permutation is
+therefore untrusted: mutual cycles still contain a forward reference and fail
+closed inside 'checkLogicalSig'.
+-}
+
+topoSortSigAndEntries :: Sig -> [CheckedEntry] -> Either String (Sig, [CheckedEntry])
+topoSortSigAndEntries sig entries = do
+    let indexed = zip [0 :: Int ..] sig
+        nodes =
+            [ (oldIdx, oldIdx, IntSet.toList (IntSet.delete oldIdx (declRefs d)))
+            | (oldIdx, d) <- indexed
+            ]
+        orderedOld = concatMap flattenSCC (stronglyConnComp nodes)
+        oldToNew = IntMap.fromList (zip orderedOld [0 :: Int ..])
+        declMap = IntMap.fromList indexed
+    sig' <- mapM (\oldIdx -> remapDecl oldToNew (declMap IntMap.! oldIdx)) orderedOld
+    entries' <- mapM (remapEntry oldToNew) entries
+    Right (sig', entries')
+  where
+    remapEntry dm ce = do
+        ty' <- remapTy dm (ceType ce)
+        body' <- traverse (remapExpr dm) (ceBody ce)
+        Right ce{ceType = ty', ceBody = body'}
+
+{- | Replay an assumption-free 'CheckedEnv' up to @targetName@, close its typing
+derivation into @HasType sig [] closedE closedTy@, and compile it through the
+verified Gödel System T compiler ('compileAndVerifyClosedSystemT').
+See Note [Topological signature canonicalization for System T].
+-}
+compileAndVerifySystemTEntry :: CheckedEnv -> String -> Either String SystemTReport
+compileAndVerifySystemTEntry env targetName = do
+    (sig', entries') <- topoSortSigAndEntries (checkedEnvSig env) (checkedEnvEntries env)
+    replaySystemTSig entries' targetName sig'
+
+replaySystemTSig ::
+    [CheckedEntry] ->
+    String ->
+    foreach (sig :: Sig) ->
+    Either String SystemTReport
+replaySystemTSig entries targetName sig = case wfSig sig of
+    Just ws
+        | wfSigSize ws > 0 ->
+            let cr = checkedRolesOf sig ws
+                initScope = SysTReplayScope (Is Zero) IC.Empty EmptyCtx DefsEmpty
+             in walkSystemTReplay targetName sig ws cr initScope entries
+    _ -> Left "kernel rejected signature during --cert=system-t replay"
+
+walkSystemTReplay ::
+    String ->
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    CheckRoles sig ->
+    SysTReplayScope sig ->
+    [CheckedEntry] ->
+    Either String SystemTReport
+walkSystemTReplay targetName _ _ _ _ [] =
+    Left ("entry not found in verified bindings: " ++ targetName)
+walkSystemTReplay targetName sig ws cr scope (ce : rest) = case ceStatus ce of
+    OhsSkipped -> walkSystemTReplay targetName sig ws cr scope rest
+    OhsAssumed ->
+        Left ("--cert=system-t requires an assumption-free .ohs environment, but entry is assumed: " ++ ceName ce)
+    OhsVerified -> case ceBody ce of
+        Nothing -> Left ("verified binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            SysTReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendCheckedIn sig cr g wg t term of
+                        Just (CheckedExt wg' rt de)
+                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                                if ceName ce == targetName
+                                    then finishSystemTReplay targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
+                                    else
+                                        let defs' = DefChecked (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                            scope' = SysTReplayScope (Is (Succ n)) (IC.Extend (IC.TermVar t) g) wg' defs'
+                                         in walkSystemTReplay targetName sig ws cr scope' rest
+                        _ -> Left ("--cert=system-t kernel check failed on binding: " ++ ceName ce)
+                _ -> Left ("--cert=system-t scope check failed on binding: " ++ ceName ce)
+    OhsTransparent -> case ceBody ce of
+        Nothing -> Left ("transparent binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            SysTReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendTransparentIn sig cr g wg t term of
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
+                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                                then
+                                    if ceName ce == targetName
+                                        then finishSystemTReplay targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
+                                        else case eqCtx of
+                                            Refl ->
+                                                let defs' = DefTransparent (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                                    scope' = SysTReplayScope (Is (Succ (Succ n))) g2 wg2 defs'
+                                                 in walkSystemTReplay targetName sig ws cr scope' rest
+                                else Left ("--cert=system-t kernel check failed on transparent binding: " ++ ceName ce)
+                        Nothing -> Left ("--cert=system-t kernel check failed on transparent binding: " ++ ceName ce)
+                _ -> Left ("--cert=system-t scope check failed on transparent binding: " ++ ceName ce)
+
+finishSystemTReplay ::
+    forall (n :: Nat).
+    String ->
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (g :: IC.Context n) ->
+    CheckedDefs Complete sig (IC.forgetContext g) ->
+    foreach (body :: Expr) (ty :: Ty) ->
+    HasType sig (IC.forgetContext g) body ty ->
+    Either String SystemTReport
+finishSystemTReplay targetName sig ws g defs body ty de =
+    compileAndVerifyClosedSystemT targetName sig ws (closeCheckedDefs sig (IC.forgetContext g) defs body ty de)
+
+-- | Format a verified 'SystemTReport' for @dhcore-comb --cert=system-t@.
+formatSystemTReport :: SystemTReport -> String
+formatSystemTReport rep =
+    let (evalLine, iotaTag) = case (strEvalNat rep, strHaltsWitnessSteps rep) of
+            (Just v, Just st) ->
+                ( show v ++ " (evalSysT == sysTNormalizes HaltsNat in " ++ show st ++ " TWhnf steps)"
+                , "embedSystemTtoIota"
+                )
+            _ ->
+                ( "function (typed SN via HasSysT)"
+                , "eraseTTermToLam -> skToIota"
+                )
      in unlines
-            [ "cert-mode: system-t (Gödel System T: S, K, Z, Succ, Rec; no Y)"
-            , "scope:     classifies .ohs entry and runs verified kernel System T evaluator (typed LogicalHasType -> SystemT compiler planned)"
-            , "entry:     " ++ entryName
-            , "tier:      " ++ show tier
-            , "status:    " ++ snStatus
-            , "kernel-SN: evalSysTAdd 2 3 = " ++ show add23 ++ ", evalSysTMul 3 4 = " ++ show mul34
-            , "blc-bits:  " ++ show (bsBits st) ++ "b (opt: " ++ show (bsBits stOpt) ++ "b)"
+            [ "cert-mode: system-t (Gödel System T: S, K, Z, Succ, Rec; no Y; verified by DHCore.Dep.Hilbert.SystemTCompile)"
+            , "entry:     " ++ strEntry rep
+            , "mode:      " ++ strMode rep
+            , "tty:       " ++ show (strTTy rep)
+            , "tterm:     " ++ show (strTTermNodes rep) ++ " nodes"
+            , "evalSysT:  " ++ evalLine
+            , "iota:      " ++ show (strIotaBits rep) ++ " bits (" ++ show (strIotaLeaves rep) ++ " leaves, " ++ iotaTag ++ ")"
             ]
 
 -- | Format and kernel-verify propositional Hilbert / Condensed Detachment certificates alongside .ohs tier classification.
