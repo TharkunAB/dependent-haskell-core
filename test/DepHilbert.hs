@@ -123,6 +123,20 @@ import DHCore.Dep.Hilbert.Bracket (
     ndToHilbertBCK,
     ndToHilbertSK,
  )
+import DHCore.Dep.Hilbert.Cert (
+    SomeClosedHilbert (..),
+    certBitsRoundTrip,
+    certComposeBB_BCI,
+    certIdentityBCI,
+    certIdentitySK,
+    checkHilbertCertSound,
+ )
+import DHCore.Dep.Hilbert.CertSyntax (
+    HilbertStep (..),
+    checkHilbertCert,
+    decodeCertBits,
+    encodeCertBits,
+ )
 import DHCore.Dep.Hilbert.Detachment (
     DetachResult (..),
     condensedDetachPrincipal,
@@ -132,6 +146,15 @@ import DHCore.Dep.Hilbert.Detachment (
     unifyMGUPrincipal,
     unifyMGUSound,
  )
+import DHCore.Dep.Hilbert.LF (
+    checkLFObjSound,
+    lfBetaCastObj,
+    lfBetaCastTy,
+    lfProofIdObj,
+    lfProofIdTy,
+    sigHilbertLF,
+ )
+import DHCore.Dep.Hilbert.LFSyntax (LFFam, LFObj (..), LFSig, checkLFObj)
 import DHCore.Dep.Hilbert.LinearBasis (
     PBetaStepsTo (..),
     bciBTyped,
@@ -626,7 +649,47 @@ testBLCBackendAndAdequacy =
         _ = compileIotaPure
      in okYTromp && okRoundTrips && okTypedAdeq && okShrink
 
--- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, and BLC.
+-- | Verify flat-step Hilbert/MM0 certificates (soundness, tier gating, bit codec) and LF checker soundness.
+testHilbertCertAndLF :: Bool
+testHilbertCertAndLF =
+    let checkCertTier :: foreach (t :: Tier) (c :: List HilbertStep) -> Bool
+        checkCertTier t c = case reveal (checkHilbertCert t c) of
+            Reveal (Just f) eq -> case checkHilbertCertSound t c f eq of
+                MkSomeClosedHilbert _ _ -> case certBitsRoundTrip c of
+                    Refl -> decodeCertBits (encodeCertBits c) == Just c
+            Reveal Nothing _ -> False
+        okCerts =
+            checkCertTier TierBCI certIdentityBCI
+                && checkCertTier TierSK certIdentitySK
+                && checkCertTier TierBCI certComposeBB_BCI
+                && checkCertTier TierBCK certComposeBB_BCI
+                && checkCertTier TierBCIW certComposeBB_BCI
+                && checkCertTier TierSK certComposeBB_BCI
+        -- Tier gating: K rejected in BCI/BCIW, W rejected in BCI/BCK, S rejected in BCI/BCK/BCIW
+        a0 = FAtom Zero
+        a1 = FAtom (Succ Zero)
+        a2 = FAtom (Succ (Succ Zero))
+        okGating =
+            checkHilbertCert TierBCI [HSK a0 a1] == Nothing
+                && checkHilbertCert TierBCIW [HSK a0 a1] == Nothing
+                && checkHilbertCert TierBCI [HSW a0 a1] == Nothing
+                && checkHilbertCert TierBCK [HSW a0 a1] == Nothing
+                && checkHilbertCert TierBCI [HSS a0 a1 a2] == Nothing
+                && checkHilbertCert TierBCK [HSS a0 a1 a2] == Nothing
+                && checkHilbertCert TierBCIW [HSS a0 a1 a2] == Nothing
+        -- LF bidirectional checker soundness on sigHilbertLF
+        checkLFCert :: foreach (sig :: LFSig) (m :: LFObj) (ty :: LFFam) -> Bool
+        checkLFCert sig m ty = case reveal (checkLFObj sig [] m ty) of
+            Reveal True eq -> case checkLFObjSound sig [] m ty eq of
+                _ -> True
+            Reveal False _ -> False
+        okLF =
+            checkLFCert sigHilbertLF lfProofIdObj lfProofIdTy
+                && checkLFCert sigHilbertLF lfBetaCastObj lfBetaCastTy
+                && not (checkLFObj sigHilbertLF [] (LOApp (LOCon Zero) (LOCon Zero)) lfProofIdTy)
+     in okCerts && okGating && okLF
+
+-- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, and LF.
 hilbertTests :: List (Tuple2 String Bool)
 hilbertTests =
     [ ("4-corner substructural Deduction Theorems (BCI/BCK/BCIW/SK), diamond inclusions, and erasure", testFourCornerDeductionAndErasure)
@@ -634,4 +697,5 @@ hilbertTests =
     , ("all 13 pure-beta one-point basis derivations, Hindley 7-combinator typing, bit round-trip, and iota untypability", testOnePointBasesAndTypability)
     , ("Gödel System T hereditary model, certified numeral evaluation, and stratified lattice embeddings", testSystemTAndEmbeddings)
     , ("Tromp BLC 25-bit Y_Tromp, exact round-trip, proved-sound optimization, and typed Core adequacy", testBLCBackendAndAdequacy)
+    , ("flat-step Hilbert/MM0 certificate soundness/codec and compact LF/lambda-Pi-modulo checker soundness", testHilbertCertAndLF)
     ]

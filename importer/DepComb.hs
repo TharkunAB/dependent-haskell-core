@@ -57,6 +57,27 @@ import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Syntax (Expr, Ty)
 import DHCore.Dep.Typing (HasType)
+import DHCoreHost.BLC (
+    BLCEvalResult (..),
+    BLCStats (..),
+    BLCTerm,
+    CertMode (..),
+    blcStats,
+    certModeName,
+    encodeBLCString,
+    evalBLC,
+    formatAutoCertReport,
+    formatHilbertCertReport,
+    formatLFCertReport,
+    formatSystemTCert,
+    lowerToOnePointBits,
+    matchBLCRTerm,
+    parseCertMode,
+    readBLCBool,
+    readBLCNat,
+    rtermToBLC,
+    rtermToBLCOpt,
+ )
 import DHCoreHost.CheckedEnv (
     CheckedEntry (..),
     CheckedEnv,
@@ -99,6 +120,7 @@ import DHCoreHost.OHS (
     readOhsFile,
  )
 import Data.Kind (Type)
+import Data.List (stripPrefix)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import System.Environment (getArgs)
@@ -110,6 +132,8 @@ data OutputFormat
     | FmtCombPrint
     | FmtJson
     | FmtIota
+    | FmtBLC
+    | FmtBLCOpt
     | FmtSexp
     | FmtEval
     deriving (Eq, Show)
@@ -125,6 +149,8 @@ data CombOpts = CombOpts
     , optIncDirs :: ![FilePath]
     , optEntry :: !(Maybe String)
     , optFormat :: !OutputFormat
+    , optFormatExplicit :: !Bool
+    , optCert :: !CertMode
     , optWrap :: !IotaWrap
     , optVerified :: !Bool
     , optOutput :: !(Maybe FilePath)
@@ -140,6 +166,8 @@ defaultOpts =
         , optIncDirs = []
         , optEntry = Nothing
         , optFormat = FmtComb
+        , optFormatExplicit = False
+        , optCert = CertIota
         , optWrap = WrapRaw
         , optVerified = False
         , optOutput = Nothing
@@ -150,13 +178,21 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|beta-bci|beta-bck|beta-bciw|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
   where
     go o [] = Right o{optDeps = reverse (optDeps o), optIncDirs = reverse (optIncDirs o)}
     go o ("--verified" : rest) = go o{optVerified = True} rest
+    go o ("--cert" : c : rest) = case parseCertMode c of
+        Left err -> Left err
+        Right cm -> go o{optCert = cm} rest
+    go _ ["--cert"] = Left "missing argument for --cert"
+    go o (arg : rest)
+        | Just c <- stripPrefix "--cert=" arg = case parseCertMode c of
+            Left err -> Left err
+            Right cm -> go o{optCert = cm} rest
     go o ("--wrap" : w : rest) = case parseWrap w of
         Left err -> Left err
         Right wrapMode -> go o{optWrap = wrapMode} rest
@@ -172,7 +208,7 @@ parseArgs = go defaultOpts
     go _ ["--entry"] = Left "missing argument for --entry"
     go o ("--format" : fmt : rest) = case parseFmt fmt of
         Left err -> Left err
-        Right f -> go o{optFormat = f} rest
+        Right f -> go o{optFormat = f, optFormatExplicit = True} rest
     go _ ["--format"] = Left "missing argument for --format"
     go o ("-o" : path : rest) = go o{optOutput = Just path} rest
     go _ ["-o"] = Left "missing argument for -o"
@@ -193,9 +229,11 @@ parseArgs = go defaultOpts
         "comb-print" -> Right FmtCombPrint
         "json" -> Right FmtJson
         "iota" -> Right FmtIota
+        "blc" -> Right FmtBLC
+        "blc-opt" -> Right FmtBLCOpt
         "sexp" -> Right FmtSexp
         "eval" -> Right FmtEval
-        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|comb-print|json|iota|sexp|eval)")
+        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|comb-print|json|iota|blc|blc-opt|sexp|eval)")
 
     parseWrap = \case
         "raw" -> Right WrapRaw
@@ -580,6 +618,67 @@ formatScottReadout mBool mNat =
             _ -> ""
      in bPart ++ nPart
 
+runBLCEvalReport :: Int -> Sig -> String -> CertMode -> CompiledArtifacts -> IO (Either String String)
+runBLCEvalReport fuel sig entryName certMode arts = do
+    let closedRTerm = caClosedRTerm arts
+        rtermFuel = min 50000 fuel
+    case evalRTerm (intToNat rtermFuel) closedRTerm of
+        Nothing -> pure (Left ("evalRTerm ran out of fuel (" ++ show rtermFuel ++ " steps)"))
+        Just expected ->
+            case (rtermToBLC sig closedRTerm, rtermToBLCOpt sig closedRTerm) of
+                (Left err, _) -> pure (Left err)
+                (_, Left err) -> pure (Left err)
+                (Right rawT, Right optT) ->
+                    let chosen :: BLCTerm
+                        chosen = if certMode == CertBLCOpt then optT else rawT
+                        stRaw = blcStats rawT
+                        stOpt = blcStats optT
+                     in case (evalBLC fuel chosen, matchBLCRTerm fuel sig chosen expected) of
+                            (Left err, _) -> pure (Left ("evalBLC failed: " ++ err))
+                            (_, Left err) -> pure (Left ("matchBLCRTerm failed: " ++ err))
+                            (Right bev, Right (blcOk, blcMatchSteps)) ->
+                                let bBool = readBLCBool fuel chosen
+                                    bNat = readBLCNat fuel chosen
+                                    report =
+                                        unlines
+                                            [ "entry:     " ++ entryName
+                                            , "cert-mode: " ++ certModeName certMode
+                                            , "pipeline:  " ++ caPipeline arts
+                                            , "evalRTerm: " ++ show expected
+                                            , "blcRaw:    "
+                                                ++ show (bsBits stRaw)
+                                                ++ " bits ("
+                                                ++ show (bsLambdas stRaw)
+                                                ++ " lams, "
+                                                ++ show (bsApps stRaw)
+                                                ++ " apps, depth "
+                                                ++ show (bsDepth stRaw)
+                                                ++ ")"
+                                            , "blcOpt:    "
+                                                ++ show (bsBits stOpt)
+                                                ++ " bits ("
+                                                ++ show (bsLambdas stOpt)
+                                                ++ " lams, "
+                                                ++ show (bsApps stOpt)
+                                                ++ " apps, depth "
+                                                ++ show (bsDepth stOpt)
+                                                ++ ")"
+                                            , "evalBLC:   "
+                                                ++ berHead bev
+                                                ++ " ("
+                                                ++ show (berSteps bev)
+                                                ++ " whnf steps, match="
+                                                ++ show blcOk
+                                                ++ " in "
+                                                ++ show blcMatchSteps
+                                                ++ " steps)"
+                                                ++ formatScottReadout bBool bNat
+                                            , "status:    " ++ if blcOk then "AGREE" else "MISMATCH"
+                                            ]
+                                 in if blcOk
+                                        then pure (Right report)
+                                        else pure (Left ("differential BLC check failed\n" ++ report))
+
 main :: IO ()
 main = do
     opts <- case parseArgs <$> getArgs of
@@ -601,7 +700,8 @@ main = do
             writeOutput (optOutput opts) (unlines rows)
         else do
             entryName <- either die pure (chooseEntry (ohsModuleName ohs) (optEntry opts) env)
-            let wrapValid = case optFormat opts of
+            let sig = checkedEnvSig env
+                wrapValid = case optFormat opts of
                     FmtIota -> True
                     FmtSexp -> True
                     FmtEval -> True
@@ -615,26 +715,73 @@ main = do
                         then compileVerifiedArtifacts env entryName
                         else compileHostArtifacts env entryName
                     )
-            case optFormat opts of
-                FmtComb -> do
-                    out <- either die pure (emitCombV84 (caCombMod arts))
-                    writeOutput (optOutput opts) (out ++ "\n")
-                FmtCombPrint -> do
-                    out <- either die pure (emitCombV84Print (caCombMod arts))
-                    writeOutput (optOutput opts) (out ++ "\n")
-                FmtJson -> do
-                    out <- either die pure (emitCombinateJson (caCombMod arts))
-                    writeOutput (optOutput opts) (out ++ "\n")
-                FmtIota -> do
-                    tree <- either die pure (selectIotaTree (optWrap opts) arts)
-                    writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
-                FmtSexp -> do
-                    tree <- either die pure (selectIotaTree (optWrap opts) arts)
-                    writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
-                FmtEval -> do
-                    let sig = checkedEnvSig env
-                    res <- runEvalReport (optFuel opts) sig entryName (optWrap opts) arts
-                    case res of
-                        Left err -> die err
-                        Right report -> do
-                            unless (null report) (writeOutput (optOutput opts) report)
+            case optCert opts of
+                CertIota -> case optFormat opts of
+                    FmtComb -> do
+                        out <- either die pure (emitCombV84 (caCombMod arts))
+                        writeOutput (optOutput opts) (out ++ "\n")
+                    FmtCombPrint -> do
+                        out <- either die pure (emitCombV84Print (caCombMod arts))
+                        writeOutput (optOutput opts) (out ++ "\n")
+                    FmtJson -> do
+                        out <- either die pure (emitCombinateJson (caCombMod arts))
+                        writeOutput (optOutput opts) (out ++ "\n")
+                    FmtIota -> do
+                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                        writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
+                    FmtBLC -> do
+                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                    FmtBLCOpt -> do
+                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                    FmtSexp -> do
+                        tree <- either die pure (selectIotaTree (optWrap opts) arts)
+                        writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
+                    FmtEval -> do
+                        res <- runEvalReport (optFuel opts) sig entryName (optWrap opts) arts
+                        case res of
+                            Left err -> die err
+                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                CertBLC -> case optFormat opts of
+                    FmtEval -> do
+                        res <- runBLCEvalReport (optFuel opts) sig entryName CertBLC arts
+                        case res of
+                            Left err -> die err
+                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                    _ -> do
+                        bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                CertBLCOpt -> case optFormat opts of
+                    FmtEval -> do
+                        res <- runBLCEvalReport (optFuel opts) sig entryName CertBLCOpt arts
+                        case res of
+                            Left err -> die err
+                            Right report -> unless (null report) (writeOutput (optOutput opts) report)
+                    _ -> do
+                        bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                        writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
+                CertBetaBCI -> do
+                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCI bt)
+                    writeOutput (optOutput opts) (bits ++ "\n")
+                CertBetaBCK -> do
+                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCK bt)
+                    writeOutput (optOutput opts) (bits ++ "\n")
+                CertBetaBCIW -> do
+                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCIW bt)
+                    writeOutput (optOutput opts) (bits ++ "\n")
+                CertSystemT -> do
+                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                    writeOutput (optOutput opts) (formatSystemTCert entryName bt)
+                CertHilbert -> do
+                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                    writeOutput (optOutput opts) (formatHilbertCertReport entryName bt)
+                CertLF -> do
+                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                    writeOutput (optOutput opts) (formatLFCertReport entryName bt)
+                CertAuto -> do
+                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                    writeOutput (optOutput opts) (formatAutoCertReport env entryName bt)
