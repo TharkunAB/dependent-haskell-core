@@ -30,7 +30,7 @@ unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
 unreflect (TApp f a) = ETy (TApp f a)
 unreflect (TCast t rco) = ETy (TCast t rco)
-unreflect (TCo co) = ETy (TCo co)
+unreflect (TCApp f co) = ETy (TCApp f co)
 
 unreflects :: forall {d :: Nat} {n :: Nat}. List (Ty (Bounds d n)) -> List (Expr (Bounds d n))
 unreflects [] = []
@@ -54,7 +54,7 @@ forgetUnreflect (TCon d) = Refl
 forgetUnreflect (TPrim p) = Refl
 forgetUnreflect (TApp f a) = Refl
 forgetUnreflect (TCast t rco) = Refl
-forgetUnreflect (TCo co) = Refl
+forgetUnreflect (TCApp f co) = Refl
 
 forgetUnreflects :: forall {d :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds d n))) -> forgetEs (unreflects ts) :~: R.unreflects (forgetTys ts)
 forgetUnreflects [] = Refl

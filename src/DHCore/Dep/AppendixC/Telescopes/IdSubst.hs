@@ -94,6 +94,10 @@ substParamsIdK d p (I.KFun x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
         Refl -> case substParamsIdK (Succ d) p x2 of
             Refl -> Refl
+substParamsIdK d p (I.KCoFun x0 x1 x2) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> case substParamsIdK (Succ d) p x2 of
+            Refl -> Refl
 
 -- | Identity parameter substitution on a scoped type.
 substParamsIdTy ::
@@ -135,8 +139,9 @@ substParamsIdTy d p (I.TApp x0 x1) = case substParamsIdTy d p x0 of
 substParamsIdTy d p (I.TCast x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdRCo d p x1 of
         Refl -> Refl
-substParamsIdTy d p (I.TCo x0) = case substParamsIdCo d p x0 of
-    Refl -> Refl
+substParamsIdTy d p (I.TCApp x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
 substParamsIdTy d p (I.TPro _ _ x2 x3) = case substParamsIdTys d p x2 of
     Refl -> case substParamsIdTys d p x3 of
         Refl -> Refl
@@ -175,6 +180,10 @@ substParamsIdCo d p (I.CoFamilyCong _ x1) = case substParamsIdCos d p x1 of
 substParamsIdCo d p (I.CoApp x0 x1) = case substParamsIdCo d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> Refl
+substParamsIdCo d p (I.CoCApp x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdCo d p x2 of
+            Refl -> Refl
 substParamsIdCo d p (I.CoAppL x0) = case substParamsIdCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoAppR x0) = case substParamsIdCo d p x0 of
@@ -245,6 +254,10 @@ substParamsIdCo d p (I.CoPi _ _ x2 x3) = case substParamsIdTy d p x2 of
 substParamsIdCo d p (I.CoPiD _ _ x2 x3) = case substParamsIdCo d p x2 of
     Refl -> case substParamsIdCo (Succ d) p x3 of
         Refl -> Refl
+substParamsIdCo d p (I.CoCoArr x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdCo (Succ d) p x2 of
+            Refl -> Refl
 substParamsIdCo d p (I.CoPiDom x0) = case substParamsIdCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoDom x0) = case substParamsIdCo d p x0 of

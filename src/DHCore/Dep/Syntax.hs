@@ -212,17 +212,15 @@ without a scoping premise.
 
 {- Note [Coercion arguments in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'TCo' @co@ is the coercion argument of a type application, @τ γ@ in Pico
-(Eisenberg's thesis, section 5.6.2, rule Ty_CApp: @τ γ : κ[γ/c]@ for
-@τ : Πc:φ.κ@). It is not an entry of a parameter environment; see Note
-[Parameter environment entries].
-
-'TCo' has no kinding rule yet, so a well-kinded type does not contain it.
-The kinding rule and its regularity lemma are a later step of Slice 9b.
-Until then 'TCo' is a deviation from Pico. NOTES.md records it.
+'TCApp' @f co@ is a type applied to a nominal coercion argument, @τ γ@ in
+Pico (Eisenberg's thesis, section 5.6.2, rule Ty_CApp: @τ γ : κ[γ/c]@ for
+@τ : Πc:φ.κ@, represented by 'KCoFun'). Separating 'TCApp' from 'TApp' keeps
+kinding syntax-directed and preserves total argument projection on 'TApp'.
+Parameter environment entries remain 'Arg' (Note [Parameter environment
+entries]).
 
 Erasure removes coercions (thesis, section 5.8.3, and Definition C.47).
-Thus 'eraseTy' gives the erased coercion marker for every 'TCo'.
+Thus 'eraseTy' erases @TCApp f co@ to @UTyApp (eraseTy f) uBullet@.
 -}
 
 {- Note [Parameter environment entries]
@@ -304,14 +302,17 @@ For a type in canonical form ('reflect' gives each 'TTm' back),
 for 'TTm' needs @reflect e = TTm e@.
 -}
 
-{- | Kinds: the kind of types ('KType'), the kind of terms of any well-kinded
-type ('KTy'), and dependent kind arrows ('KFun', whose codomain binds index 0).
+{- | Kinds: the kind of types ('KType'), unboxed runtime representations
+('KUnboxed'), the kind of terms of any well-kinded type ('KTy'), dependent
+kind arrows ('KFun', whose codomain binds index 0), and coercion-abstraction
+kinds ('KCoFun', @Πc:t1~t2.κ@, whose codomain binds nominal coercion index 0).
 -}
 data Kind
     = KType
     | KUnboxed UnliftedRep
     | KTy Ty
     | KFun Ty Kind Kind
+    | KCoFun Ty Ty Kind
     deriving (Eq, Show)
 
 -- | Non-dependent kind arrow @k1 -> k2@.
@@ -385,10 +386,10 @@ data Ty
       are 'KFun'.
       -}
       TCast Ty RCo
-    | {- | A coercion as the argument of a type application. It has no
-      kinding rule yet. See Note [Coercion arguments in types].
+    | {- | Application of a type of kind 'KCoFun' to a nominal coercion
+      argument, @τ γ@ in Pico. See Note [Coercion arguments in types].
       -}
-      TCo Co
+      TCApp Ty Co
     | {- | A promoted vanilla constructor: the datatype, the constructor,
       the datatype parameter types, and the index terms of the fields.
       -}
@@ -440,7 +441,7 @@ tConSpineAcc (TPi _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArrR _ _ _) _ = NoConSpine
 tConSpineAcc (TCast _ _) _ = IsCastSpine
-tConSpineAcc (TCo _) _ = NoConSpine
+tConSpineAcc (TCApp _ _) _ = IsCastSpine
 tConSpineAcc (TPro _ _ _ _) _ = NoConSpine
 tConSpineAcc (TTm _) _ = NoConSpine
 
@@ -467,6 +468,8 @@ data Co
       CoFamilyCong Nat (List Co)
     | -- | Homogeneous curried type-application congruence.
       CoApp Co Co
+    | -- | Homogeneous coercion-application congruence (Pico @Co_CApp@).
+      CoCApp Co Co Co
     | -- | Left decomposition of a type-application coercion.
       CoAppL Co
     | -- | Right decomposition of a type-application coercion.
@@ -514,6 +517,10 @@ data Co
       CoPi RetVis RetVis Ty Co
     | -- | Nominal congruence under a dependent function binder (varying domain).
       CoPiD RetVis RetVis Co Co
+    | {- | Nominal congruence under a nominal coercion binder (Pico @Co_PiCo@).
+      The third argument binds index 0 and must be almost devoid of index 0.
+      -}
+      CoCoArr Co Co Co
     | -- | Nominal domain decomposition of a dependent function coercion.
       CoPiDom Co
     | -- | Nominal domain decomposition of an arrow coercion.
@@ -784,6 +791,7 @@ shiftKind _ KType = KType
 shiftKind _ (KUnboxed rep) = KUnboxed rep
 shiftKind c (KTy a) = KTy (shiftTy c a)
 shiftKind c (KFun m k1 k2) = KFun (shiftTy c m) (shiftKind c k1) (shiftKind (Succ c) k2)
+shiftKind c (KCoFun t1 t2 k) = KCoFun (shiftTy c t1) (shiftTy c t2) (shiftKind (Succ c) k)
 
 -- | Substitute at position @c@ in a kind.
 substKind :: Nat -> Repl -> Kind -> Kind
@@ -791,6 +799,7 @@ substKind _ _ KType = KType
 substKind _ _ (KUnboxed rep) = KUnboxed rep
 substKind c s (KTy a) = KTy (substTy c s a)
 substKind c s (KFun m k1 k2) = KFun (substTy c s m) (substKind c s k1) (substKind (Succ c) (shiftRepl Zero s) k2)
+substKind c s (KCoFun t1 t2 k) = KCoFun (substTy c s t1) (substTy c s t2) (substKind (Succ c) (shiftRepl Zero s) k)
 
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
@@ -808,7 +817,7 @@ shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
 shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
 shiftTy c (TCast t rco) = TCast (shiftTy c t) (shiftRCo c rco)
-shiftTy c (TCo co) = TCo (shiftCo c co)
+shiftTy c (TCApp f co) = TCApp (shiftTy c f) (shiftCo c co)
 shiftTy c (TPro d i ts fs) = TPro d i (shiftTys c ts) (shiftTys c fs)
 shiftTy c (TTm e) = TTm (shiftE c e)
 
@@ -850,7 +859,7 @@ substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
 substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
 substTy c s (TCast t rco) = TCast (substTy c s t) (substRCo c s rco)
-substTy c s (TCo co) = TCo (substCo c s co)
+substTy c s (TCApp f co) = TCApp (substTy c s f) (substCo c s co)
 substTy c s (TPro d i ts fs) = TPro d i (substTys c s ts) (substTys c s fs)
 substTy c s (TTm e) = TTm (substE c s e)
 
@@ -912,6 +921,7 @@ shiftCo c (CoFamily f i ts as) = CoFamily f i (shiftTys c ts) (shiftTys c as)
 shiftCo c (CoFamilyCong f cs) = CoFamilyCong f (shiftCos c cs)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoApp c1 c2) = CoApp (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoCApp c0 c1 c2) = CoCApp (shiftCo c c0) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAppL co) = CoAppL (shiftCo c co)
 shiftCo c (CoAppR co) = CoAppR (shiftCo c co)
 shiftCo c (CoPro d i ts ks) = CoPro d i (shiftTys c ts) (shiftCos c ks)
@@ -932,6 +942,7 @@ shiftCo c (CoAll mf k co) = CoAll (shiftTy c mf) (shiftKind c k) (shiftCo (Succ 
 shiftCo c (CoExists flag co) = CoExists flag (shiftCo c co)
 shiftCo c (CoPi vl vr a co) = CoPi vl vr (shiftTy c a) (shiftCo (Succ c) co)
 shiftCo c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftCo c c1) (shiftCo (Succ c) c2)
+shiftCo c (CoCoArr e1 e2 b) = CoCoArr (shiftCo c e1) (shiftCo c e2) (shiftCo (Succ c) b)
 shiftCo c (CoPiDom co) = CoPiDom (shiftCo c co)
 shiftCo c (CoDom co) = CoDom (shiftCo c co)
 shiftCo c (CoCod co) = CoCod (shiftCo c co)
@@ -961,6 +972,7 @@ substCo c s (CoFamily f i ts as) = CoFamily f i (substTys c s ts) (substTys c s 
 substCo c s (CoFamilyCong f cs) = CoFamilyCong f (substCos c s cs)
 substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
 substCo c s (CoApp c1 c2) = CoApp (substCo c s c1) (substCo c s c2)
+substCo c s (CoCApp c0 c1 c2) = CoCApp (substCo c s c0) (substCo c s c1) (substCo c s c2)
 substCo c s (CoAppL co) = CoAppL (substCo c s co)
 substCo c s (CoAppR co) = CoAppR (substCo c s co)
 substCo c s (CoPro d i ts ks) = CoPro d i (substTys c s ts) (substCos c s ks)
@@ -981,6 +993,7 @@ substCo c s (CoAll mf k co) = CoAll (substTy c s mf) (substKind c s k) (substCo 
 substCo c s (CoExists flag co) = CoExists flag (substCo c s co)
 substCo c s (CoPi vl vr a co) = CoPi vl vr (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoPiD vl vr c1 c2) = CoPiD vl vr (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
+substCo c s (CoCoArr e1 e2 b) = CoCoArr (substCo c s e1) (substCo c s e2) (substCo (Succ c) (shiftRepl Zero s) b)
 substCo c s (CoPiDom co) = CoPiDom (substCo c s co)
 substCo c s (CoDom co) = CoDom (substCo c s co)
 substCo c s (CoCod co) = CoCod (substCo c s co)
@@ -1292,7 +1305,7 @@ unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
 unreflect (TApp f a) = ETy (TApp f a)
 unreflect (TCast t rco) = ETy (TCast t rco)
-unreflect (TCo co) = ETy (TCo co)
+unreflect (TCApp f co) = ETy (TCApp f co)
 
 -- | 'unreflect' on each type of a list.
 unreflects :: List Ty -> List Expr
@@ -1443,6 +1456,8 @@ substParamsKindD _ _ (KUnboxed rep) = KUnboxed rep
 substParamsKindD d ts (KTy a) = KTy (substParamsD d ts a)
 substParamsKindD d ts (KFun m k1 k2) =
     KFun (substParamsD d ts m) (substParamsKindD d ts k1) (substParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k2)
+substParamsKindD d ts (KCoFun t1 t2 k) =
+    KCoFun (substParamsD d ts t1) (substParamsD d ts t2) (substParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k)
 
 {- | Substitute the arguments of a datatype for its parameters at local
 binder depth @d@. Parameter @j@ is @TVar j@ at depth @Zero@. Under a
@@ -1466,7 +1481,7 @@ substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
 substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
 substParamsD d ts (TCast t rco) = TCast (substParamsD d ts t) (substParamsRCoD d ts rco)
-substParamsD d ts (TCo co) = TCo (substParamsCoD d ts co)
+substParamsD d ts (TCApp f co) = TCApp (substParamsD d ts f) (substParamsCoD d ts co)
 substParamsD d ts (TPro d0 i us fs) = TPro d0 i (substParamsListD d ts us) (substParamsListD d ts fs)
 substParamsD d ts (TTm e) = TTm (substParamsED d ts e)
 
@@ -1485,6 +1500,7 @@ substParamsCoD d ts (CoFamily f i args lhs) = CoFamily f i (substParamsListD d t
 substParamsCoD d ts (CoFamilyCong f cs) = CoFamilyCong f (substParamsCosD d ts cs)
 substParamsCoD d ts (CoCon d0 ks) = CoCon d0 (substParamsCosD d ts ks)
 substParamsCoD d ts (CoApp c1 c2) = CoApp (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoCApp c0 c1 c2) = CoCApp (substParamsCoD d ts c0) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoAppL co) = CoAppL (substParamsCoD d ts co)
 substParamsCoD d ts (CoAppR co) = CoAppR (substParamsCoD d ts co)
 substParamsCoD d ts (CoPro d0 i us ks) = CoPro d0 i (substParamsListD d ts us) (substParamsCosD d ts ks)
@@ -1506,6 +1522,7 @@ substParamsCoD d ts (CoAll mf k co) = CoAll (substParamsD d ts mf) (substParamsK
 substParamsCoD d ts (CoExists flag co) = CoExists flag (substParamsCoD d ts co)
 substParamsCoD d ts (CoPi vl vr a co) = CoPi vl vr (substParamsD d ts a) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
 substParamsCoD d ts (CoPiD vl vr c1 c2) = CoPiD vl vr (substParamsCoD d ts c1) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) c2)
+substParamsCoD d ts (CoCoArr e1 e2 b) = CoCoArr (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsCoD d ts (CoPiDom co) = CoPiDom (substParamsCoD d ts co)
 substParamsCoD d ts (CoDom co) = CoDom (substParamsCoD d ts co)
 substParamsCoD d ts (CoCod co) = CoCod (substParamsCoD d ts co)
@@ -1747,6 +1764,7 @@ adjustPackWitness KType w _ = w
 adjustPackWitness (KUnboxed _) w _ = w
 adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoAllDom marker))
 adjustPackWitness (KFun _ _ _) w marker = TCast w (RCoSym marker)
+adjustPackWitness (KCoFun _ _ _) w marker = TCast w (RCoSym marker)
 
 -- | The target witness after a representational cast of a known package.
 type PushedWitness f k1 b1 k2 w e co = adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co)

@@ -220,6 +220,7 @@ scopedCoDom (I.CoCon _ _) eq = case eq of {}
 scopedCoDom (I.CoFamily _ _ _ _) eq = case eq of {}
 scopedCoDom (I.CoFamilyCong _ _) eq = case eq of {}
 scopedCoDom (I.CoApp _ _) eq = case eq of {}
+scopedCoDom (I.CoCApp _ _ _) eq = case eq of {}
 scopedCoDom (I.CoAppL _) eq = case eq of {}
 scopedCoDom (I.CoAppR _) eq = case eq of {}
 scopedCoDom (I.CoPro _ _ _ _) eq = case eq of {}
@@ -240,6 +241,7 @@ scopedCoDom (I.CoAll _ _ _) eq = case eq of {}
 scopedCoDom (I.CoExists _ _) eq = case eq of {}
 scopedCoDom (I.CoPi _ _ _ _) eq = case eq of {}
 scopedCoDom (I.CoPiD _ _ _ _) eq = case eq of {}
+scopedCoDom (I.CoCoArr _ _ _) eq = case eq of {}
 scopedCoDom (I.CoPiDom _) eq = case eq of {}
 scopedCoDom (I.CoCod _) eq = case eq of {}
 scopedCoDom (I.CoInst _ _) eq = case eq of {}
@@ -260,6 +262,7 @@ scopedCoRefl (I.CoCon _ _) eq = case eq of {}
 scopedCoRefl (I.CoFamily _ _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoFamilyCong _ _) eq = case eq of {}
 scopedCoRefl (I.CoApp _ _) eq = case eq of {}
+scopedCoRefl (I.CoCApp _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoAppL _) eq = case eq of {}
 scopedCoRefl (I.CoAppR _) eq = case eq of {}
 scopedCoRefl (I.CoPro _ _ _ _) eq = case eq of {}
@@ -280,6 +283,7 @@ scopedCoRefl (I.CoAll _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoExists _ _) eq = case eq of {}
 scopedCoRefl (I.CoPi _ _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoPiD _ _ _ _) eq = case eq of {}
+scopedCoRefl (I.CoCoArr _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoPiDom _) eq = case eq of {}
 scopedCoRefl (I.CoDom _) eq = case eq of {}
 scopedCoRefl (I.CoCod _) eq = case eq of {}
@@ -307,7 +311,7 @@ scopedTArrCod (I.TFam _ _) eq = case eq of {}
 scopedTArrCod (I.TPrim _) eq = case eq of {}
 scopedTArrCod (I.TApp _ _) eq = case eq of {}
 scopedTArrCod (I.TCast _ _) eq = case eq of {}
-scopedTArrCod (I.TCo _) eq = case eq of {}
+scopedTArrCod (I.TCApp _ _) eq = case eq of {}
 scopedTArrCod (I.TPro _ _ _ _) eq = case eq of {}
 scopedTArrCod (I.TTm _) eq = case eq of {}
 
@@ -332,7 +336,7 @@ scopedTVarZero (I.TFam _ _) eq = case eq of {}
 scopedTVarZero (I.TPrim _) eq = case eq of {}
 scopedTVarZero (I.TApp _ _) eq = case eq of {}
 scopedTVarZero (I.TCast _ _) eq = case eq of {}
-scopedTVarZero (I.TCo _) eq = case eq of {}
+scopedTVarZero (I.TCApp _ _) eq = case eq of {}
 scopedTVarZero (I.TPro _ _ _ _) eq = case eq of {}
 scopedTVarZero (I.TTm _) eq = case eq of {}
 
@@ -815,6 +819,12 @@ wfKindScopedU sig g (KFun m k1 k2) (WfKFun km wk1 wk2 _) =
             (SUNom (kindTyScopedU sig g m km))
             (SUsCons (wfKindScopedU sig g k1 wk1) (SUsCons (SUBind (wfKindScopedU sig (EType k1 : g) k2 wk2)) SUsNil))
         )
+wfKindScopedU sig g (KCoFun t1 t2 k) (WfKCoFun k1 k2 wk _) =
+    SUNode
+        ( SUsCons
+            (SUNom (kindTyScopedU sig g t1 k1))
+            (SUsCons (SUNom (kindTyScopedU sig g t2 k2)) (SUsCons (SUBind (wfKindScopedU sig (ECoer t1 t2 : g) k wk)) SUsNil))
+        )
 
 -- | Lemma C.12 part 1 (kinding subject, coercion-erased): @eraseTy t@ is scoped in @lenCtx g@.
 kindTyScopedU ::
@@ -865,11 +875,11 @@ kindTyScopedU sig g (TCoArrR t1 t2 b) (KCoArrR k1 k2 kb) =
         )
 kindTyScopedU _ _ (TCon _) (KCon _) = SUNode SUsNil
 kindTyScopedU sig g (TApp f a) (KApp hf ha _) = SUTyApp (kindTyScopedU sig g f hf) (kindTyScopedU sig g a ha)
-kindTyScopedU sig g (TCast t _) (KCast ht _) = kindTyScopedU sig g t ht
+kindTyScopedU sig g (TCApp f _) (KCApp hf _ _) = SUTyApp (kindTyScopedU sig g f hf) scopedUBullet
+kindTyScopedU sig g (TCast t _) (KCast _ ht _) = kindTyScopedU sig g t ht
 kindTyScopedU sig g (TPro _ _ _ fs) (KPro _ _ _ _ kf) = SUCon (kfieldsScopedU sig g fs kf)
 kindTyScopedU sig g (TTm e) (KTm de _) = case lenRelCtx g of
     Refl -> tyExprScopedU sig (relCtx g) e de
-kindTyScopedU _ _ (TCo _) hk = case hk of {}
 
 -- | Coercion-erased scoping on 'KArgs'.
 kargsScopedU ::
@@ -898,6 +908,7 @@ slotsScopedU sig g (SEx k : slots) (x : xs) kos es (SlotsEx kx rest) = case k of
     KUnboxed _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
     KTy _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
     KFun _ _ _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
+    KCoFun _ _ _ -> SUsCons (kindTyScopedU sig g x kx) (slotsScopedU sig g slots xs kos es rest)
 slotsScopedU sig g (SEq _ : slots) xs (_ : kos) es (SlotsEq _ rest) =
     SUsCons scopedUBullet (slotsScopedU sig g slots xs kos es rest)
 slotsScopedU sig g (SEqR _ : slots) xs (_ : kos) es (SlotsEqR _ rest) =

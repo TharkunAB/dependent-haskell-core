@@ -90,7 +90,8 @@ kindUnique (KCoArr _ _ _) (KCoArr _ _ _) = Refl
 kindUnique (KCoArrR _ _ _) (KCoArrR _ _ _) = Refl
 kindUnique (KCon l1) (KCon l2) = case lookupUnique l1 l2 of Refl -> Refl
 kindUnique (KApp hf1 _ _) (KApp hf2 _ _) = case kindUnique hf1 hf2 of Refl -> Refl
-kindUnique (KCast _ hr1) (KCast _ hr2) = case rcoUnique hr1 hr2 of CoEndsEq Refl _ -> Refl
+kindUnique (KCApp hf1 _ _) (KCApp hf2 _ _) = case kindUnique hf1 hf2 of Refl -> Refl
+kindUnique (KCast _ _ hr1) (KCast _ _ hr2) = case rcoUnique hr1 hr2 of CoEndsEq Refl _ -> Refl
 kindUnique (KPro _ _ _ _ _) (KPro _ _ _ _ _) = Refl
 kindUnique (KTm d1 _) (KTm d2 _) = case tyUnique d1 d2 of Refl -> Refl
 

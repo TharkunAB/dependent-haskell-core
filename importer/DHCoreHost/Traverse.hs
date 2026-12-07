@@ -154,6 +154,8 @@ traverseDeclsKind _ (KUnboxed r) = pure (KUnboxed r)
 traverseDeclsKind f (KTy t) = KTy <$> traverseDeclsTy f t
 traverseDeclsKind f (KFun m k1 k2) =
     KFun <$> traverseDeclsTy f m <*> traverseDeclsKind f k1 <*> traverseDeclsKind f k2
+traverseDeclsKind f (KCoFun t1 t2 k) =
+    KCoFun <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsKind f k
 
 -- | Traverse all declaration indices inside a type.
 traverseDeclsTy :: (Applicative f) => (Nat -> f Nat) -> Ty -> f Ty
@@ -171,7 +173,7 @@ traverseDeclsTy f (THidden e) = THidden <$> traverseDeclsExpr f e
 traverseDeclsTy _ (TPrim p) = pure (TPrim p)
 traverseDeclsTy f (TApp fun a) = TApp <$> traverseDeclsTy f fun <*> traverseDeclsTy f a
 traverseDeclsTy f (TCast u rco) = TCast <$> traverseDeclsTy f u <*> traverseDeclsRCo f rco
-traverseDeclsTy f (TCo co) = TCo <$> traverseDeclsCo f co
+traverseDeclsTy f (TCApp fun co) = TCApp <$> traverseDeclsTy f fun <*> traverseDeclsCo f co
 traverseDeclsTy f (TPro d i ts fs) =
     TPro <$> f d <*> pure i <*> traverse (traverseDeclsTy f) ts <*> traverse (traverseDeclsTy f) fs
 traverseDeclsTy f (TTm e) = TTm <$> traverseDeclsExpr f e
@@ -187,6 +189,7 @@ traverseDeclsCo f (CoFamily fam br sub lhs) =
     CoFamily <$> f fam <*> pure br <*> traverse (traverseDeclsTy f) sub <*> traverse (traverseDeclsTy f) lhs
 traverseDeclsCo f (CoFamilyCong fam cs) = CoFamilyCong <$> f fam <*> traverse (traverseDeclsCo f) cs
 traverseDeclsCo f (CoApp c1 c2) = CoApp <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoCApp c0 c1 c2) = CoCApp <$> traverseDeclsCo f c0 <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoAppL c) = CoAppL <$> traverseDeclsCo f c
 traverseDeclsCo f (CoAppR c) = CoAppR <$> traverseDeclsCo f c
 traverseDeclsCo f (CoPro d i ts cs) =
@@ -223,6 +226,7 @@ traverseDeclsCo f (CoAllFunBody m fc k1 k2 b) =
 traverseDeclsCo f (CoExists fl c) = CoExists fl <$> traverseDeclsCo f c
 traverseDeclsCo f (CoPi v1 v2 a c) = CoPi v1 v2 <$> traverseDeclsTy f a <*> traverseDeclsCo f c
 traverseDeclsCo f (CoPiD v1 v2 c1 c2) = CoPiD v1 v2 <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoCoArr e1 e2 b) = CoCoArr <$> traverseDeclsCo f e1 <*> traverseDeclsCo f e2 <*> traverseDeclsCo f b
 traverseDeclsCo f (CoPiDom c) = CoPiDom <$> traverseDeclsCo f c
 traverseDeclsCo f (CoDom c) = CoDom <$> traverseDeclsCo f c
 traverseDeclsCo f (CoCod c) = CoCod <$> traverseDeclsCo f c
@@ -398,6 +402,8 @@ traverseVarsKind _ _ (KUnboxed rep) = pure (KUnboxed rep)
 traverseVarsKind f c (KTy a) = KTy <$> traverseVarsTy f c a
 traverseVarsKind f c (KFun m k1 k2) =
     KFun <$> traverseVarsTy f c m <*> traverseVarsKind f c k1 <*> traverseVarsKind f (c + 1) k2
+traverseVarsKind f c (KCoFun t1 t2 k) =
+    KCoFun <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsKind f (c + 1) k
 
 -- | Traverse de Bruijn variables inside a type with the current binder depth.
 traverseVarsTy :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Ty -> f Ty
@@ -419,7 +425,7 @@ traverseVarsTy _ _ (TCon d) = pure (TCon d)
 traverseVarsTy _ _ (TPrim p) = pure (TPrim p)
 traverseVarsTy f c (TApp fun a) = TApp <$> traverseVarsTy f c fun <*> traverseVarsTy f c a
 traverseVarsTy f c (TCast t rco) = TCast <$> traverseVarsTy f c t <*> traverseVarsRCo f c rco
-traverseVarsTy f c (TCo co) = TCo <$> traverseVarsCo f c co
+traverseVarsTy f c (TCApp fun co) = TCApp <$> traverseVarsTy f c fun <*> traverseVarsCo f c co
 traverseVarsTy f c (TPro d i ts fs) =
     TPro d i <$> traverse (traverseVarsTy f c) ts <*> traverse (traverseVarsTy f c) fs
 traverseVarsTy f c (TTm e) = TTm <$> traverseVarsExpr f c e
@@ -435,6 +441,7 @@ traverseVarsCo f c (CoFamily fam i ts as) =
 traverseVarsCo f c (CoFamilyCong fam cs) = CoFamilyCong fam <$> traverse (traverseVarsCo f c) cs
 traverseVarsCo f c (CoCon d ks) = CoCon d <$> traverse (traverseVarsCo f c) ks
 traverseVarsCo f c (CoApp c1 c2) = CoApp <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoCApp c0 c1 c2) = CoCApp <$> traverseVarsCo f c c0 <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoAppL co) = CoAppL <$> traverseVarsCo f c co
 traverseVarsCo f c (CoAppR co) = CoAppR <$> traverseVarsCo f c co
 traverseVarsCo f c (CoPro d i ts ks) =
@@ -488,6 +495,7 @@ traverseVarsCo f c (CoAll mf ka co) =
 traverseVarsCo f c (CoExists flag co) = CoExists flag <$> traverseVarsCo f c co
 traverseVarsCo f c (CoPi vl vr a co) = CoPi vl vr <$> traverseVarsTy f c a <*> traverseVarsCo f (c + 1) co
 traverseVarsCo f c (CoPiD vl vr c1 c2) = CoPiD vl vr <$> traverseVarsCo f c c1 <*> traverseVarsCo f (c + 1) c2
+traverseVarsCo f c (CoCoArr e1 e2 b) = CoCoArr <$> traverseVarsCo f c e1 <*> traverseVarsCo f c e2 <*> traverseVarsCo f (c + 1) b
 traverseVarsCo f c (CoPiDom co) = CoPiDom <$> traverseVarsCo f c co
 traverseVarsCo f c (CoDom co) = CoDom <$> traverseVarsCo f c co
 traverseVarsCo f c (CoCod co) = CoCod <$> traverseVarsCo f c co

@@ -281,6 +281,15 @@ dhsLosslessModule =
         , "def sampleZero :: Bool = unboxZero (MkBoxInt (lit int 0));"
         ]
 
+-- | Lossless Slice 9b item 2 forms in @.dhs@: @KCoFun@, @tcapp@, @capp@, and @coArr@.
+dhsCoFunModule :: String
+dhsCoFunModule =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "def useCoFun :: forall (f :: KCoFun (_ :: Nat ~ Nat) => Type). tcapp f (refl Nat) -> tcapp f (sym (refl Nat)) = /\\(f :: KCoFun (_ :: Nat ~ Nat) => Type) -> \\(x :: tcapp f (refl Nat)) -> cast x (capp (refl f) (refl Nat) (sym (refl Nat)));"
+        , "def useCoArr :: forall (f :: KCoFun (_ :: Nat ~ Nat) => Type). ((c :: Nat ~ Nat) => tcapp f c) -> ((c :: Nat ~ Nat) => tcapp f (trans (trans (refl Nat) c) (sym (refl Nat)))) = /\\(f :: KCoFun (_ :: Nat ~ Nat) => Type) -> \\(g :: (c :: Nat ~ Nat) => tcapp f c) -> cast g (coArr (c :: refl Nat ~ refl Nat) (refl (tcapp f c)));"
+        ]
+
 -- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
 testLosslessSurfaceForms :: Bool
 testLosslessSurfaceForms =
@@ -299,7 +308,13 @@ testLosslessSurfaceForms =
         lossCompleteRejected = case elaborateModuleBytes (strToBytes dhsLosslessModule) of
             BytesErr (BytesElabErr (ErrAssumedNotAllowed _)) -> True
             _ -> False
-     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected
+        coFunParsed = case parseFile (strToBytes dhsCoFunModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        coFunElab = case elaborateModuleBytes (strToBytes dhsCoFunModule) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab
 
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]

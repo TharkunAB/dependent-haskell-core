@@ -83,7 +83,10 @@ transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 
                  in castPayload sig k2 b2 w2 e (RCoSym (RCoInstK rev w)) kb kw2 de (RCSym (RCInstK (RCSym dc) kw))
             SKFun ->
                 let rev = RCoSym co
-                 in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast kw (RCSym dc)) de (RCSym (RCInstArr (RCSym dc) kw))
+                 in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKFun kw (RCSym dc)) de (RCSym (RCInstArr SHKFun (RCSym dc) kw))
+            SKCoFun ->
+                let rev = RCoSym co
+                 in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKCoFun kw (RCSym dc)) de (RCSym (RCInstArr SHKCoFun (RCSym dc) kw))
 
 {- | Transport an unchanged lifted payload when a nominal coercion changes
 the matchability of the witness function kind.
@@ -201,7 +204,8 @@ knownPackWitnessOpen g (KTy _) w _ wk SKTy kw dc =
             WfKPrimIndex -> WfKPrimIndex
             WfKTy ka -> WfKTy (relWkKind g ka)
      in KTm (castIndex wkRel (unreflectTyping g w kw) (CAllDom (relWkRCo g dc))) Refl
-knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast kw (RCSym dc)
+knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (RCSym dc)
+knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (RCSym dc)
 
 {- | Open a cast of a concrete package WHNF at the target of an arbitrary
 closed representational coercion. Each suspended payload erases to the

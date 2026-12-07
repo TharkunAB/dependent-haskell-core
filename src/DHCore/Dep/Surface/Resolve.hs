@@ -242,6 +242,7 @@ slotTagOf (SSEx _ (SKUnboxed _)) = TagTy
 slotTagOf (SSEx _ (SKTy _)) = TagTyK
 slotTagOf (SSEx _ (SKFun _ _ _ _)) = TagTyArr
 slotTagOf (SSEx _ (SKFunTy _ _ _ _)) = TagTyArr
+slotTagOf (SSEx _ (SKCoFun _ _ _ _)) = TagTyArr
 slotTagOf (SSEq _ _ _) = TagCo
 slotTagOf (SSEqR _ _) = TagCo
 slotTagOf (SSField _) = TagTm
@@ -678,6 +679,13 @@ resKind env (SKFunTy smf nm sk1 sk2) = case resTy env smf of
         ElabOk k1 -> case resKind (envPush nm env) sk2 of
             ElabErr err -> ElabErr err
             ElabOk k2 -> ElabOk (KFun mf k1 k2)
+resKind env (SKCoFun mnm sl sr sk) = case resTy env sl of
+    ElabErr err -> ElabErr err
+    ElabOk l -> case resTy env sr of
+        ElabErr err -> ElabErr err
+        ElabOk r -> case resKind (envPushMaybe mnm env) sk of
+            ElabErr err -> ElabErr err
+            ElabOk k -> ElabOk (KCoFun l r k)
 
 resTy :: ResEnv -> STy -> ElabResult Ty
 resTy (MkResEnv _ scope) (STVar nm) = case lookupVar nm scope of
@@ -754,9 +762,11 @@ resTy env@(MkResEnv (MkSigEnv raw _) _) (STFam fname sargs) =
 resTy env (STHidden se) = case resExpr env se of
     ElabErr err -> ElabErr err
     ElabOk e -> ElabOk (THidden e)
-resTy env (STCo sco) = case resCo env sco of
+resTy env (STCApp sf sco) = case resTy env sf of
     ElabErr err -> ElabErr err
-    ElabOk c -> ElabOk (TCo c)
+    ElabOk f -> case resCo env sco of
+        ElabErr err -> ElabErr err
+        ElabOk c -> ElabOk (TCApp f c)
 resTy env@(MkResEnv (MkSigEnv (MkRawSigTable _ cms) _) _) (STPro cname sts sfs) =
     case lookupConMeta cname cms of
         Nothing -> ElabErr (ErrUnknownCon cname)
@@ -835,6 +845,13 @@ resCo env (SCoApp sc1 sc2) = case resCo env sc1 of
     ElabOk c1 -> case resCo env sc2 of
         ElabErr err -> ElabErr err
         ElabOk c2 -> ElabOk (CoApp c1 c2)
+resCo env (SCoCApp sc0 sc1 sc2) = case resCo env sc0 of
+    ElabErr err -> ElabErr err
+    ElabOk c0 -> case resCo env sc1 of
+        ElabErr err -> ElabErr err
+        ElabOk c1 -> case resCo env sc2 of
+            ElabErr err -> ElabErr err
+            ElabOk c2 -> ElabOk (CoCApp c0 c1 c2)
 resCo env (SCoAppL sc) = case resCo env sc of
     ElabErr err -> ElabErr err
     ElabOk c -> ElabOk (CoAppL c)
@@ -970,6 +987,13 @@ resCo env (SCoPiDVis vl vr nm sc1 sc2) = case resCo env sc1 of
     ElabOk c1 -> case resCo (envPush nm env) sc2 of
         ElabErr err -> ElabErr err
         ElabOk c2 -> ElabOk (CoPiD vl vr c1 c2)
+resCo env (SCoCoArr mnm se1 se2 sb) = case resCo env se1 of
+    ElabErr err -> ElabErr err
+    ElabOk e1 -> case resCo env se2 of
+        ElabErr err -> ElabErr err
+        ElabOk e2 -> case resCo (envPushMaybe mnm env) sb of
+            ElabErr err -> ElabErr err
+            ElabOk b -> ElabOk (CoCoArr e1 e2 b)
 resCo env (SCoPiDom sc) = case resCo env sc of
     ElabErr err -> ElabErr err
     ElabOk c -> ElabOk (CoPiDom c)

@@ -1365,6 +1365,55 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   `"heterogeneous equation in a constructor: HRefl"` skip (advancing to
   Slice 9d's `"retained match on non-vanilla constructor: VNil"`).
 
+### Coercion arguments in types and coercion arrow congruence (Slice 9b item 2)
+
+* **`KCoFun Ty Ty Kind` (`Πc:t1~t2.κ`):** binds `ECoer t1 t2` at de Bruijn
+  index `0` in `k`. `WfKCoFun` requires homogeneous endpoints (`t1` and `t2`
+  of the same kind `k0`), `WfKind` on `k` under `ECoer t1 t2 : g`, and
+  `TypeRetKind k` (`TRKCoFun`). `RKCoFun` demands `RNom` on `t1` and `t2` and
+  pushes `RNom` onto `rs` for `k`. `eraseKind` assigns tag `6`, datum `3`
+  (`[UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseKind k)]`), and
+  `SameKindTag` (`SKCoFun`) separates it from `SKType`, `SKUnboxed`, `SKTy`,
+  and `SKFun`. Higher-kind casts (`KCast`, `RCInstArr`, `SPushRTAppArr`, and
+  `SAExArrHere`/`SAExArrThere`) are parameterized by `HigherKind`
+  (`HKFun`/`HKCoFun`) and `SameHigherKind` (`SHKFun`/`SHKCoFun`).
+* **Coercion application in types (`TCApp Ty Co`, Option B):** replaces the
+  un-kinded placeholder `TCo Co` with literal Pico `τ γ` (Eisenberg's thesis,
+  Section 5.6.2, page 92). `KCApp` checks `f : KCoFun t1 t2 k` in `g`,
+  `co : t1 ~ t2` in `relCtx g`, and `TypeRetKind k`, producing
+  `substKind Zero (coerRepl co) k`. `eraseTy (TCApp f _)` is
+  `UTyApp (eraseTy f) uBullet`. `cappKindWf` and `cappKindWfLocal` in
+  `DHCore.Dep.Regularity` prove regularity for `KCApp` (Pico Lemma C.43).
+* **Coercion application congruence (`CoCApp Co Co Co` / `CCApp`, thesis
+  Figure 5.8, page 108):** relates `TCApp f1 c1` and `TCApp f2 c2` from
+  `CoHas sig g c0 f1 f2` and homogeneous kindings `HasKind sig g (TCApp f1 c1) k`
+  and `HasKind sig g (TCApp f2 c2) k`. **Scoping deviation:** `CCApp` requires
+  both endpoints to share one kind `k` (matching `CApp`) until Slice 9b item 3
+  adds `KindCo` and heterogeneous equality.
+* **Coercion arrow congruence (`CoCoArr Co Co Co` / `CCoArr`, thesis Figure
+  5.9, page 109, `Co_PiCo`) and `AlmostDevoid` (`c #̃ γ`):** relates
+  `TCoArr t1 s1 b1` to `TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))`,
+  requiring homogeneous endpoint kinds, `b1` and `b2` of kind `KType` under
+  `ECoer t1 s1 : g`, and `DevoidCo (True : []) b` in `DHCore.Dep.AlmostDevoid`.
+  `DevoidCo` forbids masked coercion variables in all coercion positions,
+  including the coercion arguments of `CoGRefl` and `CoGReflFun` (thesis
+  Section 5.10.5.2, page 128), while permitting occurrences inside embedded
+  types and expressions.
+* **Completeness under `AllAlmostDevoid` and `EraseCoerFree`:**
+  `DHCore.Dep.Complete` generalizes `completeNDevoid` and `completeRDevoid` to
+  `AllAlmostDevoid g co` (`DevoidCo (coerMask g) co`) and
+  `AllAlmostDevoidR g rco`, keeping `completeN` and `completeR` as `NoCoer g`
+  wrappers via `noCoerDevoid` and `noCoerDevoidR`. `CCoArr` merges
+  `DevoidCo (True : []) b` with `DevoidCo (False : coerMask g) b` via
+  `devoidUnion` to descend into `ECoer t1 s1 : g`, and
+  `DHCore.Dep.EraseCoerFree.coerUnusedKind` proves
+  `substU c u (shiftU (Succ c) (eraseTy t)) :~: eraseTy t` for any well-kinded
+  type `t` and coercion index `c`.
+* **`.ohs` format v6 (`ohsVersion = 6`):** replaces `NTCo` with `NTCApp` and
+  adds `NKCoFun`, `NCoCApp`, and `NCoCoArr` using compact wire tags with no
+  reserved tags. `TestOhsLink.hs` rejects format v5 and roundtrips and checks
+  all four v6 forms.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and
@@ -1427,7 +1476,7 @@ Status values:
 | C.40 | Type constant telescopes | `DHCore.Dep.Preserve.wfKindsAt`, `DHCore.Dep.Context.wfDeclAt`, `wfConAt` | `differs` (extracts `WfKinds` and `WfCon`/`WfSlots` from `WfSig` rather than a combined `WfCtx`) |
 | C.41 | Type constant kinds | `DHCore.Dep.Typing.KCon`, `declKindTRK` | `differs` (`KCon` assigns `declKind ks` to `TCon d` directly; data constructors are expressions typed by `TyCon`) |
 | C.42 | Type constant inversion | `DHCore.Dep.Meta.kindToKArgs`, `DHCore.Dep.Preserve.Inversion.splitAppKind` | `differs` (inverts saturated datatype spines `tConSpine` to `KArgs` and partial spines to `SplitAppKind`) |
-| C.43 | Kind regularity | `DHCore.Dep.Regularity`, `DHCore.Dep.SourceRegularity.sourceRuntime`, `DHCore.Dep.Check.RetainedKinds` | `missing (tracked in 11c)` (partial runtime-sort helpers exist; full regularity for every form requires 11c) |
+| C.43 | Kind regularity | `DHCore.Dep.Regularity` (`cappKindWf`, `cappKindWfLocal`), `DHCore.Dep.SourceRegularity.sourceRuntime`, `DHCore.Dep.Check.RetainedKinds` | `missing (tracked in 11c)` (`cappKindWf`/`cappKindWfLocal` prove `KCApp` regularity and partial runtime-sort helpers exist; full regularity for every form requires 11c) |
 | C.44 | Proposition regularity | `DHCore.Dep.Check.EndpointKinds` (`nominalEnd`, `repEnd`) | `missing (tracked in 11c)` (checker recovers endpoint kinds on demand; unconditional lemma requires 11c) |
 | C.45 | Correctness of `build_kpush_co` | `DHCore.Dep.Preserve.kpushParamsOk`, `pushSlotsOk`, `pushSlotsOkR` | `differs` (nominal `SPush` proves Pico's `build_kpush_co` directly via `kpushParamsOk` and `pushSlotsOk` with no `CoField` primitive; representational `SPushRCon` keeps symbolic `CoFieldR` and `RCoField` in `pushSlotsOkR`) |
 | C.46 | Preservation | `DHCore.Dep.Preserve.preserveOpen`, `preserve` | `exact` (proved in every context `g` without `NoCoer g` via contextual `Step` and unconditional `coUnique`/`rcoUnique`) |
@@ -1446,7 +1495,7 @@ Status values:
 | C.59 | Coercion substitution/erasure (`⌊τ[γ/c]⌋ = ⌊τ⌋`) | `DHCore.Dep.Erase.eraseSubstTy`, `eraseSubstE` | `differs` (single-namespace coercion binders substitute a coherent `unitBody` dummy and shift higher indices rather than leaving `eraseTy` unchanged; tracked in 11d) |
 | C.60 | Type constant kinds shape | — | `missing (tracked in 11c)` (needed only for part 2 of C.62) |
 | C.61 | Def: Joinability | `DHCore.Dep.Par.JoinNom`, `JoinRep` | `exact` |
-| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete.completeN`, `completeR` | `differs (tracked in 11c)` (part 1 holds for both `CoHas` and `RCoHas` under `NoCoer g`, instead of per-coercion `c #̃ γ`; part 2 kind joinability is missing and tracked in 11c) |
+| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete` (`completeNDevoid`, `completeRDevoid`, `completeN`, `completeR`) | `differs (tracked in 11c)` (part 1 holds for both `CoHas` and `RCoHas` under per-coercion `AllAlmostDevoid`/`AllAlmostDevoidR` (`c #̃ γ`), with `completeN`/`completeR` as `NoCoer g` wrappers; part 2 kind joinability is missing and tracked in 11c) |
 | C.63 | Def: Erased values | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromVarNom`) | `differs` (no separate `ErasedValue` predicate; head preservation is stated per constructor of `U`) |
 | C.64 | Def: Consistency over erased types | `DHCore.Dep.Complete` | `differs` (omits an intermediate `∝` relation and proves head agreement/disjointness directly from `JoinNom`/`JoinRep`) |
 | C.65 | Consistency is reflexive | `DHCore.Dep.Par.joinNomRefl`, `joinRepRefl` | `differs` (subsumed by joinability reflexivity; no `∝` relation) |
@@ -1471,7 +1520,7 @@ Status values:
 | C.84 | Expression redexes | `DHCore.Dep.EraseThm.rStepNotValue` (from `eraseValue` and `rValueNoStep`) | `differs` (states `RStep (eraseTerm e) r' -> Value sig e -> Absurd`; `Value` includes coerced values `VCastR`) |
 | C.85 | Expression values do not step | `DHCore.Dep.EraseThm.Step.rValueNoStep` | `exact` |
 | C.86 | Types do not prevent evaluation | `DHCore.Dep.AppendixC.OpenEval` (`openTypesDoNotBlock`, `openReflectStep`, `openReflectSteps`, `noCoerReflectSteps`, `openEraseSteps`); `DHCore.Dep.EraseThm` (`typesDoNotBlock`, `reflectStep`, `reflectSteps`) | `stronger` (`openTypesDoNotBlock` holds in arbitrary irrelevant-only context `IrrelOnly g`, and `openReflectSteps`/`noCoerReflectSteps` prove multi-step converse simulation in any `NoCoer g`) |
-| C.87 | Def: Unrestricted coercion variables (`⊢*_co`) | `DHCore.Dep.Typing.CoHas` | `differs` (`CoHas` already has no `c #̃ γ` side condition on `CCoArr` because `completeN` assumes `NoCoer g`) |
+| C.87 | Def: Unrestricted coercion variables (`⊢*_co`) | `DHCore.Dep.AlmostDevoid` (`DevoidCo`, `DevoidRCo`); `DHCore.Dep.Typing.CoHas` (`CCoArr`) | `differs` (`CCoArr` enforces `DevoidCo (True : []) b` matching Pico's `c #̃ γ`, including `CoGRefl`/`CoGReflFun` coercion arguments per §5.10.5.2; no separate `⊢*_co` judgment is needed because `completeNDevoid`/`completeRDevoid` take `AllAlmostDevoid` directly) |
 | C.88 | Subsumption of coercion typing | `DHCore.Dep.Typing.CoHas` | `differs` (vacuous because there is only one nominal coercion judgment) |
 | C.89 | Unrestricted proposition regularity | `DHCore.Dep.Check.EndpointKinds` | `missing (tracked in 11c)` (same status as C.44) |
 | C.90 | (Almost) Congruence | `DHCore.Dep.AppendixC.Congruence` (`liftCo`, `liftCos`, `liftCoZero`, `liftCoZeroRet`, `LiftEnv`, `LiftTy`) | `differs` (lifts `γ : σ1 ~ σ2` across the full nominal `CoHas` fragment — closed/fresh, variable hit, `TCon`, `TFam`, `TApp`, `TArr`, `TAll` incl. matchability/index-domain variants, `TExists`, `TPi`, `TPro`, `CCall`, `CCase`, `CCaseR`; omits coercion binders matching C.90, domain-varying binders needing Pico `Co_Coh`, and `ELam`/`ELet`/`EFix` tracked in 9b/11e) |

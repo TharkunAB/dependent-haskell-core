@@ -308,6 +308,7 @@ strictFieldProgress sig ws rt lr (SEx k : slots) es (SlotsEx _ rest) = case k of
     KUnboxed _ -> skipErased EraseTy (strictFieldProgress sig ws rt lr slots es rest)
     KTy _ -> skipErased EraseTyK (strictFieldProgress sig ws rt lr slots es rest)
     KFun _ _ _ -> skipErased EraseTyArr (strictFieldProgress sig ws rt lr slots es rest)
+    KCoFun _ _ _ -> skipErased EraseTyArr (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SEq _ : slots) es (SlotsEq _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SEqR _ : slots) es (SlotsEqR _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SField _ : slots) (e : es) (SlotsField _ rest) = skipLazy e LazyTm (strictFieldProgress sig ws rt lr slots es rest)
@@ -448,7 +449,9 @@ tappCastRStep sig rt ws lr v rco t (CRVLam LVTLam) (TyTLam wk _ _) drco = case v
     ETLam (KTy _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
         SKTy -> Next (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) (SPushRTAppK drco)
     ETLam (KFun _ _ _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
-        SKFun -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr drco)
+        SKFun -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
+    ETLam (KCoFun _ _ _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
+        SKCoFun -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
 tappCastRStep sig rt ws lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts _ a1 b1 -> case allParts (Is u2) of
@@ -744,8 +747,8 @@ castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TCoArr t1 t2 b) l drco (KCoArr _ _
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) l drco (KCoArrR _ _ _) ready =
     rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr l drco
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TVar _) _ _ (KVarT l) ready = case l of {}
-castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ kt ready = case kt of {}
-castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCo _) _ _ kt ready = case kt of {}
+castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ (KCast shk _ _) _ = case shk of {}
+castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCApp _ _) _ drco (KCApp _ _ _) ready = Done (VCastR (CRVCast ready drco Refl))
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ kt ready = case kt of {}
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TTm _) _ _ kt ready = case kt of {}
 

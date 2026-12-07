@@ -75,8 +75,15 @@ module DepStatic (
     depSurfaceClosedMhsIff (..),
     depSurfaceClosedIotaHaltIff (..),
     depSurfaceClosedIotaTotalIff (..),
+    depDerivWfKCoFun (..),
+    depDerivKCApp (..),
+    depDerivCappKindWf (..),
+    depDerivCoCApp (..),
+    depDerivCoCoArr (..),
+    depPreservePushCoFun (..),
 ) where
 
+import DHCore.Dep.AlmostDevoid (DevoidCo (..))
 import DHCore.Dep.AppendixC (
     AppSpineKnownInv,
     AppSpineUnrestrictedInv,
@@ -162,6 +169,7 @@ import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Preserve (preserveOpen)
+import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
@@ -176,7 +184,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
@@ -443,14 +451,15 @@ nestedBound = Refl
 {- | A substitution keeps the constructor of an environment entry. The type
 entry stays a type entry, so the coercion variable reads the same junk
 before and after the substitution. With a list of types as the environment
-and 'TCo' as a coercion entry, this law failed: the substitution turned the
-type entry into @TCo co@, and the read of the coercion variable changed.
-See Note [Parameter environment entries] in "DHCore.Dep.Syntax".
+and a coercion wrapper as a coercion entry, this law failed: the substitution
+turned the type entry into a coercion wrapper, and the read of the coercion
+variable changed. See Note [Parameter environment entries] in
+"DHCore.Dep.Syntax".
 -}
 substKeepsEntry ::
     foreach (co :: Co) (k :: RArg) ->
-    substCo Zero (cohEvidence k (ETy (TCo co))) (substParamsCoD Zero [ArgTy (TVar Zero)] (CoVar Zero))
-        :~: substParamsCoD Zero (substArgs Zero (cohEvidence k (ETy (TCo co))) [ArgTy (TVar Zero)]) (CoVar Zero)
+    substCo Zero (cohEvidence k (ETy (TCApp (TCon Zero) co))) (substParamsCoD Zero [ArgTy (TVar Zero)] (CoVar Zero))
+        :~: substParamsCoD Zero (substArgs Zero (cohEvidence k (ETy (TCApp (TCon Zero) co))) [ArgTy (TVar Zero)]) (CoVar Zero)
 substKeepsEntry _ _ = Refl
 
 -- | A coercion variable at or above the local depth reads its coercion entry.
@@ -1056,3 +1065,124 @@ depSurfaceClosedIotaTotalIff =
         Refl
         Refl
         (LESucc LEZero)
+
+-- | Formation of a nominal coercion-abstraction kind 'KCoFun' (Slice 9b item 2).
+depDerivWfKCoFun :: WfKind AgeSig g (KCoFun (TCon Zero) (TCon Zero) KType)
+depDerivWfKCoFun = WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType
+
+-- | Coercion application in types 'KCApp' (Pico @Ty_CApp@, Slice 9b item 2).
+depDerivKCApp ::
+    HasKind
+        AgeSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        (TCApp (TVar Zero) (CoRefl (TCon Zero)))
+        KType
+depDerivKCApp = KCApp (KVarT EHere) CRefl TRKType
+
+-- | Regularity 'cappKindWf' on a dependent 'KCoFun' whose result kind mentions @CoVar Zero@ inside 'TCApp' (Pico Lemma C.43).
+depDerivCappKindWf ::
+    WfKind
+        ageSig
+        (relCtx [EType (KCoFun (TCon Zero) (TCon Zero) KType)])
+        ( substKind
+            Zero
+            (coerRepl (CoRefl (TCon Zero)))
+            (KFun (TTm (EMatch Unmatchable)) (KTy (TCApp (TVar (Succ Zero)) (CoVar Zero))) KType)
+        )
+depDerivCappKindWf =
+    cappKindWf
+        ageSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        (TCon Zero)
+        (TCon Zero)
+        (KFun (TTm (EMatch Unmatchable)) (KTy (TCApp (TVar (Succ Zero)) (CoVar Zero))) KType)
+        (CoRefl (TCon Zero))
+        ( WfKCoFun
+            (KCon LHere)
+            (KCon LHere)
+            ( WfKFun
+                (KTm TyMatch Refl)
+                (WfKTy (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType))
+                WfKType
+                TRKType
+            )
+            TRKFun
+        )
+        CRefl
+
+-- | Congruence of coercion application 'CCApp' equating distinct coercion arguments (Pico @Co_CApp@).
+depDerivCoCApp ::
+    CoHas
+        AgeSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        (CoCApp (CoRefl (TVar Zero)) (CoRefl (TCon Zero)) (CoSym (CoRefl (TCon Zero))))
+        (TCApp (TVar Zero) (CoRefl (TCon Zero)))
+        (TCApp (TVar Zero) (CoSym (CoRefl (TCon Zero))))
+depDerivCoCApp =
+    CCApp
+        CRefl
+        (KCApp (KVarT EHere) CRefl TRKType)
+        (KCApp (KVarT EHere) (CSym CRefl) TRKType)
+
+-- | Coercion arrow congruence 'CCoArr' with an almost-devoid body mentioning @CoVar Zero@ inside a type argument (Pico @Co_PiCo@).
+depDerivCoCoArr ::
+    CoHas
+        AgeSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        (CoCoArr (CoRefl (TCon Zero)) (CoRefl (TCon Zero)) (CoRefl (TCApp (TVar (Succ Zero)) (CoVar Zero))))
+        (TCoArr (TCon Zero) (TCon Zero) (TCApp (TVar (Succ Zero)) (CoVar Zero)))
+        ( TCoArr
+            (TCon Zero)
+            (TCon Zero)
+            ( instCo
+                (shiftTy (Succ Zero) (TCApp (TVar (Succ Zero)) (CoVar Zero)))
+                (CoTrans (CoTrans (shiftCo Zero (CoRefl (TCon Zero))) (CoVar Zero)) (CoSym (shiftCo Zero (CoRefl (TCon Zero)))))
+            )
+        )
+depDerivCoCoArr =
+    CCoArr
+        (KCon LHere)
+        (KCon LHere)
+        (KCon LHere)
+        (KCon LHere)
+        (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
+        (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
+        CRefl
+        CRefl
+        CRefl
+        DCRefl
+
+-- | Preservation for 'SPushRTAppArr' at 'SHKCoFun' (type-level push across a 'KCoFun' binder).
+depPreservePushCoFun ::
+    HasType
+        ageSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        ( ECastR
+            ( ETApp
+                (ETLam (KCoFun (TCon Zero) (TCon Zero) KType) (ECon Zero Zero [] [] [] [] []))
+                (TCast (TVar Zero) (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero))))
+            )
+            (RCoInstArr (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero))) (TVar Zero))
+        )
+        (TCon Zero)
+depPreservePushCoFun =
+    preserveOpen
+        ageSig
+        [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
+        wfAgeSig
+        ( ETApp
+            ( ECastR
+                (ETLam (KCoFun (TCon Zero) (TCon Zero) KType) (ECon Zero Zero [] [] [] [] []))
+                (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero)))
+            )
+            (TVar Zero)
+        )
+        ( TyTApp
+            ( TyCastR
+                (TyTLam depDerivWfKCoFun (KCon LHere) (TyCon LHere LHere KArgsNil SlotsNil))
+                RCRefl
+                (KAll (KTm TyMatch Refl) depDerivWfKCoFun (KCon LHere))
+            )
+            (KVarT EHere)
+        )
+        (SPushRTAppArr SHKCoFun RCRefl)

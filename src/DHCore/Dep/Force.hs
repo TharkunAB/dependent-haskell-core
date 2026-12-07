@@ -21,6 +21,7 @@ module DHCore.Dep.Force (
     rolesOkSize (..),
 ) where
 
+import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidCos (..), DevoidRArg (..), DevoidRArgs (..), DevoidRCo (..))
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Desc (freshTm4Size)
 import DHCore.Dep.Family.Match
@@ -140,13 +141,23 @@ kindSize (KCon l) = 1 + lookupSize l
 kindSize KPrim = 1
 kindSize (KArrPrim km ka) = 1 + kindSize km + kindSize ka
 kindSize (KApp hf ha trk) = 1 + kindSize hf + kindSize ha + trkSize trk
-kindSize (KCast ht hr) = 1 + kindSize ht + rcoSize hr
+kindSize (KCApp hf dco trk) = 1 + kindSize hf + coSize dco + trkSize trk
+kindSize (KCast shk ht hr) = 1 + sameHigherKindSize shk + kindSize ht + rcoSize hr
 kindSize (KPro ld ka lc fo kf) = 1 + lookupSize ld + kargsSize ka + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
 kindSize (KTm de Refl) = 1 + derivSize de
 
 trkSize :: TypeRetKind k -> Int
 trkSize TRKType = 1
 trkSize TRKFun = 1
+trkSize TRKCoFun = 1
+
+higherKindSize :: HigherKind k -> Int
+higherKindSize HKFun = 1
+higherKindSize HKCoFun = 1
+
+sameHigherKindSize :: SameHigherKind k1 k2 -> Int
+sameHigherKindSize SHKFun = 1
+sameHigherKindSize SHKCoFun = 1
 
 kargsSize :: KArgs sig g ts ks env -> Int
 kargsSize KArgsNil = 1
@@ -166,6 +177,7 @@ coSize (CFamily l li ka chosen) = 1 + lookupSize l + lookupSize li + kargsSize k
 coSize (CFamilyCong l ds ka kb) = 1 + lookupSize l + coArgsSize ds + kargsSize ka + kargsSize kb
 coSize (CCon args) = 1 + coArgsSize args
 coSize (CApp c1 c2 k1 k2) = 1 + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
+coSize (CCApp d0 k1 k2) = 1 + coSize d0 + kindSize k1 + kindSize k2
 coSize (CAppL h1 h2 c) = 1 + matchHeadSize h1 + matchHeadSize h2 + coSize c
 coSize (CAppR h1 h2 c) = 1 + matchHeadSize h1 + matchHeadSize h2 + coSize c
 coSize (CPro args) = 1 + coArgsSize args
@@ -183,6 +195,8 @@ coSize (CAll km wk d) = 1 + kindSize km + wfKindSize wk + coSize d
 coSize (CExists d h1 h2) = 1 + coSize d + kindSize h1 + kindSize h2
 coSize (CPi v ka k1 k2 d) = 1 + sameRetVisSize v + kindSize ka + kindSize k1 + kindSize k2 + coSize d
 coSize (CPiD v d1 ka1 ka2 k1 k2 d2) = 1 + sameRetVisSize v + coSize d1 + kindSize ka1 + kindSize ka2 + kindSize k1 + kindSize k2 + coSize d2
+coSize (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
+    1 + kindSize kt1 + kindSize ks1 + kindSize kt2 + kindSize ks2 + kindSize kb1 + kindSize kb2 + coSize d1 + coSize d2 + coSize db + devoidCoSize ad
 coSize (CPiDom d) = 1 + coSize d
 coSize (CDom v1 v2 d) = 1 + funViewSize v1 + funViewSize v2 + coSize d
 coSize (CCod d) = 1 + coSize d
@@ -227,7 +241,7 @@ rcoSize (RCDom d) = 1 + rcoSize d
 rcoSize (RCCod d) = 1 + rcoSize d
 rcoSize (RCInst d kt) = 1 + rcoSize d + kindSize kt
 rcoSize (RCInstK d kt) = 1 + rcoSize d + kindSize kt
-rcoSize (RCInstArr d kt) = 1 + rcoSize d + kindSize kt
+rcoSize (RCInstArr shk d kt) = 1 + sameHigherKindSize shk + rcoSize d + kindSize kt
 rcoSize (RCPiDom d) = 1 + rcoSize d
 rcoSize (RCInstR d de) = 1 + rcoSize d + derivSize de
 rcoSize (RCCoInst d dco) = 1 + rcoSize d + coSize dco
@@ -262,6 +276,7 @@ wfKindSize WfKType = 1
 wfKindSize WfKPrimIndex = 1
 wfKindSize (WfKTy ka) = 1 + kindSize ka
 wfKindSize (WfKFun km w1 w2 trk) = 1 + kindSize km + wfKindSize w1 + wfKindSize w2 + trkSize trk
+wfKindSize (WfKCoFun k1 k2 w2 trk) = 1 + kindSize k1 + kindSize k2 + wfKindSize w2 + trkSize trk
 
 rolesOkSize :: RolesOk sig rt ds rts -> Int
 rolesOkSize RolesNil = 1
@@ -290,6 +305,7 @@ roleKindSize RKType = 1
 roleKindSize RKUnboxed = 1
 roleKindSize (RKTy ra) = 1 + roleTySize ra
 roleKindSize (RKFun km r1 r2) = 1 + roleTySize km + roleKindSize r1 + roleKindSize r2
+roleKindSize (RKCoFun r1 r2 rk) = 1 + roleTySize r1 + roleTySize r2 + roleKindSize rk
 
 roleTySize :: RoleTy rt rs t req -> Int
 roleTySize RTPhant = 1
@@ -304,6 +320,7 @@ roleTySize (RTCoArrR a b c) = 1 + roleTySize a + roleTySize b + roleTySize c
 roleTySize RTCon = 1
 roleTySize RTPrim = 1
 roleTySize (RTApp rf ra) = 1 + roleTySize rf + roleTySize ra
+roleTySize (RTCApp rf) = 1 + roleTySize rf
 roleTySize (RTDApp l args) = 1 + lookupSize l + roleArgsSize args
 roleTySize (RTCast rt0) = 1 + roleTySize rt0
 roleTySize (RTFamily rs) = 1 + roleTysSize rs
@@ -379,6 +396,7 @@ sameKindTagSize SKType = 1
 sameKindTagSize SKUnboxed = 1
 sameKindTagSize SKTy = 1
 sameKindTagSize SKFun = 1
+sameKindTagSize SKCoFun = 1
 
 stepSize :: Step sig g e e' -> Int
 stepSize (SConField field) = 1 + fieldStepSize field
@@ -407,7 +425,7 @@ stepSize SPushRApp = 1
 stepSize SPushRAppR = 1
 stepSize (SPushRTApp dr) = 1 + rcoSize dr
 stepSize (SPushRTAppK dr) = 1 + rcoSize dr
-stepSize (SPushRTAppArr dr) = 1 + rcoSize dr
+stepSize (SPushRTAppArr shk dr) = 1 + sameHigherKindSize shk + rcoSize dr
 stepSize SPushRCoApp = 1
 stepSize SPushRCoAppR = 1
 stepSize (SCaseMatchScrut st) = 1 + stepSize st
@@ -472,11 +490,11 @@ castRValSize (CRVCast ready dr Refl) = 1 + readySize ready + rcoSize dr
 
 slotAtSize :: SlotAt slots k f r -> Int
 slotAtSize SAExKHere = 1
-slotAtSize SAExArrHere = 1
+slotAtSize (SAExArrHere hk) = 1 + higherKindSize hk
 slotAtSize (SAExTThere rest) = 1 + slotAtSize rest
 slotAtSize (SAExUThere rest) = 1 + slotAtSize rest
 slotAtSize (SAExKThere rest) = 1 + slotAtSize rest
-slotAtSize (SAExArrThere rest) = 1 + slotAtSize rest
+slotAtSize (SAExArrThere hk rest) = 1 + higherKindSize hk + slotAtSize rest
 slotAtSize SAEqL = 1
 slotAtSize SAEqLRep = 1
 slotAtSize SAEqR = 1
@@ -588,3 +606,87 @@ traceSize (StarStep s rest) = 1 + stepSize s + traceSize rest
 observationSize :: PackedWitness sig g p schema w -> Int
 observationSize (BareWitness v) = valueSize v
 observationSize (CastWitness v tags) = valueSize v + sameKindTagSize tags
+
+devoidCoSize :: DevoidCo m co -> Int
+devoidCoSize (DCVar Refl) = 1
+devoidCoSize DCRefl = 1
+devoidCoSize (DCSym d) = 1 + devoidCoSize d
+devoidCoSize (DCTrans d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCCon ds) = 1 + devoidCosSize ds
+devoidCoSize DCFamily = 1
+devoidCoSize (DCFamilyCong ds) = 1 + devoidCosSize ds
+devoidCoSize (DCApp d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCCApp d0 d1 d2) = 1 + devoidCoSize d0 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCAppL d) = 1 + devoidCoSize d
+devoidCoSize (DCAppR d) = 1 + devoidCoSize d
+devoidCoSize (DCPro ds) = 1 + devoidCosSize ds
+devoidCoSize DCStep = 1
+devoidCoSize (DCNth d) = 1 + devoidCoSize d
+devoidCoSize (DCCall ds) = 1 + devoidCosSize ds
+devoidCoSize (DCCase r s ks) = 1 + devoidCoSize r + devoidCoSize s + devoidCosSize ks
+devoidCoSize (DCCaseR i k1 k2 r s ks) = 1 + devoidCoSize i + devoidCoSize k1 + devoidCoSize k2 + devoidCoSize r + devoidCoSize s + devoidCosSize ks
+devoidCoSize (DCFieldR kos r) = 1 + devoidRArgsSize kos + devoidRCoSize r
+devoidCoSize (DCCoArrL r) = 1 + devoidRCoSize r
+devoidCoSize (DCCoArrR r) = 1 + devoidRCoSize r
+devoidCoSize (DCAllDom r) = 1 + devoidRCoSize r
+devoidCoSize (DCArr d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCAll d) = 1 + devoidCoSize d
+devoidCoSize (DCAllFunFlag d) = 1 + devoidCoSize d
+devoidCoSize (DCAllIndexDom d) = 1 + devoidCoSize d
+devoidCoSize (DCAllFunBody d) = 1 + devoidCoSize d
+devoidCoSize (DCExists d) = 1 + devoidCoSize d
+devoidCoSize (DCPi d) = 1 + devoidCoSize d
+devoidCoSize (DCPiD d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCCoArr d1 d2 d3) = 1 + devoidCoSize d1 + devoidCoSize d2 + devoidCoSize d3
+devoidCoSize (DCPiDom d) = 1 + devoidCoSize d
+devoidCoSize (DCDom d) = 1 + devoidCoSize d
+devoidCoSize (DCCod d) = 1 + devoidCoSize d
+devoidCoSize (DCInst d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCInstR d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCCoInst d0 d1 d2) = 1 + devoidCoSize d0 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCGRefl d) = 1 + devoidCoSize d
+devoidCoSize (DCGReflFun r) = 1 + devoidRCoSize r
+
+devoidCosSize :: DevoidCos m cs -> Int
+devoidCosSize DCsNil = 1
+devoidCosSize (DCsCons d ds) = 1 + devoidCoSize d + devoidCosSize ds
+
+devoidRCoSize :: DevoidRCo m rco -> Int
+devoidRCoSize (DRCVar Refl) = 1
+devoidRCoSize DRCRefl = 1
+devoidRCoSize (DRCPackPush r) = 1 + devoidRCoSize r
+devoidRCoSize DRCReplay = 1
+devoidRCoSize (DRCSym r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCTrans r1 r2) = 1 + devoidRCoSize r1 + devoidRCoSize r2
+devoidRCoSize (DRCSub d) = 1 + devoidCoSize d
+devoidRCoSize DRCNew = 1
+devoidRCoSize (DRCArr r1 r2) = 1 + devoidRCoSize r1 + devoidRCoSize r2
+devoidRCoSize (DRCAll r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCExists r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCPi r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCPiD d r) = 1 + devoidCoSize d + devoidRCoSize r
+devoidRCoSize (DRCCon rs) = 1 + devoidRArgsSize rs
+devoidRCoSize (DRCApp r d) = 1 + devoidRCoSize r + devoidCoSize d
+devoidRCoSize (DRCDom r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCCod r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCInst r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCInstK r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCInstArr r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCPiDom r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCFunDom r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCFunInst r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCInstR r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCCoInst r d) = 1 + devoidRCoSize r + devoidCoSize d
+devoidRCoSize (DRCRCoArrL r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCRCoArrR r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCRCoInst r1 r2) = 1 + devoidRCoSize r1 + devoidRCoSize r2
+devoidRCoSize (DRCField kos r) = 1 + devoidRArgsSize kos + devoidRCoSize r
+
+devoidRArgSize :: DevoidRArg m rarg -> Int
+devoidRArgSize (DRANom d) = 1 + devoidCoSize d
+devoidRArgSize (DRARep r) = 1 + devoidRCoSize r
+devoidRArgSize DRAPhant = 1
+
+devoidRArgsSize :: DevoidRArgs m rargs -> Int
+devoidRArgsSize DRAsNil = 1
+devoidRArgsSize (DRAsCons r rs) = 1 + devoidRArgSize r + devoidRArgsSize rs

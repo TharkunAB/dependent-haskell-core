@@ -46,6 +46,7 @@ rxWfKind _ WfKType = WfKType
 rxWfKind _ WfKPrimIndex = WfKPrimIndex
 rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
 rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
+rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWfKind (RSame r) wk2) trk
 
 -- | Runtime sorts are preserved under partial context relaxation.
 rxRuntime :: Relax g g' -> RuntimeType sig g t -> RuntimeType sig g' t

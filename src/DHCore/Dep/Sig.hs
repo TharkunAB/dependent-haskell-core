@@ -68,28 +68,32 @@ lookupAt [] _ = Nothing
 lookupAt (x : _) Zero = Just (Found x LHere)
 lookupAt (_ : xs) (Succ i) = lookupAt xs i >>=? \(Found x p) -> Just (Found x (LThere p))
 
--- | Witness that a kind returns 'KType' (is 'KType' or 'KFun', never 'KTy').
+-- | Witness that a kind returns 'KType' (is 'KType', 'KFun', or 'KCoFun', never 'KTy').
 type TypeRetKind :: Kind -> Type
 data TypeRetKind k where
     TRKType :: TypeRetKind KType
     TRKFun :: TypeRetKind (KFun m k1 k2)
+    TRKCoFun :: TypeRetKind (KCoFun t1 t2 k)
 
--- | Decide whether a kind returns 'KType' ('KType' or 'KFun').
+-- | Decide whether a kind returns 'KType' ('KType', 'KFun', or 'KCoFun').
 typeRetKindDec :: foreach (k :: Kind) -> Maybe (TypeRetKind k)
 typeRetKindDec KType = Just TRKType
 typeRetKindDec (KUnboxed _) = Nothing
 typeRetKindDec (KFun _ _ _) = Just TRKFun
+typeRetKindDec (KCoFun _ _ _) = Just TRKCoFun
 typeRetKindDec (KTy _) = Nothing
 
 -- | Shifting preserves 'TypeRetKind'.
 shiftKindTRK :: forall (c :: Nat) k. TypeRetKind k -> TypeRetKind (shiftKind c k)
 shiftKindTRK TRKType = TRKType
 shiftKindTRK TRKFun = TRKFun
+shiftKindTRK TRKCoFun = TRKCoFun
 
 -- | Substitution preserves 'TypeRetKind'.
 substKindTRK :: forall (c :: Nat) (s :: Repl) k. TypeRetKind k -> TypeRetKind (substKind c s k)
 substKindTRK TRKType = TRKType
 substKindTRK TRKFun = TRKFun
+substKindTRK TRKCoFun = TRKCoFun
 
 {- Note [Slot and representation types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -223,6 +227,7 @@ slotOrder (SEx KType : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KUnboxed _) : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
+slotOrder (SEx (KCoFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
@@ -268,6 +273,10 @@ instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ _ =
     Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
+instSlotAt (SEx (KCoFun t1 t2 k) : _) Zero env _ _ _ =
+    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+instSlotAt (SEx (KCoFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx (KCoFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
 instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
 instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)

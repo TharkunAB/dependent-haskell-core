@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Kinding of normalized retained function endpoints in an arbitrary context.
-module DHCore.Dep.Check.RetainedKinds (retainedKind, castBodyKind, domainKind) where
+module DHCore.Dep.Check.RetainedKinds (retainedKind, castBodyKind, castCoArrBodyKind, domainKind) where
 
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Lemmas (substShiftTy)
@@ -67,6 +67,29 @@ castBodyKind sig g a a' c b dc ka kb =
             e
             (shiftTy (Succ Zero) b)
             (SZ (Is (ERet (shiftTy Zero a))) (HitRet (Is e) de))
+            wk
+
+-- | Type the right codomain of a 'CCoArr' in its own context by transporting the local coercion variable.
+castCoArrBodyKind ::
+    foreach (sig :: Sig) (g :: List Entry) (t1 :: Ty) (s1 :: Ty) (t2 :: Ty) (s2 :: Ty) (e1 :: Co) (e2 :: Co) (b :: Ty) ->
+    CoHas sig g e1 t1 t2 ->
+    CoHas sig g e2 s1 s2 ->
+    HasKind sig (ECoer t1 s1 : g) b KType ->
+    HasKind sig (ECoer t2 s2 : g) (instCo (shiftTy (Succ Zero) b) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))) KType
+castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b d1 d2 kb =
+    let ctx = ECoer t2 s2 : g
+        eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
+        deta = CTrans (CTrans (coWk @(ECoer t2 s2) sig Zero g e1 InsZ d1) (CVar EHere)) (CSym (coWk @(ECoer t2 s2) sig Zero g e2 InsZ d2))
+        wk = kindWk @(ECoer t2 s2) sig (Succ Zero) (ECoer t1 s1 : g) b (InsS InsZ) kb
+     in kindSubst
+            sig
+            Zero
+            (ECoer (shiftTy Zero t1) (shiftTy Zero s1) : ctx)
+            ctx
+            (RANom eta)
+            (replE (coerRepl eta))
+            (shiftTy (Succ Zero) b)
+            (SZ (Is (ECoer (shiftTy Zero t1) (shiftTy Zero s1))) (HitCoer (Is eta) deta))
             wk
 
 -- | Ordinary and retained functions both have a lifted domain.

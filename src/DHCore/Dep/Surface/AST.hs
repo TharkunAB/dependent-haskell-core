@@ -197,6 +197,8 @@ data SKind
       SKFun MatchFlag Name SKind SKind
     | -- | A dependent kind arrow with arbitrary matchability type and named binder.
       SKFunTy STy Name SKind SKind
+    | -- | A nominal coercion abstraction kind @KCoFun (c :: l ~ r) => k@.
+      SKCoFun (Maybe Name) STy STy SKind
     deriving (Eq, Show)
 
 -- | Non-dependent matchable kind arrow @k1 -> k2@.
@@ -279,8 +281,8 @@ data STy
       STFam Name (List STy)
     | -- | Hidden existential witness @hidden e@.
       STHidden SExpr
-    | -- | Coercion argument in type position @tco c@.
-      STCo SCo
+    | -- | Coercion application in type position @tcapp f c@.
+      STCApp STy SCo
     | -- | Promoted vanilla constructor @'C \@ts fs@.
       STPro Name (List STy) (List STy)
     | -- | Expression embedded as an index term (canonicalized via 'reflect').
@@ -310,6 +312,7 @@ data SCo
     | SCoFamilyCong Name (List SCo)
     | SCoPro Name (List STy) (List SCo)
     | SCoApp SCo SCo
+    | SCoCApp SCo SCo SCo
     | SCoAppL SCo
     | SCoAppR SCo
     | SCoNth Nat SCo
@@ -333,6 +336,7 @@ data SCo
     | SCoPiVis RetVis RetVis Name STy SCo
     | SCoPiD RetVis Name SCo SCo
     | SCoPiDVis RetVis RetVis Name SCo SCo
+    | SCoCoArr (Maybe Name) SCo SCo SCo
     | SCoPiDom SCo
     | SCoDom SCo
     | SCoCod SCo

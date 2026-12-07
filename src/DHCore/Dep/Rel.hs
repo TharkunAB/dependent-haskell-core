@@ -7,6 +7,7 @@ type variables of index kinds in their relevant form ('relCtx'). See Note
 -}
 module DHCore.Dep.Rel (
     relWk (..),
+    relWkWfKind (..),
     relWkKind (..),
     relWkKArgs (..),
     relWkCo (..),
@@ -38,6 +39,10 @@ import GHC.List (List)
 -- | A typing derivation holds in @Rel(Γ)@.
 relWk :: foreach (g :: List Entry) -> HasType sig g e a -> HasType sig (relCtx g) e a
 relWk g d = rxTy (relaxAll g) d
+
+-- | A kind well-formedness derivation holds in @Rel(Γ)@.
+relWkWfKind :: foreach (g :: List Entry) -> WfKind sig g k -> WfKind sig (relCtx g) k
+relWkWfKind g d = rxWfKind (relaxAll g) d
 
 -- | A kinding derivation holds in @Rel(Γ)@.
 relWkKind :: foreach (g :: List Entry) -> HasKind sig g t k -> HasKind sig (relCtx g) t k
@@ -81,6 +86,7 @@ rxWfKind _ WfKType = WfKType
 rxWfKind _ WfKPrimIndex = WfKPrimIndex
 rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
 rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
+rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWfKind (RSame r) wk2) trk
 
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
@@ -106,7 +112,8 @@ rxKind r (KHidden trk dp) = case relaxRel r of Refl -> KHidden trk dp
 rxKind r (KFamily l ka) = KFamily l (rxKArgs r ka)
 rxKind _ (KCon ld) = KCon ld
 rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
-rxKind r (KCast ht hr) = KCast (rxKind r ht) (rxRCo r hr)
+rxKind r (KCApp hf dco trk) = case relaxRel r of Refl -> KCApp (rxKind r hf) dco trk
+rxKind r (KCast shk ht hr) = KCast shk (rxKind r ht) (rxRCo r hr)
 rxKind r (KPro ld kts lc fo kfs) = KPro ld (rxKArgs r kts) lc fo (rxKFields r kfs)
 rxKind r (KTm de eq) = case relaxRel r of
     Refl -> KTm de eq
@@ -137,6 +144,7 @@ rxCo r (CFamily l i ka sel) = CFamily l i (rxKArgs r ka) sel
 rxCo r (CFamilyCong l ds ka kb) = CFamilyCong l (rxCoArgs r ds) (rxKArgs r ka) (rxKArgs r kb)
 rxCo r (CCon cs) = CCon (rxCoArgs r cs)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
+rxCo r (CCApp d0 k1 k2) = CCApp (rxCo r d0) (rxKind r k1) (rxKind r k2)
 rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CPro cs) = CPro (rxCoArgs r cs)
@@ -157,6 +165,18 @@ rxCo r (CAll km wk d) = CAll (rxKind r km) (rxWfKind r wk) (rxCo (RSame r) d)
 rxCo r (CExists d h1 h2) = CExists (rxCo r d) (rxKind r h1) (rxKind r h2)
 rxCo r (CPi v ka k1 k2 d) = CPi v (rxKind r ka) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxCo (RSame r) d)
 rxCo r (CPiD v d1 ka1 ka2 k1 k2 d2) = CPiD v (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxCo (RSame r) d2)
+rxCo r (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d1 d2 db ad) =
+    CCoArr
+        (rxKind r kt1)
+        (rxKind r ks1)
+        (rxKind r kt2)
+        (rxKind r ks2)
+        (rxKind (RSame r) kb1)
+        (rxKind (RSame r) kb2)
+        (rxCo r d1)
+        (rxCo r d2)
+        (rxCo (RSame r) db)
+        ad
 rxCo r (CPiDom d) = CPiDom (rxCo r d)
 rxCo r (CDom v1 v2 d) = CDom v1 v2 (rxCo r d)
 rxCo r (CCod d) = CCod (rxCo r d)
@@ -202,7 +222,7 @@ rxRCo r (RCDom d) = RCDom (rxRCo r d)
 rxRCo r (RCCod d) = RCCod (rxRCo r d)
 rxRCo r (RCInst d kt) = RCInst (rxRCo r d) (rxKind r kt)
 rxRCo r (RCInstK d kt) = RCInstK (rxRCo r d) (rxKind r kt)
-rxRCo r (RCInstArr d kt) = RCInstArr (rxRCo r d) (rxKind r kt)
+rxRCo r (RCInstArr shk d kt) = RCInstArr shk (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
@@ -370,7 +390,7 @@ rxStep _ SPushRApp = SPushRApp
 rxStep _ SPushRAppR = SPushRAppR
 rxStep r (SPushRTApp d) = SPushRTApp (rxRCo r d)
 rxStep r (SPushRTAppK d) = SPushRTAppK (rxRCo r d)
-rxStep r (SPushRTAppArr d) = SPushRTAppArr (rxRCo r d)
+rxStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (rxRCo r d)
 rxStep _ SPushRCoApp = SPushRCoApp
 rxStep _ SPushRCoAppR = SPushRCoAppR
 rxStep _ (SCase ready l) = SCase ready l

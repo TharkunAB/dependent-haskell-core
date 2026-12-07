@@ -113,6 +113,7 @@ selectedField sig (SEx k : slots) es (SlotsEx _ rest) path = case k of
     KUnboxed _ -> skipE EraseTy (selectedField sig slots es rest (pastE EraseTy path))
     KTy _ -> skipE EraseTyK (selectedField sig slots es rest (pastE EraseTyK path))
     KFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
+    KCoFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
 selectedField sig (SEq _ : slots) es (SlotsEq _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SEqR _ : slots) es (SlotsEqR _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SField _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))

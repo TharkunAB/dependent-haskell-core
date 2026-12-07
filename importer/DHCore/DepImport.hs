@@ -887,6 +887,7 @@ shiftByKind _ _ KType = KType
 shiftByKind _ _ (KUnboxed rep) = KUnboxed rep
 shiftByKind k c (KTy a) = KTy (shiftByTy k c a)
 shiftByKind k c (KFun m k1 k2) = KFun (shiftByTy k c m) (shiftByKind k c k1) (shiftByKind k (c + 1) k2)
+shiftByKind k c (KCoFun t1 t2 k2) = KCoFun (shiftByTy k c t1) (shiftByTy k c t2) (shiftByKind k (c + 1) k2)
 
 -- | Shift a type by @k@ binders at cutoff @c@.
 shiftByTy :: Int -> Int -> Ty -> Ty
@@ -904,7 +905,7 @@ shiftByTy _ _ (TCon d) = TCon d
 shiftByTy _ _ (TPrim p) = TPrim p
 shiftByTy k c (TApp f a) = TApp (shiftByTy k c f) (shiftByTy k c a)
 shiftByTy k c (TCast t rco) = TCast (shiftByTy k c t) (shiftByRCo k c rco)
-shiftByTy k c (TCo co) = TCo (shiftByCo k c co)
+shiftByTy k c (TCApp f co) = TCApp (shiftByTy k c f) (shiftByCo k c co)
 shiftByTy k c (TPro d i ts fs) = TPro d i (map (shiftByTy k c) ts) (map (shiftByTy k c) fs)
 shiftByTy k c (TTm e) = TTm (shiftByE k c e)
 
@@ -918,6 +919,7 @@ shiftByCo k c (CoFamily f i ts as) = CoFamily f i (map (shiftByTy k c) ts) (map 
 shiftByCo k c (CoFamilyCong f cs) = CoFamilyCong f (map (shiftByCo k c) cs)
 shiftByCo k c (CoCon d ks) = CoCon d (map (shiftByCo k c) ks)
 shiftByCo k c (CoApp c1 c2) = CoApp (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoCApp c0 c1 c2) = CoCApp (shiftByCo k c c0) (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoAppL co) = CoAppL (shiftByCo k c co)
 shiftByCo k c (CoAppR co) = CoAppR (shiftByCo k c co)
 shiftByCo k c (CoPro d i ts ks) = CoPro d i (map (shiftByTy k c) ts) (map (shiftByCo k c) ks)
@@ -938,6 +940,7 @@ shiftByCo k c (CoAll mf ka co) = CoAll (shiftByTy k c mf) (shiftByKind k c ka) (
 shiftByCo k c (CoExists flag co) = CoExists flag (shiftByCo k c co)
 shiftByCo k c (CoPi vl vr a co) = CoPi vl vr (shiftByTy k c a) (shiftByCo k (c + 1) co)
 shiftByCo k c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftByCo k c c1) (shiftByCo k (c + 1) c2)
+shiftByCo k c (CoCoArr e1 e2 b) = CoCoArr (shiftByCo k c e1) (shiftByCo k c e2) (shiftByCo k (c + 1) b)
 shiftByCo k c (CoPiDom co) = CoPiDom (shiftByCo k c co)
 shiftByCo k c (CoDom co) = CoDom (shiftByCo k c co)
 shiftByCo k c (CoCod co) = CoCod (shiftByCo k c co)
@@ -3186,8 +3189,17 @@ isTypeRetGhcKind k
     | Just k' <- coreView k = isTypeRetGhcKind k'
     | isLiftedTypeKind k = True
     | R.FunTy R.FTF_T_T _ _ _ k2 <- k = isTypeRetGhcKind k2
+    | R.FunTy R.FTF_C_T _ _ cty k2 <- k
+    , Just (l, r) <- eqSides cty
+    , typeKind l `eqType` typeKind r =
+        isTypeRetGhcKind k2
     | R.ForAllTy _ (Bndr v _) k2 <- k
     , not (isCoVar v) =
+        isTypeRetGhcKind k2
+    | R.ForAllTy _ (Bndr v _) k2 <- k
+    , isCoVar v
+    , Just (l, r) <- eqSides (varType v)
+    , typeKind l `eqType` typeKind r =
         isTypeRetGhcKind k2
     | R.DepFunTy _ _ k2 <- k = isTypeRetGhcKind k2
     | otherwise = False
@@ -3456,6 +3468,7 @@ inferSigRoles sig = go (map initDecl sig)
     bumpKind _ _ KType rs = rs
     bumpKind rt d (KTy a) rs = bumpTy rt d a D.RNom rs
     bumpKind rt d (KFun m k1 k2) rs = bumpTy rt d m D.RNom (bumpKind rt (d + 1) k2 (bumpKind rt d k1 rs))
+    bumpKind rt d (KCoFun t1 t2 k2) rs = bumpTy rt d t1 D.RNom (bumpTy rt d t2 D.RNom (bumpKind rt (d + 1) k2 rs))
 
     bumpTys rt d us req rs = foldl (\acc u -> bumpTy rt d u req acc) rs us
 
@@ -3468,7 +3481,7 @@ inferSigRoles sig = go (map initDecl sig)
         TCoArr t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs)))
         TCoArrR t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
         TMatchability -> (Nothing, rs)
-        TCo _ -> (Nothing, rs)
+        TCApp f _ -> (Nothing, bumpTy rt d f req rs)
         TPrim _ -> (Nothing, rs)
         TCon dc -> (Just (rolesOf rt dc), rs)
         TApp f a -> case bumpApp rt d f req rs of
@@ -4019,8 +4032,20 @@ trKind' env k
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r doubleRepDataConTy = pure (KUnboxed DoubleRep)
     | isTypeRetGhcKind k = case k of
         R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind' env k1 <*> trKind' (BAnon : env) k2
+        R.FunTy R.FTF_C_T _ _ cty k2
+            | Just (l, r) <- eqSides cty -> do
+                k1 <- trKind env (typeKind l)
+                k2' <- trKind env (typeKind r)
+                unless (k1 == k2') $ failM ("heterogeneous equation in a kind: " ++ pp k)
+                KCoFun <$> trTy env l <*> trTy env r <*> trKind' (BAnon : env) k2
         R.ForAllTy m (Bndr v _) k2
             | not (isCoVar v) -> KFun <$> trMatchFlag env m <*> trKind' env (tyVarKind v) <*> trKind' (BVar v : env) k2
+            | isCoVar v
+            , Just (l, r) <- eqSides (varType v) -> do
+                k1 <- trKind env (typeKind l)
+                k2' <- trKind env (typeKind r)
+                unless (k1 == k2') $ failM ("heterogeneous coercion forall in a kind: " ++ pp k)
+                KCoFun <$> trTy env l <*> trTy env r <*> trKind' (BVar v : env) k2
         R.DepFunTy Var.DepFunVisible b k2 -> do
             checkRetType Var.DepFunVisible b k2
             KFun unmatchableTy <$> (KTy <$> trTy env (idType b)) <*> trKind' (BVar b : env) k2
@@ -4181,6 +4206,8 @@ trTy' env t = case t of
                     slotArgs <- mapM (slotArgIn env) declSlots
                     tConApp (nat d) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
     R.TermAppTy _ _ -> callTy env t
+    R.AppTy f (R.CoercionTy co)
+        | isTypeRetGhcKind (typeKind f) -> TCApp <$> trTy env f <*> trCo env co
     R.AppTy f a
         | isTermApp f -> callTy env t
         | isTypeRetGhcKind (typeKind f) -> TApp <$> trTy env f <*> trTy env a
@@ -4913,7 +4940,8 @@ trFunWitnessCast env witness co = do
     kr <- trKind env right
     case (kl, kr) of
         (KFun{}, KFun{}) -> scoped co
-        _ -> failM "function witness conversion requires two function kinds"
+        (KCoFun{}, KCoFun{}) -> scoped co
+        _ -> failM "function witness conversion requires two higher kinds"
   where
     scoped (R.SymCo c) = RCoSym <$> scoped c
     scoped (R.SelCo (R.SelForAll R.SelKind) c) = RCoSym <$> trRCo env c
@@ -5130,6 +5158,9 @@ trCo' env co = case co of
             if all isStrictReflNomCo args
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 else trTermAppCo env co hd args
+        | isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1))
+        , Pair (R.CoercionTy co1) (R.CoercionTy co2) <- coercionKind c2 ->
+            CoCApp <$> trCo env c1 <*> trCo env co1 <*> trCo env co2
         | isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1)) -> do
             k1 <- trCo env c1
             k2 <- trCo env c2

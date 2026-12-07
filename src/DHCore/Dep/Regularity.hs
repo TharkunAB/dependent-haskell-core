@@ -3,13 +3,14 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Runtime sorts for formation and elimination of functions and packages.
-module DHCore.Dep.Regularity (lowerTermResult, lowerFreshTerm, lambdaResult, retainedResult, openResult, schemaResult, appResult, appRetResult, appTypeResult, appCoResult, appRCoResult) where
+module DHCore.Dep.Regularity (lowerTermResult, lowerFreshTerm, lambdaResult, retainedResult, openResult, schemaResult, appResult, appRetResult, appTypeResult, appCoResult, appRCoResult, cappKindWf, cappKindWfLocal) where
 
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (FreshTy, freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
+import DHCore.Dep.Rel (relWkWfKind)
 import DHCore.Dep.Retained (RetFunView (..), mkRetFun (..), retFunView)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst, runtimeSubst)
+import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst, runtimeSubst, wfKindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -136,3 +137,40 @@ appRCoResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (z :: Ty) (b :: Ty) (c :: RCo) ->
     RCoHas sig g c a z -> RuntimeType sig g (TCoArrR a z b) -> HasKind sig g (instRCo b c) KType
 appRCoResult sig g a z b c dc (LiftedResult (KCoArrR _ _ kb)) = kindSubst sig Zero (ECoerR a z : g) g (RARep c) (ETy unitBody) b (SZ (Is (ECoerR a z)) (HitRep (Is c) dc)) kb
+
+-- | Regularity for 'KCApp' (Pico Lemma C.43, Eisenberg's thesis p. 234).
+cappKindWf ::
+    foreach (sig :: Sig) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) (k :: Kind) (co :: Co) ->
+    WfKind sig g (KCoFun t1 t2 k) ->
+    CoHas sig (relCtx g) co t1 t2 ->
+    WfKind sig (relCtx g) (substKind Zero (coerRepl co) k)
+cappKindWf sig g t1 t2 k co wk dc = case relWkWfKind g wk of
+    WfKCoFun _ _ wk2 _ ->
+        wfKindSubst
+            sig
+            Zero
+            (ECoer t1 t2 : relCtx g)
+            (relCtx g)
+            (RANom co)
+            (ETy unitBody)
+            k
+            (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dc))
+            wk2
+
+-- | Regularity for 'KCApp' when the coercion argument is checked directly in @g@.
+cappKindWfLocal ::
+    foreach (sig :: Sig) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) (k :: Kind) (co :: Co) ->
+    WfKind sig g (KCoFun t1 t2 k) ->
+    CoHas sig g co t1 t2 ->
+    WfKind sig g (substKind Zero (coerRepl co) k)
+cappKindWfLocal sig g t1 t2 k co (WfKCoFun _ _ wk2 _) dc =
+    wfKindSubst
+        sig
+        Zero
+        (ECoer t1 t2 : g)
+        g
+        (RANom co)
+        (ETy unitBody)
+        k
+        (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dc))
+        wk2

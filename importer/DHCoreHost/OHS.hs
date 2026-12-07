@@ -142,6 +142,8 @@ Version history:
   per-item ABI hashes (Note [Named .ohs and per-item ABI hashes]).
 - v5: compacted 'FlatNode', 'FSlot', and 'FSlotTag' after removing nominal
   'CoField', non-binding 'SField'/'SRField' split, and 'TagRet'.
+- v6: added 'NKCoFun', 'NCoCApp', and 'NCoCoArr', and replaced 'NTCo' with
+  'NTCApp'.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -195,7 +197,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 5
+ohsVersion = 6
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -495,6 +497,7 @@ data FlatNode
     | NKUnboxed !FUnliftedRep
     | NKTy !NodeId
     | NKFun !NodeId !NodeId !NodeId
+    | NKCoFun !NodeId !NodeId !NodeId
     | -- Ty
       NTVar !Word32
     | NTMatchability
@@ -510,7 +513,7 @@ data FlatNode
     | NTPrim !FPrimTy
     | NTApp !NodeId !NodeId
     | NTCast !NodeId !NodeId
-    | NTCo !NodeId
+    | NTCApp !NodeId !NodeId
     | NTPro !Word32 !Word32 ![NodeId] ![NodeId]
     | NTTm !NodeId
     | -- Co
@@ -522,6 +525,7 @@ data FlatNode
     | NCoFamily !Word32 !Word32 ![NodeId] ![NodeId]
     | NCoFamilyCong !Word32 ![NodeId]
     | NCoApp !NodeId !NodeId
+    | NCoCApp !NodeId !NodeId !NodeId
     | NCoAppL !NodeId
     | NCoAppR !NodeId
     | NCoPro !Word32 !Word32 ![NodeId] ![NodeId]
@@ -542,6 +546,7 @@ data FlatNode
     | NCoExists !FExistsFlag !NodeId
     | NCoPi !FRetVis !FRetVis !NodeId !NodeId
     | NCoPiD !FRetVis !FRetVis !NodeId !NodeId
+    | NCoCoArr !NodeId !NodeId !NodeId
     | NCoPiDom !NodeId
     | NCoDom !NodeId
     | NCoCod !NodeId
@@ -801,6 +806,11 @@ internKind (KFun m k1 k2) = do
     k1' <- internKind k1
     k2' <- internKind k2
     internNode (NKFun m' k1' k2')
+internKind (KCoFun t1 t2 k) = do
+    t1' <- internTy t1
+    t2' <- internTy t2
+    k' <- internKind k
+    internNode (NKCoFun t1' t2' k')
 
 internTy :: Ty -> IM NodeId
 internTy ty = case ty of
@@ -848,7 +858,10 @@ internTy ty = case ty of
         u' <- internTy u
         rco' <- internRCo rco
         internNode (NTCast u' rco')
-    TCo co -> internCo co >>= internNode . NTCo
+    TCApp f co -> do
+        f' <- internTy f
+        co' <- internCo co
+        internNode (NTCApp f' co')
     TPro d i ts fs -> do
         ts' <- mapM internTy ts
         fs' <- mapM internTy fs
@@ -874,6 +887,11 @@ internCo co = case co of
         c1' <- internCo c1
         c2' <- internCo c2
         internNode (NCoApp c1' c2')
+    CoCApp c0 c1 c2 -> do
+        c0' <- internCo c0
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoCApp c0' c1' c2')
     CoAppL c -> internCo c >>= internNode . NCoAppL
     CoAppR c -> internCo c >>= internNode . NCoAppR
     CoPro d i ts cs -> do
@@ -950,6 +968,11 @@ internCo co = case co of
         c1' <- internCo c1
         c2' <- internCo c2
         internNode (NCoPiD (toFRetVis v1) (toFRetVis v2) c1' c2')
+    CoCoArr e1 e2 b -> do
+        e1' <- internCo e1
+        e2' <- internCo e2
+        b' <- internCo b
+        internNode (NCoCoArr e1' e2' b')
     CoPiDom c -> internCo c >>= internNode . NCoPiDom
     CoDom c -> internCo c >>= internNode . NCoDom
     CoCod c -> internCo c >>= internNode . NCoCod
@@ -1305,6 +1328,7 @@ decodeTableFast total flatNodes = do
             NKUnboxed r -> Right (DK (KUnboxed (fromFRep r)))
             NKTy t -> DK . KTy <$> getT t
             NKFun m k1 k2 -> (\m' k1' k2' -> DK (KFun m' k1' k2')) <$> getT m <*> getK k1 <*> getK k2
+            NKCoFun t1 t2 k -> (\t1' t2' k' -> DK (KCoFun t1' t2' k')) <$> getT t1 <*> getT t2 <*> getK k
             NTVar n -> Right (DT (TVar (decodeNat n)))
             NTMatchability -> Right (DT TMatchability)
             NTArr m a b -> (\m' a' b' -> DT (TArr m' a' b')) <$> getT m <*> getT a <*> getT b
@@ -1319,7 +1343,7 @@ decodeTableFast total flatNodes = do
             NTPrim p -> Right (DT (TPrim (fromFPrimTy p)))
             NTApp f a -> (\f' a' -> DT (TApp f' a')) <$> getT f <*> getT a
             NTCast u r -> (\u' r' -> DT (TCast u' r')) <$> getT u <*> getR r
-            NTCo c -> DT . TCo <$> getC c
+            NTCApp f c -> (\f' c' -> DT (TCApp f' c')) <$> getT f <*> getC c
             NTPro d i ts fs -> (\ts' fs' -> DT (TPro (decodeNat d) (decodeNat i) ts' fs')) <$> mapM getT ts <*> mapM getT fs
             NTTm e -> DT . TTm <$> getE e
             NCoVar n -> Right (DC (CoVar (decodeNat n)))
@@ -1330,6 +1354,7 @@ decodeTableFast total flatNodes = do
             NCoFamily f br sub lhs -> (\sub' lhs' -> DC (CoFamily (decodeNat f) (decodeNat br) sub' lhs')) <$> mapM getT sub <*> mapM getT lhs
             NCoFamilyCong f cs -> DC . CoFamilyCong (decodeNat f) <$> mapM getC cs
             NCoApp c1 c2 -> (\c1' c2' -> DC (CoApp c1' c2')) <$> getC c1 <*> getC c2
+            NCoCApp c0 c1 c2 -> (\c0' c1' c2' -> DC (CoCApp c0' c1' c2')) <$> getC c0 <*> getC c1 <*> getC c2
             NCoAppL c -> DC . CoAppL <$> getC c
             NCoAppR c -> DC . CoAppR <$> getC c
             NCoPro d i ts cs -> (\ts' cs' -> DC (CoPro (decodeNat d) (decodeNat i) ts' cs')) <$> mapM getT ts <*> mapM getC cs
@@ -1365,6 +1390,7 @@ decodeTableFast total flatNodes = do
             NCoExists f c -> DC . CoExists (fromFExistsFlag f) <$> getC c
             NCoPi v1 v2 a c -> (\a' c' -> DC (CoPi (fromFRetVis v1) (fromFRetVis v2) a' c')) <$> getT a <*> getC c
             NCoPiD v1 v2 c1 c2 -> (\c1' c2' -> DC (CoPiD (fromFRetVis v1) (fromFRetVis v2) c1' c2')) <$> getC c1 <*> getC c2
+            NCoCoArr e1 e2 b -> (\e1' e2' b' -> DC (CoCoArr e1' e2' b')) <$> getC e1 <*> getC e2 <*> getC b
             NCoPiDom c -> DC . CoPiDom <$> getC c
             NCoDom c -> DC . CoDom <$> getC c
             NCoCod c -> DC . CoCod <$> getC c

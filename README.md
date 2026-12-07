@@ -38,7 +38,7 @@ The repository uses five formats connected by four CLI tools:
 
 * **`.hs`** — Dependent Haskell source compiled by Dependent GHC (`-XDependentTypes`).
 * **`.dhs`** — Explicit-delimiter Surface Dependent Haskell source parsed inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`). It uses explicit `{ ... ; ... }` blocks and `;`-separated top-level declarations, with no layout rule and no user-defined fixity.
-* **`.ohs`** — Hash-consed binary Dependent Core IR artifact (`DHCoreHost.OHS`, format v5) with named declaration and binding tables and per-item ABI hashes.
+* **`.ohs`** — Hash-consed binary Dependent Core IR artifact (`DHCoreHost.OHS`, format v6) with named declaration and binding tables and per-item ABI hashes.
 * **`.comb`** — Lennart Augustsson's MicroHs combinator format (`v8.4`), executable by `eval.c`.
 * **`ι`** — Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`), emitted by `dhcore-comb` and `scripts/emit-iota.sh`.
 

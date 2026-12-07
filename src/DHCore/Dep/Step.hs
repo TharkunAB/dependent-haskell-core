@@ -189,6 +189,8 @@ coUnique (CCon ds1) (CCon ds2) = case coArgsUnique ds1 ds2 of
 coUnique (CApp f1 a1 _ _) (CApp f2 a2 _ _) = case coUnique f1 f2 of
     Eq2 Refl Refl -> case coUnique a1 a2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCApp f1 _ _) (CCApp f2 _ _) = case coUnique f1 f2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CAppL _ _ d1) (CAppL _ _ d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CAppR _ _ d1) (CAppR _ _ d2) = case coUnique d1 d2 of
@@ -243,6 +245,10 @@ coUnique (CPi _ _ _ _ d1) (CPi _ _ _ _ d2) = case coUnique d1 d2 of
 coUnique (CPiD _ a1 _ _ _ _ b1) (CPiD _ a2 _ _ _ _ b2) = case coUnique a1 a2 of
     Eq2 Refl Refl -> case coUnique b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCoArr _ _ _ _ _ _ d1a d2a dba _) (CCoArr _ _ _ _ _ _ d1b d2b dbb _) = case coUnique d1a d1b of
+    Eq2 Refl Refl -> case coUnique d2a d2b of
+        Eq2 Refl Refl -> case coUnique dba dbb of
+            Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CPiDom d1) (CPiDom d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CDom v11 v12 d1) (CDom v21 v22 d2) = case coUnique d1 d2 of
@@ -343,7 +349,7 @@ rcoUnique (RCInst d1 _) (RCInst d2 _) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCInstK d1 _) (RCInstK d2 _) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUnique (RCInstArr d1 _) (RCInstArr d2 _) = case rcoUnique d1 d2 of
+rcoUnique (RCInstArr _ d1 _) (RCInstArr _ d2 _) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCPiDom d1) (RCPiDom d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
@@ -446,14 +452,18 @@ stepUnique STBeta STBeta = Refl
 stepUnique STBeta (STAppL s) = valueNoStep VTLam s
 stepUnique (STAppL s) STBeta = valueNoStep VTLam s
 stepUnique (SPushRTApp _) (SPushRTApp _) = Refl
+stepUnique (SPushRTApp _) (SPushRTAppArr shk _) = case shk of {}
 stepUnique (SPushRTApp _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (SPushRTApp _) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (SPushRTAppK _) (SPushRTAppK _) = Refl
+stepUnique (SPushRTAppK _) (SPushRTAppArr shk _) = case shk of {}
 stepUnique (SPushRTAppK _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (SPushRTAppK _) = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique (SPushRTAppArr _) (SPushRTAppArr _) = Refl
-stepUnique (SPushRTAppArr _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique (STAppL s) (SPushRTAppArr _) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (SPushRTAppArr shk _) (SPushRTApp _) = case shk of {}
+stepUnique (SPushRTAppArr shk _) (SPushRTAppK _) = case shk of {}
+stepUnique (SPushRTAppArr _ _) (SPushRTAppArr _ _) = Refl
+stepUnique (SPushRTAppArr _ _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) (SPushRTAppArr _ _) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl
@@ -688,7 +698,7 @@ stepTarget sig g e st = case st of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
     SPushRTAppK _ -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
-    SPushRTAppArr _ -> case e of
+    SPushRTAppArr _ _ -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t))
     SPushRCoApp -> case e of
         ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))

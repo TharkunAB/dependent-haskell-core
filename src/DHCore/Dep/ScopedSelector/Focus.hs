@@ -500,6 +500,13 @@ openFieldReady sig w s (slot : slots) fp e0 fr ok = case slot of
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
+        KCoFun _ _ _ -> case fp of
+            FAfterErased restFp -> case fr of
+                FRAfterErased tag restFr -> case ok of
+                    SlotsEx _ srest -> FRAfterErased tag (openFieldReady sig w s slots restFp e0 restFr srest)
+            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+            FHere _ -> case fr of {}
+            FAfterPrim _ _ -> case fr of {}
     SEq _ -> case fp of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
@@ -595,6 +602,12 @@ fieldTyping sig (slot : slots) fp e0 fr ok = case slot of
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KFun _ _ _ -> case fp of
+            FAfterErased restFp -> case fr of
+                FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
+            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+            FHere _ -> case fr of {}
+            FAfterPrim _ _ -> case fr of {}
+        KCoFun _ _ _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased _ restFr -> case ok of SlotsEx _ srest -> fieldTyping sig slots restFp e0 restFr srest
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
@@ -948,6 +961,16 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
             FHere _ -> case fr of {}
             FAfterPrim _ _ -> case fr of {}
         KFun _ _ _ -> case fp of
+            FAfterErased restFp -> case fr of
+                FRAfterErased tag restFr -> case ok of
+                    SlotsEx _ srest -> case xs of
+                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
+                            BarePrefix (Is fp') fb' tailSteps eqTail ->
+                                BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
+            FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
+            FHere _ -> case fr of {}
+            FAfterPrim _ _ -> case fr of {}
+        KCoFun _ _ _ -> case fp of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of

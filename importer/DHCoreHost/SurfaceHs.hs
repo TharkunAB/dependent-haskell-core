@@ -77,6 +77,7 @@ freeInKind target = \case
     SKTy ty -> freeInTy target ty
     SKFun _ nm k1 k2 -> freeInKind target k1 || (emitName nm /= target && freeInKind target k2)
     SKFunTy mf nm k1 k2 -> freeInTy target mf || freeInKind target k1 || (emitName nm /= target && freeInKind target k2)
+    SKCoFun mnm l r k -> freeInTy target l || freeInTy target r || (fmap emitName mnm /= Just target && freeInKind target k)
 
 freeInTy :: String -> STy -> Bool
 freeInTy target = \case
@@ -96,7 +97,7 @@ freeInTy target = \case
     STExists _ nm k b -> freeInKind target k || (emitName nm /= target && freeInTy target b)
     STFam _ args -> any (freeInTy target) args
     STHidden _ -> True
-    STCo _ -> True
+    STCApp _ _ -> True
     STPro _ ts fs -> any (freeInTy target) ts || any (freeInTy target) fs
     STTm _ -> True
     STCast t _ -> freeInTy target t
@@ -206,6 +207,7 @@ scanKind = \case
     SKTy ty -> scanTy ty
     SKFun _ _ k1 k2 -> scanKind k1 <> scanKind k2
     SKFunTy _ _ k1 k2 -> scanKind k1 <> scanKind k2
+    SKCoFun _ l r k -> scanTy l <> scanTy r <> scanKind k
 
 scanSlot :: SSlot -> UsageFlags
 scanSlot = \case
@@ -246,7 +248,7 @@ scanTy = \case
     STExists _ _ k b -> scanKind k <> scanTy b
     STFam _ args -> useFamily <> foldMap scanTy args
     STHidden e -> scanExpr e
-    STCo _ -> mempty
+    STCApp f _ -> scanTy f
     STPro _ ts fs -> foldMap scanTy ts <> foldMap scanTy fs
     STTm e -> scanExpr e
     STCast t _ -> scanTy t
@@ -342,6 +344,7 @@ emitKind env (SKFun _ nm k1 k2)
 emitKind env (SKFunTy _ nm k1 k2)
     | null (emitName nm) || emitName nm == "_" = emitKindAtom env k1 ++ " -> " ++ emitKind env k2
     | otherwise = "foreach (" ++ emitName nm ++ " :: " ++ emitKind env k1 ++ ") -> " ++ emitKind env k2
+emitKind env (SKCoFun _ l r k) = "(" ++ emitTy env l ++ " ~ " ++ emitTy env r ++ ") => " ++ emitKind env k
 
 emitKindAtom :: HsPrintEnv -> SKind -> String
 emitKindAtom env k = case k of
@@ -350,6 +353,7 @@ emitKindAtom env k = case k of
     SKTy ty -> emitTyAtom env ty
     SKFun{} -> "(" ++ emitKind env k ++ ")"
     SKFunTy{} -> "(" ++ emitKind env k ++ ")"
+    SKCoFun{} -> "(" ++ emitKind env k ++ ")"
 
 {- | Collect consecutive leading 'STAll' / 'STAllFlag' binders into one Haskell
 @forall@ block so @ScopedTypeVariables@ brings every bound type variable into scope.
@@ -385,7 +389,7 @@ emitTy env = \case
     STFam fname [] -> emitName fname
     STFam fname args -> unwords (emitName fname : map (emitTyAtom env) args)
     STHidden e -> emitExprAtom env e
-    STCo _ -> "()"
+    STCApp f _ -> emitTy env f
     STPro cname _ [] -> emitName cname
     STPro cname _ fs -> unwords (emitName cname : map (emitTyAtom env) fs)
     STTm e -> emitExprAtom env e
@@ -516,6 +520,12 @@ renameFreeSKind old new = \case
             nm
             (renameFreeSKind old new k1)
             (if emitName nm == old then k2 else renameFreeSKind old new k2)
+    SKCoFun mnm l r k ->
+        SKCoFun
+            mnm
+            (renameFreeSTy old new l)
+            (renameFreeSTy old new r)
+            (if fmap emitName mnm == Just old then k else renameFreeSKind old new k)
 
 -- | Substitute one free surface variable name in a 'STy', stopping at shadowing binders.
 renameFreeSTy :: String -> Name -> STy -> STy
@@ -556,7 +566,7 @@ renameFreeSTy old new = \case
         STExists fl nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSTy old new b)
     STFam fnm args -> STFam fnm (map (renameFreeSTy old new) args)
     STHidden e -> STHidden (renameFreeSExpr old new e)
-    STCo c -> STCo c
+    STCApp f c -> STCApp (renameFreeSTy old new f) c
     STPro cnm ts fs -> STPro cnm (map (renameFreeSTy old new) ts) (map (renameFreeSTy old new) fs)
     STTm e -> STTm (renameFreeSExpr old new e)
     STCast t r -> STCast (renameFreeSTy old new t) r

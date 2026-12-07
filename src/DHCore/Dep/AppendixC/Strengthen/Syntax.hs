@@ -48,6 +48,7 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     InstSlotAtShiftInv (..),
     instSlotAtShiftInv (..),
     typeRetKindUnshift (..),
+    sameHigherKindUnshift (..),
     rigidHeadUnshift (..),
     tyHeadUnshift (..),
     apartStrengthen (..),
@@ -158,7 +159,7 @@ import DHCore.Dep.Syntax (
     tyArgs (..),
     unitBody (..),
  )
-import DHCore.Dep.Typing (Apart (..), Entry (..), Lookup (..), LookupEntry (..), RigidHead (..), TyHead (..), TypeRetKind (..), shiftEntry (..))
+import DHCore.Dep.Typing (Apart (..), Entry (..), Lookup (..), LookupEntry (..), RigidHead (..), SameHigherKind (..), TyHead (..), TypeRetKind (..), shiftEntry (..))
 import DHCore.Dep.Untyped (U (..), shiftU (..), shiftUs (..), substShiftU, substShiftUs, substU (..), substUs (..))
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
@@ -533,6 +534,15 @@ instSlotAtShiftInv c slots k env xs kos es eq =
 typeRetKindUnshift :: foreach (c :: Nat) (k :: Kind) -> TypeRetKind (shiftKind c k) -> TypeRetKind k
 typeRetKindUnshift _ KType TRKType = TRKType
 typeRetKindUnshift _ (KFun _ _ _) TRKFun = TRKFun
+typeRetKindUnshift _ (KCoFun _ _ _) TRKCoFun = TRKCoFun
+
+-- | 'SameHigherKind' strengthens past a shift.
+sameHigherKindUnshift ::
+    foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) ->
+    SameHigherKind (shiftKind c k1) (shiftKind c k2) ->
+    SameHigherKind k1 k2
+sameHigherKindUnshift _ (KFun _ _ _) (KFun _ _ _) SHKFun = SHKFun
+sameHigherKindUnshift _ (KCoFun _ _ _) (KCoFun _ _ _) SHKCoFun = SHKCoFun
 
 -- | 'RigidHead' strengthens past a shift.
 rigidHeadUnshift :: foreach (c :: Nat) (f :: Ty) -> RigidHead (shiftTy c f) -> RigidHead f

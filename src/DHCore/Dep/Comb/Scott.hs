@@ -1327,7 +1327,7 @@ typedStepToAritySafe sig e d pe st = case st of
     SPushRAppR -> OptZero
     SPushRTApp _ -> OptZero
     SPushRTAppK _ -> OptZero
-    SPushRTAppArr _ -> OptZero
+    SPushRTAppArr _ _ -> OptZero
     SPushRCoApp -> OptZero
     SPushRCoAppR -> OptZero
     SObservedFieldPack _ -> OptZero

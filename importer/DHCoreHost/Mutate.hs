@@ -45,6 +45,7 @@ isReflKernelCo rvs co = case co of
     CoFamilyCong _ cs -> all (isReflKernelCo rvs) cs
     CoCon _ cs -> all (isReflKernelCo rvs) cs
     CoApp c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoCApp c0 c1 c2 -> isReflKernelCo rvs c0 && c1 == c2
     CoAppL c -> isReflKernelCo rvs c
     CoAppR c -> isReflKernelCo rvs c
     CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
@@ -59,6 +60,7 @@ isReflKernelCo rvs co = case co of
     CoExists _ c -> isReflKernelCo rvs c
     CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
     CoPiD vl vr c1 c2 -> vl == vr && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
+    CoCoArr e1 e2 b -> isReflKernelCo rvs e1 && isReflKernelCo rvs e2 && isReflKernelCo (map Succ rvs) b
     CoPiDom c -> isReflKernelCo rvs c
     CoNth _ c -> isReflKernelCo rvs c
     CoDom c -> isReflKernelCo rvs c
@@ -209,7 +211,7 @@ prettyTy t = case t of
         IsConSpine d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
         _ -> "(" ++ prettyTy f ++ " " ++ prettyTy a ++ ")"
     TCast u _ -> "(cast " ++ prettyTy u ++ ")"
-    TCo _ -> "{coercion}"
+    TCApp f _ -> "(" ++ prettyTy f ++ " {coercion})"
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
@@ -227,6 +229,7 @@ prettyTy t = case t of
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"
+    prettyKind (KCoFun t1 t2 k) = "((" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ ") => " ++ prettyKind k ++ ")"
     forallFlag (TTm (EMatch Unmatchable)) = ". "
     forallFlag m = " %" ++ prettyTy m ++ ". "
     flag m = " %" ++ prettyTy m ++ " -> "

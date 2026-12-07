@@ -110,7 +110,7 @@ expressions:
     via curried 'UTyApp', and other type formers are 'UNode' with a tag
     (1 for ordinary and retained functions, 2 for @forall@ with 'eraseKind', 4 for
     coercion function, 5 for @EAbsurd@, and 6 for kinds: 0='KType', 1='KTy',
-    2='KFun', 4=unboxed 'IntRep', 5=unboxed 'WordRep'). Tag 7 is an
+    2='KFun', 3='KCoFun', 4=unboxed 'IntRep', 5=unboxed 'WordRep'). Tag 7 is an
     existential. Its datum records visibility. Tag 9 denotes a primitive
     type. Its datum identifies the primitive type.
     A function records its visibility, nominal matchability, domain, and
@@ -172,6 +172,7 @@ eraseKind (KUnboxed rep) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) 
 eraseKind KType = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
 eraseKind (KTy a) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ Zero) [UNom (eraseTy a)]
 eraseKind (KFun m k1 k2) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ (Succ Zero)) [UNom (eraseTy m), eraseKind k1, UBind (eraseKind k2)]
+eraseKind (KCoFun t1 t2 k) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ (Succ (Succ Zero))) [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseKind k)]
 
 {- Note [Erased function fields]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -217,14 +218,17 @@ eraseTy (TFam f args) = UFam f (eraseTys args)
 eraseTy (TCon d) = UNode Zero d []
 eraseTy (TApp f a) = UTyApp (eraseTy f) (eraseTy a)
 eraseTy (TCast t _) = eraseTy t
-eraseTy (TCo _) =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        [ UNom (UCon Zero (Succ Zero) [])
-        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
-        ]
+eraseTy (TCApp f _) =
+    UTyApp
+        (eraseTy f)
+        ( UNode
+            (Succ (Succ Zero))
+            Zero
+            [ UNom (UCon Zero (Succ Zero) [])
+            , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+            ]
+        )
 eraseTy (TPro d i _ fs) = UCon (Succ d) i (eraseTys fs)
 eraseTy (THidden pkg) = UOpen (eraseE pkg) (UVar (Succ Zero))
 eraseTy (TTm e) = eraseE e
@@ -414,7 +418,7 @@ eraseUnreflect (TFam _ _) = Refl
 eraseUnreflect (TCon _) = Refl
 eraseUnreflect (TApp _ _) = Refl
 eraseUnreflect (TCast _ _) = Refl
-eraseUnreflect (TCo _) = Refl
+eraseUnreflect (TCApp _ _) = Refl
 
 -- | 'eraseUnreflect' on each type of a list.
 eraseUnreflects :: foreach (ts :: List Ty) -> eraseEs (unreflects ts) :~: eraseTys ts
@@ -441,6 +445,10 @@ eraseShiftKind c (KTy a) = case eraseShiftTy c a of
 eraseShiftKind c (KFun m k1 k2) = case eraseShiftTy c m of
     Refl -> case eraseShiftKind c k1 of
         Refl -> case eraseShiftKind (Succ c) k2 of
+            Refl -> Refl
+eraseShiftKind c (KCoFun t1 t2 k) = case eraseShiftTy c t1 of
+    Refl -> case eraseShiftTy c t2 of
+        Refl -> case eraseShiftKind (Succ c) k of
             Refl -> Refl
 
 -- | Erasure commutes with a shift.
@@ -477,7 +485,8 @@ eraseShiftTy c (TApp f a) = case eraseShiftTy c f of
     Refl -> case eraseShiftTy c a of
         Refl -> Refl
 eraseShiftTy c (TCast t _) = eraseShiftTy c t
-eraseShiftTy _ (TCo _) = Refl
+eraseShiftTy c (TCApp f _) = case eraseShiftTy c f of
+    Refl -> Refl
 eraseShiftTy c (TPro _ _ _ fs) = case eraseShiftTys c fs of
     Refl -> Refl
 eraseShiftTy c (THidden pkg) = case eraseShiftE c pkg of Refl -> Refl
@@ -620,6 +629,12 @@ eraseSubstKind c k0 e0 (KFun m k1 k2) = case eraseSubstTy c k0 e0 m of
             Refl -> case eraseSubstKind (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) k2 of
                 Refl -> case eraseShiftE Zero e0 of
                     Refl -> Refl
+eraseSubstKind c k0 e0 (KCoFun t1 t2 k) = case shiftCohEvidence Zero k0 e0 of
+    Refl -> case eraseSubstTy c k0 e0 t1 of
+        Refl -> case eraseSubstTy c k0 e0 t2 of
+            Refl -> case eraseSubstKind (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) k of
+                Refl -> case eraseShiftE Zero e0 of
+                    Refl -> Refl
 
 -- | Erasure commutes with a coherent substitution.
 eraseSubstTy ::
@@ -667,7 +682,8 @@ eraseSubstTy c k0 e0 (TApp f a) = case eraseSubstTy c k0 e0 f of
     Refl -> case eraseSubstTy c k0 e0 a of
         Refl -> Refl
 eraseSubstTy c k0 e0 (TCast t _) = eraseSubstTy c k0 e0 t
-eraseSubstTy _ _ _ (TCo _) = Refl
+eraseSubstTy c k0 e0 (TCApp f _) = case eraseSubstTy c k0 e0 f of
+    Refl -> Refl
 eraseSubstTy c k0 e0 (TPro _ _ _ fs) = case eraseSubstTys c k0 e0 fs of
     Refl -> Refl
 eraseSubstTy c k0 e0 (THidden pkg) = case eraseSubstE c k0 e0 pkg of Refl -> Refl
@@ -890,6 +906,11 @@ eraseSubstParamsKindD d ts (KFun m k1 k2) = case eraseSubstParamsD d ts m of
         Refl -> case eraseSubstParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k2 of
             Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
+eraseSubstParamsKindD d ts (KCoFun t1 t2 k) = case eraseSubstParamsD d ts t1 of
+    Refl -> case eraseSubstParamsD d ts t2 of
+        Refl -> case eraseSubstParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k of
+            Refl -> case eraseShiftArgs Zero ts of
+                Refl -> Refl
 
 -- | Erasure commutes with 'substParamsD'.
 eraseSubstParamsD ::
@@ -932,7 +953,8 @@ eraseSubstParamsD d ts (TApp f a) = case eraseSubstParamsD d ts f of
     Refl -> case eraseSubstParamsD d ts a of
         Refl -> Refl
 eraseSubstParamsD d ts (TCast t _) = eraseSubstParamsD d ts t
-eraseSubstParamsD _ _ (TCo _) = Refl
+eraseSubstParamsD d ts (TCApp f _) = case eraseSubstParamsD d ts f of
+    Refl -> Refl
 eraseSubstParamsD d ts (TPro _ _ _ fs) = case eraseSubstParamsListD d ts fs of
     Refl -> Refl
 eraseSubstParamsD d ts (THidden pkg) = case eraseSubstParamsED d ts pkg of Refl -> Refl
@@ -1603,6 +1625,7 @@ erasedPackWitness KType _ _ = Refl
 erasedPackWitness (KUnboxed _) _ _ = Refl
 erasedPackWitness (KTy _) w _ = case eraseUnreflect w of Refl -> Refl
 erasedPackWitness (KFun _ _ _) _ _ = Refl
+erasedPackWitness (KCoFun _ _ _) _ _ = Refl
 
 -- | Opening the outer package instantiates its witness below the remaining witness binder.
 outerDemandBeta ::

@@ -2189,6 +2189,287 @@ slice9bMergeSFieldEvalTests =
         trueE
     ]
 
+-- | Slice 9b item 2 signature: @CoWrap@ (12), @CoExBox@ (13), and @CoRoleTest@ (14).
+sigCoFun :: Sig
+sigCoFun =
+    sigTag
+        ++ [ MkNewDecl [natK] (TAll unmatchableTy (KCoFun (TVar n0) (TVar n0) KType) boolTy)
+           , MkDecl [natK] [MkCon [SEx (KCoFun (TVar n0) (TVar n0) KType), SField (TCApp (TVar n0) (CoRefl (TVar n1)))]]
+           , MkDecl [KType, KType] [MkCon [SEx (KCoFun (TVar n1) (TVar n0) KType), SField boolTy]]
+           ]
+
+-- | Representational coercion relating @TAll (KCoFun (id Z) (id Z) Type) Bool@ to @TAll (KCoFun Z Z Type) Bool@.
+rcoCoWrap :: RCo
+rcoCoWrap =
+    RCoTrans
+        (RCoSym (RCoNew n12 [TTm (EApp idE zeroE)]))
+        (RCoTrans (RCoCon n12 [RANom (CoStep (EApp idE zeroE) zeroE)]) (RCoNew n12 [proZ]))
+
+-- | Slice 9b item 2 tests: 'KCoFun', 'TCApp', 'CoCApp', 'CoCoArr' + 'AlmostDevoid', and 'KCast'/'RCoInstArr' at 'KCoFun'.
+slice9bItem2SigTests :: [SigTest]
+slice9bItem2SigTests =
+    [ SigTest
+        "accept KCoFun binder and TCApp application"
+        sigTag
+        (ELam (TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl natTy))) (EVar n0))
+        ( Just
+            ( TArr
+                unmatchableTy
+                (TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl natTy)))
+                (TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl natTy)))
+            )
+        )
+    , SigTest
+        "accept dependent KCoFun returning KFun with CoVar Zero in result kind"
+        sigTag
+        ( ETLam
+            (KCoFun natTy natTy KType)
+            ( ETLam
+                (KCoFun natTy natTy (KFun unmatchableTy (KTy (TCApp (TVar n1) (CoVar n0))) KType))
+                ( ELamR
+                    Required
+                    (TCApp (TVar n1) (CoRefl natTy))
+                    (ELam (TApp (TCApp (TVar n1) (CoRefl natTy)) (TVar n0)) (EVar n0))
+                )
+            )
+        )
+        ( Just
+            ( TAll
+                unmatchableTy
+                (KCoFun natTy natTy KType)
+                ( TAll
+                    unmatchableTy
+                    (KCoFun natTy natTy (KFun unmatchableTy (KTy (TCApp (TVar n1) (CoVar n0))) KType))
+                    ( TPi
+                        Required
+                        (TCApp (TVar n1) (CoRefl natTy))
+                        ( TArr
+                            unmatchableTy
+                            (TApp (TCApp (TVar n1) (CoRefl natTy)) (TVar n0))
+                            (TApp (TCApp (TVar n1) (CoRefl natTy)) (TVar n0))
+                        )
+                    )
+                )
+            )
+        )
+    , SigTest
+        "reject TCApp applied to a KFun head"
+        sigTag
+        (ELam (TAll unmatchableTy (kArr KType KType) (TCApp (TVar n0) (CoRefl natTy))) (EVar n0))
+        Nothing
+    , SigTest
+        "reject TCApp with mismatched coercion endpoints"
+        sigTag
+        (ELam (TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl boolTy))) (EVar n0))
+        Nothing
+    , SigTest
+        "reject KCoFun with mismatched endpoint kinds"
+        sigTag
+        (ELam (TAll unmatchableTy (KCoFun natTy proZ KType) boolTy) (EVar n0))
+        Nothing
+    , SigTest
+        "reject KCoFun returning non-TypeRetKind KTy"
+        sigTag
+        (ELam (TAll unmatchableTy (KCoFun natTy natTy natK) boolTy) (EVar n0))
+        Nothing
+    , SigTest
+        "accept CoCApp equating distinct coercion arguments (proof irrelevance)"
+        sigTag
+        ( ETLam
+            (KCoFun natTy natTy KType)
+            ( ELam
+                (TCApp (TVar n0) (CoRefl natTy))
+                (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl natTy) (CoSym (CoRefl natTy))))
+            )
+        )
+        ( Just
+            ( TAll
+                unmatchableTy
+                (KCoFun natTy natTy KType)
+                (TArr unmatchableTy (TCApp (TVar n0) (CoRefl natTy)) (TCApp (TVar n0) (CoSym (CoRefl natTy))))
+            )
+        )
+    , SigTest
+        "reject CoCApp with mismatched left coercion argument"
+        sigTag
+        ( ETLam
+            (KCoFun natTy natTy KType)
+            ( ELam
+                (TCApp (TVar n0) (CoRefl natTy))
+                (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl boolTy) (CoRefl natTy)))
+            )
+        )
+        Nothing
+    , SigTest
+        "reject CoCApp with mismatched right coercion argument"
+        sigTag
+        ( ETLam
+            (KCoFun natTy natTy KType)
+            ( ELam
+                (TCApp (TVar n0) (CoRefl natTy))
+                (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl natTy) (CoRefl boolTy)))
+            )
+        )
+        Nothing
+    , SigTest
+        "accept CoCoArr with non-reflexive endpoints and body"
+        sigTag
+        ( ECast
+            (ECoLam (TTm (EApp idE zeroE)) proZ (mkTag (TTm (EApp idE zeroE)) trueE))
+            (CoCoArr (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (CoCon n2 [CoStep (EApp idE zeroE) zeroE]))
+        )
+        (Just (TCoArr proZ proZ (tagTy proZ)))
+    , SigTest
+        "accept CoCoArr with almost-devoid CoVar Zero inside a type argument"
+        sigTag
+        ( ETLam
+            (KCoFun natTy natTy KType)
+            ( ELam
+                (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+                (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoRefl (TCApp (TVar n2) (CoVar n0)))))
+            )
+        )
+        ( Just
+            ( TAll
+                unmatchableTy
+                (KCoFun natTy natTy KType)
+                ( TArr
+                    unmatchableTy
+                    (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+                    ( TCoArr
+                        natTy
+                        natTy
+                        (TCApp (TVar n1) (CoTrans (CoTrans (CoRefl natTy) (CoVar n0)) (CoSym (CoRefl natTy))))
+                    )
+                )
+            )
+        )
+    , SigTest
+        "reject CoCoArr with bare CoVar Zero in body coercion position"
+        sigTag
+        (ELam (TCoArr natTy natTy natTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoVar n0))))
+        Nothing
+    , SigTest
+        "reject CoCoArr with CoVar Zero under CoCon in body coercion"
+        sigTag
+        (ELam (TCoArr proZ proZ (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl proZ) (CoRefl proZ) (CoCon n2 [CoVar n0]))))
+        Nothing
+    , SigTest
+        "reject CoCoArr with CoVar Zero inside CoGRefl coercion argument (thesis 5.10.5.2)"
+        sigTag
+        (ELam (TCoArr natTy natTy (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoCon n2 [CoGRefl proZ (CoVar n0)]))))
+        Nothing
+    , SigTest
+        "reject CoCoArr with mismatched endpoint kinds"
+        sigTag
+        (ELam (TCoArr natTy natTy boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
+        Nothing
+    , SigTest
+        "accept KCast and RCoInstArr at KCoFun"
+        sigCoFun
+        ( ETLam
+            (KCoFun proZ proZ KType)
+            ( ETApp
+                (ECastR (ETLam (KCoFun (TTm (EApp idE zeroE)) (TTm (EApp idE zeroE)) KType) trueE) rcoCoWrap)
+                (TVar n0)
+            )
+        )
+        (Just (TAll unmatchableTy (KCoFun proZ proZ KType) boolTy))
+    , SigTest
+        "accept SEx (KCoFun ...) constructor construction and case"
+        sigCoFun
+        ( ETLam
+            (KCoFun proZ proZ KType)
+            ( ELam
+                (TCApp (TVar n0) (CoRefl proZ))
+                ( ECase
+                    (ECon n13 n0 [proZ] [TagTyArr, TagTm] [TVar n1] [] [EVar n0])
+                    boolTy
+                    [ETLam (KCoFun proZ proZ KType) (ELam (TCApp (TVar n0) (CoRefl proZ)) trueE)]
+                )
+            )
+        )
+        (Just (TAll unmatchableTy (KCoFun proZ proZ KType) (TArr unmatchableTy (TCApp (TVar n0) (CoRefl proZ)) boolTy)))
+    ]
+
+slice9bItem2RCoTests :: [RCoTest]
+slice9bItem2RCoTests =
+    [ RCoTest
+        "RCoSub CoCApp with distinct coercion arguments"
+        (RCoAll unmatchableTy (KCoFun natTy natTy KType) (RCoSub (CoCApp (CoRefl (TVar n0)) (CoRefl natTy) (CoSym (CoRefl natTy)))))
+        ( Just
+            ( TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl natTy))
+            , TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoSym (CoRefl natTy)))
+            )
+        )
+    , RCoTest
+        "RCoSub CoCoArr with non-reflexive endpoints and body"
+        (RCoSub (CoCoArr (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (CoCon n2 [CoStep (EApp idE zeroE) zeroE])))
+        ( Just
+            ( TCoArr (TTm (EApp idE zeroE)) proZ (tagTy (TTm (EApp idE zeroE)))
+            , TCoArr proZ proZ (tagTy proZ)
+            )
+        )
+    , RCoTest
+        "RCoSub CoCoArr with almost-devoid CoVar Zero in type argument (coerUnusedKind + devoidUnion)"
+        (RCoAll unmatchableTy (KCoFun natTy natTy KType) (RCoSub (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoRefl (TCApp (TVar n1) (CoVar n0))))))
+        ( Just
+            ( TAll unmatchableTy (KCoFun natTy natTy KType) (TCoArr natTy natTy (TCApp (TVar n1) (CoVar n0)))
+            , TAll
+                unmatchableTy
+                (KCoFun natTy natTy KType)
+                ( TCoArr
+                    natTy
+                    natTy
+                    (TCApp (TVar n1) (CoTrans (CoTrans (CoRefl natTy) (CoVar n0)) (CoSym (CoRefl natTy))))
+                )
+            )
+        )
+    , RCoTest
+        "reject RCoSub CoCoArr with CoVar Zero inside CoGRefl coercion argument"
+        (RCoSub (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoCon n2 [CoGRefl proZ (CoVar n0)])))
+        Nothing
+    ]
+
+slice9bItem2RoleTests :: [RoleTest]
+slice9bItem2RoleTests =
+    [ RoleTest
+        "infer least roles on sigCoFun (RKCoFun and RTCApp demand RNom)"
+        sigCoFun
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        , [RNom]
+        , [RNom]
+        , [RNom, RNom]
+        ]
+    ]
+
+slice9bItem2EvalTests :: [EvalTest]
+slice9bItem2EvalTests =
+    [ EvalTest
+        "eval ECoApp on CoCoArr-cast lambda (SCastLam + SPushRCoApp + SCoBeta)"
+        ( fieldE
+            ( ECoApp
+                ( ECast
+                    (ECoLam (TTm (EApp idE zeroE)) proZ (mkTag (TTm (EApp idE zeroE)) trueE))
+                    (CoCoArr (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (CoCon n2 [CoStep (EApp idE zeroE) zeroE]))
+                )
+                (CoRefl proZ)
+            )
+        )
+        trueE
+    ]
+
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
     let actual = kernelType sig e
@@ -2920,9 +3201,9 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests)
-    rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
-    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests)
+    rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests ++ slice9bItem2RoleTests)
+    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
     rc8c <- mapM (runRCoSigTest sigSlice8c) slice8cRCoTests
     rcTyEq <-
@@ -2961,6 +3242,7 @@ depTests = do
     ev8c <- mapM (runEvalSigTest sigSlice8c) slice8cEvalTests
     ev9b2 <- mapM (runEvalSigTest sigEqBind) slice9bStep2EvalTests
     ev9bMerge <- mapM (runEvalSigTest sigDepPair) slice9bMergeSFieldEvalTests
+    ev9bItem2 <- mapM runEvalTest slice9bItem2EvalTests
     ez <- mapM runEraseZeroTest eraseZeroTests
     ez6b <-
         mapM
@@ -2977,4 +3259,4 @@ depTests = do
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
     ez9b2 <- mapM (runEraseZeroSigTest sigEqBind) slice9bStep2EraseZeroTests
-    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ev9bMerge ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)
+    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ev9bMerge ++ ev9bItem2 ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)

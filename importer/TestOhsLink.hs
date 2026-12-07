@@ -680,7 +680,35 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 1)) "format-1 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 3)) "format-3 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 4)) "format-4 artifact must be rejected with a re-export hint"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1, format 3, and format 4 and asks for a new export"
+    expectLeftWith "re-export" (decodeOhs (withVer 5)) "format-5 artifact must be rejected with a re-export hint"
+    -- Roundtrip test for v6 nodes: KCoFun, TCApp, CoCApp, CoCoArr.
+    let kCo = KCoFun TMatchability TMatchability KType
+        tyCApp = TAll uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
+        coCAppExpr =
+            ETLam
+                kCo
+                ( ELam
+                    (TCApp (TVar n0) (CoRefl TMatchability))
+                    (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
+                )
+        tyCoArr = TCoArr TMatchability TMatchability TMatchability
+        coCoArrExpr =
+            ELam
+                tyCoArr
+                (ECast (EVar n0) (CoCoArr (CoRefl TMatchability) (CoRefl TMatchability) (CoRefl TMatchability)))
+    v6Mod <-
+        mkMod
+            "V6Nodes"
+            []
+            []
+            []
+            [ mkBind "V6Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V6Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
+            ]
+    v6Rt <- expectRight (decodeOhs (encodeOhs v6Mod)) "v6 round-trip decode"
+    expect (v6Rt == v6Mod && tyCApp == tyCApp) "v6 round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v6Rt) "v6 kernel check"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5 and round-trips v6 KCoFun/TCApp/CoCApp/CoCoArr"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
@@ -1088,6 +1116,7 @@ countFreeVars = goE
         KUnboxed _ -> 0
         KTy t -> goT c t
         KFun m k1 k2 -> goT c m + goK c k1 + goK (c + 1) k2
+        KCoFun t1 t2 k -> goT c t1 + goT c t2 + goK (c + 1) k
     goT c t = case t of
         TVar x -> if natToInt x >= c then 1 else 0
         TMatchability -> 0
@@ -1103,7 +1132,7 @@ countFreeVars = goE
         TPrim _ -> 0
         TApp f a -> goT c f + goT c a
         TCast u _ -> goT c u
-        TCo _ -> 0
+        TCApp f _ -> goT c f
         TPro _ _ ts fs -> sum (map (goT c) ts) + sum (map (goT c) fs)
         TTm e -> goE c e
     goE c e = case e of
@@ -1153,7 +1182,7 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v5)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v6)"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect

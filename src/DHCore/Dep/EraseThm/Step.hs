@@ -410,6 +410,8 @@ eraseKPushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
     eraseKPushEs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es rest
 eraseKPushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
     eraseKPushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest
+eraseKPushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
+    eraseKPushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest
 eraseKPushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) =
     eraseKPushEs slots (kpushNextEq c ko) xs kos es rest
 eraseKPushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) =
@@ -434,6 +436,8 @@ erasePushEsOrdR (SEx (KTy _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ res
     erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
 erasePushEsOrdR (SEx (KFun _ _ _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrdR (SEx (KCoFun _ _ _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
 erasePushEsOrdR (SEq _ : slots) j rco xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
     _ : kos' -> erasePushEsOrdR slots j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
 erasePushEsOrdR (SEqR _ : slots) j rco xs0 k kos es kos0 es0 (SlotsEqR _ rest) = case kos of
@@ -457,6 +461,8 @@ eraseApplyOrd (SEx KType : slots) alt (x : xs) kos es (SlotsEx _ rest) =
 eraseApplyOrd (SEx (KTy _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEx (KFun _ _ _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+    eraseApplyOrd slots (ETApp alt x) xs kos es rest
+eraseApplyOrd (SEx (KCoFun _ _ _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEq _ : slots) alt xs (RANom ko : kos) es (SlotsEq _ rest) =
     eraseApplyOrd slots (ECoApp alt ko) xs kos es rest
@@ -878,6 +884,9 @@ kpushEsReady (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = ca
 kpushEsReady (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
     ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) ready = case ready of
     ReadyErased EraseCo r -> ReadyErased EraseCo (kpushEsReady slots (kpushNextEq c ko) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
@@ -920,6 +929,9 @@ simFields sig (SEx (KTy _) : slots) es (SlotsEx _ rest) st = case simFields sig 
     FieldZero Refl lt -> FieldZero Refl lt
     FieldOne rs -> FieldOne (FieldPastErased EraseTyK rs)
 simFields sig (SEx (KFun _ _ _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTyArr st) of
+    FieldZero Refl lt -> FieldZero Refl lt
+    FieldOne rs -> FieldOne (FieldPastErased EraseTyArr rs)
+simFields sig (SEx (KCoFun _ _ _) : slots) es (SlotsEx _ rest) st = case simFields sig slots es rest (pastErased EraseTyArr st) of
     FieldZero Refl lt -> FieldZero Refl lt
     FieldOne rs -> FieldOne (FieldPastErased EraseTyArr rs)
 simFields sig (SEq _ : slots) es (SlotsEq _ rest) st = case simFields sig slots es rest (pastErased EraseCo st) of
@@ -1142,7 +1154,7 @@ eraseStepW sig e d st = case st of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRTAppK _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
-    SPushRTAppArr _ -> case e of
+    SPushRTAppArr _ _ -> case e of
         ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
     SPushRCoApp -> case e of
         ECoApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))

@@ -24,6 +24,7 @@ adjust :: forall {d :: Nat} {n :: Nat}. foreach (k :: Kind (Bounds d n)) (w :: T
 adjust KType w _ = ImageTy (Is w) Refl
 adjust (KUnboxed _) w _ = ImageTy (Is w) Refl
 adjust (KFun _ _ _) w marker = ImageTy (Is (TCast w (RCoSym marker))) Refl
+adjust (KCoFun _ _ _) w marker = ImageTy (Is (TCast w (RCoSym marker))) Refl
 adjust (KTy _) w marker = case forgetUnreflect w of Refl -> ImageTy (Is (TTm (ECast (unreflect w) (CoAllDom marker)))) Refl
 
 -- | Instantiate a schema at a finite witness.

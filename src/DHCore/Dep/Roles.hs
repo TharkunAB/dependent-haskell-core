@@ -279,6 +279,7 @@ bumpKind _ _ (KUnboxed _) rs = rs
 bumpKind _ _ KType rs = rs
 bumpKind rt d (KTy a) rs = bumpTy rt d a RNom rs
 bumpKind rt d (KFun m k1 k2) rs = bumpTy rt d m RNom (bumpKind rt (Succ d) k2 (bumpKind rt d k1 rs))
+bumpKind rt d (KCoFun t1 t2 k) rs = bumpKind rt (Succ d) k (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs))
 
 -- | Result of walking a curried application spine for role demands.
 data BumpSpineRes = MkBumpSpine (Maybe (List Role)) (List Role)
@@ -308,7 +309,7 @@ bumpApp rt d (TCoArr t1 t2 b) req rs =
 bumpApp rt d (TCoArrR t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
 bumpApp _ _ TMatchability _ rs = MkBumpSpine Nothing rs
-bumpApp _ _ (TCo _) _ rs = MkBumpSpine Nothing rs
+bumpApp rt d (TCApp f _) req rs = MkBumpSpine Nothing (bumpTy rt d f req rs)
 bumpApp _ _ (TPrim _) _ rs = MkBumpSpine Nothing rs
 bumpApp rt _ (TCon dc) _ rs = MkBumpSpine (Just (rolesOf rt dc)) rs
 bumpApp rt d (TApp f a) req rs = bumpAppStep rt d a req (bumpApp rt d f req rs)
@@ -568,6 +569,13 @@ bumpKindMono _ _ KType rs = rolesLeRefl rs
 bumpKindMono rt d (KTy a) rs = bumpTyMono rt d a RNom rs
 bumpKindMono rt d (KFun m k1 k2) rs =
     rolesLeTrans (rolesLeTrans (bumpKindMono rt d k1 rs) (bumpKindMono rt (Succ d) k2 (bumpKind rt d k1 rs))) (bumpTyMono rt d m RNom (bumpKind rt (Succ d) k2 (bumpKind rt d k1 rs)))
+bumpKindMono rt d (KCoFun t1 t2 k) rs =
+    rolesLeTrans
+        (bumpTyMono rt d t1 RNom rs)
+        ( rolesLeTrans
+            (bumpTyMono rt d t2 RNom (bumpTy rt d t1 RNom rs))
+            (bumpKindMono rt (Succ d) k (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
+        )
 
 -- | Monotonicity of one spine step.
 bumpAppMonoStep ::
@@ -607,7 +615,7 @@ bumpTyActMono rt d (TCoArrR t1 t2 b) req rs =
             (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
         )
 bumpTyActMono _ _ TMatchability _ rs = rolesLeRefl rs
-bumpTyActMono _ _ (TCo _) _ rs = rolesLeRefl rs
+bumpTyActMono rt d (TCApp f _) req rs = bumpTyMono rt d f req rs
 bumpTyActMono _ _ (TPrim _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TCon _) _ rs = rolesLeRefl rs
 bumpTyActMono rt d (TApp f a) req rs =
@@ -819,6 +827,11 @@ bumpKindLe _ _ KType _ _ le RKType = le
 bumpKindLe rt d (KTy a) rs rtle le (RKTy ra) = bumpTyLe rt d a RNom rs rtle le RGNom ra
 bumpKindLe rt d (KFun m k1 k2) rs rtle le (RKFun rm rk1 rk2) =
     bumpTyLe rt d m RNom (bumpKind rt (Succ d) k2 (bumpKind rt d k1 rs)) rtle (bumpKindLe rt (Succ d) k2 (bumpKind rt d k1 rs) rtle (bumpKindLe rt d k1 rs rtle le rk1) rk2) RGNom rm
+bumpKindLe rt d (KCoFun t1 t2 k) rs rtle le (RKCoFun r1 r2 rk) =
+    let le1 = bumpTyLe rt d t1 RNom rs rtle le RGNom r1
+        rs1 = bumpTy rt d t1 RNom rs
+        le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 RGNom r2
+     in bumpKindLe rt (Succ d) k (bumpTy rt d t2 RNom rs1) rtle le2 rk
 
 -- | One spine step stays below a sound role table when the argument is nominal.
 bumpAppStepLe ::
@@ -938,6 +951,8 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
                 greq
                 (roleTableLeLookup rt dc rtle l)
                 rargs
+    RTCApp rf -> case t of
+        TCApp f _ -> bumpTyLe rt d f req rs rtle le greq rf
     RTCast rt0 -> case t of
         TCast u _ -> bumpTyLe rt d u req rs rtle le greq rt0
     RTFamily rargs -> case t of
@@ -1207,6 +1222,15 @@ bumpKindOk rt d (KFun m k1 k2) rs sh cl (WfKFun km wk1 wk2 _) le =
             (bumpTyOk rt d m RNom rs2 sh cl km le)
             (bumpKindOk rt d k1 rs sh cl wk1 le1)
             (bumpKindOk rt (Succ d) k2 rs1 sh (CLCons cl) wk2 le2)
+bumpKindOk rt d (KCoFun t1 t2 k) rs sh cl (WfKCoFun h1 h2 wk _) le =
+    let rs1 = bumpTy rt d t1 RNom rs
+        rs2 = bumpTy rt d t2 RNom rs1
+        le2 = rolesLeTrans (bumpKindMono rt (Succ d) k rs2) le
+        le1 = rolesLeTrans (bumpTyMono rt d t2 RNom rs1) le2
+     in RKCoFun
+            (bumpTyOk rt d t1 RNom rs sh cl h1 le1)
+            (bumpTyOk rt d t2 RNom rs1 sh cl h2 le2)
+            (bumpKindOk rt (Succ d) k rs2 sh (CLCons cl) wk le)
 
 -- | A prefix of 'RoleArgs' tracking the remaining declared roles @drsRest@.
 type RoleArgsTo :: RoleTable -> List Role -> List Ty -> List Role -> List Role -> Role -> Type
@@ -1371,7 +1395,9 @@ bumpAppOk rt _ (TCon dc) _ _ sh _ (KCon ld) _ = case shapeLookupAny sh ld of
         Refl -> BARCon (Is2 dc []) lr RATNil Refl
 bumpAppOk rt d (TApp f a) req rs sh cl (KApp hf ha _) le =
     bumpAppStepOk rt d f a req rs (bumpApp rt d f req rs) Refl sh cl hf ha le
-bumpAppOk rt d (TCast t _) req rs sh cl (KCast ht _) le =
+bumpAppOk rt d (TCApp f _) req rs sh cl (KCApp hf _ _) le =
+    BARPlain (RTCApp (bumpTyOk rt d f req rs sh cl hf le))
+bumpAppOk rt d (TCast t _) req rs sh cl (KCast _ ht _) le =
     BARPlain (RTCast (bumpTyOk rt d t req rs sh cl ht le))
 bumpAppOk rt d (TFam _ args) _ rs sh cl (KFamily _ ka) le = BARPlain (RTFamily (bumpKArgsTysOk rt d args RNom rs sh cl ka le))
 bumpAppOk rt d (TPro _ _ ts fs) _ rs sh cl (KPro _ kts _ _ kfields) le =

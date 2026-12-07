@@ -68,12 +68,12 @@ slotSchema (SEx k : slots) sa (WfSlotsEx wk _ rest) = case sa of
     SAExTThere s -> typeBinder k wk (slotSchema slots s rest)
     SAExUThere _ -> case wk of {}
     SAExKThere s -> typeBinder k wk (slotSchema slots s rest)
-    SAExArrThere s -> typeBinder k wk (slotSchema slots s rest)
+    SAExArrThere _ s -> typeBinder k wk (slotSchema slots s rest)
     SAExKHere -> case k of
         KTy a -> case wk of
             WfKTy ka -> selectType a ka
             WfKPrimIndex -> selectType a KPrim
-    SAExArrHere -> selectType (TAll (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))))
+    SAExArrHere _ -> selectType (TAll (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))))
 slotSchema (SEq (MkEqn l r) : slots) sa (WfSlotsEq kl kr _ _ rest) = case sa of
     SAEqL -> selectType l kl
     SAEqR -> selectType r kr
@@ -110,11 +110,11 @@ prefix sig g (SEx _ : slots) env (x : xs) kos es sa (SlotsEx kx rest) at =
         more s cast below = case kindOfD sig g x kx of Is k -> TypeInput x k kx cast (prefix sig g slots (ArgTy x : env) xs kos es s rest below)
      in case sa of
             SAExKHere -> EndInputs
-            SAExArrHere -> EndInputs
+            SAExArrHere _ -> EndInputs
             SAExTThere s -> more s Nothing (\i r p -> at i r (SAExTThere p))
             SAExUThere s -> more s Nothing (\i r p -> at i r (SAExUThere p))
             SAExKThere s -> more s (at Zero RNom SAExKHere) (\i r p -> at (Succ i) r (SAExKThere p))
-            SAExArrThere s -> more s (at Zero RNom SAExArrHere) (\i r p -> at (Succ i) r (SAExArrThere p))
+            SAExArrThere hk s -> more s (at Zero RNom (SAExArrHere hk)) (\i r p -> at (Succ i) r (SAExArrThere hk p))
 prefix sig g (SEq (MkEqn l r) : slots) env xs (RANom c : kos) es sa (SlotsEq dc rest) at = case sa of
     SAEqL -> EndInputs
     SAEqR -> EndInputs
@@ -178,7 +178,14 @@ castWitness g k j x wa wb kx cast = case cast of
         KFun _ _ _ -> case j of
             KFun _ _ _ -> case l of
                 TAll _ lk _ -> case r of
-                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (RCoSym (RCoSub c))) (KCast kx (RCSym (RCSub d))))
+                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (RCoSym (RCoSub c))) (KCast SHKFun kx (RCSym (RCSub d))))
+                    _ -> Nothing
+                _ -> Nothing
+            _ -> Nothing
+        KCoFun _ _ _ -> case j of
+            KCoFun _ _ _ -> case l of
+                TAll _ lk _ -> case r of
+                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (RCoSym (RCoSub c))) (KCast SHKCoFun kx (RCSym (RCSub d))))
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing

@@ -3,7 +3,7 @@
 
 {- | GHC-free lossless @.ohs -> .dhs@ renderer for Surface Dependent Haskell.
 
-Converts any standalone or bundled @.ohs@ v5 artifact ('OhsModule') into
+Converts any standalone or bundled @.ohs@ v6 artifact ('OhsModule') into
 explicit-delimiter @.dhs@ source text that parses inside the 100%-total kernel
 parser ("DHCore.Dep.Surface.Parse") and elaborates back to an equivalent
 verified @.ohs@ artifact.
@@ -80,6 +80,7 @@ reservedUpper =
         [ "Type"
         , "Unboxed"
         , "KTy"
+        , "KCoFun"
         , "Matchability"
         , "Matchable"
         , "Unmatchable"
@@ -109,7 +110,7 @@ reservedLower =
         , "exists"
         , "fam"
         , "hidden"
-        , "tco"
+        , "tcapp"
         , "lit"
         , "case"
         , "caseR"
@@ -167,6 +168,7 @@ coKeywords =
         , "con"
         , "pro"
         , "app"
+        , "capp"
         , "appL"
         , "appR"
         , "nth"
@@ -195,6 +197,7 @@ coKeywords =
         , "allFunBody"
         , "pi"
         , "piD"
+        , "coArr"
         , "familyCong"
         , "caseCo"
         , "caseRCo"
@@ -442,6 +445,7 @@ inferCoRhs env sc = \case
       where
         fromMaybeDummy = maybe TMatchability id
     CoApp c1 c2 -> TApp <$> inferCoRhs env sc c1 <*> inferCoRhs env sc c2
+    CoCApp c0 _ c2 -> TCApp <$> inferCoRhs env sc c0 <*> pure c2
     CoTrans _ c2 -> inferCoRhs env sc c2
     _ -> Nothing
 
@@ -584,6 +588,12 @@ renderKind env sc = \case
             s1 <- renderKind env sc k1
             s2 <- renderKind env (pushLocal nm Nothing sc) k2
             Right ("foreach [" ++ smf ++ "] (" ++ nm ++ " :: " ++ s1 ++ ") -> " ++ s2)
+    KCoFun t1 t2 k -> do
+        let nm = if varFreeInKind 0 k then freshLocal "c" sc else "_"
+        s1 <- renderTy env sc t1
+        s2 <- renderTy env sc t2
+        sk <- renderKind env (pushLocal nm Nothing sc) k
+        Right ("KCoFun (" ++ nm ++ " :: " ++ s1 ++ " ~ " ++ s2 ++ ") => " ++ sk)
 
 -- | Render a kind on the left-hand side of @->@ so 'isKindParenPrefix' stays true.
 renderKindArrowLhs :: RenderEnv -> Scope -> Kind -> Either String String
@@ -607,6 +617,9 @@ renderKindArrowLhs env sc = \case
             s1 <- renderKind env sc k1
             s2 <- renderKind env (pushLocal nm Nothing sc) k2
             Right ("(foreach [" ++ smf ++ "] (" ++ nm ++ " :: " ++ s1 ++ ") -> " ++ s2 ++ ")")
+    k@KCoFun{} -> do
+        ks <- renderKind env sc k
+        Right ("(" ++ ks ++ ")")
 
 renderKindAtom :: RenderEnv -> Scope -> Kind -> Either String String
 renderKindAtom env sc k = case k of
@@ -616,6 +629,9 @@ renderKindAtom env sc k = case k of
         ts <- renderTyAtom env sc t
         Right ("KTy " ++ ts)
     KFun{} -> do
+        ks <- renderKind env sc k
+        Right ("(" ++ ks ++ ")")
+    KCoFun{} -> do
         ks <- renderKind env sc k
         Right ("(" ++ ks ++ ")")
 
@@ -683,9 +699,10 @@ renderTy env sc = \case
     THidden e -> do
         se <- renderExprAtom env sc e
         Right ("hidden " ++ se)
-    TCo c -> do
-        sc' <- renderCoAtom env sc c
-        Right ("tco " ++ sc')
+    TCApp f c -> do
+        fs <- renderTyAtom env sc f
+        cs <- renderCoAtom env sc c
+        Right ("tcapp " ++ fs ++ " " ++ cs)
     TPro d j ts fs -> do
         cname <- lookupConName env d j
         sts <- traverse (\t -> ("@" ++) <$> renderTyAtom env sc t) ts
@@ -764,6 +781,11 @@ renderCo env sc = \case
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         Right ("app " ++ s1 ++ " " ++ s2)
+    CoCApp c0 c1 c2 -> do
+        s0 <- renderCoAtom env sc c0
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("capp " ++ s0 ++ " " ++ s1 ++ " " ++ s2)
     CoAppL c -> ("appL " ++) <$> renderCoAtom env sc c
     CoAppR c -> ("appR " ++) <$> renderCoAtom env sc c
     CoNth k c -> do
@@ -865,6 +887,12 @@ renderCo env sc = \case
         s1 <- renderCo env sc c1
         s2 <- renderCoAtom env (pushLocal nm Nothing sc) c2
         Right ("piD " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+    CoCoArr e1 e2 b -> do
+        let nm = freshLocal "c" sc
+        s1 <- renderCo env sc e1
+        s2 <- renderCo env sc e2
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) b
+        Right ("coArr (" ++ nm ++ " :: " ++ s1 ++ " ~ " ++ s2 ++ ") " ++ sb)
     CoPiDom c -> ("piDom " ++) <$> renderCoAtom env sc c
     CoDom c -> ("dom " ++) <$> renderCoAtom env sc c
     CoCod c -> ("cod " ++) <$> renderCoAtom env sc c

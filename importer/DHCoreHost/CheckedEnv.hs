@@ -247,6 +247,7 @@ localAssumptions ty mBody past
             KUnboxed _ -> st
             KTy a -> goTy d a st
             KFun m k1 k2 -> goKind (d + 1) k2 (goKind d k1 (goTy d m st))
+            KCoFun t1 t2 k2 -> goKind (d + 1) k2 (goTy d t2 (goTy d t1 st))
 
     goTy !d t st
         | IntMap.null (fst st) = st
@@ -265,7 +266,7 @@ localAssumptions ty mBody past
             TPrim _ -> st
             TApp f a -> goTy d a (goTy d f st)
             TCast u rco -> goRCo d rco (goTy d u st)
-            TCo co -> goCo d co st
+            TCApp f co -> goCo d co (goTy d f st)
             TPro _ _ ts fs -> goList goTy d fs (goList goTy d ts st)
             TTm e -> goExpr d e st
 
@@ -280,6 +281,7 @@ localAssumptions ty mBody past
             CoFamily _ _ ts lhs -> goList goTy d lhs (goList goTy d ts st)
             CoFamilyCong _ cs -> goList goCo d cs st
             CoApp c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoCApp c0 c1 c2 -> goCo d c2 (goCo d c1 (goCo d c0 st))
             CoAppL c1 -> goCo d c1 st
             CoAppR c1 -> goCo d c1 st
             CoPro _ _ ts cs -> goList goCo d cs (goList goTy d ts st)
@@ -300,6 +302,7 @@ localAssumptions ty mBody past
             CoExists _ c1 -> goCo d c1 st
             CoPi _ _ a c1 -> goCo (d + 1) c1 (goTy d a st)
             CoPiD _ _ c1 c2 -> goCo (d + 1) c2 (goCo d c1 st)
+            CoCoArr e1 e2 b -> goCo (d + 1) b (goCo d e2 (goCo d e1 st))
             CoPiDom c1 -> goCo d c1 st
             CoDom c1 -> goCo d c1 st
             CoCod c1 -> goCo d c1 st

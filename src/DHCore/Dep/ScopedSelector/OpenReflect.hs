@@ -337,8 +337,8 @@ castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) l drco (
     rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr nc l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TVar x) l drco (KVarT _) _ =
     rOpenDataNotVarApp sig rt g rco d ts x [] ws lr nc l drco
-castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ kt _ = case kt of {}
-castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCo _) _ _ kt _ = case kt of {}
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ (KCast shk _ _) _ = case shk of {}
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCApp _ _) _ drco (KCApp _ _ _) ready = OSDone (VCastR (CRVCast ready drco Refl))
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TTm _) _ _ kt _ = case kt of {}
 
@@ -393,6 +393,9 @@ strictFieldRValueOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) read
         ReadyErased _ r' -> skipErased EraseTyK (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
         ReadyLazy l _ -> disjointFields EraseTyK l
     KFun _ _ _ -> case ready of
+        ReadyErased _ r' -> skipErased EraseTyArr (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
+        ReadyLazy l _ -> disjointFields EraseTyArr l
+    KCoFun _ _ _ -> case ready of
         ReadyErased _ r' -> skipErased EraseTyArr (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
         ReadyLazy l _ -> disjointFields EraseTyArr l
 strictFieldRValueOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) ready = case ready of
@@ -592,7 +595,9 @@ tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _)
             ETLam (KTy _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
                 SKTy -> OSNext (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) (SPushRTAppK drco)
             ETLam (KFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
-                SKFun -> OSNext (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr drco)
+                SKFun -> OSNext (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
+            ETLam (KCoFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
+                SKCoFun -> OSNext (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of
@@ -967,6 +972,7 @@ strictFieldRStepOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) fs = 
     KUnboxed _ -> skipErased EraseTy (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTy fs))
     KTy _ -> skipErased EraseTyK (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyK fs))
     KFun _ _ _ -> skipErased EraseTyArr (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyArr fs))
+    KCoFun _ _ _ -> skipErased EraseTyArr (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseTyArr fs))
 strictFieldRStepOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) fs =
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
 strictFieldRStepOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) fs =
@@ -1358,6 +1364,7 @@ strictFieldProgressOpen sig rt g ws lr nc (SEx k : slots) es (SlotsEx _ rest) = 
     KUnboxed _ -> ofSkipErased EraseTy (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
     KTy _ -> ofSkipErased EraseTyK (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
     KFun _ _ _ -> ofSkipErased EraseTyArr (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
+    KCoFun _ _ _ -> ofSkipErased EraseTyArr (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SEq _ : slots) es (SlotsEq _ rest) =
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) =

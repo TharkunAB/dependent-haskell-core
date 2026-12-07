@@ -343,6 +343,7 @@ data Token
     | TokKwType
     | TokKwUnboxed
     | TokKwKTy
+    | TokKwKCoFun
     | TokKwMatchability
     | TokKwMatchable
     | TokKwUnmatchable
@@ -351,7 +352,7 @@ data Token
     | TokKwExists
     | TokKwFam
     | TokKwHidden
-    | TokKwTCo
+    | TokKwTCApp
     | TokKwLit
     | TokKwCase
     | TokKwCaseR
@@ -455,7 +456,7 @@ classifyLower chars
     | sameBinList chars (be : bx : bi : bs : bt : bs : []) = TokKwExists
     | sameBinList chars (bf : ba : bm : []) = TokKwFam
     | sameBinList chars (bh : bi : bd : bd : be : bn : []) = TokKwHidden
-    | sameBinList chars (bt : bc : bo : []) = TokKwTCo
+    | sameBinList chars (bt : bc : ba : bp : bp : []) = TokKwTCApp
     | sameBinList chars (bl : bi : bt : []) = TokKwLit
     | sameBinList chars (bc : ba : bs : be : []) = TokKwCase
     | sameBinList chars (bc : ba : bs : be : bR : []) = TokKwCaseR
@@ -488,6 +489,7 @@ classifyUpper chars
     | sameBinList chars (bT : by : bp : be : []) = TokKwType
     | sameBinList chars (bU : bn : bb : bo : bx : be : bd : []) = TokKwUnboxed
     | sameBinList chars (bK : bT : by : []) = TokKwKTy
+    | sameBinList chars (bK : bC : bo : bF : bu : bn : []) = TokKwKCoFun
     | sameBinList chars (bM : ba : bt : bc : bh : ba : bb : bi : bl : bi : bt : by : []) = TokKwMatchability
     | sameBinList chars (bM : ba : bt : bc : bh : ba : bb : bl : be : []) = TokKwMatchable
     | sameBinList chars (bU : bn : bm : ba : bt : bc : bh : ba : bb : bl : be : []) = TokKwUnmatchable
@@ -587,13 +589,14 @@ lexBytes bs = lexStep (Succ (lenBytes bs)) bs
 isKw :: List Binary -> Name -> Bool
 isKw kw (MkName bs) = sameBinList kw bs
 
-kwRefl, kwSym, kwTrans, kwCon, kwPro, kwApp, kwAppL, kwAppR, kwNth, kwStep, kwCall :: List Binary
+kwRefl, kwSym, kwTrans, kwCon, kwPro, kwApp, kwCApp, kwAppL, kwAppR, kwNth, kwStep, kwCall :: List Binary
 kwRefl = br : be : bf : bl : []
 kwSym = bs : by : bm : []
 kwTrans = bt : br : ba : bn : bs : []
 kwCon = bc : bo : bn : []
 kwPro = bp : br : bo : []
 kwApp = ba : bp : bp : []
+kwCApp = bc : ba : bp : bp : []
 kwAppL = ba : bp : bp : bl : []
 kwAppR = ba : bp : bp : br : []
 kwNth = bn : bt : bh : []
@@ -637,7 +640,8 @@ kwCaseRCo = bc : ba : bs : be : bR : bC : bo : []
 kwFieldR = bf : bi : be : bl : bd : bR : []
 kwField = bf : bi : be : bl : bd : []
 
-kwCoArrL, kwCoArrR, kwAllDom, kwGReflFun :: List Binary
+kwCoArr, kwCoArrL, kwCoArrR, kwAllDom, kwGReflFun :: List Binary
+kwCoArr = bc : bo : bA : br : br : []
 kwCoArrL = bc : bo : bA : br : br : bL : []
 kwCoArrR = bc : bo : bA : br : br : bR : []
 kwAllDom = ba : bl : bl : bD : bo : bm : []
@@ -749,6 +753,7 @@ sameTok TokKwMain TokKwMain = True
 sameTok TokKwType TokKwType = True
 sameTok TokKwUnboxed TokKwUnboxed = True
 sameTok TokKwKTy TokKwKTy = True
+sameTok TokKwKCoFun TokKwKCoFun = True
 sameTok TokKwMatchability TokKwMatchability = True
 sameTok TokKwMatchable TokKwMatchable = True
 sameTok TokKwUnmatchable TokKwUnmatchable = True
@@ -757,7 +762,7 @@ sameTok TokKwForeach TokKwForeach = True
 sameTok TokKwExists TokKwExists = True
 sameTok TokKwFam TokKwFam = True
 sameTok TokKwHidden TokKwHidden = True
-sameTok TokKwTCo TokKwTCo = True
+sameTok TokKwTCApp TokKwTCApp = True
 sameTok TokKwLit TokKwLit = True
 sameTok TokKwCase TokKwCase = True
 sameTok TokKwCaseR TokKwCaseR = True
@@ -888,6 +893,7 @@ isKindParenPrefix :: List Token -> Bool
 isKindParenPrefix (TokKwType : _) = True
 isKindParenPrefix (TokKwUnboxed : _) = True
 isKindParenPrefix (TokKwKTy : _) = True
+isKindParenPrefix (TokKwKCoFun : _) = True
 isKindParenPrefix (TokKwForeach : _) = True
 isKindParenPrefix (TokLParen : ts) = isKindParenPrefix ts
 isKindParenPrefix _ = False
@@ -900,7 +906,7 @@ startsTyAtom (TokPrimTy _ : _) = True
 startsTyAtom (TokKwMatchability : _) = True
 startsTyAtom (TokKwFam : _) = True
 startsTyAtom (TokKwHidden : _) = True
-startsTyAtom (TokKwTCo : _) = True
+startsTyAtom (TokKwTCApp : _) = True
 startsTyAtom (TokQuote : _) = True
 startsTyAtom (TokLBrack : _) = True
 startsTyAtom (TokLParen : _) = True
@@ -928,6 +934,24 @@ startsCoAtom _ = False
 
 parseKind :: Nat -> List Token -> ParseResult (Step SKind)
 parseKind Zero _ = ParseErr ErrParseFuel
+parseKind (Succ f) (TokKwKCoFun : TokLParen : ts) =
+    case parseMaybeBinder ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep mnm ts1) -> case expectTok TokColonColon ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk ts2 -> case parseTy f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep l ts3) -> case expectTok TokTilde ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk ts4 -> case parseTy f ts4 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep r ts5) -> case expectTok TokRParen ts5 of
+                            ParseErr err -> ParseErr err
+                            ParseOk ts6 -> case expectTok TokFatArrow ts6 of
+                                ParseErr err -> ParseErr err
+                                ParseOk ts7 -> case parseKind f ts7 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk (MkStep k ts8) -> ParseOk (MkStep (SKCoFun mnm l r k) ts8)
 parseKind (Succ f) (TokKwForeach : TokLBrack : ts) =
     case parseTy f ts of
         ParseErr err -> ParseErr err
@@ -1259,9 +1283,11 @@ parseTyAtom _ (TokKwFam : TokUpper fname : ts) = ParseOk (MkStep (STFam fname []
 parseTyAtom (Succ f) (TokKwHidden : ts) = case parseExprAtom f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep e ts1) -> ParseOk (MkStep (STHidden e) ts1)
-parseTyAtom (Succ f) (TokKwTCo : ts) = case parseCoAtom f ts of
+parseTyAtom (Succ f) (TokKwTCApp : ts) = case parseTyAtom f ts of
     ParseErr err -> ParseErr err
-    ParseOk (MkStep c ts1) -> ParseOk (MkStep (STCo c) ts1)
+    ParseOk (MkStep fn ts1) -> case parseCoAtom f ts1 of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c ts2) -> ParseOk (MkStep (STCApp fn c) ts2)
 parseTyAtom (Succ f) (TokLBrack : ts) = case parseExpr f ts of
     ParseErr err -> ParseErr err
     ParseOk (MkStep e ts1) -> case expectTok TokRBrack ts1 of
@@ -1478,6 +1504,13 @@ parseCo (Succ f) (TokLower nm : ts)
         ParseOk (MkStep c1 ts1) -> case parseCoAtom f ts1 of
             ParseErr err -> ParseErr err
             ParseOk (MkStep c2 ts2) -> ParseOk (MkStep (SCoApp c1 c2) ts2)
+    | isKw kwCApp nm = case parseCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep c0 ts1) -> case parseCoAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep c1 ts2) -> case parseCoAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep c2 ts3) -> ParseOk (MkStep (SCoCApp c0 c1 c2) ts3)
     | isKw kwAppL nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoAppL c) ts1)
@@ -1675,6 +1708,23 @@ parseCo (Succ f) (TokLower nm : ts)
                                 ParseOk ts6 -> case parseCoAtom f ts6 of
                                     ParseErr err -> ParseErr err
                                     ParseOk (MkStep c2 ts7) -> ParseOk (MkStep (SCoPiDVis vl vr vnm c1 c2) ts7)
+    | isKw kwCoArr nm = case expectTok TokLParen ts of
+        ParseErr err -> ParseErr err
+        ParseOk ts1 -> case parseMaybeBinder ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mnm ts2) -> case expectTok TokColonColon ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk ts3 -> case parseCo f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep c1 ts4) -> case expectTok TokTilde ts4 of
+                        ParseErr err -> ParseErr err
+                        ParseOk ts5 -> case parseCo f ts5 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep c2 ts6) -> case expectTok TokRParen ts6 of
+                                ParseErr err -> ParseErr err
+                                ParseOk ts7 -> case parseCoAtom f ts7 of
+                                    ParseErr err -> ParseErr err
+                                    ParseOk (MkStep b ts8) -> ParseOk (MkStep (SCoCoArr mnm c1 c2 b) ts8)
     | isKw kwDom nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep c ts1) -> ParseOk (MkStep (SCoDom c) ts1)

@@ -55,6 +55,7 @@ data Kind s where
     KUnboxed :: R.UnliftedRep -> Kind (Bounds d n)
     KTy :: Ty (Bounds d n) -> Kind (Bounds d n)
     KFun :: Ty (Bounds d n) -> Kind (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Kind (Bounds d n)
+    KCoFun :: Ty (Bounds d n) -> Ty (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Kind (Bounds d n)
 
 -- | The scope-indexed form of 'R.Ty'.
 type Ty :: Scope -> Type
@@ -73,7 +74,7 @@ data Ty s where
     TPrim :: R.PrimTy -> Ty (Bounds d n)
     TApp :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TCast :: Ty (Bounds d n) -> RCo (Bounds d n) -> Ty (Bounds d n)
-    TCo :: Co (Bounds d n) -> Ty (Bounds d n)
+    TCApp :: Ty (Bounds d n) -> Co (Bounds d n) -> Ty (Bounds d n)
     TPro :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
     TTm :: Expr (Bounds d n) -> Ty (Bounds d n)
 
@@ -88,6 +89,7 @@ data Co s where
     CoFamily :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Co (Bounds d n)
     CoFamilyCong :: Nat -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoApp :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoCApp :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoAppL :: Co (Bounds d n) -> Co (Bounds d n)
     CoAppR :: Co (Bounds d n) -> Co (Bounds d n)
     CoPro :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> Co (Bounds d n)
@@ -108,6 +110,7 @@ data Co s where
     CoExists :: R.ExistsFlag -> Co (Bounds d n) -> Co (Bounds d n)
     CoPi :: R.RetVis -> R.RetVis -> Ty (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoPiD :: R.RetVis -> R.RetVis -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoCoArr :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoPiDom :: Co (Bounds d n) -> Co (Bounds d n)
     CoDom :: Co (Bounds d n) -> Co (Bounds d n)
     CoCod :: Co (Bounds d n) -> Co (Bounds d n)
@@ -198,6 +201,7 @@ forgetK KType = R.KType
 forgetK (KUnboxed x0) = R.KUnboxed x0
 forgetK (KTy x0) = R.KTy (forgetTy x0)
 forgetK (KFun x0 x1 x2) = R.KFun (forgetTy x0) (forgetK x1) (forgetK x2)
+forgetK (KCoFun x0 x1 x2) = R.KCoFun (forgetTy x0) (forgetTy x1) (forgetK x2)
 
 -- | Forget the finite bounds of Ty.
 forgetTy :: forall {s :: Scope}. Ty s -> R.Ty
@@ -215,7 +219,7 @@ forgetTy (TFam x0 x1) = R.TFam x0 (forgetTys x1)
 forgetTy (TPrim x0) = R.TPrim x0
 forgetTy (TApp x0 x1) = R.TApp (forgetTy x0) (forgetTy x1)
 forgetTy (TCast x0 x1) = R.TCast (forgetTy x0) (forgetRCo x1)
-forgetTy (TCo x0) = R.TCo (forgetCo x0)
+forgetTy (TCApp x0 x1) = R.TCApp (forgetTy x0) (forgetCo x1)
 forgetTy (TPro x0 x1 x2 x3) = R.TPro x0 x1 (forgetTys x2) (forgetTys x3)
 forgetTy (TTm x0) = R.TTm (forgetE x0)
 
@@ -229,6 +233,7 @@ forgetCo (CoCon x0 x1) = R.CoCon x0 (forgetCos x1)
 forgetCo (CoFamily x0 x1 x2 x3) = R.CoFamily x0 x1 (forgetTys x2) (forgetTys x3)
 forgetCo (CoFamilyCong x0 x1) = R.CoFamilyCong x0 (forgetCos x1)
 forgetCo (CoApp x0 x1) = R.CoApp (forgetCo x0) (forgetCo x1)
+forgetCo (CoCApp x0 x1 x2) = R.CoCApp (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoAppL x0) = R.CoAppL (forgetCo x0)
 forgetCo (CoAppR x0) = R.CoAppR (forgetCo x0)
 forgetCo (CoPro x0 x1 x2 x3) = R.CoPro x0 x1 (forgetTys x2) (forgetCos x3)
@@ -249,6 +254,7 @@ forgetCo (CoAll x0 x1 x2) = R.CoAll (forgetTy x0) (forgetK x1) (forgetCo x2)
 forgetCo (CoExists x0 x1) = R.CoExists x0 (forgetCo x1)
 forgetCo (CoPi x0 x1 x2 x3) = R.CoPi x0 x1 (forgetTy x2) (forgetCo x3)
 forgetCo (CoPiD x0 x1 x2 x3) = R.CoPiD x0 x1 (forgetCo x2) (forgetCo x3)
+forgetCo (CoCoArr x0 x1 x2) = R.CoCoArr (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoPiDom x0) = R.CoPiDom (forgetCo x0)
 forgetCo (CoDom x0) = R.CoDom (forgetCo x0)
 forgetCo (CoCod x0) = R.CoCod (forgetCo x0)

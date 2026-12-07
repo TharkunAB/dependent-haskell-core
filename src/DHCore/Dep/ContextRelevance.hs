@@ -27,6 +27,7 @@ relevantEntry _ (EType KType) (TypeEntry WfKType) = TypeEntry WfKType
 relevantEntry _ (EType (KUnboxed _)) (TypeEntry wk) = case wk of {}
 relevantEntry g (EType (KTy _)) (TypeEntry wk) = RelevantEntry (runtimeScope g (indexRuntime wk))
 relevantEntry g (EType (KFun _ _ _)) (TypeEntry wk) = TypeEntry (indexKindScope g wk)
+relevantEntry g (EType (KCoFun _ _ _)) (TypeEntry wk) = TypeEntry (indexKindScope g wk)
 relevantEntry g (ETerm _) (TermEntry ka) = TermEntry (runtimeScope g ka)
 relevantEntry g (ERet _) (RetEntry ka) = RetEntry (runtimeScope g ka)
 relevantEntry g (ETypeR _) (RelevantEntry ka) = RelevantEntry (runtimeScope g ka)

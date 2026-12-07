@@ -466,6 +466,7 @@ slotTagOfSlot (SEx KType) = TagTy
 slotTagOfSlot (SEx (KUnboxed _)) = TagTy
 slotTagOfSlot (SEx (KTy _)) = TagTyK
 slotTagOfSlot (SEx (KFun _ _ _)) = TagTyArr
+slotTagOfSlot (SEx (KCoFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEq _) = TagCo
 slotTagOfSlot (SEqR _) = TagCo
 slotTagOfSlot (SField _) = TagTm
@@ -4220,6 +4221,8 @@ applyAltSlotsSim sigEnv (SEx (KTy _) : slots) (b : bs) (SArgTy _ : args) es body
     applyAltExSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEx (KFun _ _ _) : slots) (b : bs) (SArgTy _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltExSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SEx (KCoFun _ _ _) : slots) (b : bs) (SArgTy _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltExSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEq _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
@@ -4258,10 +4261,10 @@ applyAltSlotsSim _ (SPrimField _ : _) _ _ _ _ _ (NPTErased er _) _ _ _ = case er
 applyAltSlotsSim _ [] [] (_ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ [] (_ : _) _ _ _ _ _ _ eqExt _ = case eqExt of {}
 applyAltSlotsSim _ (_ : _) [] _ _ _ _ _ _ eqExt _ = case eqExt of {}
-applyAltSlotsSim _ (SEx k : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}
-applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}
-applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}
-applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgRCo _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
+applyAltSlotsSim _ (SEx k : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case k of KType -> case eqArgs of {}; KUnboxed _ -> case eqArgs of {}; KTy _ -> case eqArgs of {}; KFun _ _ _ -> case eqArgs of {}; KCoFun _ _ _ -> case eqArgs of {}
 applyAltSlotsSim _ (SEq _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}

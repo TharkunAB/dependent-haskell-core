@@ -201,7 +201,7 @@ shiftUnreflect _ (THidden _) = Refl
 shiftUnreflect _ (TFam _ _) = Refl
 shiftUnreflect _ (TApp _ _) = Refl
 shiftUnreflect _ (TCast _ _) = Refl
-shiftUnreflect _ (TCo _) = Refl
+shiftUnreflect _ (TCApp _ _) = Refl
 shiftUnreflect c (TPro _ _ _ fs) = case tagsTmTysShift c fs of
     Refl -> case shiftUnreflects c fs of
         Refl -> Refl
@@ -252,7 +252,7 @@ substUnreflect _ _ _ (THidden _) _ = Refl
 substUnreflect _ _ _ (TFam _ _) _ = Refl
 substUnreflect _ _ _ (TApp _ _) _ = Refl
 substUnreflect _ _ _ (TCast _ _) _ = Refl
-substUnreflect _ _ _ (TCo _) _ = Refl
+substUnreflect _ _ _ (TCApp _ _) _ = Refl
 substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohEvidence k0 e0) fs of
     Refl -> case substUnreflects c k0 e0 fs ur of
         Refl -> Refl
@@ -755,7 +755,7 @@ substParamsUnreflectD _ _ (THidden _) = Refl
 substParamsUnreflectD _ _ (TFam _ _) = Refl
 substParamsUnreflectD _ _ (TApp _ _) = Refl
 substParamsUnreflectD _ _ (TCast _ _) = Refl
-substParamsUnreflectD _ _ (TCo _) = Refl
+substParamsUnreflectD _ _ (TCApp _ _) = Refl
 substParamsUnreflectD d ts (TPro _ _ _ fs) = case tagsTmTysSubstParamsD d ts fs of
     Refl -> case substParamsUnreflectsD d ts fs of
         Refl -> Refl

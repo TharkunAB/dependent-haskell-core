@@ -15,6 +15,14 @@ module DHCore.Dep.Context (
     NoCoer (..),
     noCoerLookup (..),
     noRCoerLookup (..),
+    coerMask (..),
+    AllAlmostDevoid,
+    AllAlmostDevoidR,
+    noCoerMask,
+    noCoerDevoid,
+    noCoerDevoidR,
+    devoidLookup,
+    devoidLookupR,
     lookupEntryUnique (..),
     lookupVal (..),
     entryAt (..),
@@ -87,6 +95,14 @@ module DHCore.Dep.Context (
 ) where
 
 import DHCore.Arith (LE (..))
+import DHCore.Dep.AlmostDevoid (
+    AllFalseMask (..),
+    DevoidCo (..),
+    DevoidRCo (..),
+    devoidAllFalse,
+    devoidRAllFalse,
+    lookupMask (..),
+ )
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
@@ -149,6 +165,80 @@ noRCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
     Is (ECoerR _ _) -> noRCoerLookup g' nc l'
 noRCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
     Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+
+-- | Boolean mask marking 'ECoer' and 'ECoerR' entries of a context.
+coerMask :: List Entry -> List Bool
+coerMask [] = []
+coerMask (ECoer _ _ : g) = True : coerMask g
+coerMask (ECoerR _ _ : g) = True : coerMask g
+coerMask (EType _ : g) = False : coerMask g
+coerMask (ETerm _ : g) = False : coerMask g
+coerMask (ERet _ : g) = False : coerMask g
+coerMask (ETypeR _ : g) = False : coerMask g
+
+-- | A nominal coercion is almost devoid of every coercion variable in @g@.
+type AllAlmostDevoid g co = DevoidCo (coerMask g) co
+
+-- | A representational coercion is almost devoid of every coercion variable in @g@.
+type AllAlmostDevoidR g rco = DevoidRCo (coerMask g) rco
+
+-- | A 'NoCoer' context produces an all-false 'coerMask'.
+noCoerMask :: NoCoer g -> AllFalseMask (coerMask g)
+noCoerMask NCNil = AFNil
+noCoerMask (NCType nc) = AFCons (noCoerMask nc)
+noCoerMask (NCTerm nc) = AFCons (noCoerMask nc)
+noCoerMask (NCRet nc) = AFCons (noCoerMask nc)
+noCoerMask (NCTypeR nc) = AFCons (noCoerMask nc)
+
+-- | Every nominal coercion is almost devoid of all coercion variables in a 'NoCoer' context.
+noCoerDevoid :: foreach (g :: List Entry) -> NoCoer g -> foreach (co :: Co) -> AllAlmostDevoid g co
+noCoerDevoid g nc co = devoidAllFalse (coerMask g) co (noCoerMask nc)
+
+-- | Every representational coercion is almost devoid of all coercion variables in a 'NoCoer' context.
+noCoerDevoidR :: foreach (g :: List Entry) -> NoCoer g -> foreach (rco :: RCo) -> AllAlmostDevoidR g rco
+noCoerDevoidR g nc rco = devoidRAllFalse (coerMask g) rco (noCoerMask nc)
+
+-- | A lookup of 'ECoer' contradicts @lookupMask (coerMask g) x :~: False@.
+devoidLookup ::
+    foreach (g :: List Entry) ->
+    LookupEntry g x (ECoer t1 t2) ->
+    lookupMask (coerMask g) x :~: False ->
+    a
+devoidLookup [] l _ = case l of {}
+devoidLookup (ECoer _ _ : _) EHere eq = case eq of {}
+devoidLookup (EType _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ETerm _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ERet _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ETypeR _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+
+-- | A lookup of 'ECoerR' contradicts @lookupMask (coerMask g) x :~: False@.
+devoidLookupR ::
+    foreach (g :: List Entry) ->
+    LookupEntry g x (ECoerR t1 t2) ->
+    lookupMask (coerMask g) x :~: False ->
+    a
+devoidLookupR [] l _ = case l of {}
+devoidLookupR (ECoerR _ _ : _) EHere eq = case eq of {}
+devoidLookupR (EType _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ETerm _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ERet _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ETypeR _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
 
 -- | Context lookup is deterministic at every position.
 lookupEntryUnique :: LookupEntry g x e1 -> LookupEntry g x e2 -> e1 :~: e2
@@ -283,6 +373,7 @@ relShiftEntry (EType KType) = Refl
 relShiftEntry (EType (KUnboxed _)) = Refl
 relShiftEntry (EType (KTy _)) = Refl
 relShiftEntry (EType (KFun _ _ _)) = Refl
+relShiftEntry (EType (KCoFun _ _ _)) = Refl
 relShiftEntry (ETerm _) = Refl
 relShiftEntry (ERet _) = Refl
 relShiftEntry (ECoer _ _) = Refl
@@ -295,6 +386,7 @@ relSubstEntry _ _ (EType KType) = Refl
 relSubstEntry _ _ (EType (KUnboxed _)) = Refl
 relSubstEntry _ _ (EType (KTy _)) = Refl
 relSubstEntry _ _ (EType (KFun _ _ _)) = Refl
+relSubstEntry _ _ (EType (KCoFun _ _ _)) = Refl
 relSubstEntry _ _ (ETerm _) = Refl
 relSubstEntry _ _ (ERet _) = Refl
 relSubstEntry _ _ (ECoer _ _) = Refl
@@ -348,6 +440,7 @@ relaxAll (EType KType : g) = RSame (relaxAll g)
 relaxAll (EType (KUnboxed _) : g) = RSame (relaxAll g)
 relaxAll (EType (KTy _) : g) = RRel (relaxAll g)
 relaxAll (EType (KFun _ _ _) : g) = RSame (relaxAll g)
+relaxAll (EType (KCoFun _ _ _) : g) = RSame (relaxAll g)
 relaxAll (ETerm _ : g) = RSame (relaxAll g)
 relaxAll (ERet _ : g) = RSame (relaxAll g)
 relaxAll (ECoer _ _ : g) = RSame (relaxAll g)
@@ -486,8 +579,10 @@ kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
     Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
 kindOfD sig g (TApp f a) (KApp hf _ _) = case kindOfD sig g f hf of
     Is (KFun _ _ k2) -> Is (substKind Zero (typeRepl a) k2)
-kindOfD sig g (TCast _ rco) (KCast _ hr) = case rcoEnds sig g rco hr of
-    Is2 (TAll _ (KFun m1 k1a k1b) _) _ -> Is (KFun m1 k1a k1b)
+kindOfD sig g (TCApp f co) (KCApp hf _ _) = case kindOfD sig g f hf of
+    Is (KCoFun _ _ k) -> Is (substKind Zero (coerRepl co) k)
+kindOfD sig g (TCast _ rco) (KCast _ _ hr) = case rcoEnds sig g rco hr of
+    Is2 (TAll _ k1 _) _ -> Is k1
 kindOfD _ _ (TPro d _ ts _) KPro{} = Is (KTy (tConApp d ts))
 kindOfD sig g (TTm e) (KTm de _) = case typeOfD sig (relCtx g) e de of
     Is a -> Is (KTy a)
@@ -504,14 +599,23 @@ slotAtVal (s : slots) sa = case s of
     SEx k -> case k of
         KType -> case sa of
             SAExTThere sa' -> slotAtVal slots sa'
+            SAExArrHere hk -> case hk of {}
+            SAExArrThere hk _ -> case hk of {}
         KUnboxed _ -> case sa of
             SAExUThere sa' -> slotAtVal slots sa'
+            SAExArrHere hk -> case hk of {}
+            SAExArrThere hk _ -> case hk of {}
         KTy f -> case sa of
             SAExKHere -> Is f
             SAExKThere sa' -> slotAtVal slots sa'
+            SAExArrHere hk -> case hk of {}
+            SAExArrThere hk _ -> case hk of {}
         KFun m k1 k2 -> case sa of
-            SAExArrHere -> Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
-            SAExArrThere sa' -> slotAtVal slots sa'
+            SAExArrHere _ -> Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
+            SAExArrThere _ sa' -> slotAtVal slots sa'
+        KCoFun t1 t2 k2 -> case sa of
+            SAExArrHere _ -> Is (TAll (TTm (EMatch Unmatchable)) (KCoFun t1 t2 k2) unitBody)
+            SAExArrThere _ sa' -> slotAtVal slots sa'
     SEq (MkEqn l rt) -> case sa of
         SAEqL -> Is l
         SAEqR -> Is rt
@@ -545,6 +649,8 @@ coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
 coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
         Is2 a1 a2 -> Is2 (TApp f1 a1) (TApp f2 a2)
+coEnds sig g (CoCApp c0 c1 c2) (CCApp d0 _ _) = case coEnds sig g c0 d0 of
+    Is2 f1 f2 -> Is2 (TCApp f1 c1) (TCApp f2 c2)
 coEnds sig g (CoAppL co) (CAppL _ _ d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) -> Is2 f1 f2
 coEnds sig g (CoAppR co) (CAppR _ _ d) = case coEnds sig g co d of
@@ -581,6 +687,13 @@ coEnds sig g (CoPi vl vr a co) (CPi _ _ _ _ d) = case coEnds sig (ERet a : g) co
 coEnds sig g (CoPiD vl vr c1 c2) (CPiD _ d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
     Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
         Is2 b1 b2 -> Is2 (mkRetFun vl a1 b1) (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+coEnds sig g (CoCoArr e1 e2 b) (CCoArr _ _ _ _ _ _ d1 d2 db _) = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) b db of
+            Is2 b1 b2 ->
+                Is2
+                    (TCoArr t1 s1 b1)
+                    (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
 coEnds sig g (CoPiDom co) (CPiDom d) = case coEnds sig g co d of
     Is2 (TPi _ a1 _) (TPi _ a2 _) -> Is2 a1 a2
 coEnds sig g (CoDom co) (CDom v1 v2 d) = case coEnds sig g co d of
@@ -693,7 +806,7 @@ rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom r))))) (instTy b2 t)
-rcoEnds sig g (RCoInstArr r t) (RCInstArr d _) = case rcoEnds sig g r d of
+rcoEnds sig g (RCoInstArr r t) (RCInstArr _ d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TCast t r)) (instTy b2 t)
 rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
     Is2 (TPi _ a1 _) (TPi _ a2 _) -> Is2 a1 a2
@@ -932,7 +1045,7 @@ tConSpineAccSound (TPi _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArrR _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCast _ _) _ eq = case eq of {}
-tConSpineAccSound (TCo _) _ eq = case eq of {}
+tConSpineAccSound (TCApp _ _) _ eq = case eq of {}
 tConSpineAccSound (TPro _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TTm _) _ eq = case eq of {}
 

@@ -491,7 +491,8 @@ data SlotPrefix k allSlots env0 xs0 kos0 es0 slots env xs kos es where
         SlotPrefix k allSlots env0 xs0 kos0 es0 (SEx (KTy a) : slots) env (x : xs) kos es ->
         SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots (ArgTy x : env) xs kos es
     SPExArr ::
-        SlotPrefix k allSlots env0 xs0 kos0 es0 (SEx (KFun m k1 k2) : slots) env (x : xs) kos es ->
+        HigherKind k0 ->
+        SlotPrefix k allSlots env0 xs0 kos0 es0 (SEx k0 : slots) env (x : xs) kos es ->
         SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots (ArgTy x : env) xs kos es
     SPEq ::
         SlotPrefix k allSlots env0 xs0 kos0 es0 (SEq (MkEqn l r) : slots) env xs (RANom c : kos) es ->
@@ -514,7 +515,7 @@ spSlotAt ::
 spSlotAt SPZ sa = sa
 spSlotAt (SPExT sp) sa = spSlotAt sp (SAExTThere sa)
 spSlotAt (SPExK sp) sa = spSlotAt sp (SAExKThere sa)
-spSlotAt (SPExArr sp) sa = spSlotAt sp (SAExArrThere sa)
+spSlotAt (SPExArr hk sp) sa = spSlotAt sp (SAExArrThere hk sa)
 spSlotAt (SPEq sp) sa = spSlotAt sp (SAEqThere sa)
 spSlotAt (SPEqRep sp) sa = spSlotAt sp (SAEqThereRep sa)
 spSlotAt (SPField sp) sa = spSlotAt sp (SAFieldThere sa)
@@ -528,7 +529,8 @@ spInst ::
 spInst SPZ _ = Refl
 spInst (SPExT sp) m = spInst sp m
 spInst (SPExK sp) m = spInst sp (Succ m)
-spInst (SPExArr sp) m = spInst sp (Succ m)
+spInst (SPExArr HKFun sp) m = spInst sp (Succ m)
+spInst (SPExArr HKCoFun sp) m = spInst sp (Succ m)
 spInst (SPEq sp) m = spInst sp (Succ (Succ m))
 spInst (SPEqRep sp) m = spInst sp (Succ (Succ m))
 spInst (SPField sp) m = spInst sp (Succ m)
@@ -600,6 +602,13 @@ iterSubstKindKFun ::
     iterSubstKind d ts (KFun m k1 k2) :~: KFun (iterSubstTy d ts m) (iterSubstKind d ts k1) (iterSubstKind (Succ d) ts k2)
 iterSubstKindKFun _ [] _ _ _ = Refl
 iterSubstKindKFun d (_ : ts) m k1 k2 = case iterSubstKindKFun (Succ d) ts m k1 k2 of Refl -> Refl
+
+-- | 'iterSubstKind' distributes over 'KCoFun'.
+iterSubstKindKCoFun ::
+    foreach (d :: Nat) (ts :: List Arg) (t1 :: Ty) (t2 :: Ty) (k :: Kind) ->
+    iterSubstKind d ts (KCoFun t1 t2 k) :~: KCoFun (iterSubstTy d ts t1) (iterSubstTy d ts t2) (iterSubstKind (Succ d) ts k)
+iterSubstKindKCoFun _ [] _ _ _ = Refl
+iterSubstKindKCoFun d (_ : ts) t1 t2 k = case iterSubstKindKCoFun (Succ d) ts t1 t2 k of Refl -> Refl
 
 -- | 'iterSubstTy' leaves the closed unmatchable flag unchanged.
 iterSubstUnm :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstTy d ts (TTm (EMatch Unmatchable)) :~: TTm (EMatch Unmatchable)
@@ -825,7 +834,7 @@ pushSlotsOk sig g (SEx (KFun m k1 k2) : slots) c (x : xs) kos es env1 env2 ps eo
                             Refl -> case substParamsEqIterKind env1 (KFun m k1 k2) (envAllCanon sig g ps env1 eok1) scK of
                                 Refl -> case substParamsEqIterKind env2 (KFun m k1 k2) (envAllCanon sig g ps env2 eok2) scK of
                                     Refl ->
-                                        let kx' = KCast kx (RCSym (RCSub dc))
+                                        let kx' = KCast SHKFun kx (RCSym (RCSub dc))
                                             x' = TCast x (RCoSym (RCoSub c))
                                          in SlotsEx
                                                 kx'
@@ -840,6 +849,37 @@ pushSlotsOk sig g (SEx (KFun m k1 k2) : slots) c (x : xs) kos es env1 env2 ps eo
                                                     (ArgTy x : env1)
                                                     (ArgTy x' : env2)
                                                     (EType (KFun m k1 k2) : ps)
+                                                    (EnvType kx scK eok1)
+                                                    (EnvType kx' scK eok2)
+                                                    (CInst dc (CGReflFun kx') kx kx')
+                                                    wf
+                                                    rest
+                                                )
+pushSlotsOk sig g (SEx (KCoFun t1 t2 k) : slots) c (x : xs) kos es env1 env2 ps eok1 eok2 dc (WfSlotsEx (WfKCoFun _ _ _ _) scK wf) (SlotsEx kx rest) =
+    case iterSubstTAll Zero env1 (TTm (EMatch Unmatchable)) (KCoFun t1 t2 k) (slotsPushTy slots) of
+        Refl -> case iterSubstTAll Zero env2 (TTm (EMatch Unmatchable)) (KCoFun t1 t2 k) (slotsPushTy slots) of
+            Refl -> case iterSubstKindKCoFun Zero env1 t1 t2 k of
+                Refl -> case iterSubstKindKCoFun Zero env2 t1 t2 k of
+                    Refl -> case envLenEq eok1 of
+                        Refl -> case envLenEq eok2 of
+                            Refl -> case substParamsEqIterKind env1 (KCoFun t1 t2 k) (envAllCanon sig g ps env1 eok1) scK of
+                                Refl -> case substParamsEqIterKind env2 (KCoFun t1 t2 k) (envAllCanon sig g ps env2 eok2) scK of
+                                    Refl ->
+                                        let kx' = KCast SHKCoFun kx (RCSym (RCSub dc))
+                                            x' = TCast x (RCoSym (RCoSub c))
+                                         in SlotsEx
+                                                kx'
+                                                ( pushSlotsOk
+                                                    sig
+                                                    g
+                                                    slots
+                                                    (CoInst c (CoGReflFun x (RCoSym (RCoSub c))))
+                                                    xs
+                                                    kos
+                                                    es
+                                                    (ArgTy x : env1)
+                                                    (ArgTy x' : env2)
+                                                    (EType (KCoFun t1 t2 k) : ps)
                                                     (EnvType kx scK eok1)
                                                     (EnvType kx' scK eok2)
                                                     (CInst dc (CGReflFun kx') kx kx')
@@ -1059,11 +1099,11 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         ld
                         lc
                         slK
-                        (spSlotAt sp1 SAExArrHere)
+                        (spSlotAt sp1 (SAExArrHere HKFun))
                         okAll
                         (spInst sp1 Zero)
                         (spInst sp2 Zero)
-                kx' = KCast kx (RCSym (RCSub cf))
+                kx' = KCast SHKFun kx (RCSym (RCSub cf))
              in SlotsEx
                     kx'
                     ( pushSlotsOkR
@@ -1092,8 +1132,58 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         ld
                         lc
                         slK
-                        (SPExArr sp1)
-                        (SPExArr sp2)
+                        (SPExArr HKFun sp1)
+                        (SPExArr HKFun sp2)
+                        (EnvType kx' scK eok2)
+                        wf
+                        rest
+                    )
+pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx (WfKCoFun _ _ _ _) scK wf) (SlotsEx kx rest) =
+    case plusRZero k of
+        Refl ->
+            let cf =
+                    CFieldR
+                        drco
+                        eqSp1
+                        eqSp2
+                        ld
+                        lc
+                        slK
+                        (spSlotAt sp1 (SAExArrHere HKCoFun))
+                        okAll
+                        (spInst sp1 Zero)
+                        (spInst sp2 Zero)
+                kx' = KCast SHKCoFun kx (RCSym (RCSub cf))
+             in SlotsEx
+                    kx'
+                    ( pushSlotsOkR
+                        sig
+                        g
+                        allSlots
+                        slots
+                        xsAll
+                        kosAll
+                        esAll
+                        xs
+                        kos
+                        es
+                        (ArgTy x : env)
+                        (ArgTy (TCast x (RCoSym (RCoSub (CoFieldR j k xsAll kosAll esAll rco)))) : env2)
+                        (EType (KCoFun t1 t2 k0) : ps)
+                        (Succ k)
+                        ts
+                        ts2
+                        rco
+                        j
+                        okAll
+                        drco
+                        eqSp1
+                        eqSp2
+                        ld
+                        lc
+                        slK
+                        (SPExArr HKCoFun sp1)
+                        (SPExArr HKCoFun sp2)
                         (EnvType kx' scK eok2)
                         wf
                         rest
@@ -1381,17 +1471,16 @@ preserveOpen sig g _ (ETApp (ECastR (ETLam (KTy a1) _) rco) t) (TyTApp (TyCastR 
                                 (TyTApp (TyTLam wk kb db) kCast)
                                 (RCInstK drco kt)
                                 (kindSubst sig Zero (EType (KTy a2) : g) g (RANom (CoRefl unitBody)) (unreflect t) b2 (SZ (Is (EType (KTy a2))) (HitType (Is t) kt)) kb2)
-preserveOpen sig g _ (ETApp (ECastR (ETLam (KFun _ _ _) _) rco) t) (TyTApp (TyCastR (TyTLam wk kb db) drco (KAll _ _ kb2)) kt) (SPushRTAppArr drcoStep) =
+preserveOpen sig g _ (ETApp (ECastR (ETLam _ _) rco) t) (TyTApp (TyCastR (TyTLam wk kb db) drco (KAll _ _ kb2)) kt) (SPushRTAppArr shk drcoStep) =
     case rcoUnique drco drcoStep of
         Eq2 Refl Refl -> case rcoEnds sig g rco drco of
             Is2 _ u2 -> case allParts (Is u2) of
-                AllParts _ k2 b2 -> case k2 of
-                    KFun _ _ _ ->
-                        let kCast = KCast kt drco
-                         in TyCastR
-                                (TyTApp (TyTLam wk kb db) kCast)
-                                (RCInstArr drco kt)
-                                (kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect t) b2 (SZ (Is (EType k2)) (HitType (Is t) kt)) kb2)
+                AllParts _ k2 b2 ->
+                    let kCast = KCast shk kt drco
+                     in TyCastR
+                            (TyTApp (TyTLam wk kb db) kCast)
+                            (RCInstArr shk drco kt)
+                            (kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect t) b2 (SZ (Is (EType k2)) (HitType (Is t) kt)) kb2)
 preserveOpen sig g ws (ETApp e _) (TyTApp de kt) (STAppL st) = TyTApp (preserveOpen sig g ws e de st) kt
 preserveOpen sig g _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ db) dco) SCoBeta =
     tySubst
@@ -1690,6 +1779,7 @@ preserveFields sig g ws (SEx k : slots) es (SlotsEx kx rest) st = case k of
     KUnboxed _ -> SlotsEx kx (preserveFields sig g ws slots es rest (pastErased EraseTy st))
     KTy _ -> SlotsEx kx (preserveFields sig g ws slots es rest (pastErased EraseTyK st))
     KFun _ _ _ -> SlotsEx kx (preserveFields sig g ws slots es rest (pastErased EraseTyArr st))
+    KCoFun _ _ _ -> SlotsEx kx (preserveFields sig g ws slots es rest (pastErased EraseTyArr st))
 preserveFields sig g ws (SEq _ : slots) es (SlotsEq k rest) st = SlotsEq k (preserveFields sig g ws slots es rest (pastErased EraseCo st))
 preserveFields sig g ws (SEqR _ : slots) es (SlotsEqR k rest) st = SlotsEqR k (preserveFields sig g ws slots es rest (pastErased EraseCo st))
 preserveFields sig g ws (SField _ : slots) (_ : es) (SlotsField d rest) st = case pastLazy LazyTm st of
