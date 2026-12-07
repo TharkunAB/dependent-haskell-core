@@ -166,6 +166,19 @@ module DepStatic (
     depDerivCoSelMultR (..),
     depDerivCoMultMul (..),
     depTyToMultMultToTy (..),
+    depSuperoptApartUnreachable,
+    depSuperoptDeadBranchScoped,
+    depSuperoptStripCaseRJoin,
+    depSuperoptApplyHoistPlanSound,
+    depSuperoptApplyHoistPlanMono,
+    depSuperoptBLCMono,
+    depSuperoptBLCRoundTrip,
+    depSuperoptTypedStepsToBLC,
+    depSuperoptPruneDeadCaseEquiv,
+    depSuperoptContextualCaseReuseEquiv,
+    depSuperoptEfixReflDiverges,
+    depSuperoptKeepBottomDiverges,
+    depSuperoptToBLCWithPlan,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -238,14 +251,23 @@ import DHCore.Dep.Comb (
     typedToIotaTotalIff,
     typedToMhsCon,
  )
-import DHCore.Dep.Comb.BLC (blcRoundTrip, yTrompBitLen, yTrompPure)
-import DHCore.Dep.Comb.BLCSyntax (blcBitLen (..), decodeBLC (..), elimYLam (..), encodeBLC (..))
+import DHCore.Dep.Comb.BLC (NoProbeLam, blcRoundTrip, yTrompBitLen, yTrompPure)
+import DHCore.Dep.Comb.BLCSyntax (blcBitLen (..), decodeBLC (..), elimYLam (..), encodeBLC (..), hoistDup (..), optLamIter (..))
 import DHCore.Dep.Comb.Confluence (CombHeadStepsTo)
 import DHCore.Dep.Comb.Elim (lowerToSKIBCYAdequacy)
-import DHCore.Dep.Comb.Iota (ClosedPureIota, IotaHeadStepsTo, IotaStepsTo, PureIota, iotaOmegaClosedPure)
+import DHCore.Dep.Comb.Iota (BetaStep, BetaStepsTo, ClosedPureIota, IotaHeadStepsTo, IotaStepsTo, PureIota, iotaOmegaClosedPure)
 import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..), iotaSIIOf (..))
-import DHCore.Dep.Comb.Lambda (LTerm (..))
-import DHCore.Dep.Comb.Scott (PureRTerm (..), PureSlots (..))
+import DHCore.Dep.Comb.Lambda (
+    LTerm (..),
+    appList (..),
+    lId (..),
+    rtermToLam (..),
+    scottCon (..),
+ )
+import DHCore.Dep.Comb.Scott (
+    PureRTerm (..),
+    PureSlots (..),
+ )
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (CApp, CComb, CProbe), appProbesC (..), lowerToSKIBCY (..))
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Env (CheckedDefs (..), EnvMode (Complete))
@@ -374,9 +396,39 @@ import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import qualified DHCore.Dep.Sized as Sz
-import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
+import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo, Value, applyOrd (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Superopt (
+    CoreWhnfEquiv,
+    HasApartEqSlot,
+    HoistPlan,
+    PrunedAltsRel,
+    SuperoptBLCResult,
+    apartBranchUnreachable,
+    applyHoistPlan (..),
+    applyHoistPlanMono,
+    applyHoistPlanSound,
+    contextualCaseReuseEquiv,
+    deadBranchTerm (..),
+    deadBranchTermScoped,
+    efixReflCaseExpr (..),
+    efixReflDiverges,
+    efixReflSig (..),
+    keepBotCaseExpr (..),
+    keepBotSig (..),
+    keepBottomDiverges,
+    listLenNat (..),
+    pruneDeadCaseEquiv,
+    stripCaseRAlts (..),
+    stripCaseRConJoin,
+    superoptBLCWithPlan (..),
+    superoptBLCWithPlanMono,
+    superoptBLCWithPlanRoundTrip,
+    superoptToBLCWithPlan,
+    typedStepsToSuperoptBLC,
+    varsBelowL (..),
+ )
 import DHCore.Dep.Surface.AST (Name (..), SExpr (..), STy (..))
 import DHCore.Dep.Surface.Bridge (surfaceEraseSteps, surfaceReflectSteps)
 import DHCore.Dep.Surface.Comb (
@@ -386,7 +438,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), tConApp (..), unitBody (..))
 import DHCore.Dep.SystemDE (
     ClosedProof,
     DCo (..),
@@ -427,8 +479,10 @@ import DHCore.Dep.SystemDE (
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
+import Data.List.Thinning.Dependent (Len)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
+import Data.Relation.Rewriting.Dependent (Join)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -2282,3 +2336,117 @@ depDerivCoMultMul = CMultMul CRefl CRefl
 -- | Slice 9f Phase 1: syntactic bridge round-trip law 'tyToMultMultToTy'.
 depTyToMultMultToTy :: foreach (m :: Mult) -> tyToMult (multToTy m) :~: Just m
 depTyToMultMultToTy = tyToMultMultToTy
+
+-- | Pass A: GADT 'Apart' constructor branch unreachability.
+depSuperoptApartUnreachable ::
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    HasApartEqSlot slots env ->
+    SlotsOk sig [] slots xs kos es env ->
+    Void
+depSuperoptApartUnreachable = apartBranchUnreachable
+
+-- | Pass A (Guardrail #1): scoped dead-branch lowering is always well-scoped at depth @d@.
+depSuperoptDeadBranchScoped :: foreach (d :: Nat) -> varsBelowL d (deadBranchTerm d) :~: True
+depSuperoptDeadBranchScoped = deadBranchTermScoped
+
+-- | Pass D1: exact 'BetaStep' joinability for stripping dead refinement coercions from 'ECaseR'.
+depSuperoptStripCaseRJoin ::
+    foreach (n' :: Nat) (j :: Nat) (args :: List LTerm) (ars :: List Nat) (alts :: List LTerm) (alts' :: List LTerm) (alt :: LTerm) (alt' :: LTerm) ->
+    Len alts (Succ n') ->
+    Len alts' (Succ n') ->
+    Lookup ars j (listLenNat args) ->
+    Lookup alts j alt ->
+    Lookup alts' j alt' ->
+    stripCaseRAlts ars alts :~: Just alts' ->
+    Join BetaStep (LApp (appList (scottCon (Succ n') j args) alts) lId) (appList (scottCon (Succ n') j args) alts')
+depSuperoptStripCaseRJoin = stripCaseRConJoin
+
+-- | Pass D2: generalized CSE 'applyHoistPlan' backward beta-reduction soundness.
+depSuperoptApplyHoistPlanSound ::
+    foreach (plan :: HoistPlan) (t :: LTerm) ->
+    BetaStepsTo (applyHoistPlan plan t) t
+depSuperoptApplyHoistPlanSound = applyHoistPlanSound
+
+-- | Pass D2: generalized CSE 'applyHoistPlan' bit-length monotonicity.
+depSuperoptApplyHoistPlanMono ::
+    foreach (plan :: HoistPlan) (t :: LTerm) ->
+    LE (blcBitLen (applyHoistPlan plan t)) (blcBitLen t)
+depSuperoptApplyHoistPlanMono = applyHoistPlanMono
+
+-- | End-to-end BLC superoptimization never increases bit length over standard 'BLC-opt'.
+depSuperoptBLCMono ::
+    foreach (plan :: HoistPlan) (t :: LTerm) ->
+    LE
+        (blcBitLen (superoptBLCWithPlan plan t))
+        (blcBitLen (hoistDup (optLamIter (Succ (Succ (Succ (Succ Zero)))) (elimYLam t))))
+depSuperoptBLCMono = superoptBLCWithPlanMono
+
+-- | End-to-end BLC superoptimization prefix-codec round-trip.
+depSuperoptBLCRoundTrip ::
+    foreach (plan :: HoistPlan) (t :: LTerm) ->
+    NoProbeLam t ->
+    decodeBLC (encodeBLC (superoptBLCWithPlan plan t)) :~: Just (superoptBLCWithPlan plan t)
+depSuperoptBLCRoundTrip = superoptBLCWithPlanRoundTrip
+
+-- | End-to-end Dependent Core -> superoptimized BLC operational adequacy.
+depSuperoptTypedStepsToBLC ::
+    forall a.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (plan :: HoistPlan) (e :: Expr) (e' :: Expr) ->
+    HasType sig [] e a ->
+    PureRTerm (eraseTerm e) ->
+    StepsTo sig [] e e' ->
+    Join BetaStep (superoptBLCWithPlan plan (rtermToLam sig (eraseTerm e))) (elimYLam (rtermToLam sig (eraseTerm e')))
+depSuperoptTypedStepsToBLC = typedStepsToSuperoptBLC
+
+-- | Pass A operational WHNF equivalence for 'Apart'-pruned GADT branches.
+depSuperoptPruneDeadCaseEquiv ::
+    forall ks cs.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (q :: Ty) (scr :: Expr) (d :: Nat) (ts :: List Ty) (r :: Ty) (alts1 :: List Expr) (alts2 :: List Expr) ->
+    HasType sig [] scr (tConApp d ts) ->
+    Lookup sig d (MkDecl ks cs) ->
+    PrunedAltsRel cs ts alts1 alts2 ->
+    CoreWhnfEquiv sig (ECase q scr r alts1) (ECase q scr r alts2)
+depSuperoptPruneDeadCaseEquiv = pruneDeadCaseEquiv
+
+-- | Pass B2 (Guardrail #2): deterministic contextual case reuse WHNF equivalence.
+depSuperoptContextualCaseReuseEquiv ::
+    foreach (sig :: Sig) (q :: Ty) (e :: Expr) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (r :: Ty) (alts :: List Expr) (alt :: Expr) ->
+    StepsTo sig [] e (ECon d i ts ord xs kos es) ->
+    FieldsReady ELit ord es ->
+    Lookup alts i alt ->
+    CoreWhnfEquiv sig (ECase q e r alts) (applyOrd ord alt xs kos es)
+depSuperoptContextualCaseReuseEquiv = contextualCaseReuseEquiv
+
+-- | Pass C1 counterexample: scrutinizing a divergent equality proof diverges.
+depSuperoptEfixReflDiverges ::
+    foreach (v :: Expr) ->
+    StepsTo efixReflSig [] efixReflCaseExpr v ->
+    Value efixReflSig [] v ->
+    Void
+depSuperoptEfixReflDiverges = efixReflDiverges
+
+-- | Pass C2 counterexample: scrutinizing a divergent retained index diverges.
+depSuperoptKeepBottomDiverges ::
+    foreach (v :: Expr) ->
+    StepsTo keepBotSig [] keepBotCaseExpr v ->
+    Value keepBotSig [] v ->
+    Void
+depSuperoptKeepBottomDiverges = keepBottomDiverges
+
+-- | Unified Core + Lower + BLC proof-carrying superoptimization entry point.
+depSuperoptToBLCWithPlan ::
+    forall ty.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    Nat ->
+    HoistPlan ->
+    foreach (e :: Expr) ->
+    HasType sig [] e ty ->
+    SuperoptBLCResult sig ty
+depSuperoptToBLCWithPlan = superoptToBLCWithPlan
