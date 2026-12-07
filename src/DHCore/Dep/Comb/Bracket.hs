@@ -137,6 +137,7 @@ import DHCore.Dep.Sig (Is (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent.Properties (eqNatSound)
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
@@ -202,12 +203,6 @@ psubstLowerOpClosed _ CY = Refl
 reveal :: forall {a}. foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
 
-eqNatTrue :: foreach (m :: Nat) (n :: Nat) -> eqNat m n :~: True -> m :~: n
-eqNatTrue Zero Zero Refl = Refl
-eqNatTrue (Succ m) (Succ n) eq = case eqNatTrue m n eq of Refl -> Refl
-eqNatTrue Zero (Succ _) eq = case eq of {}
-eqNatTrue (Succ _) Zero eq = case eq of {}
-
 tagToOpRoundTrip :: foreach (op :: CombOp) -> tagToOp (opTag op) :~: op
 tagToOpRoundTrip CS = Refl
 tagToOpRoundTrip CK = Refl
@@ -231,7 +226,7 @@ tagToOpRoundTrip CK4 = Refl
 tagToOpRoundTrip CY = Refl
 
 eqCombOpTrue :: foreach (a :: CombOp) (b :: CombOp) -> eqCombOp a b :~: True -> a :~: b
-eqCombOpTrue a b eq = case eqNatTrue (opTag a) (opTag b) eq of
+eqCombOpTrue a b eq = case eqNatSound (opTag a) (opTag b) eq of
     Refl -> case tagToOpRoundTrip a of
         Refl -> case tagToOpRoundTrip b of
             Refl -> Refl

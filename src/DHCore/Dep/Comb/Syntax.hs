@@ -96,7 +96,7 @@ module DHCore.Dep.Comb.Syntax (
 ) where
 
 import DHCore.Dep.Comb.Lambda (LTerm (..))
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), eqNat (..))
 import GHC.List (List)
 
 {- Note [CakeML-style one-by-one combinator elimination]
@@ -219,12 +219,6 @@ tagToOp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ 
 tagToOp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))) = CK4
 tagToOp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))) = CY
 tagToOp _ = CS
-
--- | Boolean equality on Peano 'Nat'.
-eqNat :: Nat -> Nat -> Bool
-eqNat Zero Zero = True
-eqNat (Succ m) (Succ n) = eqNat m n
-eqNat _ _ = False
 
 -- | Boolean equality on 'CombOp'.
 eqCombOp :: CombOp -> CombOp -> Bool

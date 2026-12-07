@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -51,29 +52,12 @@ module DHCore.Dep.Desc1 (
     substSubstParamsList1,
 ) where
 
-import DHCore.Arith (
-    Dich (..),
-    LE (..),
-    Tri (..),
-    dich,
-    leShiftVar,
-    leSuccR,
-    leToLtSucc,
-    leTrans,
-    ltLeTrans,
-    ltSuccR,
-    shiftVarGe,
-    shiftVarLt,
-    shiftVarShiftVarE,
-    thickEq,
-    thickGt,
-    thickLt,
-    thickShiftVar,
-    tri,
- )
+import DHCore.Arith (LE (..), shiftVarShiftVarE)
 import DHCore.Type (shiftVar (..), thick (..))
+import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:) (Refl))
+import qualified Data.Syntax.DeBruijn.Dependent as DB
+import Data.Type.Equality (sym, (:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Single-sorted Desc1 transport]
@@ -180,6 +164,127 @@ substParamsArgs1 _ _ [] = []
 substParamsArgs1 def us (a : as) = substParamsArg1 def us a : substParamsArgs1 def us as
 
 -- ---------------------------------------------------------------------------
+-- Isomorphism to Data.Syntax.DeBruijn.Dependent.Tm1
+-- ---------------------------------------------------------------------------
+
+embedTm1 :: forall {tag}. Tm1 tag -> DB.Tm1 tag
+embedTm1 (DVar x) = DB.DVar FZ x
+embedTm1 (DCon tag args) = DB.DCon tag (embedArgs1 args)
+
+embedTms1 :: forall {tag}. List (Tm1 tag) -> List (DB.Tm1 tag)
+embedTms1 [] = []
+embedTms1 (t : ts) = embedTm1 t : embedTms1 ts
+
+embedArg1 :: forall {tag}. Arg1 tag -> DB.Arg (Succ Zero) tag
+embedArg1 (AOne t) = DB.AOne (embedTm1 t)
+embedArg1 (AMany ts) = DB.AMany (embedTms1 ts)
+embedArg1 (AUnder a) = DB.AUnder (embedArg1 a)
+
+embedArgs1 :: forall {tag}. List (Arg1 tag) -> List (DB.Arg (Succ Zero) tag)
+embedArgs1 [] = []
+embedArgs1 (a : as) = embedArg1 a : embedArgs1 as
+
+projTm1 :: forall {tag}. DB.Tm1 tag -> Tm1 tag
+projTm1 (DB.DVar FZ x) = DVar x
+projTm1 (DB.DVar (FS i) _) = case i of {}
+projTm1 (DB.DCon tag args) = DCon tag (projArgs1 args)
+
+projTms1 :: forall {tag}. List (DB.Tm1 tag) -> List (Tm1 tag)
+projTms1 [] = []
+projTms1 (t : ts) = projTm1 t : projTms1 ts
+
+projArg1 :: forall {tag}. DB.Arg (Succ Zero) tag -> Arg1 tag
+projArg1 (DB.AOne t) = AOne (projTm1 t)
+projArg1 (DB.AMany ts) = AMany (projTms1 ts)
+projArg1 (DB.AUnder a) = AUnder (projArg1 a)
+
+projArgs1 :: forall {tag}. List (DB.Arg (Succ Zero) tag) -> List (Arg1 tag)
+projArgs1 [] = []
+projArgs1 (a : as) = projArg1 a : projArgs1 as
+
+projEmbedTm1 :: forall {tag}. foreach (t :: Tm1 tag) -> projTm1 (embedTm1 t) :~: t
+projEmbedTm1 (DVar _) = Refl
+projEmbedTm1 (DCon _ args) = case projEmbedArgs1 args of Refl -> Refl
+
+projEmbedTms1 :: forall {tag}. foreach (ts :: List (Tm1 tag)) -> projTms1 (embedTms1 ts) :~: ts
+projEmbedTms1 [] = Refl
+projEmbedTms1 (t : ts) = case projEmbedTm1 t of
+    Refl -> case projEmbedTms1 ts of Refl -> Refl
+
+projEmbedArg1 :: forall {tag}. foreach (a :: Arg1 tag) -> projArg1 (embedArg1 a) :~: a
+projEmbedArg1 (AOne t) = case projEmbedTm1 t of Refl -> Refl
+projEmbedArg1 (AMany ts) = case projEmbedTms1 ts of Refl -> Refl
+projEmbedArg1 (AUnder a) = case projEmbedArg1 a of Refl -> Refl
+
+projEmbedArgs1 :: forall {tag}. foreach (as :: List (Arg1 tag)) -> projArgs1 (embedArgs1 as) :~: as
+projEmbedArgs1 [] = Refl
+projEmbedArgs1 (a : as) = case projEmbedArg1 a of
+    Refl -> case projEmbedArgs1 as of Refl -> Refl
+
+embedTm1Inj :: forall {tag}. foreach (a :: Tm1 tag) (b :: Tm1 tag) -> embedTm1 a :~: embedTm1 b -> a :~: b
+embedTm1Inj a b eq = case projEmbedTm1 a of
+    Refl -> case projEmbedTm1 b of
+        Refl -> case eq of Refl -> Refl
+
+embedShiftTm1 :: forall {tag}. foreach (c :: Nat) (t :: Tm1 tag) -> embedTm1 (shiftTm1 c t) :~: DB.shiftTm c (embedTm1 t)
+embedShiftTm1 _ (DVar _) = Refl
+embedShiftTm1 c (DCon _ args) = case embedShiftArgs1 c args of Refl -> Refl
+
+embedShiftTms1 :: forall {tag}. foreach (c :: Nat) (ts :: List (Tm1 tag)) -> embedTms1 (shiftTms1 c ts) :~: DB.shiftTms c (embedTms1 ts)
+embedShiftTms1 _ [] = Refl
+embedShiftTms1 c (t : ts) = case embedShiftTm1 c t of
+    Refl -> case embedShiftTms1 c ts of Refl -> Refl
+
+embedShiftArg1 :: forall {tag}. foreach (c :: Nat) (a :: Arg1 tag) -> embedArg1 (shiftArg1 c a) :~: DB.shiftArg c (embedArg1 a)
+embedShiftArg1 c (AOne t) = case embedShiftTm1 c t of Refl -> Refl
+embedShiftArg1 c (AMany ts) = case embedShiftTms1 c ts of Refl -> Refl
+embedShiftArg1 c (AUnder a) = case embedShiftArg1 (Succ c) a of Refl -> Refl
+
+embedShiftArgs1 :: forall {tag}. foreach (c :: Nat) (as :: List (Arg1 tag)) -> embedArgs1 (shiftArgs1 c as) :~: DB.shiftArgs c (embedArgs1 as)
+embedShiftArgs1 _ [] = Refl
+embedShiftArgs1 c (a : as) = case embedShiftArg1 c a of
+    Refl -> case embedShiftArgs1 c as of Refl -> Refl
+
+embedSubstVar1 ::
+    forall {tag}.
+    foreach (s :: Tm1 tag) (m :: Maybe Nat) ->
+    embedTm1 (substVar1 s m) :~: DB.substVar FZ (DB.singleRepl (embedTm1 s)) m
+embedSubstVar1 _ Nothing = Refl
+embedSubstVar1 _ (Just _) = Refl
+
+embedSubstTm1 ::
+    forall {tag}.
+    foreach (c :: Nat) (s :: Tm1 tag) (t :: Tm1 tag) ->
+    embedTm1 (substTm1 c s t) :~: DB.substTm c (DB.singleRepl (embedTm1 s)) (embedTm1 t)
+embedSubstTm1 c s (DVar x) = embedSubstVar1 s (thick c x)
+embedSubstTm1 c s (DCon _ args) = case embedSubstArgs1 c s args of Refl -> Refl
+
+embedSubstTms1 ::
+    forall {tag}.
+    foreach (c :: Nat) (s :: Tm1 tag) (ts :: List (Tm1 tag)) ->
+    embedTms1 (substTms1 c s ts) :~: DB.substTms c (DB.singleRepl (embedTm1 s)) (embedTms1 ts)
+embedSubstTms1 _ _ [] = Refl
+embedSubstTms1 c s (t : ts) = case embedSubstTm1 c s t of
+    Refl -> case embedSubstTms1 c s ts of Refl -> Refl
+
+embedSubstArg1 ::
+    forall {tag}.
+    foreach (c :: Nat) (s :: Tm1 tag) (a :: Arg1 tag) ->
+    embedArg1 (substArg1 c s a) :~: DB.substArg c (DB.singleRepl (embedTm1 s)) (embedArg1 a)
+embedSubstArg1 c s (AOne t) = case embedSubstTm1 c s t of Refl -> Refl
+embedSubstArg1 c s (AMany ts) = case embedSubstTms1 c s ts of Refl -> Refl
+embedSubstArg1 c s (AUnder a) = case embedShiftTm1 Zero s of
+    Refl -> case embedSubstArg1 (Succ c) (shiftTm1 Zero s) a of Refl -> Refl
+
+embedSubstArgs1 ::
+    forall {tag}.
+    foreach (c :: Nat) (s :: Tm1 tag) (as :: List (Arg1 tag)) ->
+    embedArgs1 (substArgs1 c s as) :~: DB.substArgs c (DB.singleRepl (embedTm1 s)) (embedArgs1 as)
+embedSubstArgs1 _ _ [] = Refl
+embedSubstArgs1 c s (a : as) = case embedSubstArg1 c s a of
+    Refl -> case embedSubstArgs1 c s as of Refl -> Refl
+
+-- ---------------------------------------------------------------------------
 -- 1. substShift
 -- ---------------------------------------------------------------------------
 
@@ -188,8 +293,11 @@ substShift1 ::
     forall {tag}.
     foreach (c :: Nat) (s :: Tm1 tag) (t :: Tm1 tag) ->
     substTm1 c s (shiftTm1 c t) :~: t
-substShift1 c _ (DVar x) = case thickShiftVar c x of Refl -> Refl
-substShift1 c s (DCon _ args) = case substShiftArgs1 c s args of Refl -> Refl
+substShift1 c s t =
+    embedTm1Inj (substTm1 c s (shiftTm1 c t)) t $
+        case embedSubstTm1 c s (shiftTm1 c t) of
+            Refl -> case embedShiftTm1 c t of
+                Refl -> DB.substShiftTm c (DB.singleRepl (embedTm1 s)) (embedTm1 t)
 
 -- | 'substShift1' on each term of a list.
 substShiftList1 ::
@@ -199,22 +307,6 @@ substShiftList1 ::
 substShiftList1 _ _ [] = Refl
 substShiftList1 c s (t : ts) = case substShift1 c s t of
     Refl -> case substShiftList1 c s ts of Refl -> Refl
-
-substShiftArg1 ::
-    forall {tag}.
-    foreach (c :: Nat) (s :: Tm1 tag) (a :: Arg1 tag) ->
-    substArg1 c s (shiftArg1 c a) :~: a
-substShiftArg1 c s (AOne t) = case substShift1 c s t of Refl -> Refl
-substShiftArg1 c s (AMany ts) = case substShiftList1 c s ts of Refl -> Refl
-substShiftArg1 c s (AUnder a) = case substShiftArg1 (Succ c) (shiftTm1 Zero s) a of Refl -> Refl
-
-substShiftArgs1 ::
-    forall {tag}.
-    foreach (c :: Nat) (s :: Tm1 tag) (as :: List (Arg1 tag)) ->
-    substArgs1 c s (shiftArgs1 c as) :~: as
-substShiftArgs1 _ _ [] = Refl
-substShiftArgs1 c s (a : as) = case substShiftArg1 c s a of
-    Refl -> case substShiftArgs1 c s as of Refl -> Refl
 
 -- ---------------------------------------------------------------------------
 -- 2. shiftShift
@@ -261,28 +353,6 @@ shiftShiftArgs1 le (a : as) = case shiftShiftArg1 le a of
 -- 3. shiftSubst
 -- ---------------------------------------------------------------------------
 
-shiftSubstVar1 ::
-    forall {tag}.
-    foreach (x :: Nat) (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (s :: Tm1 tag) ->
-    Tri x c ->
-    Dich i x ->
-    substVar1 (shiftTm1 i s) (thick (Succ c) (shiftVar i x)) :~: shiftTm1 i (substVar1 s (thick c x))
-shiftSubstVar1 x i c _ _ (TriLt xc) (DichGt xi) = case thickLt c x xc of
-    Refl -> case shiftVarLt i x xi of
-        Refl -> case thickLt (Succ c) x (ltSuccR xc) of Refl -> Refl
-shiftSubstVar1 x i c _ _ (TriLt xc) (DichLe ix) = case thickLt c x xc of
-    Refl -> case shiftVarGe i x ix of
-        Refl -> case thickLt (Succ c) (Succ x) (LESucc xc) of Refl -> Refl
-shiftSubstVar1 _ i c le _ (TriEq Refl) _ = case thickEq c of
-    Refl -> case shiftVarGe i c le of
-        Refl -> case thickEq (Succ c) of Refl -> Refl
-shiftSubstVar1 _ i c le _ (TriGt y Refl cy) _ = case thickGt c y cy of
-    Refl -> case shiftVarGe i y (leTrans le cy) of
-        Refl -> case shiftVarGe i (Succ y) (leSuccR (leTrans le cy)) of
-            Refl -> case thickGt (Succ c) (Succ y) (LESucc cy) of Refl -> Refl
-
 -- | A shift commutes with a substitution above it: for @i <= c@.
 shiftSubst1 ::
     forall {tag}.
@@ -290,8 +360,14 @@ shiftSubst1 ::
     LE i c ->
     foreach (s :: Tm1 tag) (t :: Tm1 tag) ->
     substTm1 (Succ c) (shiftTm1 i s) (shiftTm1 i t) :~: shiftTm1 i (substTm1 c s t)
-shiftSubst1 i c le s (DVar x) = shiftSubstVar1 x i c le s (tri x c) (dich i x)
-shiftSubst1 i c le s (DCon _ args) = case shiftSubstArgs1 i c le s args of Refl -> Refl
+shiftSubst1 i c le s t =
+    embedTm1Inj (substTm1 (Succ c) (shiftTm1 i s) (shiftTm1 i t)) (shiftTm1 i (substTm1 c s t)) $
+        case embedSubstTm1 (Succ c) (shiftTm1 i s) (shiftTm1 i t) of
+            Refl -> case embedShiftTm1 i s of
+                Refl -> case embedShiftTm1 i t of
+                    Refl -> case embedShiftTm1 i (substTm1 c s t) of
+                        Refl -> case embedSubstTm1 c s t of
+                            Refl -> sym (DB.shiftSubstTm i c le (DB.singleRepl (embedTm1 s)) (embedTm1 t))
 
 -- | 'shiftSubst1' on each term of a list.
 shiftSubstList1 ::
@@ -304,45 +380,9 @@ shiftSubstList1 _ _ _ _ [] = Refl
 shiftSubstList1 i c le s (t : ts) = case shiftSubst1 i c le s t of
     Refl -> case shiftSubstList1 i c le s ts of Refl -> Refl
 
-shiftSubstArg1 ::
-    forall {tag}.
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (s :: Tm1 tag) (a :: Arg1 tag) ->
-    substArg1 (Succ c) (shiftTm1 i s) (shiftArg1 i a) :~: shiftArg1 i (substArg1 c s a)
-shiftSubstArg1 i c le s (AOne t) = case shiftSubst1 i c le s t of Refl -> Refl
-shiftSubstArg1 i c le s (AMany ts) = case shiftSubstList1 i c le s ts of Refl -> Refl
-shiftSubstArg1 i c le s (AUnder a) = case shiftShift1 (LEZero :: LE Zero i) s of
-    Refl -> case shiftSubstArg1 (Succ i) (Succ c) (LESucc le) (shiftTm1 Zero s) a of Refl -> Refl
-
-shiftSubstArgs1 ::
-    forall {tag}.
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (s :: Tm1 tag) (as :: List (Arg1 tag)) ->
-    substArgs1 (Succ c) (shiftTm1 i s) (shiftArgs1 i as) :~: shiftArgs1 i (substArgs1 c s as)
-shiftSubstArgs1 _ _ _ _ [] = Refl
-shiftSubstArgs1 i c le s (a : as) = case shiftSubstArg1 i c le s a of
-    Refl -> case shiftSubstArgs1 i c le s as of Refl -> Refl
-
 -- ---------------------------------------------------------------------------
 -- 4. shiftInst
 -- ---------------------------------------------------------------------------
-
-shiftInstVar1 ::
-    forall {tag}.
-    foreach (x :: Nat) (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (t :: Tm1 tag) ->
-    Tri x j ->
-    shiftTm1 c (substVar1 t (thick j x)) :~: substVar1 (shiftTm1 c t) (thick j (shiftVar (Succ c) x))
-shiftInstVar1 x j c le _ (TriLt xj) = case thickLt j x xj of
-    Refl -> case shiftVarLt c x (ltLeTrans xj le) of
-        Refl -> case shiftVarLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of Refl -> Refl
-shiftInstVar1 _ j c le _ (TriEq Refl) = case thickEq j of
-    Refl -> case shiftVarLt (Succ c) j (leToLtSucc le) of Refl -> Refl
-shiftInstVar1 _ j c _ _ (TriGt y Refl jy) = case thickGt j y jy of
-    Refl -> case thickGt j (shiftVar c y) (leTrans jy (leShiftVar c y)) of Refl -> Refl
 
 -- | A shift above a substitution moves into it: for @j <= c@.
 shiftInst1 ::
@@ -351,8 +391,14 @@ shiftInst1 ::
     LE j c ->
     foreach (t :: Tm1 tag) (b :: Tm1 tag) ->
     shiftTm1 c (substTm1 j t b) :~: substTm1 j (shiftTm1 c t) (shiftTm1 (Succ c) b)
-shiftInst1 j c le t (DVar x) = shiftInstVar1 x j c le t (tri x j)
-shiftInst1 j c le t (DCon _ args) = case shiftInstArgs1 j c le t args of Refl -> Refl
+shiftInst1 j c le t b =
+    embedTm1Inj (shiftTm1 c (substTm1 j t b)) (substTm1 j (shiftTm1 c t) (shiftTm1 (Succ c) b)) $
+        case embedShiftTm1 c (substTm1 j t b) of
+            Refl -> case embedSubstTm1 j t b of
+                Refl -> case embedSubstTm1 j (shiftTm1 c t) (shiftTm1 (Succ c) b) of
+                    Refl -> case embedShiftTm1 c t of
+                        Refl -> case embedShiftTm1 (Succ c) b of
+                            Refl -> DB.shiftInstTm j c le (DB.singleRepl (embedTm1 t)) (embedTm1 b)
 
 -- | 'shiftInst1' on each term of a list.
 shiftInstList1 ::
@@ -365,65 +411,9 @@ shiftInstList1 _ _ _ _ [] = Refl
 shiftInstList1 j c le t (b : bs) = case shiftInst1 j c le t b of
     Refl -> case shiftInstList1 j c le t bs of Refl -> Refl
 
-shiftInstArg1 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (t :: Tm1 tag) (a :: Arg1 tag) ->
-    shiftArg1 c (substArg1 j t a) :~: substArg1 j (shiftTm1 c t) (shiftArg1 (Succ c) a)
-shiftInstArg1 j c le t (AOne b) = case shiftInst1 j c le t b of Refl -> Refl
-shiftInstArg1 j c le t (AMany bs) = case shiftInstList1 j c le t bs of Refl -> Refl
-shiftInstArg1 j c le t (AUnder a) = case shiftShift1 (LEZero :: LE Zero c) t of
-    Refl -> case shiftInstArg1 (Succ j) (Succ c) (LESucc le) (shiftTm1 Zero t) a of Refl -> Refl
-
-shiftInstArgs1 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (t :: Tm1 tag) (as :: List (Arg1 tag)) ->
-    shiftArgs1 c (substArgs1 j t as) :~: substArgs1 j (shiftTm1 c t) (shiftArgs1 (Succ c) as)
-shiftInstArgs1 _ _ _ _ [] = Refl
-shiftInstArgs1 j c le t (a : as) = case shiftInstArg1 j c le t a of
-    Refl -> case shiftInstArgs1 j c le t as of Refl -> Refl
-
 -- ---------------------------------------------------------------------------
 -- 5. substSubst
 -- ---------------------------------------------------------------------------
-
-substSubstAbove1 ::
-    forall {tag}.
-    foreach (y :: Nat) (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Tm1 tag) (t :: Tm1 tag) ->
-    LE j y ->
-    Tri y c ->
-    substTm1 c s (DVar y)
-        :~: substTm1 j (substTm1 c s t) (substVar1 (shiftTm1 j s) (thick (Succ c) (Succ y)))
-substSubstAbove1 y j c _ _ _ jy (TriLt yc) = case thickLt c y yc of
-    Refl -> case thickLt (Succ c) (Succ y) (LESucc yc) of
-        Refl -> case thickGt j y jy of Refl -> Refl
-substSubstAbove1 _ j c _ s t _ (TriEq Refl) = case thickEq c of
-    Refl -> case thickEq (Succ c) of
-        Refl -> case substShift1 j (substTm1 c s t) s of Refl -> Refl
-substSubstAbove1 _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
-    Refl -> case thickGt (Succ c) (Succ z) (LESucc cz) of
-        Refl -> case thickGt j z (leTrans le cz) of Refl -> Refl
-
-substSubstVar1 ::
-    forall {tag}.
-    foreach (x :: Nat) (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Tm1 tag) (t :: Tm1 tag) ->
-    Tri x j ->
-    substTm1 c s (substVar1 t (thick j x))
-        :~: substTm1 j (substTm1 c s t) (substVar1 (shiftTm1 j s) (thick (Succ c) x))
-substSubstVar1 x j c le _ _ (TriLt xj) = case thickLt j x xj of
-    Refl -> case thickLt c x (ltLeTrans xj le) of
-        Refl -> case thickLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of Refl -> Refl
-substSubstVar1 _ j c le _ _ (TriEq Refl) = case thickEq j of
-    Refl -> case thickLt (Succ c) j (leToLtSucc le) of Refl -> Refl
-substSubstVar1 _ j c le s t (TriGt y Refl jy) = case thickGt j y jy of
-    Refl -> substSubstAbove1 y j c le s t jy (tri y c)
 
 -- | Two substitutions commute: for @j <= c@.
 substSubst1 ::
@@ -433,8 +423,17 @@ substSubst1 ::
     foreach (s :: Tm1 tag) (t :: Tm1 tag) (b :: Tm1 tag) ->
     substTm1 c s (substTm1 j t b)
         :~: substTm1 j (substTm1 c s t) (substTm1 (Succ c) (shiftTm1 j s) b)
-substSubst1 j c le s t (DVar x) = substSubstVar1 x j c le s t (tri x j)
-substSubst1 j c le s t (DCon _ args) = case substSubstArgs1 j c le s t args of Refl -> Refl
+substSubst1 j c le s t b =
+    embedTm1Inj
+        (substTm1 c s (substTm1 j t b))
+        (substTm1 j (substTm1 c s t) (substTm1 (Succ c) (shiftTm1 j s) b))
+        $ case embedSubstTm1 c s (substTm1 j t b) of
+            Refl -> case embedSubstTm1 j t b of
+                Refl -> case embedSubstTm1 j (substTm1 c s t) (substTm1 (Succ c) (shiftTm1 j s) b) of
+                    Refl -> case embedSubstTm1 c s t of
+                        Refl -> case embedSubstTm1 (Succ c) (shiftTm1 j s) b of
+                            Refl -> case embedShiftTm1 j s of
+                                Refl -> DB.substSubstTm j c le (DB.singleRepl (embedTm1 t)) (DB.singleRepl (embedTm1 s)) (embedTm1 b)
 
 -- | 'substSubst1' on each term of a list.
 substSubstList1 ::
@@ -447,31 +446,6 @@ substSubstList1 ::
 substSubstList1 _ _ _ _ _ [] = Refl
 substSubstList1 j c le s t (b : bs) = case substSubst1 j c le s t b of
     Refl -> case substSubstList1 j c le s t bs of Refl -> Refl
-
-substSubstArg1 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Tm1 tag) (t :: Tm1 tag) (a :: Arg1 tag) ->
-    substArg1 c s (substArg1 j t a)
-        :~: substArg1 j (substTm1 c s t) (substArg1 (Succ c) (shiftTm1 j s) a)
-substSubstArg1 j c le s t (AOne b) = case substSubst1 j c le s t b of Refl -> Refl
-substSubstArg1 j c le s t (AMany bs) = case substSubstList1 j c le s t bs of Refl -> Refl
-substSubstArg1 j c le s t (AUnder a) = case shiftSubst1 Zero c LEZero s t of
-    Refl -> case shiftShift1 (LEZero :: LE Zero j) s of
-        Refl -> case substSubstArg1 (Succ j) (Succ c) (LESucc le) (shiftTm1 Zero s) (shiftTm1 Zero t) a of
-            Refl -> Refl
-
-substSubstArgs1 ::
-    forall {tag}.
-    foreach (j :: Nat) (c :: Nat) ->
-    LE j c ->
-    foreach (s :: Tm1 tag) (t :: Tm1 tag) (as :: List (Arg1 tag)) ->
-    substArgs1 c s (substArgs1 j t as)
-        :~: substArgs1 j (substTm1 c s t) (substArgs1 (Succ c) (shiftTm1 j s) as)
-substSubstArgs1 _ _ _ _ _ [] = Refl
-substSubstArgs1 j c le s t (a : as) = case substSubstArg1 j c le s t a of
-    Refl -> case substSubstArgs1 j c le s t as of Refl -> Refl
 
 -- ---------------------------------------------------------------------------
 -- 6. Parameter substitution laws (for closed fallback @def@)

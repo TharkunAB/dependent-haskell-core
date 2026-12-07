@@ -298,6 +298,7 @@ import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import Data.Nat.Dependent.Properties (plusZero)
+import Data.Nat.Order.Dependent (addZeroR)
 import Data.Relation.Rewriting.Dependent (Star (..), StepTarget, starSingle, starTrans)
 import Data.Type.Equality (sym, trans, (:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..), cong)
@@ -351,16 +352,6 @@ and @linearEtaOmega = (\x. \y. x y) Omega@ lie in 'TierBCIW' (and 'TierSK').
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
 
-eqNatTrue :: foreach (m :: Nat) (n :: Nat) -> eqNat m n :~: True -> m :~: n
-eqNatTrue Zero Zero Refl = Refl
-eqNatTrue (Succ m) (Succ n) eq = case eqNatTrue m n eq of Refl -> Refl
-eqNatTrue Zero (Succ _) eq = case eq of {}
-eqNatTrue (Succ _) Zero eq = case eq of {}
-
-eqNatRefl :: foreach (n :: Nat) -> eqNat n n :~: True
-eqNatRefl Zero = Refl
-eqNatRefl (Succ n) = eqNatRefl n
-
 orBoolFalseL :: foreach (a :: Bool) (b :: Bool) -> orBool a b :~: False -> a :~: False
 orBoolFalseL False _ _ = Refl
 orBoolFalseL True _ eq = case eq of {}
@@ -368,14 +359,6 @@ orBoolFalseL True _ eq = case eq of {}
 orBoolFalseR :: foreach (a :: Bool) (b :: Bool) -> orBool a b :~: False -> b :~: False
 orBoolFalseR False _ eq = eq
 orBoolFalseR True _ eq = case eq of {}
-
-plusZeroEqL :: foreach (a :: Nat) (b :: Nat) -> plus a b :~: Zero -> a :~: Zero
-plusZeroEqL Zero _ _ = Refl
-plusZeroEqL (Succ _) _ eq = case eq of {}
-
-plusZeroEqR :: foreach (a :: Nat) (b :: Nat) -> plus a b :~: Zero -> b :~: Zero
-plusZeroEqR Zero _ eq = eq
-plusZeroEqR (Succ _) _ eq = case eq of {}
 
 --------------------------------------------------------------------------------
 -- Part 1: Resource discipline, combinator basis discipline, and completeness
@@ -925,9 +908,12 @@ countFreeHZeroFalse _ HK _ = Refl
 countFreeHZeroFalse _ HW _ = Refl
 countFreeHZeroFalse _ HS _ = Refl
 countFreeHZeroFalse c (HApp f a) eq =
-    case countFreeHZeroFalse c f (plusZeroEqL (countFreeH c f) (countFreeH c a) eq) of
-        Refl -> case countFreeHZeroFalse c a (plusZeroEqR (countFreeH c f) (countFreeH c a) eq) of
-            Refl -> Refl
+    let eqA :: countFreeH c a :~: Zero
+        eqA = addZeroR (countFreeH c f) eq
+     in case eqA of
+            Refl -> case plusZero (countFreeH c f) of
+                Refl -> case countFreeHZeroFalse c f eq of
+                    Refl -> case countFreeHZeroFalse c a eqA of Refl -> Refl
 
 countFreeHSuccTrue :: foreach (c :: Nat) (h :: HTerm) -> countFreeH c h :~: Succ n -> freeInH c h :~: True
 countFreeHSuccTrue c (HVar x) eq = case reveal (eqNat c x) of

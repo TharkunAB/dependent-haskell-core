@@ -130,7 +130,12 @@ substParamsList :: List Ty -> List Ty -> List Ty
 substParamsList _ [] = []
 substParamsList ts (u : us) = substParams ts u : substParamsList ts us
 
--- | Decide equality of natural numbers.
+{- | Decide equality of natural numbers.
+
+Keep this direct recursive definition local so 'decEqTy' and
+"DHCore.Check" stay inside the zero-assumption @DepImport@ subset used by
+@emit-iota.sh@ (without pulling @Data.Nat.Dependent.Properties.reflectsToDec@).
+-}
 decEqNat :: foreach (x :: Nat) (y :: Nat) -> Dec (x :~: y)
 decEqNat Zero Zero = Yes Refl
 decEqNat Zero (Succ _) = No (\case {})

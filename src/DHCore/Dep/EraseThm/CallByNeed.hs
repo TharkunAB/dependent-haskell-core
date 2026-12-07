@@ -99,12 +99,14 @@ module DHCore.Dep.EraseThm.CallByNeed (
     needStepTarget,
 ) where
 
-import DHCore.Arith (LE (..), LTNat, leTrans, ltLeTrans, thickShiftVar)
+import DHCore.Arith (LE (..), LTNat, leTrans, ltLeTrans, thickEq)
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (
     shiftInstRTerm,
     shiftInstRTerms,
     shiftShiftRTerm,
+    shiftSubstRTerm,
+    substShiftRTerm,
     substShiftRTerms,
     substSubstRTerm,
     substSubstRTerms,
@@ -118,7 +120,8 @@ import DHCore.Dep.Syntax (SlotTag (..))
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Order.Dependent (leRefl, ltSuccToLe, notLtZero)
+import Data.Nat.Dependent.Properties (plusAssoc, plusComm, plusSucc, plusZero)
+import Data.Nat.Order.Dependent (leAddL, leRefl, ltAddR, ltSuccToLe, notLtZero)
 import Data.Relation.Rewriting.Dependent (Star (..), starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -173,30 +176,6 @@ shiftN :: Nat -> RTerm -> RTerm
 shiftN Zero e = e
 shiftN (Succ n) e = shiftRTerm Zero (shiftN n e)
 
--- | Canceling one shift with a substitution at the same cutoff.
-substShiftRTerm :: foreach (c :: Nat) (s :: RTerm) (t :: RTerm) -> substRTerm c s (shiftRTerm c t) :~: t
-substShiftRTerm c _ (RVar x) = case thickShiftVar c x of Refl -> Refl
-substShiftRTerm c s (RLam b) = case substShiftRTerm (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
-substShiftRTerm c s (RApp f a) = case substShiftRTerm c s f of
-    Refl -> case substShiftRTerm c s a of Refl -> Refl
-substShiftRTerm c s (RBox b) = case substShiftRTerm (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
-substShiftRTerm c s (RUnbox e) = case substShiftRTerm c s e of Refl -> Refl
-substShiftRTerm c s (RCoLam b) = case substShiftRTerm (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
-substShiftRTerm c s (RCoApp e) = case substShiftRTerm c s e of Refl -> Refl
-substShiftRTerm c s (RCon _ _ _ es) = case substShiftRTerms c s es of Refl -> Refl
-substShiftRTerm c s (RCase e alts) = case substShiftRTerm c s e of
-    Refl -> case substShiftRTerms c s alts of Refl -> Refl
-substShiftRTerm c s (RCaseR e alts) = case substShiftRTerm c s e of
-    Refl -> case substShiftRTerms c s alts of Refl -> Refl
-substShiftRTerm c s (RLet e b) = case substShiftRTerm c s e of
-    Refl -> case substShiftRTerm (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
-substShiftRTerm c s (RFix e) = case substShiftRTerm (Succ c) (shiftRTerm Zero s) e of Refl -> Refl
-substShiftRTerm c s (RCaseLit e _ arms def) = case substShiftRTerm c s e of
-    Refl -> case substShiftRTerms (Succ c) (shiftRTerm Zero s) arms of
-        Refl -> case substShiftRTerm (Succ c) (shiftRTerm Zero s) def of Refl -> Refl
-substShiftRTerm _ _ (RLit _) = Refl
-substShiftRTerm _ _ RAbsurd = Refl
-
 -- | Adding one shift at the top of @shiftN c e@ equals shifting at cutoff @c@.
 shiftNTop :: foreach (c :: Nat) (e :: RTerm) -> shiftN (Succ c) e :~: shiftRTerm c (shiftN c e)
 shiftNTop Zero _ = Refl
@@ -215,75 +194,6 @@ shiftSubstRTerm0 ::
     foreach (c :: Nat) (s :: RTerm) (t :: RTerm) ->
     substRTerm (Succ c) (shiftRTerm Zero s) (shiftRTerm Zero t) :~: shiftRTerm Zero (substRTerm c s t)
 shiftSubstRTerm0 c s t = shiftSubstRTerm Zero c LEZero s t
-
-maybeShiftVar :: Nat -> Maybe Nat -> Maybe Nat
-maybeShiftVar _ Nothing = Nothing
-maybeShiftVar i (Just y) = Just (shiftVar i y)
-
-thickShiftAbove ::
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (v :: Nat) ->
-    thick (Succ c) (shiftVar i v) :~: maybeShiftVar i (thick c v)
-thickShiftAbove Zero Zero LEZero Zero = Refl
-thickShiftAbove Zero Zero LEZero (Succ _) = Refl
-thickShiftAbove Zero (Succ _) LEZero Zero = Refl
-thickShiftAbove Zero (Succ c') LEZero (Succ v') = case thick c' v' of
-    Nothing -> Refl
-    Just _ -> Refl
-thickShiftAbove (Succ _) (Succ _) (LESucc _) Zero = Refl
-thickShiftAbove (Succ i') (Succ c') (LESucc le') (Succ v') =
-    case thickShiftAbove i' c' le' v' of
-        Refl -> case thick c' v' of
-            Nothing -> Refl
-            Just _ -> Refl
-
--- | General 'shiftSubstRTerm' for @i <= c@.
-shiftSubstRTerm ::
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (s :: RTerm) (t :: RTerm) ->
-    substRTerm (Succ c) (shiftRTerm i s) (shiftRTerm i t) :~: shiftRTerm i (substRTerm c s t)
-shiftSubstRTerm i c le _ (RVar x) =
-    case thickShiftAbove i c le x of
-        Refl -> case thick c x of
-            Nothing -> Refl
-            Just _ -> Refl
-shiftSubstRTerm i c le s (RLam b) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) b of Refl -> Refl
-shiftSubstRTerm i c le s (RApp f a) = case shiftSubstRTerm i c le s f of
-    Refl -> case shiftSubstRTerm i c le s a of Refl -> Refl
-shiftSubstRTerm i c le s (RBox b) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) b of Refl -> Refl
-shiftSubstRTerm i c le s (RUnbox e) = case shiftSubstRTerm i c le s e of Refl -> Refl
-shiftSubstRTerm i c le s (RCoLam b) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) b of Refl -> Refl
-shiftSubstRTerm i c le s (RCoApp e) = case shiftSubstRTerm i c le s e of Refl -> Refl
-shiftSubstRTerm i c le s (RCon _ _ _ es) = case shiftSubstRTerms i c le s es of Refl -> Refl
-shiftSubstRTerm i c le s (RCase e alts) = case shiftSubstRTerm i c le s e of
-    Refl -> case shiftSubstRTerms i c le s alts of Refl -> Refl
-shiftSubstRTerm i c le s (RCaseR e alts) = case shiftSubstRTerm i c le s e of
-    Refl -> case shiftSubstRTerms i c le s alts of Refl -> Refl
-shiftSubstRTerm i c le s (RLet e b) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm i c le s e of
-        Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) b of Refl -> Refl
-shiftSubstRTerm i c le s (RFix e) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) e of Refl -> Refl
-shiftSubstRTerm i c le s (RCaseLit e _ arms def) = case shiftShiftRTerm @Zero @i LEZero s of
-    Refl -> case shiftSubstRTerm i c le s e of
-        Refl -> case shiftSubstRTerms (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) arms of
-            Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) def of Refl -> Refl
-shiftSubstRTerm _ _ _ _ (RLit _) = Refl
-shiftSubstRTerm _ _ _ _ RAbsurd = Refl
-
-shiftSubstRTerms ::
-    foreach (i :: Nat) (c :: Nat) ->
-    LE i c ->
-    foreach (s :: RTerm) (es :: List RTerm) ->
-    substRTerms (Succ c) (shiftRTerm i s) (shiftRTerms i es) :~: shiftRTerms i (substRTerms c s es)
-shiftSubstRTerms _ _ _ _ [] = Refl
-shiftSubstRTerms i c le s (e : es) = case shiftSubstRTerm i c le s e of
-    Refl -> case shiftSubstRTerms i c le s es of Refl -> Refl
 
 -- | Eliminate all shared 'RLet' bindings by call-by-name substitution.
 flatten :: RTerm -> RTerm
@@ -1105,18 +1015,17 @@ derefFieldAt c fv (NFAfterPrim _ rest) h1 h2 eq = case derefFieldAt c fv rest h1
 derefFieldAt c fv (NFAfterLazy _ rest) h1 h2 eq = case derefFieldAt c fv rest h1 h2 eq of Refl -> Refl
 derefFieldAt c fv (NFAfterErased rest) h1 h2 eq = derefFieldAt c fv rest h1 h2 eq
 
--- | Helper: @plus c Zero == c@ and @plus c (Succ d) == Succ (plus c d)@.
+-- | Right identity of 'plus', re-exported from @dependent-base@.
 plusZeroR :: foreach (c :: Nat) -> plus c Zero :~: c
-plusZeroR Zero = Refl
-plusZeroR (Succ c) = case plusZeroR c of Refl -> Refl
+plusZeroR = plusZero
 
+-- | Right successor law of 'plus', re-exported from @dependent-base@.
 plusSuccR :: foreach (c :: Nat) (d :: Nat) -> plus c (Succ d) :~: Succ (plus c d)
-plusSuccR Zero _ = Refl
-plusSuccR (Succ c) d = case plusSuccR c d of Refl -> Refl
+plusSuccR = plusSucc
 
+-- | Self-thickening returns 'Nothing', re-exported from @dependent-math@.
 thickSame :: foreach (n :: Nat) -> thick n n :~: Nothing
-thickSame Zero = Refl
-thickSame (Succ n) = case thickSame n of Refl -> Refl
+thickSame = thickEq
 
 -- | Dereferencing a shared binding anywhere in 'NeedCtx' preserves 'flatten' exactly.
 derefCtxAt ::
@@ -1840,23 +1749,6 @@ heapLetSize :: List RTerm -> Nat
 heapLetSize [] = Zero
 heapLetSize (r : hs) = plus (letSize r) (heapLetSize hs)
 
-plusComm :: foreach (a :: Nat) (b :: Nat) -> plus a b :~: plus b a
-plusComm Zero b = case plusZeroR b of Refl -> Refl
-plusComm (Succ a) b = case plusSuccR b a of
-    Refl -> case plusComm a b of Refl -> Refl
-
-plusAssoc :: foreach (a :: Nat) (b :: Nat) (c :: Nat) -> plus (plus a b) c :~: plus a (plus b c)
-plusAssoc Zero _ _ = Refl
-plusAssoc (Succ a) b c = case plusAssoc a b c of Refl -> Refl
-
-lePlusL :: foreach (a :: Nat) (b :: Nat) -> LE b (plus a b)
-lePlusL Zero b = leRefl b
-lePlusL (Succ a) b = leTrans (lePlusL a b) (leSucc (plus a b))
-  where
-    leSucc :: foreach (x :: Nat) -> LE x (Succ x)
-    leSucc Zero = LEZero
-    leSucc (Succ x) = LESucc (leSucc x)
-
 letSizePos :: foreach (e :: RTerm) -> LTNat Zero (letSize e)
 letSizePos (RLet _ _) = LESucc LEZero
 letSizePos (RVar _) = LESucc LEZero
@@ -1875,8 +1767,7 @@ letSizePos (RLit _) = LESucc LEZero
 letSizePos RAbsurd = LESucc LEZero
 
 ltPlusPos :: foreach (a :: Nat) (b :: Nat) -> LTNat Zero b -> LTNat a (plus a b)
-ltPlusPos Zero _ lt = lt
-ltPlusPos (Succ a) b lt = LESucc (ltPlusPos a b lt)
+ltPlusPos a _ = ltAddR a
 
 -- | Track size inequality directly on 'WrappedCtx'.
 data WrappedCtxB (hs :: List RTerm) (i :: Nat) (core :: RTerm) (z :: RTerm) where
@@ -1902,7 +1793,7 @@ wrapAtBound (w : hs) (Succ i) q rq (HeapThere at) =
     case plusSuccR i (ctxDepth q) of
         Refl -> case wrapAtBound hs i (NCLet w q) (NCRLet rq) at of
             WrappedCtxB (Is tl) (Is rhs) q' rq' eq1 eq2 le ->
-                WrappedCtxB (Is tl) (Is rhs) q' rq' eq1 eq2 (leTrans le (lePlusL (letSize w) (heapLetSize hs)))
+                WrappedCtxB (Is tl) (Is rhs) q' rq' eq1 eq2 (leTrans le (leAddL (letSize w) (heapLetSize hs)))
 
 -- | Bound-indexed resolution of a demanded heap binding @rhs@ in suffix @tl@.
 resolveDemandedBound ::

@@ -193,6 +193,7 @@ import DHCore.Dep.Sig (Is (..))
 import Data.Decision (Iff (..), Void, absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent.Properties (eqNatRefl)
 import Data.Relation.Rewriting.Dependent (
     Join (..),
     Star (..),
@@ -227,10 +228,6 @@ reduction via two directions:
 --------------------------------------------------------------------------------
 -- Part 1: Decidable equality on CombOp and basis membership
 --------------------------------------------------------------------------------
-
-eqNatRefl :: foreach (n :: Nat) -> eqNat n n :~: True
-eqNatRefl Zero = Refl
-eqNatRefl (Succ n) = eqNatRefl n
 
 data EqNatDec (m :: Nat) (n :: Nat) where
     EqNatYes :: m :~: n -> eqNat m n :~: True -> EqNatDec m n

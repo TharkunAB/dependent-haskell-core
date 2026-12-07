@@ -136,6 +136,7 @@ import DHCore.Dep.Hilbert.LFSyntax (
 import DHCore.Dep.Hilbert.Syntax (Form (..), andBool (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..))
+import Data.Nat.Dependent.Properties (eqNatSound)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -157,12 +158,6 @@ axioms and zero fuel leaks in the public theorem 'checkLFObjSound'.
 
 reveal :: foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
-
-eqNatSound :: foreach (x :: Nat) (y :: Nat) -> eqNat x y :~: True -> x :~: y
-eqNatSound Zero Zero _ = Refl
-eqNatSound (Succ x) (Succ y) eq = case eqNatSound x y eq of Refl -> Refl
-eqNatSound Zero (Succ _) eq = case eq of {}
-eqNatSound (Succ _) Zero eq = case eq of {}
 
 andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
 andBoolSound True True _ = (Refl, Refl)

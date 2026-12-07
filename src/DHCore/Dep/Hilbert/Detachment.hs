@@ -103,7 +103,18 @@ import DHCore.Dep.Hilbert.Syntax (
 import DHCore.Dep.Sig (Is (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..), eqNat (..), maxNat (..), plus (..))
-import Data.Nat.Dependent.Properties (eqNatRefl, invLESucc, leRefl, leSuccR, leTrans)
+import Data.Nat.Dependent.Properties (
+    eqNatFalseNeq,
+    eqNatLTFalse,
+    eqNatPlusL,
+    eqNatRefl,
+    eqNatSound,
+    invLESucc,
+    leRefl,
+    leSuccR,
+    leTrans,
+ )
+import Data.Nat.Order.Dependent (maxNatLeL, maxNatLeR)
 import Data.Type.Equality (sym, trans, (:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..), cong)
 import Data.Void (Void, absurd)
@@ -137,14 +148,9 @@ reveal x = Reveal x Refl
 -- Part 1: Natural-number, boolean, and formula equality helpers
 --------------------------------------------------------------------------------
 
--- | @eqNat x y == True@ implies @x == y@.
+-- | @eqNat x y == True@ implies @x == y@, re-exported from @dependent-base@.
 eqNatTrue :: foreach (x :: Nat) (y :: Nat) -> eqNat x y :~: True -> x :~: y
-eqNatTrue Zero Zero Refl = Refl
-eqNatTrue (Succ x) (Succ y) eq = cong Succ (eqNatTrue x y eq)
-
--- | @eqNat x y == False@ refutes @x == y@.
-eqNatFalseNeq :: foreach (x :: Nat) (y :: Nat) -> eqNat x y :~: False -> x :~: y -> Void
-eqNatFalseNeq x _ eqF Refl = case trans (sym (eqNatRefl x)) eqF of {}
+eqNatTrue = eqNatSound
 
 -- | 'eqForm' is sound with respect to propositional equality.
 eqFormSound :: foreach (a :: Form) (b :: Form) -> eqForm a b :~: True -> a :~: b
@@ -776,20 +782,6 @@ unifyMGUComplete a b s' eqU =
 -- Part 5: Disjoint substitution combination and Condensed Detachment (Rule D)
 --------------------------------------------------------------------------------
 
-ltNatNeq :: foreach (x :: Nat) (y :: Nat) -> LTNat x y -> eqNat x y :~: False
-ltNatNeq Zero (Succ _) (LESucc LEZero) = Refl
-ltNatNeq (Succ x) (Succ y) (LESucc lt) = ltNatNeq x y lt
-
-leMaxL :: foreach (m :: Nat) (n :: Nat) -> LE m (maxNat m n)
-leMaxL Zero _ = LEZero
-leMaxL (Succ m) Zero = leRefl (Succ m)
-leMaxL (Succ m) (Succ n) = LESucc (leMaxL m n)
-
-leMaxR :: foreach (m :: Nat) (n :: Nat) -> LE n (maxNat m n)
-leMaxR Zero n = leRefl n
-leMaxR (Succ _) Zero = LEZero
-leMaxR (Succ m) (Succ n) = LESucc (leMaxR m n)
-
 lookupBindBelowHit ::
     foreach (k :: Nat) (x :: Nat) (s1 :: FSubst) (tailS :: FSubst) ->
     LTNat x k ->
@@ -817,13 +809,9 @@ lookupBindBelowMiss ::
     lookupFSubst (bindBelow k s1 tailS) x :~: lookupFSubst tailS x
 lookupBindBelowMiss Zero _ _ _ LEZero = Refl
 lookupBindBelowMiss (Succ i) x s1 tailS le =
-    case ltNatNeq i x le of
+    case eqNatLTFalse i x le of
         eqF -> case eqF of
             Refl -> lookupBindBelowMiss i x s1 tailS (leTrans (leSuccR (leRefl i)) le)
-
-eqNatPlusL :: foreach (k :: Nat) (a :: Nat) (b :: Nat) -> eqNat (plus k a) (plus k b) :~: eqNat a b
-eqNatPlusL Zero _ _ = Refl
-eqNatPlusL (Succ k) a b = eqNatPlusL k a b
 
 lookupBindShiftedHit ::
     foreach (k :: Nat) (m :: Nat) (j :: Nat) (s2 :: FSubst) ->
@@ -852,8 +840,8 @@ applyCombLeft ::
     applyFSubst (combSubst k m s1 s2) f :~: applyFSubst s1 f
 applyCombLeft k m s1 s2 (FAtom x) le = lookupBindBelowHit k x s1 (bindShifted k m s2) le
 applyCombLeft k m s1 s2 (FArr a b) le =
-    let eqA = applyCombLeft k m s1 s2 a (leTrans (leMaxL (maxAtomForm a) (maxAtomForm b)) le)
-        eqB = applyCombLeft k m s1 s2 b (leTrans (leMaxR (maxAtomForm a) (maxAtomForm b)) le)
+    let eqA = applyCombLeft k m s1 s2 a (leTrans (maxNatLeL (maxAtomForm a) (maxAtomForm b)) le)
+        eqB = applyCombLeft k m s1 s2 b (leTrans (maxNatLeR (maxAtomForm a) (maxAtomForm b)) le)
      in case eqA of
             Refl -> case eqB of
                 Refl -> Refl
@@ -868,8 +856,8 @@ applyCombRight k m s1 s2 (FAtom x) le =
         (lookupBindBelowMiss k (plus k x) s1 (bindShifted k m s2) (lePlusL k x))
         (lookupBindShiftedHit k m x s2 le)
 applyCombRight k m s1 s2 (FArr a b) le =
-    let eqA = applyCombRight k m s1 s2 a (leTrans (leMaxL (maxAtomForm a) (maxAtomForm b)) le)
-        eqB = applyCombRight k m s1 s2 b (leTrans (leMaxR (maxAtomForm a) (maxAtomForm b)) le)
+    let eqA = applyCombRight k m s1 s2 a (leTrans (maxNatLeL (maxAtomForm a) (maxAtomForm b)) le)
+        eqB = applyCombRight k m s1 s2 b (leTrans (maxNatLeR (maxAtomForm a) (maxAtomForm b)) le)
      in case eqA of
             Refl -> case eqB of
                 Refl -> Refl
@@ -879,7 +867,7 @@ occursShiftAbove ::
     foreach (k :: Nat) (x :: Nat) (f :: Form) ->
     LTNat x k ->
     occursForm x (shiftForm k f) :~: False
-occursShiftAbove k x (FAtom y) lt = ltNatNeq x (plus k y) (leTrans lt (lePlusL k y))
+occursShiftAbove k x (FAtom y) lt = eqNatLTFalse x (plus k y) (leTrans lt (lePlusL k y))
 occursShiftAbove k x (FArr a b) lt =
     case occursShiftAbove k x a lt of
         Refl -> occursShiftAbove k x b lt
@@ -939,8 +927,8 @@ condensedDetachPrincipal ::
     applyFSubst s1 a :~: applyFSubst s2 minF ->
     DetachResult (FArr a b) minF (applyFSubst s1 b)
 condensedDetachPrincipal a b minF s1 s2 eqInst =
-    let eqLeftA = applyCombLeft (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2 a (leMaxL (maxAtomForm a) (maxAtomForm b))
-        eqLeftB = applyCombLeft (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2 b (leMaxR (maxAtomForm a) (maxAtomForm b))
+    let eqLeftA = applyCombLeft (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2 a (maxNatLeL (maxAtomForm a) (maxAtomForm b))
+        eqLeftB = applyCombLeft (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2 b (maxNatLeR (maxAtomForm a) (maxAtomForm b))
         eqRightMin = applyCombRight (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2 minF (leRefl (maxAtomForm minF))
         eqUnify = trans eqLeftA (trans eqInst (sym eqRightMin))
      in case unifyMGUComplete a (shiftForm (maxAtomForm (FArr a b)) minF) (combSubst (maxAtomForm (FArr a b)) (maxAtomForm minF) s1 s2) eqUnify of
