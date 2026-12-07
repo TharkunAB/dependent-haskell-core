@@ -5,11 +5,12 @@
 -- | Transport a package payload using the universal premise of existential congruence.
 module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), pushedPackageTypingOpen (..), pushedPackageTyping (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Complete (rClosedAllSameKind)
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
-import DHCore.Dep.Lemmas (substShiftTy (..))
+import DHCore.Dep.Lemmas (shiftShiftTy, substShiftTy (..))
 import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWkKind, relWkRCo)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
@@ -78,15 +79,15 @@ transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 
             SKUnboxed -> case wk of {}
             SKTy ->
                 let rev = RCoSym co
-                    w2 = TTm (ECast (unreflect w) (CoSym (CoAllDom rev)))
-                    kw2 = KTm (castIndex wk (unreflectTyping [] w kw) (CSym (CAllDom (RCSym dc)))) Refl
+                    w2 = TTm (ECast (unreflect w) (CoSym (CoKindDom (KCoAllDom rev))))
+                    kw2 = KTm (castIndex wk (unreflectTyping [] w kw) (CSym (CKindDom (KCAllDom (RCSym dc))))) Refl
                  in castPayload sig k2 b2 w2 e (RCoSym (RCoInstK rev w)) kb kw2 de (RCSym (RCInstK (RCSym dc) kw))
             SKFun ->
                 let rev = RCoSym co
-                 in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKFun kw (RCSym dc)) de (RCSym (RCInstArr SHKFun (RCSym dc) kw))
+                 in castPayload sig k2 b2 (TCast w (KCoSym (KCoAllDom rev))) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKFun kw (KCSym (KCAllDom (RCSym dc)))) de (RCSym (RCInstArr SHKFun (RCSym dc) kw))
             SKCoFun ->
                 let rev = RCoSym co
-                 in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKCoFun kw (RCSym dc)) de (RCSym (RCInstArr SHKCoFun (RCSym dc) kw))
+                 in castPayload sig k2 b2 (TCast w (KCoSym (KCoAllDom rev))) e (RCoSym (RCoInstArr rev w)) kb (KCast SHKCoFun kw (KCSym (KCAllDom (RCSym dc)))) de (RCSym (RCInstArr SHKCoFun (RCSym dc) kw))
 
 {- | Transport an unchanged lifted payload when a nominal coercion changes
 the matchability of the witness function kind.
@@ -101,21 +102,27 @@ transportFunFlag ::
     HasKind sig [] w (KFun m1 a b) ->
     HasType sig [] e r ->
     PackageView sig (KFun m2 a b) (shiftTy Zero r) e
-transportFunFlag sig m1 m2 flagCo a b r w e ws df kr kl kh kw de = case substShiftTy Zero (typeRepl w) r of
-    Refl ->
-        transportScoped
-            sig
-            (KFun m1 a b)
-            (KFun m2 a b)
-            (shiftTy Zero r)
-            (RCoSub (CoAllFunFlag (TTm (EMatch Unmatchable)) flagCo a b r))
-            w
-            e
-            ws
-            (RCSub (CAllFunFlag df kr kl kh))
-            kh
-            kw
-            de
+transportFunFlag sig m1 m2 flagCo a b r w e ws df _ (KAll kmf wk1@(WfKFun km1 wka wkb trk) kb1) kh@(KAll _ wk2@(WfKFun km2 _ _ _) _) kw de =
+    let kco = KCoFunK flagCo (KCoRefl a) (KCoRefl b)
+        dkco = KCFun (sameKindTagRefl a) df km1 km2 KCRefl wka wka wkb wkb trk trk KCRefl
+        co = CoAllD (CoRefl (TTm (EMatch Unmatchable))) kco (CoRefl (shiftTy Zero r))
+     in case substShiftTy Zero (typeRepl w) r of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero Zero) r of
+                Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m1 a b) kco)) (shiftTy Zero r) of
+                    Refl ->
+                        transportScoped
+                            sig
+                            (KFun m1 a b)
+                            (KFun m2 a b)
+                            (shiftTy Zero r)
+                            (RCoSub co)
+                            w
+                            e
+                            ws
+                            (RCSub (CAllD SKFun CRefl kmf kmf dkco wk1 wk2 kb1 kb1 CRefl))
+                            kh
+                            kw
+                            de
 
 {- | Transport a payload whose schema applies the witness to an outer argument.
 The function can change representationally. Its argument changes nominally.
@@ -203,9 +210,9 @@ knownPackWitnessOpen g (KTy _) w _ wk SKTy kw dc =
     let wkRel = case wk of
             WfKPrimIndex -> WfKPrimIndex
             WfKTy ka -> WfKTy (relWkKind g ka)
-     in KTm (castIndex wkRel (unreflectTyping g w kw) (CAllDom (relWkRCo g dc))) Refl
-knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (RCSym dc)
-knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (RCSym dc)
+     in KTm (castIndex wkRel (unreflectTyping g w kw) (CKindDom (KCAllDom (relWkRCo g dc)))) Refl
+knownPackWitnessOpen _ (KFun _ _ _) _ _ _ SKFun kw dc = KCast SHKFun kw (KCAllDom dc)
+knownPackWitnessOpen _ (KCoFun _ _ _) _ _ _ SKCoFun kw dc = KCast SHKCoFun kw (KCAllDom dc)
 
 {- | Open a cast of a concrete package WHNF at the target of an arbitrary
 closed representational coercion. Each suspended payload erases to the

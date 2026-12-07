@@ -42,6 +42,7 @@ module DHCore.Dep.Typing (
     shiftHigherKind (..),
     substHigherKind (..),
     SameHigherKind (..),
+    symSameHigherKind (..),
     shiftSameHigherKind (..),
     substSameHigherKind (..),
     declKindTRK (..),
@@ -56,6 +57,7 @@ module DHCore.Dep.Typing (
     HasKind (..),
     KArgs (..),
     KFields (..),
+    KCoHas (..),
     CoHas (..),
     CoArgs (..),
     SlotAt (..),
@@ -101,6 +103,9 @@ module DHCore.Dep.Typing (
     Apart (..),
     SameKindTag (..),
     sameKindTagDec (..),
+    sameKindTagRefl (..),
+    typeRetKindAdjust (..),
+    typeRetKindInstCo (..),
     shiftSameKindTag (..),
     substSameKindTag (..),
     LamValue (..),
@@ -122,7 +127,7 @@ module DHCore.Dep.Typing (
     StepsTo,
 ) where
 
-import DHCore.Dep.AlmostDevoid (DevoidCo (..))
+import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
 import DHCore.Dep.Ends (
     applyOrd (..),
     conPushTy (..),
@@ -362,6 +367,11 @@ data SameHigherKind k1 k2 where
     SHKFun :: SameHigherKind (KFun m1 k1a k1b) (KFun m2 k2a k2b)
     SHKCoFun :: SameHigherKind (KCoFun t1 s1 k1) (KCoFun t2 s2 k2)
 
+-- | Symmetry of 'SameHigherKind'.
+symSameHigherKind :: SameHigherKind k1 k2 -> SameHigherKind k2 k1
+symSameHigherKind SHKFun = SHKFun
+symSameHigherKind SHKCoFun = SHKCoFun
+
 -- | Shifting preserves 'SameHigherKind'.
 shiftSameHigherKind :: forall (c :: Nat) k1 k2. SameHigherKind k1 k2 -> SameHigherKind (shiftKind c k1) (shiftKind c k2)
 shiftSameHigherKind SHKFun = SHKFun
@@ -400,7 +410,7 @@ data WfKind sig g k where
     WfKPrimIndex :: WfKind sig g (KTy (TPrim p))
     WfKTy :: HasKind sig g a KType -> WfKind sig g (KTy a)
     WfKFun :: HasKind sig g m (KTy TMatchability) -> WfKind sig g k1 -> WfKind sig (EType k1 : g) k2 -> TypeRetKind k2 -> WfKind sig g (KFun m k1 k2)
-    WfKCoFun :: HasKind sig g t1 k -> HasKind sig g t2 k -> WfKind sig (ECoer t1 t2 : g) k2 -> TypeRetKind k2 -> WfKind sig g (KCoFun t1 t2 k2)
+    WfKCoFun :: HasKind sig g t1 k1 -> HasKind sig g t2 k2 -> WfKind sig (ECoer t1 t2 : g) k -> TypeRetKind k -> WfKind sig g (KCoFun t1 t2 k)
 
 {- | Kinding. See Note [Expressions in types and their kinds]. The domain of
 a dependent function type has kind 'KType'.
@@ -421,8 +431,8 @@ data HasKind sig g t k where
     KExists :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TExists flag k b) KType
     KPi :: mkRetFun vis a b :~: TPi vis a b -> HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi vis a b) KType
     KCoArr ::
-        HasKind sig g t1 k ->
-        HasKind sig g t2 k ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
     KCoArrR ::
@@ -443,9 +453,9 @@ data HasKind sig g t k where
         HasKind sig g (TCApp f co) (substKind Zero (coerRepl co) k)
     KCast ::
         SameHigherKind k1 k2 ->
-        HasKind sig g t k2 ->
-        RCoHas sig g rco (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
-        HasKind sig g (TCast t rco) k1
+        HasKind sig g t k1 ->
+        KCoHas sig g kco k1 k2 ->
+        HasKind sig g (TCast t kco) k2
     KPro ::
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
@@ -474,6 +484,59 @@ data KFields sig g fs fts env where
         HasKind sig g t (KTy (substParamsD Zero env ft)) ->
         KFields sig g fs fts (ArgTy t : env) ->
         KFields sig g (t : fs) (ft : fts) env
+
+-- | First-order kind coercions: @KCoHas sig g kco k1 k2@ shows @k1 ~ k2@.
+type KCoHas :: Sig -> List Entry -> KCo -> Kind -> Kind -> Type
+data KCoHas sig g kco k1 k2 where
+    KCRefl :: KCoHas sig g (KCoRefl k) k k
+    KCSym :: KCoHas sig g kc k1 k2 -> KCoHas sig g (KCoSym kc) k2 k1
+    KCTrans :: KCoHas sig g kc1 k1 k2 -> KCoHas sig g kc2 k2 k3 -> KCoHas sig g (KCoTrans kc1 kc2) k1 k3
+    KCTy ::
+        WfKind sig g (KTy a1) ->
+        WfKind sig g (KTy a2) ->
+        CoHas sig g co a1 a2 ->
+        KCoHas sig g (KCoTy co) (KTy a1) (KTy a2)
+    KCFun ::
+        SameKindTag k1a k2a ->
+        CoHas sig g cm m1 m2 ->
+        HasKind sig g m1 (KTy TMatchability) ->
+        HasKind sig g m2 (KTy TMatchability) ->
+        KCoHas sig g kc1 k1a k2a ->
+        WfKind sig g k1a ->
+        WfKind sig g k2a ->
+        WfKind sig (EType k1a : g) k1b ->
+        WfKind sig (EType k1a : g) k2b ->
+        TypeRetKind k1b ->
+        TypeRetKind k2b ->
+        KCoHas sig (EType k1a : g) kc2 k1b k2b ->
+        KCoHas
+            sig
+            g
+            (KCoFunK cm kc1 kc2)
+            (KFun m1 k1a k1b)
+            (KFun m2 k2a (adjustFunBody k1a kc1 k2b))
+    KCCoFun ::
+        HasKind sig g t1 k1 ->
+        HasKind sig g s1 k1' ->
+        HasKind sig g t2 k2 ->
+        HasKind sig g s2 k2' ->
+        WfKind sig (ECoer t1 s1 : g) kb1 ->
+        WfKind sig (ECoer t1 s1 : g) kb2 ->
+        TypeRetKind kb1 ->
+        TypeRetKind kb2 ->
+        CoHas sig g e1 t1 t2 ->
+        CoHas sig g e2 s1 s2 ->
+        KCoHas sig (ECoer t1 s1 : g) kc kb1 kb2 ->
+        DevoidKCo (True : []) kc ->
+        KCoHas
+            sig
+            g
+            (KCoCoFun e1 e2 kc)
+            (KCoFun t1 s1 kb1)
+            (KCoFun t2 s2 (instKindCo (shiftKind (Succ Zero) kb2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
+    KCAllDom ::
+        RCoHas sig g rco (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
+        KCoHas sig g (KCoAllDom rco) k1 k2
 
 {- Note [Existential congruence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -512,13 +575,13 @@ data CoHas sig g co t1 t2 where
     CApp ::
         CoHas sig g c1 f1 f2 ->
         CoHas sig g c2 a1 a2 ->
-        HasKind sig g (TApp f1 a1) k ->
-        HasKind sig g (TApp f2 a2) k ->
+        HasKind sig g (TApp f1 a1) k1 ->
+        HasKind sig g (TApp f2 a2) k2 ->
         CoHas sig g (CoApp c1 c2) (TApp f1 a1) (TApp f2 a2)
     CCApp ::
         CoHas sig g c0 f1 f2 ->
-        HasKind sig g (TCApp f1 c1) k ->
-        HasKind sig g (TCApp f2 c2) k ->
+        HasKind sig g (TCApp f1 c1) k1 ->
+        HasKind sig g (TCApp f2 c2) k2 ->
         CoHas sig g (CoCApp c0 c1 c2) (TCApp f1 c1) (TCApp f2 c2)
     CAppL :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
     CAppR :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
@@ -562,28 +625,28 @@ data CoHas sig g co t1 t2 where
         CoHas sig g c1 a1 a2 ->
         CoHas sig g c2 b1 b2 ->
         CoHas sig g (CoArr mf c1 c2) (TArr mf a1 b1) (TArr mf a2 b2)
-    CAllFunBody ::
-        CoHas sig g fc m1 m2 ->
-        HasKind sig g (TAll mf (KFun m1 a b) r) KType ->
-        HasKind sig g (TAll mf (KFun m2 a b) (AdjustedBody (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r)) KType ->
-        CoHas sig g (CoAllFunBody mf fc a b r) (TAll mf (KFun m1 a b) r) (TAll mf (KFun m2 a b) (AdjustedBody (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r))
-    CAllIndexDom ::
-        CoHas sig g dc a1 a2 ->
-        HasKind sig g r KType ->
-        HasKind sig g (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) KType ->
-        HasKind sig g (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r)) KType ->
-        CoHas sig g (CoAllIndexDom mf m dc r) (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r))
-    CAllFunFlag ::
-        CoHas sig g fc m1 m2 ->
-        HasKind sig g r KType ->
-        HasKind sig g (TAll mf (KFun m1 a b) (shiftTy Zero r)) KType ->
-        HasKind sig g (TAll mf (KFun m2 a b) (shiftTy Zero r)) KType ->
-        CoHas sig g (CoAllFunFlag mf fc a b r) (TAll mf (KFun m1 a b) (shiftTy Zero r)) (TAll mf (KFun m2 a b) (shiftTy Zero r))
     CAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
         CoHas sig (EType k : g) c b1 b2 ->
         CoHas sig g (CoAll mf k c) (TAll mf k b1) (TAll mf k b2)
+    CAllD ::
+        SameKindTag k1 k2 ->
+        CoHas sig g cm mf1 mf2 ->
+        HasKind sig g mf1 (KTy TMatchability) ->
+        HasKind sig g mf2 (KTy TMatchability) ->
+        KCoHas sig g kco k1 k2 ->
+        WfKind sig g k1 ->
+        WfKind sig g k2 ->
+        HasKind sig (EType k1 : g) b1 KType ->
+        HasKind sig (EType k1 : g) b2 KType ->
+        CoHas sig (EType k1 : g) cb b1 b2 ->
+        CoHas
+            sig
+            g
+            (CoAllD cm kco cb)
+            (TAll mf1 k1 b1)
+            (TAll mf2 k2 (adjustAllBody k1 kco b2))
     CExists ::
         CoHas sig g c (TAll (TTm (EMatch Unmatchable)) k1 b1) (TAll (TTm (EMatch Unmatchable)) k2 b2) ->
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k1 b1) KType ->
@@ -611,10 +674,10 @@ data CoHas sig g co t1 t2 where
             (mkRetFun vl a1 b1)
             (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
     CCoArr ::
-        HasKind sig g t1 k ->
-        HasKind sig g s1 k ->
-        HasKind sig g t2 k ->
-        HasKind sig g s2 k ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g s1 k1' ->
+        HasKind sig g t2 k2 ->
+        HasKind sig g s2 k2' ->
         HasKind sig (ECoer t1 s1 : g) b1 KType ->
         HasKind sig (ECoer t1 s1 : g) b2 KType ->
         CoHas sig g e1 t1 t2 ->
@@ -656,8 +719,8 @@ data CoHas sig g co t1 t2 where
         CoHas sig g c2 l2 r2 ->
         CoHas sig g (CoCoInst co c1 c2) (instCo b1 c1) (instCo b2 c2)
     CGReflFun ::
-        HasKind sig g (TCast h scoped) k ->
-        CoHas sig g (CoGReflFun h scoped) h (TCast h scoped)
+        HasKind sig g (TCast h kco) k ->
+        CoHas sig g (CoGReflFun h kco) h (TCast h kco)
     CGRefl ::
         HasKind sig g t (KTy a1) ->
         CoHas sig g co a1 a2 ->
@@ -687,9 +750,9 @@ data CoHas sig g co t1 t2 where
     CCoArrR ::
         RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
         CoHas sig g (CoCoArrR rco) t2 u2
-    CAllDom ::
-        RCoHas sig g rco (TAll mf1 (KTy a1) b1) (TAll mf2 (KTy a2) b2) ->
-        CoHas sig g (CoAllDom rco) a1 a2
+    CKindDom ::
+        KCoHas sig g kco (KTy a1) (KTy a2) ->
+        CoHas sig g (CoKindDom kco) a1 a2
 
 {- | Witness that slot-type position @k@ of @slots@ has uninstantiated type
 @f@ and role demand @r@ ('RNom' for dependent existential kinds and equation
@@ -946,6 +1009,23 @@ data RCoHas sig g rco t1 t2 where
         WfKind sig g k ->
         RCoHas sig (EType k : g) r b1 b2 ->
         RCoHas sig g (RCoAll mf k r) (TAll mf k b1) (TAll mf k b2)
+    RCAllD ::
+        SameKindTag k1 k2 ->
+        CoHas sig g cm mf1 mf2 ->
+        HasKind sig g mf1 (KTy TMatchability) ->
+        HasKind sig g mf2 (KTy TMatchability) ->
+        KCoHas sig g kco k1 k2 ->
+        WfKind sig g k1 ->
+        WfKind sig g k2 ->
+        HasKind sig (EType k1 : g) b1 KType ->
+        HasKind sig (EType k1 : g) b2 KType ->
+        RCoHas sig (EType k1 : g) rb b1 b2 ->
+        RCoHas
+            sig
+            g
+            (RCoAllD cm kco rb)
+            (TAll mf1 k1 b1)
+            (TAll mf2 k2 (adjustAllBody k1 kco b2))
     RCExists ::
         RCoHas sig g r (TAll (TTm (EMatch Unmatchable)) k1 b1) (TAll (TTm (EMatch Unmatchable)) k2 b2) ->
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k1 b1) KType ->
@@ -1036,7 +1116,7 @@ data RCoHas sig g rco t1 t2 where
             sig
             g
             (RCoInstK rco t)
-            (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco)))))
+            (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco))))))
             (instTy b2 t)
     RCInstArr ::
         SameHigherKind k1 k2 ->
@@ -1046,7 +1126,7 @@ data RCoHas sig g rco t1 t2 where
             sig
             g
             (RCoInstArr rco t)
-            (instTy b1 (TCast t rco))
+            (instTy b1 (TCast t (KCoSym (KCoAllDom rco))))
             (instTy b2 t)
     RCPiDom ::
         RCoHas sig g rco (TPi vl a1 b1) (TPi vr a2 b2) ->
@@ -1262,8 +1342,8 @@ data HasType sig g e a where
     TyTLam :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
     TyTApp :: HasType sig g e (TAll mf k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
-        HasKind sig g t1 k ->
-        HasKind sig g t2 k ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasType sig (ECoer t1 t2 : g) e b ->
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
@@ -1479,8 +1559,8 @@ data WfSlots sig ps slots where
         WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
-        HasKind sig ps l k ->
-        HasKind sig ps rt k ->
+        HasKind sig ps l k1 ->
+        HasKind sig ps rt k2 ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) rt ->
         WfSlots sig (ECoer l rt : ps) slots ->
@@ -1586,6 +1666,40 @@ sameKindTagDec (KTy _) (KTy _) = Just SKTy
 sameKindTagDec (KFun _ _ _) (KFun _ _ _) = Just SKFun
 sameKindTagDec (KCoFun _ _ _) (KCoFun _ _ _) = Just SKCoFun
 sameKindTagDec _ _ = Nothing
+
+-- | Every kind shares its own outer constructor.
+sameKindTagRefl :: foreach (k :: Kind) -> SameKindTag k k
+sameKindTagRefl KType = SKType
+sameKindTagRefl (KUnboxed _) = SKUnboxed
+sameKindTagRefl (KTy _) = SKTy
+sameKindTagRefl (KFun _ _ _) = SKFun
+sameKindTagRefl (KCoFun _ _ _) = SKCoFun
+
+-- | Shifting preserves 'TypeRetKind'.
+typeRetKindShift :: foreach (c :: Nat) (k :: Kind) -> TypeRetKind k -> TypeRetKind (shiftKind c k)
+typeRetKindShift _ KType TRKType = TRKType
+typeRetKindShift _ (KFun _ _ _) TRKFun = TRKFun
+typeRetKindShift _ (KCoFun _ _ _) TRKCoFun = TRKCoFun
+
+-- | Substitution preserves 'TypeRetKind'.
+typeRetKindSubst :: foreach (c :: Nat) (s :: Repl) (k :: Kind) -> TypeRetKind k -> TypeRetKind (substKind c s k)
+typeRetKindSubst _ _ KType TRKType = TRKType
+typeRetKindSubst _ _ (KFun _ _ _) TRKFun = TRKFun
+typeRetKindSubst _ _ (KCoFun _ _ _) TRKCoFun = TRKCoFun
+
+-- | Adjusting a function-kind codomain preserves 'TypeRetKind'.
+typeRetKindAdjust :: foreach (k1a :: Kind) (kc1 :: KCo) (k2b :: Kind) -> TypeRetKind k2b -> TypeRetKind (adjustFunBody k1a kc1 k2b)
+typeRetKindAdjust _ (KCoRefl _) _ trk = trk
+typeRetKindAdjust k1a kc1@(KCoSym _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoTrans _ _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoTy _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoFunK _ _ _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoCoFun _ _ _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+typeRetKindAdjust k1a kc1@(KCoAllDom _) k2b trk = typeRetKindSubst Zero (typeRepl (castKindVar k1a kc1)) (shiftKind (Succ Zero) k2b) (typeRetKindShift (Succ Zero) k2b trk)
+
+-- | Instantiating a shifted coercion-function codomain preserves 'TypeRetKind'.
+typeRetKindInstCo :: foreach (kb :: Kind) (co :: Co) -> TypeRetKind kb -> TypeRetKind (instKindCo (shiftKind (Succ Zero) kb) co)
+typeRetKindInstCo kb co trk = typeRetKindSubst Zero (coerRepl co) (shiftKind (Succ Zero) kb) (typeRetKindShift (Succ Zero) kb trk)
 
 -- | Shifting preserves the outer constructor of a kind.
 shiftSameKindTag :: foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) -> SameKindTag k1 k2 -> SameKindTag (shiftKind c k1) (shiftKind c k2)
@@ -1988,7 +2102,7 @@ data Step sig g e e' where
             sig
             g
             (ETApp (ECastR (ETLam (KTy a1) b) rco) t)
-            (ECastR (ETApp (ETLam (KTy a1) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+            (ECastR (ETApp (ETLam (KTy a1) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t))
     SPushRTAppArr ::
         SameHigherKind k1 k2 ->
         RCoHas sig g rco (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
@@ -1996,7 +2110,7 @@ data Step sig g e e' where
             sig
             g
             (ETApp (ECastR (ETLam k1 b) rco) t)
-            (ECastR (ETApp (ETLam k1 b) (TCast t rco)) (RCoInstArr rco t))
+            (ECastR (ETApp (ETLam k1 b) (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t))
     SPushRCoApp ::
         Step
             sig

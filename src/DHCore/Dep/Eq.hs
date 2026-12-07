@@ -16,6 +16,7 @@ module DHCore.Dep.Eq (
     eqTys,
     eqCo,
     eqCos,
+    eqKCo,
     eqRCo,
     eqRArg,
     eqRArgs,
@@ -24,7 +25,7 @@ module DHCore.Dep.Eq (
 ) where
 
 import DHCore.Dep.Desc (eqTm4, eqTms4)
-import DHCore.Dep.Syntax (Co, Expr, Kind, RArg, RCo, Ty)
+import DHCore.Dep.Syntax (Co, Expr, KCo, Kind, RArg, RCo, Ty)
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
     eqRetVis (..),
@@ -39,6 +40,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescEs (..),
     toDescEsInj,
     toDescK (..),
+    toDescKCo (..),
+    toDescKCoInj,
     toDescKInj,
     toDescRArg (..),
     toDescRArgInj,
@@ -82,6 +85,12 @@ eqCo a b = case eqTm4 eqSynTag (toDescCo a) (toDescCo b) of
 eqCos :: foreach (a :: List Co) (b :: List Co) -> Maybe (a :~: b)
 eqCos a b = case eqTms4 eqSynTag (toDescCos a) (toDescCos b) of
     Just eq -> Just (toDescCosInj a b eq)
+    Nothing -> Nothing
+
+-- | Syntactic equality of kind coercions.
+eqKCo :: foreach (a :: KCo) (b :: KCo) -> Maybe (a :~: b)
+eqKCo a b = case eqTm4 eqSynTag (toDescKCo a) (toDescKCo b) of
+    Just eq -> Just (toDescKCoInj a b eq)
     Nothing -> Nothing
 
 -- | Syntactic equality of representational coercions.

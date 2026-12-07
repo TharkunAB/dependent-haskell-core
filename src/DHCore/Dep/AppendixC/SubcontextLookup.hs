@@ -359,10 +359,10 @@ data SubctxCoerVar sig g x a b where
         Suffix (Succ x) (relCtx g0) (relCtx g) ->
         a :~: shiftTyN (Succ x) a0 ->
         b :~: shiftTyN (Succ x) b0 ->
-        HasKind sig g0 a0 k0 ->
-        HasKind sig g0 b0 k0 ->
-        HasKind sig (relCtx g0) a0 k0 ->
-        HasKind sig (relCtx g0) b0 k0 ->
+        HasKind sig g0 a0 k1 ->
+        HasKind sig g0 b0 k2 ->
+        HasKind sig (relCtx g0) a0 k1 ->
+        HasKind sig (relCtx g0) b0 k2 ->
         WfCtx sig g0 ->
         LTNat (lenCtx g0) (lenCtx g) ->
         SubctxCoerVar sig g x a b

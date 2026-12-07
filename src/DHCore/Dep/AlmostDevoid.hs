@@ -16,35 +16,43 @@ module DHCore.Dep.AlmostDevoid (
     deleteMask (..),
     DevoidCo (..),
     DevoidCos (..),
+    DevoidKCo (..),
     DevoidRCo (..),
     DevoidRArg (..),
     DevoidRArgs (..),
     AlmostDevoidZero,
+    AlmostDevoidKZero,
     AllFalseMask (..),
     devoidAllFalse,
+    devoidKAllFalse,
     devoidRAllFalse,
     devoidEmpty,
     devoidCosEmpty,
+    devoidKEmpty,
     devoidREmpty,
     devoidRArgEmpty,
     devoidRArgsEmpty,
     devoidUnion,
     devoidCosUnion,
+    devoidKUnion,
     devoidRUnion,
     devoidRArgUnion,
     devoidRArgsUnion,
     devoidShift,
     devoidCosShift,
+    devoidKShift,
     devoidRShift,
     devoidRArgShift,
     devoidRArgsShift,
     devoidShiftWith,
     devoidCosShiftWith,
+    devoidKShiftWith,
     devoidRShiftWith,
     devoidRArgShiftWith,
     devoidRArgsShiftWith,
     devoidUnshift,
     devoidCosUnshift,
+    devoidKUnshift,
     devoidRUnshift,
     devoidRArgUnshift,
     devoidRArgsUnshift,
@@ -52,11 +60,13 @@ module DHCore.Dep.AlmostDevoid (
     replRCoShift,
     devoidSubst,
     devoidCosSubst,
+    devoidKSubst,
     devoidRSubst,
     devoidRArgSubst,
     devoidRArgsSubst,
     devoidDec,
     devoidCosDec,
+    devoidKDec,
     devoidRDec,
     devoidRArgDec,
     devoidRArgsDec,
@@ -65,6 +75,7 @@ module DHCore.Dep.AlmostDevoid (
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Syntax (
     Co (..),
+    KCo (..),
     RArg (..),
     RCo (..),
     Repl (..),
@@ -72,6 +83,7 @@ import DHCore.Dep.Syntax (
     replRCo (..),
     shiftCo (..),
     shiftCos (..),
+    shiftKCo (..),
     shiftRArg (..),
     shiftRArgs (..),
     shiftRCo (..),
@@ -79,6 +91,7 @@ import DHCore.Dep.Syntax (
     substCo (..),
     substCoVar (..),
     substCos (..),
+    substKCo (..),
     substRArg (..),
     substRArgs (..),
     substRCo (..),
@@ -182,12 +195,10 @@ data DevoidCo m co where
     DCFieldR :: DevoidRArgs m kos -> DevoidRCo m rco -> DevoidCo m (CoFieldR j k xs kos es rco)
     DCCoArrL :: DevoidRCo m rco -> DevoidCo m (CoCoArrL rco)
     DCCoArrR :: DevoidRCo m rco -> DevoidCo m (CoCoArrR rco)
-    DCAllDom :: DevoidRCo m rco -> DevoidCo m (CoAllDom rco)
+    DCKindDom :: DevoidKCo m kco -> DevoidCo m (CoKindDom kco)
     DCArr :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoArr mf c1 c2)
     DCAll :: DevoidCo (False : m) c -> DevoidCo m (CoAll mf k c)
-    DCAllFunFlag :: DevoidCo m fc -> DevoidCo m (CoAllFunFlag mf fc a b r)
-    DCAllIndexDom :: DevoidCo m dc -> DevoidCo m (CoAllIndexDom mf m' dc r)
-    DCAllFunBody :: DevoidCo m fc -> DevoidCo m (CoAllFunBody mf fc a b r)
+    DCAllD :: DevoidCo m cm -> DevoidKCo m kco -> DevoidCo (False : m) cb -> DevoidCo m (CoAllD cm kco cb)
     DCExists :: DevoidCo m c -> DevoidCo m (CoExists flag c)
     DCPi :: DevoidCo (False : m) c -> DevoidCo m (CoPi vl vr a c)
     DCPiD :: DevoidCo m c1 -> DevoidCo (False : m) c2 -> DevoidCo m (CoPiD vl vr c1 c2)
@@ -199,13 +210,24 @@ data DevoidCo m co where
     DCInstR :: DevoidCo m co -> DevoidCo m arg -> DevoidCo m (CoInstR co arg)
     DCCoInst :: DevoidCo m co -> DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoCoInst co c1 c2)
     DCGRefl :: DevoidCo m co -> DevoidCo m (CoGRefl t co)
-    DCGReflFun :: DevoidRCo m rco -> DevoidCo m (CoGReflFun h rco)
+    DCGReflFun :: DevoidKCo m kco -> DevoidCo m (CoGReflFun h kco)
 
 -- | 'DevoidCo' on each coercion of a list.
 type DevoidCos :: List Bool -> List Co -> Type
 data DevoidCos m cs where
     DCsNil :: DevoidCos m []
     DCsCons :: DevoidCo m co -> DevoidCos m cs -> DevoidCos m (co : cs)
+
+-- | Witness that a kind coercion uses no coercion variable marked @True@ in @m@.
+type DevoidKCo :: List Bool -> KCo -> Type
+data DevoidKCo m kco where
+    DKCRefl :: DevoidKCo m (KCoRefl k)
+    DKCSym :: DevoidKCo m kc -> DevoidKCo m (KCoSym kc)
+    DKCTrans :: DevoidKCo m kc1 -> DevoidKCo m kc2 -> DevoidKCo m (KCoTrans kc1 kc2)
+    DKCTy :: DevoidCo m co -> DevoidKCo m (KCoTy co)
+    DKCFun :: DevoidCo m cm -> DevoidKCo m kc1 -> DevoidKCo (False : m) kc2 -> DevoidKCo m (KCoFunK cm kc1 kc2)
+    DKCCoFun :: DevoidCo m e1 -> DevoidCo m e2 -> DevoidKCo (False : m) kc -> DevoidKCo m (KCoCoFun e1 e2 kc)
+    DKCAllDom :: DevoidRCo m rco -> DevoidKCo m (KCoAllDom rco)
 
 -- | Witness that a representational coercion uses no coercion variable marked @True@ in @m@.
 type DevoidRCo :: List Bool -> RCo -> Type
@@ -220,6 +242,7 @@ data DevoidRCo m rco where
     DRCNew :: DevoidRCo m (RCoNew d ts)
     DRCArr :: DevoidRCo m r1 -> DevoidRCo m r2 -> DevoidRCo m (RCoArr mf r1 r2)
     DRCAll :: DevoidRCo (False : m) r -> DevoidRCo m (RCoAll mf k r)
+    DRCAllD :: DevoidCo m cm -> DevoidKCo m kco -> DevoidRCo (False : m) r -> DevoidRCo m (RCoAllD cm kco r)
     DRCExists :: DevoidRCo m r -> DevoidRCo m (RCoExists flag r)
     DRCPi :: DevoidRCo (False : m) r -> DevoidRCo m (RCoPi vl vr a r)
     DRCPiD :: DevoidCo m c1 -> DevoidRCo (False : m) r2 -> DevoidRCo m (RCoPiD vl vr c1 r2)
@@ -255,6 +278,9 @@ data DevoidRArgs m rargs where
 
 -- | Pico's @c #̃ co@ at de Bruijn index 0.
 type AlmostDevoidZero co = DevoidCo (True : []) co
+
+-- | Pico's @c #̃ kco@ at de Bruijn index 0.
+type AlmostDevoidKZero kco = DevoidKCo (True : []) kco
 
 -- | A lookup in an all-false mask is 'False'.
 lookupMaskAllFalse :: foreach (m :: List Bool) (x :: Nat) -> AllFalseMask m -> lookupMask m x :~: False
@@ -297,12 +323,11 @@ devoidAllFalse m (CoCaseR i k1 k2 r s ks) af =
 devoidAllFalse m (CoFieldR _ _ _ kos _ rco) af = DCFieldR (devoidRArgsAllFalse m kos af) (devoidRAllFalse m rco af)
 devoidAllFalse m (CoCoArrL rco) af = DCCoArrL (devoidRAllFalse m rco af)
 devoidAllFalse m (CoCoArrR rco) af = DCCoArrR (devoidRAllFalse m rco af)
-devoidAllFalse m (CoAllDom rco) af = DCAllDom (devoidRAllFalse m rco af)
+devoidAllFalse m (CoKindDom kco) af = DCKindDom (devoidKAllFalse m kco af)
 devoidAllFalse m (CoArr _ c1 c2) af = DCArr (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
 devoidAllFalse m (CoAll _ _ c) af = DCAll (devoidAllFalse (False : m) c (AFCons af))
-devoidAllFalse m (CoAllFunFlag _ fc _ _ _) af = DCAllFunFlag (devoidAllFalse m fc af)
-devoidAllFalse m (CoAllIndexDom _ _ dc _) af = DCAllIndexDom (devoidAllFalse m dc af)
-devoidAllFalse m (CoAllFunBody _ fc _ _ _) af = DCAllFunBody (devoidAllFalse m fc af)
+devoidAllFalse m (CoAllD cm kco cb) af =
+    DCAllD (devoidAllFalse m cm af) (devoidKAllFalse m kco af) (devoidAllFalse (False : m) cb (AFCons af))
 devoidAllFalse m (CoExists _ c) af = DCExists (devoidAllFalse m c af)
 devoidAllFalse m (CoPi _ _ _ c) af = DCPi (devoidAllFalse (False : m) c (AFCons af))
 devoidAllFalse m (CoPiD _ _ c1 c2) af = DCPiD (devoidAllFalse m c1 af) (devoidAllFalse (False : m) c2 (AFCons af))
@@ -314,12 +339,24 @@ devoidAllFalse m (CoInst co arg) af = DCInst (devoidAllFalse m co af) (devoidAll
 devoidAllFalse m (CoInstR co arg) af = DCInstR (devoidAllFalse m co af) (devoidAllFalse m arg af)
 devoidAllFalse m (CoCoInst co c1 c2) af = DCCoInst (devoidAllFalse m co af) (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
 devoidAllFalse m (CoGRefl _ co) af = DCGRefl (devoidAllFalse m co af)
-devoidAllFalse m (CoGReflFun _ rco) af = DCGReflFun (devoidRAllFalse m rco af)
+devoidAllFalse m (CoGReflFun _ kco) af = DCGReflFun (devoidKAllFalse m kco af)
 
 -- | Every coercion list is devoid of an all-false mask.
 devoidCosAllFalse :: foreach (m :: List Bool) (cs :: List Co) -> AllFalseMask m -> DevoidCos m cs
 devoidCosAllFalse _ [] _ = DCsNil
 devoidCosAllFalse m (co : cs) af = DCsCons (devoidAllFalse m co af) (devoidCosAllFalse m cs af)
+
+-- | Every kind coercion is devoid of an all-false mask.
+devoidKAllFalse :: foreach (m :: List Bool) (kco :: KCo) -> AllFalseMask m -> DevoidKCo m kco
+devoidKAllFalse _ (KCoRefl _) _ = DKCRefl
+devoidKAllFalse m (KCoSym kc) af = DKCSym (devoidKAllFalse m kc af)
+devoidKAllFalse m (KCoTrans kc1 kc2) af = DKCTrans (devoidKAllFalse m kc1 af) (devoidKAllFalse m kc2 af)
+devoidKAllFalse m (KCoTy co) af = DKCTy (devoidAllFalse m co af)
+devoidKAllFalse m (KCoFunK cm kc1 kc2) af =
+    DKCFun (devoidAllFalse m cm af) (devoidKAllFalse m kc1 af) (devoidKAllFalse (False : m) kc2 (AFCons af))
+devoidKAllFalse m (KCoCoFun e1 e2 kc) af =
+    DKCCoFun (devoidAllFalse m e1 af) (devoidAllFalse m e2 af) (devoidKAllFalse (False : m) kc (AFCons af))
+devoidKAllFalse m (KCoAllDom rco) af = DKCAllDom (devoidRAllFalse m rco af)
 
 -- | Every representational coercion is devoid of an all-false mask.
 devoidRAllFalse :: foreach (m :: List Bool) (rco :: RCo) -> AllFalseMask m -> DevoidRCo m rco
@@ -333,6 +370,8 @@ devoidRAllFalse m (RCoSub co) af = DRCSub (devoidAllFalse m co af)
 devoidRAllFalse _ (RCoNew _ _) _ = DRCNew
 devoidRAllFalse m (RCoArr _ r1 r2) af = DRCArr (devoidRAllFalse m r1 af) (devoidRAllFalse m r2 af)
 devoidRAllFalse m (RCoAll _ _ r) af = DRCAll (devoidRAllFalse (False : m) r (AFCons af))
+devoidRAllFalse m (RCoAllD cm kco r) af =
+    DRCAllD (devoidAllFalse m cm af) (devoidKAllFalse m kco af) (devoidRAllFalse (False : m) r (AFCons af))
 devoidRAllFalse m (RCoExists _ r) af = DRCExists (devoidRAllFalse m r af)
 devoidRAllFalse m (RCoPi _ _ _ r) af = DRCPi (devoidRAllFalse (False : m) r (AFCons af))
 devoidRAllFalse m (RCoPiD _ _ c1 r2) af = DRCPiD (devoidAllFalse m c1 af) (devoidRAllFalse (False : m) r2 (AFCons af))
@@ -371,6 +410,10 @@ devoidEmpty co = devoidAllFalse [] co AFNil
 -- | Every coercion list is devoid of the empty mask.
 devoidCosEmpty :: foreach (cs :: List Co) -> DevoidCos [] cs
 devoidCosEmpty cs = devoidCosAllFalse [] cs AFNil
+
+-- | Every kind coercion is devoid of the empty mask.
+devoidKEmpty :: foreach (kco :: KCo) -> DevoidKCo [] kco
+devoidKEmpty kco = devoidKAllFalse [] kco AFNil
 
 -- | Every representational coercion is devoid of the empty mask.
 devoidREmpty :: foreach (rco :: RCo) -> DevoidRCo [] rco
@@ -435,13 +478,12 @@ devoidUnion m1 m2 (CoFieldR _ _ _ kos _ rco) (DCFieldR k1 r1) (DCFieldR k2 r2) =
     DCFieldR (devoidRArgsUnion m1 m2 kos k1 k2) (devoidRUnion m1 m2 rco r1 r2)
 devoidUnion m1 m2 (CoCoArrL rco) (DCCoArrL d1) (DCCoArrL d2) = DCCoArrL (devoidRUnion m1 m2 rco d1 d2)
 devoidUnion m1 m2 (CoCoArrR rco) (DCCoArrR d1) (DCCoArrR d2) = DCCoArrR (devoidRUnion m1 m2 rco d1 d2)
-devoidUnion m1 m2 (CoAllDom rco) (DCAllDom d1) (DCAllDom d2) = DCAllDom (devoidRUnion m1 m2 rco d1 d2)
+devoidUnion m1 m2 (CoKindDom kco) (DCKindDom d1) (DCKindDom d2) = DCKindDom (devoidKUnion m1 m2 kco d1 d2)
 devoidUnion m1 m2 (CoArr _ c1 c2) (DCArr d1a d1b) (DCArr d2a d2b) =
     DCArr (devoidUnion m1 m2 c1 d1a d2a) (devoidUnion m1 m2 c2 d1b d2b)
 devoidUnion m1 m2 (CoAll _ _ c) (DCAll d1) (DCAll d2) = DCAll (devoidUnion (False : m1) (False : m2) c d1 d2)
-devoidUnion m1 m2 (CoAllFunFlag _ fc _ _ _) (DCAllFunFlag d1) (DCAllFunFlag d2) = DCAllFunFlag (devoidUnion m1 m2 fc d1 d2)
-devoidUnion m1 m2 (CoAllIndexDom _ _ dc _) (DCAllIndexDom d1) (DCAllIndexDom d2) = DCAllIndexDom (devoidUnion m1 m2 dc d1 d2)
-devoidUnion m1 m2 (CoAllFunBody _ fc _ _ _) (DCAllFunBody d1) (DCAllFunBody d2) = DCAllFunBody (devoidUnion m1 m2 fc d1 d2)
+devoidUnion m1 m2 (CoAllD cm kco cb) (DCAllD m1d k1d b1d) (DCAllD m2d k2d b2d) =
+    DCAllD (devoidUnion m1 m2 cm m1d m2d) (devoidKUnion m1 m2 kco k1d k2d) (devoidUnion (False : m1) (False : m2) cb b1d b2d)
 devoidUnion m1 m2 (CoExists _ c) (DCExists d1) (DCExists d2) = DCExists (devoidUnion m1 m2 c d1 d2)
 devoidUnion m1 m2 (CoPi _ _ _ c) (DCPi d1) (DCPi d2) = DCPi (devoidUnion (False : m1) (False : m2) c d1 d2)
 devoidUnion m1 m2 (CoPiD _ _ c1 c2) (DCPiD d1a d1b) (DCPiD d2a d2b) =
@@ -458,7 +500,7 @@ devoidUnion m1 m2 (CoInstR co arg) (DCInstR d1a d1b) (DCInstR d2a d2b) =
 devoidUnion m1 m2 (CoCoInst co c1 c2) (DCCoInst d10 d11 d12) (DCCoInst d20 d21 d22) =
     DCCoInst (devoidUnion m1 m2 co d10 d20) (devoidUnion m1 m2 c1 d11 d21) (devoidUnion m1 m2 c2 d12 d22)
 devoidUnion m1 m2 (CoGRefl _ co) (DCGRefl d1) (DCGRefl d2) = DCGRefl (devoidUnion m1 m2 co d1 d2)
-devoidUnion m1 m2 (CoGReflFun _ rco) (DCGReflFun d1) (DCGReflFun d2) = DCGReflFun (devoidRUnion m1 m2 rco d1 d2)
+devoidUnion m1 m2 (CoGReflFun _ kco) (DCGReflFun d1) (DCGReflFun d2) = DCGReflFun (devoidKUnion m1 m2 kco d1 d2)
 
 -- | Combine two almost-devoid proofs on a coercion list.
 devoidCosUnion ::
@@ -469,6 +511,23 @@ devoidCosUnion ::
 devoidCosUnion _ _ [] DCsNil DCsNil = DCsNil
 devoidCosUnion m1 m2 (co : cs) (DCsCons d1 ds1) (DCsCons d2 ds2) =
     DCsCons (devoidUnion m1 m2 co d1 d2) (devoidCosUnion m1 m2 cs ds1 ds2)
+
+-- | Combine two almost-devoid proofs on a kind coercion.
+devoidKUnion ::
+    foreach (m1 :: List Bool) (m2 :: List Bool) (kco :: KCo) ->
+    DevoidKCo m1 kco ->
+    DevoidKCo m2 kco ->
+    DevoidKCo (orMask m1 m2) kco
+devoidKUnion _ _ (KCoRefl _) DKCRefl DKCRefl = DKCRefl
+devoidKUnion m1 m2 (KCoSym kc) (DKCSym d1) (DKCSym d2) = DKCSym (devoidKUnion m1 m2 kc d1 d2)
+devoidKUnion m1 m2 (KCoTrans kc1 kc2) (DKCTrans d1a d1b) (DKCTrans d2a d2b) =
+    DKCTrans (devoidKUnion m1 m2 kc1 d1a d2a) (devoidKUnion m1 m2 kc2 d1b d2b)
+devoidKUnion m1 m2 (KCoTy co) (DKCTy d1) (DKCTy d2) = DKCTy (devoidUnion m1 m2 co d1 d2)
+devoidKUnion m1 m2 (KCoFunK cm kc1 kc2) (DKCFun m1d a1 b1) (DKCFun m2d a2 b2) =
+    DKCFun (devoidUnion m1 m2 cm m1d m2d) (devoidKUnion m1 m2 kc1 a1 a2) (devoidKUnion (False : m1) (False : m2) kc2 b1 b2)
+devoidKUnion m1 m2 (KCoCoFun e1 e2 kc) (DKCCoFun a1 b1 c1) (DKCCoFun a2 b2 c2) =
+    DKCCoFun (devoidUnion m1 m2 e1 a1 a2) (devoidUnion m1 m2 e2 b1 b2) (devoidKUnion (False : m1) (False : m2) kc c1 c2)
+devoidKUnion m1 m2 (KCoAllDom rco) (DKCAllDom d1) (DKCAllDom d2) = DKCAllDom (devoidRUnion m1 m2 rco d1 d2)
 
 -- | Combine two almost-devoid proofs on a representational coercion.
 devoidRUnion ::
@@ -488,6 +547,8 @@ devoidRUnion _ _ (RCoNew _ _) DRCNew DRCNew = DRCNew
 devoidRUnion m1 m2 (RCoArr _ r1 r2) (DRCArr d1a d1b) (DRCArr d2a d2b) =
     DRCArr (devoidRUnion m1 m2 r1 d1a d2a) (devoidRUnion m1 m2 r2 d1b d2b)
 devoidRUnion m1 m2 (RCoAll _ _ r) (DRCAll d1) (DRCAll d2) = DRCAll (devoidRUnion (False : m1) (False : m2) r d1 d2)
+devoidRUnion m1 m2 (RCoAllD cm kco r) (DRCAllD m1d k1d r1d) (DRCAllD m2d k2d r2d) =
+    DRCAllD (devoidUnion m1 m2 cm m1d m2d) (devoidKUnion m1 m2 kco k1d k2d) (devoidRUnion (False : m1) (False : m2) r r1d r2d)
 devoidRUnion m1 m2 (RCoExists _ r) (DRCExists d1) (DRCExists d2) = DRCExists (devoidRUnion m1 m2 r d1 d2)
 devoidRUnion m1 m2 (RCoPi _ _ _ r) (DRCPi d1) (DRCPi d2) = DRCPi (devoidRUnion (False : m1) (False : m2) r d1 d2)
 devoidRUnion m1 m2 (RCoPiD _ _ c1 r2) (DRCPiD d1a d1b) (DRCPiD d2a d2b) =
@@ -584,12 +645,11 @@ devoidShift c m (CoFieldR _ _ _ kos _ rco) (DCFieldR dkos drco) =
     DCFieldR (devoidRArgsShift c m kos dkos) (devoidRShift c m rco drco)
 devoidShift c m (CoCoArrL rco) (DCCoArrL d) = DCCoArrL (devoidRShift c m rco d)
 devoidShift c m (CoCoArrR rco) (DCCoArrR d) = DCCoArrR (devoidRShift c m rco d)
-devoidShift c m (CoAllDom rco) (DCAllDom d) = DCAllDom (devoidRShift c m rco d)
+devoidShift c m (CoKindDom kco) (DCKindDom d) = DCKindDom (devoidKShift c m kco d)
 devoidShift c m (CoArr _ c1 c2) (DCArr d1 d2) = DCArr (devoidShift c m c1 d1) (devoidShift c m c2 d2)
 devoidShift c m (CoAll _ _ co) (DCAll d) = DCAll (devoidShift (Succ c) (False : m) co d)
-devoidShift c m (CoAllFunFlag _ fc _ _ _) (DCAllFunFlag d) = DCAllFunFlag (devoidShift c m fc d)
-devoidShift c m (CoAllIndexDom _ _ dc _) (DCAllIndexDom d) = DCAllIndexDom (devoidShift c m dc d)
-devoidShift c m (CoAllFunBody _ fc _ _ _) (DCAllFunBody d) = DCAllFunBody (devoidShift c m fc d)
+devoidShift c m (CoAllD cm kco cb) (DCAllD dm dk db) =
+    DCAllD (devoidShift c m cm dm) (devoidKShift c m kco dk) (devoidShift (Succ c) (False : m) cb db)
 devoidShift c m (CoExists _ co) (DCExists d) = DCExists (devoidShift c m co d)
 devoidShift c m (CoPi _ _ _ co) (DCPi d) = DCPi (devoidShift (Succ c) (False : m) co d)
 devoidShift c m (CoPiD _ _ c1 c2) (DCPiD d1 d2) = DCPiD (devoidShift c m c1 d1) (devoidShift (Succ c) (False : m) c2 d2)
@@ -602,7 +662,7 @@ devoidShift c m (CoInst co arg) (DCInst d1 d2) = DCInst (devoidShift c m co d1) 
 devoidShift c m (CoInstR co arg) (DCInstR d1 d2) = DCInstR (devoidShift c m co d1) (devoidShift c m arg d2)
 devoidShift c m (CoCoInst co c1 c2) (DCCoInst d0 d1 d2) = DCCoInst (devoidShift c m co d0) (devoidShift c m c1 d1) (devoidShift c m c2 d2)
 devoidShift c m (CoGRefl _ co) (DCGRefl d) = DCGRefl (devoidShift c m co d)
-devoidShift c m (CoGReflFun _ rco) (DCGReflFun d) = DCGReflFun (devoidRShift c m rco d)
+devoidShift c m (CoGReflFun _ kco) (DCGReflFun d) = DCGReflFun (devoidKShift c m kco d)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMask'.
 devoidCosShift ::
@@ -611,6 +671,21 @@ devoidCosShift ::
     DevoidCos (insertMask c m) (shiftCos c cs)
 devoidCosShift _ _ [] DCsNil = DCsNil
 devoidCosShift c m (co : cs) (DCsCons d ds) = DCsCons (devoidShift c m co d) (devoidCosShift c m cs ds)
+
+-- | Shifting preserves 'DevoidKCo' with 'insertMask'.
+devoidKShift ::
+    foreach (c :: Nat) (m :: List Bool) (kco :: KCo) ->
+    DevoidKCo m kco ->
+    DevoidKCo (insertMask c m) (shiftKCo c kco)
+devoidKShift _ _ (KCoRefl _) DKCRefl = DKCRefl
+devoidKShift c m (KCoSym kc) (DKCSym d) = DKCSym (devoidKShift c m kc d)
+devoidKShift c m (KCoTrans kc1 kc2) (DKCTrans d1 d2) = DKCTrans (devoidKShift c m kc1 d1) (devoidKShift c m kc2 d2)
+devoidKShift c m (KCoTy co) (DKCTy d) = DKCTy (devoidShift c m co d)
+devoidKShift c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
+    DKCFun (devoidShift c m cm dm) (devoidKShift c m kc1 d1) (devoidKShift (Succ c) (False : m) kc2 d2)
+devoidKShift c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
+    DKCCoFun (devoidShift c m e1 d1) (devoidShift c m e2 d2) (devoidKShift (Succ c) (False : m) kc dk)
+devoidKShift c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRShift c m rco d)
 
 -- | Shifting preserves 'DevoidRCo' with 'insertMask'.
 devoidRShift ::
@@ -627,6 +702,8 @@ devoidRShift c m (RCoSub co) (DRCSub d) = DRCSub (devoidShift c m co d)
 devoidRShift _ _ (RCoNew _ _) DRCNew = DRCNew
 devoidRShift c m (RCoArr _ r1 r2) (DRCArr d1 d2) = DRCArr (devoidRShift c m r1 d1) (devoidRShift c m r2 d2)
 devoidRShift c m (RCoAll _ _ r) (DRCAll d) = DRCAll (devoidRShift (Succ c) (False : m) r d)
+devoidRShift c m (RCoAllD cm kco r) (DRCAllD dm dk dr) =
+    DRCAllD (devoidShift c m cm dm) (devoidKShift c m kco dk) (devoidRShift (Succ c) (False : m) r dr)
 devoidRShift c m (RCoExists _ r) (DRCExists d) = DRCExists (devoidRShift c m r d)
 devoidRShift c m (RCoPi _ _ _ r) (DRCPi d) = DRCPi (devoidRShift (Succ c) (False : m) r d)
 devoidRShift c m (RCoPiD _ _ c1 r2) (DRCPiD d1 d2) = DRCPiD (devoidShift c m c1 d1) (devoidRShift (Succ c) (False : m) r2 d2)
@@ -700,12 +777,11 @@ devoidShiftWith b c m (CoFieldR _ _ _ kos _ rco) (DCFieldR dkos drco) =
     DCFieldR (devoidRArgsShiftWith b c m kos dkos) (devoidRShiftWith b c m rco drco)
 devoidShiftWith b c m (CoCoArrL rco) (DCCoArrL d) = DCCoArrL (devoidRShiftWith b c m rco d)
 devoidShiftWith b c m (CoCoArrR rco) (DCCoArrR d) = DCCoArrR (devoidRShiftWith b c m rco d)
-devoidShiftWith b c m (CoAllDom rco) (DCAllDom d) = DCAllDom (devoidRShiftWith b c m rco d)
+devoidShiftWith b c m (CoKindDom kco) (DCKindDom d) = DCKindDom (devoidKShiftWith b c m kco d)
 devoidShiftWith b c m (CoArr _ c1 c2) (DCArr d1 d2) = DCArr (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
 devoidShiftWith b c m (CoAll _ _ co) (DCAll d) = DCAll (devoidShiftWith b (Succ c) (False : m) co d)
-devoidShiftWith b c m (CoAllFunFlag _ fc _ _ _) (DCAllFunFlag d) = DCAllFunFlag (devoidShiftWith b c m fc d)
-devoidShiftWith b c m (CoAllIndexDom _ _ dc _) (DCAllIndexDom d) = DCAllIndexDom (devoidShiftWith b c m dc d)
-devoidShiftWith b c m (CoAllFunBody _ fc _ _ _) (DCAllFunBody d) = DCAllFunBody (devoidShiftWith b c m fc d)
+devoidShiftWith b c m (CoAllD cm kco cb) (DCAllD dm dk db) =
+    DCAllD (devoidShiftWith b c m cm dm) (devoidKShiftWith b c m kco dk) (devoidShiftWith b (Succ c) (False : m) cb db)
 devoidShiftWith b c m (CoExists _ co) (DCExists d) = DCExists (devoidShiftWith b c m co d)
 devoidShiftWith b c m (CoPi _ _ _ co) (DCPi d) = DCPi (devoidShiftWith b (Succ c) (False : m) co d)
 devoidShiftWith b c m (CoPiD _ _ c1 c2) (DCPiD d1 d2) =
@@ -720,7 +796,7 @@ devoidShiftWith b c m (CoInstR co arg) (DCInstR d1 d2) = DCInstR (devoidShiftWit
 devoidShiftWith b c m (CoCoInst co c1 c2) (DCCoInst d0 d1 d2) =
     DCCoInst (devoidShiftWith b c m co d0) (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
 devoidShiftWith b c m (CoGRefl _ co) (DCGRefl d) = DCGRefl (devoidShiftWith b c m co d)
-devoidShiftWith b c m (CoGReflFun _ rco) (DCGReflFun d) = DCGReflFun (devoidRShiftWith b c m rco d)
+devoidShiftWith b c m (CoGReflFun _ kco) (DCGReflFun d) = DCGReflFun (devoidKShiftWith b c m kco d)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMaskWith'.
 devoidCosShiftWith ::
@@ -729,6 +805,21 @@ devoidCosShiftWith ::
     DevoidCos (insertMaskWith b c m) (shiftCos c cs)
 devoidCosShiftWith _ _ _ [] DCsNil = DCsNil
 devoidCosShiftWith b c m (co : cs) (DCsCons d ds) = DCsCons (devoidShiftWith b c m co d) (devoidCosShiftWith b c m cs ds)
+
+-- | Shifting preserves 'DevoidKCo' with 'insertMaskWith'.
+devoidKShiftWith ::
+    foreach (b :: Bool) (c :: Nat) (m :: List Bool) (kco :: KCo) ->
+    DevoidKCo m kco ->
+    DevoidKCo (insertMaskWith b c m) (shiftKCo c kco)
+devoidKShiftWith _ _ _ (KCoRefl _) DKCRefl = DKCRefl
+devoidKShiftWith b c m (KCoSym kc) (DKCSym d) = DKCSym (devoidKShiftWith b c m kc d)
+devoidKShiftWith b c m (KCoTrans kc1 kc2) (DKCTrans d1 d2) = DKCTrans (devoidKShiftWith b c m kc1 d1) (devoidKShiftWith b c m kc2 d2)
+devoidKShiftWith b c m (KCoTy co) (DKCTy d) = DKCTy (devoidShiftWith b c m co d)
+devoidKShiftWith b c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
+    DKCFun (devoidShiftWith b c m cm dm) (devoidKShiftWith b c m kc1 d1) (devoidKShiftWith b (Succ c) (False : m) kc2 d2)
+devoidKShiftWith b c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
+    DKCCoFun (devoidShiftWith b c m e1 d1) (devoidShiftWith b c m e2 d2) (devoidKShiftWith b (Succ c) (False : m) kc dk)
+devoidKShiftWith b c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRShiftWith b c m rco d)
 
 -- | Shifting preserves 'DevoidRCo' with 'insertMaskWith'.
 devoidRShiftWith ::
@@ -745,6 +836,8 @@ devoidRShiftWith b c m (RCoSub co) (DRCSub d) = DRCSub (devoidShiftWith b c m co
 devoidRShiftWith _ _ _ (RCoNew _ _) DRCNew = DRCNew
 devoidRShiftWith b c m (RCoArr _ r1 r2) (DRCArr d1 d2) = DRCArr (devoidRShiftWith b c m r1 d1) (devoidRShiftWith b c m r2 d2)
 devoidRShiftWith b c m (RCoAll _ _ r) (DRCAll d) = DRCAll (devoidRShiftWith b (Succ c) (False : m) r d)
+devoidRShiftWith b c m (RCoAllD cm kco r) (DRCAllD dm dk dr) =
+    DRCAllD (devoidShiftWith b c m cm dm) (devoidKShiftWith b c m kco dk) (devoidRShiftWith b (Succ c) (False : m) r dr)
 devoidRShiftWith b c m (RCoExists _ r) (DRCExists d) = DRCExists (devoidRShiftWith b c m r d)
 devoidRShiftWith b c m (RCoPi _ _ _ r) (DRCPi d) = DRCPi (devoidRShiftWith b (Succ c) (False : m) r d)
 devoidRShiftWith b c m (RCoPiD _ _ c1 r2) (DRCPiD d1 d2) =
@@ -820,12 +913,11 @@ devoidUnshift c m (CoFieldR _ _ _ kos _ rco) (DCFieldR dkos drco) =
     DCFieldR (devoidRArgsUnshift c m kos dkos) (devoidRUnshift c m rco drco)
 devoidUnshift c m (CoCoArrL rco) (DCCoArrL d) = DCCoArrL (devoidRUnshift c m rco d)
 devoidUnshift c m (CoCoArrR rco) (DCCoArrR d) = DCCoArrR (devoidRUnshift c m rco d)
-devoidUnshift c m (CoAllDom rco) (DCAllDom d) = DCAllDom (devoidRUnshift c m rco d)
+devoidUnshift c m (CoKindDom kco) (DCKindDom d) = DCKindDom (devoidKUnshift c m kco d)
 devoidUnshift c m (CoArr _ c1 c2) (DCArr d1 d2) = DCArr (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
 devoidUnshift c m (CoAll _ _ co) (DCAll d) = DCAll (devoidUnshift (Succ c) (False : m) co d)
-devoidUnshift c m (CoAllFunFlag _ fc _ _ _) (DCAllFunFlag d) = DCAllFunFlag (devoidUnshift c m fc d)
-devoidUnshift c m (CoAllIndexDom _ _ dc _) (DCAllIndexDom d) = DCAllIndexDom (devoidUnshift c m dc d)
-devoidUnshift c m (CoAllFunBody _ fc _ _ _) (DCAllFunBody d) = DCAllFunBody (devoidUnshift c m fc d)
+devoidUnshift c m (CoAllD cm kco cb) (DCAllD dm dk db) =
+    DCAllD (devoidUnshift c m cm dm) (devoidKUnshift c m kco dk) (devoidUnshift (Succ c) (False : m) cb db)
 devoidUnshift c m (CoExists _ co) (DCExists d) = DCExists (devoidUnshift c m co d)
 devoidUnshift c m (CoPi _ _ _ co) (DCPi d) = DCPi (devoidUnshift (Succ c) (False : m) co d)
 devoidUnshift c m (CoPiD _ _ c1 c2) (DCPiD d1 d2) =
@@ -840,7 +932,7 @@ devoidUnshift c m (CoInstR co arg) (DCInstR d1 d2) = DCInstR (devoidUnshift c m 
 devoidUnshift c m (CoCoInst co c1 c2) (DCCoInst d0 d1 d2) =
     DCCoInst (devoidUnshift c m co d0) (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
 devoidUnshift c m (CoGRefl _ co) (DCGRefl d) = DCGRefl (devoidUnshift c m co d)
-devoidUnshift c m (CoGReflFun _ rco) (DCGReflFun d) = DCGReflFun (devoidRUnshift c m rco d)
+devoidUnshift c m (CoGReflFun _ kco) (DCGReflFun d) = DCGReflFun (devoidKUnshift c m kco d)
 
 -- | Strengthening reverses 'devoidCosShift'.
 devoidCosUnshift ::
@@ -849,6 +941,21 @@ devoidCosUnshift ::
     DevoidCos m cs
 devoidCosUnshift _ _ [] DCsNil = DCsNil
 devoidCosUnshift c m (co : cs) (DCsCons d ds) = DCsCons (devoidUnshift c m co d) (devoidCosUnshift c m cs ds)
+
+-- | Strengthening reverses 'devoidKShift'.
+devoidKUnshift ::
+    foreach (c :: Nat) (m :: List Bool) (kco :: KCo) ->
+    DevoidKCo (insertMask c m) (shiftKCo c kco) ->
+    DevoidKCo m kco
+devoidKUnshift _ _ (KCoRefl _) DKCRefl = DKCRefl
+devoidKUnshift c m (KCoSym kc) (DKCSym d) = DKCSym (devoidKUnshift c m kc d)
+devoidKUnshift c m (KCoTrans kc1 kc2) (DKCTrans d1 d2) = DKCTrans (devoidKUnshift c m kc1 d1) (devoidKUnshift c m kc2 d2)
+devoidKUnshift c m (KCoTy co) (DKCTy d) = DKCTy (devoidUnshift c m co d)
+devoidKUnshift c m (KCoFunK cm kc1 kc2) (DKCFun dm d1 d2) =
+    DKCFun (devoidUnshift c m cm dm) (devoidKUnshift c m kc1 d1) (devoidKUnshift (Succ c) (False : m) kc2 d2)
+devoidKUnshift c m (KCoCoFun e1 e2 kc) (DKCCoFun d1 d2 dk) =
+    DKCCoFun (devoidUnshift c m e1 d1) (devoidUnshift c m e2 d2) (devoidKUnshift (Succ c) (False : m) kc dk)
+devoidKUnshift c m (KCoAllDom rco) (DKCAllDom d) = DKCAllDom (devoidRUnshift c m rco d)
 
 -- | Strengthening reverses 'devoidRShift'.
 devoidRUnshift ::
@@ -865,6 +972,8 @@ devoidRUnshift c m (RCoSub co) (DRCSub d) = DRCSub (devoidUnshift c m co d)
 devoidRUnshift _ _ (RCoNew _ _) DRCNew = DRCNew
 devoidRUnshift c m (RCoArr _ r1 r2) (DRCArr d1 d2) = DRCArr (devoidRUnshift c m r1 d1) (devoidRUnshift c m r2 d2)
 devoidRUnshift c m (RCoAll _ _ r) (DRCAll d) = DRCAll (devoidRUnshift (Succ c) (False : m) r d)
+devoidRUnshift c m (RCoAllD cm kco r) (DRCAllD dm dk dr) =
+    DRCAllD (devoidUnshift c m cm dm) (devoidKUnshift c m kco dk) (devoidRUnshift (Succ c) (False : m) r dr)
 devoidRUnshift c m (RCoExists _ r) (DRCExists d) = DRCExists (devoidRUnshift c m r d)
 devoidRUnshift c m (RCoPi _ _ _ r) (DRCPi d) = DRCPi (devoidRUnshift (Succ c) (False : m) r d)
 devoidRUnshift c m (RCoPiD _ _ c1 r2) (DRCPiD d1 d2) =
@@ -995,7 +1104,7 @@ devoidSubst c m s (CoFieldR _ _ _ kos _ rco) adCo adRCo (DCFieldR dkos drco) =
     DCFieldR (devoidRArgsSubst c m s kos adCo adRCo dkos) (devoidRSubst c m s rco adCo adRCo drco)
 devoidSubst c m s (CoCoArrL rco) adCo adRCo (DCCoArrL d) = DCCoArrL (devoidRSubst c m s rco adCo adRCo d)
 devoidSubst c m s (CoCoArrR rco) adCo adRCo (DCCoArrR d) = DCCoArrR (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoAllDom rco) adCo adRCo (DCAllDom d) = DCAllDom (devoidRSubst c m s rco adCo adRCo d)
+devoidSubst c m s (CoKindDom kco) adCo adRCo (DCKindDom d) = DCKindDom (devoidKSubst c m s kco adCo adRCo d)
 devoidSubst c m s (CoArr _ c1 c2) adCo adRCo (DCArr d1 d2) =
     DCArr (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
 devoidSubst c m s (CoAll _ _ co) adCo adRCo (DCAll d) = case replCoShift Zero s of
@@ -1011,9 +1120,21 @@ devoidSubst c m s (CoAll _ _ co) adCo adRCo (DCAll d) = case replCoShift Zero s 
                     (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
                     d
                 )
-devoidSubst c m s (CoAllFunFlag _ fc _ _ _) adCo adRCo (DCAllFunFlag d) = DCAllFunFlag (devoidSubst c m s fc adCo adRCo d)
-devoidSubst c m s (CoAllIndexDom _ _ dc _) adCo adRCo (DCAllIndexDom d) = DCAllIndexDom (devoidSubst c m s dc adCo adRCo d)
-devoidSubst c m s (CoAllFunBody _ fc _ _ _) adCo adRCo (DCAllFunBody d) = DCAllFunBody (devoidSubst c m s fc adCo adRCo d)
+devoidSubst c m s (CoAllD cm kco cb) adCo adRCo (DCAllD dm dk db) = case replCoShift Zero s of
+    Refl -> case replRCoShift Zero s of
+        Refl ->
+            DCAllD
+                (devoidSubst c m s cm adCo adRCo dm)
+                (devoidKSubst c m s kco adCo adRCo dk)
+                ( devoidSubst
+                    (Succ c)
+                    (False : m)
+                    (shiftRepl Zero s)
+                    cb
+                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
+                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
+                    db
+                )
 devoidSubst c m s (CoExists _ co) adCo adRCo (DCExists d) = DCExists (devoidSubst c m s co adCo adRCo d)
 devoidSubst c m s (CoPi _ _ _ co) adCo adRCo (DCPi d) = case replCoShift Zero s of
     Refl -> case replRCoShift Zero s of
@@ -1067,7 +1188,7 @@ devoidSubst c m s (CoInstR co arg) adCo adRCo (DCInstR d1 d2) =
 devoidSubst c m s (CoCoInst co c1 c2) adCo adRCo (DCCoInst d0 d1 d2) =
     DCCoInst (devoidSubst c m s co adCo adRCo d0) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
 devoidSubst c m s (CoGRefl _ co) adCo adRCo (DCGRefl d) = DCGRefl (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoGReflFun _ rco) adCo adRCo (DCGReflFun d) = DCGReflFun (devoidRSubst c m s rco adCo adRCo d)
+devoidSubst c m s (CoGReflFun _ kco) adCo adRCo (DCGReflFun d) = DCGReflFun (devoidKSubst c m s kco adCo adRCo d)
 
 -- | Substitution preserves 'DevoidCos'.
 devoidCosSubst ::
@@ -1079,6 +1200,50 @@ devoidCosSubst ::
 devoidCosSubst _ _ _ [] _ _ DCsNil = DCsNil
 devoidCosSubst c m s (co : cs) adCo adRCo (DCsCons d ds) =
     DCsCons (devoidSubst c m s co adCo adRCo d) (devoidCosSubst c m s cs adCo adRCo ds)
+
+-- | Substitution preserves 'DevoidKCo'.
+devoidKSubst ::
+    foreach (c :: Nat) (m :: List Bool) (s :: Repl) (kco :: KCo) ->
+    DevoidCo (deleteMask c m) (replCo s) ->
+    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidKCo m kco ->
+    DevoidKCo (deleteMask c m) (substKCo c s kco)
+devoidKSubst _ _ _ (KCoRefl _) _ _ DKCRefl = DKCRefl
+devoidKSubst c m s (KCoSym kc) adCo adRCo (DKCSym d) = DKCSym (devoidKSubst c m s kc adCo adRCo d)
+devoidKSubst c m s (KCoTrans kc1 kc2) adCo adRCo (DKCTrans d1 d2) =
+    DKCTrans (devoidKSubst c m s kc1 adCo adRCo d1) (devoidKSubst c m s kc2 adCo adRCo d2)
+devoidKSubst c m s (KCoTy co) adCo adRCo (DKCTy d) = DKCTy (devoidSubst c m s co adCo adRCo d)
+devoidKSubst c m s (KCoFunK cm kc1 kc2) adCo adRCo (DKCFun dm d1 d2) = case replCoShift Zero s of
+    Refl -> case replRCoShift Zero s of
+        Refl ->
+            DKCFun
+                (devoidSubst c m s cm adCo adRCo dm)
+                (devoidKSubst c m s kc1 adCo adRCo d1)
+                ( devoidKSubst
+                    (Succ c)
+                    (False : m)
+                    (shiftRepl Zero s)
+                    kc2
+                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
+                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
+                    d2
+                )
+devoidKSubst c m s (KCoCoFun e1 e2 kc) adCo adRCo (DKCCoFun d1 d2 dk) = case replCoShift Zero s of
+    Refl -> case replRCoShift Zero s of
+        Refl ->
+            DKCCoFun
+                (devoidSubst c m s e1 adCo adRCo d1)
+                (devoidSubst c m s e2 adCo adRCo d2)
+                ( devoidKSubst
+                    (Succ c)
+                    (False : m)
+                    (shiftRepl Zero s)
+                    kc
+                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
+                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
+                    dk
+                )
+devoidKSubst c m s (KCoAllDom rco) adCo adRCo (DKCAllDom d) = DKCAllDom (devoidRSubst c m s rco adCo adRCo d)
 
 -- | Substitution preserves 'DevoidRCo'.
 devoidRSubst ::
@@ -1110,6 +1275,21 @@ devoidRSubst c m s (RCoAll _ _ r) adCo adRCo (DRCAll d) = case replCoShift Zero 
                     (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
                     (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
                     d
+                )
+devoidRSubst c m s (RCoAllD cm kco r) adCo adRCo (DRCAllD dm dk dr) = case replCoShift Zero s of
+    Refl -> case replRCoShift Zero s of
+        Refl ->
+            DRCAllD
+                (devoidSubst c m s cm adCo adRCo dm)
+                (devoidKSubst c m s kco adCo adRCo dk)
+                ( devoidRSubst
+                    (Succ c)
+                    (False : m)
+                    (shiftRepl Zero s)
+                    r
+                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
+                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
+                    dr
                 )
 devoidRSubst c m s (RCoExists _ r) adCo adRCo (DRCExists d) = DRCExists (devoidRSubst c m s r adCo adRCo d)
 devoidRSubst c m s (RCoPi _ _ _ r) adCo adRCo (DRCPi d) = case replCoShift Zero s of
@@ -1218,12 +1398,11 @@ devoidDec m (CoFieldR _ _ _ kos _ rco) =
     devoidRArgsDec m kos >>=? \dkos -> devoidRDec m rco >>=? \drco -> Just (DCFieldR dkos drco)
 devoidDec m (CoCoArrL rco) = devoidRDec m rco >>=? \d -> Just (DCCoArrL d)
 devoidDec m (CoCoArrR rco) = devoidRDec m rco >>=? \d -> Just (DCCoArrR d)
-devoidDec m (CoAllDom rco) = devoidRDec m rco >>=? \d -> Just (DCAllDom d)
+devoidDec m (CoKindDom kco) = devoidKDec m kco >>=? \d -> Just (DCKindDom d)
 devoidDec m (CoArr _ c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCArr d1 d2)
 devoidDec m (CoAll _ _ c) = devoidDec (False : m) c >>=? \d -> Just (DCAll d)
-devoidDec m (CoAllFunFlag _ fc _ _ _) = devoidDec m fc >>=? \d -> Just (DCAllFunFlag d)
-devoidDec m (CoAllIndexDom _ _ dc _) = devoidDec m dc >>=? \d -> Just (DCAllIndexDom d)
-devoidDec m (CoAllFunBody _ fc _ _ _) = devoidDec m fc >>=? \d -> Just (DCAllFunBody d)
+devoidDec m (CoAllD cm kco cb) =
+    devoidDec m cm >>=? \dm -> devoidKDec m kco >>=? \dk -> devoidDec (False : m) cb >>=? \db -> Just (DCAllD dm dk db)
 devoidDec m (CoExists _ c) = devoidDec m c >>=? \d -> Just (DCExists d)
 devoidDec m (CoPi _ _ _ c) = devoidDec (False : m) c >>=? \d -> Just (DCPi d)
 devoidDec m (CoPiD _ _ c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec (False : m) c2 >>=? \d2 -> Just (DCPiD d1 d2)
@@ -1237,12 +1416,24 @@ devoidDec m (CoInstR co arg) = devoidDec m co >>=? \d1 -> devoidDec m arg >>=? \
 devoidDec m (CoCoInst co c1 c2) =
     devoidDec m co >>=? \d0 -> devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCCoInst d0 d1 d2)
 devoidDec m (CoGRefl _ co) = devoidDec m co >>=? \d -> Just (DCGRefl d)
-devoidDec m (CoGReflFun _ rco) = devoidRDec m rco >>=? \d -> Just (DCGReflFun d)
+devoidDec m (CoGReflFun _ kco) = devoidKDec m kco >>=? \d -> Just (DCGReflFun d)
 
 -- | Decide 'DevoidCos' on a list of nominal coercions.
 devoidCosDec :: foreach (m :: List Bool) (cs :: List Co) -> Maybe (DevoidCos m cs)
 devoidCosDec _ [] = Just DCsNil
 devoidCosDec m (co : cs) = devoidDec m co >>=? \d -> devoidCosDec m cs >>=? \ds -> Just (DCsCons d ds)
+
+-- | Decide whether a kind coercion satisfies 'DevoidKCo' for mask @m@.
+devoidKDec :: foreach (m :: List Bool) (kco :: KCo) -> Maybe (DevoidKCo m kco)
+devoidKDec _ (KCoRefl _) = Just DKCRefl
+devoidKDec m (KCoSym kc) = devoidKDec m kc >>=? \d -> Just (DKCSym d)
+devoidKDec m (KCoTrans kc1 kc2) = devoidKDec m kc1 >>=? \d1 -> devoidKDec m kc2 >>=? \d2 -> Just (DKCTrans d1 d2)
+devoidKDec m (KCoTy co) = devoidDec m co >>=? \d -> Just (DKCTy d)
+devoidKDec m (KCoFunK cm kc1 kc2) =
+    devoidDec m cm >>=? \dm -> devoidKDec m kc1 >>=? \d1 -> devoidKDec (False : m) kc2 >>=? \d2 -> Just (DKCFun dm d1 d2)
+devoidKDec m (KCoCoFun e1 e2 kc) =
+    devoidDec m e1 >>=? \d1 -> devoidDec m e2 >>=? \d2 -> devoidKDec (False : m) kc >>=? \dk -> Just (DKCCoFun d1 d2 dk)
+devoidKDec m (KCoAllDom rco) = devoidRDec m rco >>=? \d -> Just (DKCAllDom d)
 
 -- | Decide whether a representational coercion satisfies 'DevoidRCo' for mask @m@.
 devoidRDec :: foreach (m :: List Bool) (rco :: RCo) -> Maybe (DevoidRCo m rco)
@@ -1256,6 +1447,8 @@ devoidRDec m (RCoSub co) = devoidDec m co >>=? \d -> Just (DRCSub d)
 devoidRDec _ (RCoNew _ _) = Just DRCNew
 devoidRDec m (RCoArr _ r1 r2) = devoidRDec m r1 >>=? \d1 -> devoidRDec m r2 >>=? \d2 -> Just (DRCArr d1 d2)
 devoidRDec m (RCoAll _ _ r) = devoidRDec (False : m) r >>=? \d -> Just (DRCAll d)
+devoidRDec m (RCoAllD cm kco r) =
+    devoidDec m cm >>=? \dm -> devoidKDec m kco >>=? \dk -> devoidRDec (False : m) r >>=? \dr -> Just (DRCAllD dm dk dr)
 devoidRDec m (RCoExists _ r) = devoidRDec m r >>=? \d -> Just (DRCExists d)
 devoidRDec m (RCoPi _ _ _ r) = devoidRDec (False : m) r >>=? \d -> Just (DRCPi d)
 devoidRDec m (RCoPiD _ _ c1 r2) = devoidDec m c1 >>=? \d1 -> devoidRDec (False : m) r2 >>=? \d2 -> Just (DRCPiD d1 d2)

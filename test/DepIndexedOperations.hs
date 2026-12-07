@@ -38,7 +38,7 @@ openTerm =
             (R.ECoApp (R.EVar 2) (R.CoVar 4))
         )
   where
-    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.RCoVar 4), R.CoAllIndexDom R.unmatchableTy (R.TVar 5) (R.CoVar 4) (R.TVar 5), R.CoAllFunBody R.unmatchableTy (R.CoVar 4) R.KType R.KType (R.TApp (R.TVar 0) (R.TVar 6))]
+    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.KCoAllDom (R.RCoVar 4)), R.CoKindDom (R.KCoTy (R.CoVar 4)), R.CoAllD (R.CoVar 4) (R.KCoFunK (R.CoVar 4) (R.KCoRefl R.KType) (R.KCoRefl R.KType)) (R.CoRefl (R.TApp (R.TVar 0) (R.TVar 6)))]
     fieldRCo = R.RCoCon 0 [R.RANom fieldCo, R.RARep (R.RCoSub fieldCo), R.RAPhant (R.TVar 4) (R.TVar 5)]
 
 -- | The cutoff has numerical index one in both finite spaces.
@@ -77,10 +77,10 @@ representationalReplacement =
 -- | Replace role evidence inside higher-kinded coherence at an open cutoff.
 functionCoherenceReplacement :: Bool
 functionCoherenceReplacement =
-    let proof = I.CoGReflFun (I.TVar (FS (FS FZ))) (I.RCoVar (FS FZ)) :: I.Co (I.Bounds Two Three)
+    let proof = I.CoGReflFun (I.TVar (FS (FS FZ))) (I.KCoAllDom (I.RCoVar (FS FZ))) :: I.Co (I.Bounds Two Three)
         replacement = O.cohEvidence (I.RARep (I.RCoSym (I.RCoVar FZ))) (I.EVar (FS FZ)) :: O.Replacement Target
      in case O.forgetSubstCo (FS FZ) (FS FZ) Refl replacement proof of
-            Refl -> I.forgetCo (O.substCo (FS FZ) (FS FZ) replacement proof) == R.CoGReflFun (R.TVar 1) (R.RCoSym (R.RCoVar 0))
+            Refl -> I.forgetCo (O.substCo (FS FZ) (FS FZ) replacement proof) == R.CoGReflFun (R.TVar 1) (R.KCoAllDom (R.RCoSym (R.RCoVar 0)))
 
 promotedConstructor :: Bool
 promotedConstructor =

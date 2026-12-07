@@ -149,6 +149,7 @@ formatToken = \case
     TokQuote -> "'"
     TokCast -> "|>"
     TokCastR -> "|>R"
+    TokCastK -> "|>K"
     TokUnder -> "_"
     TokUpper nm -> unpackName nm
     TokLower nm -> unpackName nm

@@ -54,7 +54,11 @@ module DHCore.Dep.Erase (
     eraseSubstE (..),
     eraseSubstTys (..),
     eraseInstTy (..),
-    eraseAdjusted (..),
+    eraseInstKind (..),
+    eraseInstKindCo (..),
+    eraseCastKindVar (..),
+    eraseAdjustAllBody (..),
+    eraseAdjustFunKind (..),
     eraseInstTm (..),
     eraseInstCo (..),
     eraseInstRCo (..),
@@ -1404,6 +1408,28 @@ eraseInstTy b t = case eraseSubstTy Zero (RANom (CoRefl unitBody)) (unreflect t)
     Refl -> case eraseUnreflect t of
         Refl -> Refl
 
+-- | Erasure of 'instKind' matches 'substU'.
+eraseInstKind ::
+    foreach (k :: Kind) (t :: Ty) ->
+    eraseKind (instKind k t) :~: substU Zero (eraseTy t) (eraseKind k)
+eraseInstKind k t = case eraseSubstKind Zero (RANom (CoRefl unitBody)) (unreflect t) k of
+    Refl -> case eraseUnreflect t of
+        Refl -> Refl
+
+-- | Erasure of 'instKindCo' matches 'substU' with bullet.
+eraseInstKindCo ::
+    foreach (k :: Kind) (co :: Co) ->
+    eraseKind (instKindCo k co) :~: substU Zero uBullet (eraseKind k)
+eraseInstKindCo k co = eraseSubstKind Zero (RANom co) (ETy unitBody) k
+
+-- | Every kind-cast variable erases to @UVar Zero@.
+eraseCastKindVar :: foreach (k :: Kind) (kco :: KCo) -> eraseTy (castKindVar k kco) :~: UVar Zero
+eraseCastKindVar KType _ = Refl
+eraseCastKindVar (KUnboxed _) _ = Refl
+eraseCastKindVar (KTy _) _ = Refl
+eraseCastKindVar (KFun _ _ _) _ = Refl
+eraseCastKindVar (KCoFun _ _ _) _ = Refl
+
 -- | Erasure of 'instTm' matches 'substU'.
 eraseInstTm ::
     foreach (b :: Ty) (e :: Expr) ->
@@ -1612,12 +1638,48 @@ substSelfShiftUs c (u : us) = case substSelfShiftU c u of
     Refl -> case substSelfShiftUs c us of
         Refl -> Refl
 
--- | Every occurrence of the cast binder erases to the original variable.
-eraseAdjusted :: foreach (gamma :: RCo) (b :: Ty) -> eraseTy (AdjustedBody gamma b) :~: eraseTy b
-eraseAdjusted gamma b =
-    case eraseInstTy (shiftTy (Succ Zero) b) (TCast (TVar Zero) (shiftRCo Zero gamma)) of
-        Refl -> case eraseShiftTy (Succ Zero) b of
-            Refl -> substSelfShiftU Zero (eraseTy b)
+-- | Substituting the kind-cast bound variable into a shifted body keeps its erasure.
+eraseAdjustAllBodyStep ::
+    foreach (k :: Kind) (kco :: KCo) (b :: Ty) ->
+    eraseTy (instTy (shiftTy (Succ Zero) b) (castKindVar k kco)) :~: eraseTy b
+eraseAdjustAllBodyStep k kco b =
+    case eraseInstTy (shiftTy (Succ Zero) b) (castKindVar k kco) of
+        Refl -> case eraseCastKindVar k kco of
+            Refl -> case eraseShiftTy (Succ Zero) b of
+                Refl -> substSelfShiftU Zero (eraseTy b)
+
+-- | Adjusting a universal body keeps its consistency erasure.
+eraseAdjustAllBody ::
+    foreach (k :: Kind) (kco :: KCo) (b :: Ty) ->
+    eraseTy (adjustAllBody k kco b) :~: eraseTy b
+eraseAdjustAllBody _ (KCoRefl _) _ = Refl
+eraseAdjustAllBody k kco@(KCoSym _) b = eraseAdjustAllBodyStep k kco b
+eraseAdjustAllBody k kco@(KCoTrans _ _) b = eraseAdjustAllBodyStep k kco b
+eraseAdjustAllBody k kco@(KCoTy _) b = eraseAdjustAllBodyStep k kco b
+eraseAdjustAllBody k kco@(KCoFunK _ _ _) b = eraseAdjustAllBodyStep k kco b
+eraseAdjustAllBody k kco@(KCoCoFun _ _ _) b = eraseAdjustAllBodyStep k kco b
+eraseAdjustAllBody k kco@(KCoAllDom _) b = eraseAdjustAllBodyStep k kco b
+
+eraseAdjustFunKindStep ::
+    foreach (k :: Kind) (kco :: KCo) (kb :: Kind) ->
+    eraseKind (instKind (shiftKind (Succ Zero) kb) (castKindVar k kco)) :~: eraseKind kb
+eraseAdjustFunKindStep k kco kb =
+    case eraseInstKind (shiftKind (Succ Zero) kb) (castKindVar k kco) of
+        Refl -> case eraseCastKindVar k kco of
+            Refl -> case eraseShiftKind (Succ Zero) kb of
+                Refl -> substSelfShiftU Zero (eraseKind kb)
+
+-- | Adjusting a function-kind codomain keeps its consistency erasure.
+eraseAdjustFunKind ::
+    foreach (k :: Kind) (kco :: KCo) (kb :: Kind) ->
+    eraseKind (adjustFunBody k kco kb) :~: eraseKind kb
+eraseAdjustFunKind _ (KCoRefl _) _ = Refl
+eraseAdjustFunKind k kco@(KCoSym _) kb = eraseAdjustFunKindStep k kco kb
+eraseAdjustFunKind k kco@(KCoTrans _ _) kb = eraseAdjustFunKindStep k kco kb
+eraseAdjustFunKind k kco@(KCoTy _) kb = eraseAdjustFunKindStep k kco kb
+eraseAdjustFunKind k kco@(KCoFunK _ _ _) kb = eraseAdjustFunKindStep k kco kb
+eraseAdjustFunKind k kco@(KCoCoFun _ _ _) kb = eraseAdjustFunKindStep k kco kb
+eraseAdjustFunKind k kco@(KCoAllDom _) kb = eraseAdjustFunKindStep k kco kb
 
 -- | The target witness has the same consistency erasure for every binder kind.
 erasedPackWitness :: foreach (k :: Kind) (w :: Ty) (co :: RCo) -> eraseTy w :~: eraseTy (adjustPackWitness k w co)

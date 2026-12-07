@@ -1419,6 +1419,56 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   reserved tags. `TestOhsLink.hs` rejects format v5 and roundtrips and checks
   all four v6 forms.
 
+### Heterogeneous nominal binders, kind coercions, and non-reflexive ForAllCo (Slice 9b item 3)
+
+* **Heterogeneous nominal equality binders (Pico `Prop_Equality`):** `WfKCoFun`,
+  `KCoArr`, `TyCoLam`, `WfSlotsEq` (`SEq`), `CCoArr`, `CApp`, `CCApp`,
+  `LocalContext.NomEntry`, and `AppendixC.SubcontextLookup.SubctxCoerVar` allow
+  distinct endpoint kinds `k1` and `k2`. `TyCast` stays at `KType`, `TyCastPrim`
+  stays at `TPrim`, representational binders (`KCoArrR`, `TyCoLamR`,
+  `WfSlotsEqR`) stay at `KType`, and `RCApp` stays homogeneous.
+  `DHCore.DepImport` lifts its homogeneous nominal-equality guards accordingly.
+* **Kind coercions (`KCo`, `KCoHas`) and `CoKindDom`:** `KCo` has seven
+  constructors: `KCoRefl`, `KCoSym`, `KCoTrans`, `KCoTy`, `KCoFunK`, `KCoCoFun`,
+  and `KCoAllDom`. `KCoFunK` (tag `SKCoFunK`) avoids colliding with `Kind`'s
+  `KCoFun`. `CoKindDom KCo` (`CKindDom`) projects `t1 ~ t2` from
+  `KCoHas sig g kco (KTy t1) (KTy t2)` and replaces `CoAllDom`.
+* **Almost-devoid kind coercions and completeness (`DevoidKCo`, `completeKCo`):**
+  `DHCore.Dep.AlmostDevoid` defines `DevoidKCo` mutually with `DevoidCo` and
+  `DevoidRCo`, forbidding masked coercion variables in all coercion positions
+  inside `KCo`, `TCast`, and `CoGReflFun`, and extends `devoidDec` with
+  `devoidKDec` and `AllAlmostDevoidK`. `DHCore.Dep.Complete` proves
+  `completeKCoDevoid` and `completeKCo` mutually with `completeNDevoid` and
+  `completeRDevoid`, using `kindJoinNomFromRep` to bridge `KCoAllDom`.
+* **Unified `CoAllD` and `RCoAllD`, and forward `TCast`/`CoGReflFun`:**
+  `CoAllD Co KCo Co` (`CAllD`) and `RCoAllD Co KCo RCo` (`RCAllD`) take a
+  matchability coercion `cm :: CoHas sig g cm mf1 mf2`, a kind coercion
+  `kco :: KCoHas sig g kco k1 k2`, and a body coercion, re-indexing the right
+  body via `adjustAllBody` (which short-circuits on `KCoRefl`, as does
+  `adjustFunBody` in `KCFun`). `CoAllFunFlag`, `CoAllIndexDom`, `CoAllFunBody`,
+  `CoAllDom`, and `AdjustedBody` are retired. `TCast :: Ty -> KCo -> Ty`
+  (`KCast`) and `CoGReflFun :: Ty -> KCo -> Co` (`CGReflFun`) cast forward
+  from `k1` to `k2` along a `KCo`.
+* **Scoping boundary (Option A, deferred to Slice 11c):** the kernel omits an
+  irreducible `KCoKind` constructor (Pico `Co_Kind`, extracting a kind coercion
+  from an arbitrary heterogeneous `Co`), because its soundness in `Complete`
+  requires proposition regularity (Lemma C.44) and kind-joinability completeness
+  (Lemma C.62 part 2). `DHCore.DepImport` translates reducible `R.KindCo` forms
+  (`Refl`, `GRefl`, `SymCo`, `TransCo`, `SubCo`, and homogeneous coercions) and
+  rejects irreducible heterogeneous `R.KindCo` cleanly.
+* **`.ohs` format v7 (`ohsVersion = 7`) and lossless `.dhs`:** adds `NKCoRefl`
+  through `NKCoAllDom`, `NCoKindDom`, `NCoAllD`, and `NRCoAllD`, updates
+  `NTCast` and `NCoGReflFun` to `KCo`, and retires `NCoAllDom`, `NCoAllFunFlag`,
+  `NCoAllIndexDom`, and `NCoAllFunBody` with compact wire tags and no reserved
+  tags. Surface `.dhs` (`DHCore.Dep.Surface.{AST,Parse,Resolve}`,
+  `DHCoreHost.{Surface,SurfaceDhs}`) adds `SKCo`, `|>K`, and contextual forms
+  `krefl`, `ksym`, `ktrans`, `kty`, `kfun`, `kcoFun`, `kallDom`, `kindDom`, and
+  `allD`. `TestOhsLink` rejects formats `1`, `3`, `4`, `5`, and `6` and
+  roundtrips and checks v7 nodes; `DepForAllCo.hs` checks real GHC Core
+  non-reflexive `ForAllCo` (`RCoAllD` + `KCoTy` + `KCoFunK`), `CoKindDom`,
+  heterogeneous `CoApp`, and heterogeneous `(~~)` binders at `-O0`, `-O1`, and
+  `-O2`, and roundtrips losslessly through `.ohs v7 <-> .dhs`.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and
@@ -1500,7 +1550,7 @@ Status values:
 | C.59 | Coercion substitution/erasure (`⌊τ[γ/c]⌋ = ⌊τ⌋`) | `DHCore.Dep.Erase.eraseSubstTy`, `eraseSubstE` | `differs` (single-namespace coercion binders substitute a coherent `unitBody` dummy and shift higher indices rather than leaving `eraseTy` unchanged; tracked in 11d) |
 | C.60 | Type constant kinds shape | — | `missing (tracked in 11c)` (needed only for part 2 of C.62) |
 | C.61 | Def: Joinability | `DHCore.Dep.Par.JoinNom`, `JoinRep` | `exact` |
-| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete` (`completeNDevoid`, `completeRDevoid`, `completeN`, `completeR`) | `differs (tracked in 11c)` (part 1 holds for both `CoHas` and `RCoHas` under per-coercion `AllAlmostDevoid`/`AllAlmostDevoidR` (`c #̃ γ`), with `completeN`/`completeR` as `NoCoer g` wrappers; part 2 kind joinability is missing and tracked in 11c) |
+| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete` (`completeNDevoid`, `completeRDevoid`, `completeKCoDevoid`, `completeN`, `completeR`, `completeKCo`) | `differs (tracked in 11c)` (part 1 holds for `CoHas`, `RCoHas`, and explicit `KCoHas` under per-coercion `AllAlmostDevoid`/`AllAlmostDevoidR`/`AllAlmostDevoidK` (`c #̃ γ`), with `completeN`/`completeR`/`completeKCo` as `NoCoer g` wrappers; part 2 kind joinability for arbitrary heterogeneous `CoHas` and irreducible `KCoKind` is tracked in 11c) |
 | C.63 | Def: Erased values | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromVarNom`) | `differs` (no separate `ErasedValue` predicate; head preservation is stated per constructor of `U`) |
 | C.64 | Def: Consistency over erased types | `DHCore.Dep.Complete` | `differs` (omits an intermediate `∝` relation and proves head agreement/disjointness directly from `JoinNom`/`JoinRep`) |
 | C.65 | Consistency is reflexive | `DHCore.Dep.Par.joinNomRefl`, `joinRepRefl` | `differs` (subsumed by joinability reflexivity; no `∝` relation) |

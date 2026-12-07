@@ -37,6 +37,7 @@ module DHCore.Dep.Syntax (
     tConSpine (..),
     appendTys (..),
     Co (..),
+    KCo (..),
     RCo (..),
     RArg (..),
     SlotTag (..),
@@ -66,7 +67,11 @@ module DHCore.Dep.Syntax (
     substTy (..),
     substTys (..),
     instTy (..),
-    AdjustedBody,
+    instKind (..),
+    instKindCo (..),
+    castKindVar (..),
+    adjustAllBody (..),
+    adjustFunBody (..),
     instTm (..),
     lowerTy (..),
     instCo (..),
@@ -80,6 +85,8 @@ module DHCore.Dep.Syntax (
     substRCoVar (..),
     substCo (..),
     substCos (..),
+    shiftKCo (..),
+    substKCo (..),
     shiftRCo (..),
     shiftRArg (..),
     shiftRArgs (..),
@@ -120,12 +127,14 @@ module DHCore.Dep.Syntax (
     shiftTysN (..),
     shiftEN (..),
     shiftCoN (..),
+    shiftKCoN (..),
     idVarsPrefix (..),
     substParamsKindD (..),
     substParamsD (..),
     substParamsListD (..),
     substParamsCoD (..),
     substParamsCosD (..),
+    substParamsKCoD (..),
     substParamsRCoD (..),
     substParamsRArgD (..),
     substParamsRArgsD (..),
@@ -141,6 +150,7 @@ module DHCore.Dep.Syntax (
     iterSubstTys (..),
     iterSubstCo (..),
     iterSubstCos (..),
+    iterSubstKCo (..),
     iterSubstRCo (..),
     iterSubstRArg (..),
     iterSubstRArgs (..),
@@ -381,11 +391,10 @@ data Ty
     | TPrim PrimTy
     | -- | Curried type application.
       TApp Ty Ty
-    | {- | Kind cast of a higher-kinded type of kind 'KFun', driven by a
-      representational coercion between two 'TAll' types whose binder kinds
-      are 'KFun'.
+    | {- | Kind cast of a higher-kinded type ('KFun' or 'KCoFun'), driven by a
+      first-order kind coercion ('KCo') from the source kind to the target kind.
       -}
-      TCast Ty RCo
+      TCast Ty KCo
     | {- | Application of a type of kind 'KCoFun' to a nominal coercion
       argument, @τ γ@ in Pico. See Note [Coercion arguments in types].
       -}
@@ -466,9 +475,9 @@ data Co
       CoFamily Nat Nat (List Ty) (List Ty)
     | -- | Nominal congruence in every argument of a saturated family.
       CoFamilyCong Nat (List Co)
-    | -- | Homogeneous curried type-application congruence.
+    | -- | Curried type-application congruence.
       CoApp Co Co
-    | -- | Homogeneous coercion-application congruence (Pico @Co_CApp@).
+    | -- | Coercion-application congruence (Pico @Co_CApp@).
       CoCApp Co Co Co
     | -- | Left decomposition of a type-application coercion.
       CoAppL Co
@@ -499,18 +508,16 @@ data Co
       CoCoArrL RCo
     | -- | Nominal right-endpoint projection of a representational coercion on 'TCoArr'.
       CoCoArrR RCo
-    | -- | Nominal domain-type projection of a representational coercion on 'TAll' at 'KTy'.
-      CoAllDom RCo
+    | -- | Nominal type-endpoint projection of a 'KTy' kind coercion.
+      CoKindDom KCo
     | -- | Nominal congruence of an ordinary arrow.
       CoArr Ty Co Co
-    | -- | Nominal congruence under a universal quantifier.
+    | -- | Nominal congruence under a universal quantifier (fixed kind and flag).
       CoAll Ty Kind Co
-    | -- | Lift a nominal flag conversion into the kind of an unused forall binder.
-      CoAllFunFlag Ty Co Kind Kind Ty
-    | -- | Lift nominal equality between two index domains of a function kind.
-      CoAllIndexDom Ty Ty Co Ty
-    | -- | Change a quantified function kind and substitute its cast binder in the body.
-      CoAllFunBody Ty Co Kind Kind Ty
+    | {- | Nominal congruence under a universal quantifier with varying matchability
+      flag and kind coercion (Pico @Co_PiTy@ / GHC non-reflexive @ForAllCo@).
+      -}
+      CoAllD Co KCo Co
     | -- | Convert the endpoints of a nominal universal coercion to existential types.
       CoExists ExistsFlag Co
     | -- | Nominal congruence under a dependent function binder (fixed domain).
@@ -538,8 +545,31 @@ data Co
       @TTm (ECast (unreflect t) co)@.
       -}
       CoGRefl Ty Co
-    | -- | Nominal coherence of a witness at a converted function kind.
-      CoGReflFun Ty RCo
+    | -- | Nominal coherence of a witness at a converted higher kind.
+      CoGReflFun Ty KCo
+    deriving (Eq, Show)
+
+{- | First-order kind coercions relating two kinds with the same outer
+constructor (Slice 9b item 3). Irreducible @Co_Kind@ ('KCoKind') is deferred
+to Slice 11c, and kind-level coercion binders to Slices 9d/11e.
+-}
+data KCo
+    = -- | Reflexive kind coercion.
+      KCoRefl Kind
+    | -- | Symmetry of a kind coercion.
+      KCoSym KCo
+    | -- | Transitivity of two kind coercions.
+      KCoTrans KCo KCo
+    | -- | Lift a nominal type coercion into 'KTy'.
+      KCoTy Co
+    | -- | Congruence of a dependent function kind (Pico @Co_PiTy@ on 'KFun').
+      KCoFunK Co KCo KCo
+    | {- | Congruence of a coercion-abstraction kind (Pico @Co_PiCo@ on 'KCoFun').
+      The third argument binds index 0 and must be almost devoid of index 0.
+      -}
+      KCoCoFun Co Co KCo
+    | -- | Project the binder-kind coercion from a representational universal coercion.
+      KCoAllDom RCo
     deriving (Eq, Show)
 
 {- | Representational coercions: relate types with the same runtime
@@ -559,8 +589,12 @@ data RCo
       RCoNew Nat (List Ty)
     | -- | Congruence of an ordinary arrow.
       RCoArr Ty RCo RCo
-    | -- | Congruence under a universal quantifier.
+    | -- | Congruence under a universal quantifier (fixed kind and flag).
       RCoAll Ty Kind RCo
+    | {- | Representational congruence under a universal quantifier with varying
+      matchability flag and kind coercion.
+      -}
+      RCoAllD Co KCo RCo
     | -- | Convert the endpoints of a representational universal coercion to existential types.
       RCoExists ExistsFlag RCo
     | -- | Congruence under a dependent function binder (fixed domain).
@@ -577,9 +611,9 @@ data RCo
       RCoCod RCo
     | -- | Instantiation of a universal coercion at a type (equal kinds).
       RCoInst RCo Ty
-    | -- | Instantiation of a universal coercion at a 'KTy' term (casts the left argument via 'CoAllDom').
+    | -- | Instantiation of a universal coercion at a 'KTy' term (casts the left argument via 'CoKindDom' and 'KCoAllDom').
       RCoInstK RCo Ty
-    | -- | Instantiation of a universal coercion at a 'KAll' type constructor (casts the left argument via 'TCast').
+    | -- | Instantiation of a universal coercion at a higher-kinded type (casts the left argument via 'TCast' and 'KCoAllDom').
       RCoInstArr RCo Ty
     | -- | Domain decomposition of a dependent function coercion.
       RCoPiDom RCo
@@ -816,7 +850,7 @@ shiftTy c (TFam f args) = TFam f (shiftTys c args)
 shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
 shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
-shiftTy c (TCast t rco) = TCast (shiftTy c t) (shiftRCo c rco)
+shiftTy c (TCast t kco) = TCast (shiftTy c t) (shiftKCo c kco)
 shiftTy c (TCApp f co) = TCApp (shiftTy c f) (shiftCo c co)
 shiftTy c (TPro d i ts fs) = TPro d i (shiftTys c ts) (shiftTys c fs)
 shiftTy c (TTm e) = TTm (shiftE c e)
@@ -858,7 +892,7 @@ substTy c s (TFam f args) = TFam f (substTys c s args)
 substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
 substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
-substTy c s (TCast t rco) = TCast (substTy c s t) (substRCo c s rco)
+substTy c s (TCast t kco) = TCast (substTy c s t) (substKCo c s kco)
 substTy c s (TCApp f co) = TCApp (substTy c s f) (substCo c s co)
 substTy c s (TPro d i ts fs) = TPro d i (substTys c s ts) (substTys c s fs)
 substTy c s (TTm e) = TTm (substE c s e)
@@ -873,6 +907,47 @@ with the type @s@ for index 0, with the replacements of 'typeRepl'.
 -}
 instTy :: Ty -> Ty -> Ty
 instTy b t = substTy Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect t)) b
+
+-- | Instantiate the bound type variable of a kind with a type.
+instKind :: Kind -> Ty -> Kind
+instKind k t = substKind Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect t)) k
+
+-- | Instantiate the bound coercion variable of a kind with a nominal coercion.
+instKindCo :: Kind -> Co -> Kind
+instKindCo k co =
+    substKind
+        Zero
+        ( Repl
+            (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+            (RANom co)
+            (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        )
+        k
+
+{- | Transport the bound variable at de Bruijn index 0 from the target kind of
+@kco@ back to its source kind @k@, for use under a binder in 'CoAllD',
+'RCoAllD', and 'KCoFun'. Every branch erases to @UVar Zero@.
+-}
+castKindVar :: Kind -> KCo -> Ty
+castKindVar KType _ = TVar Zero
+castKindVar (KUnboxed _) _ = TVar Zero
+castKindVar (KTy _) kco = TTm (ECast (EVar Zero) (CoSym (CoKindDom (shiftKCo Zero kco))))
+castKindVar (KFun _ _ _) kco = TCast (TVar Zero) (KCoSym (shiftKCo Zero kco))
+castKindVar (KCoFun _ _ _) kco = TCast (TVar Zero) (KCoSym (shiftKCo Zero kco))
+
+{- | Adjust the right-hand body of 'CoAllD' and 'RCoAllD' from @EType k1 : g@ to
+@EType k2 : g@. A reflexive kind coercion ('KCoRefl') leaves the body untouched.
+-}
+adjustAllBody :: Kind -> KCo -> Ty -> Ty
+adjustAllBody _ (KCoRefl _) b2 = b2
+adjustAllBody k1 kco b2 = instTy (shiftTy (Succ Zero) b2) (castKindVar k1 kco)
+
+{- | Adjust the right-hand codomain kind of 'KCoFun' from @EType k1a : g@ to
+@EType k2a : g@. A reflexive domain kind coercion ('KCoRefl') leaves the codomain untouched.
+-}
+adjustFunBody :: Kind -> KCo -> Kind -> Kind
+adjustFunBody _ (KCoRefl _) k2b = k2b
+adjustFunBody k1a kc1 k2b = instKind (shiftKind (Succ Zero) k2b) (castKindVar k1a kc1)
 
 {- | Remove the bound variable of a body that does not mention it. The
 replacements are junk; see the rules 'DHCore.Dep.Typing.TyLam' and
@@ -933,12 +1008,10 @@ shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
 shiftCo c (CoFieldR j k xs kos es rco) = CoFieldR j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftRCo c rco)
 shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
 shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
-shiftCo c (CoAllDom rco) = CoAllDom (shiftRCo c rco)
+shiftCo c (CoKindDom kco) = CoKindDom (shiftKCo c kco)
 shiftCo c (CoArr mf c1 c2) = CoArr (shiftTy c mf) (shiftCo c c1) (shiftCo c c2)
-shiftCo c (CoAllFunBody mf fc a b r) = CoAllFunBody (shiftTy c mf) (shiftCo c fc) (shiftKind c a) (shiftKind (Succ c) b) (shiftTy (Succ c) r)
-shiftCo c (CoAllIndexDom mf m dc r) = CoAllIndexDom (shiftTy c mf) (shiftTy c m) (shiftCo c dc) (shiftTy c r)
-shiftCo c (CoAllFunFlag mf fc a b r) = CoAllFunFlag (shiftTy c mf) (shiftCo c fc) (shiftKind c a) (shiftKind (Succ c) b) (shiftTy c r)
 shiftCo c (CoAll mf k co) = CoAll (shiftTy c mf) (shiftKind c k) (shiftCo (Succ c) co)
+shiftCo c (CoAllD cm kco cb) = CoAllD (shiftCo c cm) (shiftKCo c kco) (shiftCo (Succ c) cb)
 shiftCo c (CoExists flag co) = CoExists flag (shiftCo c co)
 shiftCo c (CoPi vl vr a co) = CoPi vl vr (shiftTy c a) (shiftCo (Succ c) co)
 shiftCo c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftCo c c1) (shiftCo (Succ c) c2)
@@ -949,7 +1022,7 @@ shiftCo c (CoCod co) = CoCod (shiftCo c co)
 shiftCo c (CoInst co arg) = CoInst (shiftCo c co) (shiftCo c arg)
 shiftCo c (CoInstR co arg) = CoInstR (shiftCo c co) (shiftCo c arg)
 shiftCo c (CoCoInst co c1 c2) = CoCoInst (shiftCo c co) (shiftCo c c1) (shiftCo c c2)
-shiftCo c (CoGReflFun t co) = CoGReflFun (shiftTy c t) (shiftRCo c co)
+shiftCo c (CoGReflFun t kco) = CoGReflFun (shiftTy c t) (shiftKCo c kco)
 shiftCo c (CoGRefl t co) = CoGRefl (shiftTy c t) (shiftCo c co)
 
 -- | 'shiftCo' on each coercion of a list.
@@ -984,12 +1057,10 @@ substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
 substCo c s (CoFieldR j k xs kos es rco) = CoFieldR j k (substTys c s xs) (substRArgs c s kos) (substEs c s es) (substRCo c s rco)
 substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
 substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
-substCo c s (CoAllDom rco) = CoAllDom (substRCo c s rco)
+substCo c s (CoKindDom kco) = CoKindDom (substKCo c s kco)
 substCo c s (CoArr mf c1 c2) = CoArr (substTy c s mf) (substCo c s c1) (substCo c s c2)
-substCo c s (CoAllFunBody mf fc a b r) = CoAllFunBody (substTy c s mf) (substCo c s fc) (substKind c s a) (substKind (Succ c) (shiftRepl Zero s) b) (substTy (Succ c) (shiftRepl Zero s) r)
-substCo c s (CoAllIndexDom mf m dc r) = CoAllIndexDom (substTy c s mf) (substTy c s m) (substCo c s dc) (substTy c s r)
-substCo c s (CoAllFunFlag mf fc a b r) = CoAllFunFlag (substTy c s mf) (substCo c s fc) (substKind c s a) (substKind (Succ c) (shiftRepl Zero s) b) (substTy c s r)
 substCo c s (CoAll mf k co) = CoAll (substTy c s mf) (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoAllD cm kco cb) = CoAllD (substCo c s cm) (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoExists flag co) = CoExists flag (substCo c s co)
 substCo c s (CoPi vl vr a co) = CoPi vl vr (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoPiD vl vr c1 c2) = CoPiD vl vr (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
@@ -1000,13 +1071,33 @@ substCo c s (CoCod co) = CoCod (substCo c s co)
 substCo c s (CoInst co arg) = CoInst (substCo c s co) (substCo c s arg)
 substCo c s (CoInstR co arg) = CoInstR (substCo c s co) (substCo c s arg)
 substCo c s (CoCoInst co c1 c2) = CoCoInst (substCo c s co) (substCo c s c1) (substCo c s c2)
-substCo c s (CoGReflFun t co) = CoGReflFun (substTy c s t) (substRCo c s co)
+substCo c s (CoGReflFun t kco) = CoGReflFun (substTy c s t) (substKCo c s kco)
 substCo c s (CoGRefl t co) = CoGRefl (substTy c s t) (substCo c s co)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co
 substCos _ _ [] = []
 substCos c s (k : ks) = substCo c s k : substCos c s ks
+
+-- | Make a gap for a new variable at position @c@ in a kind coercion.
+shiftKCo :: Nat -> KCo -> KCo
+shiftKCo c (KCoRefl k) = KCoRefl (shiftKind c k)
+shiftKCo c (KCoSym kc) = KCoSym (shiftKCo c kc)
+shiftKCo c (KCoTrans kc1 kc2) = KCoTrans (shiftKCo c kc1) (shiftKCo c kc2)
+shiftKCo c (KCoTy co) = KCoTy (shiftCo c co)
+shiftKCo c (KCoFunK cm kc1 kc2) = KCoFunK (shiftCo c cm) (shiftKCo c kc1) (shiftKCo (Succ c) kc2)
+shiftKCo c (KCoCoFun e1 e2 kc) = KCoCoFun (shiftCo c e1) (shiftCo c e2) (shiftKCo (Succ c) kc)
+shiftKCo c (KCoAllDom rco) = KCoAllDom (shiftRCo c rco)
+
+-- | 'substTy' for a kind coercion.
+substKCo :: Nat -> Repl -> KCo -> KCo
+substKCo c s (KCoRefl k) = KCoRefl (substKind c s k)
+substKCo c s (KCoSym kc) = KCoSym (substKCo c s kc)
+substKCo c s (KCoTrans kc1 kc2) = KCoTrans (substKCo c s kc1) (substKCo c s kc2)
+substKCo c s (KCoTy co) = KCoTy (substCo c s co)
+substKCo c s (KCoFunK cm kc1 kc2) = KCoFunK (substCo c s cm) (substKCo c s kc1) (substKCo (Succ c) (shiftRepl Zero s) kc2)
+substKCo c s (KCoCoFun e1 e2 kc) = KCoCoFun (substCo c s e1) (substCo c s e2) (substKCo (Succ c) (shiftRepl Zero s) kc)
+substKCo c s (KCoAllDom rco) = KCoAllDom (substRCo c s rco)
 
 -- | Make a gap for a new variable at position @c@ in a representational coercion.
 shiftRCo :: Nat -> RCo -> RCo
@@ -1018,6 +1109,7 @@ shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr mf r1 r2) = RCoArr (shiftTy c mf) (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll mf k r) = RCoAll (shiftTy c mf) (shiftKind c k) (shiftRCo (Succ c) r)
+shiftRCo c (RCoAllD cm kco r) = RCoAllD (shiftCo c cm) (shiftKCo c kco) (shiftRCo (Succ c) r)
 shiftRCo c (RCoReplay a b orig cur) = RCoReplay (shiftTy c a) (shiftTy c b) (shiftE c orig) (shiftE c cur)
 shiftRCo c (RCoPackPush l r p co) = RCoPackPush (shiftTy c l) (shiftTy c r) (shiftE c p) (shiftRCo c co)
 shiftRCo c (RCoExists flag r) = RCoExists flag (shiftRCo c r)
@@ -1051,15 +1143,6 @@ shiftRArgs :: Nat -> List RArg -> List RArg
 shiftRArgs _ [] = []
 shiftRArgs c (a : as) = shiftRArg c a : shiftRArgs c as
 
-{- Note [Adjusted forall body]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A quantified type can use a function witness whose kind changes. The new
-binder has the target kind. Cast it back to the source kind with the
-forward scoped forall evidence. Insert space for the new binder under the
-old binder before substituting. This preserves outer variable indices.
--}
-type AdjustedBody gamma b = instTy (shiftTy (Succ Zero) b) (TCast (TVar Zero) (shiftRCo Zero gamma))
-
 -- | Select the representational replacement when the variable matches the cutoff.
 substRCoVar :: Repl -> Maybe Nat -> RCo
 substRCoVar _ (Just y) = RCoVar y
@@ -1075,6 +1158,7 @@ substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr mf r1 r2) = RCoArr (substTy c s mf) (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll mf k r) = RCoAll (substTy c s mf) (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoAllD cm kco r) = RCoAllD (substCo c s cm) (substKCo c s kco) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoReplay a b orig cur) = RCoReplay (substTy c s a) (substTy c s b) (substE c s orig) (substE c s cur)
 substRCo c s (RCoPackPush l r p co) = RCoPackPush (substTy c s l) (substTy c s r) (substE c s p) (substRCo c s co)
 substRCo c s (RCoExists flag r) = RCoExists flag (substRCo c s r)
@@ -1444,6 +1528,11 @@ shiftCoN :: Nat -> Co -> Co
 shiftCoN Zero co = co
 shiftCoN (Succ n) co = shiftCo Zero (shiftCoN n co)
 
+-- | Shift a kind coercion @n@ times at cutoff @Zero@.
+shiftKCoN :: Nat -> KCo -> KCo
+shiftKCoN Zero kco = kco
+shiftKCoN (Succ n) kco = shiftKCo Zero (shiftKCoN n kco)
+
 -- | Extend parameter environment @ts@ under @d@ local binders.
 idVarsPrefix :: Nat -> List Arg -> List Arg
 idVarsPrefix Zero ts = ts
@@ -1480,7 +1569,7 @@ substParamsD d ts (TFam f args) = TFam f (substParamsListD d ts args)
 substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
 substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
-substParamsD d ts (TCast t rco) = TCast (substParamsD d ts t) (substParamsRCoD d ts rco)
+substParamsD d ts (TCast t kco) = TCast (substParamsD d ts t) (substParamsKCoD d ts kco)
 substParamsD d ts (TCApp f co) = TCApp (substParamsD d ts f) (substParamsCoD d ts co)
 substParamsD d ts (TPro d0 i us fs) = TPro d0 i (substParamsListD d ts us) (substParamsListD d ts fs)
 substParamsD d ts (TTm e) = TTm (substParamsED d ts e)
@@ -1513,12 +1602,10 @@ substParamsCoD d ts (CoFieldR j k xs kos es rco) =
     CoFieldR j k (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoCoArrL rco) = CoCoArrL (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoCoArrR rco) = CoCoArrR (substParamsRCoD d ts rco)
-substParamsCoD d ts (CoAllDom rco) = CoAllDom (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoKindDom kco) = CoKindDom (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoArr mf c1 c2) = CoArr (substParamsD d ts mf) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
-substParamsCoD d ts (CoAllFunBody mf fc a b r) = CoAllFunBody (substParamsD d ts mf) (substParamsCoD d ts fc) (substParamsKindD d ts a) (substParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
-substParamsCoD d ts (CoAllIndexDom mf m dc r) = CoAllIndexDom (substParamsD d ts mf) (substParamsD d ts m) (substParamsCoD d ts dc) (substParamsD d ts r)
-substParamsCoD d ts (CoAllFunFlag mf fc a b r) = CoAllFunFlag (substParamsD d ts mf) (substParamsCoD d ts fc) (substParamsKindD d ts a) (substParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b) (substParamsD d ts r)
 substParamsCoD d ts (CoAll mf k co) = CoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
+substParamsCoD d ts (CoAllD cm kco cb) = CoAllD (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoExists flag co) = CoExists flag (substParamsCoD d ts co)
 substParamsCoD d ts (CoPi vl vr a co) = CoPi vl vr (substParamsD d ts a) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
 substParamsCoD d ts (CoPiD vl vr c1 c2) = CoPiD vl vr (substParamsCoD d ts c1) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) c2)
@@ -1529,13 +1616,25 @@ substParamsCoD d ts (CoCod co) = CoCod (substParamsCoD d ts co)
 substParamsCoD d ts (CoInst co arg) = CoInst (substParamsCoD d ts co) (substParamsCoD d ts arg)
 substParamsCoD d ts (CoInstR co arg) = CoInstR (substParamsCoD d ts co) (substParamsCoD d ts arg)
 substParamsCoD d ts (CoCoInst co c1 c2) = CoCoInst (substParamsCoD d ts co) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
-substParamsCoD d ts (CoGReflFun t co) = CoGReflFun (substParamsD d ts t) (substParamsRCoD d ts co)
+substParamsCoD d ts (CoGReflFun t kco) = CoGReflFun (substParamsD d ts t) (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoGRefl t co) = CoGRefl (substParamsD d ts t) (substParamsCoD d ts co)
 
 -- | 'substParamsCoD' on each coercion of a list.
 substParamsCosD :: Nat -> List Arg -> List Co -> List Co
 substParamsCosD _ _ [] = []
 substParamsCosD d ts (k : ks) = substParamsCoD d ts k : substParamsCosD d ts ks
+
+-- | 'substParamsD' on a kind coercion.
+substParamsKCoD :: Nat -> List Arg -> KCo -> KCo
+substParamsKCoD d ts (KCoRefl k) = KCoRefl (substParamsKindD d ts k)
+substParamsKCoD d ts (KCoSym kc) = KCoSym (substParamsKCoD d ts kc)
+substParamsKCoD d ts (KCoTrans kc1 kc2) = KCoTrans (substParamsKCoD d ts kc1) (substParamsKCoD d ts kc2)
+substParamsKCoD d ts (KCoTy co) = KCoTy (substParamsCoD d ts co)
+substParamsKCoD d ts (KCoFunK cm kc1 kc2) =
+    KCoFunK (substParamsCoD d ts cm) (substParamsKCoD d ts kc1) (substParamsKCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) kc2)
+substParamsKCoD d ts (KCoCoFun e1 e2 kc) =
+    KCoCoFun (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsKCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) kc)
+substParamsKCoD d ts (KCoAllDom rco) = KCoAllDom (substParamsRCoD d ts rco)
 
 -- | 'substParamsD' on a representational coercion.
 substParamsRCoD :: Nat -> List Arg -> RCo -> RCo
@@ -1547,6 +1646,7 @@ substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
 substParamsRCoD d ts (RCoArr mf r1 r2) = RCoArr (substParamsD d ts mf) (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
 substParamsRCoD d ts (RCoAll mf k r) = RCoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
+substParamsRCoD d ts (RCoAllD cm kco r) = RCoAllD (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
 substParamsRCoD d ts (RCoReplay a b orig cur) = RCoReplay (substParamsD d ts a) (substParamsD d ts b) (substParamsED d ts orig) (substParamsED d ts cur)
 substParamsRCoD d ts (RCoPackPush l r p co) = RCoPackPush (substParamsD d ts l) (substParamsD d ts r) (substParamsED d ts p) (substParamsRCoD d ts co)
 substParamsRCoD d ts (RCoExists flag r) = RCoExists flag (substParamsRCoD d ts r)
@@ -1690,6 +1790,11 @@ iterSubstCos :: Nat -> List Arg -> List Co -> List Co
 iterSubstCos _ [] cos = cos
 iterSubstCos c (u : us) cos = substCos c (shiftReplN c (argRepl u)) (iterSubstCos (Succ c) us cos)
 
+-- | Iterated single-variable substitution on a kind coercion from cutoff @c@.
+iterSubstKCo :: Nat -> List Arg -> KCo -> KCo
+iterSubstKCo _ [] kc = kc
+iterSubstKCo c (u : us) kc = substKCo c (shiftReplN c (argRepl u)) (iterSubstKCo (Succ c) us kc)
+
 -- | Iterated single-variable substitution on a representational coercion from cutoff @c@.
 iterSubstRCo :: Nat -> List Arg -> RCo -> RCo
 iterSubstRCo _ [] r = r
@@ -1762,9 +1867,9 @@ type PackKindCo k1 k2 package co = RCoPackPush (PackMarker k1) (PackMarker k2) p
 adjustPackWitness :: Kind -> Ty -> RCo -> Ty
 adjustPackWitness KType w _ = w
 adjustPackWitness (KUnboxed _) w _ = w
-adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoAllDom marker))
-adjustPackWitness (KFun _ _ _) w marker = TCast w (RCoSym marker)
-adjustPackWitness (KCoFun _ _ _) w marker = TCast w (RCoSym marker)
+adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker)))
+adjustPackWitness (KFun _ _ _) w marker = TCast w (KCoAllDom marker)
+adjustPackWitness (KCoFun _ _ _) w marker = TCast w (KCoAllDom marker)
 
 -- | The target witness after a representational cast of a known package.
 type PushedWitness f k1 b1 k2 w e co = adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co)

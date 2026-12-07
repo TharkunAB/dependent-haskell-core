@@ -605,11 +605,11 @@ tappStepOpen sig rt g ws lr nc (ECastR v rco) t (VCastR crv) (TyCastR dv drco _)
             ETLam KType _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
                 SKType -> OSNext (ECastR (ETApp v t) (RCoInst rco t)) (SPushRTApp drco)
             ETLam (KTy _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
-                SKTy -> OSNext (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) (SPushRTAppK drco)
+                SKTy -> OSNext (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppK drco)
             ETLam (KFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
-                SKFun -> OSNext (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
+                SKFun -> OSNext (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
             ETLam (KCoFun _ _ _) _ -> case rOpenAllSameKind sig rt g rco ws lr nc drco of
-                SKCoFun -> OSNext (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
+                SKCoFun -> OSNext (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
     CRVLam LVLam -> case dv of
         TyLam{} -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case arrParts (Is u1) of

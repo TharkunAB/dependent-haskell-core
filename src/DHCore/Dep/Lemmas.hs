@@ -14,6 +14,7 @@ module DHCore.Dep.Lemmas (
     substShiftTys (..),
     substShiftCo (..),
     substShiftCos (..),
+    substShiftKCo (..),
     substShiftRCo (..),
     substShiftRArg (..),
     substShiftRArgs (..),
@@ -25,6 +26,7 @@ module DHCore.Dep.Lemmas (
     shiftShiftTys (..),
     shiftShiftCo (..),
     shiftShiftCos (..),
+    shiftShiftKCo (..),
     shiftShiftRCo (..),
     shiftShiftRArg (..),
     shiftShiftRArgs (..),
@@ -36,6 +38,7 @@ module DHCore.Dep.Lemmas (
     shiftSubstTys (..),
     shiftSubstCo (..),
     shiftSubstCos (..),
+    shiftSubstKCo (..),
     shiftSubstRCo (..),
     shiftSubstRArg (..),
     shiftSubstRArgs (..),
@@ -47,6 +50,7 @@ module DHCore.Dep.Lemmas (
     shiftInstTys (..),
     shiftInstCo (..),
     shiftInstCos (..),
+    shiftInstKCo (..),
     shiftInstRCo (..),
     shiftInstRArg (..),
     shiftInstRArgs (..),
@@ -58,12 +62,17 @@ module DHCore.Dep.Lemmas (
     substSubstTys (..),
     substSubstCo (..),
     substSubstCos (..),
+    substSubstKCo (..),
     substSubstRCo (..),
     substSubstRArg (..),
     substSubstRArgs (..),
     substSubstE (..),
     substSubstEs (..),
     substSubstRepl (..),
+    shiftCastKindVar (..),
+    substCastKindVar (..),
+    shiftCastKindVarRepl (..),
+    substCastKindVarRepl (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -120,6 +129,14 @@ substShiftCos :: foreach (c :: Nat) (s :: Repl) (t :: List Co) -> substCos c s (
 substShiftCos _ _ [] = Refl
 substShiftCos c s (x : xs) = case substShiftCo c s x of
     Refl -> case substShiftCos c s xs of Refl -> Refl
+
+-- | 'substShiftK' for 'KCo'.
+substShiftKCo :: foreach (c :: Nat) (s :: Repl) (t :: KCo) -> substKCo c s (shiftKCo c t) :~: t
+substShiftKCo c s t =
+    toDescKCoInj (substKCo c s (shiftKCo c t)) t $
+        case toSubstKCo c s (shiftKCo c t) of
+            Refl -> case toShiftKCo c t of
+                Refl -> substShift4 c (toDescRepl s) (toDescKCo t)
 
 -- | 'substShiftK' for 'RCo'.
 substShiftRCo :: foreach (c :: Nat) (s :: Repl) (t :: RCo) -> substRCo c s (shiftRCo c t) :~: t
@@ -196,6 +213,12 @@ shiftShiftCos :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: List Co) 
 shiftShiftCos _ [] = Refl
 shiftShiftCos le (x : xs) = case shiftShiftCo le x of
     Refl -> case shiftShiftCos le xs of Refl -> Refl
+
+-- | 'shiftShiftK' for 'KCo'.
+shiftShiftKCo :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: KCo) -> shiftKCo (Succ c) (shiftKCo i t) :~: shiftKCo i (shiftKCo c t)
+shiftShiftKCo le t = case fromShift2KCo @(Succ c) @i t of
+    Refl -> case fromShift2KCo @i @c t of
+        Refl -> case shiftShift4 le (toDescKCo t) of Refl -> Refl
 
 -- | 'shiftShiftK' for 'RCo'.
 shiftShiftRCo :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: RCo) -> shiftRCo (Succ c) (shiftRCo i t) :~: shiftRCo i (shiftRCo c t)
@@ -281,6 +304,17 @@ shiftSubstCos :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) 
 shiftSubstCos _ _ _ _ [] = Refl
 shiftSubstCos i c le s (x : xs) = case shiftSubstCo i c le s x of
     Refl -> case shiftSubstCos i c le s xs of Refl -> Refl
+
+-- | 'shiftSubstK' for 'KCo'.
+shiftSubstKCo :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: KCo) -> substKCo (Succ c) (shiftRepl i s) (shiftKCo i t) :~: shiftKCo i (substKCo c s t)
+shiftSubstKCo i c le s t =
+    toDescKCoInj (substKCo (Succ c) (shiftRepl i s) (shiftKCo i t)) (shiftKCo i (substKCo c s t)) $
+        case toSubstKCo (Succ c) (shiftRepl i s) (shiftKCo i t) of
+            Refl -> case toShiftRepl i s of
+                Refl -> case toShiftKCo i t of
+                    Refl -> case toShiftKCo i (substKCo c s t) of
+                        Refl -> case toSubstKCo c s t of
+                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescKCo t)
 
 -- | 'shiftSubstK' for 'RCo'.
 shiftSubstRCo :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: RCo) -> substRCo (Succ c) (shiftRepl i s) (shiftRCo i t) :~: shiftRCo i (substRCo c s t)
@@ -381,6 +415,17 @@ shiftInstCos :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (
 shiftInstCos _ _ _ _ [] = Refl
 shiftInstCos j c le t (x : xs) = case shiftInstCo j c le t x of
     Refl -> case shiftInstCos j c le t xs of Refl -> Refl
+
+-- | 'shiftInstK' for 'KCo'.
+shiftInstKCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: KCo) -> shiftKCo c (substKCo j t b) :~: substKCo j (shiftRepl c t) (shiftKCo (Succ c) b)
+shiftInstKCo j c le t b =
+    toDescKCoInj (shiftKCo c (substKCo j t b)) (substKCo j (shiftRepl c t) (shiftKCo (Succ c) b)) $
+        case toShiftKCo c (substKCo j t b) of
+            Refl -> case toSubstKCo j t b of
+                Refl -> case toSubstKCo j (shiftRepl c t) (shiftKCo (Succ c) b) of
+                    Refl -> case toShiftRepl c t of
+                        Refl -> case toShiftKCo (Succ c) b of
+                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescKCo b)
 
 -- | 'shiftInstK' for 'RCo'.
 shiftInstRCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: RCo) -> shiftRCo c (substRCo j t b) :~: substRCo j (shiftRepl c t) (shiftRCo (Succ c) b)
@@ -485,6 +530,18 @@ substSubstCos _ _ _ _ _ [] = Refl
 substSubstCos j c le s t (x : xs) = case substSubstCo j c le s t x of
     Refl -> case substSubstCos j c le s t xs of Refl -> Refl
 
+-- | 'substSubstK' for 'KCo'.
+substSubstKCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: KCo) -> substKCo c s (substKCo j t b) :~: substKCo j (substRepl c s t) (substKCo (Succ c) (shiftRepl j s) b)
+substSubstKCo j c le s t b =
+    toDescKCoInj (substKCo c s (substKCo j t b)) (substKCo j (substRepl c s t) (substKCo (Succ c) (shiftRepl j s) b)) $
+        case toSubstKCo c s (substKCo j t b) of
+            Refl -> case toSubstKCo j t b of
+                Refl -> case toSubstKCo j (substRepl c s t) (substKCo (Succ c) (shiftRepl j s) b) of
+                    Refl -> case toSubstRepl c s t of
+                        Refl -> case toSubstKCo (Succ c) (shiftRepl j s) b of
+                            Refl -> case toShiftRepl j s of
+                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescKCo b)
+
 -- | 'substSubstK' for 'RCo'.
 substSubstRCo :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: RCo) -> substRCo c s (substRCo j t b) :~: substRCo j (substRepl c s t) (substRCo (Succ c) (shiftRepl j s) b)
 substSubstRCo j c le s t b =
@@ -538,3 +595,35 @@ substSubstRepl :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl)
 substSubstRepl j c le s t (Repl a k e) = case substSubstTy j c le s t a of
     Refl -> case substSubstRArg j c le s t k of
         Refl -> case substSubstE j c le s t e of Refl -> Refl
+
+-- | Shifting above index 0 commutes with 'castKindVar'.
+shiftCastKindVar :: foreach (c :: Nat) (k :: Kind) (kco :: KCo) -> shiftTy (Succ c) (castKindVar k kco) :~: castKindVar (shiftKind c k) (shiftKCo c kco)
+shiftCastKindVar _ KType _ = Refl
+shiftCastKindVar _ (KUnboxed _) _ = Refl
+shiftCastKindVar c (KTy _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVar c (KFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVar c (KCoFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+
+-- | Substituting above index 0 commutes with 'castKindVar'.
+substCastKindVar :: foreach (c :: Nat) (s :: Repl) (k :: Kind) (kco :: KCo) -> substTy (Succ c) (shiftRepl Zero s) (castKindVar k kco) :~: castKindVar (substKind c s k) (substKCo c s kco)
+substCastKindVar _ _ KType _ = Refl
+substCastKindVar _ _ (KUnboxed _) _ = Refl
+substCastKindVar c s (KTy _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVar c s (KFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVar c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+
+-- | Shifting above index 0 commutes with @typeRepl (castKindVar k kco)@.
+shiftCastKindVarRepl :: foreach (c :: Nat) (k :: Kind) (kco :: KCo) -> shiftRepl (Succ c) (typeRepl (castKindVar k kco)) :~: typeRepl (castKindVar (shiftKind c k) (shiftKCo c kco))
+shiftCastKindVarRepl _ KType _ = Refl
+shiftCastKindVarRepl _ (KUnboxed _) _ = Refl
+shiftCastKindVarRepl c (KTy _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVarRepl c (KFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+shiftCastKindVarRepl c (KCoFun _ _ _) kco = case shiftShiftKCo @Zero @c LEZero kco of Refl -> Refl
+
+-- | Substituting above index 0 commutes with @typeRepl (castKindVar k kco)@.
+substCastKindVarRepl :: foreach (c :: Nat) (s :: Repl) (k :: Kind) (kco :: KCo) -> substRepl (Succ c) (shiftRepl Zero s) (typeRepl (castKindVar k kco)) :~: typeRepl (castKindVar (substKind c s k) (substKCo c s kco))
+substCastKindVarRepl _ _ KType _ = Refl
+substCastKindVarRepl _ _ (KUnboxed _) _ = Refl
+substCastKindVarRepl c s (KTy _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVarRepl c s (KFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl
+substCastKindVarRepl c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s kco of Refl -> Refl

@@ -34,6 +34,7 @@ import DHCore.Dep.Syntax (
     substParamsD (..),
     substParamsED (..),
     substParamsEsD (..),
+    substParamsKCoD (..),
     substParamsKind (..),
     substParamsKindD (..),
     substParamsListD (..),
@@ -137,7 +138,7 @@ substParamsIdTy d p (I.TApp x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
 substParamsIdTy d p (I.TCast x0 x1) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdRCo d p x1 of
+    Refl -> case substParamsIdKCo d p x1 of
         Refl -> Refl
 substParamsIdTy d p (I.TCApp x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdCo d p x1 of
@@ -219,29 +220,16 @@ substParamsIdCo d p (I.CoCoArrL x0) = case substParamsIdRCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoCoArrR x0) = case substParamsIdRCo d p x0 of
     Refl -> Refl
-substParamsIdCo d p (I.CoAllDom x0) = case substParamsIdRCo d p x0 of
+substParamsIdCo d p (I.CoKindDom x0) = case substParamsIdKCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoArr x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> case substParamsIdCo d p x2 of
             Refl -> Refl
-substParamsIdCo d p (I.CoAllIndexDom x0 x1 x2 x3) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdTy d p x1 of
-        Refl -> case substParamsIdCo d p x2 of
-            Refl -> case substParamsIdTy d p x3 of
-                Refl -> Refl
-substParamsIdCo d p (I.CoAllFunFlag x0 x1 x2 x3 x4) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdCo d p x1 of
-        Refl -> case substParamsIdK d p x2 of
-            Refl -> case substParamsIdK (Succ d) p x3 of
-                Refl -> case substParamsIdTy d p x4 of
-                    Refl -> Refl
-substParamsIdCo d p (I.CoAllFunBody x0 x1 x2 x3 x4) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdCo d p x1 of
-        Refl -> case substParamsIdK d p x2 of
-            Refl -> case substParamsIdK (Succ d) p x3 of
-                Refl -> case substParamsIdTy (Succ d) p x4 of
-                    Refl -> Refl
+substParamsIdCo d p (I.CoAllD x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdKCo d p x1 of
+        Refl -> case substParamsIdCo (Succ d) p x2 of
+            Refl -> Refl
 substParamsIdCo d p (I.CoAll x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
         Refl -> case substParamsIdCo (Succ d) p x2 of
@@ -278,8 +266,32 @@ substParamsIdCo d p (I.CoGRefl x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> Refl
 substParamsIdCo d p (I.CoGReflFun x0 x1) = case substParamsIdTy d p x0 of
-    Refl -> case substParamsIdRCo d p x1 of
+    Refl -> case substParamsIdKCo d p x1 of
         Refl -> Refl
+
+-- | Identity parameter substitution on a scoped kind coercion.
+substParamsIdKCo ::
+    foreach (d :: Nat) (p :: Nat) (kco :: I.KCo (I.Bounds d (addNat d p))) ->
+    substParamsKCoD d (idVarsPrefix (addNat d p) []) (I.forgetKCo kco) :~: I.forgetKCo kco
+substParamsIdKCo d p (I.KCoRefl x0) = case substParamsIdK d p x0 of
+    Refl -> Refl
+substParamsIdKCo d p (I.KCoSym x0) = case substParamsIdKCo d p x0 of
+    Refl -> Refl
+substParamsIdKCo d p (I.KCoTrans x0 x1) = case substParamsIdKCo d p x0 of
+    Refl -> case substParamsIdKCo d p x1 of
+        Refl -> Refl
+substParamsIdKCo d p (I.KCoTy x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdKCo d p (I.KCoFunK x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdKCo d p x1 of
+        Refl -> case substParamsIdKCo (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdKCo d p (I.KCoCoFun x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdKCo (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdKCo d p (I.KCoAllDom x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
 
 -- | Identity parameter substitution on a list of scoped nominal coercions.
 substParamsIdCos ::
@@ -323,6 +335,10 @@ substParamsIdRCo d p (I.RCoArr x0 x1 x2) = case substParamsIdTy d p x0 of
             Refl -> Refl
 substParamsIdRCo d p (I.RCoAll x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
+        Refl -> case substParamsIdRCo (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdRCo d p (I.RCoAllD x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdKCo d p x1 of
         Refl -> case substParamsIdRCo (Succ d) p x2 of
             Refl -> Refl
 substParamsIdRCo d p (I.RCoExists _ x1) = case substParamsIdRCo d p x1 of

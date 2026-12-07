@@ -459,11 +459,11 @@ tappCastRStep sig rt ws lr v rco t (CRVLam LVTLam) (TyTLam wk _ _) drco = case v
     ETLam KType _ -> case rClosedAllSameKind sig rt rco ws lr drco of
         SKType -> Next (ECastR (ETApp v t) (RCoInst rco t)) (SPushRTApp drco)
     ETLam (KTy _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
-        SKTy -> Next (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) (SPushRTAppK drco)
+        SKTy -> Next (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t)) (SPushRTAppK drco)
     ETLam (KFun _ _ _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
-        SKFun -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
+        SKFun -> Next (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKFun drco)
     ETLam (KCoFun _ _ _) _ -> case rClosedAllSameKind sig rt rco ws lr drco of
-        SKCoFun -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
+        SKCoFun -> Next (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t)) (SPushRTAppArr SHKCoFun drco)
 tappCastRStep sig rt ws lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts _ a1 b1 -> case allParts (Is u2) of

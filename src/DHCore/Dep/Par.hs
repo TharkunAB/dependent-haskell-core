@@ -170,7 +170,7 @@ import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
@@ -1793,13 +1793,13 @@ parsNomConArgsKPush (SEx (KUnboxed _) : slots) c (x : xs) kos es =
 parsNomConArgsKPush (SEx KType : _) _ [] _ _ = PNNil
 parsNomConArgsKPush (SEx (KUnboxed _) : _) _ [] _ _ = PNNil
 parsNomConArgsKPush (SEx (KTy _) : slots) c (x : xs) kos es = case eraseUnreflect x of
-    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es)
+    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es)
 parsNomConArgsKPush (SEx (KTy _) : _) _ [] _ _ = PNNil
 parsNomConArgsKPush (SEx (KFun _ _ _) : slots) c (x : xs) kos es =
-    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es)
+    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es)
 parsNomConArgsKPush (SEx (KFun _ _ _) : _) _ [] _ _ = PNNil
 parsNomConArgsKPush (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
-    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es)
+    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es)
 parsNomConArgsKPush (SEx (KCoFun _ _ _) : _) _ [] _ _ = PNNil
 parsNomConArgsKPush (SEq _ : slots) c xs (ko : kos) es =
     PNCons parNomReflBullet (parsNomConArgsKPush slots (kpushNextEq c ko) xs kos es)

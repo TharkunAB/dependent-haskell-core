@@ -9,7 +9,7 @@ An @.ohs@ file serializes one translated (or kernel-checked) module: its
 named declaration table ('OhsDeclEntry'), its named per-slot global import
 table ('OhsGlobalImport'), its ordered bindings with per-item ABI hashes
 ('OhsBinding'), and an interned topological DAG table of all syntax nodes
-('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr').
+('Kind', 'Ty', 'KCo', 'Co', 'RCo', 'RArg', 'Expr').
 
 This module depends only on kernel syntax and boot libraries; it has no GHC
 API dependency.
@@ -58,6 +58,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -106,7 +107,7 @@ Kernel terms and types contain heavy structural sharing (for example shared
 recursive-group signatures, types, and Peano 'Nat' spines). Flattening them as
 trees on disk blows up file size and loses pointer sharing on reload.
 
-We therefore serialize every 'Kind', 'Ty', 'Co', 'RCo', 'RArg', and 'Expr'
+We therefore serialize every 'Kind', 'Ty', 'KCo', 'Co', 'RCo', 'RArg', and 'Expr'
 bottom-up into one unified topological node table indexed by 'NodeId'
 ('Word32'):
 
@@ -144,6 +145,9 @@ Version history:
   'CoField', non-binding 'SField'/'SRField' split, and 'TagRet'.
 - v6: added 'NKCoFun', 'NCoCApp', and 'NCoCoArr', and replaced 'NTCo' with
   'NTCApp'.
+- v7: added 'KCo' ('NKCoRefl'..'NKCoAllDom'), 'NCoKindDom', 'NCoAllD', and
+  'NRCoAllD'; switched 'NTCast' and 'NCoGReflFun' to 'KCo'; retired
+  'NCoAllDom', 'NCoAllFunFlag', 'NCoAllIndexDom', and 'NCoAllFunBody'.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -197,7 +201,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 6
+ohsVersion = 7
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -516,6 +520,14 @@ data FlatNode
     | NTCApp !NodeId !NodeId
     | NTPro !Word32 !Word32 ![NodeId] ![NodeId]
     | NTTm !NodeId
+    | -- KCo
+      NKCoRefl !NodeId
+    | NKCoSym !NodeId
+    | NKCoTrans !NodeId !NodeId
+    | NKCoTy !NodeId
+    | NKCoFunK !NodeId !NodeId !NodeId
+    | NKCoCoFun !NodeId !NodeId !NodeId
+    | NKCoAllDom !NodeId
     | -- Co
       NCoVar !Word32
     | NCoRefl !NodeId
@@ -537,12 +549,10 @@ data FlatNode
     | NCoFieldR !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
     | NCoCoArrL !NodeId
     | NCoCoArrR !NodeId
-    | NCoAllDom !NodeId
+    | NCoKindDom !NodeId
     | NCoArr !NodeId !NodeId !NodeId
     | NCoAll !NodeId !NodeId !NodeId
-    | NCoAllFunFlag !NodeId !NodeId !NodeId !NodeId !NodeId
-    | NCoAllIndexDom !NodeId !NodeId !NodeId !NodeId
-    | NCoAllFunBody !NodeId !NodeId !NodeId !NodeId !NodeId
+    | NCoAllD !NodeId !NodeId !NodeId
     | NCoExists !FExistsFlag !NodeId
     | NCoPi !FRetVis !FRetVis !NodeId !NodeId
     | NCoPiD !FRetVis !FRetVis !NodeId !NodeId
@@ -566,6 +576,7 @@ data FlatNode
     | NRCoNew !Word32 ![NodeId]
     | NRCoArr !NodeId !NodeId !NodeId
     | NRCoAll !NodeId !NodeId !NodeId
+    | NRCoAllD !NodeId !NodeId !NodeId
     | NRCoExists !FExistsFlag !NodeId
     | NRCoPi !FRetVis !FRetVis !NodeId !NodeId
     | NRCoPiD !FRetVis !FRetVis !NodeId !NodeId
@@ -854,10 +865,10 @@ internTy ty = case ty of
         f' <- internTy f
         a' <- internTy a
         internNode (NTApp f' a')
-    TCast u rco -> do
+    TCast u kco -> do
         u' <- internTy u
-        rco' <- internRCo rco
-        internNode (NTCast u' rco')
+        kco' <- internKCo kco
+        internNode (NTCast u' kco')
     TCApp f co -> do
         f' <- internTy f
         co' <- internCo co
@@ -867,6 +878,27 @@ internTy ty = case ty of
         fs' <- mapM internTy fs
         internNode (NTPro (encodeNat d) (encodeNat i) ts' fs')
     TTm e -> internExpr e >>= internNode . NTTm
+
+internKCo :: KCo -> IM NodeId
+internKCo kco = case kco of
+    KCoRefl k -> internKind k >>= internNode . NKCoRefl
+    KCoSym k -> internKCo k >>= internNode . NKCoSym
+    KCoTrans k1 k2 -> do
+        k1' <- internKCo k1
+        k2' <- internKCo k2
+        internNode (NKCoTrans k1' k2')
+    KCoTy c -> internCo c >>= internNode . NKCoTy
+    KCoFunK cm k1 k2 -> do
+        cm' <- internCo cm
+        k1' <- internKCo k1
+        k2' <- internKCo k2
+        internNode (NKCoFunK cm' k1' k2')
+    KCoCoFun e1 e2 kb -> do
+        e1' <- internCo e1
+        e2' <- internCo e2
+        kb' <- internKCo kb
+        internNode (NKCoCoFun e1' e2' kb')
+    KCoAllDom rco -> internRCo rco >>= internNode . NKCoAllDom
 
 internCo :: Co -> IM NodeId
 internCo co = case co of
@@ -928,7 +960,7 @@ internCo co = case co of
         internNode (NCoFieldR (encodeNat j) (encodeNat k) xs' kos' es' rco')
     CoCoArrL rco -> internRCo rco >>= internNode . NCoCoArrL
     CoCoArrR rco -> internRCo rco >>= internNode . NCoCoArrR
-    CoAllDom rco -> internRCo rco >>= internNode . NCoAllDom
+    CoKindDom kco -> internKCo kco >>= internNode . NCoKindDom
     CoArr m c1 c2 -> do
         m' <- internTy m
         c1' <- internCo c1
@@ -939,26 +971,11 @@ internCo co = case co of
         k' <- internKind k
         c' <- internCo c
         internNode (NCoAll m' k' c')
-    CoAllFunFlag m fc k1 k2 b -> do
-        m' <- internTy m
-        fc' <- internCo fc
-        k1' <- internKind k1
-        k2' <- internKind k2
-        b' <- internTy b
-        internNode (NCoAllFunFlag m' fc' k1' k2' b')
-    CoAllIndexDom m1 m2 dc b -> do
-        m1' <- internTy m1
-        m2' <- internTy m2
-        dc' <- internCo dc
-        b' <- internTy b
-        internNode (NCoAllIndexDom m1' m2' dc' b')
-    CoAllFunBody m fc k1 k2 b -> do
-        m' <- internTy m
-        fc' <- internCo fc
-        k1' <- internKind k1
-        k2' <- internKind k2
-        b' <- internTy b
-        internNode (NCoAllFunBody m' fc' k1' k2' b')
+    CoAllD cm kco c -> do
+        cm' <- internCo cm
+        kco' <- internKCo kco
+        c' <- internCo c
+        internNode (NCoAllD cm' kco' c')
     CoExists f c -> internCo c >>= internNode . NCoExists (toFExistsFlag f)
     CoPi v1 v2 a c -> do
         a' <- internTy a
@@ -993,10 +1010,10 @@ internCo co = case co of
         t' <- internTy t
         c' <- internCo c
         internNode (NCoGRefl t' c')
-    CoGReflFun t rco -> do
+    CoGReflFun t kco -> do
         t' <- internTy t
-        rco' <- internRCo rco
-        internNode (NCoGReflFun t' rco')
+        kco' <- internKCo kco
+        internNode (NCoGReflFun t' kco')
 
 internRCo :: RCo -> IM NodeId
 internRCo rco = case rco of
@@ -1031,6 +1048,11 @@ internRCo rco = case rco of
         k' <- internKind k
         r' <- internRCo r
         internNode (NRCoAll m' k' r')
+    RCoAllD cm kco r -> do
+        cm' <- internCo cm
+        kco' <- internKCo kco
+        r' <- internRCo r
+        internNode (NRCoAllD cm' kco' r')
     RCoExists f r -> internRCo r >>= internNode . NRCoExists (toFExistsFlag f)
     RCoPi v1 v2 a r -> do
         a' <- internTy a
@@ -1297,6 +1319,7 @@ internBinding b = do
 data DecodedNode
     = DK !Kind
     | DT !Ty
+    | DKC !KCo
     | DC !Co
     | DR !RCo
     | DA !RArg
@@ -1319,6 +1342,7 @@ decodeTableFast total flatNodes = do
                         else Left ("invalid or cyclic node reference " ++ show w ++ " at node " ++ show idx)
             getK w = getNode w >>= \case DK k -> Right k; _ -> Left ("expected Kind at node " ++ show w)
             getT w = getNode w >>= \case DT t -> Right t; _ -> Left ("expected Ty at node " ++ show w)
+            getKC w = getNode w >>= \case DKC k -> Right k; _ -> Left ("expected KCo at node " ++ show w)
             getC w = getNode w >>= \case DC c -> Right c; _ -> Left ("expected Co at node " ++ show w)
             getR w = getNode w >>= \case DR r -> Right r; _ -> Left ("expected RCo at node " ++ show w)
             getA w = getNode w >>= \case DA a -> Right a; _ -> Left ("expected RArg at node " ++ show w)
@@ -1342,10 +1366,17 @@ decodeTableFast total flatNodes = do
             NTHidden e -> DT . THidden <$> getE e
             NTPrim p -> Right (DT (TPrim (fromFPrimTy p)))
             NTApp f a -> (\f' a' -> DT (TApp f' a')) <$> getT f <*> getT a
-            NTCast u r -> (\u' r' -> DT (TCast u' r')) <$> getT u <*> getR r
+            NTCast u k -> (\u' k' -> DT (TCast u' k')) <$> getT u <*> getKC k
             NTCApp f c -> (\f' c' -> DT (TCApp f' c')) <$> getT f <*> getC c
             NTPro d i ts fs -> (\ts' fs' -> DT (TPro (decodeNat d) (decodeNat i) ts' fs')) <$> mapM getT ts <*> mapM getT fs
             NTTm e -> DT . TTm <$> getE e
+            NKCoRefl k -> DKC . KCoRefl <$> getK k
+            NKCoSym k -> DKC . KCoSym <$> getKC k
+            NKCoTrans k1 k2 -> (\k1' k2' -> DKC (KCoTrans k1' k2')) <$> getKC k1 <*> getKC k2
+            NKCoTy c -> DKC . KCoTy <$> getC c
+            NKCoFunK cm k1 k2 -> (\cm' k1' k2' -> DKC (KCoFunK cm' k1' k2')) <$> getC cm <*> getKC k1 <*> getKC k2
+            NKCoCoFun e1 e2 kb -> (\e1' e2' kb' -> DKC (KCoCoFun e1' e2' kb')) <$> getC e1 <*> getC e2 <*> getKC kb
+            NKCoAllDom r -> DKC . KCoAllDom <$> getR r
             NCoVar n -> Right (DC (CoVar (decodeNat n)))
             NCoRefl t -> DC . CoRefl <$> getT t
             NCoSym c -> DC . CoSym <$> getC c
@@ -1378,15 +1409,10 @@ decodeTableFast total flatNodes = do
                     <*> getR r
             NCoCoArrL r -> DC . CoCoArrL <$> getR r
             NCoCoArrR r -> DC . CoCoArrR <$> getR r
-            NCoAllDom r -> DC . CoAllDom <$> getR r
+            NCoKindDom k -> DC . CoKindDom <$> getKC k
             NCoArr m c1 c2 -> (\m' c1' c2' -> DC (CoArr m' c1' c2')) <$> getT m <*> getC c1 <*> getC c2
             NCoAll m k c -> (\m' k' c' -> DC (CoAll m' k' c')) <$> getT m <*> getK k <*> getC c
-            NCoAllFunFlag m fc k1 k2 b ->
-                (\m' fc' k1' k2' b' -> DC (CoAllFunFlag m' fc' k1' k2' b')) <$> getT m <*> getC fc <*> getK k1 <*> getK k2 <*> getT b
-            NCoAllIndexDom m1 m2 dc b ->
-                (\m1' m2' dc' b' -> DC (CoAllIndexDom m1' m2' dc' b')) <$> getT m1 <*> getT m2 <*> getC dc <*> getT b
-            NCoAllFunBody m fc k1 k2 b ->
-                (\m' fc' k1' k2' b' -> DC (CoAllFunBody m' fc' k1' k2' b')) <$> getT m <*> getC fc <*> getK k1 <*> getK k2 <*> getT b
+            NCoAllD cm k c -> (\cm' k' c' -> DC (CoAllD cm' k' c')) <$> getC cm <*> getKC k <*> getC c
             NCoExists f c -> DC . CoExists (fromFExistsFlag f) <$> getC c
             NCoPi v1 v2 a c -> (\a' c' -> DC (CoPi (fromFRetVis v1) (fromFRetVis v2) a' c')) <$> getT a <*> getC c
             NCoPiD v1 v2 c1 c2 -> (\c1' c2' -> DC (CoPiD (fromFRetVis v1) (fromFRetVis v2) c1' c2')) <$> getC c1 <*> getC c2
@@ -1396,7 +1422,7 @@ decodeTableFast total flatNodes = do
             NCoCod c -> DC . CoCod <$> getC c
             NCoInst c arg -> (\c' arg' -> DC (CoInst c' arg')) <$> getC c <*> getC arg
             NCoGRefl t c -> (\t' c' -> DC (CoGRefl t' c')) <$> getT t <*> getC c
-            NCoGReflFun t r -> (\t' r' -> DC (CoGReflFun t' r')) <$> getT t <*> getR r
+            NCoGReflFun t k -> (\t' k' -> DC (CoGReflFun t' k')) <$> getT t <*> getKC k
             NCoInstR c arg -> (\c' arg' -> DC (CoInstR c' arg')) <$> getC c <*> getC arg
             NCoCoInst c c1 c2 -> (\c' c1' c2' -> DC (CoCoInst c' c1' c2')) <$> getC c <*> getC c1 <*> getC c2
             NRCoVar n -> Right (DR (RCoVar (decodeNat n)))
@@ -1409,6 +1435,7 @@ decodeTableFast total flatNodes = do
             NRCoNew d ts -> DR . RCoNew (decodeNat d) <$> mapM getT ts
             NRCoArr m r1 r2 -> (\m' r1' r2' -> DR (RCoArr m' r1' r2')) <$> getT m <*> getR r1 <*> getR r2
             NRCoAll m k r -> (\m' k' r' -> DR (RCoAll m' k' r')) <$> getT m <*> getK k <*> getR r
+            NRCoAllD cm k r -> (\cm' k' r' -> DR (RCoAllD cm' k' r')) <$> getC cm <*> getKC k <*> getR r
             NRCoExists f r -> DR . RCoExists (fromFExistsFlag f) <$> getR r
             NRCoPi v1 v2 a r -> (\a' r' -> DR (RCoPi (fromFRetVis v1) (fromFRetVis v2) a' r')) <$> getT a <*> getR r
             NRCoPiD v1 v2 c r -> (\c' r' -> DR (RCoPiD (fromFRetVis v1) (fromFRetVis v2) c' r')) <$> getC c <*> getR r

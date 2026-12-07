@@ -99,13 +99,14 @@ kpushXs (SEx (KUnboxed _) : slots) c (x : xs) kos es = x : kpushXs slots (CoInst
 kpushXs (SEx KType : _) _ [] _ _ = []
 kpushXs (SEx (KUnboxed _) : _) _ [] _ _ = []
 kpushXs (SEx (KTy _) : slots) c (x : xs) kos es =
-    TTm (ECast (unreflect x) (CoAllDom (RCoSub c))) : kpushXs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es
+    TTm (ECast (unreflect x) (CoKindDom (KCoAllDom (RCoSub c))))
+        : kpushXs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es
 kpushXs (SEx (KTy _) : _) _ [] _ _ = []
 kpushXs (SEx (KFun _ _ _) : slots) c (x : xs) kos es =
-    TCast x (RCoSym (RCoSub c)) : kpushXs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    TCast x (KCoAllDom (RCoSub c)) : kpushXs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushXs (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushXs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
-    TCast x (RCoSym (RCoSub c)) : kpushXs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    TCast x (KCoAllDom (RCoSub c)) : kpushXs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushXs (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
 kpushXs (SEq _ : slots) c xs (ko : kos) es = kpushXs slots (kpushNextEq c ko) xs kos es
 kpushXs (SEq _ : _) _ _ [] _ = []
@@ -126,13 +127,13 @@ kpushKos (SEx (KUnboxed _) : slots) c (x : xs) kos es = kpushKos slots (CoInst c
 kpushKos (SEx KType : _) _ [] _ _ = []
 kpushKos (SEx (KUnboxed _) : _) _ [] _ _ = []
 kpushKos (SEx (KTy _) : slots) c (x : xs) kos es =
-    kpushKos slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es
+    kpushKos slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es
 kpushKos (SEx (KTy _) : _) _ [] _ _ = []
 kpushKos (SEx (KFun _ _ _) : slots) c (x : xs) kos es =
-    kpushKos slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    kpushKos slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushKos (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushKos (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
-    kpushKos slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    kpushKos slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushKos (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
 kpushKos (SEq _ : slots) c xs (ko : kos) es = kpushCoNom c ko : kpushKos slots (kpushNextEq c ko) xs kos es
 kpushKos (SEq _ : _) _ _ [] _ = []
@@ -153,13 +154,13 @@ kpushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es = kpushEs slots (CoInst c (
 kpushEs (SEx KType : _) _ [] _ _ = []
 kpushEs (SEx (KUnboxed _) : _) _ [] _ _ = []
 kpushEs (SEx (KTy _) : slots) c (x : xs) kos es =
-    kpushEs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es
+    kpushEs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es
 kpushEs (SEx (KTy _) : _) _ [] _ _ = []
 kpushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es =
-    kpushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    kpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushEs (SEx (KFun _ _ _) : _) _ [] _ _ = []
 kpushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es =
-    kpushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es
+    kpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es
 kpushEs (SEx (KCoFun _ _ _) : _) _ [] _ _ = []
 kpushEs (SEq _ : slots) c xs (ko : kos) es = kpushEs slots (kpushNextEq c ko) xs kos es
 kpushEs (SEq _ : _) _ _ [] _ = []
@@ -187,10 +188,10 @@ pushXsR (SEx (KTy _) : slots) j rco (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEx (KFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
-    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+    TCast x (KCoAllDom (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEx (KCoFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
-    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+    TCast x (KCoAllDom (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KCoFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
@@ -242,7 +243,7 @@ pushXsOrdR (TagTyK : ord) j rco (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdR (TagTyK : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdR (TagTyArr : ord) j rco (x : xs) k xs0 kos0 es0 =
-    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+    TCast x (KCoAllDom (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdR (TagTyArr : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdR (TagCo : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdR (TagTm : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0

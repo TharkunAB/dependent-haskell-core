@@ -48,7 +48,7 @@ recover s co w e = case wfSig s of
                 Just (RCoSynth (TAll (TTm (EMatch Unmatchable)) k1 b1) (TAll (TTm (EMatch Unmatchable)) k2 b2) dg) ->
                     case (checkKind s cr [] (TAll unmatchableTy k2 b2) KType, checkKind s cr [] w k1, check s cr [] e (instTy b1 w)) of
                         (Just target, Just kw, Just de) -> case transportScoped s k1 k2 b2 co w e ws dg target kw de of
-                            PackageView (Is w2) (Is e2) kw2 de2 Refl -> kindSize kw2 > 0 && derivSize de2 > 0 && w2 == TCast w (RCoSym co) && eraseTerm e2 == eraseTerm e && isJust (check s cr [] e2 (instTy b2 w2))
+                            PackageView (Is w2) (Is e2) kw2 de2 Refl -> kindSize kw2 > 0 && derivSize de2 > 0 && w2 == TCast w (KCoSym (KCoAllDom (RCoSym co))) && eraseTerm e2 == eraseTerm e && isJust (check s cr [] e2 (instTy b2 w2))
                         _ -> False
                 _ -> False
     Nothing -> False
@@ -69,10 +69,10 @@ domainTests =
             _ -> False
         )
     , ("index-domain transport recovers the actual witness and suspended value", recover sig scoped witness (EMatch Unmatchable))
-    , ("non-index domain evidence is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllIndexDom unmatchableTy matchableTy (CoRefl (TTm (EMatch Matchable))) TMatchability)))))
-    , ("a nonlifted constant payload is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllIndexDom unmatchableTy matchableTy domCo (TPrim PInt))))))
+    , ("non-index domain evidence is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoRefl (TTm (EMatch Matchable)))) (KCoRefl KType)) (CoRefl TMatchability))))))
+    , ("a nonlifted constant payload is rejected", not (isJust (checkRCoClosed sig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
     ]
   where
     domCo = CoCon Zero [flagCo]
-    scoped = RCoSub (CoAllIndexDom unmatchableTy matchableTy domCo TMatchability)
+    scoped = RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy domCo) (KCoRefl KType)) (CoRefl TMatchability))
     forallAt m = TAll unmatchableTy (witnessKind m) TMatchability

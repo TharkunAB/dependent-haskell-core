@@ -41,6 +41,7 @@ module DHCore.Dep.Indexed.Operations (
 
     -- * Bounded weakening
     shiftK,
+    shiftKCo,
     shiftTy,
     shiftCo,
     shiftRCo,
@@ -51,6 +52,7 @@ module DHCore.Dep.Indexed.Operations (
     shiftRArgs,
     shiftEs,
     forgetShiftK,
+    forgetShiftKCo,
     forgetShiftTy,
     forgetShiftCo,
     forgetShiftRCo,
@@ -63,6 +65,7 @@ module DHCore.Dep.Indexed.Operations (
 
     -- * Bounded substitution
     substK (..),
+    substKCo (..),
     substTy (..),
     substCo (..),
     substRCo (..),
@@ -73,6 +76,7 @@ module DHCore.Dep.Indexed.Operations (
     substRArgs (..),
     substEs (..),
     forgetSubstK,
+    forgetSubstKCo,
     forgetSubstTy,
     forgetSubstCo,
     forgetSubstRCo,
@@ -112,6 +116,7 @@ import DHCore.Dep.Indexed.View (
     forgetFromSDescE,
     forgetFromSDescEs,
     forgetFromSDescK,
+    forgetFromSDescKCo,
     forgetFromSDescRArg,
     forgetFromSDescRArgs,
     forgetFromSDescRCo,
@@ -122,6 +127,7 @@ import DHCore.Dep.Indexed.View (
     forgetToSDescE,
     forgetToSDescEs,
     forgetToSDescK,
+    forgetToSDescKCo,
     forgetToSDescRArg,
     forgetToSDescRArgs,
     forgetToSDescRCo,
@@ -132,6 +138,7 @@ import DHCore.Dep.Indexed.View (
     fromDescNodeToE,
     fromDescNodeToEs,
     fromDescNodeToK,
+    fromDescNodeToKCo,
     fromDescNodeToRArg,
     fromDescNodeToRArgs,
     fromDescNodeToRCo,
@@ -142,6 +149,7 @@ import DHCore.Dep.Indexed.View (
     fromSDescE (..),
     fromSDescEs (..),
     fromSDescK (..),
+    fromSDescKCo (..),
     fromSDescRArg (..),
     fromSDescRArgs (..),
     fromSDescRCo (..),
@@ -152,6 +160,7 @@ import DHCore.Dep.Indexed.View (
     shiftE (..),
     shiftEs (..),
     shiftK (..),
+    shiftKCo (..),
     shiftRArg (..),
     shiftRArgs (..),
     shiftRCo (..),
@@ -162,6 +171,7 @@ import DHCore.Dep.Indexed.View (
     toSDescE (..),
     toSDescEs (..),
     toSDescK (..),
+    toSDescKCo (..),
     toSDescRArg (..),
     toSDescRArgs (..),
     toSDescRCo (..),
@@ -177,6 +187,7 @@ import DHCore.Dep.Syntax.DescLaws (
     toShiftE,
     toShiftEs,
     toShiftK,
+    toShiftKCo,
     toShiftRArg,
     toShiftRArgs,
     toShiftRCo,
@@ -187,6 +198,7 @@ import DHCore.Dep.Syntax.DescLaws (
     toSubstE,
     toSubstEs,
     toSubstK,
+    toSubstKCo,
     toSubstRArg,
     toSubstRArgs,
     toSubstRCo,
@@ -441,6 +453,15 @@ forgetShiftK c t Refl v =
                     Refl -> case fromDescNodeToK (R.shiftKind (finToNat t) (forgetK v)) of Refl -> Refl
 
 -- | Shift and then forget the bounds, or shift the raw syntax.
+forgetShiftKCo :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: KCo (Bounds d n)) -> forgetKCo (shiftKCo c t v) :~: R.shiftKCo (finToNat t) (forgetKCo v)
+forgetShiftKCo c t Refl v =
+    case forgetFromSDescKCo (sshiftTm4 c t (toSDescKCo v)) of
+        Refl -> case forgetSShiftTm4 c t Refl (toSDescKCo v) of
+            Refl -> case forgetToSDescKCo v of
+                Refl -> case toShiftKCo (finToNat t) (forgetKCo v) of
+                    Refl -> case fromDescNodeToKCo (R.shiftKCo (finToNat t) (forgetKCo v)) of Refl -> Refl
+
+-- | Shift and then forget the bounds, or shift the raw syntax.
 forgetShiftTy :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: Ty (Bounds d n)) -> forgetTy (shiftTy c t v) :~: R.shiftTy (finToNat t) (forgetTy v)
 forgetShiftTy c t Refl v =
     case forgetFromSDescTy (sshiftTm4 c t (toSDescTy v)) of
@@ -525,6 +546,10 @@ forgetShiftEs c t Refl v =
 substK :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Kind (Bounds d n)
 substK c t (Replacement a w e) v = fromSDescK (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescK v))
 
+-- | Subst a bounded KCo.
+substKCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> KCo (Bounds (Succ d) (Succ n)) -> KCo (Bounds d n)
+substKCo c t (Replacement a w e) v = fromSDescKCo (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescKCo v))
+
 -- | Subst a bounded Ty.
 substTy :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
 substTy c t (Replacement a w e) v = fromSDescTy (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescTy v))
@@ -570,6 +595,16 @@ forgetSubstK c t Refl s@(Replacement _ _ _) v =
                 Refl -> case forgetToSDescK v of
                     Refl -> case toSubstK (finToNat t) (forgetReplacement s) (forgetK v) of
                         Refl -> case fromDescNodeToK (R.substKind (finToNat t) (forgetReplacement s) (forgetK v)) of Refl -> Refl
+
+-- | Subst and then forget the bounds, or subst the raw syntax.
+forgetSubstKCo :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: KCo (Bounds (Succ d) (Succ n))) -> forgetKCo (substKCo c t s v) :~: R.substKCo (finToNat t) (forgetReplacement s) (forgetKCo v)
+forgetSubstKCo c t Refl s@(Replacement _ _ _) v =
+    case forgetFromSDescKCo (ssubstTm4 c t (toSRepl4 s) (toSDescKCo v)) of
+        Refl -> case forgetSSubstTm4 c t Refl (toSRepl4 s) (toSDescKCo v) of
+            Refl -> case forgetToSRepl4 s of
+                Refl -> case forgetToSDescKCo v of
+                    Refl -> case toSubstKCo (finToNat t) (forgetReplacement s) (forgetKCo v) of
+                        Refl -> case fromDescNodeToKCo (R.substKCo (finToNat t) (forgetReplacement s) (forgetKCo v)) of Refl -> Refl
 
 -- | Subst and then forget the bounds, or subst the raw syntax.
 forgetSubstTy :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: Ty (Bounds (Succ d) (Succ n))) -> forgetTy (substTy c t s v) :~: R.substTy (finToNat t) (forgetReplacement s) (forgetTy v)

@@ -291,6 +291,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -680,13 +681,13 @@ readyKpushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = c
     ReadyErased EraseTy r -> ReadyErased EraseTy (readyKpushEs slots (CoInst c (CoRefl x)) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
-    ReadyErased EraseTyK r -> ReadyErased EraseTyK (readyKpushEs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es ok r)
+    ReadyErased EraseTyK r -> ReadyErased EraseTyK (readyKpushEs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
-    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es ok r)
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ ok) rdy = case rdy of
-    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es ok r)
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (readyKpushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
     ReadyErased EraseCo r -> ReadyErased EraseCo (readyKpushEs slots (kpushNextEq c ko) xs kos es ok r)
@@ -1627,13 +1628,13 @@ castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KUnboxed _) : slots) (
     ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoRefl x)) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KTy _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
+    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
+    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c (x : xs) kos es (SEx (KCoFun _ _ _) : slots) (SlotsEx _ ok0) rdy (SlotsEx _ rest) ifields = case rdy of
-    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
+    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c xs (ko : kos) es (SEq _ : slots) (SlotsEq _ ok0) rdy (SlotsEq _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (kpushNextEq c ko) xs kos es slots ok0 rdy' rest ifields
@@ -2146,7 +2147,7 @@ elimRedBox sig rt ws ls sB f t dbB dtapp (RedBox _ bv fn) =
                         SPushRTAppArr shk _ -> case shk of {}
                         SPushRTAppK _ ->
                             let stepsToPush = ncsTrans stepsL (ncsSingle Refl stPush)
-                                dPushed = preserveNcs sig ws (ETApp f t) (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom r0))))) (RCoInstK r0 t)) dtapp stepsToPush
+                                dPushed = preserveNcs sig ws (ETApp f t) (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t)) dtapp stepsToPush
                              in case dPushed of
                                     TyCastR dInner hrcoRes _ ->
                                         red0Expand
@@ -2154,14 +2155,14 @@ elimRedBox sig rt ws ls sB f t dbB dtapp (RedBox _ bv fn) =
                                             rt
                                             sB
                                             stepsToPush
-                                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom r0))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoAllDom r0))))) dInner))
+                                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
                                     TyCastRPrim dInner hrcoRes ->
                                         red0Expand
                                             sig
                                             rt
                                             sB
                                             stepsToPush
-                                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom r0))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoAllDom r0))))) dInner))
+                                            (applyCastRep (castClosedRed0 sig rt ws ls sB dbB) (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
 
 -- | Eliminate 'RedCoArr' on a closed nominal coercion application @ECoApp f co@.
 elimRedCoArr ::

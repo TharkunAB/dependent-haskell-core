@@ -6,14 +6,14 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, termFromKind, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, termFromKind, Entries, End (..), localEnd, kcoEnd, nominalEnd, repEnd, appKind, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds)
 import DHCore.Dep.Check.FieldKinds (FieldKind (..), Project, fieldKind, repProjection, rightFieldKind)
 import DHCore.Dep.Check.RetainedKinds (castBodyKind, castCoArrBodyKind, domainKind, retainedKind)
-import DHCore.Dep.Context (typeOfD, coEnds, funParts, isConSpineVal, kindOfD, rcoEnds, tConSpineSound)
+import DHCore.Dep.Context (typeOfD, coEnds, funParts, isConSpineVal, kcoEnds, kindOfD, rcoEnds, tConSpineSound)
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Fresh (FreshDecision (..), freshDecisionTy)
 import DHCore.Dep.Lemmas (substShiftTy)
@@ -23,8 +23,8 @@ import DHCore.Dep.Prim (primRep (..))
 import DHCore.Dep.Rel (relWkCo, relWkKind)
 import DHCore.Dep.Retained (FunView (..), canonicalRetained, lowerFresh)
 import DHCore.Dep.Sig (Found (..), lookupAt, lookupVal, typeRetKindDec)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
-import DHCore.Dep.Syntax
+import DHCore.Dep.Subst (Hit (..), SubstAt (..), adjustAllBodyKind, adjustCoFunBodyWfKind, adjustFunBodyWfKind, kindSubst)
+import DHCore.Dep.Syntax hiding (instKind)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -140,12 +140,11 @@ canonical sig entries g (TPi vis a b) =
                 (SynthKind KType da, SynthKind KType db) -> Just (SynthKind KType (KPi ok da db))
                 _ -> Nothing
 canonical sig entries g (TCoArr a b r) =
-    canonical sig entries g a >>=? \(SynthKind k da) ->
-        canonical sig entries g b >>=? \(SynthKind j db) ->
-            eqKind k j >>=? \Refl ->
-                canonical sig entries (ECoer a b : g) r >>=? \case
-                    SynthKind KType dr -> Just (SynthKind KType (KCoArr da db dr))
-                    _ -> Nothing
+    canonical sig entries g a >>=? \(SynthKind _ da) ->
+        canonical sig entries g b >>=? \(SynthKind _ db) ->
+            canonical sig entries (ECoer a b : g) r >>=? \case
+                SynthKind KType dr -> Just (SynthKind KType (KCoArr da db dr))
+                _ -> Nothing
 canonical sig entries g (TCoArrR a b r) =
     canonical sig entries g a >>=? \ka ->
         canonical sig entries g b >>=? \kb ->
@@ -156,6 +155,27 @@ canonical sig entries g (TFam f as) = lookupAt sig f >>=? \(Found decl ld) -> ca
     MkFamilyDecl ks _ _ -> canonicalArgs sig entries g as ks [] >>=? \ka -> Just (SynthKind KType (KFamily ld ka))
     _ -> Nothing
 canonical _ _ _ _ = Nothing
+
+-- | Reflexive kind coercions inspect canonical kind syntax.
+canonicalWfKind :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (k :: Kind) -> Maybe (WfKind sig g k)
+canonicalWfKind _ _ _ KType = Just WfKType
+canonicalWfKind _ _ _ (KUnboxed _) = Nothing
+canonicalWfKind _ _ _ (KTy (TPrim _)) = Just WfKPrimIndex
+canonicalWfKind sig entries g (KTy a) = canonical sig entries g a >>=? \case
+    SynthKind KType da -> Just (WfKTy da)
+    _ -> Nothing
+canonicalWfKind sig entries g (KFun m k1 k2) =
+    canonical sig entries g m >>=? \case
+        SynthKind (KTy TMatchability) dm ->
+            canonicalWfKind sig entries g k1 >>=? \wk1 ->
+                canonicalWfKind sig entries (EType k1 : g) k2 >>=? \wk2 ->
+                    typeRetKindDec k2 >>=? \trk -> Just (WfKFun dm wk1 wk2 trk)
+        _ -> Nothing
+canonicalWfKind sig entries g (KCoFun t1 t2 k) =
+    canonical sig entries g t1 >>=? \(SynthKind _ dt1) ->
+        canonical sig entries g t2 >>=? \(SynthKind _ dt2) ->
+            canonicalWfKind sig entries (ECoer t1 t2 : g) k >>=? \wk ->
+                typeRetKindDec k >>=? \trk -> Just (WfKCoFun dt1 dt2 wk trk)
 
 -- | Check a family head's arguments without expanding any equation.
 canonicalArgs :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (as :: List Ty) (ks :: List Kind) (env :: List Ty) -> Maybe (KArgs sig g as ks env)
@@ -277,10 +297,10 @@ castIndexKind ::
     HasKind sig g t (KTy a2) ->
     RCoHas sig g c (TAll m (KTy a) b) (TAll m2 (KTy a2) b2) ->
     Maybe (WfKind sig g (KTy a)) ->
-    Maybe (HasKind sig g (TTm (ECast (unreflect t) (CoSym (CoAllDom c)))) (KTy a))
+    Maybe (HasKind sig g (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom c))))) (KTy a))
 castIndexKind g t c kt d target =
     let source = unreflectTyping g t kt
-        equality = relWkCo g (CSym (CAllDom d))
+        equality = relWkCo g (CSym (CKindDom (KCAllDom d)))
      in target >>=? \case
             WfKTy ka -> Just (KTm (TyCast source equality (relWkKind g ka)) Refl)
             WfKPrimIndex -> Just (KTm (TyCastPrim source equality) Refl)
@@ -540,6 +560,33 @@ repSpine sig entries ws g (RARep c : cs) (RCoArgsRep h rest) f kf RightEnd = cas
 repSpine sig entries ws g (RAPhant a _ : cs) (RCoArgsPhant rest) f kf LeftEnd = canonical sig entries g a >>=? appKind a kf >>=? \k -> repSpine sig entries ws g cs rest (TApp f a) k LeftEnd
 repSpine sig entries ws g (RAPhant _ b : cs) (RCoArgsPhant rest) f kf RightEnd = canonical sig entries g b >>=? appKind b kf >>=? \k -> repSpine sig entries ws g cs rest (TApp f b) k RightEnd
 
+-- | Recover a kind coercion endpoint's well-formedness from its demanded premises.
+kcoEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (kco :: KCo) -> KCoHas sig g kco k1 k2 -> End k1 k2 out -> Maybe (WfKind sig g out)
+kcoEnd sig entries _ g (KCoRefl k) KCRefl end = canonicalWfKind sig entries g k >>=? \wk -> Just (choose end wk wk)
+kcoEnd sig entries ws g (KCoSym kc) (KCSym d) end = kcoEnd sig entries ws g kc d (reverseEnd end)
+kcoEnd sig entries ws g (KCoTrans a _) (KCTrans da _) LeftEnd = kcoEnd sig entries ws g a da LeftEnd
+kcoEnd sig entries ws g (KCoTrans _ b) (KCTrans _ db) RightEnd = kcoEnd sig entries ws g b db RightEnd
+kcoEnd _ _ _ _ (KCoTy _) (KCTy wk1 _ _) LeftEnd = Just wk1
+kcoEnd _ _ _ _ (KCoTy _) (KCTy _ wk2 _) RightEnd = Just wk2
+kcoEnd _ _ _ _ (KCoFunK _ _ _) (KCFun _ _ km1 _ _ wk1 _ wkb1 _ trk1 _ _) LeftEnd = Just (WfKFun km1 wk1 wkb1 trk1)
+kcoEnd sig _ _ g (KCoFunK _ kc1 kc2) (KCFun skt _ _ km2 d1 wk1 wk2 _ wkb2 _ trk2 d2) RightEnd = case kcoEnds sig g kc1 d1 of
+    Is2 k1a k2a -> case kcoEnds sig (EType k1a : g) kc2 d2 of
+        Is2 _ k2b -> Just (WfKFun km2 wk2 (adjustFunBodyWfKind sig g k1a k2a kc1 k2b skt wk1 d1 wkb2) (typeRetKindAdjust k1a kc1 k2b trk2))
+kcoEnd _ _ _ _ (KCoCoFun _ _ _) (KCCoFun kt1 ks1 _ _ wkb1 _ trk1 _ _ _ _ _) LeftEnd = Just (WfKCoFun kt1 ks1 wkb1 trk1)
+kcoEnd sig _ _ g (KCoCoFun e1 e2 kc) (KCCoFun _ _ kt2 ks2 _ wkb2 _ trk2 d1 d2 dk _) RightEnd = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case kcoEnds sig (ECoer t1 s1 : g) kc dk of
+            Is2 _ kb2 ->
+                Just
+                    ( WfKCoFun
+                        kt2
+                        ks2
+                        (adjustCoFunBodyWfKind sig g t1 s1 t2 s2 e1 e2 kb2 d1 d2 wkb2)
+                        (typeRetKindInstCo kb2 (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))) trk2)
+                    )
+kcoEnd sig entries ws g (KCoAllDom rco) (KCAllDom d) LeftEnd = repEnd sig entries ws g rco d LeftEnd >>=? \(SynthKind _ (KAll _ wk _)) -> Just wk
+kcoEnd sig entries ws g (KCoAllDom rco) (KCAllDom d) RightEnd = repEnd sig entries ws g rco d RightEnd >>=? \(SynthKind _ (KAll _ wk _)) -> Just wk
+
 -- | Recover a nominal endpoint kind from its demanded premises.
 nominalEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (co :: Co) -> CoHas sig g co t u -> End t u out -> Maybe (SynthKind sig g out)
 nominalEnd sig entries ws g (CoCon d cs) (CCon ds) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf LeftEnd
@@ -583,9 +630,10 @@ nominalEnd sig entries ws g (CoInstR c arg) (CInstR d darg _ kt2) RightEnd = cas
 nominalEnd sig entries ws g (CoCoInst c _ c2) (CCoInst d _ d2) RightEnd = case coEnds sig g c d of
     Is2 _ (TCoArr a z b) -> instantiateNomCo sig entries g a z b c2 d2 (nominalEnd sig entries ws g c d RightEnd)
 nominalEnd _ _ _ _ (CoExists _ _) (CExists _ (KAll _ wk a) (KAll _ wj b)) end = Just (lifted end (EndKinds (KExists wk a) (KExists wj b)))
-nominalEnd _ _ _ _ (CoAllFunBody _ _ _ _ _) (CAllFunBody _ a b) end = Just (lifted end (EndKinds a b))
-nominalEnd _ _ _ _ (CoAllIndexDom _ _ _ _) (CAllIndexDom _ _ a b) end = Just (lifted end (EndKinds a b))
-nominalEnd _ _ _ _ (CoAllFunFlag _ _ _ _ _) (CAllFunFlag _ _ a b) end = Just (lifted end (EndKinds a b))
+nominalEnd _ _ _ _ (CoAllD _ _ _) (CAllD _ _ km1 _ _ wk1 _ kb1 _ _) LeftEnd = Just (SynthKind KType (KAll km1 wk1 kb1))
+nominalEnd sig _ _ g (CoAllD _ kco cb) (CAllD skt _ _ km2 dk wk1 wk2 _ kb2 db) RightEnd = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+        Is2 _ b2 -> Just (SynthKind KType (KAll km2 wk2 (adjustAllBodyKind sig g k1 k2 kco b2 skt wk1 dk kb2)))
 nominalEnd sig _ _ g (CoGReflFun h _) (CGReflFun (KCast _ kh _)) LeftEnd = Just (stored sig g h kh)
 nominalEnd sig _ _ g (CoGReflFun h c) (CGReflFun kt) RightEnd = Just (stored sig g (TCast h c) kt)
 nominalEnd sig _ _ g (CoGRefl t _) (CGRefl kt _) LeftEnd = Just (stored sig g t kt)
@@ -599,8 +647,10 @@ nominalEnd sig entries ws g (CoPiDom c) (CPiDom d) LeftEnd = funDomain RetainedF
 nominalEnd sig entries ws g (CoDom c) (CDom view _ d) LeftEnd = funDomain view <$> nominalEnd sig entries ws g c d LeftEnd
 nominalEnd sig entries ws g (CoCod c) (CCod d) LeftEnd = case coEnds sig g c d of
     Is2 (TArr _ _ b) _ -> arrCodomain b <$> nominalEnd sig entries ws g c d LeftEnd
-nominalEnd sig entries ws g (CoAllDom c) (CAllDom d) LeftEnd = case rcoEnds sig g c d of
-    Is2 (TAll _ (KTy a) _) _ -> indexDomain a <$> repEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoKindDom kco) (CKindDom dk) LeftEnd = case kcoEnds sig g kco dk of
+    Is2 (KTy a) _ -> kcoEnd sig entries ws g kco dk LeftEnd >>=? \case
+        WfKTy ka -> Just (SynthKind KType ka)
+        WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
 nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) LeftEnd = case rcoEnds sig g c d of
     Is2 (TCoArr t _ _) _ -> repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
 nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) LeftEnd = case rcoEnds sig g c d of
@@ -618,8 +668,10 @@ nominalEnd sig entries ws g (CoPiDom c) (CPiDom d) RightEnd = funDomain Retained
 nominalEnd sig entries ws g (CoDom c) (CDom _ view d) RightEnd = funDomain view <$> nominalEnd sig entries ws g c d RightEnd
 nominalEnd sig entries ws g (CoCod c) (CCod d) RightEnd = case coEnds sig g c d of
     Is2 _ (TArr _ _ b) -> arrCodomain b <$> nominalEnd sig entries ws g c d RightEnd
-nominalEnd sig entries ws g (CoAllDom c) (CAllDom d) RightEnd = case rcoEnds sig g c d of
-    Is2 _ (TAll _ (KTy a) _) -> indexDomain a <$> repEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoKindDom kco) (CKindDom dk) RightEnd = case kcoEnds sig g kco dk of
+    Is2 _ (KTy a) -> kcoEnd sig entries ws g kco dk RightEnd >>=? \case
+        WfKTy ka -> Just (SynthKind KType ka)
+        WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
 nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TCoArr t _ _) -> repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
 nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) RightEnd = case rcoEnds sig g c d of
@@ -698,6 +750,10 @@ repEnd sig entries ws g (RCoAll _ k c) (RCAll m wk d) RightEnd = repEnd sig entr
 repEnd sig entries ws g (RCoInst c t) (RCInst d kt) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TAll _ k body) -> instKind sig g k body t kt <$> repEnd sig entries ws g c d RightEnd
 repEnd _ _ _ _ (RCoExists _ _) (RCExists _ (KAll _ wk a) (KAll _ wj b)) end = Just (lifted end (EndKinds (KExists wk a) (KExists wj b)))
+repEnd _ _ _ _ (RCoAllD _ _ _) (RCAllD _ _ km1 _ _ wk1 _ kb1 _ _) LeftEnd = Just (SynthKind KType (KAll km1 wk1 kb1))
+repEnd sig _ _ g (RCoAllD _ kco rb) (RCAllD skt _ _ km2 dk wk1 wk2 _ kb2 db) RightEnd = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case rcoEnds sig (EType k1 : g) rb db of
+        Is2 _ b2 -> Just (SynthKind KType (KAll km2 wk2 (adjustAllBodyKind sig g k1 k2 kco b2 skt wk1 dk kb2)))
 repEnd sig _ _ g (RCoPi vl _ a c) (RCPi _ ka kb _ d) LeftEnd = case rcoEnds sig (ERet a : g) c d of
     Is2 b _ -> Just (SynthKind KType (retainedKind sig g vl a b ka kb))
 repEnd sig _ _ g (RCoPiD vl _ c c2) (RCPiD _ dc ka _ kb _ d) LeftEnd = case coEnds sig g c dc of
@@ -727,11 +783,11 @@ repEnd sig entries ws g (RCoInstK c t) (RCInstK d kt) LeftEnd = case rcoEnds sig
         let whole = repEnd sig entries ws g c d LeftEnd
             target = (indexDomain a <$> whole) <|> canonical sig entries g a
             source = (indexDomain a2 <$> repEnd sig entries ws g c d RightEnd) <|> canonical sig entries g a2
-         in instantiateForall sig entries g (KTy a) b (TTm (ECast (unreflect t) (CoSym (CoAllDom c)))) (castIndexKind g t c kt d (castTarget source target)) whole
+         in instantiateForall sig entries g (KTy a) b (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom c))))) (castIndexKind g t c kt d (castTarget source target)) whole
 repEnd sig entries ws g (RCoInstK c t) (RCInstK d kt) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TAll _ k b) -> instantiateForall sig entries g k b t (Just kt) (repEnd sig entries ws g c d RightEnd)
 repEnd sig entries ws g (RCoInstArr c t) (RCInstArr shk d kt) LeftEnd = case rcoEnds sig g c d of
-    Is2 (TAll _ k b) _ -> instantiateForall sig entries g k b (TCast t c) (Just (KCast shk kt d)) (repEnd sig entries ws g c d LeftEnd)
+    Is2 (TAll _ k b) _ -> instantiateForall sig entries g k b (TCast t (KCoSym (KCoAllDom c))) (Just (KCast (symSameHigherKind shk) kt (KCSym (KCAllDom d)))) (repEnd sig entries ws g c d LeftEnd)
 repEnd sig entries ws g (RCoInstArr c t) (RCInstArr _ d kt) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TAll _ k b) -> instantiateForall sig entries g k b t (Just kt) (repEnd sig entries ws g c d RightEnd)
 repEnd sig entries ws g (RCoFunInst c e) (RCFunInst v1 v2 d de) LeftEnd = case rcoEnds sig g c d of

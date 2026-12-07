@@ -10,6 +10,7 @@ module DHCore.Dep.Rel (
     relWkWfKind (..),
     relWkKind (..),
     relWkKArgs (..),
+    relWkKCo (..),
     relWkCo (..),
     relWkRCo (..),
     relWkStep (..),
@@ -51,6 +52,10 @@ relWkKind g d = rxKind (relaxAll g) d
 -- | Datatype argument kinding holds in @Rel(Γ)@.
 relWkKArgs :: foreach (g :: List Entry) -> KArgs sig g ts ks env -> KArgs sig (relCtx g) ts ks env
 relWkKArgs g d = rxKArgs (relaxAll g) d
+
+-- | A kind coercion derivation holds in @Rel(Γ)@.
+relWkKCo :: foreach (g :: List Entry) -> KCoHas sig g kco k1 k2 -> KCoHas sig (relCtx g) kco k1 k2
+relWkKCo g d = rxKCo (relaxAll g) d
 
 -- | A coercion derivation holds in @Rel(Γ)@.
 relWkCo :: foreach (g :: List Entry) -> CoHas sig g co t1 t2 -> CoHas sig (relCtx g) co t1 t2
@@ -113,7 +118,7 @@ rxKind r (KFamily l ka) = KFamily l (rxKArgs r ka)
 rxKind _ (KCon ld) = KCon ld
 rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
 rxKind r (KCApp hf dco trk) = case relaxRel r of Refl -> KCApp (rxKind r hf) dco trk
-rxKind r (KCast shk ht hr) = KCast shk (rxKind r ht) (rxRCo r hr)
+rxKind r (KCast shk ht hkco) = KCast shk (rxKind r ht) (rxKCo r hkco)
 rxKind r (KPro ld kts lc fo kfs) = KPro ld (rxKArgs r kts) lc fo (rxKFields r kfs)
 rxKind r (KTm de eq) = case relaxRel r of
     Refl -> KTm de eq
@@ -132,6 +137,42 @@ rxKFields r (KFieldsCons k ks) = KFieldsCons (rxKind r k) (rxKFields r ks)
 rxMatchHead :: Relax g g' -> MatchHead sig g f -> MatchHead sig g' f
 rxMatchHead _ (MHRigid h) = MHRigid h
 rxMatchHead r (MHTyped hk) = MHTyped (rxKind r hk)
+
+-- | Kind coercions in a relaxed context.
+rxKCo :: Relax g g' -> KCoHas sig g kco k1 k2 -> KCoHas sig g' kco k1 k2
+rxKCo _ KCRefl = KCRefl
+rxKCo r (KCSym d) = KCSym (rxKCo r d)
+rxKCo r (KCTrans d1 d2) = KCTrans (rxKCo r d1) (rxKCo r d2)
+rxKCo r (KCTy w1 w2 d) = KCTy (rxWfKind r w1) (rxWfKind r w2) (rxCo r d)
+rxKCo r (KCFun skt dm km1 km2 dk1 wk1 wk2 wkb1 wkb2 t1 t2 dk2) =
+    KCFun
+        skt
+        (rxCo r dm)
+        (rxKind r km1)
+        (rxKind r km2)
+        (rxKCo r dk1)
+        (rxWfKind r wk1)
+        (rxWfKind r wk2)
+        (rxWfKind (RSame r) wkb1)
+        (rxWfKind (RSame r) wkb2)
+        t1
+        t2
+        (rxKCo (RSame r) dk2)
+rxKCo r (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t1 t2 de1 de2 dk ad) =
+    KCCoFun
+        (rxKind r kt1)
+        (rxKind r ks1)
+        (rxKind r kt2)
+        (rxKind r ks2)
+        (rxWfKind (RSame r) wkb1)
+        (rxWfKind (RSame r) wkb2)
+        t1
+        t2
+        (rxCo r de1)
+        (rxCo r de2)
+        (rxKCo (RSame r) dk)
+        ad
+rxKCo r (KCAllDom d) = KCAllDom (rxRCo r d)
 
 -- | Coercions in a relaxed context.
 rxCo :: Relax g g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
@@ -158,10 +199,19 @@ rxCo r (CCase dr ds ks dl du) = case relaxRel r of
     Refl -> CCase (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr km d1 d2) = CArr (rxKind r km) (rxCo r d1) (rxCo r d2)
-rxCo r (CAllFunBody df kl kh) = CAllFunBody (rxCo r df) (rxKind r kl) (rxKind r kh)
-rxCo r (CAllIndexDom df kr kl kh) = CAllIndexDom (rxCo r df) (rxKind r kr) (rxKind r kl) (rxKind r kh)
-rxCo r (CAllFunFlag df kr kl kh) = CAllFunFlag (rxCo r df) (rxKind r kr) (rxKind r kl) (rxKind r kh)
 rxCo r (CAll km wk d) = CAll (rxKind r km) (rxWfKind r wk) (rxCo (RSame r) d)
+rxCo r (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
+    CAllD
+        skt
+        (rxCo r dm)
+        (rxKind r km1)
+        (rxKind r km2)
+        (rxKCo r dk)
+        (rxWfKind r wk1)
+        (rxWfKind r wk2)
+        (rxKind (RSame r) kb1)
+        (rxKind (RSame r) kb2)
+        (rxCo (RSame r) db)
 rxCo r (CExists d h1 h2) = CExists (rxCo r d) (rxKind r h1) (rxKind r h2)
 rxCo r (CPi v ka k1 k2 d) = CPi v (rxKind r ka) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxCo (RSame r) d)
 rxCo r (CPiD v d1 ka1 ka2 k1 k2 d2) = CPiD v (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxCo (RSame r) d2)
@@ -188,7 +238,7 @@ rxCo r (CGRefl kt d) = CGRefl (rxKind r kt) (rxCo r d)
 rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
-rxCo r (CAllDom d) = CAllDom (rxRCo r d)
+rxCo r (CKindDom d) = CKindDom (rxKCo r d)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
@@ -208,6 +258,18 @@ rxRCo r (RCVar l) = case lookupRelax r l of
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
 rxRCo r (RCArr km d1 d2) = RCArr (rxKind r km) (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCAll km wk d) = RCAll (rxKind r km) (rxWfKind r wk) (rxRCo (RSame r) d)
+rxRCo r (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
+    RCAllD
+        skt
+        (rxCo r dm)
+        (rxKind r km1)
+        (rxKind r km2)
+        (rxKCo r dk)
+        (rxWfKind r wk1)
+        (rxWfKind r wk2)
+        (rxKind (RSame r) kb1)
+        (rxKind (RSame r) kb2)
+        (rxRCo (RSame r) db)
 rxRCo r (RCReplay trk seen orig cur kw tr) = RCReplay trk (rxWitness r seen) (rxTy r orig) (rxTy r cur) (rxKind r kw) (rxTrace r tr)
 rxRCo r (RCPackKind v dp kt dc) = RCPackKind (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)
 rxRCo r (RCPackField v dp kt dc) = RCPackField (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)

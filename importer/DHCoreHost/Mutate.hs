@@ -6,6 +6,7 @@ types. This module depends only on the kernel syntax and has no GHC API
 dependency.
 -}
 module DHCoreHost.Mutate (
+    isReflKernelKCo,
     isReflKernelCo,
     isReflKernelRCo,
     mutate,
@@ -19,6 +20,7 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     ExistsFlag (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -30,6 +32,17 @@ import DHCore.Dep.Syntax (
  )
 import DHCoreHost.Prim (charLit, intLit)
 import Data.Nat.Dependent (Nat (..), natToInt)
+
+-- | Whether a kind coercion is structurally reflexive.
+isReflKernelKCo :: [Nat] -> KCo -> Bool
+isReflKernelKCo rvs kco = case kco of
+    KCoRefl _ -> True
+    KCoSym k -> isReflKernelKCo rvs k
+    KCoTrans k1 k2 -> isReflKernelKCo rvs k1 && isReflKernelKCo rvs k2
+    KCoTy c -> isReflKernelCo rvs c
+    KCoFunK cm k1 k2 -> isReflKernelCo rvs cm && isReflKernelKCo rvs k1 && isReflKernelKCo (map Succ rvs) k2
+    KCoCoFun e1 e2 kb -> isReflKernelCo rvs e1 && isReflKernelCo rvs e2 && isReflKernelKCo (map Succ rvs) kb
+    KCoAllDom r -> isReflKernelRCo rvs r
 
 {- | Whether a nominal coercion is structurally reflexive in the given set of
 reflexive coercion variable indices (so flipping it with 'CoSym' preserves
@@ -54,9 +67,7 @@ isReflKernelCo rvs co = case co of
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
-    CoAllFunBody{} -> False
-    CoAllIndexDom _ _ dc _ -> isReflKernelCo rvs dc
-    CoAllFunFlag _ fc _ _ _ -> isReflKernelCo rvs fc
+    CoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelCo (map Succ rvs) c
     CoExists _ c -> isReflKernelCo rvs c
     CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
     CoPiD vl vr c1 c2 -> vl == vr && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
@@ -70,7 +81,7 @@ isReflKernelCo rvs co = case co of
     CoCoInst c c1 c2 -> isReflKernelCo rvs c && c1 == c2
     CoGRefl _ _ -> False
     CoGReflFun _ _ -> False
-    CoAllDom c -> isReflKernelRCo rvs c
+    CoKindDom k -> isReflKernelKCo rvs k
     _ -> False
 
 {- | Whether a representational coercion is structurally reflexive (so flipping
@@ -85,6 +96,7 @@ isReflKernelRCo rvs rco = case rco of
     RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoArr _ c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoAll _ _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelRCo (map Succ rvs) c
     RCoExists _ c -> isReflKernelRCo rvs c
     RCoPi vl vr _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
     RCoPiD vl vr c r -> vl == vr && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r

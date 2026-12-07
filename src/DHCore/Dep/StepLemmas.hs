@@ -62,8 +62,12 @@ module DHCore.Dep.StepLemmas (
     substRevTys (..),
     shiftInstSlotAt (..),
     substInstSlotAt (..),
-    shiftAdjusted (..),
-    substAdjusted (..),
+    shiftAllDRight (..),
+    substAllDRight (..),
+    shiftKFunRight (..),
+    substKFunRight (..),
+    shiftKCoFunRight (..),
+    substKCoFunRight (..),
     shiftPiDRight (..),
     shiftPiDRightR (..),
     shiftCoArrRight (..),
@@ -521,11 +525,11 @@ shiftKPushXs c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = case shiftKPushX
 shiftKPushXs _ (SEx KType : _) _ [] _ _ = Refl
 shiftKPushXs _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
 shiftKPushXs c (SEx (KTy _) : slots) acc (x : xs) kos es = case shiftUnreflect c x of
-    Refl -> case shiftKPushXs c slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
+    Refl -> case shiftKPushXs c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es of Refl -> Refl
 shiftKPushXs _ (SEx (KTy _) : _) _ [] _ _ = Refl
-shiftKPushXs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es of Refl -> Refl
+shiftKPushXs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 shiftKPushXs _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
-shiftKPushXs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es of Refl -> Refl
+shiftKPushXs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = case shiftKPushXs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 shiftKPushXs _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushXs c (SEq _ : slots) acc xs (ko : kos) es = case shiftKPushNextEq c acc ko of
     Refl -> shiftKPushXs c slots (kpushNextEq acc ko) xs kos es
@@ -551,13 +555,13 @@ substKPushXs c k0 e0 ur (SEx (KUnboxed _) : slots) acc (x : xs) kos es = case su
 substKPushXs _ _ _ _ (SEx KType : _) _ [] _ _ = Refl
 substKPushXs _ _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
 substKPushXs c k0 e0 ur (SEx (KTy _) : slots) acc (x : xs) kos es = case substUnreflect c k0 e0 x ur of
-    Refl -> case substKPushXs c k0 e0 ur slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
+    Refl -> case substKPushXs c k0 e0 ur slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es of Refl -> Refl
 substKPushXs _ _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
 substKPushXs c k0 e0 ur (SEx (KFun _ _ _) : slots) acc (x : xs) kos es =
-    case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es of Refl -> Refl
+    case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 substKPushXs _ _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
 substKPushXs c k0 e0 ur (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es =
-    case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es of Refl -> Refl
+    case substKPushXs c k0 e0 ur slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es of Refl -> Refl
 substKPushXs _ _ _ _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 substKPushXs c k0 e0 ur (SEq _ : slots) acc xs (ko : kos) es = case substKPushNextEq c (cohEvidence k0 e0) acc ko of
     Refl -> substKPushXs c k0 e0 ur slots (kpushNextEq acc ko) xs kos es
@@ -579,11 +583,11 @@ shiftKPushKos c (SEx KType : slots) acc (x : xs) kos es = shiftKPushKos c slots 
 shiftKPushKos c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoRefl x)) xs kos es
 shiftKPushKos _ (SEx KType : _) _ [] _ _ = Refl
 shiftKPushKos _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-shiftKPushKos c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es
+shiftKPushKos c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
 shiftKPushKos _ (SEx (KTy _) : _) _ [] _ _ = Refl
-shiftKPushKos c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+shiftKPushKos c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushKos _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
-shiftKPushKos c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+shiftKPushKos c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushKos c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushKos _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushKos c (SEq _ : slots) acc xs (ko : kos) es = case shiftKPushCoNom c acc ko of
     Refl -> case shiftKPushNextEq c acc ko of
@@ -608,11 +612,11 @@ substKPushKos c k0 e0 (SEx KType : slots) acc (x : xs) kos es = substKPushKos c 
 substKPushKos c k0 e0 (SEx (KUnboxed _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
 substKPushKos _ _ _ (SEx KType : _) _ [] _ _ = Refl
 substKPushKos _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-substKPushKos c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es
+substKPushKos c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
 substKPushKos _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
-substKPushKos c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+substKPushKos c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushKos _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
-substKPushKos c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+substKPushKos c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushKos c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushKos _ _ _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 substKPushKos c k0 e0 (SEq _ : slots) acc xs (ko : kos) es = case substKPushCoNom c (cohEvidence k0 e0) acc ko of
     Refl -> case substKPushNextEq c (cohEvidence k0 e0) acc ko of
@@ -636,11 +640,11 @@ shiftKPushEs c (SEx KType : slots) acc (x : xs) kos es = shiftKPushEs c slots (C
 shiftKPushEs c (SEx (KUnboxed _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoRefl x)) xs kos es
 shiftKPushEs _ (SEx KType : _) _ [] _ _ = Refl
 shiftKPushEs _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-shiftKPushEs c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es
+shiftKPushEs c (SEx (KTy _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
 shiftKPushEs _ (SEx (KTy _) : _) _ [] _ _ = Refl
-shiftKPushEs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+shiftKPushEs c (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushEs _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
-shiftKPushEs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+shiftKPushEs c (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = shiftKPushEs c slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 shiftKPushEs _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 shiftKPushEs c (SEq _ : slots) acc xs (ko : kos) es = case shiftKPushNextEq c acc ko of
     Refl -> shiftKPushEs c slots (kpushNextEq acc ko) xs kos es
@@ -663,11 +667,11 @@ substKPushEs c k0 e0 (SEx KType : slots) acc (x : xs) kos es = substKPushEs c k0
 substKPushEs c k0 e0 (SEx (KUnboxed _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoRefl x)) xs kos es
 substKPushEs _ _ _ (SEx KType : _) _ [] _ _ = Refl
 substKPushEs _ _ _ (SEx (KUnboxed _) : _) _ [] _ _ = Refl
-substKPushEs c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGRefl x (CoAllDom (RCoSub acc)))) xs kos es
+substKPushEs c k0 e0 (SEx (KTy _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGRefl x (CoKindDom (KCoAllDom (RCoSub acc))))) xs kos es
 substKPushEs _ _ _ (SEx (KTy _) : _) _ [] _ _ = Refl
-substKPushEs c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+substKPushEs c k0 e0 (SEx (KFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushEs _ _ _ (SEx (KFun _ _ _) : _) _ [] _ _ = Refl
-substKPushEs c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (RCoSym (RCoSub acc)))) xs kos es
+substKPushEs c k0 e0 (SEx (KCoFun _ _ _) : slots) acc (x : xs) kos es = substKPushEs c k0 e0 slots (CoInst acc (CoGReflFun x (KCoAllDom (RCoSub acc)))) xs kos es
 substKPushEs _ _ _ (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 substKPushEs c k0 e0 (SEq _ : slots) acc xs (ko : kos) es = case substKPushNextEq c (cohEvidence k0 e0) acc ko of
     Refl -> substKPushEs c k0 e0 slots (kpushNextEq acc ko) xs kos es
@@ -978,27 +982,135 @@ lookupSubstE :: foreach (c :: Nat) (s :: Repl) -> Lookup xs i x -> Lookup (subst
 lookupSubstE _ _ LHere = LHere
 lookupSubstE c s (LThere l) = LThere (lookupSubstE c s l)
 
--- | Inserting an outer variable also moves under the forall binder.
-shiftAdjusted ::
-    foreach (c :: Nat) (gamma :: RCo) (b :: Ty) ->
-    shiftTy (Succ c) (AdjustedBody gamma b) :~: AdjustedBody (shiftRCo c gamma) (shiftTy (Succ c) b)
-shiftAdjusted c gamma b =
-    case shiftInstTy Zero (Succ c) LEZero (typeRepl (TCast (TVar Zero) (shiftRCo Zero gamma))) (shiftTy (Succ Zero) b) of
-        Refl -> case shiftShiftRCo (LEZero :: LE Zero c) gamma of
-            Refl -> case shiftShiftTy (LESucc LEZero :: LE (Succ Zero) (Succ c)) b of
+-- | Shifting commutes with the right-hand body cast of 'CoAllD' and 'RCoAllD'.
+shiftAllDRightStep ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (b2 :: Ty) ->
+    shiftTy (Succ c) (instTy (shiftTy (Succ Zero) b2) (castKindVar k1 kco))
+        :~: instTy (shiftTy (Succ Zero) (shiftTy (Succ c) b2)) (castKindVar (shiftKind c k1) (shiftKCo c kco))
+shiftAllDRightStep c k1 kco b2 =
+    case shiftInstTy Zero (Succ c) LEZero (typeRepl (castKindVar k1 kco)) (shiftTy (Succ Zero) b2) of
+        Refl -> case shiftCastKindVarRepl c k1 kco of
+            Refl -> case shiftShiftTy (LESucc LEZero :: LE (Succ Zero) (Succ c)) b2 of
                 Refl -> Refl
 
--- | The binder keeps both depth spaces under substitution of role-indexed evidence.
-substAdjusted ::
-    foreach (c :: Nat) (k :: RArg) (e :: Expr) (gamma :: RCo) (b :: Ty) ->
-    substTy (Succ c) (shiftRepl Zero (cohEvidence k e)) (AdjustedBody gamma b)
-        :~: AdjustedBody (substRCo c (cohEvidence k e) gamma) (substTy (Succ c) (shiftRepl Zero (cohEvidence k e)) b)
-substAdjusted c k e gamma b =
-    case substSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k e)) (typeRepl (TCast (TVar Zero) (shiftRCo Zero gamma))) (shiftTy (Succ Zero) b) of
-        Refl -> case shiftSubstRCo Zero c LEZero (cohEvidence k e) gamma of
-            Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k e) of
-                Refl -> case shiftSubstTy (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k e)) b of
+-- | Shifting commutes with the right-hand body adjustment of 'CoAllD' and 'RCoAllD'.
+shiftAllDRight ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (b2 :: Ty) ->
+    shiftTy (Succ c) (adjustAllBody k1 kco b2)
+        :~: adjustAllBody (shiftKind c k1) (shiftKCo c kco) (shiftTy (Succ c) b2)
+shiftAllDRight _ _ (KCoRefl _) _ = Refl
+shiftAllDRight c k1 kco@(KCoSym _) b2 = shiftAllDRightStep c k1 kco b2
+shiftAllDRight c k1 kco@(KCoTrans _ _) b2 = shiftAllDRightStep c k1 kco b2
+shiftAllDRight c k1 kco@(KCoTy _) b2 = shiftAllDRightStep c k1 kco b2
+shiftAllDRight c k1 kco@(KCoFunK _ _ _) b2 = shiftAllDRightStep c k1 kco b2
+shiftAllDRight c k1 kco@(KCoCoFun _ _ _) b2 = shiftAllDRightStep c k1 kco b2
+shiftAllDRight c k1 kco@(KCoAllDom _) b2 = shiftAllDRightStep c k1 kco b2
+
+substAllDRightStep ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (b2 :: Ty) ->
+    substTy (Succ c) (shiftRepl Zero s) (instTy (shiftTy (Succ Zero) b2) (castKindVar k1 kco))
+        :~: instTy (shiftTy (Succ Zero) (substTy (Succ c) (shiftRepl Zero s) b2)) (castKindVar (substKind c s k1) (substKCo c s kco))
+substAllDRightStep c s k1 kco b2 =
+    case substSubstTy Zero (Succ c) LEZero (shiftRepl Zero s) (typeRepl (castKindVar k1 kco)) (shiftTy (Succ Zero) b2) of
+        Refl -> case substCastKindVarRepl c s k1 kco of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                Refl -> case shiftSubstTy (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) b2 of
                     Refl -> Refl
+
+-- | Substitution commutes with the right-hand body adjustment of 'CoAllD' and 'RCoAllD'.
+substAllDRight ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (b2 :: Ty) ->
+    substTy (Succ c) (shiftRepl Zero s) (adjustAllBody k1 kco b2)
+        :~: adjustAllBody (substKind c s k1) (substKCo c s kco) (substTy (Succ c) (shiftRepl Zero s) b2)
+substAllDRight _ _ _ (KCoRefl _) _ = Refl
+substAllDRight c s k1 kco@(KCoSym _) b2 = substAllDRightStep c s k1 kco b2
+substAllDRight c s k1 kco@(KCoTrans _ _) b2 = substAllDRightStep c s k1 kco b2
+substAllDRight c s k1 kco@(KCoTy _) b2 = substAllDRightStep c s k1 kco b2
+substAllDRight c s k1 kco@(KCoFunK _ _ _) b2 = substAllDRightStep c s k1 kco b2
+substAllDRight c s k1 kco@(KCoCoFun _ _ _) b2 = substAllDRightStep c s k1 kco b2
+substAllDRight c s k1 kco@(KCoAllDom _) b2 = substAllDRightStep c s k1 kco b2
+
+shiftKFunRightStep ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (k2b :: Kind) ->
+    shiftKind (Succ c) (instKind (shiftKind (Succ Zero) k2b) (castKindVar k1 kco))
+        :~: instKind (shiftKind (Succ Zero) (shiftKind (Succ c) k2b)) (castKindVar (shiftKind c k1) (shiftKCo c kco))
+shiftKFunRightStep c k1 kco k2b =
+    case shiftInstK Zero (Succ c) LEZero (typeRepl (castKindVar k1 kco)) (shiftKind (Succ Zero) k2b) of
+        Refl -> case shiftCastKindVarRepl c k1 kco of
+            Refl -> case shiftShiftK (LESucc LEZero :: LE (Succ Zero) (Succ c)) k2b of
+                Refl -> Refl
+
+-- | Shifting commutes with the right-hand codomain kind adjustment of 'KCoFun'.
+shiftKFunRight ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (k2b :: Kind) ->
+    shiftKind (Succ c) (adjustFunBody k1 kco k2b)
+        :~: adjustFunBody (shiftKind c k1) (shiftKCo c kco) (shiftKind (Succ c) k2b)
+shiftKFunRight _ _ (KCoRefl _) _ = Refl
+shiftKFunRight c k1 kco@(KCoSym _) k2b = shiftKFunRightStep c k1 kco k2b
+shiftKFunRight c k1 kco@(KCoTrans _ _) k2b = shiftKFunRightStep c k1 kco k2b
+shiftKFunRight c k1 kco@(KCoTy _) k2b = shiftKFunRightStep c k1 kco k2b
+shiftKFunRight c k1 kco@(KCoFunK _ _ _) k2b = shiftKFunRightStep c k1 kco k2b
+shiftKFunRight c k1 kco@(KCoCoFun _ _ _) k2b = shiftKFunRightStep c k1 kco k2b
+shiftKFunRight c k1 kco@(KCoAllDom _) k2b = shiftKFunRightStep c k1 kco k2b
+
+substKFunRightStep ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (k2b :: Kind) ->
+    substKind (Succ c) (shiftRepl Zero s) (instKind (shiftKind (Succ Zero) k2b) (castKindVar k1 kco))
+        :~: instKind (shiftKind (Succ Zero) (substKind (Succ c) (shiftRepl Zero s) k2b)) (castKindVar (substKind c s k1) (substKCo c s kco))
+substKFunRightStep c s k1 kco k2b =
+    case substSubstK Zero (Succ c) LEZero (shiftRepl Zero s) (typeRepl (castKindVar k1 kco)) (shiftKind (Succ Zero) k2b) of
+        Refl -> case substCastKindVarRepl c s k1 kco of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                Refl -> case shiftSubstK (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) k2b of
+                    Refl -> Refl
+
+-- | Substitution commutes with the right-hand codomain kind adjustment of 'KCoFun'.
+substKFunRight ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (k2b :: Kind) ->
+    substKind (Succ c) (shiftRepl Zero s) (adjustFunBody k1 kco k2b)
+        :~: adjustFunBody (substKind c s k1) (substKCo c s kco) (substKind (Succ c) (shiftRepl Zero s) k2b)
+substKFunRight _ _ _ (KCoRefl _) _ = Refl
+substKFunRight c s k1 kco@(KCoSym _) k2b = substKFunRightStep c s k1 kco k2b
+substKFunRight c s k1 kco@(KCoTrans _ _) k2b = substKFunRightStep c s k1 kco k2b
+substKFunRight c s k1 kco@(KCoTy _) k2b = substKFunRightStep c s k1 kco k2b
+substKFunRight c s k1 kco@(KCoFunK _ _ _) k2b = substKFunRightStep c s k1 kco k2b
+substKFunRight c s k1 kco@(KCoCoFun _ _ _) k2b = substKFunRightStep c s k1 kco k2b
+substKFunRight c s k1 kco@(KCoAllDom _) k2b = substKFunRightStep c s k1 kco k2b
+
+-- | Shifting commutes with the right-hand codomain kind coercion substitution of 'KCoCoFun'.
+shiftKCoFunRight ::
+    foreach (c :: Nat) (e1 :: Co) (e2 :: Co) (kb2 :: Kind) ->
+    shiftKind (Succ c) (instKindCo (shiftKind (Succ Zero) kb2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+        :~: instKindCo
+                (shiftKind (Succ Zero) (shiftKind (Succ c) kb2))
+                (CoTrans (CoTrans (shiftCo Zero (shiftCo c e1)) (CoVar Zero)) (CoSym (shiftCo Zero (shiftCo c e2))))
+shiftKCoFunRight c e1 e2 kb2 =
+    case shiftInstK Zero (Succ c) LEZero (coerRepl (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))) (shiftKind (Succ Zero) kb2) of
+        Refl -> case shiftShiftCo (LEZero :: LE Zero c) e1 of
+            Refl -> case shiftShiftCo (LEZero :: LE Zero c) e2 of
+                Refl -> case shiftShiftK (LESucc LEZero :: LE (Succ Zero) (Succ c)) kb2 of
+                    Refl -> Refl
+
+-- | Substitution commutes with the right-hand codomain kind coercion substitution of 'KCoCoFun'.
+substKCoFunRight ::
+    foreach (c :: Nat) (s :: Repl) (e1 :: Co) (e2 :: Co) (kb2 :: Kind) ->
+    substKind (Succ c) (shiftRepl Zero s) (instKindCo (shiftKind (Succ Zero) kb2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+        :~: instKindCo
+                (shiftKind (Succ Zero) (substKind (Succ c) (shiftRepl Zero s) kb2))
+                (CoTrans (CoTrans (shiftCo Zero (substCo c s e1)) (CoVar Zero)) (CoSym (shiftCo Zero (substCo c s e2))))
+substKCoFunRight c s e1 e2 kb2 =
+    case substSubstK
+        Zero
+        (Succ c)
+        LEZero
+        (shiftRepl Zero s)
+        (coerRepl (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+        (shiftKind (Succ Zero) kb2) of
+        Refl -> case shiftSubstCo Zero c LEZero s e1 of
+            Refl -> case shiftSubstCo Zero c LEZero s e2 of
+                Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                    Refl -> case shiftSubstK (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) kb2 of
+                        Refl -> Refl
 
 -- | Shifting commutes with the right-hand body cast of 'CoPiD'.
 shiftPiDRight ::

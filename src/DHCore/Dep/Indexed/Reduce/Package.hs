@@ -23,9 +23,9 @@ import GHC.List (List)
 adjust :: forall {d :: Nat} {n :: Nat}. foreach (k :: Kind (Bounds d n)) (w :: Ty (Bounds d n)) (marker :: RCo (Bounds d n)) -> ImageTy (Bounds d n) (R.adjustPackWitness (forgetK k) (forgetTy w) (forgetRCo marker))
 adjust KType w _ = ImageTy (Is w) Refl
 adjust (KUnboxed _) w _ = ImageTy (Is w) Refl
-adjust (KFun _ _ _) w marker = ImageTy (Is (TCast w (RCoSym marker))) Refl
-adjust (KCoFun _ _ _) w marker = ImageTy (Is (TCast w (RCoSym marker))) Refl
-adjust (KTy _) w marker = case forgetUnreflect w of Refl -> ImageTy (Is (TTm (ECast (unreflect w) (CoAllDom marker)))) Refl
+adjust (KFun _ _ _) w marker = ImageTy (Is (TCast w (KCoAllDom marker))) Refl
+adjust (KCoFun _ _ _) w marker = ImageTy (Is (TCast w (KCoAllDom marker))) Refl
+adjust (KTy _) w marker = case forgetUnreflect w of Refl -> ImageTy (Is (TTm (ECast (unreflect w) (CoKindDom (KCoAllDom marker))))) Refl
 
 -- | Instantiate a schema at a finite witness.
 instantiateType :: forall {d :: Nat} {n :: Nat}. foreach (b :: Ty (Bounds (Succ d) (Succ n))) (w :: Ty (Bounds d n)) -> ImageTy (Bounds d n) (R.instTy (forgetTy b) (forgetTy w))

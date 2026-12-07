@@ -25,6 +25,7 @@ module DHCore.Dep.Syntax.Desc (
     toDescTys (..),
     toDescCo (..),
     toDescCos (..),
+    toDescKCo (..),
     toDescRCo (..),
     toDescRArg (..),
     toDescRArgs (..),
@@ -36,6 +37,7 @@ module DHCore.Dep.Syntax.Desc (
     fromDescTys (..),
     fromDescCo (..),
     fromDescCos (..),
+    fromDescKCo (..),
     fromDescRCo (..),
     fromDescRArg (..),
     fromDescRArgs (..),
@@ -53,6 +55,8 @@ module DHCore.Dep.Syntax.Desc (
     toDescCoInj,
     fromToCos,
     toDescCosInj,
+    fromToKCo,
+    toDescKCoInj,
     fromToRCo,
     toDescRCoInj,
     fromToRArg,
@@ -174,12 +178,10 @@ data SynTag
     | SCoFieldR Nat Nat
     | SCoCoArrL
     | SCoCoArrR
-    | SCoAllDom
+    | SCoKindDom
     | SCoArr
-    | SCoAllIndexDom
-    | SCoAllFunFlag
-    | SCoAllFunBody
     | SCoAll
+    | SCoAllD
     | SCoExists ExistsFlag
     | SCoPi RetVis RetVis
     | SCoPiD RetVis RetVis
@@ -192,6 +194,13 @@ data SynTag
     | SCoCoInst
     | SCoGRefl
     | SCoGReflFun
+    | SKCoRefl
+    | SKCoSym
+    | SKCoTrans
+    | SKCoTy
+    | SKCoFunK
+    | SKCoCoFun
+    | SKCoAllDom
     | SRCoRefl
     | SRCoReplay
     | SRCoPackPush
@@ -201,6 +210,7 @@ data SynTag
     | SRCoNew Nat
     | SRCoArr
     | SRCoAll
+    | SRCoAllD
     | SRCoExists ExistsFlag
     | SRCoPi RetVis RetVis
     | SRCoPiD RetVis RetVis
@@ -343,12 +353,10 @@ eqSynTag (SCoFieldR x0 x1) (SCoFieldR y0 y1) =
         Nothing -> Nothing
 eqSynTag SCoCoArrL SCoCoArrL = Just Refl
 eqSynTag SCoCoArrR SCoCoArrR = Just Refl
-eqSynTag SCoAllDom SCoAllDom = Just Refl
+eqSynTag SCoKindDom SCoKindDom = Just Refl
 eqSynTag SCoArr SCoArr = Just Refl
-eqSynTag SCoAllIndexDom SCoAllIndexDom = Just Refl
-eqSynTag SCoAllFunFlag SCoAllFunFlag = Just Refl
-eqSynTag SCoAllFunBody SCoAllFunBody = Just Refl
 eqSynTag SCoAll SCoAll = Just Refl
+eqSynTag SCoAllD SCoAllD = Just Refl
 eqSynTag (SCoExists x0) (SCoExists y0) =
     case eqExistsFlag x0 y0 of
         Just Refl -> Just Refl
@@ -374,6 +382,13 @@ eqSynTag SCoInstR SCoInstR = Just Refl
 eqSynTag SCoCoInst SCoCoInst = Just Refl
 eqSynTag SCoGRefl SCoGRefl = Just Refl
 eqSynTag SCoGReflFun SCoGReflFun = Just Refl
+eqSynTag SKCoRefl SKCoRefl = Just Refl
+eqSynTag SKCoSym SKCoSym = Just Refl
+eqSynTag SKCoTrans SKCoTrans = Just Refl
+eqSynTag SKCoTy SKCoTy = Just Refl
+eqSynTag SKCoFunK SKCoFunK = Just Refl
+eqSynTag SKCoCoFun SKCoCoFun = Just Refl
+eqSynTag SKCoAllDom SKCoAllDom = Just Refl
 eqSynTag SRCoRefl SRCoRefl = Just Refl
 eqSynTag SRCoReplay SRCoReplay = Just Refl
 eqSynTag SRCoPackPush SRCoPackPush = Just Refl
@@ -386,6 +401,7 @@ eqSynTag (SRCoNew x0) (SRCoNew y0) =
         Nothing -> Nothing
 eqSynTag SRCoArr SRCoArr = Just Refl
 eqSynTag SRCoAll SRCoAll = Just Refl
+eqSynTag SRCoAllD SRCoAllD = Just Refl
 eqSynTag (SRCoExists x0) (SRCoExists y0) =
     case eqExistsFlag x0 y0 of
         Just Refl -> Just Refl
@@ -503,7 +519,7 @@ toDescTy (TCon a0) = DCon (STCon a0) []
 toDescTy (TFam a0 a1) = DCon (STFam a0) [AMany (toDescTys a1)]
 toDescTy (TPrim a0) = DCon (STPrim a0) []
 toDescTy (TApp a0 a1) = DCon STApp [AOne (toDescTy a0), AOne (toDescTy a1)]
-toDescTy (TCast a0 a1) = DCon STCast [AOne (toDescTy a0), AOne (toDescRCo a1)]
+toDescTy (TCast a0 a1) = DCon STCast [AOne (toDescTy a0), AOne (toDescKCo a1)]
 toDescTy (TCApp a0 a1) = DCon STCApp [AOne (toDescTy a0), AOne (toDescCo a1)]
 toDescTy (TPro a0 a1 a2 a3) = DCon (STPro a0 a1) [AMany (toDescTys a2), AMany (toDescTys a3)]
 toDescTy (TTm a0) = DCon STTm [AOne (toDescE a0)]
@@ -530,12 +546,10 @@ toDescCo (CoCaseR a0 a1 a2 a3 a4 a5) = DCon SCoCaseR [AOne (toDescCo a0), AOne (
 toDescCo (CoFieldR a0 a1 a2 a3 a4 a5) = DCon (SCoFieldR a0 a1) [AMany (toDescTys a2), AMany (toDescRArgs a3), AMany (toDescEs a4), AOne (toDescRCo a5)]
 toDescCo (CoCoArrL a0) = DCon SCoCoArrL [AOne (toDescRCo a0)]
 toDescCo (CoCoArrR a0) = DCon SCoCoArrR [AOne (toDescRCo a0)]
-toDescCo (CoAllDom a0) = DCon SCoAllDom [AOne (toDescRCo a0)]
+toDescCo (CoKindDom a0) = DCon SCoKindDom [AOne (toDescKCo a0)]
 toDescCo (CoArr a0 a1 a2) = DCon SCoArr [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescCo a2)]
-toDescCo (CoAllIndexDom a0 a1 a2 a3) = DCon SCoAllIndexDom [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescCo a2), AOne (toDescTy a3)]
-toDescCo (CoAllFunFlag a0 a1 a2 a3 a4) = DCon SCoAllFunFlag [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescK a2), AUnder (AOne (toDescK a3)), AOne (toDescTy a4)]
-toDescCo (CoAllFunBody a0 a1 a2 a3 a4) = DCon SCoAllFunBody [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescK a2), AUnder (AOne (toDescK a3)), AUnder (AOne (toDescTy a4))]
 toDescCo (CoAll a0 a1 a2) = DCon SCoAll [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescCo a2))]
+toDescCo (CoAllD a0 a1 a2) = DCon SCoAllD [AOne (toDescCo a0), AOne (toDescKCo a1), AUnder (AOne (toDescCo a2))]
 toDescCo (CoExists a0 a1) = DCon (SCoExists a0) [AOne (toDescCo a1)]
 toDescCo (CoPi a0 a1 a2 a3) = DCon (SCoPi a0 a1) [AOne (toDescTy a2), AUnder (AOne (toDescCo a3))]
 toDescCo (CoPiD a0 a1 a2 a3) = DCon (SCoPiD a0 a1) [AOne (toDescCo a2), AUnder (AOne (toDescCo a3))]
@@ -547,7 +561,17 @@ toDescCo (CoInst a0 a1) = DCon SCoInst [AOne (toDescCo a0), AOne (toDescCo a1)]
 toDescCo (CoInstR a0 a1) = DCon SCoInstR [AOne (toDescCo a0), AOne (toDescCo a1)]
 toDescCo (CoCoInst a0 a1 a2) = DCon SCoCoInst [AOne (toDescCo a0), AOne (toDescCo a1), AOne (toDescCo a2)]
 toDescCo (CoGRefl a0 a1) = DCon SCoGRefl [AOne (toDescTy a0), AOne (toDescCo a1)]
-toDescCo (CoGReflFun a0 a1) = DCon SCoGReflFun [AOne (toDescTy a0), AOne (toDescRCo a1)]
+toDescCo (CoGReflFun a0 a1) = DCon SCoGReflFun [AOne (toDescTy a0), AOne (toDescKCo a1)]
+
+-- | Embed 'KCo' into 'Tm4'.
+toDescKCo :: KCo -> Tm4 SynTag
+toDescKCo (KCoRefl a0) = DCon SKCoRefl [AOne (toDescK a0)]
+toDescKCo (KCoSym a0) = DCon SKCoSym [AOne (toDescKCo a0)]
+toDescKCo (KCoTrans a0 a1) = DCon SKCoTrans [AOne (toDescKCo a0), AOne (toDescKCo a1)]
+toDescKCo (KCoTy a0) = DCon SKCoTy [AOne (toDescCo a0)]
+toDescKCo (KCoFunK a0 a1 a2) = DCon SKCoFunK [AOne (toDescCo a0), AOne (toDescKCo a1), AUnder (AOne (toDescKCo a2))]
+toDescKCo (KCoCoFun a0 a1 a2) = DCon SKCoCoFun [AOne (toDescCo a0), AOne (toDescCo a1), AUnder (AOne (toDescKCo a2))]
+toDescKCo (KCoAllDom a0) = DCon SKCoAllDom [AOne (toDescRCo a0)]
 
 -- | Embed 'RCo' into 'Tm4'.
 toDescRCo :: RCo -> Tm4 SynTag
@@ -561,6 +585,7 @@ toDescRCo (RCoSub a0) = DCon SRCoSub [AOne (toDescCo a0)]
 toDescRCo (RCoNew a0 a1) = DCon (SRCoNew a0) [AMany (toDescTys a1)]
 toDescRCo (RCoArr a0 a1 a2) = DCon SRCoArr [AOne (toDescTy a0), AOne (toDescRCo a1), AOne (toDescRCo a2)]
 toDescRCo (RCoAll a0 a1 a2) = DCon SRCoAll [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescRCo a2))]
+toDescRCo (RCoAllD a0 a1 a2) = DCon SRCoAllD [AOne (toDescCo a0), AOne (toDescKCo a1), AUnder (AOne (toDescRCo a2))]
 toDescRCo (RCoExists a0 a1) = DCon (SRCoExists a0) [AOne (toDescRCo a1)]
 toDescRCo (RCoPi a0 a1 a2 a3) = DCon (SRCoPi a0 a1) [AOne (toDescTy a2), AUnder (AOne (toDescRCo a3))]
 toDescRCo (RCoPiD a0 a1 a2 a3) = DCon (SRCoPiD a0 a1) [AOne (toDescCo a2), AUnder (AOne (toDescRCo a3))]
@@ -681,7 +706,7 @@ fromDescTy (DCon (STCon a0) []) = TCon a0
 fromDescTy (DCon (STFam a0) [AMany a1]) = TFam a0 (fromDescTys a1)
 fromDescTy (DCon (STPrim a0) []) = TPrim a0
 fromDescTy (DCon STApp [AOne a0, AOne a1]) = TApp (fromDescTy a0) (fromDescTy a1)
-fromDescTy (DCon STCast [AOne a0, AOne a1]) = TCast (fromDescTy a0) (fromDescRCo a1)
+fromDescTy (DCon STCast [AOne a0, AOne a1]) = TCast (fromDescTy a0) (fromDescKCo a1)
 fromDescTy (DCon STCApp [AOne a0, AOne a1]) = TCApp (fromDescTy a0) (fromDescCo a1)
 fromDescTy (DCon (STPro a0 a1) [AMany a2, AMany a3]) = TPro a0 a1 (fromDescTys a2) (fromDescTys a3)
 fromDescTy (DCon STTm [AOne a0]) = TTm (fromDescE a0)
@@ -709,12 +734,10 @@ fromDescCo (DCon SCoCaseR [AOne a0, AOne a1, AOne a2, AOne a3, AOne a4, AMany a5
 fromDescCo (DCon (SCoFieldR a0 a1) [AMany a2, AMany a3, AMany a4, AOne a5]) = CoFieldR a0 a1 (fromDescTys a2) (fromDescRArgs a3) (fromDescEs a4) (fromDescRCo a5)
 fromDescCo (DCon SCoCoArrL [AOne a0]) = CoCoArrL (fromDescRCo a0)
 fromDescCo (DCon SCoCoArrR [AOne a0]) = CoCoArrR (fromDescRCo a0)
-fromDescCo (DCon SCoAllDom [AOne a0]) = CoAllDom (fromDescRCo a0)
+fromDescCo (DCon SCoKindDom [AOne a0]) = CoKindDom (fromDescKCo a0)
 fromDescCo (DCon SCoArr [AOne a0, AOne a1, AOne a2]) = CoArr (fromDescTy a0) (fromDescCo a1) (fromDescCo a2)
-fromDescCo (DCon SCoAllIndexDom [AOne a0, AOne a1, AOne a2, AOne a3]) = CoAllIndexDom (fromDescTy a0) (fromDescTy a1) (fromDescCo a2) (fromDescTy a3)
-fromDescCo (DCon SCoAllFunFlag [AOne a0, AOne a1, AOne a2, AUnder (AOne a3), AOne a4]) = CoAllFunFlag (fromDescTy a0) (fromDescCo a1) (fromDescK a2) (fromDescK a3) (fromDescTy a4)
-fromDescCo (DCon SCoAllFunBody [AOne a0, AOne a1, AOne a2, AUnder (AOne a3), AUnder (AOne a4)]) = CoAllFunBody (fromDescTy a0) (fromDescCo a1) (fromDescK a2) (fromDescK a3) (fromDescTy a4)
 fromDescCo (DCon SCoAll [AOne a0, AOne a1, AUnder (AOne a2)]) = CoAll (fromDescTy a0) (fromDescK a1) (fromDescCo a2)
+fromDescCo (DCon SCoAllD [AOne a0, AOne a1, AUnder (AOne a2)]) = CoAllD (fromDescCo a0) (fromDescKCo a1) (fromDescCo a2)
 fromDescCo (DCon (SCoExists a0) [AOne a1]) = CoExists a0 (fromDescCo a1)
 fromDescCo (DCon (SCoPi a0 a1) [AOne a2, AUnder (AOne a3)]) = CoPi a0 a1 (fromDescTy a2) (fromDescCo a3)
 fromDescCo (DCon (SCoPiD a0 a1) [AOne a2, AUnder (AOne a3)]) = CoPiD a0 a1 (fromDescCo a2) (fromDescCo a3)
@@ -726,8 +749,19 @@ fromDescCo (DCon SCoInst [AOne a0, AOne a1]) = CoInst (fromDescCo a0) (fromDescC
 fromDescCo (DCon SCoInstR [AOne a0, AOne a1]) = CoInstR (fromDescCo a0) (fromDescCo a1)
 fromDescCo (DCon SCoCoInst [AOne a0, AOne a1, AOne a2]) = CoCoInst (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo (DCon SCoGRefl [AOne a0, AOne a1]) = CoGRefl (fromDescTy a0) (fromDescCo a1)
-fromDescCo (DCon SCoGReflFun [AOne a0, AOne a1]) = CoGReflFun (fromDescTy a0) (fromDescRCo a1)
+fromDescCo (DCon SCoGReflFun [AOne a0, AOne a1]) = CoGReflFun (fromDescTy a0) (fromDescKCo a1)
 fromDescCo _ = CoRefl TMatchability
+
+-- | Left inverse of 'toDescKCo'.
+fromDescKCo :: Tm4 SynTag -> KCo
+fromDescKCo (DCon SKCoRefl [AOne a0]) = KCoRefl (fromDescK a0)
+fromDescKCo (DCon SKCoSym [AOne a0]) = KCoSym (fromDescKCo a0)
+fromDescKCo (DCon SKCoTrans [AOne a0, AOne a1]) = KCoTrans (fromDescKCo a0) (fromDescKCo a1)
+fromDescKCo (DCon SKCoTy [AOne a0]) = KCoTy (fromDescCo a0)
+fromDescKCo (DCon SKCoFunK [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoFunK (fromDescCo a0) (fromDescKCo a1) (fromDescKCo a2)
+fromDescKCo (DCon SKCoCoFun [AOne a0, AOne a1, AUnder (AOne a2)]) = KCoCoFun (fromDescCo a0) (fromDescCo a1) (fromDescKCo a2)
+fromDescKCo (DCon SKCoAllDom [AOne a0]) = KCoAllDom (fromDescRCo a0)
+fromDescKCo _ = KCoRefl KType
 
 -- | Left inverse of 'toDescRCo'.
 fromDescRCo :: Tm4 SynTag -> RCo
@@ -741,6 +775,7 @@ fromDescRCo (DCon SRCoSub [AOne a0]) = RCoSub (fromDescCo a0)
 fromDescRCo (DCon (SRCoNew a0) [AMany a1]) = RCoNew a0 (fromDescTys a1)
 fromDescRCo (DCon SRCoArr [AOne a0, AOne a1, AOne a2]) = RCoArr (fromDescTy a0) (fromDescRCo a1) (fromDescRCo a2)
 fromDescRCo (DCon SRCoAll [AOne a0, AOne a1, AUnder (AOne a2)]) = RCoAll (fromDescTy a0) (fromDescK a1) (fromDescRCo a2)
+fromDescRCo (DCon SRCoAllD [AOne a0, AOne a1, AUnder (AOne a2)]) = RCoAllD (fromDescCo a0) (fromDescKCo a1) (fromDescRCo a2)
 fromDescRCo (DCon (SRCoExists a0) [AOne a1]) = RCoExists a0 (fromDescRCo a1)
 fromDescRCo (DCon (SRCoPi a0 a1) [AOne a2, AUnder (AOne a3)]) = RCoPi a0 a1 (fromDescTy a2) (fromDescRCo a3)
 fromDescRCo (DCon (SRCoPiD a0 a1) [AOne a2, AUnder (AOne a3)]) = RCoPiD a0 a1 (fromDescCo a2) (fromDescRCo a3)
@@ -853,7 +888,7 @@ fromToTy (TCon _) = Refl
 fromToTy (TFam _ a1) = case fromToTys a1 of Refl -> Refl
 fromToTy (TPrim _) = Refl
 fromToTy (TApp a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
-fromToTy (TCast a0 a1) = case fromToTy a0 of Refl -> case fromToRCo a1 of Refl -> Refl
+fromToTy (TCast a0 a1) = case fromToTy a0 of Refl -> case fromToKCo a1 of Refl -> Refl
 fromToTy (TCApp a0 a1) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToTy (TPro _ _ a2 a3) = case fromToTys a2 of Refl -> case fromToTys a3 of Refl -> Refl
 fromToTy (TTm a0) = case fromToE a0 of Refl -> Refl
@@ -886,12 +921,10 @@ fromToCo (CoCaseR a0 a1 a2 a3 a4 a5) = case fromToCo a0 of Refl -> case fromToCo
 fromToCo (CoFieldR _ _ a2 a3 a4 a5) = case fromToTys a2 of Refl -> case fromToRArgs a3 of Refl -> case fromToEs a4 of Refl -> case fromToRCo a5 of Refl -> Refl
 fromToCo (CoCoArrL a0) = case fromToRCo a0 of Refl -> Refl
 fromToCo (CoCoArrR a0) = case fromToRCo a0 of Refl -> Refl
-fromToCo (CoAllDom a0) = case fromToRCo a0 of Refl -> Refl
+fromToCo (CoKindDom a0) = case fromToKCo a0 of Refl -> Refl
 fromToCo (CoArr a0 a1 a2) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
-fromToCo (CoAllIndexDom a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToCo a2 of Refl -> case fromToTy a3 of Refl -> Refl
-fromToCo (CoAllFunFlag a0 a1 a2 a3 a4) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToK a2 of Refl -> case fromToK a3 of Refl -> case fromToTy a4 of Refl -> Refl
-fromToCo (CoAllFunBody a0 a1 a2 a3 a4) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToK a2 of Refl -> case fromToK a3 of Refl -> case fromToTy a4 of Refl -> Refl
 fromToCo (CoAll a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToCo a2 of Refl -> Refl
+fromToCo (CoAllD a0 a1 a2) = case fromToCo a0 of Refl -> case fromToKCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoExists _ a1) = case fromToCo a1 of Refl -> Refl
 fromToCo (CoPi _ _ a2 a3) = case fromToTy a2 of Refl -> case fromToCo a3 of Refl -> Refl
 fromToCo (CoPiD _ _ a2 a3) = case fromToCo a2 of Refl -> case fromToCo a3 of Refl -> Refl
@@ -903,12 +936,28 @@ fromToCo (CoInst a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -
 fromToCo (CoInstR a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToCo (CoCoInst a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoGRefl a0 a1) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> Refl
-fromToCo (CoGReflFun a0 a1) = case fromToTy a0 of Refl -> case fromToRCo a1 of Refl -> Refl
+fromToCo (CoGReflFun a0 a1) = case fromToTy a0 of Refl -> case fromToKCo a1 of Refl -> Refl
 
 -- | Injectivity of 'toDescCo'.
 toDescCoInj :: foreach (a :: Co) (b :: Co) -> toDescCo a :~: toDescCo b -> a :~: b
 toDescCoInj a b eq = case fromToCo a of
     Refl -> case fromToCo b of
+        Refl -> case eq of Refl -> Refl
+
+-- | Left-inverse identity for 'KCo'.
+fromToKCo :: foreach (t :: KCo) -> fromDescKCo (toDescKCo t) :~: t
+fromToKCo (KCoRefl a0) = case fromToK a0 of Refl -> Refl
+fromToKCo (KCoSym a0) = case fromToKCo a0 of Refl -> Refl
+fromToKCo (KCoTrans a0 a1) = case fromToKCo a0 of Refl -> case fromToKCo a1 of Refl -> Refl
+fromToKCo (KCoTy a0) = case fromToCo a0 of Refl -> Refl
+fromToKCo (KCoFunK a0 a1 a2) = case fromToCo a0 of Refl -> case fromToKCo a1 of Refl -> case fromToKCo a2 of Refl -> Refl
+fromToKCo (KCoCoFun a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToKCo a2 of Refl -> Refl
+fromToKCo (KCoAllDom a0) = case fromToRCo a0 of Refl -> Refl
+
+-- | Injectivity of 'toDescKCo'.
+toDescKCoInj :: foreach (a :: KCo) (b :: KCo) -> toDescKCo a :~: toDescKCo b -> a :~: b
+toDescKCoInj a b eq = case fromToKCo a of
+    Refl -> case fromToKCo b of
         Refl -> case eq of Refl -> Refl
 
 -- | Left-inverse identity for 'RCo'.
@@ -923,6 +972,7 @@ fromToRCo (RCoSub a0) = case fromToCo a0 of Refl -> Refl
 fromToRCo (RCoNew _ a1) = case fromToTys a1 of Refl -> Refl
 fromToRCo (RCoArr a0 a1 a2) = case fromToTy a0 of Refl -> case fromToRCo a1 of Refl -> case fromToRCo a2 of Refl -> Refl
 fromToRCo (RCoAll a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToRCo a2 of Refl -> Refl
+fromToRCo (RCoAllD a0 a1 a2) = case fromToCo a0 of Refl -> case fromToKCo a1 of Refl -> case fromToRCo a2 of Refl -> Refl
 fromToRCo (RCoExists _ a1) = case fromToRCo a1 of Refl -> Refl
 fromToRCo (RCoPi _ _ a2 a3) = case fromToTy a2 of Refl -> case fromToRCo a3 of Refl -> Refl
 fromToRCo (RCoPiD _ _ a2 a3) = case fromToCo a2 of Refl -> case fromToRCo a3 of Refl -> Refl

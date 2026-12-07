@@ -55,7 +55,7 @@ selectType t h = Schema (TCoArr t t TMatchability) (KCoArr h h KMatchability)
 typeBinder :: foreach (k :: Kind) -> WfKind sig ps k -> Schema sig (EType k : ps) -> Schema sig ps
 typeBinder k wk (Schema body h) = Schema (TAll (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk h)
 
-coerBinder :: foreach (l :: Ty) (r :: Ty) -> HasKind sig ps l k -> HasKind sig ps r k -> Schema sig (ECoer l r : ps) -> Schema sig ps
+coerBinder :: foreach (l :: Ty) (r :: Ty) -> HasKind sig ps l k1 -> HasKind sig ps r k2 -> Schema sig (ECoer l r : ps) -> Schema sig ps
 coerBinder l r kl kr (Schema body h) = Schema (TCoArr l r body) (KCoArr kl kr h)
 
 termBinder :: foreach (a :: Ty) -> HasKind sig ps a KType -> Schema sig (ERet a : ps) -> Schema sig ps
@@ -178,14 +178,14 @@ castWitness g k j x wa wb kx cast = case cast of
         KFun _ _ _ -> case j of
             KFun _ _ _ -> case l of
                 TAll _ lk _ -> case r of
-                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (RCoSym (RCoSub c))) (KCast SHKFun kx (RCSym (RCSub d))))
+                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKFun kx (KCAllDom (RCSub d))))
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing
         KCoFun _ _ _ -> case j of
             KCoFun _ _ _ -> case l of
                 TAll _ lk _ -> case r of
-                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (RCoSym (RCoSub c))) (KCast SHKCoFun kx (RCSym (RCSub d))))
+                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKCoFun kx (KCAllDom (RCSub d))))
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing

@@ -96,9 +96,15 @@ module DepStatic (
     depLinearLetTermVarRejected,
     depLinearForEachOk (..),
     depLinearSingleUseNeed (..),
+    depDerivHetCoArr (..),
+    depDerivHetKCoFun (..),
+    depDerivKCoTyKindDom (..),
+    depDerivKCoCoFun (..),
+    depDerivCoAllD (..),
+    depDerivRCoAllD (..),
 ) where
 
-import DHCore.Dep.AlmostDevoid (DevoidCo (..))
+import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
 import DHCore.Dep.AppendixC (
     AppSpineKnownInv,
     AppSpineUnrestrictedInv,
@@ -254,7 +260,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
@@ -1224,7 +1230,7 @@ depPreservePushCoFun ::
         ( ECastR
             ( ETApp
                 (ETLam (KCoFun (TCon Zero) (TCon Zero) KType) (ECon Zero Zero [] [] [] [] []))
-                (TCast (TVar Zero) (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero))))
+                (TCast (TVar Zero) (KCoSym (KCoAllDom (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero))))))
             )
             (RCoInstArr (RCoRefl (TAll (TTm (EMatch Unmatchable)) (KCoFun (TCon Zero) (TCon Zero) KType) (TCon Zero))) (TVar Zero))
         )
@@ -1382,3 +1388,80 @@ depLinearForEachOk = forEachLinearTermVarOk
 -- | Compile-time Slice 9f end-to-end call-by-need single-use trace.
 depLinearSingleUseNeed :: SingleUseTrace
 depLinearSingleUseNeed = singleUseLinearThunk
+
+-- | Heterogeneous nominal coercion arrow @Nat ~ 'Z => Nat@ (Pico @Prop_Equality@).
+depDerivHetCoArr :: HasKind AgeSig [] (TCoArr (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
+depDerivHetCoArr = KCoArr (KCon LHere) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
+
+-- | Heterogeneous coercion abstraction kind @KCoFun (Nat ~ 'Z) => Type@.
+depDerivHetKCoFun :: WfKind AgeSig [] (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)
+depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) WfKType TRKType
+
+-- | Kind coercion 'KCoTy' projected back to a nominal coercion via 'CoKindDom'.
+depDerivKCoTyKindDom :: CoHas AgeSig [] (CoKindDom (KCoTy (CoRefl (TCon Zero)))) (TCon Zero) (TCon Zero)
+depDerivKCoTyKindDom = CKindDom (KCTy (WfKTy (KCon LHere)) (WfKTy (KCon LHere)) CRefl)
+
+-- | Coercion-abstraction kind congruence 'KCCoFun' with 'DevoidKCo'.
+depDerivKCoCoFun ::
+    KCoHas
+        AgeSig
+        []
+        (KCoCoFun (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (KCoRefl KType))
+        (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)
+        (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)
+depDerivKCoCoFun =
+    KCCoFun
+        (KCon LHere)
+        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KCon LHere)
+        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        WfKType
+        WfKType
+        TRKType
+        TRKType
+        CRefl
+        CRefl
+        KCRefl
+        DKCRefl
+
+-- | Unified nominal 'CoAllD' with 'KCoRefl' keeping the body unchanged definitionally.
+depDerivCoAllD ::
+    CoHas
+        AgeSig
+        []
+        (CoAllD (CoRefl (TTm (EMatch Unmatchable))) (KCoRefl (KTy (TCon Zero))) (CoRefl (TCon Zero)))
+        (TAll (TTm (EMatch Unmatchable)) (KTy (TCon Zero)) (TCon Zero))
+        (TAll (TTm (EMatch Unmatchable)) (KTy (TCon Zero)) (TCon Zero))
+depDerivCoAllD =
+    CAllD
+        SKTy
+        CRefl
+        (KTm TyMatch Refl)
+        (KTm TyMatch Refl)
+        KCRefl
+        (WfKTy (KCon LHere))
+        (WfKTy (KCon LHere))
+        (KCon LHere)
+        (KCon LHere)
+        CRefl
+
+-- | Unified representational 'RCoAllD' over a newtype body coercion.
+depDerivRCoAllD ::
+    RCoHas
+        AgeSig
+        []
+        (RCoAllD (CoRefl (TTm (EMatch Unmatchable))) (KCoRefl KType) (RCoNew (Succ Zero) []))
+        (TAll (TTm (EMatch Unmatchable)) KType (TCon (Succ Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TCon Zero))
+depDerivRCoAllD =
+    RCAllD
+        SKType
+        CRefl
+        (KTm TyMatch Refl)
+        (KTm TyMatch Refl)
+        KCRefl
+        WfKType
+        WfKType
+        (KCon (LThere LHere))
+        (KCon LHere)
+        (RCNew (LThere LHere) KArgsNil)

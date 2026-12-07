@@ -822,7 +822,7 @@ sigTests =
                 )
             )
         )
-    , SigTest "reject mismatched kinds in ECoLam (Nat ~ 'Z)" sigTypeEq (ECoLam natTy proZ trueE) Nothing
+    , SigTest "accept heterogeneous nominal ECoLam (Nat ~ 'Z)" sigTypeEq (ECoLam natTy proZ trueE) (Just (TCoArr natTy proZ boolTy))
     , SigTest "reject EAbsurd on identical datatype head (Nat ~ Nat)" sigTypeEq (EAbsurd boolTy (CoRefl natTy)) Nothing
     , SigTest "reject EAbsurd on identical arrow head" sigTypeEq (EAbsurd boolTy (CoRefl (TArr unmatchableTy natTy boolTy))) Nothing
     , SigTest "reject CoDom on non-arrow" sigTypeEq (ECast zeroE (CoDom (CoRefl natTy))) Nothing
@@ -1572,7 +1572,7 @@ slice7RCoTests =
         "RCoInstArr instantiates higher-kinded universal with TCast"
         (RCoInstArr rcoHKId (TCon n12))
         ( Just
-            ( TArr unmatchableTy (TApp (TCast (TCon n12) rcoHKId) boolTy) (TApp (TCast (TCon n12) rcoHKId) boolTy)
+            ( TArr unmatchableTy (TApp (TCast (TCon n12) (KCoSym (KCoAllDom rcoHKId))) boolTy) (TApp (TCast (TCon n12) (KCoSym (KCoAllDom rcoHKId))) boolTy)
             , TArr unmatchableTy (tConApp n12 [boolTy]) (tConApp n12 [boolTy])
             )
         )
@@ -2265,10 +2265,10 @@ slice9bItem2SigTests =
         (ELam (TAll unmatchableTy (KCoFun natTy natTy KType) (TCApp (TVar n0) (CoRefl boolTy))) (EVar n0))
         Nothing
     , SigTest
-        "reject KCoFun with mismatched endpoint kinds"
+        "accept heterogeneous KCoFun (Nat ~ 'Z => Type)"
         sigTag
         (ELam (TAll unmatchableTy (KCoFun natTy proZ KType) boolTy) (EVar n0))
-        Nothing
+        (Just (TArr unmatchableTy (TAll unmatchableTy (KCoFun natTy proZ KType) boolTy) (TAll unmatchableTy (KCoFun natTy proZ KType) boolTy)))
     , SigTest
         "reject KCoFun returning non-TypeRetKind KTy"
         sigTag
@@ -2362,10 +2362,15 @@ slice9bItem2SigTests =
         (ELam (TCoArr natTy natTy (tagTy proZ)) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl natTy) (CoCon n2 [CoGRefl proZ (CoVar n0)]))))
         Nothing
     , SigTest
-        "reject CoCoArr with mismatched endpoint kinds"
+        "reject CoCoArr whose left endpoint disagrees with scrutinee"
         sigTag
         (ELam (TCoArr natTy natTy boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
         Nothing
+    , SigTest
+        "accept heterogeneous CoCoArr on Nat ~ 'Z"
+        sigTag
+        (ELam (TCoArr natTy proZ boolTy) (ECast (EVar n0) (CoCoArr (CoRefl natTy) (CoRefl proZ) (CoRefl boolTy))))
+        (Just (TArr unmatchableTy (TCoArr natTy proZ boolTy) (TCoArr natTy proZ boolTy)))
     , SigTest
         "accept KCast and RCoInstArr at KCoFun"
         sigCoFun
@@ -2470,6 +2475,119 @@ slice9bItem2EvalTests =
             )
         )
         trueE
+    ]
+
+-- | Slice 9b item 3 tests: heterogeneous binders, KCo, CoKindDom, CoAllD/RCoAllD, and DevoidKCo controls.
+slice9bItem3SigTests :: [SigTest]
+slice9bItem3SigTests =
+    [ SigTest
+        "accept heterogeneous SEq constructor slot in WfSig"
+        (sigTag ++ [MkDecl [KType, natK] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]])
+        (ETLam KType (ETLam natK (ECoLam (TVar n1) (TVar n0) (ECon n12 n0 [TVar n2, TVar n1] [TagCo] [] [RANom (CoVar n0)] []))))
+        (Just (TAll unmatchableTy KType (TAll unmatchableTy natK (TCoArr (TVar n1) (TVar n0) (tConApp n12 [TVar n2, TVar n1])))))
+    , SigTest
+        "accept CoAllD changing outer matchability flag via CoStep"
+        sigTag
+        ( ELam
+            (TAll (TTm flagRedex) KType (TVar n0))
+            (ECast (EVar n0) (CoAllD (CoStep flagRedex (EMatch Unmatchable)) (KCoRefl KType) (CoRefl (TVar n0))))
+        )
+        (Just (TArr unmatchableTy (TAll (TTm flagRedex) KType (TVar n0)) (TAll unmatchableTy KType (TVar n0))))
+    , SigTest
+        "accept CoAllD over KCoCoFun with DevoidKCo"
+        sigTag
+        ( ELam
+            (TAll unmatchableTy (KCoFun (TTm (EApp idE zeroE)) proZ KType) boolTy)
+            (ECast (EVar n0) (CoAllD (CoRefl unmatchableTy) (KCoCoFun (CoStep (EApp idE zeroE) zeroE) (CoRefl proZ) (KCoRefl KType)) (CoRefl boolTy)))
+        )
+        ( Just
+            ( TArr
+                unmatchableTy
+                (TAll unmatchableTy (KCoFun (TTm (EApp idE zeroE)) proZ KType) boolTy)
+                (TAll unmatchableTy (KCoFun proZ proZ KType) boolTy)
+            )
+        )
+    , SigTest
+        "reject KCoCoFun with masked CoVar Zero inside KCoTy (DevoidKCo)"
+        sigTag
+        ( ELam
+            (TAll unmatchableTy (KCoFun natTy natTy (KFun matchableTy (KTy natTy) KType)) boolTy)
+            ( ECast
+                (EVar n0)
+                ( CoAllD
+                    (CoRefl unmatchableTy)
+                    (KCoCoFun (CoRefl natTy) (CoRefl natTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoVar n0)) (KCoRefl KType)))
+                    (CoRefl boolTy)
+                )
+            )
+        )
+        Nothing
+    , SigTest
+        "reject CoCoArr with masked CoVar Zero inside CoGReflFun KCo argument (DevoidKCo)"
+        sigTag
+        ( ELam
+            (TCoArr natTy natTy (TAll unmatchableTy (KFun matchableTy (KTy natTy) KType) boolTy))
+            ( ECast
+                (EVar n0)
+                ( CoCoArr
+                    (CoRefl natTy)
+                    (CoRefl natTy)
+                    (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoVar n0)) (KCoRefl KType)) (CoRefl boolTy))
+                )
+            )
+        )
+        Nothing
+    , SigTest
+        "reject CoAllD with mismatched kind tags (KType vs KTy)"
+        sigTag
+        ( ELam
+            (TAll unmatchableTy KType boolTy)
+            (ECast (EVar n0) (CoAllD (CoRefl unmatchableTy) (KCoTy (CoRefl natTy)) (CoRefl boolTy)))
+        )
+        Nothing
+    ]
+  where
+    n12 = Succ n11
+    flagRedex = EApp (ELam TMatchability (EVar n0)) (EMatch Unmatchable)
+
+slice9bItem3RCoTests :: [RCoTest]
+slice9bItem3RCoTests =
+    [ RCoTest
+        "RCoAllD with non-reflexive index kind KCoTy and newtype body"
+        (RCoAllD (CoRefl unmatchableTy) (KCoTy (CoCon n2 [CoStep (EApp idE zeroE) zeroE])) (RCoNew n7 []))
+        ( Just
+            ( TAll unmatchableTy (KTy (tagTy (TTm (EApp idE zeroE)))) ageTy
+            , TAll unmatchableTy (KTy (tagTy proZ)) natTy
+            )
+        )
+    , RCoTest
+        "CoKindDom projects index equality from KCoTy"
+        (RCoSub (CoKindDom (KCoTy (CoCon n2 [CoStep (EApp idE zeroE) zeroE]))))
+        (Just (tagTy (TTm (EApp idE zeroE)), tagTy proZ))
+    , RCoTest
+        "heterogeneous CoApp across changed index-domain function kind"
+        ( let kco = KCoFunK (CoRefl matchableTy) (KCoTy (CoCon n2 [CoStep (EApp idE zeroE) zeroE])) (KCoRefl KType)
+              tagCo = CoCon n2 [CoStep (EApp idE zeroE) zeroE]
+              fKind = KFun matchableTy (KTy (tagTy (TTm (EApp idE zeroE)))) KType
+              tWitness = TPro n2 n0 [TTm (EApp idE zeroE)] [TPro n1 n0 [] []]
+           in RCoAll
+                unmatchableTy
+                fKind
+                (RCoSub (CoApp (CoGReflFun (TVar n0) kco) (CoGRefl tWitness tagCo)))
+        )
+        ( let kco = KCoFunK (CoRefl matchableTy) (KCoTy (CoCon n2 [CoStep (EApp idE zeroE) zeroE])) (KCoRefl KType)
+              tagCo = CoCon n2 [CoStep (EApp idE zeroE) zeroE]
+              fKind = KFun matchableTy (KTy (tagTy (TTm (EApp idE zeroE)))) KType
+              tWitness = TPro n2 n0 [TTm (EApp idE zeroE)] [TPro n1 n0 [] []]
+           in Just
+                ( TAll unmatchableTy fKind (TApp (TVar n0) tWitness)
+                , TAll unmatchableTy fKind (TApp (TCast (TVar n0) kco) (TTm (ECast (mkTag (TTm (EApp idE zeroE)) trueE) tagCo)))
+                )
+        )
+    , RCoTest
+        "reject RCoAllD with non-Matchability matchability coercion"
+        (RCoAllD (CoRefl natTy) (KCoRefl KType) (RCoRefl boolTy))
+        Nothing
     ]
 
 runSigTest :: SigTest -> IO Bool
@@ -2796,7 +2914,7 @@ scopedTransportTests =
     sequence
         [ run "equal Type kinds unwrap Age" sigTag (RCoAll unmatchableTy KType (RCoNew n7 [])) boolTy (mkAgeE zeroE) KType boolTy natTy zeroE
         , run "index kind changes from Tag (id Z) to Tag Z" (signature KTy) co indexWitness trueE (KTy (tagTy proZ)) indexCast boolTy trueE
-        , run "function domain changes from Tag (id Z) to Tag Z" (signature domain) co (TCon n13) falseE (domain (tagTy proZ)) (TCast (TCon n13) (RCoSym co)) boolTy falseE
+        , run "function domain changes from Tag (id Z) to Tag Z" (signature domain) co (TCon n13) falseE (domain (tagTy proZ)) (TCast (TCon n13) (KCoSym (KCoAllDom (RCoSym co)))) boolTy falseE
         ]
   where
     call = EApp idE zeroE
@@ -2805,7 +2923,7 @@ scopedTransportTests =
     signature binder = sigTag ++ [MkNewDecl [natK] (TAll unmatchableTy (binder (tagTy (TVar n0))) boolTy), MkDecl [KTy (tagTy computed)] []]
     co = RCoTrans (RCoSym (RCoNew n12 [computed])) (RCoTrans (RCoCon n12 [RANom (CoStep call zeroE)]) (RCoNew n12 [proZ]))
     indexWitness = reflect (mkTag computed trueE)
-    indexCast = TTm (ECast (unreflect indexWitness) (CoSym (CoAllDom (RCoSym co))))
+    indexCast = TTm (ECast (unreflect indexWitness) (CoSym (CoKindDom (KCoAllDom (RCoSym co)))))
     run :: String -> Sig -> RCo -> Ty -> Expr -> Kind -> Ty -> Ty -> Expr -> IO Bool
     run label sig scoped w e expectedKind expectedWitness expectedType expectedValue = do
         let result = case checkRCoClosed sig scoped of
@@ -2959,7 +3077,7 @@ existsRCoTests =
         Nothing
     , RCoTest
         "reject universal domain projection from existential evidence"
-        (RCoSub (CoAllDom (RCoExists ExplicitExists (RCoRefl (TAll unmatchableTy natK (tagTy (TVar n0)))))))
+        (RCoSub (CoKindDom (KCoAllDom (RCoExists ExplicitExists (RCoRefl (TAll unmatchableTy natK (tagTy (TVar n0))))))))
         Nothing
     ]
   where
@@ -3043,7 +3161,7 @@ rcoTests =
         "term-kinded universal instantiation RCoInstK"
         (RCoInstK (RCoAll unmatchableTy natK (RCoSym (RCoNew n9 [TVar n0]))) proZ)
         ( let rco = RCoAll unmatchableTy natK (RCoSym (RCoNew n9 [TVar n0]))
-           in Just (tagTy (TTm (ECast zeroE (CoSym (CoAllDom rco)))), tagWTy proZ)
+           in Just (tagTy (TTm (ECast zeroE (CoSym (CoKindDom (KCoAllDom rco))))), tagWTy proZ)
         )
     , RCoTest "nominal retained equality loses an unused binder at one endpoint" (RCoSub nominalRetCross) (Just (TPi Required natTy (tagTy (TTm retIndexRedex)), TArr unmatchableTy natTy (tagTy proZ)))
     , RCoTest "nominal domain of a retained to ordinary crossing" (RCoSub (CoDom nominalRetCross)) (Just (natTy, natTy))
@@ -3219,9 +3337,9 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests ++ slice9bItem3SigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests ++ slice9bItem2RoleTests)
-    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests)
+    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests ++ slice9bItem3RCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
     rc8c <- mapM (runRCoSigTest sigSlice8c) slice8cRCoTests
     rcTyEq <-

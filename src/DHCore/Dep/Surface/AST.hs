@@ -41,6 +41,7 @@ module DHCore.Dep.Surface.AST (
     -- * Surface types and coercions
     STy (..),
     sTConApp (..),
+    SKCo (..),
     SCo (..),
     SRCo (..),
     SRArg (..),
@@ -288,9 +289,20 @@ data STy
     | -- | Expression embedded as an index term (canonicalized via 'reflect').
       STTm SExpr
     | -- | Higher-kinded type cast.
-      STCast STy SRCo
+      STCast STy SKCo
     | -- | Unboxed primitive type.
       STPrim PrimTy
+    deriving (Eq, Show)
+
+-- | Surface kind coercions.
+data SKCo
+    = SKCoRefl SKind
+    | SKCoSym SKCo
+    | SKCoTrans SKCo SKCo
+    | SKCoTy SCo
+    | SKCoFunK SCo Name SKCo SKCo
+    | SKCoCoFun (Maybe Name) SCo SCo SKCo
+    | SKCoAllDom SRCo
     deriving (Eq, Show)
 
 -- | Apply a named type constructor to a list of argument types.
@@ -323,14 +335,12 @@ data SCo
     | SCoFieldR Nat Nat (List STy) (List SRArg) (List SExpr) SRCo
     | SCoCoArrL SRCo
     | SCoCoArrR SRCo
-    | SCoAllDom SRCo
+    | SCoKindDom SKCo
     | SCoArr SCo SCo
     | SCoArrFlag STy SCo SCo
     | SCoAll Name SKind SCo
     | SCoAllFlag STy Name SKind SCo
-    | SCoAllFunFlag STy SCo Name SKind SKind STy
-    | SCoAllIndexDom STy STy SCo STy
-    | SCoAllFunBody STy SCo Name SKind SKind Name STy
+    | SCoAllD SCo Name SKCo SCo
     | SCoExists ExistsFlag SCo
     | SCoPi RetVis Name STy SCo
     | SCoPiVis RetVis RetVis Name STy SCo
@@ -344,7 +354,7 @@ data SCo
     | SCoInstR SCo SCo
     | SCoCoInst SCo SCo SCo
     | SCoGRefl STy SCo
-    | SCoGReflFun STy SRCo
+    | SCoGReflFun STy SKCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
     | -- | Zero-trust fuel-bounded reduction of an expression in a type.
@@ -373,6 +383,7 @@ data SRCo
     | SRCoArrFlag STy SRCo SRCo
     | SRCoAll Name SKind SRCo
     | SRCoAllFlag STy Name SKind SRCo
+    | SRCoAllD SCo Name SKCo SRCo
     | SRCoExists ExistsFlag SRCo
     | SRCoPi RetVis Name STy SRCo
     | SRCoPiVis RetVis RetVis Name STy SRCo

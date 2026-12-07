@@ -89,8 +89,8 @@ consistency or @NoCoer g@.
 For nominal 'SPush', 'kpushParamsOk' instantiates @CoRefl (conPushTy ks
 slots)@ across the universal parameters via @CoInst@ and @CoNth@, producing a
 coercion between the left and right 'slotsPushTy' telescopes. 'pushSlotsOk'
-then walks @slots@ left to right, projecting each slot's coercion ('CoAllDom',
-'CoCoArrL', 'CoCoArrR', 'CoDom', 'CoPiDom'), casting dependent existentials,
+then walks @slots@ left to right, projecting each slot's coercion ('CoKindDom',
+'KCoAllDom', 'CoCoArrL', 'CoCoArrR', 'CoDom', 'CoPiDom'), casting dependent existentials,
 equations, and fields, and advancing the coercion with 'CoInst', 'CoInstR',
 'CoCoInst', 'CoCod', 'CoGRefl', and 'CoGReflFun' (Pico Figure 5.14).
 
@@ -799,19 +799,19 @@ pushSlotsOk sig g (SEx (KTy f) : slots) c (x : xs) kos es env1 env2 ps eok1 eok2
                             Refl -> case substParamsEqIterTy env1 f (envAllCanon sig g ps env1 eok1) (indexTypeScope sc) of
                                 Refl -> case substParamsEqIterTy env2 f (envAllCanon sig g ps env2 eok2) (indexTypeScope sc) of
                                     Refl ->
-                                        let kco = CAllDom (RCSub dc)
+                                        let kco = CKindDom (KCAllDom (RCSub dc))
                                             wk2 = case paramsIndexKind sig g ps env2 f eok2 (indexTypeScope sc) wk of
                                                 WfKPrimIndex -> WfKPrimIndex
                                                 WfKTy ka -> WfKTy (relWkKind g ka)
                                             kx' = KTm (castIndex wk2 (unreflectTyping g x kx) (relWkCo g kco)) Refl
-                                            x' = TTm (ECast (unreflect x) (CoAllDom (RCoSub c)))
+                                            x' = TTm (ECast (unreflect x) (CoKindDom (KCoAllDom (RCoSub c))))
                                          in SlotsEx
                                                 kx'
                                                 ( pushSlotsOk
                                                     sig
                                                     g
                                                     slots
-                                                    (CoInst c (CoGRefl x (CoAllDom (RCoSub c))))
+                                                    (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c)))))
                                                     xs
                                                     kos
                                                     es
@@ -834,15 +834,15 @@ pushSlotsOk sig g (SEx (KFun m k1 k2) : slots) c (x : xs) kos es env1 env2 ps eo
                             Refl -> case substParamsEqIterKind env1 (KFun m k1 k2) (envAllCanon sig g ps env1 eok1) scK of
                                 Refl -> case substParamsEqIterKind env2 (KFun m k1 k2) (envAllCanon sig g ps env2 eok2) scK of
                                     Refl ->
-                                        let kx' = KCast SHKFun kx (RCSym (RCSub dc))
-                                            x' = TCast x (RCoSym (RCoSub c))
+                                        let kx' = KCast SHKFun kx (KCAllDom (RCSub dc))
+                                            x' = TCast x (KCoAllDom (RCoSub c))
                                          in SlotsEx
                                                 kx'
                                                 ( pushSlotsOk
                                                     sig
                                                     g
                                                     slots
-                                                    (CoInst c (CoGReflFun x (RCoSym (RCoSub c))))
+                                                    (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c))))
                                                     xs
                                                     kos
                                                     es
@@ -865,15 +865,15 @@ pushSlotsOk sig g (SEx (KCoFun t1 t2 k) : slots) c (x : xs) kos es env1 env2 ps 
                             Refl -> case substParamsEqIterKind env1 (KCoFun t1 t2 k) (envAllCanon sig g ps env1 eok1) scK of
                                 Refl -> case substParamsEqIterKind env2 (KCoFun t1 t2 k) (envAllCanon sig g ps env2 eok2) scK of
                                     Refl ->
-                                        let kx' = KCast SHKCoFun kx (RCSym (RCSub dc))
-                                            x' = TCast x (RCoSym (RCoSub c))
+                                        let kx' = KCast SHKCoFun kx (KCAllDom (RCSub dc))
+                                            x' = TCast x (KCoAllDom (RCoSub c))
                                          in SlotsEx
                                                 kx'
                                                 ( pushSlotsOk
                                                     sig
                                                     g
                                                     slots
-                                                    (CoInst c (CoGReflFun x (RCoSym (RCoSub c))))
+                                                    (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c))))
                                                     xs
                                                     kos
                                                     es
@@ -1103,7 +1103,7 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         okAll
                         (spInst sp1 Zero)
                         (spInst sp2 Zero)
-                kx' = KCast SHKFun kx (RCSym (RCSub cf))
+                kx' = KCast SHKFun kx (KCAllDom (RCSub cf))
              in SlotsEx
                     kx'
                     ( pushSlotsOkR
@@ -1118,7 +1118,7 @@ pushSlotsOkR sig g allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x :
                         kos
                         es
                         (ArgTy x : env)
-                        (ArgTy (TCast x (RCoSym (RCoSub (CoFieldR j k xsAll kosAll esAll rco)))) : env2)
+                        (ArgTy (TCast x (KCoAllDom (RCoSub (CoFieldR j k xsAll kosAll esAll rco)))) : env2)
                         (EType (KFun m k1 k2) : ps)
                         (Succ k)
                         ts
@@ -1153,7 +1153,7 @@ pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (
                         okAll
                         (spInst sp1 Zero)
                         (spInst sp2 Zero)
-                kx' = KCast SHKCoFun kx (RCSym (RCSub cf))
+                kx' = KCast SHKCoFun kx (KCAllDom (RCSub cf))
              in SlotsEx
                     kx'
                     ( pushSlotsOkR
@@ -1168,7 +1168,7 @@ pushSlotsOkR sig g allSlots (SEx (KCoFun t1 t2 k0) : slots) xsAll kosAll esAll (
                         kos
                         es
                         (ArgTy x : env)
-                        (ArgTy (TCast x (RCoSym (RCoSub (CoFieldR j k xsAll kosAll esAll rco)))) : env2)
+                        (ArgTy (TCast x (KCoAllDom (RCoSub (CoFieldR j k xsAll kosAll esAll rco)))) : env2)
                         (EType (KCoFun t1 t2 k0) : ps)
                         (Succ k)
                         ts
@@ -1466,7 +1466,7 @@ preserveOpen sig g _ (ETApp (ECastR (ETLam (KTy a1) _) rco) t) (TyTApp (TyCastR 
                         let wkRel = case wk of
                                 WfKPrimIndex -> WfKPrimIndex
                                 WfKTy ka -> WfKTy (relWkKind g ka)
-                            kCast = KTm (castIndex wkRel (unreflectTyping g t kt) (CSym (CAllDom (relWkRCo g drco)))) Refl
+                            kCast = KTm (castIndex wkRel (unreflectTyping g t kt) (CSym (CKindDom (KCAllDom (relWkRCo g drco))))) Refl
                          in TyCastR
                                 (TyTApp (TyTLam wk kb db) kCast)
                                 (RCInstK drco kt)
@@ -1476,7 +1476,7 @@ preserveOpen sig g _ (ETApp (ECastR (ETLam _ _) rco) t) (TyTApp (TyCastR (TyTLam
         Eq2 Refl Refl -> case rcoEnds sig g rco drco of
             Is2 _ u2 -> case allParts (Is u2) of
                 AllParts _ k2 b2 ->
-                    let kCast = KCast shk kt drco
+                    let kCast = KCast (symSameHigherKind shk) kt (KCSym (KCAllDom drco))
                      in TyCastR
                             (TyTApp (TyTLam wk kb db) kCast)
                             (RCInstArr shk drco kt)

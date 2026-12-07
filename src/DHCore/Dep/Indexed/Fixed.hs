@@ -16,6 +16,7 @@ module DHCore.Dep.Indexed.Fixed (
     recoverIndex,
     recoverSucc,
     fixedBoundK,
+    fixedBoundKCo,
     fixedBoundTy,
     fixedBoundCo,
     fixedBoundRCo,
@@ -26,6 +27,7 @@ module DHCore.Dep.Indexed.Fixed (
     fixedBoundRArgs,
     fixedBoundEs,
     fixedK,
+    fixedKCo,
     fixedTy,
     fixedCo,
     fixedRCo,
@@ -36,6 +38,7 @@ module DHCore.Dep.Indexed.Fixed (
     fixedRArgs,
     fixedEs,
     recoverK,
+    recoverKCo,
     recoverTy,
     recoverCo,
     recoverRCo,
@@ -66,6 +69,7 @@ import DHCore.Dep.Indexed.View (
     forgetToSDescE,
     forgetToSDescEs,
     forgetToSDescK,
+    forgetToSDescKCo,
     forgetToSDescRArg,
     forgetToSDescRArgs,
     forgetToSDescRCo,
@@ -76,6 +80,7 @@ import DHCore.Dep.Indexed.View (
     liftImageE,
     liftImageEs,
     liftImageK,
+    liftImageKCo,
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
@@ -86,6 +91,7 @@ import DHCore.Dep.Indexed.View (
     toSDescE (..),
     toSDescEs (..),
     toSDescK (..),
+    toSDescKCo (..),
     toSDescRArg (..),
     toSDescRArgs (..),
     toSDescRCo (..),
@@ -103,6 +109,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescEs (..),
     toDescEsInj,
     toDescK (..),
+    toDescKCo (..),
+    toDescKCoInj,
     toDescKInj,
     toDescRArg (..),
     toDescRArgInj,
@@ -121,6 +129,7 @@ import DHCore.Dep.Syntax.DescLaws (
     toShiftE,
     toShiftEs,
     toShiftK,
+    toShiftKCo,
     toShiftRArg,
     toShiftRArgs,
     toShiftRCo,
@@ -149,6 +158,14 @@ fixedBoundK d n le v =
         case toShiftK n (forgetK v) of
             Refl -> case forgetToSDescK v of
                 Refl -> sfixedBoundTm4 d n le (toSDescK v)
+
+-- | A 'R.KCo' scoped in @Bounds d n@ with @LE d n@ is fixed by weakening at @n@.
+fixedBoundKCo :: foreach (d :: Nat) (n :: Nat) -> LE d n -> foreach (v :: KCo (Bounds d n)) -> R.shiftKCo n (forgetKCo v) :~: forgetKCo v
+fixedBoundKCo d n le v =
+    toDescKCoInj (R.shiftKCo n (forgetKCo v)) (forgetKCo v) $
+        case toShiftKCo n (forgetKCo v) of
+            Refl -> case forgetToSDescKCo v of
+                Refl -> sfixedBoundTm4 d n le (toSDescKCo v)
 
 -- | A 'R.Ty' scoped in @Bounds d n@ with @LE d n@ is fixed by weakening at @n@.
 fixedBoundTy :: foreach (d :: Nat) (n :: Nat) -> LE d n -> foreach (v :: Ty (Bounds d n)) -> R.shiftTy n (forgetTy v) :~: forgetTy v
@@ -226,6 +243,10 @@ fixedBoundEs d n le v =
 fixedK :: foreach (n :: Nat) (v :: Kind (Bounds n n)) -> R.shiftKind n (forgetK v) :~: forgetK v
 fixedK n = fixedBoundK n n (leRefl n)
 
+-- | A bounded 'R.KCo' is fixed by weakening at its boundary.
+fixedKCo :: foreach (n :: Nat) (v :: KCo (Bounds n n)) -> R.shiftKCo n (forgetKCo v) :~: forgetKCo v
+fixedKCo n = fixedBoundKCo n n (leRefl n)
+
 -- | A bounded 'R.Ty' is fixed by weakening at its boundary.
 fixedTy :: foreach (n :: Nat) (v :: Ty (Bounds n n)) -> R.shiftTy n (forgetTy v) :~: forgetTy v
 fixedTy n = fixedBoundTy n n (leRefl n)
@@ -265,6 +286,10 @@ fixedEs n = fixedBoundEs n n (leRefl n)
 -- | Reconstruct the finite image of a fixed 'R.Kind'.
 recoverK :: foreach (n :: Nat) (x :: R.Kind) -> R.shiftKind n x :~: x -> ImageK (Bounds n n) x
 recoverK n x eq = liftImageK x (srecoverTm4 n (toDescK x) (case eq of Refl -> case toShiftK n x of Refl -> Refl))
+
+-- | Reconstruct the finite image of a fixed 'R.KCo'.
+recoverKCo :: foreach (n :: Nat) (x :: R.KCo) -> R.shiftKCo n x :~: x -> ImageKCo (Bounds n n) x
+recoverKCo n x eq = liftImageKCo x (srecoverTm4 n (toDescKCo x) (case eq of Refl -> case toShiftKCo n x of Refl -> Refl))
 
 -- | Reconstruct the finite image of a fixed 'R.Ty'.
 recoverTy :: foreach (n :: Nat) (x :: R.Ty) -> R.shiftTy n x :~: x -> ImageTy (Bounds n n) x

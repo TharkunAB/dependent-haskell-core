@@ -93,7 +93,7 @@ observedAgain =
         cast = ECastR end (RCoRefl sch)
         castSource = EObservedCase sch cast cast sch [arm]
         adapted :: Expr -> Bool
-        adapted (EPack _ (TTm (ECast (EMatch Matchable) (CoAllDom (RCoPackPush _ _ _ _)))) _) = True
+        adapted (EPack _ (TTm (ECast (EMatch Matchable) (CoKindDom (KCoAllDom (RCoPackPush _ _ _ _))))) _) = True
         adapted _ = False
         castOK = case checkClosed sg castSource of
             Just (Checked ws _ d) -> case eval sg ws 40 castSource d of

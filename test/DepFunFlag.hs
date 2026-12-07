@@ -30,7 +30,7 @@ flagCo :: Co
 flagCo = CoSym (CoStep redex (EMatch Matchable))
 
 forward :: Co
-forward = CoAllFunFlag unmatchableTy flagCo KType KType TMatchability
+forward = CoAllD (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl TMatchability)
 
 sourcePackage :: Expr
 sourcePackage = EPack (schema matchableTy) (TCon Zero) (EMatch Unmatchable)
@@ -61,7 +61,7 @@ generalField s co = case checkRCoClosed s co of
             e = EMatch Unmatchable
          in case (check s cr [] (EPack l w e) l, checkKind s cr [] r KType) of
                 (Just dp, Just target) -> case transportPackageValue s f k1 b1 k2 b2 w e co ws VMatch dp target gamma of
-                    PackageView (Is (TCast (TCon Zero) (RCoSym (RCoPackPush _ _ _ _)))) (Is e2) kw de Refl ->
+                    PackageView (Is (TCast (TCon Zero) (KCoAllDom (RCoPackPush _ _ _ _)))) (Is e2) kw de Refl ->
                         kindSize kw > 0 && derivSize de > 0 && eraseTerm e2 == eraseTerm e
                     _ -> False
                 _ -> False
@@ -104,8 +104,8 @@ appliedPackage = EPack (appliedSchema matchableTy) (TCon Zero) (ECon Zero Zero [
 appliedField :: RCo
 appliedField = RCoField Zero Zero [] [] [appliedPackage] (RCoCon (Succ Zero) [RANom flagCo])
 
-witnessPath :: RCo
-witnessPath = RCoSym (RCoSub forward)
+witnessPath :: KCo
+witnessPath = KCoAllDom (RCoSub forward)
 
 headPath :: RCo
 headPath = RCoSub (CoGReflFun (TCon Zero) witnessPath)
@@ -126,7 +126,7 @@ privateApplied =
     isReplay :: Expr -> Expr -> Bool
     isReplay original (EPack _ token (ECastR (ECastR _ (RCoPackPush _ pushed _ _)) (RCoReplay l r p q))) =
         case l of
-            TApp (TCast (TCon Zero) (RCoSym (RCoPackPush _ _ _ _))) TMatchability ->
+            TApp (TCast (TCon Zero) (KCoAllDom (RCoPackPush _ _ _ _))) TMatchability ->
                 l == pushed && token == THidden original && r == TApp token TMatchability && p == original && q == original
             _ -> False
     isReplay _ _ = False
@@ -149,9 +149,9 @@ nestedSig = [MkDecl [KTy TMatchability] [MkCon [SField (nestedSchema (TVar Zero)
 
 nestedProof :: Co
 nestedProof =
-    let scoped = RCoSub forward
-        rhsHead = CoGReflFun (TVar Zero) (shiftRCo Zero scoped)
-        adjusted = CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) TMatchability)
+    let kco = KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)
+        rhsHead = CoGReflFun (TVar Zero) (KCoSym (shiftKCo Zero kco))
+        adjusted = CoAllD (CoRefl unmatchableTy) kco (CoRefl (TApp (TVar Zero) TMatchability))
         bridge = CoAll unmatchableTy (KFun (TTm redex) KType KType) (CoApp (CoSym rhsHead) (CoRefl TMatchability))
      in CoTrans adjusted bridge
 
@@ -198,9 +198,9 @@ funFlagTests =
                     Just (Checked _ target de) -> derivSize de > 0 && target == appliedSchema (TTm redex)
                     _ -> False
                )
-           , ("function-kind coherence rejects the reversed witness conversion", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoSub forward))))))
+           , ("function-kind coherence rejects the reversed witness conversion", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (KCoSym witnessPath))))))
            , ("function-kind coherence rejects a lifted witness", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun TMatchability witnessPath)))))
-           , ("function-kind coherence rejects evidence without forall endpoints", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoRefl TMatchability))))))
+           , ("function-kind coherence rejects evidence without forall endpoints", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (KCoAllDom (RCoRefl TMatchability)))))))
            ,
                ( "forward quantified dependent body has its two original endpoints"
                , case checkRCoClosed nestedSig (RCoSub nestedProof) of
@@ -208,14 +208,14 @@ funFlagTests =
                     _ -> False
                )
            , ("an algebraic package with a divergent quantified payload transports without forcing", nestedPackage)
-           , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TPrim PInt))))))
-           , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) (TTm (EMatch Matchable))))))))
+           , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
+           , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TApp (TVar Zero) (TTm (EMatch Matchable)))))))))
            , ("private field replay uses the target package witness at a changed function kind", privateApplied)
            , ("arbitrary projected package field adapts the original witness", generalField sig fieldCo)
            , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
            , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
            , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))
            , ("constant-body forall rejects a binder-dependent body", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) (TApp (TVar Zero) TMatchability))))
-           , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy flagCo KType KType (TPrim PInt))))))
-           , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy (CoRefl TMatchability) KType KType TMatchability)))))
+           , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK flagCo (KCoRefl KType) (KCoRefl KType)) (CoRefl (TPrim PInt)))))))
+           , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl TMatchability) (KCoRefl KType) (KCoRefl KType)) (CoRefl TMatchability))))))
            ]

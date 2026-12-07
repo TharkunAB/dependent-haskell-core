@@ -21,7 +21,7 @@ data WfEntry sig g en where
     TermEntry :: RuntimeType sig g a -> WfEntry sig g (ETerm a)
     RetEntry :: RuntimeType sig g a -> WfEntry sig g (ERet a)
     RelevantEntry :: RuntimeType sig g a -> WfEntry sig g (ETypeR a)
-    NomEntry :: HasKind sig g a k -> HasKind sig g b k -> WfEntry sig g (ECoer a b)
+    NomEntry :: HasKind sig g a k1 -> HasKind sig g b k2 -> WfEntry sig g (ECoer a b)
     RepEntry :: HasKind sig g a KType -> HasKind sig g b KType -> WfEntry sig g (ECoerR a b)
     RepPrimEntry :: primRep p :~: primRep q -> WfEntry sig g (ECoerR (TPrim p) (TPrim q))
 

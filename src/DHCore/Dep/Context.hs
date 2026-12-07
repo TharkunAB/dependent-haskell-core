@@ -17,9 +17,11 @@ module DHCore.Dep.Context (
     noRCoerLookup (..),
     coerMask (..),
     AllAlmostDevoid,
+    AllAlmostDevoidK,
     AllAlmostDevoidR,
     noCoerMask,
     noCoerDevoid,
+    noCoerDevoidK,
     noCoerDevoidR,
     devoidLookup,
     devoidLookupR,
@@ -42,6 +44,7 @@ module DHCore.Dep.Context (
     lookupRelax (..),
     typeOfD (..),
     kindOfD (..),
+    kcoEnds (..),
     coEnds (..),
     coEndsArgs (..),
     rcoEnds (..),
@@ -98,8 +101,10 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.AlmostDevoid (
     AllFalseMask (..),
     DevoidCo (..),
+    DevoidKCo (..),
     DevoidRCo (..),
     devoidAllFalse,
+    devoidKAllFalse,
     devoidRAllFalse,
     lookupMask (..),
  )
@@ -179,6 +184,9 @@ coerMask (ETypeR _ : g) = False : coerMask g
 -- | A nominal coercion is almost devoid of every coercion variable in @g@.
 type AllAlmostDevoid g co = DevoidCo (coerMask g) co
 
+-- | A kind coercion is almost devoid of every coercion variable in @g@.
+type AllAlmostDevoidK g kco = DevoidKCo (coerMask g) kco
+
 -- | A representational coercion is almost devoid of every coercion variable in @g@.
 type AllAlmostDevoidR g rco = DevoidRCo (coerMask g) rco
 
@@ -193,6 +201,10 @@ noCoerMask (NCTypeR nc) = AFCons (noCoerMask nc)
 -- | Every nominal coercion is almost devoid of all coercion variables in a 'NoCoer' context.
 noCoerDevoid :: foreach (g :: List Entry) -> NoCoer g -> foreach (co :: Co) -> AllAlmostDevoid g co
 noCoerDevoid g nc co = devoidAllFalse (coerMask g) co (noCoerMask nc)
+
+-- | Every kind coercion is almost devoid of all coercion variables in a 'NoCoer' context.
+noCoerDevoidK :: foreach (g :: List Entry) -> NoCoer g -> foreach (kco :: KCo) -> AllAlmostDevoidK g kco
+noCoerDevoidK g nc kco = devoidKAllFalse (coerMask g) kco (noCoerMask nc)
 
 -- | Every representational coercion is almost devoid of all coercion variables in a 'NoCoer' context.
 noCoerDevoidR :: foreach (g :: List Entry) -> NoCoer g -> foreach (rco :: RCo) -> AllAlmostDevoidR g rco
@@ -581,8 +593,8 @@ kindOfD sig g (TApp f a) (KApp hf _ _) = case kindOfD sig g f hf of
     Is (KFun _ _ k2) -> Is (substKind Zero (typeRepl a) k2)
 kindOfD sig g (TCApp f co) (KCApp hf _ _) = case kindOfD sig g f hf of
     Is (KCoFun _ _ k) -> Is (substKind Zero (coerRepl co) k)
-kindOfD sig g (TCast _ rco) (KCast _ _ hr) = case rcoEnds sig g rco hr of
-    Is2 (TAll _ k1 _) _ -> Is k1
+kindOfD sig g (TCast _ kco) (KCast _ _ hkco) = case kcoEnds sig g kco hkco of
+    Is2 _ k2 -> Is k2
 kindOfD _ _ (TPro d _ ts _) KPro{} = Is (KTy (tConApp d ts))
 kindOfD sig g (TTm e) (KTm de _) = case typeOfD sig (relCtx g) e de of
     Is a -> Is (KTy a)
@@ -630,6 +642,30 @@ slotAtVal (s : slots) sa = case s of
     SPrimField _ -> case sa of
         SAPrimThere sa' -> slotAtVal slots sa'
 
+-- | The two kinds of a kind coercion, from its derivation.
+kcoEnds :: foreach (sig :: Sig) (g :: List Entry) (kco :: KCo) -> KCoHas sig g kco k1 k2 -> Is2 k1 k2
+kcoEnds _ _ (KCoRefl k) KCRefl = Is2 k k
+kcoEnds sig g (KCoSym kc) (KCSym d) = case kcoEnds sig g kc d of
+    Is2 k1 k2 -> Is2 k2 k1
+kcoEnds sig g (KCoTrans kc1 kc2) (KCTrans d1 d2) = case kcoEnds sig g kc1 d1 of
+    Is2 k1 _ -> case kcoEnds sig g kc2 d2 of
+        Is2 _ k3 -> Is2 k1 k3
+kcoEnds sig g (KCoTy co) (KCTy _ _ d) = case coEnds sig g co d of
+    Is2 a1 a2 -> Is2 (KTy a1) (KTy a2)
+kcoEnds sig g (KCoFunK cm kc1 kc2) (KCFun _ dm _ _ dk1 _ _ _ _ _ _ dk2) = case coEnds sig g cm dm of
+    Is2 m1 m2 -> case kcoEnds sig g kc1 dk1 of
+        Is2 k1a k2a -> case kcoEnds sig (EType k1a : g) kc2 dk2 of
+            Is2 k1b k2b -> Is2 (KFun m1 k1a k1b) (KFun m2 k2a (adjustFunBody k1a kc1 k2b))
+kcoEnds sig g (KCoCoFun e1 e2 kc) (KCCoFun _ _ _ _ _ _ _ _ de1 de2 dk _) = case coEnds sig g e1 de1 of
+    Is2 t1 t2 -> case coEnds sig g e2 de2 of
+        Is2 s1 s2 -> case kcoEnds sig (ECoer t1 s1 : g) kc dk of
+            Is2 kb1 kb2 ->
+                Is2
+                    (KCoFun t1 s1 kb1)
+                    (KCoFun t2 s2 (instKindCo (shiftKind (Succ Zero) kb2) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))))
+kcoEnds sig g (KCoAllDom rco) (KCAllDom r) = case rcoEnds sig g rco r of
+    Is2 (TAll _ k1 _) (TAll _ k2 _) -> Is2 k1 k2
+
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
 coEnds _ _ (CoRefl t) CRefl = Is2 t t
@@ -672,14 +708,12 @@ coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
 coEnds sig g (CoArr mf c1 c2) (CArr _ d1 d2) = case coEnds sig g c1 d1 of
     Is2 a1 a2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 -> Is2 (TArr mf a1 b1) (TArr mf a2 b2)
-coEnds sig g (CoAllFunBody mf fc a b r) (CAllFunBody df _ _) = case coEnds sig g fc df of
-    Is2 m1 m2 -> Is2 (TAll mf (KFun m1 a b) r) (TAll mf (KFun m2 a b) (instTy (shiftTy (Succ Zero) r) (TCast (TVar Zero) (shiftRCo Zero (RCoSub (CoAllFunFlag mf fc a b TMatchability))))))
-coEnds sig g (CoAllIndexDom mf m dc r) (CAllIndexDom df _ _ _) = case coEnds sig g dc df of
-    Is2 a1 a2 -> Is2 (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r))
-coEnds sig g (CoAllFunFlag mf fc a b r) (CAllFunFlag df _ _ _) = case coEnds sig g fc df of
-    Is2 l h -> Is2 (TAll mf (KFun l a b) (shiftTy Zero r)) (TAll mf (KFun h a b) (shiftTy Zero r))
 coEnds sig g (CoAll mf k co) (CAll _ _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
+coEnds sig g (CoAllD cm kco cb) (CAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
+    Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
+        Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+            Is2 b1 b2 -> Is2 (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 kco b2))
 coEnds sig g (CoExists flag scoped) (CExists d _ _) = case coEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
 coEnds sig g (CoPi vl vr a co) (CPi _ _ _ _ d) = case coEnds sig (ERet a : g) co d of
@@ -743,8 +777,8 @@ coEnds sig g (CoCoArrL rco) (CCoArrL r) = case rcoEnds sig g rco r of
     Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> Is2 t1 t2
 coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
     Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> Is2 t1 t2
-coEnds sig g (CoAllDom rco) (CAllDom r) = case rcoEnds sig g rco r of
-    Is2 (TAll _ (KTy a1) _) (TAll _ (KTy a2) _) -> Is2 a1 a2
+coEnds sig g (CoKindDom kco) (CKindDom dk) = case kcoEnds sig g kco dk of
+    Is2 (KTy a1) (KTy a2) -> Is2 a1 a2
 
 -- | 'coEnds' on each coercion of a list.
 coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> Is2 ts1 ts2
@@ -778,6 +812,10 @@ rcoEnds sig g (RCoArr mf r1 r2) (RCArr _ d1 d2) = case rcoEnds sig g r1 d1 of
         Is2 b1 b2 -> Is2 (TArr mf a1 b1) (TArr mf a2 b2)
 rcoEnds sig g (RCoAll mf k r) (RCAll _ _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
+rcoEnds sig g (RCoAllD cm kco rb) (RCAllD _ dm _ _ dk _ _ _ _ db) = case coEnds sig g cm dm of
+    Is2 mf1 mf2 -> case kcoEnds sig g kco dk of
+        Is2 k1 k2 -> case rcoEnds sig (EType k1 : g) rb db of
+            Is2 b1 b2 -> Is2 (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 kco b2))
 rcoEnds sig g (RCoExists flag scoped) (RCExists d _ _) = case rcoEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
 rcoEnds sig g (RCoPi vl vr a r) (RCPi origin _ _ _ d) = case rcoEnds sig (ERet a : g) r d of
@@ -805,9 +843,9 @@ rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
 rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
-    Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom r))))) (instTy b2 t)
+    Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r)))))) (instTy b2 t)
 rcoEnds sig g (RCoInstArr r t) (RCInstArr _ d _) = case rcoEnds sig g r d of
-    Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TCast t r)) (instTy b2 t)
+    Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 (TCast t (KCoSym (KCoAllDom r)))) (instTy b2 t)
 rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
     Is2 (TPi _ a1 _) (TPi _ a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoInstR r e) (RCInstR d _) = case rcoEnds sig g r d of

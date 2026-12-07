@@ -56,6 +56,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -407,11 +408,11 @@ eraseKPushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
 eraseKPushEs (SEx KType : slots) c (x : xs) kos es (SlotsEx _ rest) =
     eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
 eraseKPushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
-    eraseKPushEs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es rest
+    eraseKPushEs slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es rest
 eraseKPushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
-    eraseKPushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest
+    eraseKPushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest
 eraseKPushEs (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
-    eraseKPushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest
+    eraseKPushEs slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest
 eraseKPushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) =
     eraseKPushEs slots (kpushNextEq c ko) xs kos es rest
 eraseKPushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) =
@@ -879,13 +880,13 @@ kpushEsReady (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready
     ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTyK r -> ReadyErased EraseTyK (kpushEsReady slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es rest r)
+    ReadyErased EraseTyK r -> ReadyErased EraseTyK (kpushEsReady slots (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest r)
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEx (KCoFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
-    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest r)
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs kos es rest r)
     ReadyLazy lz _ -> case lz of {}
 kpushEsReady (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) ready = case ready of
     ReadyErased EraseCo r -> ReadyErased EraseCo (kpushEsReady slots (kpushNextEq c ko) xs kos es rest r)

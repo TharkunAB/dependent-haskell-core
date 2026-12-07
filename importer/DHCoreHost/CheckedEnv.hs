@@ -43,6 +43,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     RArg (..),
     RCo (..),
@@ -374,10 +375,21 @@ localAssumptions ty mBody past
             TFam _ args -> goList goTy d args st
             TPrim _ -> st
             TApp f a -> goTy d a (goTy d f st)
-            TCast u rco -> goRCo d rco (goTy d u st)
+            TCast u kco -> goKCo d kco (goTy d u st)
             TCApp f co -> goCo d co (goTy d f st)
             TPro _ _ ts fs -> goList goTy d fs (goList goTy d ts st)
             TTm e -> goExpr d e st
+
+    goKCo !d kco st
+        | IntMap.null (fst st) = st
+        | otherwise = case kco of
+            KCoRefl k -> goKind d k st
+            KCoSym k -> goKCo d k st
+            KCoTrans k1 k2 -> goKCo d k2 (goKCo d k1 st)
+            KCoTy c -> goCo d c st
+            KCoFunK cm k1 k2 -> goKCo (d + 1) k2 (goKCo d k1 (goCo d cm st))
+            KCoCoFun e1 e2 kb -> goKCo (d + 1) kb (goCo d e2 (goCo d e1 st))
+            KCoAllDom rco -> goRCo d rco st
 
     goCo !d c st
         | IntMap.null (fst st) = st
@@ -402,12 +414,10 @@ localAssumptions ty mBody past
             CoFieldR _ _ xs kos es rco -> goRCo d rco (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
             CoCoArrL rco -> goRCo d rco st
             CoCoArrR rco -> goRCo d rco st
-            CoAllDom rco -> goRCo d rco st
+            CoKindDom kco -> goKCo d kco st
             CoArr m c1 c2 -> goCo d c2 (goCo d c1 (goTy d m st))
-            CoAllIndexDom mf m dc r -> goTy d r (goCo d dc (goTy d m (goTy d mf st)))
-            CoAllFunFlag mf fc a b r -> goTy d r (goKind (d + 1) b (goKind d a (goCo d fc (goTy d mf st))))
-            CoAllFunBody mf fc a b r -> goTy (d + 1) r (goKind (d + 1) b (goKind d a (goCo d fc (goTy d mf st))))
             CoAll mf k c1 -> goCo (d + 1) c1 (goKind d k (goTy d mf st))
+            CoAllD cm kco c1 -> goCo (d + 1) c1 (goKCo d kco (goCo d cm st))
             CoExists _ c1 -> goCo d c1 st
             CoPi _ _ a c1 -> goCo (d + 1) c1 (goTy d a st)
             CoPiD _ _ c1 c2 -> goCo (d + 1) c2 (goCo d c1 st)
@@ -419,7 +429,7 @@ localAssumptions ty mBody past
             CoInstR c1 arg -> goCo d arg (goCo d c1 st)
             CoCoInst c1 a1 a2 -> goCo d a2 (goCo d a1 (goCo d c1 st))
             CoGRefl t c1 -> goCo d c1 (goTy d t st)
-            CoGReflFun t rco -> goRCo d rco (goTy d t st)
+            CoGReflFun t kco -> goKCo d kco (goTy d t st)
 
     goRCo !d rc st
         | IntMap.null (fst st) = st
@@ -434,6 +444,7 @@ localAssumptions ty mBody past
             RCoNew _ ts -> goList goTy d ts st
             RCoArr m r1 r2 -> goRCo d r2 (goRCo d r1 (goTy d m st))
             RCoAll mf k r1 -> goRCo (d + 1) r1 (goKind d k (goTy d mf st))
+            RCoAllD cm kco r1 -> goRCo (d + 1) r1 (goKCo d kco (goCo d cm st))
             RCoExists _ r1 -> goRCo d r1 st
             RCoPi _ _ a r1 -> goRCo (d + 1) r1 (goTy d a st)
             RCoPiD _ _ c1 r2 -> goRCo (d + 1) r2 (goCo d c1 st)

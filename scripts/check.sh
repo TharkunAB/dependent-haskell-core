@@ -729,6 +729,38 @@ check_dep_heq() {
   fi
 }
 
+check_dep_forallco() {
+  local depforallco
+  # shellcheck disable=SC2046
+  depforallco=$(run_dep_example "$ROOT/importer/examples/DepForAllCo.hs" $(ex_opts 0 1 2)) || { echo "$depforallco"; exit 1; }
+  echo "$depforallco"
+  if grep -q "^OK   forAllIndexDep " <<<"$depforallco" &&
+    grep -q "^OK   forAllHigherDep " <<<"$depforallco" &&
+    grep -q "^OK   hetApp " <<<"$depforallco" &&
+    grep -q "^OK   hetEqBinder " <<<"$depforallco" &&
+    grep -q "^OK   hetCoArrTransport " <<<"$depforallco" &&
+    grep -q "^OK   coerceWrapIndex " <<<"$depforallco" &&
+    grep -q "^OK   coerceWrapConst " <<<"$depforallco" &&
+    grep -q "^OK   coerceWrapHigher " <<<"$depforallco" &&
+    grep -q "^OK   coerceWrapHigherConst " <<<"$depforallco" &&
+    grep -q "^OK   coerceForAllIndex " <<<"$depforallco" &&
+    grep -q "^OK   coerceForAllConst " <<<"$depforallco" &&
+    grep -q "^OK   coerceForAllHigher " <<<"$depforallco" &&
+    grep -q "^OK   wrapIndexUnwrap " <<<"$depforallco" &&
+    grep -q "^OK   wrapHigherUnwrap " <<<"$depforallco" &&
+    grep -q "^OK   useForAllIndexDep " <<<"$depforallco" &&
+    grep -q "^OK   useForAllHigherDep " <<<"$depforallco" &&
+    grep -q "^OK   useHetApp " <<<"$depforallco" &&
+    grep -q "^27 checked, 0 failed, 0 outside the subset" <<<"$depforallco" &&
+    grep -q "^27 changed bindings rejected, 0 accepted, 0 not changed" <<<"$depforallco" &&
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^36 checked, 0 failed, 0 outside the subset" <<<"$depforallco" && grep -q "^34 changed bindings rejected, 0 accepted, 2 not changed" <<<"$depforallco"; }; }; then
+    echo "PASS DepForAllCo.hs"
+  else
+    echo "FAIL DepForAllCo.hs: expected all bindings in the subset at -O0/-O1/-O2 and all mutations rejected"
+    exit 1
+  fi
+}
+
 check_dep_exists() {
   local lvl depexists binding
   for lvl in $(ex_opts 0 1 2); do
@@ -2409,6 +2441,7 @@ batch_add "comb-check" check_comb
 batch_add "surface-rt-export-DepVec" export_surface_rt_one DepVec
 batch_add "surface-rt-export-FamilyWitnesses" export_surface_rt_one FamilyWitnesses
 batch_add "surface-rt-export-DepSlotTm" export_surface_rt_one DepSlotTm
+batch_add "surface-rt-export-DepForAllCo" export_surface_rt_one DepForAllCo
 batch_add "raw-checks" check_raw_checks
 batch_add "iota-emit" check_iota_emit
 batch_add "surface-smoke" check_surface_smoke
@@ -2433,6 +2466,7 @@ batch_add "DepParamIdx" check_dep_param_idx
 batch_add "DepTeleKind" check_dep_tele_kind
 batch_add "DepSlotTm" check_dep_slottm
 batch_add "DepHEq" check_dep_heq
+batch_add "DepForAllCo" check_dep_forallco
 batch_add "DepExistsDiscard" check_dep_exists_discard
 batch_add "DepExistsLibrary" check_dep_exists_library
 batch_add "DepPrimitive" check_dep_primitive
@@ -2497,13 +2531,14 @@ for spec in \
   "FamilyWitnesses:$build_dir/surface-rt/FamilyWitnesses.ohs:RtFamilyWitnesses:1" \
   "DepLinkTop.bundle:$build_dir/ohs-bundle/DepLinkTop.bundle.ohs:RtDepLinkTop:1" \
   "OpaqueDownstream.bundle:$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs:RtOpaqueDownstream:1" \
-  "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0"; do
+  "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0" \
+  "DepForAllCo:$build_dir/surface-rt/DepForAllCo.ohs:RtDepForAllCo:0"; do
   IFS=':' read -r rt_name _ _ _ <<<"$spec"
   batch_add "surface-rt-$rt_name" check_surface_rt_one "$spec"
 done
 batch_add "surface-rt-misc" check_surface_rt_misc
 batch_wait
-echo "PASS Lossless .ohs <-> .dhs round-trips (6 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
+echo "PASS Lossless .ohs <-> .dhs round-trips (7 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
 t_w2=$((SECONDS - t_w2_start))
 
 # ---------------------------------------------------------------------------

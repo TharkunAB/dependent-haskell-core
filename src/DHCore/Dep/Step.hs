@@ -44,6 +44,7 @@ module DHCore.Dep.Step (
     StepsTo,
     Eq2 (..),
     funViewUnique (..),
+    kcoUnique (..),
     coUnique (..),
     coArgsUnique (..),
     rcoUnique (..),
@@ -148,8 +149,8 @@ Figure 5.14). 'conPushTy' builds the closed telescope type of constructor
 @CoRefl (substParams [] (conPushTy ks slots))@ so shifts and substitutions
 preserve it unconditionally. 'kpushParams' instantiates each universal
 parameter @i@ with @CoNth i co@. Then 'kpushXs', 'kpushKos', and 'kpushEs'
-walk @slots@ left to right, projecting domain coercions ('CoAllDom',
-'CoCoArrL', 'CoCoArrR', 'CoDom', 'CoPiDom') and advancing the coercion with
+walk @slots@ left to right, projecting domain coercions ('CoKindDom',
+'KCoAllDom', 'CoCoArrL', 'CoCoArrR', 'CoDom', 'CoPiDom') and advancing the coercion with
 'CoInst', 'CoInstR', 'CoCoInst', 'CoCod', 'CoGRefl', and 'CoGReflFun'.
 
 A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes through
@@ -168,6 +169,27 @@ data Eq2 x y u v where
 funViewUnique :: FunView t a1 b1 -> FunView t a2 b2 -> Eq2 a1 a2 b1 b2
 funViewUnique OrdinaryFun OrdinaryFun = Eq2 Refl Refl
 funViewUnique RetainedFun RetainedFun = Eq2 Refl Refl
+
+-- | Kind coercion endpoints are unique in every context @g@.
+kcoUnique :: KCoHas sig g kco k1 k2 -> KCoHas sig g kco j1 j2 -> Eq2 k1 j1 k2 j2
+kcoUnique KCRefl KCRefl = Eq2 Refl Refl
+kcoUnique (KCSym d1) (KCSym d2) = case kcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+kcoUnique (KCTrans a1 b1) (KCTrans a2 b2) = case kcoUnique a1 a2 of
+    Eq2 Refl _ -> case kcoUnique b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+kcoUnique (KCTy _ _ d1) (KCTy _ _ d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+kcoUnique (KCFun _ m1 _ _ k1 _ _ _ _ _ _ b1) (KCFun _ m2 _ _ k2 _ _ _ _ _ _ b2) = case coUnique m1 m2 of
+    Eq2 Refl Refl -> case kcoUnique k1 k2 of
+        Eq2 Refl Refl -> case kcoUnique b1 b2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+kcoUnique (KCCoFun _ _ _ _ _ _ _ _ e1a e2a ka _) (KCCoFun _ _ _ _ _ _ _ _ e1b e2b kb _) = case coUnique e1a e1b of
+    Eq2 Refl Refl -> case coUnique e2a e2b of
+        Eq2 Refl Refl -> case kcoUnique ka kb of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+kcoUnique (KCAllDom d1) (KCAllDom d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUnique :: CoHas sig g co t1 t2 -> CoHas sig g co u1 u2 -> Eq2 t1 u1 t2 u2
@@ -230,14 +252,12 @@ coUnique (CCall ds1) (CCall ds2) = case coArgsUnique ds1 ds2 of
 coUnique (CArr _ a1 b1) (CArr _ a2 b2) = case coUnique a1 a2 of
     Eq2 Refl Refl -> case coUnique b1 b2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CAllFunBody fc1 _ _) (CAllFunBody fc2 _ _) = case coUnique fc1 fc2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CAllIndexDom dc1 _ _ _) (CAllIndexDom dc2 _ _ _) = case coUnique dc1 dc2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CAllFunFlag fc1 _ _ _) (CAllFunFlag fc2 _ _ _) = case coUnique fc1 fc2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CAll _ _ d1) (CAll _ _ d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAllD _ m1 _ _ k1 _ _ _ _ b1) (CAllD _ m2 _ _ k2 _ _ _ _ b2) = case coUnique m1 m2 of
+    Eq2 Refl Refl -> case kcoUnique k1 k2 of
+        Eq2 Refl Refl -> case coUnique b1 b2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CExists d1 _ _) (CExists d2 _ _) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CPi _ _ _ _ d1) (CPi _ _ _ _ d2) = case coUnique d1 d2 of
@@ -284,7 +304,7 @@ coUnique (CCoArrL d1) (CCoArrL d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CCoArrR d1) (CCoArrR d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CAllDom d1) (CAllDom d2) = case rcoUnique d1 d2 of
+coUnique (CKindDom d1) (CKindDom d2) = case kcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 
 -- | Nominal coercion argument list endpoints are unique in every context @g@.
@@ -316,6 +336,10 @@ rcoUnique (RCArr _ a1 b1) (RCArr _ a2 b2) = case rcoUnique a1 a2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCAll _ _ d1) (RCAll _ _ d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCAllD _ m1 _ _ k1 _ _ _ _ b1) (RCAllD _ m2 _ _ k2 _ _ _ _ b2) = case coUnique m1 m2 of
+    Eq2 Refl Refl -> case kcoUnique k1 k2 of
+        Eq2 Refl Refl -> case rcoUnique b1 b2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCExists d1 _ _) (RCExists d2 _ _) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique RCReplay{} RCReplay{} = Eq2 Refl Refl
@@ -708,9 +732,9 @@ stepTarget sig g e st = case st of
     SPushRTApp _ -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
     SPushRTAppK _ -> case e of
-        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (RCoInstK rco t))
     SPushRTAppArr _ _ -> case e of
-        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t))
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TCast t (KCoSym (KCoAllDom rco)))) (RCoInstArr rco t))
     SPushRCoApp -> case e of
         ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SPushRCoAppR -> case e of

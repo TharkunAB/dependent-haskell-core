@@ -101,6 +101,7 @@ import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), LazySlot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -1999,13 +2000,13 @@ kpushEsUsage slots c xs kos es dfs = case slots of
                     x : xs' -> FUsTy (kpushEsUsage slots' (CoInst c (CoRefl x)) xs' kos es dr)
             KTy _ -> case dfs of
                 FUsTyK dr -> case xs of
-                    x : xs' -> FUsTyK (kpushEsUsage slots' (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs' kos es dr)
+                    x : xs' -> FUsTyK (kpushEsUsage slots' (CoInst c (CoGRefl x (CoKindDom (KCoAllDom (RCoSub c))))) xs' kos es dr)
             KFun _ _ _ -> case dfs of
                 FUsTyArr dr -> case xs of
-                    x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs' kos es dr)
+                    x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs' kos es dr)
             KCoFun _ _ _ -> case dfs of
                 FUsTyArr dr -> case xs of
-                    x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs' kos es dr)
+                    x : xs' -> FUsTyArr (kpushEsUsage slots' (CoInst c (CoGReflFun x (KCoAllDom (RCoSub c)))) xs' kos es dr)
         SEq _ -> case dfs of
             FUsCo dr -> case kos of
                 ko : kos' -> FUsCo (kpushEsUsage slots' (kpushNextEq c ko) xs kos' es dr)

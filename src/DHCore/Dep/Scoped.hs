@@ -12,6 +12,9 @@ module DHCore.Dep.Scoped (
     ScopedK,
     checkScopedK,
     scopedKSize,
+    ScopedKCo,
+    checkScopedKCo,
+    scopedKCoSize,
     ScopedTy,
     checkScopedTy,
     scopedTySize,
@@ -50,6 +53,7 @@ import DHCore.Dep.Indexed.View (
     toSDescE,
     toSDescEs,
     toSDescK,
+    toSDescKCo,
     toSDescRArg,
     toSDescRArgs,
     toSDescRCo,
@@ -70,6 +74,18 @@ checkScopedK = I.elaborateK
 -- | Force the checked Kind and its equality proof.
 scopedKSize :: ScopedK d n t -> Int
 scopedKSize (I.ImageK (Is t) Refl) = ssizeTm4 (toSDescK t)
+
+-- | A scoped KCo together with its raw projection.
+type ScopedKCo :: Nat -> Nat -> KCo -> Type
+type ScopedKCo d n = I.ImageKCo (I.Bounds d n)
+
+-- | Check the scope of a raw KCo.
+checkScopedKCo :: foreach (d :: Nat) (n :: Nat) (t :: KCo) -> Maybe (ScopedKCo d n t)
+checkScopedKCo = I.elaborateKCo
+
+-- | Force the checked KCo and its equality proof.
+scopedKCoSize :: ScopedKCo d n t -> Int
+scopedKCoSize (I.ImageKCo (Is t) Refl) = ssizeTm4 (toSDescKCo t)
 
 -- | Check the scope of a raw Ty.
 checkScopedTy :: foreach (d :: Nat) (n :: Nat) (t :: Ty) -> Maybe (ScopedTy d n t)

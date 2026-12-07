@@ -16,12 +16,13 @@ module DHCore.Dep.Force (
     wfSigSize (..),
     coSize (..),
     rcoSize (..),
+    kcoSize (..),
     kindSize (..),
     runtimeTypeSize (..),
     rolesOkSize (..),
 ) where
 
-import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidCos (..), DevoidRArg (..), DevoidRArgs (..), DevoidRCo (..))
+import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidCos (..), DevoidKCo (..), DevoidRArg (..), DevoidRArgs (..), DevoidRCo (..))
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Desc (freshTm4Size)
 import DHCore.Dep.Family.Match
@@ -142,7 +143,7 @@ kindSize KPrim = 1
 kindSize (KArrPrim km ka) = 1 + kindSize km + kindSize ka
 kindSize (KApp hf ha trk) = 1 + kindSize hf + kindSize ha + trkSize trk
 kindSize (KCApp hf dco trk) = 1 + kindSize hf + coSize dco + trkSize trk
-kindSize (KCast shk ht hr) = 1 + sameHigherKindSize shk + kindSize ht + rcoSize hr
+kindSize (KCast shk ht hk) = 1 + sameHigherKindSize shk + kindSize ht + kcoSize hk
 kindSize (KPro ld ka lc fo kf) = 1 + lookupSize ld + kargsSize ka + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
 kindSize (KTm de Refl) = 1 + derivSize de
 
@@ -167,6 +168,18 @@ kfieldsSize :: KFields sig g ts fs env -> Int
 kfieldsSize KFieldsNil = 1
 kfieldsSize (KFieldsCons k ks) = 1 + kindSize k + kfieldsSize ks
 
+-- | Force a kind coercion derivation.
+kcoSize :: KCoHas sig g kco k1 k2 -> Int
+kcoSize KCRefl = 1
+kcoSize (KCSym d) = 1 + kcoSize d
+kcoSize (KCTrans d1 d2) = 1 + kcoSize d1 + kcoSize d2
+kcoSize (KCTy wk1 wk2 d) = 1 + wfKindSize wk1 + wfKindSize wk2 + coSize d
+kcoSize (KCFun skt dm km1 km2 d1 wk1 wk2 wkb1 wkb2 trk1 trk2 d2) =
+    1 + sameKindTagSize skt + coSize dm + kindSize km1 + kindSize km2 + kcoSize d1 + wfKindSize wk1 + wfKindSize wk2 + wfKindSize wkb1 + wfKindSize wkb2 + trkSize trk1 + trkSize trk2 + kcoSize d2
+kcoSize (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 trk1 trk2 d1 d2 dk ad) =
+    1 + kindSize kt1 + kindSize ks1 + kindSize kt2 + kindSize ks2 + wfKindSize wkb1 + wfKindSize wkb2 + trkSize trk1 + trkSize trk2 + coSize d1 + coSize d2 + kcoSize dk + devoidKCoSize ad
+kcoSize (KCAllDom dr) = 1 + rcoSize dr
+
 -- | Force a nominal coercion derivation.
 coSize :: CoHas sig g co t1 t2 -> Int
 coSize CRefl = 1
@@ -188,9 +201,8 @@ coSize (CCaseR i r s ks dl du) = 1 + coSize i + coSize r + coSize s + coArgsSize
 coSize (CCase r s ks dl du) = 1 + coSize r + coSize s + coArgsSize ks + derivSize dl + derivSize du
 coSize (CCall args) = 1 + coArgsSize args
 coSize (CArr km d1 d2) = 1 + kindSize km + coSize d1 + coSize d2
-coSize (CAllFunBody df kl kh) = 1 + coSize df + kindSize kl + kindSize kh
-coSize (CAllIndexDom df kr kl kh) = 1 + coSize df + kindSize kr + kindSize kl + kindSize kh
-coSize (CAllFunFlag df kr kl kh) = 1 + coSize df + kindSize kr + kindSize kl + kindSize kh
+coSize (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
+    1 + sameKindTagSize skt + coSize dm + kindSize km1 + kindSize km2 + kcoSize dk + wfKindSize wk1 + wfKindSize wk2 + kindSize kb1 + kindSize kb2 + coSize db
 coSize (CAll km wk d) = 1 + kindSize km + wfKindSize wk + coSize d
 coSize (CExists d h1 h2) = 1 + coSize d + kindSize h1 + kindSize h2
 coSize (CPi v ka k1 k2 d) = 1 + sameRetVisSize v + kindSize ka + kindSize k1 + kindSize k2 + coSize d
@@ -209,7 +221,7 @@ coSize (CFieldR dr Refl Refl ld lc Refl sa ok Refl Refl) =
     1 + rcoSize dr + lookupSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
 coSize (CCoArrL dr) = 1 + rcoSize dr
 coSize (CCoArrR dr) = 1 + rcoSize dr
-coSize (CAllDom dr) = 1 + rcoSize dr
+coSize (CKindDom dk) = 1 + kcoSize dk
 
 coArgsSize :: CoArgs sig g kos ts1 ts2 -> Int
 coArgsSize CoArgsNil = 1
@@ -230,6 +242,8 @@ rcoSize (RCSub d) = 1 + coSize d
 rcoSize (RCNew l ka) = 1 + lookupSize l + kargsSize ka
 rcoSize (RCArr km d1 d2) = 1 + kindSize km + rcoSize d1 + rcoSize d2
 rcoSize (RCAll km wk d) = 1 + kindSize km + wfKindSize wk + rcoSize d
+rcoSize (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db) =
+    1 + sameKindTagSize skt + coSize dm + kindSize km1 + kindSize km2 + kcoSize dk + wfKindSize wk1 + wfKindSize wk2 + kindSize kb1 + kindSize kb2 + rcoSize db
 rcoSize (RCExists d h1 h2) = 1 + rcoSize d + kindSize h1 + kindSize h2
 rcoSize (RCPi origin ka k1 k2 d) = origin `seq` (1) + kindSize ka + kindSize k1 + kindSize k2 + rcoSize d
 rcoSize (RCPiD origin d1 ka1 ka2 k1 k2 d2) = origin `seq` (1) + coSize d1 + kindSize ka1 + kindSize ka2 + kindSize k1 + kindSize k2 + rcoSize d2
@@ -630,12 +644,10 @@ devoidCoSize (DCCaseR i k1 k2 r s ks) = 1 + devoidCoSize i + devoidCoSize k1 + d
 devoidCoSize (DCFieldR kos r) = 1 + devoidRArgsSize kos + devoidRCoSize r
 devoidCoSize (DCCoArrL r) = 1 + devoidRCoSize r
 devoidCoSize (DCCoArrR r) = 1 + devoidRCoSize r
-devoidCoSize (DCAllDom r) = 1 + devoidRCoSize r
+devoidCoSize (DCKindDom k) = 1 + devoidKCoSize k
 devoidCoSize (DCArr d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCAll d) = 1 + devoidCoSize d
-devoidCoSize (DCAllFunFlag d) = 1 + devoidCoSize d
-devoidCoSize (DCAllIndexDom d) = 1 + devoidCoSize d
-devoidCoSize (DCAllFunBody d) = 1 + devoidCoSize d
+devoidCoSize (DCAllD dm dk db) = 1 + devoidCoSize dm + devoidKCoSize dk + devoidCoSize db
 devoidCoSize (DCExists d) = 1 + devoidCoSize d
 devoidCoSize (DCPi d) = 1 + devoidCoSize d
 devoidCoSize (DCPiD d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
@@ -647,7 +659,16 @@ devoidCoSize (DCInst d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCInstR d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCCoInst d0 d1 d2) = 1 + devoidCoSize d0 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCGRefl d) = 1 + devoidCoSize d
-devoidCoSize (DCGReflFun r) = 1 + devoidRCoSize r
+devoidCoSize (DCGReflFun k) = 1 + devoidKCoSize k
+
+devoidKCoSize :: DevoidKCo m kco -> Int
+devoidKCoSize DKCRefl = 1
+devoidKCoSize (DKCSym k) = 1 + devoidKCoSize k
+devoidKCoSize (DKCTrans k1 k2) = 1 + devoidKCoSize k1 + devoidKCoSize k2
+devoidKCoSize (DKCTy c) = 1 + devoidCoSize c
+devoidKCoSize (DKCFun dm k1 k2) = 1 + devoidCoSize dm + devoidKCoSize k1 + devoidKCoSize k2
+devoidKCoSize (DKCCoFun d1 d2 k) = 1 + devoidCoSize d1 + devoidCoSize d2 + devoidKCoSize k
+devoidKCoSize (DKCAllDom r) = 1 + devoidRCoSize r
 
 devoidCosSize :: DevoidCos m cs -> Int
 devoidCosSize DCsNil = 1
@@ -664,6 +685,7 @@ devoidRCoSize (DRCSub d) = 1 + devoidCoSize d
 devoidRCoSize DRCNew = 1
 devoidRCoSize (DRCArr r1 r2) = 1 + devoidRCoSize r1 + devoidRCoSize r2
 devoidRCoSize (DRCAll r) = 1 + devoidRCoSize r
+devoidRCoSize (DRCAllD dm dk dr) = 1 + devoidCoSize dm + devoidKCoSize dk + devoidRCoSize dr
 devoidRCoSize (DRCExists r) = 1 + devoidRCoSize r
 devoidRCoSize (DRCPi r) = 1 + devoidRCoSize r
 devoidRCoSize (DRCPiD d r) = 1 + devoidCoSize d + devoidRCoSize r

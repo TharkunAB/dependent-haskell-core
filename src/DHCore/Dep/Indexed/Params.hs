@@ -16,6 +16,7 @@ module DHCore.Dep.Indexed.Params (
     reverseArguments,
     reverseInto,
     instantiateK,
+    instantiateKCo,
     instantiateTy,
     instantiateCo,
     instantiateRCo,
@@ -47,6 +48,7 @@ import DHCore.Dep.Indexed.View (
     liftImageE,
     liftImageEs,
     liftImageK,
+    liftImageKCo,
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
@@ -69,6 +71,7 @@ import DHCore.Dep.Syntax.Desc (
     toDescE (..),
     toDescEs (..),
     toDescK (..),
+    toDescKCo (..),
     toDescRArg (..),
     toDescRArgs (..),
     toDescRCo (..),
@@ -81,6 +84,7 @@ import DHCore.Dep.Syntax.DescLaws (
     toSubstParamsDE,
     toSubstParamsDEs,
     toSubstParamsDK,
+    toSubstParamsDKCo,
     toSubstParamsDRArg,
     toSubstParamsDRArgs,
     toSubstParamsDRCo,
@@ -212,6 +216,12 @@ instantiateK :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -
 instantiateK d p ts raw =
     case toSubstParamsDK d (R.tyArgs (forgetTys ts)) raw of
         Refl -> liftImageK (R.substParamsKindD d (R.tyArgs (forgetTys ts)) raw) (sinstantiateTm4 d p ts (toDescK raw))
+
+-- | Instantiate 'R.KCo' while preserving its raw parameter equation.
+instantiateKCo :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.KCo) -> ImageKCo (Bounds c n) (R.substParamsKCoD d (R.tyArgs (forgetTys ts)) raw)
+instantiateKCo d p ts raw =
+    case toSubstParamsDKCo d (R.tyArgs (forgetTys ts)) raw of
+        Refl -> liftImageKCo (R.substParamsKCoD d (R.tyArgs (forgetTys ts)) raw) (sinstantiateTm4 d p ts (toDescKCo raw))
 
 -- | Instantiate 'R.Ty' while preserving its raw parameter equation.
 instantiateTy :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Ty) -> ImageTy (Bounds c n) (R.substParamsD d (R.tyArgs (forgetTys ts)) raw)

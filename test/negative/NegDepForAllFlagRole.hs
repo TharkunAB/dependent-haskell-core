@@ -9,5 +9,5 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 
-wrong :: CoHas sig g (CoAllFunFlag (TTm (EMatch Unmatchable)) (RCoNew Zero []) KType KType TMatchability) a b -> Bool
+wrong :: CoHas sig g (CoAllD (CoRefl (TTm (EMatch Unmatchable))) (KCoFunK (RCoNew Zero []) (KCoRefl KType) (KCoRefl KType)) (CoRefl TMatchability)) a b -> Bool
 wrong _ = False

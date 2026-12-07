@@ -12,6 +12,7 @@ See Note [Scope-indexed Desc transport] in "DHCore.Dep.Indexed.Desc".
 module DHCore.Dep.Indexed (
     module DHCore.Dep.Indexed.Syntax,
     elaborateK,
+    elaborateKCo,
     elaborateTy,
     elaborateCo,
     elaborateRCo,
@@ -32,6 +33,7 @@ import DHCore.Dep.Indexed.View (
     liftImageE,
     liftImageEs,
     liftImageK,
+    liftImageKCo,
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
@@ -45,6 +47,7 @@ import DHCore.Dep.Syntax.Desc (
     toDescE (..),
     toDescEs (..),
     toDescK (..),
+    toDescKCo (..),
     toDescRArg (..),
     toDescRArgs (..),
     toDescRCo (..),
@@ -57,6 +60,10 @@ import GHC.List (List)
 -- | Elaborate raw K and establish its round trip.
 elaborateK :: foreach (d :: Nat) (n :: Nat) (raw :: R.Kind) -> Maybe (ImageK (Bounds d n) raw)
 elaborateK d n raw = elaborateTm4 d n (toDescK raw) >>=? \img -> Just (liftImageK raw img)
+
+-- | Elaborate raw KCo and establish its round trip.
+elaborateKCo :: foreach (d :: Nat) (n :: Nat) (raw :: R.KCo) -> Maybe (ImageKCo (Bounds d n) raw)
+elaborateKCo d n raw = elaborateTm4 d n (toDescKCo raw) >>=? \img -> Just (liftImageKCo raw img)
 
 -- | Elaborate raw Ty and establish its round trip.
 elaborateTy :: foreach (d :: Nat) (n :: Nat) (raw :: R.Ty) -> Maybe (ImageTy (Bounds d n) raw)

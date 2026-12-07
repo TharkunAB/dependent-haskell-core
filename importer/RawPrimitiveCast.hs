@@ -6,10 +6,10 @@ module RawPrimitiveCast (main) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkedRolesOf, coSynth, synth, wfSig)
+import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkedRolesOf, coSynth, rcoSynth, synth, wfSig)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
-import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
+import DHCore.Dep.Typing (Entry (ECoer, ECoerR), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import DHCoreHost.Prim (bigNatLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (isPrefixOf)
@@ -170,8 +170,10 @@ checkCasts flags = do
         Just ws -> do
             let cr = checkedRolesOf [] ws
                 good = [ECoer (TPrim PWord) (TPrim PChar)]
-                bad = [ECoer (TPrim PInt) (TPrim PChar)]
+                badNom = [ECoer (TPrim PInt) (TPrim PChar)]
+                badRep = [ECoerR (TPrim PInt) (TPrim PChar)]
                 given = CoVar Zero
+                givenRep = RCoVar Zero
                 word = ELit (wordLit 7)
                 intValue = ELit (intLit (-7))
             case coSynth [] cr good given of
@@ -179,11 +181,21 @@ checkCasts flags = do
                 _ -> fail "assumedRep: the checker lost a well-kinded local coercion"
             unless (isJust (synth [] cr good (ECast word given)) && isJust (synth [] cr good (ECastR word (RCoSub given)))) $
                 fail "assumedRep: the checker rejected a cast between equal representations"
+            -- Heterogeneous nominal equality binders are well formed (Pico Prop_Equality),
+            -- but term casts still require matching runtime representations.
+            case coSynth [] cr badNom given of
+                Just (CoSynth (TPrim PInt) (TPrim PChar) _) -> pure ()
+                _ -> fail "assumedRep: the checker lost a heterogeneous nominal equality assumption"
             unless
-                ( isNothing (coSynth [] cr bad given)
-                    && isNothing (synth [] cr bad (ECast intValue given))
-                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))
+                ( isNothing (synth [] cr badNom (ECast intValue given))
+                    && isNothing (synth [] cr badNom (ECastR intValue (RCoSub given)))
                 )
-                $ fail "assumedRep: the checker accepted an ill-kinded local coercion"
+                $ fail "assumedRep: the checker accepted a cast across distinct runtime representations"
+            -- Representational primitive assumptions still require matching runtime representations.
+            unless
+                ( isNothing (rcoSynth [] cr badRep givenRep)
+                    && isNothing (synth [] cr badRep (ECastR intValue givenRep))
+                )
+                $ fail "assumedRep: the checker accepted an ill-kinded local representational coercion"
         Nothing -> fail "assumedRep: the empty signature is ill formed"
     putStrLn "PASS raw primitive cast, mismatched operand, and representation change"

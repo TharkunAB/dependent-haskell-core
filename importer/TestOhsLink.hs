@@ -36,9 +36,11 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
+    RCo (..),
     RetVis (..),
     SlotTag (..),
     Ty (..),
@@ -670,7 +672,7 @@ testSyntheticTamper = do
     expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
 
--- | Test 7: The reader rejects format-1, format-3, and format-4 artifacts and asks for a new export.
+-- | Test 7: The reader rejects format-1 through format-6 artifacts and round-trips v7 nodes.
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
@@ -681,7 +683,8 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 3)) "format-3 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 4)) "format-4 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 5)) "format-5 artifact must be rejected with a re-export hint"
-    -- Roundtrip test for v6 nodes: KCoFun, TCApp, CoCApp, CoCoArr.
+    expectLeftWith "re-export" (decodeOhs (withVer 6)) "format-6 artifact must be rejected with a re-export hint"
+    -- Roundtrip test for v7 nodes: KCo, CoKindDom, CoAllD, RCoAllD, TCast, CoGReflFun, plus KCoFun/TCApp/CoCApp/CoCoArr.
     let kCo = KCoFun TMatchability TMatchability KType
         tyCApp = TAll uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
         coCAppExpr =
@@ -696,19 +699,59 @@ testOldFormat = do
             ELam
                 tyCoArr
                 (ECast (EVar n0) (CoCoArr (CoRefl TMatchability) (CoRefl TMatchability) (CoRefl TMatchability)))
-    v6Mod <-
+        kFun = KFun (TTm (EMatch Matchable)) (KTy TMatchability) KType
+        kcoFun =
+            KCoTrans
+                (KCoFunK (CoRefl (TTm (EMatch Matchable))) (KCoTy (CoRefl TMatchability)) (KCoRefl KType))
+                (KCoSym (KCoRefl kFun))
+        kcoCo = KCoCoFun (CoRefl TMatchability) (CoRefl TMatchability) (KCoRefl KType)
+        tyAllIdx = TAll uFlag (KTy TMatchability) TMatchability
+        kcoAllDom = KCoAllDom (RCoRefl tyAllIdx)
+        coAllDExpr =
+            ELam
+                (TAll uFlag kFun TMatchability)
+                (ECast (EVar n0) (CoAllD (CoRefl uFlag) kcoFun (CoRefl TMatchability)))
+        rcoAllDExpr =
+            ELam
+                (TAll uFlag kCo TMatchability)
+                (ECastR (EVar n0) (RCoAllD (CoRefl uFlag) kcoCo (RCoRefl TMatchability)))
+        kindDomExpr =
+            ELam
+                TMatchability
+                (ECast (EVar n0) (CoKindDom kcoAllDom))
+        greflFunExpr =
+            ETLam
+                kFun
+                ( ELam
+                    (TApp (TVar n0) (TTm (EMatch Matchable)))
+                    (ECast (EVar n0) (CoApp (CoGReflFun (TVar n1) kcoFun) (CoRefl (TTm (EMatch Matchable)))))
+                )
+        tyGReflFun =
+            TAll
+                uFlag
+                kFun
+                ( TArr
+                    uFlag
+                    (TApp (TVar n0) (TTm (EMatch Matchable)))
+                    (TApp (TCast (TVar n0) kcoFun) (TTm (EMatch Matchable)))
+                )
+    v7Mod <-
         mkMod
-            "V6Nodes"
+            "V7Nodes"
             []
             []
             []
-            [ mkBind "V6Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
-            , mkBind "V6Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
+            [ mkBind "V7Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V7Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
+            , mkBind "V7Nodes" "allDId" OhsVerified (Just (TArr uFlag (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
+            , mkBind "V7Nodes" "rallDId" OhsVerified (Just (TArr uFlag (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
+            , mkBind "V7Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMatchability TMatchability)) (Just kindDomExpr)
+            , mkBind "V7Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
             ]
-    v6Rt <- expectRight (decodeOhs (encodeOhs v6Mod)) "v6 round-trip decode"
-    expect (v6Rt == v6Mod && tyCApp == tyCApp) "v6 round-trip mismatch"
-    _ <- expectRight (checkLinkedOhs True True False [] v6Rt) "v6 kernel check"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5 and round-trips v6 KCoFun/TCApp/CoCApp/CoCoArr"
+    v7Rt <- expectRight (decodeOhs (encodeOhs v7Mod)) "v7 round-trip decode"
+    expect (v7Rt == v7Mod && tyCApp == tyCApp) "v7 round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v7Rt) "v7 kernel check"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6 and round-trips v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
@@ -1182,7 +1225,7 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v6)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v7)"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect

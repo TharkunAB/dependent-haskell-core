@@ -16,6 +16,7 @@ module DHCore.Dep.EraseCoerFree (
     coerNoVarWfKind,
     coerNoVarKind,
     coerNoVarTy,
+    coerUnusedWfKind,
     coerUnusedKind,
 ) where
 
@@ -560,6 +561,17 @@ coerNoVarAltsR sig c ca (AltsRCons _ dalt rest) = NVCons (coerNoVarTy sig c ca d
 coerNoVarLitBranches :: foreach (sig :: Sig) (c :: Nat) -> CoerAt g c -> LitBranches sig g ks es t -> NoVarUs c (eraseEs es)
 coerNoVarLitBranches _ _ _ LBNil = NVNil
 coerNoVarLitBranches sig c ca (LBCons de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarLitBranches sig c ca rest)
+
+{- | Substituting any erased term at a coercion variable index @c@ into a
+well-formed kind shifted at @Succ c@ leaves the erasure unchanged.
+-}
+coerUnusedWfKind ::
+    forall g k u.
+    foreach (sig :: Sig) (c :: Nat) ->
+    CoerAt g c ->
+    WfKind sig g k ->
+    substU c u (shiftU (Succ c) (eraseKind k)) :~: eraseKind k
+coerUnusedWfKind sig c ca wk = substShiftSuccNoVar @u c (coerNoVarWfKind sig c ca wk)
 
 {- | Substituting any erased term at a coercion variable index @c@ into a
 well-kinded type shifted at @Succ c@ leaves the erasure unchanged.

@@ -40,7 +40,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -904,10 +904,20 @@ shiftByTy k c (TFam f args) = TFam f (map (shiftByTy k c) args)
 shiftByTy _ _ (TCon d) = TCon d
 shiftByTy _ _ (TPrim p) = TPrim p
 shiftByTy k c (TApp f a) = TApp (shiftByTy k c f) (shiftByTy k c a)
-shiftByTy k c (TCast t rco) = TCast (shiftByTy k c t) (shiftByRCo k c rco)
+shiftByTy k c (TCast t kco) = TCast (shiftByTy k c t) (shiftByKCo k c kco)
 shiftByTy k c (TCApp f co) = TCApp (shiftByTy k c f) (shiftByCo k c co)
 shiftByTy k c (TPro d i ts fs) = TPro d i (map (shiftByTy k c) ts) (map (shiftByTy k c) fs)
 shiftByTy k c (TTm e) = TTm (shiftByE k c e)
+
+-- | Shift a kind coercion by @k@ binders at cutoff @c@.
+shiftByKCo :: Int -> Int -> KCo -> KCo
+shiftByKCo k c (KCoRefl kind) = KCoRefl (shiftByKind k c kind)
+shiftByKCo k c (KCoSym kco) = KCoSym (shiftByKCo k c kco)
+shiftByKCo k c (KCoTrans k1 k2) = KCoTrans (shiftByKCo k c k1) (shiftByKCo k c k2)
+shiftByKCo k c (KCoTy co) = KCoTy (shiftByCo k c co)
+shiftByKCo k c (KCoFunK cm k1 k2) = KCoFunK (shiftByCo k c cm) (shiftByKCo k c k1) (shiftByKCo k (c + 1) k2)
+shiftByKCo k c (KCoCoFun e1 e2 kb) = KCoCoFun (shiftByCo k c e1) (shiftByCo k c e2) (shiftByKCo k (c + 1) kb)
+shiftByKCo k c (KCoAllDom rco) = KCoAllDom (shiftByRCo k c rco)
 
 -- | Shift a nominal coercion by @k@ binders at cutoff @c@.
 shiftByCo :: Int -> Int -> Co -> Co
@@ -931,12 +941,10 @@ shiftByCo k c (CoCall f ks) = CoCall (shiftByE k c f) (map (shiftByCo k c) ks)
 shiftByCo k c (CoFieldR j n xs kos es rco) = CoFieldR j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByRCo k c rco)
 shiftByCo k c (CoCoArrL rco) = CoCoArrL (shiftByRCo k c rco)
 shiftByCo k c (CoCoArrR rco) = CoCoArrR (shiftByRCo k c rco)
-shiftByCo k c (CoAllDom rco) = CoAllDom (shiftByRCo k c rco)
+shiftByCo k c (CoKindDom kco) = CoKindDom (shiftByKCo k c kco)
 shiftByCo k c (CoArr mf c1 c2) = CoArr (shiftByTy k c mf) (shiftByCo k c c1) (shiftByCo k c c2)
-shiftByCo k c (CoAllFunBody mf fc a b r) = CoAllFunBody (shiftByTy k c mf) (shiftByCo k c fc) (shiftByKind k c a) (shiftByKind k (c + 1) b) (shiftByTy k (c + 1) r)
-shiftByCo k c (CoAllIndexDom mf m dc r) = CoAllIndexDom (shiftByTy k c mf) (shiftByTy k c m) (shiftByCo k c dc) (shiftByTy k c r)
-shiftByCo k c (CoAllFunFlag mf fc a b r) = CoAllFunFlag (shiftByTy k c mf) (shiftByCo k c fc) (shiftByKind k c a) (shiftByKind k (c + 1) b) (shiftByTy k (c + 1) r)
 shiftByCo k c (CoAll mf ka co) = CoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoAllD cm kco co) = CoAllD (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByCo k (c + 1) co)
 shiftByCo k c (CoExists flag co) = CoExists flag (shiftByCo k c co)
 shiftByCo k c (CoPi vl vr a co) = CoPi vl vr (shiftByTy k c a) (shiftByCo k (c + 1) co)
 shiftByCo k c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftByCo k c c1) (shiftByCo k (c + 1) c2)
@@ -947,7 +955,7 @@ shiftByCo k c (CoCod co) = CoCod (shiftByCo k c co)
 shiftByCo k c (CoInst co arg) = CoInst (shiftByCo k c co) (shiftByCo k c arg)
 shiftByCo k c (CoInstR co arg) = CoInstR (shiftByCo k c co) (shiftByCo k c arg)
 shiftByCo k c (CoCoInst co c1 c2) = CoCoInst (shiftByCo k c co) (shiftByCo k c c1) (shiftByCo k c c2)
-shiftByCo k c (CoGReflFun t co) = CoGReflFun (shiftByTy k c t) (shiftByRCo k c co)
+shiftByCo k c (CoGReflFun t kco) = CoGReflFun (shiftByTy k c t) (shiftByKCo k c kco)
 shiftByCo k c (CoGRefl t co) = CoGRefl (shiftByTy k c t) (shiftByCo k c co)
 
 -- | Shift a representational coercion by @k@ binders at cutoff @c@.
@@ -960,6 +968,7 @@ shiftByRCo k c (RCoSub co) = RCoSub (shiftByCo k c co)
 shiftByRCo k c (RCoNew d ts) = RCoNew d (map (shiftByTy k c) ts)
 shiftByRCo k c (RCoArr mf r1 r2) = RCoArr (shiftByTy k c mf) (shiftByRCo k c r1) (shiftByRCo k c r2)
 shiftByRCo k c (RCoAll mf ka r) = RCoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoAllD cm kco r) = RCoAllD (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByRCo k (c + 1) r)
 shiftByRCo k c (RCoReplay a b orig cur) = RCoReplay (shiftByTy k c a) (shiftByTy k c b) (shiftByE k c orig) (shiftByE k c cur)
 shiftByRCo k c (RCoPackPush l r p co) = RCoPackPush (shiftByTy k c l) (shiftByTy k c r) (shiftByE k c p) (shiftByRCo k c co)
 shiftByRCo k c (RCoExists flag r) = RCoExists flag (shiftByRCo k c r)
@@ -4034,17 +4043,15 @@ trKind' env k
         R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind' env k1 <*> trKind' (BAnon : env) k2
         R.FunTy R.FTF_C_T _ _ cty k2
             | Just (l, r) <- eqSides cty -> do
-                k1 <- trKind env (typeKind l)
-                k2' <- trKind env (typeKind r)
-                unless (k1 == k2') $ failM ("heterogeneous equation in a kind: " ++ pp k)
+                _ <- trKind env (typeKind l)
+                _ <- trKind env (typeKind r)
                 KCoFun <$> trTy env l <*> trTy env r <*> trKind' (BAnon : env) k2
         R.ForAllTy m (Bndr v _) k2
             | not (isCoVar v) -> KFun <$> trMatchFlag env m <*> trKind' env (tyVarKind v) <*> trKind' (BVar v : env) k2
             | isCoVar v
             , Just (l, r) <- eqSides (varType v) -> do
-                k1 <- trKind env (typeKind l)
-                k2' <- trKind env (typeKind r)
-                unless (k1 == k2') $ failM ("heterogeneous coercion forall in a kind: " ++ pp k)
+                _ <- trKind env (typeKind l)
+                _ <- trKind env (typeKind r)
                 KCoFun <$> trTy env l <*> trTy env r <*> trKind' (BVar v : env) k2
         R.DepFunTy Var.DepFunVisible b k2 -> do
             checkRetType Var.DepFunVisible b k2
@@ -4123,9 +4130,8 @@ trTy' env t = case t of
         , Just (l, rt) <- eqSides a -> do
             flag <- trMatchFlag env m
             unless (flag == unmatchableTy) $ failM ("matchable constraint arrow: " ++ pp t)
-            k1 <- trKind env (typeKind l)
-            k2 <- trKind env (typeKind rt)
-            unless (k1 == k2) $ failM ("heterogeneous equation: " ++ pp t)
+            _ <- trKind env (typeKind l)
+            _ <- trKind env (typeKind rt)
             TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
         | (af == R.FTF_C_T || af == R.FTF_C_C)
         , Just (R.Representational, l, rt) <- getEqPredTys_maybe a -> do
@@ -4147,9 +4153,8 @@ trTy' env t = case t of
         , Just (l, r) <- eqSides (varType v) -> do
             flag <- trMatchFlag env m
             unless (flag == unmatchableTy) $ failM ("matchable coercion forall: " ++ pp t)
-            k1 <- trKind env (typeKind l)
-            k2 <- trKind env (typeKind r)
-            unless (k1 == k2) $ failM ("heterogeneous coercion forall: " ++ pp t)
+            _ <- trKind env (typeKind l)
+            _ <- trKind env (typeKind r)
             TCoArr <$> trTy env l <*> trTy env r <*> trTy (BVar v : env) body
     R.ForAllTy m (Bndr v _) body
         | isCoVar v
@@ -4218,7 +4223,7 @@ trTy' env t = case t of
             callTy env t
         | coercionRole co == R.Nominal
         , isTypeRetGhcKind (typeKind inner) ->
-            TCast <$> trTy env inner <*> trFunWitnessCast env inner co
+            TCast <$> trTy env inner <*> trKindCo env co
     _ -> failM ("unsupported type: " ++ pp t)
   where
     var v | Just (_, BUnitJoin _) <- bndOf v env = failM "unboxed-unit join in a type"
@@ -4631,9 +4636,8 @@ trThetaSlot dc kSubst env p0 = do
     let p = TySubst.substTy kSubst p0
     case getEqPredTys_maybe p of
         Just (R.Nominal, l, r) -> do
-            k1 <- trKind env (TySubst.substTy kSubst (typeKind l))
-            k2 <- trKind env (TySubst.substTy kSubst (typeKind r))
-            unless (k1 == k2) $ failM ("heterogeneous equation in a constructor: " ++ pp dc)
+            _ <- trKind env (TySubst.substTy kSubst (typeKind l))
+            _ <- trKind env (TySubst.substTy kSubst (typeKind r))
             l' <- trTy env l
             r' <- trTy env r
             pure (SEq (MkEqn l' r'))
@@ -4713,9 +4717,8 @@ trEqSpecMasked :: DataCon -> TySubst.Subst -> [Bnd] -> EqSpec -> M Eqn
 trEqSpecMasked dc kSubst env eq = do
     let lhsGhc = TySubst.substTy kSubst (R.TyVarTy (eqSpecTyVar eq))
         rhsGhc = TySubst.substTy kSubst (eqSpecType eq)
-    k1 <- trKind env (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
-    k2 <- trKind env (TySubst.substTy kSubst (typeKind rhsGhc))
-    unless (k1 == k2) $ failM ("heterogeneous equation in a constructor: " ++ pp dc)
+    _ <- trKind env (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
+    _ <- trKind env (TySubst.substTy kSubst (typeKind rhsGhc))
     l <- trTy env lhsGhc
     r <- trTy env rhsGhc
     pure (MkEqn l r)
@@ -4844,110 +4847,193 @@ trRetDomain env vr b d body co = do
             Just proof -> pure (domain, Just proof)
             Nothing -> failM ("unsupported simplification of retained function endpoint: " ++ pp co)
 
--- | The supported changes to an ordinary nominal function-kind coercion.
-data FunKindChange = FunFlag Co Kind Kind | IndexDomain Ty Co
+-- | Extract the left and right nominal endpoint coercions from a nominal equality-predicate coercion.
+splitNomEqPredCo :: [Bnd] -> R.Coercion -> M (Co, Co)
+splitNomEqPredCo env co = do
+    unless (coercionRole co == R.Nominal) $
+        failM ("non-nominal equality-predicate coercion: " ++ pp co)
+    let Pair l r = coercionKind co
+    case (eqSides l, eqSides r) of
+        (Just (l1, l2), Just _)
+            | isStrictReflNomCo co ->
+                (,) <$> (CoRefl <$> trTy env l1) <*> (CoRefl <$> trTy env l2)
+        (Just _, Just _) -> case co of
+            R.SymCo c -> do
+                (e1, e2) <- splitNomEqPredCo env c
+                pure (CoSym e1, CoSym e2)
+            R.TransCo c1 c2 -> do
+                (e1a, e2a) <- splitNomEqPredCo env c1
+                (e1b, e2b) <- splitNomEqPredCo env c2
+                let Pair _ mid1 = coercionKind c1
+                    Pair mid2 _ = coercionKind c2
+                case (eqSides mid1, eqSides mid2) of
+                    (Just (m1l, m1r), Just (m2l, m2r)) -> do
+                        b1 <- trCastBridge env m1l m2l
+                        b2 <- trCastBridge env m1r m2r
+                        let cL = maybe (CoTrans e1a e1b) (\b -> CoTrans (CoTrans e1a b) e1b) b1
+                            cR = maybe (CoTrans e2a e2b) (\b -> CoTrans (CoTrans e2a b) e2b) b2
+                        pure (cL, cR)
+                    _ -> failM ("malformed equality-predicate transitivity: " ++ pp co)
+            R.TyConAppCo R.Nominal _ [_, _, c1, c2]
+                | coercionRole c1 == R.Nominal && coercionRole c2 == R.Nominal ->
+                    (,) <$> trCo env c1 <*> trCo env c2
+            _ -> failM ("unsupported equality-predicate coercion: " ++ pp co)
+        _ -> failM ("expected nominal equality-predicate endpoints: " ++ pp co)
 
--- | Place a kind conversion under a constant lifted body.
-constantForAll :: FunKindChange -> Ty -> Ty -> Co
-constantForAll (FunFlag fc a b) mf r = CoAllFunFlag mf fc a b r
-constantForAll (IndexDomain m dc) mf r = CoAllIndexDom mf m dc r
+-- | Project a nominal coercion between index types from a 'KCo' between 'KTy' kinds.
+mkCoKindDom :: KCo -> Co
+mkCoKindDom (KCoRefl (KTy t)) = CoRefl t
+mkCoKindDom (KCoTy c) = c
+mkCoKindDom (KCoSym k) = CoSym (mkCoKindDom k)
+mkCoKindDom (KCoTrans k1 k2) = CoTrans (mkCoKindDom k1) (mkCoKindDom k2)
+mkCoKindDom k = CoKindDom k
 
-{- Note [Factoring a function-kind ForAllCo]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The body coercion lives under the source binder. First lift that coercion
-at the old kind. Then change the binder kind at the intermediate right
-body. Only the second link requires a nominal coercion when the enclosing
-ForAllCo is representational. The kernel checks the composed evidence.
--}
-trFunForAll :: [Bnd] -> R.Role -> R.Coercion -> Var -> R.Coercion -> R.Coercion -> R.Coercion -> M (Ty, Kind, Co)
-trFunForAll env role whole tv mf kindCo bodyCo = do
-    let Pair left right = coercionKind kindCo
-        Pair oldBody newBody = coercionKind bodyCo
-        Pair source target = coercionKind whole
-        inner = BVar tv : env
-    unless (coercionRole bodyCo == role) $ failM "wrong body role in function-kind forall"
-    unless (isTyVar tv && tyVarKind tv `eqType` left) $
-        failM "function-kind forall requires a type variable at the source kind"
-    flag <- trMatchFlagCo env mf
-    change <- trFunKindChange env kindCo
-    oldKind <- trKind env left
-    newKind <- trKind env right
-    lhs <- trLiftedTy env source
-    rhs <- trLiftedTy env target
-    l <- trLiftedTy inner oldBody
-    r <- trLiftedTy inner newBody
-    case source of
-        R.ForAllTy q binder _ -> do
-            middle <- trLiftedTy env (R.ForAllTy q binder newBody)
-            unless (lhs == TAll flag oldKind l && middle == TAll flag oldKind r) $
-                failM "function-kind forall has incompatible source or intermediate endpoints"
-        _ -> failM "function-kind conversion without a quantified source"
-    suffix <- case change of
-        IndexDomain{}
-            | not (isReflCo bodyCo) || tv `elemVarSet` tyCoVarsOfType newBody ->
-                failM "a changed index domain requires a constant reflexive forall body"
-        _ | not (tv `elemVarSet` tyCoVarsOfType newBody) -> do
-            outer <- trLiftedTy env newBody
-            unless (rhs == TAll flag newKind (shiftTy 0 outer)) $
-                failM "function-kind forall has an incompatible constant target"
-            pure (constantForAll change flag outer)
-        FunFlag fc a b -> do
-            let gamma = RCoSub (constantForAll change flag TMatchability)
-                binder = TCast (TVar 0) (shiftRCo 0 gamma)
-                adjusted = instTy (shiftTy 1 r) binder
-                forward = CoAllFunBody flag fc a b r
-                raw = TAll flag newKind adjusted
-            if raw == rhs
-                then pure forward
-                else case bridgeCastTy raw rhs of
-                    Just bridge -> pure (CoTrans forward bridge)
-                    Nothing -> failM ("unsupported simplification of the adjusted forall body: " ++ pp whole)
-        IndexDomain{} -> failM "a changed index domain requires a constant reflexive forall body"
-    pure (flag, oldKind, suffix)
+-- | Translate a 'R.MCoercionN' kind coercion given the source GHC kind.
+trMKindCo :: [Bnd] -> R.Type -> R.MCoercionN -> M KCo
+trMKindCo env srcKind R.MRefl = KCoRefl <$> trKind env srcKind
+trMKindCo env srcKind (R.MCo kc)
+    | isStrictReflNomCo kc = do
+        let Pair kl _ = coercionKind kc
+        unless (kl `eqType` srcKind) $
+            failM ("mismatched reflexive kind coercion: " ++ pp kc)
+        KCoRefl <$> trKind env srcKind
+    | otherwise = trKindCo env kc
 
--- | A nominal function-kind conversion changes one supported component.
-trFunKindChange :: [Bnd] -> R.Coercion -> M FunKindChange
-trFunKindChange env co@(R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg result)
-    | all ((== R.Nominal) . coercionRole) [fc, mult, arg, result]
-    , isStrictReflNomCo mult
-    , isStrictReflNomCo result
-    , Pair multiplicity _ <- coercionKind mult
-    , isManyTy multiplicity
-    , Pair k1 k1' <- coercionKind arg
-    , Pair k2 _ <- coercionKind result
-    , Pair m1 m2 <- coercionKind fc
-    , typeKind m1 `eqType` matchabilityTy
-    , typeKind m2 `eqType` matchabilityTy =
-        if isStrictReflNomCo arg
-            then FunFlag <$> trCo env fc <*> trKind env k1 <*> trKind (BAnon : env) k2
+-- | Translate a nominal GHC kind coercion into a kernel 'KCo'.
+trKindCo :: [Bnd] -> R.Coercion -> M KCo
+trKindCo env co = inTypeContext (trKindCo' env co)
+
+trKindCo' :: [Bnd] -> R.Coercion -> M KCo
+trKindCo' env co = do
+    unless (coercionRole co == R.Nominal) $
+        failM ("non-nominal kind coercion: " ++ pp co)
+    case co of
+        R.Refl k -> KCoRefl <$> trKind env k
+        R.GRefl R.Nominal k R.MRefl -> KCoRefl <$> trKind env k
+        R.GRefl R.Nominal k (R.MCo kco)
+            | isStrictReflNomCo kco -> do
+                let Pair kl _ = coercionKind kco
+                unless (kl `eqType` typeKind k) $
+                    failM ("mismatched reflexive kind coercion in GRefl: " ++ pp co)
+                KCoRefl <$> trKind env k
+        R.SymCo c -> KCoSym <$> trKindCo env c
+        R.TransCo c1 c2 -> trTransKCo env c1 c2
+        R.SelCo (R.SelForAll R.SelKind) c -> KCoAllDom <$> trRCo env c
+        R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg res -> do
+            unless (all ((== R.Nominal) . coercionRole) [fc, mult, arg, res]) $
+                failM ("non-nominal component in function-kind coercion: " ++ pp co)
+            checkMultCo env mult
+            cm <- trCo env fc
+            k1 <- trKindCo env arg
+            k2 <- trKindCo (BAnon : env) res
+            pure $ case (cm, k1, k2) of
+                (CoRefl m, KCoRefl a, KCoRefl b) -> KCoRefl (KFun m a b)
+                _ -> KCoFunK cm k1 k2
+        R.FunCo R.Nominal R.FTF_C_T R.FTF_C_T fc mult arg res -> do
+            unless (all ((== R.Nominal) . coercionRole) [fc, mult, arg, res]) $
+                failM ("non-nominal component in coercion-arrow kind coercion: " ++ pp co)
+            checkMultCo env mult
+            _ <- trMatchFlagCo env fc
+            (e1, e2) <- splitNomEqPredCo env arg
+            kb <- trKindCo (BAnon : env) res
+            pure $ case (e1, e2, kb) of
+                (CoRefl l, CoRefl r, KCoRefl b) -> KCoRefl (KCoFun l r b)
+                _ -> KCoCoFun e1 e2 kb
+        R.ForAllCo tv _ _ ma kindCo bodyCo
+            | not (isCoVar tv) -> do
+                unless (coercionRole bodyCo == R.Nominal) $
+                    failM ("non-nominal body in forall kind coercion: " ++ pp co)
+                cm <- trCo env ma
+                k1 <- trMKindCo env (tyVarKind tv) kindCo
+                k2 <- trKindCo (BVar tv : env) bodyCo
+                case (cm, k1, k2) of
+                    (CoRefl m, KCoRefl a, KCoRefl b) -> pure (KCoRefl (KFun m a b))
+                    _ -> do
+                        let Pair _ target = coercionKind co
+                            Pair _ m2Ghc = coercionKind ma
+                            Pair _ b2Ghc = coercionKind bodyCo
+                        m2 <- trMatchFlag env m2Ghc
+                        ka1 <- trKind env (tyVarKind tv)
+                        ka2 <- case kindCo of
+                            R.MRefl -> pure ka1
+                            R.MCo kc -> trKind env (let Pair _ kr = coercionKind kc in kr)
+                        kb2 <- trKind (BVar tv : env) b2Ghc
+                        expected <- trKind env target
+                        let raw = KCoFunK cm k1 k2
+                            rawR = KFun m2 ka2 (adjustFunBody ka1 k1 kb2)
+                        if rawR == expected
+                            then pure raw
+                            else case bridgeCastKind rawR expected of
+                                Just br -> pure (KCoTrans raw br)
+                                Nothing -> failM ("unsupported simplification of forall kind coercion: " ++ pp co)
+            | otherwise -> do
+                unless (coercionRole bodyCo == R.Nominal) $
+                    failM ("non-nominal body in coercion-forall kind coercion: " ++ pp co)
+                _ <- trMatchFlagCo env ma
+                (e1, e2) <- case kindCo of
+                    R.MRefl -> case eqSides (varType tv) of
+                        Just (l, r) -> (,) <$> (CoRefl <$> trTy env l) <*> (CoRefl <$> trTy env r)
+                        Nothing -> failM ("unsupported coercion forall in kind: " ++ pp co)
+                    R.MCo kc -> splitNomEqPredCo env kc
+                kb <- trKindCo (BVar tv : env) bodyCo
+                pure $ case (e1, e2, kb) of
+                    (CoRefl l, CoRefl r, KCoRefl b) -> KCoRefl (KCoFun l r b)
+                    _ -> KCoCoFun e1 e2 kb
+        R.KindCo inner -> trReducibleKindCo env co inner
+        _ -> do
+            let Pair l r = coercionKind co
+            kl <- trKind env l
+            kr <- trKind env r
+            case (kl, kr) of
+                (KTy{}, KTy{}) -> KCoTy <$> trCo env co
+                _ -> failM ("unsupported kind coercion: " ++ pp co)
+
+-- | Translate reducible 'R.KindCo' forms; irreducible heterogeneous 'R.KindCo' is deferred to Slice 11c.
+trReducibleKindCo :: [Bnd] -> R.Coercion -> R.Coercion -> M KCo
+trReducibleKindCo env whole inner = case inner of
+    R.Refl t -> KCoRefl <$> trKind env (typeKind t)
+    R.GRefl _ t R.MRefl -> KCoRefl <$> trKind env (typeKind t)
+    R.GRefl _ _ (R.MCo kco) -> trKindCo env kco
+    R.SymCo c -> KCoSym <$> trReducibleKindCo env whole c
+    R.TransCo c1 c2 -> trTransKCo env (R.KindCo c1) (R.KindCo c2)
+    R.SubCo c -> trReducibleKindCo env whole c
+    _ -> do
+        case coercionRole inner of
+            R.Nominal -> do
+                _ <- trCo env inner
+                pure ()
+            R.Representational -> do
+                _ <- trRCo env inner
+                pure ()
+            R.Phantom -> pure ()
+        let Pair l r = coercionKind whole
+        kl <- trKind env l
+        kr <- trKind env r
+        if kl == kr
+            then pure (KCoRefl kl)
+            else case bridgeCastKind kl kr of
+                Just br -> pure br
+                Nothing -> failM ("irreducible KindCo (deferred to Slice 11c): " ++ pp whole)
+
+-- | Translate a nominal 'R.TransCo' between kinds, bridging cast-proof differences at the shared endpoint.
+trTransKCo :: [Bnd] -> R.Coercion -> R.Coercion -> M KCo
+trTransKCo env c1 c2 = do
+    k1 <- trKindCo env c1
+    k2 <- trKindCo env c2
+    let Pair _ mid1 = coercionKind c1
+        Pair mid2 _ = coercionKind c2
+    br <-
+        if not (hasCastTy mid1 || hasCastTy mid2)
+            then pure Nothing
             else do
-                unless (isStrictReflNomCo fc && isLiftedTypeKind k2) $
-                    failM ("unsupported function-kind conversion: " ++ pp co)
-                d1 <- trKind env k1
-                d2 <- trKind env k1'
-                case (d1, d2) of
-                    (KTy{}, KTy{}) -> IndexDomain <$> trMatchFlagCo env fc <*> trCo env arg
-                    _ -> failM ("unsupported function-kind conversion: " ++ pp co)
-trFunKindChange _ c = failM ("unsupported function-kind conversion: " ++ pp c)
-
--- | The kernel stores the scoped evidence with the witness kind on its right.
-trFunWitnessCast :: [Bnd] -> R.Type -> R.Coercion -> M RCo
-trFunWitnessCast env witness co = do
-    let Pair left right = coercionKind co
-    unless (coercionRole co == R.Nominal && typeKind witness `eqType` left) $
-        failM "function witness does not have the source kind of its nominal conversion"
-    kl <- trKind env left
-    kr <- trKind env right
-    case (kl, kr) of
-        (KFun{}, KFun{}) -> scoped co
-        (KCoFun{}, KCoFun{}) -> scoped co
-        _ -> failM "function witness conversion requires two higher kinds"
-  where
-    scoped (R.SymCo c) = RCoSym <$> scoped c
-    scoped (R.SelCo (R.SelForAll R.SelKind) c) = RCoSym <$> trRCo env c
-    scoped c = do
-        change <- trFunKindChange env c
-        pure (RCoSym (RCoSub (constantForAll change unmatchableTy TMatchability)))
+                res <- tryM $ do
+                    m1 <- trKind env mid1
+                    m2 <- trKind env mid2
+                    pure (if m1 == m2 then Nothing else bridgeCastKind m1 m2)
+                pure (either (const Nothing) id res)
+    pure $ case br of
+        Just b -> KCoTrans (KCoTrans k1 b) k2
+        Nothing -> KCoTrans k1 k2
 
 -- | Translate a nominal coercion.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -4963,8 +5049,16 @@ trCo' env co = case co of
             unless (kl `eqType` typeKind t) $
                 failM ("mismatched reflexive kind coercion in GRefl: " ++ pp co)
             CoRefl <$> trTy env t
-        | isTypeRetGhcKind (typeKind t) ->
-            CoGReflFun <$> trTy env t <*> trFunWitnessCast env t kco
+        | isTypeRetGhcKind (typeKind t) -> do
+            kt <- trTy env t
+            kc <- trKindCo env kco
+            let Pair _ r = coercionKind co
+            u2 <- trTy env r
+            let raw = CoGReflFun kt kc
+                rawR = TCast kt kc
+            pure $ case bridgeCastTy rawR u2 of
+                Just br | rawR /= u2 -> CoTrans raw br
+                _ -> raw
         | otherwise -> do
             kt <- trTy env t
             kc <- trCo env kco
@@ -4975,6 +5069,13 @@ trCo' env co = case co of
             pure $ case bridgeCastTy rawR u2 of
                 Just br | rawR /= u2 -> CoTrans raw br
                 _ -> raw
+    R.KindCo _ -> do
+        let Pair l r = coercionKind co
+        kl <- trKind env l
+        kr <- trKind env r
+        case (kl, kr) of
+            (KTy{}, KTy{}) -> mkCoKindDom <$> trKindCo env co
+            _ -> failM ("unsupported KindCo in type coercion position: " ++ pp co)
     -- GHC can relax the multiplicity of the result arrow inside a nominal DepFunCo.
     R.UnivCo{R.uco_prov = R.SubMultProv, R.uco_role = R.Nominal, R.uco_deps = R.NoUnivCoDeps, R.uco_lty = l, R.uco_rty = r}
         | isValidSubMultArrow env l r -> do
@@ -4994,17 +5095,17 @@ trCo' env co = case co of
             pure $ case (nArg, nRes) of
                 (CoRefl a, CoRefl b) -> CoRefl (TArr flag a b)
                 _ -> CoArr flag nArg nRes
-        | isStrictReflNomCo cArg && isStrictReflNomCo cRes -> do
-            checkFunCoFlags af1 af2 cArg cRes
+        | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
+        , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
+        , isJust (eqSides (let Pair l _ = coercionKind cArg in l)) -> do
             checkMultCo env mult
-            _ <- trMatchFlagCo env ma
-            _ <- trCo env cRes
-            let Pair l r = coercionKind co
-            u1 <- trTy env l
-            u2 <- trTy env r
-            if u1 == u2
-                then pure (CoRefl u1)
-                else failM ("unsupported nominal FunCo: " ++ pp co)
+            flag <- trMatchFlagCo env ma
+            unless (flag == unmatchableTy) $ failM ("matchable constraint arrow coercion: " ++ pp co)
+            (e1, e2) <- splitNomEqPredCo env cArg
+            b <- trCo (BAnon : env) cRes
+            pure $ case (e1, e2, b) of
+                (CoRefl l, CoRefl r, CoRefl body) -> CoRefl (TCoArr l r body)
+                _ -> CoCoArr e1 e2 b
     R.SelCo (R.SelTyCon k R.Nominal) c
         | Just cNom <- unSubNomCo c -> do
             k' <- selTyConIndex c k
@@ -5030,7 +5131,7 @@ trCo' env co = case co of
                     k1 <- trKind env (tyVarKind v1)
                     k2 <- trKind env (tyVarKind v2)
                     case (k1, k2) of
-                        (KTy{}, KTy{}) -> CoAllDom <$> trRCo env c
+                        (KTy{}, KTy{}) -> CoKindDom . KCoAllDom <$> trRCo env c
                         _ -> failM ("unsupported forall kind selection: " ++ pp co)
             _ -> failM ("unsupported forall kind selection: " ++ pp co)
     -- The kernel has no multiplicity coercion. See Slice 11i.
@@ -5069,54 +5170,71 @@ trCo' env co = case co of
     endpoints to 'CoRefl' or 'RCoRefl'. Never short-circuit with 'isReflexiveCo'.
     -}
     R.ForAllCo tv _ _ ma kindCo bodyCo -> do
-        unless (coercionRole bodyCo == R.Nominal) $ failM "wrong body role in function-kind forall"
-        flag <- trMatchFlagCo env ma
+        unless (coercionRole bodyCo == R.Nominal) $ failM "wrong body role in nominal forall"
         if not (isCoVar tv)
-            then case kindCo of
-                R.MRefl -> do
-                    k <- trKind env (tyVarKind tv)
-                    body <- trCo (BVar tv : env) bodyCo
-                    pure $ case body of
-                        CoRefl b -> CoRefl (TAll flag k b)
-                        _ -> CoAll flag k body
-                R.MCo kco
-                    | isStrictReflNomCo kco -> do
-                        let Pair kl _ = coercionKind kco
-                        unless (kl `eqType` tyVarKind tv) $
-                            failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
-                        k <- trKind env (tyVarKind tv)
-                        body <- trCo (BVar tv : env) bodyCo
+            then do
+                cm <- trCo env ma
+                kco <- trMKindCo env (tyVarKind tv) kindCo
+                body <- trCo (BVar tv : env) bodyCo
+                case (cm, kco) of
+                    (CoRefl flag, KCoRefl k) ->
                         pure $ case body of
                             CoRefl b -> CoRefl (TAll flag k b)
                             _ -> CoAll flag k body
-                    | otherwise -> do
-                        (outer, k, suffix) <- trFunForAll env R.Nominal co tv ma kco bodyCo
-                        body <- trCo (BVar tv : env) bodyCo
-                        pure $ case body of
-                            CoRefl _ -> suffix
-                            _ -> CoTrans (CoAll outer k body) suffix
-            else case kindCo of
-                R.MRefl -> do
-                    body <- trCo (BVar tv : env) bodyCo
-                    let Pair l r = coercionKind co
-                    u1 <- trTy env l
-                    u2 <- trTy env r
-                    case body of
-                        CoRefl _ | u1 == u2 -> pure (CoRefl u1)
-                        _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
-                R.MCo kco
-                    | isStrictReflNomCo kco -> do
-                        let Pair kl _ = coercionKind kco
-                        unless (kl `eqType` varType tv) $
-                            failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
-                        body <- trCo (BVar tv : env) bodyCo
-                        let Pair l r = coercionKind co
-                        u1 <- trTy env l
-                        u2 <- trTy env r
-                        case body of
-                            CoRefl _ | u1 == u2 -> pure (CoRefl u1)
+                    _ -> do
+                        let Pair _ target = coercionKind co
+                            Pair _ m2Ghc = coercionKind ma
+                            Pair _ b2Ghc = coercionKind bodyCo
+                        m2 <- trMatchFlag env m2Ghc
+                        k1 <- trKind env (tyVarKind tv)
+                        k2 <- case kindCo of
+                            R.MRefl -> pure k1
+                            R.MCo kc -> trKind env (let Pair _ kr = coercionKind kc in kr)
+                        b2 <- trLiftedTy (BVar tv : env) b2Ghc
+                        expected <- trLiftedTy env target
+                        let raw = CoAllD cm kco body
+                            rawR = TAll m2 k2 (adjustAllBody k1 kco b2)
+                        if rawR == expected
+                            then pure raw
+                            else case bridgeCastTy rawR expected of
+                                Just br -> pure (CoTrans raw br)
+                                Nothing -> failM ("unsupported simplification of ForAllCo endpoint: " ++ pp co)
+            else do
+                flag <- trMatchFlagCo env ma
+                unless (flag == unmatchableTy) $ failM ("matchable coercion forall: " ++ pp co)
+                body <- trCo (BVar tv : env) bodyCo
+                let Pair l r = coercionKind co
+                u1 <- trTy env l
+                u2 <- trTy env r
+                case (kindCo, body) of
+                    (R.MRefl, CoRefl _) | u1 == u2 -> pure (CoRefl u1)
+                    (R.MCo kc, CoRefl _)
+                        | isStrictReflNomCo kc -> do
+                            let Pair kl _ = coercionKind kc
+                            unless (kl `eqType` varType tv) $
+                                failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
+                            if u1 == u2
+                                then pure (CoRefl u1)
+                                else failM ("unsupported nominal ForAllCo: " ++ pp co)
+                    _ -> do
+                        (e1, e2) <- case kindCo of
+                            R.MRefl -> case eqSides (varType tv) of
+                                Just (t1, t2) -> (,) <$> (CoRefl <$> trTy env t1) <*> (CoRefl <$> trTy env t2)
+                                Nothing -> failM ("unsupported nominal ForAllCo: " ++ pp co)
+                            R.MCo kc -> splitNomEqPredCo env kc
+                        let raw = CoCoArr e1 e2 body
+                            Pair _ b2Ghc = coercionKind bodyCo
+                        b2 <- trLiftedTy (BVar tv : env) b2Ghc
+                        case u2 of
+                            TCoArr t2 s2 _ -> do
+                                let eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
+                                    rawR = TCoArr t2 s2 (instCo (shiftTy (Succ Zero) b2) eta)
+                                if rawR == u2
+                                    then pure raw
+                                    else case bridgeCastTy rawR u2 of
+                                        Just br -> pure (CoTrans raw br)
+                                        Nothing -> failM ("unsupported nominal ForAllCo: " ++ pp co)
                             _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
-                _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
     R.AxiomCo rule@(BuiltInRule name _ _ _) args
         | name == fst classAppCongRule -> case args of
             [headCo, argumentCo]
@@ -5171,11 +5289,6 @@ trCo' env co = case co of
                 then do
                     let Pair leftArg rightArg = coercionKind c2
                         Pair left right = coercionKind co
-                    case (coreFullView (typeKind leftHead), coreFullView (typeKind rightHead)) of
-                        (R.FunTy _ _ _ a _, R.FunTy _ _ _ b _)
-                            | not (a `eqType` b) ->
-                                failM "application through a changed function-kind domain"
-                        _ -> pure ()
                     rawLeft <- TApp <$> trTy env leftHead <*> trTy env leftArg
                     rawRight <- TApp <$> trTy env rightHead <*> trTy env rightArg
                     l <- trTy env left
@@ -5663,6 +5776,17 @@ bridgeCastTy (TPi vl a1 b1) (TPi vr a2 b2)
                 pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi vr vr a2 cFix))
 bridgeCastTy (TAll m1 k1 b1) (TAll m2 k2 b2)
     | m1 == m2 && k1 == k2 = CoAll m1 k1 <$> bridgeCastTy b1 b2
+    | otherwise = do
+        cm <- bridgeCastTy m1 m2
+        kco <- bridgeCastKind k1 k2
+        let b2At1 = case kco of
+                KCoRefl _ -> b2
+                _ -> instTy (shiftTy (Succ Zero) b2) (castKindVar k2 (KCoSym kco))
+        cb <- bridgeCastTy b1 b2At1
+        let cAll = CoAllD cm kco cb
+            b2After = adjustAllBody k1 kco b2At1
+        cFix <- bridgeCastTy b2After b2
+        pure (if b2After == b2 then cAll else CoTrans cAll (CoAll m2 k2 cFix))
 bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
     | f1 == f2 && k1 == k2 = CoExists f1 . CoAll unmatchableTy k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TFam f1 as1) (TFam f2 as2)
@@ -5671,7 +5795,8 @@ bridgeCastTy (TFam f1 as1) (TFam f2 as2)
 bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
     | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
         CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
-bridgeCastTy (TApp f _) (TApp g _) | indexDomainHead f || indexDomainHead g = Nothing
+bridgeCastTy (TCApp f1 c1) (TCApp f2 c2) =
+    CoCApp <$> bridgeCastTy f1 f2 <*> pure c1 <*> pure c2
 bridgeCastTy t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2) of
     (IsConSpine d1 ts1, IsConSpine d2 ts2)
         | d1 == d2 && length ts1 == length ts2 ->
@@ -5722,18 +5847,37 @@ composeBridges False False True g1 _ g2 = CoTrans (CoSym g1) g2
 composeBridges False False False g1 baseCo g2 = CoTrans (CoSym g1) (CoTrans baseCo g2)
 composeBridges True True _ _ baseCo _ = baseCo
 
--- | Strip nested higher-kinded 'TCast' layers, returning base and inner-to-outer coercions.
-stripFunCastTys :: Ty -> (Ty, [RCo])
+-- | Bridge two translated kinds that differ only by cast-proof irrelevance.
+bridgeCastKind :: Kind -> Kind -> Maybe KCo
+bridgeCastKind k1 k2
+    | k1 == k2 = Just (KCoRefl k1)
+bridgeCastKind (KTy a1) (KTy a2) = KCoTy <$> bridgeCastTy a1 a2
+bridgeCastKind (KFun m1 a1 b1) (KFun m2 a2 b2) = do
+    cm <- bridgeCastTy m1 m2
+    ka <- bridgeCastKind a1 a2
+    if a1 == a2
+        then KCoFunK cm (KCoRefl a1) <$> bridgeCastKind b1 b2
+        else do
+            let b2At1 = instKind (shiftKind (Succ Zero) b2) (castKindVar a2 (KCoSym ka))
+            kb <- bridgeCastKind b1 b2At1
+            let kFun = KCoFunK cm ka kb
+                b2After = adjustFunBody a1 ka b2At1
+            kFix <- bridgeCastKind b2After b2
+            pure (if b2After == b2 then kFun else KCoTrans kFun (KCoFunK (CoRefl m2) (KCoRefl a2) kFix))
+bridgeCastKind _ _ = Nothing
+
+-- | Strip nested higher-kinded 'TCast' layers, returning base and inner-to-outer kind coercions.
+stripFunCastTys :: Ty -> (Ty, [KCo])
 stripFunCastTys = go []
   where
-    go acc (TCast h scoped) = go (scoped : acc) h
+    go acc (TCast h kco) = go (kco : acc) h
     go acc t = (t, acc)
 
--- | Chain 'CoGReflFun' over a list of inner-to-outer function-kind coercions starting at @base@.
-chainGReflFun :: Ty -> [RCo] -> Co
+-- | Chain 'CoGReflFun' over a list of inner-to-outer kind coercions starting at @base@.
+chainGReflFun :: Ty -> [KCo] -> Co
 chainGReflFun base [] = CoRefl base
-chainGReflFun base [s] = CoGReflFun base s
-chainGReflFun base (s : ss) = CoTrans (CoGReflFun base s) (chainGReflFun (TCast base s) ss)
+chainGReflFun base [kco] = CoGReflFun base kco
+chainGReflFun base (kco : kcos) = CoTrans (CoGReflFun base kco) (chainGReflFun (TCast base kco) kcos)
 
 -- | Whether a GHC type contains a 'R.CastTy' node after expanding synonyms.
 hasCastTy :: R.Type -> Bool
@@ -5793,15 +5937,6 @@ trRTransCo env c1 c2 = do
     pure $ case br of
         Just b -> RCoTrans (RCoTrans k1 (RCoSub b)) k2
         Nothing -> RCoTrans k1 k2
-
--- | A direct index-domain conversion supports a constant payload at this stage.
-indexDomainHead :: Ty -> Bool
-indexDomainHead (TCast _ scoped) = changed scoped
-  where
-    changed (RCoSym c) = changed c
-    changed (RCoSub CoAllIndexDom{}) = True
-    changed _ = False
-indexDomainHead _ = False
 
 -- | Strip nested nominal casts from a value-kinded kernel type, returning base and inner-to-outer coercions.
 stripCastTys :: Ty -> (Ty, [Co])
@@ -5941,31 +6076,35 @@ trRCo' env co = case co of
                 (RCoRefl a, RCoRefl b) -> RCoRefl (TArr flag a b)
                 _ -> RCoArr flag rArg rRes
     R.ForAllCo tv _ _ ma kindCo bodyCo
-        | not (isCoVar tv) -> case kindCo of
-            R.MRefl -> do
-                flag <- trMatchFlagCo env ma
-                k <- trKind env (tyVarKind tv)
-                body <- trRCo (BVar tv : env) bodyCo
-                pure $ case body of
-                    RCoRefl b -> RCoRefl (TAll flag k b)
-                    _ -> RCoAll flag k body
-            R.MCo kco
-                | isStrictReflNomCo kco -> do
-                    let Pair kl _ = coercionKind kco
-                    unless (kl `eqType` tyVarKind tv) $
-                        failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
-                    flag <- trMatchFlagCo env ma
-                    k <- trKind env (tyVarKind tv)
-                    body <- trRCo (BVar tv : env) bodyCo
+        | not (isCoVar tv) -> do
+            unless (coercionRole bodyCo == R.Representational) $
+                failM ("non-representational body in representational ForAllCo: " ++ pp co)
+            cm <- trCo env ma
+            kco <- trMKindCo env (tyVarKind tv) kindCo
+            body <- trRCo (BVar tv : env) bodyCo
+            case (cm, kco) of
+                (CoRefl flag, KCoRefl k) ->
                     pure $ case body of
                         RCoRefl b -> RCoRefl (TAll flag k b)
                         _ -> RCoAll flag k body
-                | otherwise -> do
-                    (outer, k, suffix) <- trFunForAll env R.Representational co tv ma kco bodyCo
-                    body <- trRCo (BVar tv : env) bodyCo
-                    pure $ case body of
-                        RCoRefl _ -> RCoSub suffix
-                        _ -> RCoTrans (RCoAll outer k body) (RCoSub suffix)
+                _ -> do
+                    let Pair _ target = coercionKind co
+                        Pair _ m2Ghc = coercionKind ma
+                        Pair _ b2Ghc = coercionKind bodyCo
+                    m2 <- trMatchFlag env m2Ghc
+                    k1 <- trKind env (tyVarKind tv)
+                    k2 <- case kindCo of
+                        R.MRefl -> pure k1
+                        R.MCo kc -> trKind env (let Pair _ kr = coercionKind kc in kr)
+                    b2 <- trLiftedTy (BVar tv : env) b2Ghc
+                    expected <- trLiftedTy env target
+                    let raw = RCoAllD cm kco body
+                        rawR = TAll m2 k2 (adjustAllBody k1 kco b2)
+                    if rawR == expected
+                        then pure raw
+                        else case bridgeCastTy rawR expected of
+                            Just br -> pure (RCoTrans raw (RCoSub br))
+                            Nothing -> failM ("unsupported simplification of representational ForAllCo endpoint: " ++ pp co)
     R.DepFunCo vl vr b dom body -> do
         checkRetBinder b body
         unless (coercionRole body == R.Representational) $
@@ -6257,9 +6396,8 @@ trExpr env expr = case expr of
             ECoLamR <$> trLiftedTy env t1 <*> trLiftedTy env t2 <*> trExpr (BVar b : env) body
         | isCoVar b -> case eqSides (varType b) of
             Just (t1, t2) -> do
-                k1 <- trKind env (typeKind t1)
-                k2 <- trKind env (typeKind t2)
-                unless (k1 == k2) $ failM ("heterogeneous coercion lambda: " ++ pp b)
+                _ <- trKind env (typeKind t1)
+                _ <- trKind env (typeKind t2)
                 ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
             Nothing -> failM ("non-nominal coercion lambda: " ++ pp b)
         | isNativeClassDictionaryId b && isRetained b body ->

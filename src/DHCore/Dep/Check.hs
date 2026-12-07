@@ -24,6 +24,8 @@ module DHCore.Dep.Check (
     apartDec (..),
     CoSynth (..),
     coSynth (..),
+    KCoSynth (..),
+    kcoSynth (..),
     RCoSynth (..),
     rcoSynth (..),
     RCoChecked (..),
@@ -51,21 +53,20 @@ module DHCore.Dep.Check (
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
-import DHCore.Dep.AlmostDevoid (devoidDec)
+import DHCore.Dep.AlmostDevoid (devoidDec, devoidKDec)
 import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..), bootstrap)
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (repProjection)
-import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
-import qualified DHCore.Dep.Check.EndpointKinds as EK (indexDomain)
-import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
+import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kcoEnd, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
+import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, kcoEnds, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.LocalContext
 import DHCore.Dep.Regularity
 import DHCore.Dep.SourceRegularity
 import DHCore.Dep.Rel (relWkCo, relWkKind)
-import DHCore.Dep.Subst (adjustedKind)
+import DHCore.Dep.Subst (adjustAllBodyKind, adjustCoFunBodyWfKind, adjustFunBodyWfKind)
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
@@ -82,7 +83,7 @@ import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (Found (..), galtTy (..), instSlotAt (..), lookupAt (..), slotOrder (..), typeRetKindDec (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax
+import DHCore.Dep.Syntax hiding (instKind)
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (kindWk, wfKindWk)
 import DHCore.Type (decEqNat)
@@ -181,8 +182,8 @@ wfFiniteKind sig cr g wg (I.KFun m k1 k2) =
             wfFiniteKind sig cr (EType (I.forgetK k1) : g) (ExtendCtx (TypeEntry wk1) wg) k2 >>=? \wk2 ->
                 typeRetKindDec (I.forgetK k2) >>=? \trk -> Just (WfKFun km wk1 wk2 trk)
 wfFiniteKind sig cr g wg (I.KCoFun t1 t2 k) =
-    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind kt k1) ->
-        checkFiniteKind sig cr g wg t2 kt >>=? \k2 ->
+    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind _ k1) ->
+        synthFiniteKind sig cr g wg t2 >>=? \(SynthKind _ k2) ->
             wfFiniteKind sig cr (ECoer (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (NomEntry k1 k2) wg) k >>=? \wk ->
                 typeRetKindDec (I.forgetK k) >>=? \trk -> Just (WfKCoFun k1 k2 wk trk)
 
@@ -248,8 +249,8 @@ synthFiniteKind sig cr g wg (I.TPi vis a b) =
         checkFiniteKind sig cr g wg a KType >>=? \ka ->
             checkFiniteKind sig cr (ERet (I.forgetTy a) : g) (ExtendCtx (RetEntry (LiftedResult ka)) wg) b KType >>=? \kb -> Just (SynthKind KType (KPi canonical ka kb))
 synthFiniteKind sig cr g wg (I.TCoArr t1 t2 b) =
-    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind k k1) ->
-        checkFiniteKind sig cr g wg t2 k >>=? \k2 ->
+    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind _ k1) ->
+        synthFiniteKind sig cr g wg t2 >>=? \(SynthKind _ k2) ->
             checkFiniteKind sig cr (ECoer (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (NomEntry k1 k2) wg) b KType >>=? \kb -> Just (SynthKind KType (KCoArr k1 k2 kb))
 synthFiniteKind sig cr g wg (I.TCoArrR t1 t2 b) =
     checkFiniteKind sig cr g wg t1 KType >>=? \k1 ->
@@ -275,9 +276,9 @@ synthFiniteKind sig cr g wg (I.TApp f a) =
             KType -> Nothing
             KTy _ -> Nothing
             KCoFun _ _ _ -> Nothing
-synthFiniteKind sig cr g wg (I.TCast t rco) =
-    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 drco) ->
-        tcastKindSynth sig cr g wg t u1 u2 drco
+synthFiniteKind sig cr g wg (I.TCast t kco) =
+    kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dkco) ->
+        tcastKindSynth sig cr g wg t k1 k2 dkco
 synthFiniteKind sig cr g wg (I.TCApp f co) =
     synthFiniteKind sig cr g wg f >>=? \(SynthKind kf df) ->
         case kf of
@@ -372,11 +373,21 @@ nominalKind sig cr g wg co t dc side = case co of
             Is2 a b -> case side of
                 LeftEnd -> (funDomain RetainedFun <$> nominalKind sig cr g wg c a d LeftEnd) <|> existing
                 RightEnd -> (funDomain RetainedFun <$> nominalKind sig cr g wg c b d RightEnd) <|> existing
-    I.CoAllDom r -> case dc of
-        CAllDom d -> case rcoEnds sig g (I.forgetRCo r) d of
-            Is2 a@(TAll _ (KTy x) _) b@(TAll _ (KTy y) _) -> case side of
-                LeftEnd -> (EK.indexDomain x <$> representationalKind sig cr g wg r a d LeftEnd) <|> existing
-                RightEnd -> (EK.indexDomain y <$> representationalKind sig cr g wg r b d RightEnd) <|> existing
+    I.CoKindDom kc -> case dc of
+        CKindDom d -> case kcoEnds sig g (I.forgetKCo kc) d of
+            Is2 (KTy x) (KTy y) -> case side of
+                LeftEnd ->
+                    ( kcoWfKind sig cr g wg kc (KTy x) d LeftEnd >>=? \case
+                        WfKTy kx -> Just (SynthKind KType kx)
+                        WfKPrimIndex -> case x of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
+                    )
+                        <|> existing
+                RightEnd ->
+                    ( kcoWfKind sig cr g wg kc (KTy y) d RightEnd >>=? \case
+                        WfKTy ky -> Just (SynthKind KType ky)
+                        WfKPrimIndex -> case y of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
+                    )
+                        <|> existing
     I.CoCoArrL r -> case dc of
         CCoArrL d -> case rcoEnds sig g (I.forgetRCo r) d of
             Is2 a@(TCoArr x _ _) b@(TCoArr y _ _) -> case side of
@@ -489,6 +500,39 @@ selectedFamilyArg sig cr g wg cs t path side = case cs of
             [] -> selectedFamilyHead sig cr g wg c t ps side
             _ : _ -> selectedFamilyArg sig cr g wg rest t path side
         _ -> Nothing
+
+-- | Recover the well-formedness of one endpoint of a kind coercion in @g@.
+kcoWfKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (kco :: I.KCo (LocalScope g)) (k :: Kind) -> KCoHas sig g (I.forgetKCo kco) k1 k2 -> End k1 k2 k ->
+    Maybe (WfKind sig g k)
+kcoWfKind sig cr g wg (I.KCoRefl k) _ KCRefl side = case sameEndpoint side of
+    Refl -> wfFiniteKind sig cr g wg k
+kcoWfKind sig cr g wg (I.KCoSym kc) k (KCSym d) LeftEnd = kcoWfKind sig cr g wg kc k d RightEnd
+kcoWfKind sig cr g wg (I.KCoSym kc) k (KCSym d) RightEnd = kcoWfKind sig cr g wg kc k d LeftEnd
+kcoWfKind sig cr g wg (I.KCoTrans a _) k (KCTrans da _) LeftEnd = kcoWfKind sig cr g wg a k da LeftEnd
+kcoWfKind sig cr g wg (I.KCoTrans _ b) k (KCTrans _ db) RightEnd = kcoWfKind sig cr g wg b k db RightEnd
+kcoWfKind _ _ _ _ (I.KCoTy _) _ (KCTy wk1 _ _) LeftEnd = Just wk1
+kcoWfKind _ _ _ _ (I.KCoTy _) _ (KCTy _ wk2 _) RightEnd = Just wk2
+kcoWfKind _ _ _ _ (I.KCoFunK _ _ _) _ (KCFun _ _ km1 _ _ wk1 _ wkb1 _ trk1 _ _) LeftEnd = Just (WfKFun km1 wk1 wkb1 trk1)
+kcoWfKind sig _ g _ (I.KCoFunK _ kc1 kc2) _ (KCFun skt _ _ km2 d1 wk1 wk2 _ wkb2 _ trk2 d2) RightEnd = case kcoEnds sig g (I.forgetKCo kc1) d1 of
+    Is2 k1a k2a -> case kcoEnds sig (EType k1a : g) (I.forgetKCo kc2) d2 of
+        Is2 _ k2b -> Just (WfKFun km2 wk2 (adjustFunBodyWfKind sig g k1a k2a (I.forgetKCo kc1) k2b skt wk1 d1 wkb2) (typeRetKindAdjust k1a (I.forgetKCo kc1) k2b trk2))
+kcoWfKind _ _ _ _ (I.KCoCoFun _ _ _) _ (KCCoFun kt1 ks1 _ _ wkb1 _ trk1 _ _ _ _ _) LeftEnd = Just (WfKCoFun kt1 ks1 wkb1 trk1)
+kcoWfKind sig _ g _ (I.KCoCoFun e1 e2 kc) _ (KCCoFun _ _ kt2 ks2 _ wkb2 _ trk2 d1 d2 dk _) RightEnd = case coEnds sig g (I.forgetCo e1) d1 of
+    Is2 t1 t2 -> case coEnds sig g (I.forgetCo e2) d2 of
+        Is2 s1 s2 -> case kcoEnds sig (ECoer t1 s1 : g) (I.forgetKCo kc) dk of
+            Is2 _ kb2 ->
+                Just
+                    ( WfKCoFun
+                        kt2
+                        ks2
+                        (adjustCoFunBodyWfKind sig g t1 s1 t2 s2 (I.forgetCo e1) (I.forgetCo e2) kb2 d1 d2 wkb2)
+                        (typeRetKindInstCo kb2 (CoTrans (CoTrans (shiftCo Zero (I.forgetCo e1)) (CoVar Zero)) (CoSym (shiftCo Zero (I.forgetCo e2)))) trk2)
+                    )
+kcoWfKind sig cr g wg (I.KCoAllDom r) _ (KCAllDom d) LeftEnd = case rcoEnds sig g (I.forgetRCo r) d of
+    Is2 a _ -> (representationalKind sig cr g wg r a d LeftEnd >>=? \(SynthKind _ (KAll _ wk _)) -> Just wk) <|> kcoEnd sig lookupEntry (knownSignature cr) g (KCoAllDom (I.forgetRCo r)) (KCAllDom d) LeftEnd
+kcoWfKind sig cr g wg (I.KCoAllDom r) _ (KCAllDom d) RightEnd = case rcoEnds sig g (I.forgetRCo r) d of
+    Is2 _ b -> (representationalKind sig cr g wg r b d RightEnd >>=? \(SynthKind _ (KAll _ wk _)) -> Just wk) <|> kcoEnd sig lookupEntry (knownSignature cr) g (KCoAllDom (I.forgetRCo r)) (KCAllDom d) RightEnd
 
 -- | A primitive representational declaration supplies both concrete kinds.
 representationalKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
@@ -730,19 +774,19 @@ coherentTerm sig cr g wg t c kt dc = case coEnds sig g (I.forgetCo c) dc of
                  in isTrue (sourceResultForm (unreflect (I.forgetTy t))) Refl >>=? \Refl ->
                         let lifted = relWkCo g dc
                          in Synth b <$> castIn a b (sourceRuntime sig (relCtx g) (unreflect (I.forgetTy t)) scope Refl de) de lifted (nominalAt sig cr (relCtx g) scope c b KType lifted RightEnd)
--- | Synthesize the kind of @TCast t rco@ from the endpoints of @rco@.
+-- | Synthesize the kind of @TCast t kco@ from the endpoints of @kco@.
 tcastKindSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) -> WfCtx sig g -> foreach (t :: I.Ty (LocalScope g)) (u1 :: Ty) (u2 :: Ty) ->
-    RCoHas sig g rco u1 u2 ->
-    Maybe (SynthKind sig g (TCast (I.forgetTy t) rco))
-tcastKindSynth sig cr g wg t (TAll _ (KFun m1 k1a k1b) _) (TAll _ (KFun m2 k2a k2b) _) drco =
-    checkFiniteKind sig cr g wg t (KFun m2 k2a k2b) >>=? \dt ->
-        Just (SynthKind (KFun m1 k1a k1b) (KCast SHKFun dt drco))
-tcastKindSynth sig cr g wg t (TAll _ (KCoFun t1 s1 k1) _) (TAll _ (KCoFun t2 s2 k2) _) drco =
-    checkFiniteKind sig cr g wg t (KCoFun t2 s2 k2) >>=? \dt ->
-        Just (SynthKind (KCoFun t1 s1 k1) (KCast SHKCoFun dt drco))
+    foreach (g :: List Entry) -> WfCtx sig g -> foreach (t :: I.Ty (LocalScope g)) (k1 :: Kind) (k2 :: Kind) ->
+    KCoHas sig g kco k1 k2 ->
+    Maybe (SynthKind sig g (TCast (I.forgetTy t) kco))
+tcastKindSynth sig cr g wg t k1@(KFun _ _ _) k2@(KFun _ _ _) dkco =
+    checkFiniteKind sig cr g wg t k1 >>=? \dt ->
+        Just (SynthKind k2 (KCast SHKFun dt dkco))
+tcastKindSynth sig cr g wg t k1@(KCoFun _ _ _) k2@(KCoFun _ _ _) dkco =
+    checkFiniteKind sig cr g wg t k1 >>=? \dt ->
+        Just (SynthKind k2 (KCast SHKCoFun dt dkco))
 tcastKindSynth _ _ _ _ _ _ _ _ = Nothing
 
 -- | Check the kind of a type.
@@ -1215,7 +1259,7 @@ stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KTy a) b) rco) t) =
         TAll _ (KTy a1) _ -> case u2 of
             TAll _ (KTy _) _ ->
                 eqTy a1 (I.forgetTy a) >>=? \Refl ->
-                    Just (Stepped (ECastR (ETApp (ETLam (KTy (I.forgetTy a)) (I.forgetE b)) (TTm (ECast (unreflect (I.forgetTy t)) (CoSym (CoAllDom (I.forgetRCo rco)))))) (RCoInstK (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppK dr))
+                    Just (Stepped (ECastR (ETApp (ETLam (KTy (I.forgetTy a)) (I.forgetE b)) (TTm (ECast (unreflect (I.forgetTy t)) (CoSym (CoKindDom (KCoAllDom (I.forgetRCo rco))))))) (RCoInstK (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppK dr))
             _ -> Nothing
         _ -> Nothing
 stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KFun m k1 k2) b) rco) t) =
@@ -1225,7 +1269,7 @@ stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KFun m k1 k2) b) rco) t)
                 eqTy m1 (I.forgetTy m) >>=? \Refl ->
                     eqKind k1a (I.forgetK k1) >>=? \Refl ->
                         eqKind k1b (I.forgetK k2) >>=? \Refl ->
-                            Just (Stepped (ECastR (ETApp (ETLam (KFun (I.forgetTy m) (I.forgetK k1) (I.forgetK k2)) (I.forgetE b)) (TCast (I.forgetTy t) (I.forgetRCo rco))) (RCoInstArr (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppArr SHKFun dr))
+                            Just (Stepped (ECastR (ETApp (ETLam (KFun (I.forgetTy m) (I.forgetK k1) (I.forgetK k2)) (I.forgetE b)) (TCast (I.forgetTy t) (KCoSym (KCoAllDom (I.forgetRCo rco))))) (RCoInstArr (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppArr SHKFun dr))
             _ -> Nothing
         _ -> Nothing
 stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KCoFun t1 s1 k) b) rco) t) =
@@ -1235,7 +1279,7 @@ stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KCoFun t1 s1 k) b) rco) 
                 eqTy t1' (I.forgetTy t1) >>=? \Refl ->
                     eqTy s1' (I.forgetTy s1) >>=? \Refl ->
                         eqKind k1' (I.forgetK k) >>=? \Refl ->
-                            Just (Stepped (ECastR (ETApp (ETLam (KCoFun (I.forgetTy t1) (I.forgetTy s1) (I.forgetK k)) (I.forgetE b)) (TCast (I.forgetTy t) (I.forgetRCo rco))) (RCoInstArr (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppArr SHKCoFun dr))
+                            Just (Stepped (ECastR (ETApp (ETLam (KCoFun (I.forgetTy t1) (I.forgetTy s1) (I.forgetK k)) (I.forgetE b)) (TCast (I.forgetTy t) (KCoSym (KCoAllDom (I.forgetRCo rco))))) (RCoInstArr (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppArr SHKCoFun dr))
             _ -> Nothing
         _ -> Nothing
 stepFiniteIn sig cr g wg (I.ETApp e t) =
@@ -1487,17 +1531,15 @@ coSynthFinite sig cr g wg (I.CoCon d kos) =
     coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (tConApp d ts1) (tConApp d ts2) (CCon ks))
 coSynthFinite sig cr g wg (I.CoApp c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->
-        bindMaybeDep2 (applicationKind a1 (nominalKind sig cr g wg c1 f1 d1 LeftEnd) (\dom -> nominalAt sig cr g wg c2 a1 dom d2 LeftEnd)) (applicationKind a2 (nominalKind sig cr g wg c1 f2 d1 RightEnd) (\dom -> nominalAt sig cr g wg c2 a2 dom d2 RightEnd)) $ \(SynthKind k1 hk1) (SynthKind k2 hk2) ->
-                eqKind k1 k2 >>=? \Refl ->
-                    Just (CoSynth (TApp f1 a1) (TApp f2 a2) (CApp d1 d2 hk1 hk2))
+        bindMaybeDep2 (applicationKind a1 (nominalKind sig cr g wg c1 f1 d1 LeftEnd) (\dom -> nominalAt sig cr g wg c2 a1 dom d2 LeftEnd)) (applicationKind a2 (nominalKind sig cr g wg c1 f2 d1 RightEnd) (\dom -> nominalAt sig cr g wg c2 a2 dom d2 RightEnd)) $ \(SynthKind _ hk1) (SynthKind _ hk2) ->
+            Just (CoSynth (TApp f1 a1) (TApp f2 a2) (CApp d1 d2 hk1 hk2))
 coSynthFinite sig cr g wg (I.CoCApp c0 c1 c2) =
     coSynthFinite sig cr g wg c0 >>=? \(CoSynth f1 f2 d0) ->
         bindMaybeDep2
             (coApplicationKind sig cr g wg c1 (nominalKind sig cr g wg c0 f1 d0 LeftEnd))
             (coApplicationKind sig cr g wg c2 (nominalKind sig cr g wg c0 f2 d0 RightEnd))
-            $ \(SynthKind k1 hk1) (SynthKind k2 hk2) ->
-                eqKind k1 k2 >>=? \Refl ->
-                    Just (CoSynth (TCApp f1 (I.forgetCo c1)) (TCApp f2 (I.forgetCo c2)) (CCApp d0 hk1 hk2))
+            $ \(SynthKind _ hk1) (SynthKind _ hk2) ->
+                Just (CoSynth (TCApp f1 (I.forgetCo c1)) (TCApp f2 (I.forgetCo c2)) (CCApp d0 hk1 hk2))
 coSynthFinite sig cr g wg (I.CoAppL co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 d) -> coAppLSynth sig cr g wg co t1 t2 d
 coSynthFinite sig cr g wg (I.CoAppR co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 d) -> coAppRSynth sig cr g wg co t1 t2 d
 coSynthFinite sig cr g wg (I.CoPro d i ts kos) =
@@ -1536,40 +1578,20 @@ coSynthFinite sig cr g wg (I.CoArr mf c1 c2) =
             (coSynthFinite sig cr g wg c1)
             (coSynthFinite sig cr g wg c2)
             (\(CoSynth a1 a2 d1) (CoSynth b1 b2 d2) -> Just (CoSynth (TArr (I.forgetTy mf) a1 b1) (TArr (I.forgetTy mf) a2 b2) (CArr km d1 d2)))
-coSynthFinite sig cr g wg (I.CoAllFunBody mf fc a b r) =
-    coSynthFinite sig cr g wg fc >>=? \(CoSynth m1 m2 df) ->
-        checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \outer ->
-            flagDomains sig cr g wg fc a b m1 m2 df >>=? \(DomainPair left right) ->
-                let d1 = KFun m1 (I.forgetK a) (I.forgetK b)
-                    d2 = KFun m2 (I.forgetK a) (I.forgetK b)
-                    body = I.forgetTy r
-                    gamma = RCoSub (CoAllFunFlag (I.forgetTy mf) (I.forgetCo fc) (I.forgetK a) (I.forgetK b) TMatchability)
-                    dg = RCSub (CAllFunFlag df KMatchability (KAll outer left KMatchability) (KAll outer right KMatchability))
-                 in checkFiniteKind sig cr (EType d1 : g) (ExtendCtx (TypeEntry left) wg) r KType >>=? \kb ->
-                        let kr = adjustedKind sig g gamma m1 m2 (I.forgetK a) (I.forgetK b) body dg kb
-                         in Just (CoSynth (TAll (I.forgetTy mf) d1 body) (TAll (I.forgetTy mf) d2 (instTy (shiftTy (Succ Zero) body) (TCast (TVar Zero) (shiftRCo Zero gamma)))) (CAllFunBody df (KAll outer left kb) (KAll outer right kr)))
-coSynthFinite sig cr g wg (I.CoAllIndexDom mf m dc r) =
-    coSynthFinite sig cr g wg dc >>=? \(CoSynth a1 a2 df) ->
-        checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \outer ->
-            checkFiniteKind sig cr g wg m (KTy TMatchability) >>=? \km ->
-                indexDomain sig cr g wg dc a1 df LeftEnd >>=? \da ->
-                    indexDomain sig cr g wg dc a2 df RightEnd >>=? \db ->
-                        checkFiniteKind sig cr g wg r KType >>=? \kr ->
-                            let result = shiftTy Zero (I.forgetTy r)
-                                left = TAll (I.forgetTy mf) (KFun (I.forgetTy m) (KTy a1) KType) result
-                                right = TAll (I.forgetTy mf) (KFun (I.forgetTy m) (KTy a2) KType) result
-                                kl = KAll outer (WfKFun km da WfKType TRKType) (kindWk sig Zero g (I.forgetTy r) InsZ kr)
-                                kh = KAll outer (WfKFun km db WfKType TRKType) (kindWk sig Zero g (I.forgetTy r) InsZ kr)
-                             in Just (CoSynth left right (CAllIndexDom df kr kl kh))
-coSynthFinite sig cr g wg (I.CoAllFunFlag mf fc a b r) =
-    coSynthFinite sig cr g wg fc >>=? \(CoSynth m1 m2 df) ->
-        checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \outer ->
-            flagDomains sig cr g wg fc a b m1 m2 df >>=? \(DomainPair left right) ->
-                checkFiniteKind sig cr g wg r KType >>=? \kr ->
-                    let body = shiftTy Zero (I.forgetTy r)
-                        kl = KAll outer left (kindWk sig Zero g (I.forgetTy r) InsZ kr)
-                        kh = KAll outer right (kindWk sig Zero g (I.forgetTy r) InsZ kr)
-                     in Just (CoSynth (TAll (I.forgetTy mf) (KFun m1 (I.forgetK a) (I.forgetK b)) body) (TAll (I.forgetTy mf) (KFun m2 (I.forgetK a) (I.forgetK b)) body) (CAllFunFlag df kr kl kh))
+coSynthFinite sig cr g wg (I.CoAllD cm kco cb) =
+    coSynthFinite sig cr g wg cm >>=? \(CoSynth mf1 mf2 dm) ->
+        nominalAt sig cr g wg cm mf1 (KTy TMatchability) dm LeftEnd >>=? \km1 ->
+            nominalAt sig cr g wg cm mf2 (KTy TMatchability) dm RightEnd >>=? \km2 ->
+                kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dk) ->
+                    sameKindTagDec k1 k2 >>=? \skt ->
+                        kcoWfKind sig cr g wg kco k1 dk LeftEnd >>=? \wk1 ->
+                            kcoWfKind sig cr g wg kco k2 dk RightEnd >>=? \wk2 ->
+                                let g' = EType k1 : g
+                                    wg' = ExtendCtx (TypeEntry wk1) wg
+                                 in coSynthFinite sig cr g' wg' cb >>=? \(CoSynth b1 b2 db) ->
+                                        nominalAt sig cr g' wg' cb b1 KType db LeftEnd >>=? \kb1 ->
+                                            nominalAt sig cr g' wg' cb b2 KType db RightEnd >>=? \kb2 ->
+                                                Just (CoSynth (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 (I.forgetKCo kco) b2)) (CAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db))
 coSynthFinite sig cr g wg (I.CoAll mf k co) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         wfFiniteKind sig cr g wg k >>=? \wk ->
@@ -1595,10 +1617,10 @@ coSynthFinite sig cr g wg (I.CoPiD vl vr c1 c2) =
 coSynthFinite sig cr g wg (I.CoCoArr e1 e2 b) =
     coSynthFinite sig cr g wg e1 >>=? \(CoSynth t1 t2 d1) ->
         coSynthFinite sig cr g wg e2 >>=? \(CoSynth s1 s2 d2) ->
-            nominalKind sig cr g wg e1 t1 d1 LeftEnd >>=? \(SynthKind k kt1) ->
-                nominalAt sig cr g wg e2 s1 k d2 LeftEnd >>=? \ks1 ->
-                    nominalAt sig cr g wg e1 t2 k d1 RightEnd >>=? \kt2 ->
-                        nominalAt sig cr g wg e2 s2 k d2 RightEnd >>=? \ks2 ->
+            nominalKind sig cr g wg e1 t1 d1 LeftEnd >>=? \(SynthKind _ kt1) ->
+                nominalKind sig cr g wg e2 s1 d2 LeftEnd >>=? \(SynthKind _ ks1) ->
+                    nominalKind sig cr g wg e1 t2 d1 RightEnd >>=? \(SynthKind _ kt2) ->
+                        nominalKind sig cr g wg e2 s2 d2 RightEnd >>=? \(SynthKind _ ks2) ->
                             let g' = ECoer t1 s1 : g
                                 wg' = ExtendCtx (NomEntry kt1 ks1) wg
                              in coSynthFinite sig cr g' wg' b >>=? \(CoSynth b1 b2 db) ->
@@ -1623,16 +1645,88 @@ coSynthFinite sig cr g wg (I.CoCoInst co c1 c2) =
         coSynthFinite sig cr g wg c1 >>=? \(CoSynth u1 v1 d1) ->
             coSynthFinite sig cr g wg c2 >>=? \(CoSynth u2 v2 d2) ->
                 coCoInstSynth (I.forgetCo c1) (I.forgetCo c2) t1 t2 u1 v1 u2 v2 d d1 d2
-coSynthFinite sig cr g wg (I.CoGReflFun h scoped) =
-    rcoSynthFinite sig cr g wg scoped >>=? \(RCoSynth u1 u2 d) ->
-        tcastKindSynth sig cr g wg h u1 u2 d >>=? \(SynthKind _ kt) -> case kt of
-            KCast{} -> Just (CoSynth (I.forgetTy h) (TCast (I.forgetTy h) (I.forgetRCo scoped)) (CGReflFun kt))
+coSynthFinite sig cr g wg (I.CoGReflFun h kco) =
+    kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 d) ->
+        tcastKindSynth sig cr g wg h k1 k2 d >>=? \(SynthKind _ kt) -> case kt of
+            KCast{} -> Just (CoSynth (I.forgetTy h) (TCast (I.forgetTy h) (I.forgetKCo kco)) (CGReflFun kt))
 coSynthFinite sig cr g wg (I.CoGRefl t co) = synthFiniteKind sig cr g wg t >>=? \(SynthKind k kt) -> coGReflSynth (I.forgetTy t) (I.forgetCo co) k kt (coSynthFinite sig cr g wg co)
 coSynthFinite sig cr g wg (I.CoFieldR j k xs kos es rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> fieldRSynth sig j k (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) t1 t2 drco (\ss env -> checkFiniteSlots sig cr g wg ss xs kos es env)
 coSynthFinite sig cr g wg (I.CoCoArrL rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrLSynth t1 t2 drco
 coSynthFinite sig cr g wg (I.CoCoArrR rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrRSynth t1 t2 drco
-coSynthFinite sig cr g wg (I.CoAllDom rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> allDomSynth t1 t2 drco
+coSynthFinite sig cr g wg (I.CoKindDom kco) = kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dk) -> coKindDomSynth k1 k2 dk
+
+-- | The two kinds of a kind coercion, with its derivation.
+data KCoSynth (sig :: Sig) (g :: List Entry) (kco :: KCo) where
+    KCoSynth :: foreach (k1 :: Kind) (k2 :: Kind) -> KCoHas sig g kco k1 k2 -> KCoSynth sig g kco
+
+-- | Synthesize the endpoints of a kind coercion.
+kcoSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (kco :: KCo) ->
+    Maybe (KCoSynth sig g kco)
+kcoSynth sig roles g kco = let cr = prepareRoles sig roles in validatedContext sig cr g >>=? \wg -> kcoSynthWithContext sig cr g wg kco
+
+kcoSynthWithContext ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) -> WfCtx sig g -> foreach (kco :: KCo) ->
+    Maybe (KCoSynth sig g kco)
+kcoSynthWithContext sig cr g wg kco =
+    I.elaborateKCo (lenCtx g) (lenCtx g) kco >>=? \(I.ImageKCo (Is scoped) Refl) ->
+        kcoSynthFinite sig cr g wg scoped
+
+-- | Check scope-indexed kind coercion syntax.
+kcoSynthFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (kco :: I.KCo (LocalScope g)) -> Maybe (KCoSynth sig g (I.forgetKCo kco))
+kcoSynthFinite _ _ _ _ (I.KCoRefl k) = Just (KCoSynth (I.forgetK k) (I.forgetK k) KCRefl)
+kcoSynthFinite sig cr g wg (I.KCoSym kc) = kcoSynthFinite sig cr g wg kc >>=? \(KCoSynth k1 k2 d) -> Just (KCoSynth k2 k1 (KCSym d))
+kcoSynthFinite sig cr g wg (I.KCoTrans kc1 kc2) =
+    bindMaybeDep2
+        (kcoSynthFinite sig cr g wg kc1)
+        (kcoSynthFinite sig cr g wg kc2)
+        (\(KCoSynth k1 k2 d1) (KCoSynth u1 u2 d2) -> eqKind k2 u1 >>=? \Refl -> Just (KCoSynth k1 u2 (KCTrans d1 d2)))
+kcoSynthFinite sig cr g wg (I.KCoTy co) =
+    coSynthFinite sig cr g wg co >>=? \(CoSynth a1 a2 d) ->
+        indexDomain sig cr g wg co a1 d LeftEnd >>=? \wk1 ->
+            indexDomain sig cr g wg co a2 d RightEnd >>=? \wk2 ->
+                Just (KCoSynth (KTy a1) (KTy a2) (KCTy wk1 wk2 d))
+kcoSynthFinite sig cr g wg (I.KCoFunK cm kc1 kc2) =
+    coSynthFinite sig cr g wg cm >>=? \(CoSynth m1 m2 dm) ->
+        nominalAt sig cr g wg cm m1 (KTy TMatchability) dm LeftEnd >>=? \km1 ->
+            nominalAt sig cr g wg cm m2 (KTy TMatchability) dm RightEnd >>=? \km2 ->
+                kcoSynthFinite sig cr g wg kc1 >>=? \(KCoSynth k1a k2a d1) ->
+                    sameKindTagDec k1a k2a >>=? \skt ->
+                        kcoWfKind sig cr g wg kc1 k1a d1 LeftEnd >>=? \wk1 ->
+                            kcoWfKind sig cr g wg kc1 k2a d1 RightEnd >>=? \wk2 ->
+                                let g' = EType k1a : g
+                                    wg' = ExtendCtx (TypeEntry wk1) wg
+                                 in kcoSynthFinite sig cr g' wg' kc2 >>=? \(KCoSynth k1b k2b d2) ->
+                                        kcoWfKind sig cr g' wg' kc2 k1b d2 LeftEnd >>=? \wkb1 ->
+                                            kcoWfKind sig cr g' wg' kc2 k2b d2 RightEnd >>=? \wkb2 ->
+                                                typeRetKindDec k1b >>=? \trk1 ->
+                                                    typeRetKindDec k2b >>=? \trk2 ->
+                                                        Just (KCoSynth (KFun m1 k1a k1b) (KFun m2 k2a (adjustFunBody k1a (I.forgetKCo kc1) k2b)) (KCFun skt dm km1 km2 d1 wk1 wk2 wkb1 wkb2 trk1 trk2 d2))
+kcoSynthFinite sig cr g wg (I.KCoCoFun e1 e2 kc) =
+    coSynthFinite sig cr g wg e1 >>=? \(CoSynth t1 t2 d1) ->
+        coSynthFinite sig cr g wg e2 >>=? \(CoSynth s1 s2 d2) ->
+            nominalKind sig cr g wg e1 t1 d1 LeftEnd >>=? \(SynthKind _ kt1) ->
+                nominalKind sig cr g wg e2 s1 d2 LeftEnd >>=? \(SynthKind _ ks1) ->
+                    nominalKind sig cr g wg e1 t2 d1 RightEnd >>=? \(SynthKind _ kt2) ->
+                        nominalKind sig cr g wg e2 s2 d2 RightEnd >>=? \(SynthKind _ ks2) ->
+                            let g' = ECoer t1 s1 : g
+                                wg' = ExtendCtx (NomEntry kt1 ks1) wg
+                             in kcoSynthFinite sig cr g' wg' kc >>=? \(KCoSynth kb1 kb2 dk) ->
+                                    kcoWfKind sig cr g' wg' kc kb1 dk LeftEnd >>=? \wkb1 ->
+                                        kcoWfKind sig cr g' wg' kc kb2 dk RightEnd >>=? \wkb2 ->
+                                            typeRetKindDec kb1 >>=? \trk1 ->
+                                                typeRetKindDec kb2 >>=? \trk2 ->
+                                                    devoidKDec (True : []) (I.forgetKCo kc) >>=? \ad ->
+                                                        let eta = CoTrans (CoTrans (shiftCo Zero (I.forgetCo e1)) (CoVar Zero)) (CoSym (shiftCo Zero (I.forgetCo e2)))
+                                                         in Just (KCoSynth (KCoFun t1 s1 kb1) (KCoFun t2 s2 (instKindCo (shiftKind (Succ Zero) kb2) eta)) (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 trk1 trk2 d1 d2 dk ad))
+kcoSynthFinite sig cr g wg (I.KCoAllDom rco) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) ->
+        kcoAllDomSynth u1 u2 dr
 
 -- | Check whether nominal application equality can be projected at this head.
 matchHead :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (f :: Ty) -> Maybe (MatchHead sig g f)
@@ -1927,13 +2021,21 @@ rcoArrRSynth ::
 rcoArrRSynth (TCoArrR _ a2 _) (TCoArrR _ b2 _) drco = Just (RCoSynth a2 b2 (RCCoArrRR drco))
 rcoArrRSynth _ _ _ = Nothing
 
--- | Nominal domain decomposition of a term-kinded universal representational coercion.
-allDomSynth ::
+-- | Term-kinded domain extraction from a kind coercion.
+coKindDomSynth ::
+    foreach (k1 :: Kind) (k2 :: Kind) ->
+    KCoHas sig g kco k1 k2 ->
+    Maybe (CoSynth sig g (CoKindDom kco))
+coKindDomSynth (KTy a1) (KTy a2) dk = Just (CoSynth a1 a2 (CKindDom dk))
+coKindDomSynth _ _ _ = Nothing
+
+-- | Binder-kind extraction from a universal representational coercion.
+kcoAllDomSynth ::
     foreach (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (CoSynth sig g (CoAllDom rco))
-allDomSynth (TAll _ (KTy a1) _) (TAll _ (KTy a2) _) drco = Just (CoSynth a1 a2 (CAllDom drco))
-allDomSynth _ _ _ = Nothing
+    Maybe (KCoSynth sig g (KCoAllDom rco))
+kcoAllDomSynth (TAll _ k1 _) (TAll _ k2 _) drco = Just (KCoSynth k1 k2 (KCAllDom drco))
+kcoAllDomSynth _ _ _ = Nothing
 
 -- | A list of coercions with their types.
 data CoArgsSynth (sig :: Sig) (g :: List Entry) (kos :: List Co) where
@@ -1984,7 +2086,7 @@ validatedContext sig cr (en : g) =
         ETerm a -> rawRuntime sig cr g wg a >>=? \ka -> Just (ExtendCtx (TermEntry ka) wg)
         ERet a -> rawRuntime sig cr g wg a >>=? \ka -> Just (ExtendCtx (RetEntry ka) wg)
         ETypeR a -> rawRuntime sig cr g wg a >>=? \ka -> Just (ExtendCtx (RelevantEntry ka) wg)
-        ECoer a b -> synthKind sig cr g wg a >>=? \(SynthKind k ka) -> checkKindWithContext sig cr g wg b k >>=? \kb -> Just (ExtendCtx (NomEntry ka kb) wg)
+        ECoer a b -> synthKind sig cr g wg a >>=? \(SynthKind _ ka) -> synthKind sig cr g wg b >>=? \(SynthKind _ kb) -> Just (ExtendCtx (NomEntry ka kb) wg)
         ECoerR (TPrim p) (TPrim q) -> eqUnliftedRep (primRep p) (primRep q) >>=? \eq -> Just (ExtendCtx (RepPrimEntry eq) wg)
         ECoerR a b -> bindMaybeDep2 (checkKindWithContext sig cr g wg a KType) (checkKindWithContext sig cr g wg b KType) (\ka kb -> Just (ExtendCtx (RepEntry ka kb) wg))
 
@@ -2150,8 +2252,8 @@ synthScoped sig cr g wg (I.EUnpackPack declared w payload body) = case declared 
                             Just (TypedSynth r (TyUnpackPack (Is r) dp db) (openResult sig g (I.forgetK k) (I.forgetTy schema) (I.forgetTy w) r (schemaBodyKind ks) kw bodySort))
     _ -> Nothing
 synthScoped sig cr g wg (I.ECoLam t1 t2 body) =
-    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind k k1) ->
-        checkFiniteKind sig cr g wg t2 k >>=? \k2 ->
+    synthFiniteKind sig cr g wg t1 >>=? \(SynthKind _ k1) ->
+        synthFiniteKind sig cr g wg t2 >>=? \(SynthKind _ k2) ->
             synthScoped sig cr (ECoer (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (NomEntry k1 k2) wg) body >>=? \(TypedSynth b db sort) -> case sort of
                 LiftedResult kb -> Just (TypedSynth (TCoArr (I.forgetTy t1) (I.forgetTy t2) b) (TyCoLam k1 k2 kb db) (LiftedResult (KCoArr k1 k2 kb)))
                 PrimitiveResult -> Nothing
@@ -2370,21 +2472,6 @@ kindCoArgs sig cr g wg (c : cs) (a : as) (b : bs) (k : ks) left right (CoArgsCon
             kindCoArgs sig cr g wg cs as bs ks (a : left) (b : right) ds >>=? \(KindedArgs xs ys) ->
                 Just (KindedArgs (KArgsCons ka xs) (KArgsCons kb ys))
 kindCoArgs _ _ _ _ _ _ _ _ _ _ _ = Nothing
-
--- | Kinding of the same function domain with the two checked matchability flags.
-data DomainPair sig g k j where
-    DomainPair :: WfKind sig g k -> WfKind sig g j -> DomainPair sig g k j
-
-flagDomains :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach
-    (fc :: I.Co (LocalScope g)) (a :: I.Kind (LocalScope g)) (b :: I.Kind (LocalScope (EType (I.forgetK a) : g))) (m1 :: Ty) (m2 :: Ty) ->
-    CoHas sig g (I.forgetCo fc) m1 m2 -> Maybe (DomainPair sig g (KFun m1 (I.forgetK a) (I.forgetK b)) (KFun m2 (I.forgetK a) (I.forgetK b)))
-flagDomains sig cr g wg fc a b m1 m2 df =
-    nominalAt sig cr g wg fc m1 (KTy TMatchability) df LeftEnd >>=? \l ->
-        nominalAt sig cr g wg fc m2 (KTy TMatchability) df RightEnd >>=? \r ->
-            wfFiniteKind sig cr g wg a >>=? \wa ->
-                wfFiniteKind sig cr (EType (I.forgetK a) : g) (ExtendCtx (TypeEntry wa) wg) b >>=? \wb ->
-                    typeRetKindDec (I.forgetK b) >>=? \tr ->
-                        Just (DomainPair (WfKFun l wa wb tr) (WfKFun r wa wb tr))
 
 -- | A primitive type can index a kind directly.
 indexDomain :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach
@@ -2612,8 +2699,8 @@ wfSlots sig cr ps wps (SEx k : slots) =
         wfSlots sig cr (EType k : ps) (ExtendCtx (TypeEntry wk) wps) slots >>=? \ws ->
             Just (WfSlotsEx wk sc ws)
 wfSlots sig cr ps wps (SEq (MkEqn l rt) : slots) =
-    synthKind sig cr ps wps l >>=? \(SynthKind k kl) ->
-        bindMaybeDep2 (checkKindWithContext sig cr ps wps rt k) (I.elaborateTy (lenCtx ps) (lenCtx ps) l) $ \kr sl ->
+    synthKind sig cr ps wps l >>=? \(SynthKind _ kl) ->
+        bindMaybeDep2 (synthKind sig cr ps wps rt) (I.elaborateTy (lenCtx ps) (lenCtx ps) l) $ \(SynthKind _ kr) sl ->
             bindMaybeDep2 (I.elaborateTy (lenCtx ps) (lenCtx ps) rt) (wfSlots sig cr (ECoer l rt : ps) (ExtendCtx (NomEntry kl kr) wps) slots) $ \sr ws ->
                 Just (WfSlotsEq kl kr sl sr ws)
 wfSlots sig cr ps wps (SEqR (MkEqn l rt) : slots) =
@@ -2891,6 +2978,20 @@ rcoSynthFinite sig cr g wg (I.RCoAll mf k r) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
         wfFiniteKind sig cr g wg k >>=? \wk ->
             rcoSynthFinite sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) r >>=? \(RCoSynth b1 b2 d) -> Just (RCoSynth (TAll (I.forgetTy mf) (I.forgetK k) b1) (TAll (I.forgetTy mf) (I.forgetK k) b2) (RCAll km wk d))
+rcoSynthFinite sig cr g wg (I.RCoAllD cm kco rb) =
+    coSynthFinite sig cr g wg cm >>=? \(CoSynth mf1 mf2 dm) ->
+        nominalAt sig cr g wg cm mf1 (KTy TMatchability) dm LeftEnd >>=? \km1 ->
+            nominalAt sig cr g wg cm mf2 (KTy TMatchability) dm RightEnd >>=? \km2 ->
+                kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dk) ->
+                    sameKindTagDec k1 k2 >>=? \skt ->
+                        kcoWfKind sig cr g wg kco k1 dk LeftEnd >>=? \wk1 ->
+                            kcoWfKind sig cr g wg kco k2 dk RightEnd >>=? \wk2 ->
+                                let g' = EType k1 : g
+                                    wg' = ExtendCtx (TypeEntry wk1) wg
+                                 in rcoSynthFinite sig cr g' wg' rb >>=? \(RCoSynth b1 b2 db) ->
+                                        representationalAt sig cr g' wg' rb b1 KType db LeftEnd >>=? \kb1 ->
+                                            representationalAt sig cr g' wg' rb b2 KType db RightEnd >>=? \kb2 ->
+                                                Just (RCoSynth (TAll mf1 k1 b1) (TAll mf2 k2 (adjustAllBody k1 (I.forgetKCo kco) b2)) (RCAllD skt dm km1 km2 dk wk1 wk2 kb1 kb2 db))
 rcoSynthFinite sig cr g wg (I.RCoExists flag scoped) =
     rcoSynthFinite sig cr g wg scoped >>=? \(RCoSynth t1 t2 d) -> rcoExistsSynth sig cr g wg flag scoped t1 t2 d
 rcoSynthFinite sig cr g wg (I.RCoPi vl vr a co) =
@@ -3020,7 +3121,7 @@ rcoInstKSynth :: foreach (rco :: RCo) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 -> (foreach (k :: Kind) -> Maybe (HasKind sig g t k)) -> Maybe (RCoSynth sig g (RCoInstK rco t))
 rcoInstKSynth rco t (TAll _ (KTy _) b1) (TAll _ (KTy a2) b2) d atKind =
     atKind (KTy a2) >>=? \kt ->
-        Just (RCoSynth (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (instTy b2 t) (RCInstK d kt))
+        Just (RCoSynth (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom rco)))))) (instTy b2 t) (RCInstK d kt))
 rcoInstKSynth _ _ _ _ _ _ = Nothing
 
 -- | Higher-kinded instantiation of a universal representational coercion.
@@ -3032,10 +3133,10 @@ rcoInstArrSynth ::
     Maybe (RCoSynth sig g (RCoInstArr rco (I.forgetTy t)))
 rcoInstArrSynth sig cr g wg rco scoped (TAll _ (KFun m1 _ _) b1) (TAll _ (KFun m2 k2a k2b) b2) d =
     checkFiniteKind sig cr g wg scoped (KFun m2 k2a k2b) >>=? \kt ->
-        Just (RCoSynth (instTy b1 (TCast (I.forgetTy scoped) rco)) (instTy b2 (I.forgetTy scoped)) (RCInstArr SHKFun d kt))
+        Just (RCoSynth (instTy b1 (TCast (I.forgetTy scoped) (KCoSym (KCoAllDom rco)))) (instTy b2 (I.forgetTy scoped)) (RCInstArr SHKFun d kt))
 rcoInstArrSynth sig cr g wg rco scoped (TAll _ (KCoFun _ _ _) b1) (TAll _ (KCoFun t2 s2 k2) b2) d =
     checkFiniteKind sig cr g wg scoped (KCoFun t2 s2 k2) >>=? \kt ->
-        Just (RCoSynth (instTy b1 (TCast (I.forgetTy scoped) rco)) (instTy b2 (I.forgetTy scoped)) (RCInstArr SHKCoFun d kt))
+        Just (RCoSynth (instTy b1 (TCast (I.forgetTy scoped) (KCoSym (KCoAllDom rco)))) (instTy b2 (I.forgetTy scoped)) (RCInstArr SHKCoFun d kt))
 rcoInstArrSynth _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Domain decomposition of a dependent function representational coercion.

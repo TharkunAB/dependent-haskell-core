@@ -290,6 +290,17 @@ dhsCoFunModule =
         , "def useCoArr :: forall (f :: KCoFun (_ :: Nat ~ Nat) => Type). ((c :: Nat ~ Nat) => tcapp f c) -> ((c :: Nat ~ Nat) => tcapp f (trans (trans (refl Nat) c) (sym (refl Nat)))) = /\\(f :: KCoFun (_ :: Nat ~ Nat) => Type) -> \\(g :: (c :: Nat ~ Nat) => tcapp f c) -> cast g (coArr (c :: refl Nat ~ refl Nat) (refl (tcapp f c)));"
         ]
 
+-- | Lossless Slice 9b item 3 forms in @.dhs@: @KCo@, @kindDom@, @allD@, @|>K@, and @greflFun@.
+dhsKCoModule :: String
+dhsKCoModule =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "def useAllD :: (forall (f :: foreach (k :: KTy Nat) -> Type). Nat) -> (forall (f :: foreach (k :: KTy Nat) -> Type). Nat) = \\(x :: forall (f :: foreach (k :: KTy Nat) -> Type). Nat) -> cast x (allD (refl [Unmatchable]) (f :: ktrans (kfun (refl [Matchable]) (k :: kty (refl Nat)) (krefl Type)) (ksym (krefl (foreach (k :: KTy Nat) -> Type)))) (refl Nat));"
+        , "def useRAllD :: (forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) -> (forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) = \\(x :: forall (f :: KCoFun (_ :: Nat ~ 'Z) => Type). Nat) -> castR x (allD (refl [Unmatchable]) (f :: kcoFun (_ :: refl Nat ~ refl 'Z) (krefl Type)) (refl Nat));"
+        , "def useKindDom :: Nat -> Nat = \\(n :: Nat) -> cast n (kindDom (kallDom (refl (forall (a :: KTy Nat). Nat))));"
+        , "def useGReflFun :: forall (f :: foreach (k :: KTy Nat) -> Type). f 'Z -> (f |>K (krefl (foreach (k :: KTy Nat) -> Type))) 'Z = /\\(f :: foreach (k :: KTy Nat) -> Type) -> \\(x :: f 'Z) -> cast x (app (greflFun f (krefl (foreach (k :: KTy Nat) -> Type))) (refl 'Z));"
+        ]
+
 -- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
 testLosslessSurfaceForms :: Bool
 testLosslessSurfaceForms =
@@ -314,7 +325,13 @@ testLosslessSurfaceForms =
         coFunElab = case elaborateModuleBytes (strToBytes dhsCoFunModule) of
             BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
             BytesErr _ -> False
-     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab
+        kcoParsed = case parseFile (strToBytes dhsKCoModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        kcoElab = case elaborateModuleBytes (strToBytes dhsKCoModule) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab
 
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]

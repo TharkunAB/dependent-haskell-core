@@ -3,7 +3,7 @@
 
 {- | GHC-free lossless @.ohs -> .dhs@ renderer for Surface Dependent Haskell.
 
-Converts any standalone or bundled @.ohs@ v6 artifact ('OhsModule') into
+Converts any standalone or bundled @.ohs@ v7 artifact ('OhsModule') into
 explicit-delimiter @.dhs@ source text that parses inside the 100%-total kernel
 parser ("DHCore.Dep.Surface.Parse") and elaborates back to an equivalent
 verified @.ohs@ artifact.
@@ -33,6 +33,7 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     ExistsFlag (..),
     Expr (..),
+    KCo (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -192,9 +193,7 @@ coKeywords =
         , "arrFlag"
         , "all"
         , "allFlag"
-        , "allFunFlag"
-        , "allIndexDom"
-        , "allFunBody"
+        , "allD"
         , "pi"
         , "piD"
         , "coArr"
@@ -205,8 +204,15 @@ coKeywords =
         , "field"
         , "coArrL"
         , "coArrR"
-        , "allDom"
+        , "kindDom"
         , "greflFun"
+        , "krefl"
+        , "ksym"
+        , "ktrans"
+        , "kty"
+        , "kfun"
+        , "kcoFun"
+        , "kallDom"
         , "packPush"
         , "replay"
         , "instK"
@@ -711,10 +717,10 @@ renderTy env sc = \case
     TTm e -> do
         se <- renderExpr env sc e
         Right ("[" ++ se ++ "]")
-    TCast t r -> do
+    TCast t kco -> do
         st <- renderTyApp env sc t
-        sr <- renderRCoAtom env sc r
-        Right (st ++ " |>R " ++ sr)
+        sk <- renderKCoAtom env sc kco
+        Right (st ++ " |>K " ++ sk)
 
 renderTyApp :: RenderEnv -> Scope -> Ty -> Either String String
 renderTyApp env sc t = case t of
@@ -749,6 +755,34 @@ renderCoVar :: String -> String
 renderCoVar nm
     | nm `Set.member` coKeywords = "var " ++ nm
     | otherwise = nm
+
+renderKCo :: RenderEnv -> Scope -> KCo -> Either String String
+renderKCo env sc = \case
+    KCoRefl k -> ("krefl " ++) <$> renderKindAtom env sc k
+    KCoSym k -> ("ksym " ++) <$> renderKCoAtom env sc k
+    KCoTrans k1 k2 -> do
+        s1 <- renderKCoAtom env sc k1
+        s2 <- renderKCoAtom env sc k2
+        Right ("ktrans " ++ s1 ++ " " ++ s2)
+    KCoTy c -> ("kty " ++) <$> renderCoAtom env sc c
+    KCoFunK cm k1 k2 -> do
+        let nm = freshLocal "k" sc
+        scm <- renderCoAtom env sc cm
+        s1 <- renderKCo env sc k1
+        s2 <- renderKCoAtom env (pushLocal nm Nothing sc) k2
+        Right ("kfun " ++ scm ++ " (" ++ nm ++ " :: " ++ s1 ++ ") " ++ s2)
+    KCoCoFun e1 e2 kb -> do
+        let nm = freshLocal "c" sc
+        s1 <- renderCo env sc e1
+        s2 <- renderCo env sc e2
+        skb <- renderKCoAtom env (pushLocal nm Nothing sc) kb
+        Right ("kcoFun (" ++ nm ++ " :: " ++ s1 ++ " ~ " ++ s2 ++ ") " ++ skb)
+    KCoAllDom r -> ("kallDom " ++) <$> renderRCoAtom env sc r
+
+renderKCoAtom :: RenderEnv -> Scope -> KCo -> Either String String
+renderKCoAtom env sc kco = do
+    s <- renderKCo env sc kco
+    Right ("(" ++ s ++ ")")
 
 renderCo :: RenderEnv -> Scope -> Co -> Either String String
 renderCo env sc = \case
@@ -833,7 +867,7 @@ renderCo env sc = \case
             )
     CoCoArrL r -> ("coArrL " ++) <$> renderRCoAtom env sc r
     CoCoArrR r -> ("coArrR " ++) <$> renderRCoAtom env sc r
-    CoAllDom r -> ("allDom " ++) <$> renderRCoAtom env sc r
+    CoKindDom k -> ("kindDom " ++) <$> renderKCoAtom env sc k
     CoArr mf c1 c2 -> do
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
@@ -851,29 +885,12 @@ renderCo env sc = \case
             else do
                 smf <- renderTyAtom env sc mf
                 Right ("allFlag " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
-    CoAllFunFlag mf fc ka kb rt -> do
-        let knm = freshLocal "k" sc
-        smf <- renderTyAtom env sc mf
-        sfc <- renderCoAtom env sc fc
-        ska <- renderKind env sc ka
-        skb <- renderKindAtom env (pushLocal knm Nothing sc) kb
-        srt <- renderTyAtom env sc rt
-        Right ("allFunFlag " ++ smf ++ " " ++ sfc ++ " (" ++ knm ++ " :: " ++ ska ++ ") " ++ skb ++ " " ++ srt)
-    CoAllIndexDom mf m dc rt -> do
-        smf <- renderTyAtom env sc mf
-        sm <- renderTyAtom env sc m
-        sdc <- renderCoAtom env sc dc
-        srt <- renderTyAtom env sc rt
-        Right ("allIndexDom " ++ smf ++ " " ++ sm ++ " " ++ sdc ++ " " ++ srt)
-    CoAllFunBody mf fc ka kb rt -> do
-        let knm = freshLocal "k" sc
-            rnm = freshLocal "r" sc
-        smf <- renderTyAtom env sc mf
-        sfc <- renderCoAtom env sc fc
-        ska <- renderKind env sc ka
-        skb <- renderKindAtom env (pushLocal knm Nothing sc) kb
-        srt <- renderTyAtom env (pushLocal rnm Nothing sc) rt
-        Right ("allFunBody " ++ smf ++ " " ++ sfc ++ " (" ++ knm ++ " :: " ++ ska ++ ") " ++ skb ++ " " ++ rnm ++ " " ++ srt)
+    CoAllD cm kco c -> do
+        let nm = freshLocal "a" sc
+        scm <- renderCoAtom env sc cm
+        sk <- renderKCo env sc kco
+        sc' <- renderCoAtom env (pushLocal nm Nothing sc) c
+        Right ("allD " ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sc')
     CoExists fl c -> do
         sc' <- renderCoAtom env sc c
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sc')
@@ -913,10 +930,10 @@ renderCo env sc = \case
         st <- renderTyAtom env sc t
         sc' <- renderCoAtom env sc c
         Right ("grefl " ++ st ++ " " ++ sc')
-    CoGReflFun t r -> do
+    CoGReflFun t kco -> do
         st <- renderTyAtom env sc t
-        sr <- renderRCoAtom env sc r
-        Right ("greflFun " ++ st ++ " " ++ sr)
+        sk <- renderKCoAtom env sc kco
+        Right ("greflFun " ++ st ++ " " ++ sk)
 
 renderCoAtom :: RenderEnv -> Scope -> Co -> Either String String
 renderCoAtom env sc = \case
@@ -989,6 +1006,12 @@ renderRCo env sc = \case
             else do
                 smf <- renderTyAtom env sc mf
                 Right ("allFlag " ++ smf ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
+    RCoAllD cm kco r -> do
+        let nm = freshLocal "a" sc
+        scm <- renderCoAtom env sc cm
+        sk <- renderKCo env sc kco
+        sr <- renderRCoAtom env (pushLocal nm Nothing sc) r
+        Right ("allD " ++ scm ++ " (" ++ nm ++ " :: " ++ sk ++ ") " ++ sr)
     RCoExists fl r -> do
         sr <- renderRCoAtom env sc r
         Right ("exists " ++ renderExistsFlag fl ++ " " ++ sr)
