@@ -72,20 +72,28 @@ module DHCore.Dep.SystemDE.Par (
 
     -- * Congruence helpers for multi-step reduction and joinability
     parStarPiCong,
+    parStarAbsCong,
     parStarAllL0Cong,
+    parStarTLamL0Cong,
     parStarEqCong,
     parStarAppCong,
     parStarTAppL0Cong,
     parStarSuccCong,
+    parStarIndCong,
     parStarForkCong,
+    parStarTreeIndCong,
     parStarConvL,
     joinsPiCong,
+    joinsAbsCong,
     joinsAllL0Cong,
+    joinsTLamL0Cong,
     joinsEqCong,
     joinsAppCong,
     joinsTAppL0Cong,
     joinsSuccCong,
+    joinsIndCong,
     joinsForkCong,
+    joinsTreeIndCong,
 
     -- * Head forms, inversion, and consistency
     HeadForm (..),
@@ -120,7 +128,11 @@ module DHCore.Dep.SystemDE.Par (
 
     -- * Valuation congruence for parallel reduction and joinability
     DValPar (..),
+    ECtxApp (..),
     parValClosed,
+    parSubstValAt,
+    parStarSubstValAt,
+    joinsSubstValAt,
     parSubstVal,
     parStarSubstVal,
     joinsSubstVal,
@@ -1165,6 +1177,24 @@ parStarAllL0Cong :: DParStar (RRel : w) b1 b2 -> DParStar w (DAllL0 b1) (DAllL0 
 parStarAllL0Cong PSRefl = PSRefl
 parStarAllL0Cong (PSStep mid p rest) = PSStep (DAllL0 mid) (P_AllL0 p) (parStarAllL0Cong rest)
 
+-- | Congruence for 'DAbs' under multi-step parallel reduction (ignoring type annotations).
+parStarAbsCong ::
+    foreach (r :: Rel) (m :: Mode) (ty1 :: DTm) (ty2 :: DTm) (a1 :: DTm) ->
+    DPar (r : w) a1 a1 ->
+    DParStar (r : w) a1 a2 ->
+    DParStar w (DAbs (MkDelta r m) ty1 a1) (DAbs (MkDelta r m) ty2 a2)
+parStarAbsCong r m _ ty2 a1 pa1 PSRefl = PSStep (DAbs (MkDelta r m) ty2 a1) (P_Abs r m pa1) PSRefl
+parStarAbsCong r m _ ty2 _ _ (PSStep mid p rest) = PSStep (DAbs (MkDelta r m) ty2 mid) (P_Abs r m p) (go r m ty2 rest)
+  where
+    go :: foreach (r' :: Rel) (m' :: Mode) (ty' :: DTm) -> DParStar (r' : w) u v -> DParStar w (DAbs (MkDelta r' m') ty' u) (DAbs (MkDelta r' m') ty' v)
+    go _ _ _ PSRefl = PSRefl
+    go r' m' ty' (PSStep m0 q qs) = PSStep (DAbs (MkDelta r' m') ty' m0) (P_Abs r' m' q) (go r' m' ty' qs)
+
+-- | Congruence for 'DTLamL0' under multi-step parallel reduction.
+parStarTLamL0Cong :: DParStar (RIrrel : w) b1 b2 -> DParStar w (DTLamL0 b1) (DTLamL0 b2)
+parStarTLamL0Cong PSRefl = PSRefl
+parStarTLamL0Cong (PSStep mid p rest) = PSStep (DTLamL0 mid) (P_TLamL0 p) (parStarTLamL0Cong rest)
+
 parStarEqL ::
     foreach (m :: Mode) (b :: DTm) ->
     DPar w b b ->
@@ -1267,6 +1297,162 @@ parStarForkCong ::
     DParStar w (DFork l1 r1) (DFork l2 r2)
 parStarForkCong l2 r1 pl1 pr1 pL pR =
     parStarTrans (parStarForkL r1 pr1 pL) (parStarForkR l2 (parStarGradeR pl1 pL) pR)
+
+parStarInd1 ::
+    foreach (a2 :: DTm) (a3 :: DTm) (mot :: DTm) ->
+    DPar w a2 a2 ->
+    DPar (RRel : w) a3 a3 ->
+    DParStar w a1 b1 ->
+    DParStar w (DInd a1 a2 a3 mot) (DInd b1 a2 a3 mot)
+parStarInd1 _ _ _ _ _ PSRefl = PSRefl
+parStarInd1 a2 a3 mot p2 p3 (PSStep mid p rest) =
+    PSStep (DInd mid a2 a3 mot) (P_IndCong p p2 p3) (parStarInd1 a2 a3 mot p2 p3 rest)
+
+parStarInd2 ::
+    foreach (b1 :: DTm) (a3 :: DTm) (mot :: DTm) ->
+    DPar w b1 b1 ->
+    DPar (RRel : w) a3 a3 ->
+    DParStar w a2 b2 ->
+    DParStar w (DInd b1 a2 a3 mot) (DInd b1 b2 a3 mot)
+parStarInd2 _ _ _ _ _ PSRefl = PSRefl
+parStarInd2 b1 a3 mot p1 p3 (PSStep mid p rest) =
+    PSStep (DInd b1 mid a3 mot) (P_IndCong p1 p p3) (parStarInd2 b1 a3 mot p1 p3 rest)
+
+parStarInd3 ::
+    foreach (b1 :: DTm) (b2 :: DTm) (mot :: DTm) ->
+    DPar w b1 b1 ->
+    DPar w b2 b2 ->
+    DParStar (RRel : w) a3 b3 ->
+    DParStar w (DInd b1 b2 a3 mot) (DInd b1 b2 b3 mot)
+parStarInd3 _ _ _ _ _ PSRefl = PSRefl
+parStarInd3 b1 b2 mot p1 p2 (PSStep mid p rest) =
+    PSStep (DInd b1 b2 mid mot) (P_IndCong p1 p2 p) (parStarInd3 b1 b2 mot p1 p2 rest)
+
+-- | Congruence for 'DInd' under multi-step parallel reduction (ignoring motive annotation).
+parStarIndCong ::
+    foreach (a1 :: DTm) (a2 :: DTm) (a3 :: DTm) (b1 :: DTm) (b2 :: DTm) (b3 :: DTm) (mot1 :: DTm) (mot2 :: DTm) ->
+    DPar w a1 a1 ->
+    DPar w a2 a2 ->
+    DPar (RRel : w) a3 a3 ->
+    DParStar w a1 b1 ->
+    DParStar w a2 b2 ->
+    DParStar (RRel : w) a3 b3 ->
+    DParStar w (DInd a1 a2 a3 mot1) (DInd b1 b2 b3 mot2)
+parStarIndCong a1 a2 a3 b1 b2 _ _ mot2 pa1 pa2 pa3 p1 p2 p3 =
+    PSStep
+        (DInd a1 a2 a3 mot2)
+        (P_IndCong pa1 pa2 pa3)
+        ( parStarTrans
+            (parStarInd1 a2 a3 mot2 pa2 pa3 p1)
+            ( parStarTrans
+                (parStarInd2 b1 a3 mot2 (parStarGradeR pa1 p1) pa3 p2)
+                (parStarInd3 b1 b2 mot2 (parStarGradeR pa1 p1) (parStarGradeR pa2 p2) p3)
+            )
+        )
+
+parStarTreeInd1 ::
+    foreach (b :: DTm) (s :: DTm) (mot :: DTm) ->
+    DPar w b b ->
+    DPar (RRel : RRel : w) s s ->
+    DParStar w t1 t2 ->
+    DParStar w (DTreeInd t1 b s mot) (DTreeInd t2 b s mot)
+parStarTreeInd1 _ _ _ _ _ PSRefl = PSRefl
+parStarTreeInd1 b s mot pb ps (PSStep mid p rest) =
+    PSStep (DTreeInd mid b s mot) (P_TreeIndCong p pb ps) (parStarTreeInd1 b s mot pb ps rest)
+
+parStarTreeInd2 ::
+    foreach (t2 :: DTm) (s :: DTm) (mot :: DTm) ->
+    DPar w t2 t2 ->
+    DPar (RRel : RRel : w) s s ->
+    DParStar w b1 b2 ->
+    DParStar w (DTreeInd t2 b1 s mot) (DTreeInd t2 b2 s mot)
+parStarTreeInd2 _ _ _ _ _ PSRefl = PSRefl
+parStarTreeInd2 t2 s mot pt ps (PSStep mid p rest) =
+    PSStep (DTreeInd t2 mid s mot) (P_TreeIndCong pt p ps) (parStarTreeInd2 t2 s mot pt ps rest)
+
+parStarTreeInd3 ::
+    foreach (t2 :: DTm) (b2 :: DTm) (mot :: DTm) ->
+    DPar w t2 t2 ->
+    DPar w b2 b2 ->
+    DParStar (RRel : RRel : w) s1 s2 ->
+    DParStar w (DTreeInd t2 b2 s1 mot) (DTreeInd t2 b2 s2 mot)
+parStarTreeInd3 _ _ _ _ _ PSRefl = PSRefl
+parStarTreeInd3 t2 b2 mot pt pb (PSStep mid p rest) =
+    PSStep (DTreeInd t2 b2 mid mot) (P_TreeIndCong pt pb p) (parStarTreeInd3 t2 b2 mot pt pb rest)
+
+-- | Congruence for 'DTreeInd' under multi-step parallel reduction (ignoring motive annotation).
+parStarTreeIndCong ::
+    foreach (t1 :: DTm) (b1 :: DTm) (s1 :: DTm) (t2 :: DTm) (b2 :: DTm) (s2 :: DTm) (mot1 :: DTm) (mot2 :: DTm) ->
+    DPar w t1 t1 ->
+    DPar w b1 b1 ->
+    DPar (RRel : RRel : w) s1 s1 ->
+    DParStar w t1 t2 ->
+    DParStar w b1 b2 ->
+    DParStar (RRel : RRel : w) s1 s2 ->
+    DParStar w (DTreeInd t1 b1 s1 mot1) (DTreeInd t2 b2 s2 mot2)
+parStarTreeIndCong t1 b1 s1 t2 b2 _ _ mot2 pt1 pb1 ps1 p1 p2 p3 =
+    PSStep
+        (DTreeInd t1 b1 s1 mot2)
+        (P_TreeIndCong pt1 pb1 ps1)
+        ( parStarTrans
+            (parStarTreeInd1 b1 s1 mot2 pb1 ps1 p1)
+            ( parStarTrans
+                (parStarTreeInd2 t2 s1 mot2 (parStarGradeR pt1 p1) ps1 p2)
+                (parStarTreeInd3 t2 b2 mot2 (parStarGradeR pt1 p1) (parStarGradeR pb1 p2) p3)
+            )
+        )
+
+-- | Congruence for 'DAbs' under joinability.
+joinsAbsCong ::
+    foreach (r :: Rel) (m :: Mode) (ty1 :: DTm) (ty2 :: DTm) (a1 :: DTm) (a2 :: DTm) ->
+    DPar (r : w) a1 a1 ->
+    DPar (r : w) a2 a2 ->
+    DJoins (r : w) a1 a2 ->
+    DJoins w (DAbs (MkDelta r m) ty1 a1) (DAbs (MkDelta r m) ty2 a2)
+joinsAbsCong r m ty1 ty2 a1 a2 pa1 pa2 (MkDJoins c p1 p2) =
+    MkDJoins (DAbs (MkDelta r m) DZero c) (parStarAbsCong r m ty1 DZero a1 pa1 p1) (parStarAbsCong r m ty2 DZero a2 pa2 p2)
+
+-- | Congruence for 'DTLamL0' under joinability.
+joinsTLamL0Cong :: DJoins (RIrrel : w) b1 b2 -> DJoins w (DTLamL0 b1) (DTLamL0 b2)
+joinsTLamL0Cong (MkDJoins cb p1 p2) = MkDJoins (DTLamL0 cb) (parStarTLamL0Cong p1) (parStarTLamL0Cong p2)
+
+-- | Congruence for 'DInd' under joinability.
+joinsIndCong ::
+    foreach (a1 :: DTm) (a2 :: DTm) (a3 :: DTm) (b1 :: DTm) (b2 :: DTm) (b3 :: DTm) (mot1 :: DTm) (mot2 :: DTm) ->
+    DPar w a1 a1 ->
+    DPar w b1 b1 ->
+    DPar w a2 a2 ->
+    DPar w b2 b2 ->
+    DPar (RRel : w) a3 a3 ->
+    DPar (RRel : w) b3 b3 ->
+    DJoins w a1 b1 ->
+    DJoins w a2 b2 ->
+    DJoins (RRel : w) a3 b3 ->
+    DJoins w (DInd a1 a2 a3 mot1) (DInd b1 b2 b3 mot2)
+joinsIndCong a1 a2 a3 b1 b2 b3 mot1 mot2 pa1 pb1 pa2 pb2 pa3 pb3 (MkDJoins c1 p1 q1) (MkDJoins c2 p2 q2) (MkDJoins c3 p3 q3) =
+    MkDJoins
+        (DInd c1 c2 c3 DZero)
+        (parStarIndCong a1 a2 a3 c1 c2 c3 mot1 DZero pa1 pa2 pa3 p1 p2 p3)
+        (parStarIndCong b1 b2 b3 c1 c2 c3 mot2 DZero pb1 pb2 pb3 q1 q2 q3)
+
+-- | Congruence for 'DTreeInd' under joinability.
+joinsTreeIndCong ::
+    foreach (t1 :: DTm) (b1 :: DTm) (s1 :: DTm) (t2 :: DTm) (b2 :: DTm) (s2 :: DTm) (mot1 :: DTm) (mot2 :: DTm) ->
+    DPar w t1 t1 ->
+    DPar w t2 t2 ->
+    DPar w b1 b1 ->
+    DPar w b2 b2 ->
+    DPar (RRel : RRel : w) s1 s1 ->
+    DPar (RRel : RRel : w) s2 s2 ->
+    DJoins w t1 t2 ->
+    DJoins w b1 b2 ->
+    DJoins (RRel : RRel : w) s1 s2 ->
+    DJoins w (DTreeInd t1 b1 s1 mot1) (DTreeInd t2 b2 s2 mot2)
+joinsTreeIndCong t1 b1 s1 t2 b2 s2 mot1 mot2 pt1 pt2 pb1 pb2 ps1 ps2 (MkDJoins ct p1 q1) (MkDJoins cb p2 q2) (MkDJoins cs p3 q3) =
+    MkDJoins
+        (DTreeInd ct cb cs DZero)
+        (parStarTreeIndCong t1 b1 s1 ct cb cs mot1 DZero pt1 pb1 ps1 p1 p2 p3)
+        (parStarTreeIndCong t2 b2 s2 ct cb cs mot2 DZero pt2 pb2 ps2 q1 q2 q3)
 
 -- | Congruence for 'DPi' under joinability.
 joinsPiCong ::
@@ -1701,6 +1887,39 @@ parSubstValAt c' p' a' b' Refl Refl Refl Refl app (DValParCons r0 v xi' clV pv r
                     (eCtxSnocIns app)
                     (parSubstValAt (Succ c') (eCtxSnoc p' r0) a' b' Refl Refl Refl Refl (eCtxAppSnoc app) rest pab)
                     (cparWeakenPrefix p' clV pv)
+
+-- | Apply a closed graded valuation at depth @c@ to a 'DParStar' reduction.
+parStarSubstValAt ::
+    forall c p w pw.
+    foreach (c' :: Nat) (p' :: ECtx) (xi :: DVal) (a :: DTm) (b :: DTm) ->
+    c' :~: c ->
+    p' :~: p ->
+    ECtxApp c p w pw ->
+    DValPar w xi ->
+    DParStar pw a b ->
+    DParStar p (substValAt c xi a) (substValAt c xi b)
+parStarSubstValAt _ _ _ _ _ Refl Refl _ _ PSRefl = PSRefl
+parStarSubstValAt c' p' xi a b Refl Refl app dv (PSStep mid p rest) =
+    PSStep
+        (substValAt c' xi mid)
+        (parSubstValAt c' p' a mid Refl Refl Refl Refl app dv p)
+        (parStarSubstValAt c' p' xi mid b Refl Refl app dv rest)
+
+-- | Apply a closed graded valuation at depth @c@ to a 'DJoins' proof.
+joinsSubstValAt ::
+    forall c p w pw.
+    foreach (c' :: Nat) (p' :: ECtx) (xi :: DVal) (a :: DTm) (b :: DTm) ->
+    c' :~: c ->
+    p' :~: p ->
+    ECtxApp c p w pw ->
+    DValPar w xi ->
+    DJoins pw a b ->
+    DJoins p (substValAt c xi a) (substValAt c xi b)
+joinsSubstValAt c' p' xi a b Refl Refl app dv (MkDJoins mid p1 p2) =
+    MkDJoins
+        (substValAt c' xi mid)
+        (parStarSubstValAt c' p' xi a mid Refl Refl app dv p1)
+        (parStarSubstValAt c' p' xi b mid Refl Refl app dv p2)
 
 -- | Apply a closed graded valuation at top level to a 'DPar' step.
 parSubstVal ::
