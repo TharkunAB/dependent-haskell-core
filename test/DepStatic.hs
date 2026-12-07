@@ -87,6 +87,12 @@ module DepStatic (
     depIotaIotaUntypable (..),
     depYTrompBitLen (..),
     depBLCRoundTripYTromp (..),
+    depCertIdentityBCI (..),
+    depCertBitsRoundTripBCI (..),
+    depUnpairPair (..),
+    depPairUnpair (..),
+    depInconsistentHaltsAt5 (..),
+    depInconsistentDerivesBot (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..))
@@ -177,8 +183,14 @@ import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
+import DHCore.Dep.Hilbert.Cantor (pairUnpair, unpairPair)
+import DHCore.Dep.Hilbert.CantorSyntax (fst2 (..), pair (..), snd2 (..), unpair (..))
+import DHCore.Dep.Hilbert.Cert (certBitsRoundTrip)
+import DHCore.Dep.Hilbert.CertSyntax (HilbertStep (..), checkHilbertCert (..), decodeCertBits (..), encodeCertBits (..))
+import DHCore.Dep.Hilbert.Enumerator (DerivesFOL, inconsistentDerivesBot, inconsistentHaltsAt5)
+import DHCore.Dep.Hilbert.EnumeratorSyntax (FOLForm (..), TheoryTag (..), haltsAt (..))
 import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, betaBCIBRed, betaBCIWWRed, betaBCKCRed, iotaIotaUntypable)
-import DHCore.Dep.Hilbert.Syntax (Form (..))
+import DHCore.Dep.Hilbert.Syntax (Form (..), Tier (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Preserve (preserveOpen)
@@ -1278,3 +1290,27 @@ depYTrompBitLen = yTrompBitLen
 -- | Compile-time BLC round-trip proof on @Y_Tromp@.
 depBLCRoundTripYTromp :: decodeBLC (encodeBLC (elimYLam LY)) :~: Just (elimYLam LY)
 depBLCRoundTripYTromp = blcRoundTrip (elimYLam LY) yTrompPure
+
+-- | Compile-time Hilbert certificate check of the 1-step linear @BCI@ identity proof.
+depCertIdentityBCI :: checkHilbertCert TierBCI [HSI (FAtom Zero)] :~: Just (FArr (FAtom Zero) (FAtom Zero))
+depCertIdentityBCI = Refl
+
+-- | Compile-time prefix bit-codec round-trip proof for a flat-step Hilbert certificate.
+depCertBitsRoundTripBCI :: decodeCertBits (encodeCertBits [HSI (FAtom Zero)]) :~: Just [HSI (FAtom Zero)]
+depCertBitsRoundTripBCI = certBitsRoundTrip [HSI (FAtom Zero)]
+
+-- | Compile-time Cantor left-inverse bijection witness @unpair (pair m n) == (m, n)@.
+depUnpairPair :: foreach (m :: Nat) (n :: Nat) -> unpair (pair m n) :~: (m, n)
+depUnpairPair = unpairPair
+
+-- | Compile-time Cantor right-inverse bijection witness @pair (fst (unpair k)) (snd (unpair k)) == k@.
+depPairUnpair :: foreach (k :: Nat) -> pair (fst2 (unpair k)) (snd2 (unpair k)) :~: k
+depPairUnpair = pairUnpair
+
+-- | Compile-time halting witness: the inconsistent FOL theory halts at Cantor index 5.
+depInconsistentHaltsAt5 :: haltsAt ThInconsistent (Succ (Succ (Succ (Succ (Succ Zero))))) :~: True
+depInconsistentHaltsAt5 = inconsistentHaltsAt5
+
+-- | Compile-time contradiction derived directly from 'inconsistentHaltsAt5'.
+depInconsistentDerivesBot :: DerivesFOL ThInconsistent FBot
+depInconsistentDerivesBot = inconsistentDerivesBot

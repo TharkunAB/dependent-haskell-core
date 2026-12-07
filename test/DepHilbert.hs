@@ -123,6 +123,28 @@ import DHCore.Dep.Hilbert.Bracket (
     ndToHilbertBCK,
     ndToHilbertSK,
  )
+import DHCore.Dep.Hilbert.Cantor (
+    decodeEncodeForm,
+    decodeEncodeListNat,
+    decodeEncodeTree,
+    encodeDecodeForm,
+    encodeDecodeListNat,
+    encodeDecodeTree,
+    pairUnpair,
+    unpairPair,
+ )
+import DHCore.Dep.Hilbert.CantorSyntax (
+    decodeFormNat,
+    decodeListNat,
+    decodeTreeNat,
+    encodeFormNat,
+    encodeListNat,
+    encodeTreeNat,
+    fst2,
+    pair,
+    snd2,
+    unpair,
+ )
 import DHCore.Dep.Hilbert.Cert (
     SomeClosedHilbert (..),
     certBitsRoundTrip,
@@ -145,6 +167,31 @@ import DHCore.Dep.Hilbert.Detachment (
     unifyMGUComplete,
     unifyMGUPrincipal,
     unifyMGUSound,
+ )
+import DHCore.Dep.Hilbert.Enumerator (
+    SomeHaltingIndex (..),
+    checkFOLProofSound,
+    decodeEncodeFOLForm,
+    decodeEncodeFOLProof,
+    decodeEncodeFOLTerm,
+    haltsAtComplete,
+    haltsAtSound,
+    inconsistentDerivesBot,
+    inconsistentHaltsAt5,
+ )
+import DHCore.Dep.Hilbert.EnumeratorSyntax (
+    FOLForm (..),
+    FOLProof (..),
+    FOLTerm (..),
+    TheoryTag (..),
+    checkFOLProof,
+    decodeFOLForm,
+    decodeFOLProof,
+    decodeFOLTerm,
+    encodeFOLForm,
+    encodeFOLProof,
+    encodeFOLTerm,
+    haltsAt,
  )
 import DHCore.Dep.Hilbert.LF (
     checkLFObjSound,
@@ -689,7 +736,91 @@ testHilbertCertAndLF =
                 && not (checkLFObj sigHilbertLF [] (LOApp (LOCon Zero) (LOCon Zero)) lfProofIdTy)
      in okCerts && okGating && okLF
 
--- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, and LF.
+-- | Verify Cantor pairing bijections, syntax Gödel numbering, and FOL contradiction enumerator (PA/ZF/Inconsistent).
+testCantorAndEnumerator :: Bool
+testCantorAndEnumerator =
+    let checkPair :: foreach (m :: Nat) (n :: Nat) -> Bool
+        checkPair m n = case unpairPair m n of
+            Refl -> unpair (pair m n) == (m, n)
+        checkUnpair :: foreach (k :: Nat) -> Bool
+        checkUnpair k = case pairUnpair k of
+            Refl -> pair (fst2 (unpair k)) (snd2 (unpair k)) == k
+        checkTree :: foreach (t :: BetaTree) -> Bool
+        checkTree t = case decodeEncodeTree t of
+            Refl -> decodeTreeNat (encodeTreeNat t) == t
+        checkTreeInv :: foreach (n :: Nat) -> Bool
+        checkTreeInv n = case encodeDecodeTree n of
+            Refl -> encodeTreeNat (decodeTreeNat n) == n
+        checkForm :: foreach (f :: Form) -> Bool
+        checkForm f = case decodeEncodeForm f of
+            Refl -> decodeFormNat (encodeFormNat f) == f
+        checkFormInv :: foreach (n :: Nat) -> Bool
+        checkFormInv n = case encodeDecodeForm n of
+            Refl -> encodeFormNat (decodeFormNat n) == n
+        checkList :: foreach (xs :: List Nat) -> Bool
+        checkList xs = case decodeEncodeListNat xs of
+            Refl -> decodeListNat (encodeListNat xs) == xs
+        checkListInv :: foreach (n :: Nat) -> Bool
+        checkListInv n = case encodeDecodeListNat n of
+            Refl -> encodeListNat (decodeListNat n) == n
+        okCantor =
+            checkPair n0 n0
+                && checkPair n2 n3
+                && checkPair n4 n1
+                && checkUnpair n0
+                && checkUnpair n5
+                && checkUnpair n10
+                && checkTree (BApp BLeaf (BApp BLeaf BLeaf))
+                && checkTreeInv n5
+                && checkForm (FArr (FAtom n0) (FArr (FAtom n1) (FAtom n0)))
+                && checkFormInv n5
+                && checkList [n1, n0, n2]
+                && checkListInv n5
+        checkFOLTermRT :: foreach (t :: FOLTerm) -> Bool
+        checkFOLTermRT t = case decodeEncodeFOLTerm t of
+            Refl -> decodeFOLTerm (encodeFOLTerm t) == t
+        checkFOLFormRT :: foreach (f :: FOLForm) -> Bool
+        checkFOLFormRT f = case decodeEncodeFOLForm f of
+            Refl -> decodeFOLForm (encodeFOLForm f) == f
+        checkFOLProofRT :: foreach (p :: FOLProof) -> Bool
+        checkFOLProofRT p = case decodeEncodeFOLProof p of
+            Refl -> decodeFOLProof (encodeFOLProof p) == p
+        okInconsistent =
+            case inconsistentHaltsAt5 of
+                Refl ->
+                    haltsAt ThInconsistent n5
+                        && not (haltsAt ThInconsistent n0)
+                        && not (haltsAt ThInconsistent n1)
+                        && case haltsAtComplete ThInconsistent inconsistentDerivesBot of
+                            MkSomeHaltingIndex (Is idx) eqH ->
+                                case haltsAtSound ThInconsistent idx eqH of
+                                    _ -> natToInt idx == 5
+        okPAZF =
+            let pPA = PAxPAInd (FEq (FTVar n0) (FTVar n0))
+                pZFSep = PAxZFSep (FEq (FTVar n0) (FTVar n0))
+                pZFRep = PAxZFRep (FEq (FTVar n1) (FTVar n0))
+                checkSound :: foreach (th :: TheoryTag) (p :: FOLProof) -> Bool
+                checkSound th p = case reveal (checkFOLProof th p) of
+                    Reveal (Just phi) eq -> case checkFOLProofSound th p phi eq of
+                        _ -> True
+                    Reveal Nothing _ -> False
+             in checkFOLTermRT (FTAdd (FTSucc FTZero) (FTVar n1))
+                    && checkFOLFormRT (FAll (FImp (FEq (FTVar n0) FTZero) FBot))
+                    && checkFOLProofRT (PMP (PAxTheory n1) (PAxTheory n0))
+                    && checkSound ThPA (PAxTheory n0)
+                    && checkSound ThPA pPA
+                    && checkSound ThZF (PAxTheory n0)
+                    && checkSound ThZF pZFSep
+                    && checkSound ThZF pZFRep
+                    && checkFOLProof ThPA pZFSep == Nothing
+                    && checkFOLProof ThZF pPA == Nothing
+                    && not (haltsAt ThPA n0)
+                    && not (haltsAt ThPA n5)
+                    && not (haltsAt ThZF n0)
+                    && not (haltsAt ThZF n5)
+     in okCantor && okInconsistent && okPAZF
+
+-- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, LF, Cantor, and FOL enumerator.
 hilbertTests :: List (Tuple2 String Bool)
 hilbertTests =
     [ ("4-corner substructural Deduction Theorems (BCI/BCK/BCIW/SK), diamond inclusions, and erasure", testFourCornerDeductionAndErasure)
@@ -698,4 +829,5 @@ hilbertTests =
     , ("Gödel System T hereditary model, certified numeral evaluation, and stratified lattice embeddings", testSystemTAndEmbeddings)
     , ("Tromp BLC 25-bit Y_Tromp, exact round-trip, proved-sound optimization, and typed Core adequacy", testBLCBackendAndAdequacy)
     , ("flat-step Hilbert/MM0 certificate soundness/codec and compact LF/lambda-Pi-modulo checker soundness", testHilbertCertAndLF)
+    , ("Cantor pairing bijections, syntax Gödel numbering, and Hilbert FOL contradiction enumerator (PA/ZF/Inconsistent)", testCantorAndEnumerator)
     ]
