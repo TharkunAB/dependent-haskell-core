@@ -152,4 +152,20 @@ for sub in "${to_copy[@]}"; do
   cp "${cp_opts[@]}" "$src_build/$sub" "$dst_build/$sub"
 done
 
+# Unlink stale top-level binaries when O0 or O2 caches change: cp -a preserves
+# source object mtimes, which can otherwise cause GHC to skip relinking an
+# older executable in a reused worktree.
+for sub in "${to_copy[@]}"; do
+  if [[ "$sub" == "O0" || "$sub" == "O2" ]]; then
+    rm -f -- \
+      "$dst_build/main-O0" \
+      "$dst_build/main-O2" \
+      "$dst_build"/dhcore-* \
+      "$dst_build"/test-* \
+      "$dst_build/raw-checks" \
+      "$dst_build/raw-ohs"
+    break
+  fi
+done
+
 echo "PASS seed-build: seeded (${to_copy[*]}) into $dst_build (hiVersion $verified_ver)"
