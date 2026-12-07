@@ -15,16 +15,22 @@ Note [Open System T combinators and bracket abstraction].
 module DHCore.Dep.Hilbert.SystemTCompileSyntax (
     -- * Open System T combinators and bracket abstraction
     TOpen (..),
-    tIOpen (..),
+    TIOpen,
+    tIOpen,
+    absTOVar (..),
     absTO (..),
     closeTO (..),
     nthTTerm (..),
     substTO (..),
     natToTOpen (..),
     zeroOfTOpen (..),
-    recAdapterTO (..),
+    RecAdapterBody,
+    RecAdapterTO,
+    recAdapterTO,
     applyErasedTO (..),
+    applyWrapTag (..),
     applyWrapTO (..),
+    enumSwitchTO1 (..),
     enumSwitchTO (..),
     natCaseTO (..),
     natCaseRTO (..),
@@ -38,13 +44,16 @@ module DHCore.Dep.Hilbert.SystemTCompileSyntax (
     descToSkel (..),
     lookupDeclDesc (..),
     declDescToTyDesc (..),
+    skelToDescCon (..),
     skelToDesc (..),
     skelToDescArr (..),
     skelToDescArr2 (..),
     skelToDescBox (..),
     skelToDescCoArr (..),
     skelToDescCoArrR (..),
+    wrapSlotDesc (..),
     wrapSlotsDesc (..),
+    wrapOneFieldSlot (..),
     wrapOneFieldDesc (..),
 
     -- * Layer-2 primitive-recursion variable modes
@@ -57,7 +66,9 @@ module DHCore.Dep.Hilbert.SystemTCompileSyntax (
     closeRAt (..),
     closeR (..),
     natToRCon (..),
+    wrapFinishTag (..),
     wrapFinishAlt (..),
+    wrapUnwrapTag (..),
     wrapUnwrapAlt (..),
     unwrapR (..),
 ) where
@@ -124,14 +135,21 @@ data TOpen
     | TOApp TOpen TOpen
     deriving (Eq, Show)
 
+-- | Type-level abbreviation for open identity combinator @I = S K K@.
+type TIOpen = TOApp (TOApp TOS TOK) TOK
+
 -- | Derived identity combinator @I = S K K@ in 'TOpen'.
 tIOpen :: TOpen
 tIOpen = TOApp (TOApp TOS TOK) TOK
 
+-- | Abstract de Bruijn variable @Zero@ from a 'TOVar' node.
+absTOVar :: Nat -> TOpen
+absTOVar Zero = TOApp (TOApp TOS TOK) TOK
+absTOVar (Succ n) = TOApp TOK (TOVar n)
+
 -- | Abstract de Bruijn variable @Zero@ from an open System T combinator term.
 absTO :: TOpen -> TOpen
-absTO (TOVar Zero) = tIOpen
-absTO (TOVar (Succ n)) = TOApp TOK (TOVar n)
+absTO (TOVar n) = absTOVar n
 absTO TOS = TOApp TOK TOS
 absTO TOK = TOApp TOK TOK
 absTO TOZ = TOApp TOK TOZ
@@ -175,6 +193,15 @@ zeroOfTOpen :: TTy -> TOpen
 zeroOfTOpen TNat = TOZ
 zeroOfTOpen (TArr _ b) = TOApp TOK (zeroOfTOpen b)
 
+-- | Type-level body of the recursion adapter @h rec (Succ m) m@.
+type RecAdapterBody =
+    TOApp
+        (TOApp (TOApp (TOVar (Succ (Succ Zero))) (TOVar Zero)) (TOApp TOSucc (TOVar (Succ Zero))))
+        (TOVar (Succ Zero))
+
+-- | Type-level abbreviation for 'recAdapterTO'.
+type RecAdapterTO = absTO (absTO (absTO RecAdapterBody))
+
 {- | Closed adapter combinator @\h m rec -> h rec (Succ m) m@ used to wire
 primitive-recursive 'Nat' step bodies into 'TORec'.
 -}
@@ -195,20 +222,32 @@ applyErasedTO :: List SlotTag -> TOpen -> TOpen
 applyErasedTO [] f = f
 applyErasedTO (_ : ord) f = applyErasedTO ord (TOApp f TOZ)
 
+-- | Dispatch one slot tag of a wrapper case alternative.
+applyWrapTag :: SlotTag -> List SlotTag -> TOpen -> TOpen -> TOpen
+applyWrapTag TagTm ord f arg = applyErasedTO ord (TOApp f arg)
+applyWrapTag TagTy ord f arg = applyWrapTO ord (TOApp f TOZ) arg
+applyWrapTag TagTyK ord f arg = applyWrapTO ord (TOApp f TOZ) arg
+applyWrapTag TagTyArr ord f arg = applyWrapTO ord (TOApp f TOZ) arg
+applyWrapTag TagCo ord f arg = applyWrapTO ord (TOApp f TOZ) arg
+applyWrapTag TagPrim ord f arg = applyWrapTO ord (TOApp f TOZ) arg
+
 -- | Apply a wrapper case alternative across erased slots and one runtime field @arg@.
 applyWrapTO :: List SlotTag -> TOpen -> TOpen -> TOpen
 applyWrapTO [] f _ = f
-applyWrapTO (TagTm : ord) f arg = applyErasedTO ord (TOApp f arg)
-applyWrapTO (_ : ord) f arg = applyWrapTO ord (TOApp f TOZ) arg
+applyWrapTO (t : ord) f arg = applyWrapTag t ord f arg
+
+-- | Dispatch a non-empty list of finite-enumeration branch bodies.
+enumSwitchTO1 :: TTy -> TOpen -> List TOpen -> TOpen
+enumSwitchTO1 _ o0 [] = TOApp TOK o0
+enumSwitchTO1 tR o0 (o1 : rest) =
+    TOApp (TOApp TORec o0) (TOApp (TOApp TOS (TOApp TOK TOK)) (enumSwitchTO1 tR o1 rest))
 
 {- | Compile a list of finite-enumeration branch bodies into a function
 @TNat -> tR@ using iterated 'TORec'.
 -}
 enumSwitchTO :: TTy -> List TOpen -> TOpen
 enumSwitchTO tR [] = TOApp TOK (zeroOfTOpen tR)
-enumSwitchTO _ (o0 : []) = TOApp TOK o0
-enumSwitchTO tR (o0 : rest) =
-    TOApp (TOApp TORec o0) (TOApp (TOApp TOS (TOApp TOK TOK)) (enumSwitchTO tR rest))
+enumSwitchTO tR (o0 : rest) = enumSwitchTO1 tR o0 rest
 
 -- | Compile an ordinary non-recursive 'Nat' case into @TRec oZ (S (K K) oS) oe@.
 natCaseTO :: TOpen -> TOpen -> TOpen -> TOpen
@@ -316,6 +355,11 @@ skelToDescCoArrR :: Maybe SysTTyDesc -> Maybe SysTTyDesc
 skelToDescCoArrR Nothing = Nothing
 skelToDescCoArrR (Just db) = Just (TDCoArrR db)
 
+-- | Check that a 'SKCon' carries zero kept 'KType' parameters and look up its descriptor.
+skelToDescCon :: SysTSigTable -> Nat -> List SkelTy -> Maybe SysTTyDesc
+skelToDescCon tbl d [] = declDescToTyDesc d (lookupDeclDesc tbl d)
+skelToDescCon _ _ (_ : _) = Nothing
+
 -- | Map an erased Level-0 type shape 'SkelTy' into a 'SysTTyDesc', failing closed outside the fragment.
 skelToDesc :: SysTSigTable -> SkelTy -> Maybe SysTTyDesc
 skelToDesc _ SKMatch = Just TDMatch
@@ -324,26 +368,33 @@ skelToDesc tbl (SKArr a b) = skelToDescArr tbl b (skelToDesc tbl a)
 skelToDesc tbl (SKBox b) = skelToDescBox (skelToDesc tbl b)
 skelToDesc tbl (SKCoArr b) = skelToDescCoArr (skelToDesc tbl b)
 skelToDesc tbl (SKCoArrR b) = skelToDescCoArrR (skelToDesc tbl b)
-skelToDesc tbl (SKCon d []) = declDescToTyDesc d (lookupDeclDesc tbl d)
-skelToDesc _ (SKCon _ (_ : _)) = Nothing
+skelToDesc tbl (SKCon d args) = skelToDescCon tbl d args
+
+-- | Wrap one erased slot binder around a descriptor.
+wrapSlotDesc :: Slot -> SysTTyDesc -> SysTTyDesc
+wrapSlotDesc (SEx _) r = TDBox r
+wrapSlotDesc (SEq _) r = TDCoArr r
+wrapSlotDesc (SEqR _) r = TDCoArrR r
+wrapSlotDesc (SField _) r = r
+wrapSlotDesc (SPrimField _) r = r
 
 -- | Wrap a result descriptor with the erased slot binders of an enum constructor telescope.
 wrapSlotsDesc :: List Slot -> SysTTyDesc -> SysTTyDesc
 wrapSlotsDesc [] r = r
-wrapSlotsDesc (SEx _ : slots) r = TDBox (wrapSlotsDesc slots r)
-wrapSlotsDesc (SEq _ : slots) r = TDCoArr (wrapSlotsDesc slots r)
-wrapSlotsDesc (SEqR _ : slots) r = TDCoArrR (wrapSlotsDesc slots r)
-wrapSlotsDesc (SField _ : slots) r = wrapSlotsDesc slots r
-wrapSlotsDesc (SPrimField _ : slots) r = wrapSlotsDesc slots r
+wrapSlotsDesc (s : slots) r = wrapSlotDesc s (wrapSlotsDesc slots r)
+
+-- | Wrap one slot of a single-field wrapper constructor telescope.
+wrapOneFieldSlot :: Slot -> List Slot -> SysTTyDesc -> SysTTyDesc -> SysTTyDesc
+wrapOneFieldSlot (SEx _) slots inner r = TDBox (wrapOneFieldDesc slots inner r)
+wrapOneFieldSlot (SEq _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
+wrapOneFieldSlot (SEqR _) slots inner r = TDCoArrR (wrapOneFieldDesc slots inner r)
+wrapOneFieldSlot (SField _) slots inner r = TDArr inner (wrapSlotsDesc slots r)
+wrapOneFieldSlot (SPrimField _) slots inner r = wrapOneFieldDesc slots inner r
 
 -- | Wrap a result descriptor with erased slots and one 'SField' of descriptor @inner@.
 wrapOneFieldDesc :: List Slot -> SysTTyDesc -> SysTTyDesc -> SysTTyDesc
 wrapOneFieldDesc [] _ r = r
-wrapOneFieldDesc (SEx _ : slots) inner r = TDBox (wrapOneFieldDesc slots inner r)
-wrapOneFieldDesc (SEq _ : slots) inner r = TDCoArr (wrapOneFieldDesc slots inner r)
-wrapOneFieldDesc (SEqR _ : slots) inner r = TDCoArrR (wrapOneFieldDesc slots inner r)
-wrapOneFieldDesc (SField _ : slots) inner r = TDArr inner (wrapSlotsDesc slots r)
-wrapOneFieldDesc (SPrimField _ : slots) inner r = wrapOneFieldDesc slots inner r
+wrapOneFieldDesc (s : slots) inner r = wrapOneFieldSlot s slots inner r
 
 --------------------------------------------------------------------------------
 -- Layer-2 primitive-recursion variable modes
@@ -402,25 +453,33 @@ natToRCon :: Nat -> Nat -> RTerm
 natToRCon d Zero = RCon (Succ d) Zero [] []
 natToRCon d (Succ n) = RCon (Succ d) (Succ Zero) [TagTm] [natToRCon d n]
 
+-- | Wrap one post-field erased binder for 'wrapFinishAlt'.
+wrapFinishTag :: SlotTag -> Nat -> List SlotTag -> RTerm
+wrapFinishTag TagTy k ord = RBox (wrapFinishAlt (Succ k) ord)
+wrapFinishTag TagTyK k ord = RBox (wrapFinishAlt (Succ k) ord)
+wrapFinishTag TagTyArr k ord = RBox (wrapFinishAlt (Succ k) ord)
+wrapFinishTag TagCo k ord = RCoLam (wrapFinishAlt (Succ k) ord)
+wrapFinishTag TagTm k ord = RLam (wrapFinishAlt (Succ k) ord)
+wrapFinishTag TagPrim k ord = RLam (wrapFinishAlt (Succ k) ord)
+
 -- | Build the post-field erased binder prefix for 'wrapUnwrapAlt', returning @RVar k@.
 wrapFinishAlt :: Nat -> List SlotTag -> RTerm
 wrapFinishAlt k [] = RVar k
-wrapFinishAlt k (TagTy : ord) = RBox (wrapFinishAlt (Succ k) ord)
-wrapFinishAlt k (TagTyK : ord) = RBox (wrapFinishAlt (Succ k) ord)
-wrapFinishAlt k (TagTyArr : ord) = RBox (wrapFinishAlt (Succ k) ord)
-wrapFinishAlt k (TagCo : ord) = RCoLam (wrapFinishAlt (Succ k) ord)
-wrapFinishAlt k (TagTm : ord) = RLam (wrapFinishAlt (Succ k) ord)
-wrapFinishAlt k (TagPrim : ord) = RLam (wrapFinishAlt (Succ k) ord)
+wrapFinishAlt k (t : ord) = wrapFinishTag t k ord
+
+-- | Wrap one pre-field or field binder for 'wrapUnwrapAlt'.
+wrapUnwrapTag :: SlotTag -> List SlotTag -> RTerm
+wrapUnwrapTag TagTy ord = RBox (wrapUnwrapAlt ord)
+wrapUnwrapTag TagTyK ord = RBox (wrapUnwrapAlt ord)
+wrapUnwrapTag TagTyArr ord = RBox (wrapUnwrapAlt ord)
+wrapUnwrapTag TagCo ord = RCoLam (wrapUnwrapAlt ord)
+wrapUnwrapTag TagTm ord = RLam (wrapFinishAlt Zero ord)
+wrapUnwrapTag TagPrim ord = RLam (wrapUnwrapAlt ord)
 
 -- | Deterministic runtime case alternative that extracts the single 'TagTm' field of a wrapper.
 wrapUnwrapAlt :: List SlotTag -> RTerm
 wrapUnwrapAlt [] = RAbsurd
-wrapUnwrapAlt (TagTy : ord) = RBox (wrapUnwrapAlt ord)
-wrapUnwrapAlt (TagTyK : ord) = RBox (wrapUnwrapAlt ord)
-wrapUnwrapAlt (TagTyArr : ord) = RBox (wrapUnwrapAlt ord)
-wrapUnwrapAlt (TagCo : ord) = RCoLam (wrapUnwrapAlt ord)
-wrapUnwrapAlt (TagTm : ord) = RLam (wrapFinishAlt Zero ord)
-wrapUnwrapAlt (TagPrim : ord) = RLam (wrapUnwrapAlt ord)
+wrapUnwrapAlt (t : ord) = wrapUnwrapTag t ord
 
 -- | Deterministic runtime unwrapper @case r of MkWrap x -> x@ for 'TDWrap' adequacy.
 unwrapR :: List SlotTag -> RTerm -> RTerm
