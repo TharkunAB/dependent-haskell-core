@@ -114,11 +114,29 @@ module DHCore.Dep.Linear.Mult (
     notZeroLeOne,
     notOneLeZero,
     notManyLeZero,
+
+    -- * Verified dependent-math algebraic instances
+    semUsageIsBoundedJoinSemilattice,
+    semUsageIsOrderedMonoid,
+    SemBFUsage (..),
+    semBFAdd (..),
+    semBFMul (..),
+    SemBFSubUsage (..),
+    semBFToUsage (..),
+    semBFIsPreorderedSemiring,
 ) where
 
 import DHCore.Type (shiftVar (..), thick (..))
+import Data.Algebra.Dependent (IsMonoid (..), IsSemigroup (..))
 import Data.Kind (Type)
+import Data.Lattice.Order.Dependent (
+    IsBoundedJoinSemilattice (..),
+    IsJoinSemilattice (..),
+    IsOrderedMonoid (..),
+    IsPreorderedSemiring (..),
+ )
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 
@@ -205,13 +223,9 @@ uOne = UMult MOne
 uMany :: Usage
 uMany = UMult MMany
 
--- | Propositional equality on natural numbers.
+-- | Propositional equality on natural numbers, re-exported from @dependent-base@.
 eqNat :: foreach (a :: Nat) (b :: Nat) -> Maybe (a :~: b)
-eqNat Zero Zero = Just Refl
-eqNat (Succ a) (Succ b) = case eqNat a b of
-    Just Refl -> Just Refl
-    Nothing -> Nothing
-eqNat _ _ = Nothing
+eqNat = eqNatMaybe
 
 -- | Propositional equality on 'Mult'.
 eqMult :: foreach (p :: Mult) (q :: Mult) -> Maybe (p :~: q)
@@ -1246,3 +1260,436 @@ notOneLeZero d = case d of {}
 -- | Refutation: @UMult MMany <= UZero@ is uninhabited.
 notManyLeZero :: SubUsage (UMult MMany) UZero -> Void
 notManyLeZero d = case d of {}
+
+-- ---------------------------------------------------------------------------
+-- Verified dependent-math algebraic instances (U7)
+-- ---------------------------------------------------------------------------
+
+semSupManyL :: foreach (x :: SemUsage) -> semSup SManyU x :~: SManyU
+semSupManyL SBot = Refl
+semSupManyL SZero = Refl
+semSupManyL SOneU = Refl
+semSupManyL SManyU = Refl
+
+semSupAssoc :: foreach (x :: SemUsage) (y :: SemUsage) (z :: SemUsage) -> semSup (semSup x y) z :~: semSup x (semSup y z)
+semSupAssoc SBot _ _ = Refl
+semSupAssoc SZero SBot _ = Refl
+semSupAssoc SZero SZero SBot = Refl
+semSupAssoc SZero SZero SZero = Refl
+semSupAssoc SZero SZero SOneU = Refl
+semSupAssoc SZero SZero SManyU = Refl
+semSupAssoc SZero SOneU SBot = Refl
+semSupAssoc SZero SOneU SZero = Refl
+semSupAssoc SZero SOneU SOneU = Refl
+semSupAssoc SZero SOneU SManyU = Refl
+semSupAssoc SZero SManyU z = case semSupManyL z of Refl -> Refl
+semSupAssoc SOneU SBot _ = Refl
+semSupAssoc SOneU SZero SBot = Refl
+semSupAssoc SOneU SZero SZero = Refl
+semSupAssoc SOneU SZero SOneU = Refl
+semSupAssoc SOneU SZero SManyU = Refl
+semSupAssoc SOneU SOneU SBot = Refl
+semSupAssoc SOneU SOneU SZero = Refl
+semSupAssoc SOneU SOneU SOneU = Refl
+semSupAssoc SOneU SOneU SManyU = Refl
+semSupAssoc SOneU SManyU z = case semSupManyL z of Refl -> Refl
+semSupAssoc SManyU y z = case semSupManyL y of
+    Refl -> case semSupManyL z of
+        Refl -> case semSupManyL (semSup y z) of Refl -> Refl
+
+semSupComm :: foreach (x :: SemUsage) (y :: SemUsage) -> semSup x y :~: semSup y x
+semSupComm SBot SBot = Refl
+semSupComm SBot SZero = Refl
+semSupComm SBot SOneU = Refl
+semSupComm SBot SManyU = Refl
+semSupComm SZero SBot = Refl
+semSupComm SZero SZero = Refl
+semSupComm SZero SOneU = Refl
+semSupComm SZero SManyU = Refl
+semSupComm SOneU SBot = Refl
+semSupComm SOneU SZero = Refl
+semSupComm SOneU SOneU = Refl
+semSupComm SOneU SManyU = Refl
+semSupComm SManyU SBot = Refl
+semSupComm SManyU SZero = Refl
+semSupComm SManyU SOneU = Refl
+semSupComm SManyU SManyU = Refl
+
+semSupIdem :: foreach (x :: SemUsage) -> semSup x x :~: x
+semSupIdem SBot = Refl
+semSupIdem SZero = Refl
+semSupIdem SOneU = Refl
+semSupIdem SManyU = Refl
+
+semSupBotR :: foreach (x :: SemUsage) -> semSup x SBot :~: x
+semSupBotR SBot = Refl
+semSupBotR SZero = Refl
+semSupBotR SOneU = Refl
+semSupBotR SManyU = Refl
+
+-- | The 4-element semantic usage lattice @(SemUsage, semSup, SBot)@ is a bounded join-semilattice.
+semUsageIsBoundedJoinSemilattice :: IsBoundedJoinSemilattice SemUsage semSup SBot
+semUsageIsBoundedJoinSemilattice =
+    MkIsBoundedJoinSemilattice
+        (MkIsJoinSemilattice semSupAssoc semSupComm semSupIdem)
+        (\_ -> Refl)
+        semSupBotR
+
+semAddZeroL :: foreach (x :: SemUsage) -> semAdd SZero x :~: x
+semAddZeroL SBot = Refl
+semAddZeroL SZero = Refl
+semAddZeroL SOneU = Refl
+semAddZeroL SManyU = Refl
+
+semAddZeroR :: foreach (x :: SemUsage) -> semAdd x SZero :~: x
+semAddZeroR SBot = Refl
+semAddZeroR SZero = Refl
+semAddZeroR SOneU = Refl
+semAddZeroR SManyU = Refl
+
+semAddAssoc :: foreach (x :: SemUsage) (y :: SemUsage) (z :: SemUsage) -> semAdd (semAdd x y) z :~: semAdd x (semAdd y z)
+semAddAssoc SBot SBot SBot = Refl
+semAddAssoc SBot SBot SZero = Refl
+semAddAssoc SBot SBot SOneU = Refl
+semAddAssoc SBot SBot SManyU = Refl
+semAddAssoc SBot SZero SBot = Refl
+semAddAssoc SBot SZero SZero = Refl
+semAddAssoc SBot SZero SOneU = Refl
+semAddAssoc SBot SZero SManyU = Refl
+semAddAssoc SBot SOneU SBot = Refl
+semAddAssoc SBot SOneU SZero = Refl
+semAddAssoc SBot SOneU SOneU = Refl
+semAddAssoc SBot SOneU SManyU = Refl
+semAddAssoc SBot SManyU SBot = Refl
+semAddAssoc SBot SManyU SZero = Refl
+semAddAssoc SBot SManyU SOneU = Refl
+semAddAssoc SBot SManyU SManyU = Refl
+semAddAssoc SZero y z = case semAddZeroL y of
+    Refl -> case semAddZeroL (semAdd y z) of Refl -> Refl
+semAddAssoc SOneU SBot SBot = Refl
+semAddAssoc SOneU SBot SZero = Refl
+semAddAssoc SOneU SBot SOneU = Refl
+semAddAssoc SOneU SBot SManyU = Refl
+semAddAssoc SOneU SZero SBot = Refl
+semAddAssoc SOneU SZero SZero = Refl
+semAddAssoc SOneU SZero SOneU = Refl
+semAddAssoc SOneU SZero SManyU = Refl
+semAddAssoc SOneU SOneU SBot = Refl
+semAddAssoc SOneU SOneU SZero = Refl
+semAddAssoc SOneU SOneU SOneU = Refl
+semAddAssoc SOneU SOneU SManyU = Refl
+semAddAssoc SOneU SManyU SBot = Refl
+semAddAssoc SOneU SManyU SZero = Refl
+semAddAssoc SOneU SManyU SOneU = Refl
+semAddAssoc SOneU SManyU SManyU = Refl
+semAddAssoc SManyU SBot SBot = Refl
+semAddAssoc SManyU SBot SZero = Refl
+semAddAssoc SManyU SBot SOneU = Refl
+semAddAssoc SManyU SBot SManyU = Refl
+semAddAssoc SManyU SZero SBot = Refl
+semAddAssoc SManyU SZero SZero = Refl
+semAddAssoc SManyU SZero SOneU = Refl
+semAddAssoc SManyU SZero SManyU = Refl
+semAddAssoc SManyU SOneU SBot = Refl
+semAddAssoc SManyU SOneU SZero = Refl
+semAddAssoc SManyU SOneU SOneU = Refl
+semAddAssoc SManyU SOneU SManyU = Refl
+semAddAssoc SManyU SManyU SBot = Refl
+semAddAssoc SManyU SManyU SZero = Refl
+semAddAssoc SManyU SManyU SOneU = Refl
+semAddAssoc SManyU SManyU SManyU = Refl
+
+semSubUsageTrans :: SemSubUsage a b -> SemSubUsage b c -> SemSubUsage a c
+semSubUsageTrans SSUBot _ = SSUBot
+semSubUsageTrans SSUZero d = d
+semSubUsageTrans SSUZeroMany SSUMany = SSUZeroMany
+semSubUsageTrans SSUOne d = d
+semSubUsageTrans SSUOneMany SSUMany = SSUOneMany
+semSubUsageTrans SSUMany SSUMany = SSUMany
+
+semAddMonoL ::
+    foreach (x1 :: SemUsage) (x2 :: SemUsage) (y :: SemUsage) ->
+    SemSubUsage x1 x2 ->
+    SemSubUsage (semAdd x1 y) (semAdd x2 y)
+semAddMonoL _ x2 y d = case d of
+    SSUBot -> case y of
+        SBot -> SSUBot
+        SZero -> SSUBot
+        SOneU -> case x2 of
+            SBot -> SSUOne
+            SZero -> SSUOne
+            SOneU -> SSUOneMany
+            SManyU -> SSUOneMany
+        SManyU -> case x2 of
+            SBot -> SSUMany
+            SZero -> SSUMany
+            SOneU -> SSUMany
+            SManyU -> SSUMany
+    SSUZero -> semSubUsageRefl (semAdd SZero y)
+    SSUZeroMany -> case y of
+        SBot -> SSUBot
+        SZero -> SSUZeroMany
+        SOneU -> SSUOneMany
+        SManyU -> SSUMany
+    SSUOne -> semSubUsageRefl (semAdd SOneU y)
+    SSUOneMany -> case y of
+        SBot -> SSUOneMany
+        SZero -> SSUOneMany
+        SOneU -> SSUMany
+        SManyU -> SSUMany
+    SSUMany -> semSubUsageRefl (semAdd SManyU y)
+
+semAddMonoR ::
+    foreach (x :: SemUsage) (y1 :: SemUsage) (y2 :: SemUsage) ->
+    SemSubUsage y1 y2 ->
+    SemSubUsage (semAdd x y1) (semAdd x y2)
+semAddMonoR x _ y2 d = case d of
+    SSUBot -> case x of
+        SBot -> SSUBot
+        SZero -> SSUBot
+        SOneU -> case y2 of
+            SBot -> SSUOne
+            SZero -> SSUOne
+            SOneU -> SSUOneMany
+            SManyU -> SSUOneMany
+        SManyU -> case y2 of
+            SBot -> SSUMany
+            SZero -> SSUMany
+            SOneU -> SSUMany
+            SManyU -> SSUMany
+    SSUZero -> semSubUsageRefl (semAdd x SZero)
+    SSUZeroMany -> case x of
+        SBot -> SSUBot
+        SZero -> SSUZeroMany
+        SOneU -> SSUOneMany
+        SManyU -> SSUMany
+    SSUOne -> semSubUsageRefl (semAdd x SOneU)
+    SSUOneMany -> case x of
+        SBot -> SSUOneMany
+        SZero -> SSUOneMany
+        SOneU -> SSUMany
+        SManyU -> SSUMany
+    SSUMany -> semSubUsageRefl (semAdd x SManyU)
+
+-- | The 4-element usage algebra @(SemUsage, semAdd, SZero, SemSubUsage)@ is an ordered monoid.
+semUsageIsOrderedMonoid :: IsOrderedMonoid SemUsage semAdd SZero SemSubUsage
+semUsageIsOrderedMonoid =
+    MkIsOrderedMonoid
+        (MkIsMonoid (MkIsSemigroup semAddAssoc) semAddZeroL semAddZeroR)
+        semSubUsageRefl
+        semSubUsageTrans
+        semAddMonoL
+        semAddMonoR
+
+{- | Bottom-free 3-element semantic usage sub-semiring @{0, 1, ω}@.
+Without @⊥@, right distributivity holds unconditionally and all 19 laws of
+@Data.Lattice.Order.Dependent.IsPreorderedSemiring@ are satisfied.
+-}
+data SemBFUsage
+    = SBFZero
+    | SBFOne
+    | SBFMany
+    deriving (Eq, Show)
+
+-- | Embed a bottom-free usage grade into 'SemUsage'.
+semBFToUsage :: SemBFUsage -> SemUsage
+semBFToUsage SBFZero = SZero
+semBFToUsage SBFOne = SOneU
+semBFToUsage SBFMany = SManyU
+
+-- | Addition on @{0, 1, ω}@.
+semBFAdd :: SemBFUsage -> SemBFUsage -> SemBFUsage
+semBFAdd SBFZero y = y
+semBFAdd x SBFZero = x
+semBFAdd SBFOne _ = SBFMany
+semBFAdd SBFMany _ = SBFMany
+
+-- | Multiplication (scaling) on @{0, 1, ω}@.
+semBFMul :: SemBFUsage -> SemBFUsage -> SemBFUsage
+semBFMul SBFZero _ = SBFZero
+semBFMul SBFOne y = y
+semBFMul SBFMany SBFZero = SBFZero
+semBFMul SBFMany SBFOne = SBFMany
+semBFMul SBFMany SBFMany = SBFMany
+
+-- | Directional preorder on @{0, 1, ω}@ (@0 <= ω@, @1 <= ω@, no symmetry).
+type SemBFSubUsage :: SemBFUsage -> SemBFUsage -> Type
+data SemBFSubUsage u v where
+    SBFUZero :: SemBFSubUsage SBFZero SBFZero
+    SBFUZeroMany :: SemBFSubUsage SBFZero SBFMany
+    SBFUOne :: SemBFSubUsage SBFOne SBFOne
+    SBFUOneMany :: SemBFSubUsage SBFOne SBFMany
+    SBFUMany :: SemBFSubUsage SBFMany SBFMany
+
+semBFSubRefl :: foreach (x :: SemBFUsage) -> SemBFSubUsage x x
+semBFSubRefl SBFZero = SBFUZero
+semBFSubRefl SBFOne = SBFUOne
+semBFSubRefl SBFMany = SBFUMany
+
+semBFSubTrans :: SemBFSubUsage a b -> SemBFSubUsage b c -> SemBFSubUsage a c
+semBFSubTrans SBFUZero d = d
+semBFSubTrans SBFUZeroMany SBFUMany = SBFUZeroMany
+semBFSubTrans SBFUOne d = d
+semBFSubTrans SBFUOneMany SBFUMany = SBFUOneMany
+semBFSubTrans SBFUMany SBFUMany = SBFUMany
+
+semBFAddComm :: foreach (x :: SemBFUsage) (y :: SemBFUsage) -> SemBFSubUsage (semBFAdd x y) (semBFAdd y x)
+semBFAddComm SBFZero SBFZero = SBFUZero
+semBFAddComm SBFZero SBFOne = SBFUOne
+semBFAddComm SBFZero SBFMany = SBFUMany
+semBFAddComm SBFOne SBFZero = SBFUOne
+semBFAddComm SBFOne SBFOne = SBFUMany
+semBFAddComm SBFOne SBFMany = SBFUMany
+semBFAddComm SBFMany SBFZero = SBFUMany
+semBFAddComm SBFMany SBFOne = SBFUMany
+semBFAddComm SBFMany SBFMany = SBFUMany
+
+semBFAddAssocEq :: foreach (x :: SemBFUsage) (y :: SemBFUsage) (z :: SemBFUsage) -> semBFAdd (semBFAdd x y) z :~: semBFAdd x (semBFAdd y z)
+semBFAddAssocEq SBFZero _ _ = Refl
+semBFAddAssocEq SBFOne SBFZero _ = Refl
+semBFAddAssocEq SBFOne SBFOne SBFZero = Refl
+semBFAddAssocEq SBFOne SBFOne SBFOne = Refl
+semBFAddAssocEq SBFOne SBFOne SBFMany = Refl
+semBFAddAssocEq SBFOne SBFMany SBFZero = Refl
+semBFAddAssocEq SBFOne SBFMany SBFOne = Refl
+semBFAddAssocEq SBFOne SBFMany SBFMany = Refl
+semBFAddAssocEq SBFMany SBFZero _ = Refl
+semBFAddAssocEq SBFMany SBFOne SBFZero = Refl
+semBFAddAssocEq SBFMany SBFOne SBFOne = Refl
+semBFAddAssocEq SBFMany SBFOne SBFMany = Refl
+semBFAddAssocEq SBFMany SBFMany SBFZero = Refl
+semBFAddAssocEq SBFMany SBFMany SBFOne = Refl
+semBFAddAssocEq SBFMany SBFMany SBFMany = Refl
+
+semBFMulAssocEq :: foreach (x :: SemBFUsage) (y :: SemBFUsage) (z :: SemBFUsage) -> semBFMul (semBFMul x y) z :~: semBFMul x (semBFMul y z)
+semBFMulAssocEq SBFZero _ _ = Refl
+semBFMulAssocEq SBFOne _ _ = Refl
+semBFMulAssocEq SBFMany SBFZero _ = Refl
+semBFMulAssocEq SBFMany SBFOne SBFZero = Refl
+semBFMulAssocEq SBFMany SBFOne SBFOne = Refl
+semBFMulAssocEq SBFMany SBFOne SBFMany = Refl
+semBFMulAssocEq SBFMany SBFMany SBFZero = Refl
+semBFMulAssocEq SBFMany SBFMany SBFOne = Refl
+semBFMulAssocEq SBFMany SBFMany SBFMany = Refl
+
+semBFMulOneR :: foreach (x :: SemBFUsage) -> semBFMul x SBFOne :~: x
+semBFMulOneR SBFZero = Refl
+semBFMulOneR SBFOne = Refl
+semBFMulOneR SBFMany = Refl
+
+semBFMulZeroR :: foreach (x :: SemBFUsage) -> semBFMul x SBFZero :~: SBFZero
+semBFMulZeroR SBFZero = Refl
+semBFMulZeroR SBFOne = Refl
+semBFMulZeroR SBFMany = Refl
+
+semBFDistL ::
+    foreach (x :: SemBFUsage) (y :: SemBFUsage) (z :: SemBFUsage) ->
+    SemBFSubUsage (semBFMul x (semBFAdd y z)) (semBFAdd (semBFMul x y) (semBFMul x z))
+semBFDistL SBFZero _ _ = SBFUZero
+semBFDistL SBFOne y z = semBFSubRefl (semBFAdd y z)
+semBFDistL SBFMany SBFZero SBFZero = SBFUZero
+semBFDistL SBFMany SBFZero SBFOne = SBFUMany
+semBFDistL SBFMany SBFZero SBFMany = SBFUMany
+semBFDistL SBFMany SBFOne SBFZero = SBFUMany
+semBFDistL SBFMany SBFOne SBFOne = SBFUMany
+semBFDistL SBFMany SBFOne SBFMany = SBFUMany
+semBFDistL SBFMany SBFMany SBFZero = SBFUMany
+semBFDistL SBFMany SBFMany SBFOne = SBFUMany
+semBFDistL SBFMany SBFMany SBFMany = SBFUMany
+
+semBFDistR ::
+    foreach (x :: SemBFUsage) (y :: SemBFUsage) (z :: SemBFUsage) ->
+    SemBFSubUsage (semBFMul (semBFAdd x y) z) (semBFAdd (semBFMul x z) (semBFMul y z))
+semBFDistR SBFZero y z = semBFSubRefl (semBFMul y z)
+semBFDistR SBFOne SBFZero SBFZero = SBFUZero
+semBFDistR SBFOne SBFZero SBFOne = SBFUOne
+semBFDistR SBFOne SBFZero SBFMany = SBFUMany
+semBFDistR SBFOne SBFOne SBFZero = SBFUZero
+semBFDistR SBFOne SBFOne SBFOne = SBFUMany
+semBFDistR SBFOne SBFOne SBFMany = SBFUMany
+semBFDistR SBFOne SBFMany SBFZero = SBFUZero
+semBFDistR SBFOne SBFMany SBFOne = SBFUMany
+semBFDistR SBFOne SBFMany SBFMany = SBFUMany
+semBFDistR SBFMany SBFZero SBFZero = SBFUZero
+semBFDistR SBFMany SBFZero SBFOne = SBFUMany
+semBFDistR SBFMany SBFZero SBFMany = SBFUMany
+semBFDistR SBFMany SBFOne SBFZero = SBFUZero
+semBFDistR SBFMany SBFOne SBFOne = SBFUMany
+semBFDistR SBFMany SBFOne SBFMany = SBFUMany
+semBFDistR SBFMany SBFMany SBFZero = SBFUZero
+semBFDistR SBFMany SBFMany SBFOne = SBFUMany
+semBFDistR SBFMany SBFMany SBFMany = SBFUMany
+
+semBFAddMono ::
+    foreach (x1 :: SemBFUsage) (x2 :: SemBFUsage) (y1 :: SemBFUsage) (y2 :: SemBFUsage) ->
+    SemBFSubUsage x1 x2 ->
+    SemBFSubUsage y1 y2 ->
+    SemBFSubUsage (semBFAdd x1 y1) (semBFAdd x2 y2)
+semBFAddMono _ _ _ _ SBFUZero dy = dy
+semBFAddMono _ _ _ _ SBFUZeroMany SBFUZero = SBFUZeroMany
+semBFAddMono _ _ _ _ SBFUZeroMany SBFUZeroMany = SBFUZeroMany
+semBFAddMono _ _ _ _ SBFUZeroMany SBFUOne = SBFUOneMany
+semBFAddMono _ _ _ _ SBFUZeroMany SBFUOneMany = SBFUOneMany
+semBFAddMono _ _ _ _ SBFUZeroMany SBFUMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUOne SBFUZero = SBFUOne
+semBFAddMono _ _ _ _ SBFUOne SBFUZeroMany = SBFUOneMany
+semBFAddMono _ _ _ _ SBFUOne SBFUOne = SBFUMany
+semBFAddMono _ _ _ _ SBFUOne SBFUOneMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUOne SBFUMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUOneMany SBFUZero = SBFUOneMany
+semBFAddMono _ _ _ _ SBFUOneMany SBFUZeroMany = SBFUOneMany
+semBFAddMono _ _ _ _ SBFUOneMany SBFUOne = SBFUMany
+semBFAddMono _ _ _ _ SBFUOneMany SBFUOneMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUOneMany SBFUMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUMany SBFUZero = SBFUMany
+semBFAddMono _ _ _ _ SBFUMany SBFUZeroMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUMany SBFUOne = SBFUMany
+semBFAddMono _ _ _ _ SBFUMany SBFUOneMany = SBFUMany
+semBFAddMono _ _ _ _ SBFUMany SBFUMany = SBFUMany
+
+semBFMulMono ::
+    foreach (x1 :: SemBFUsage) (x2 :: SemBFUsage) (y1 :: SemBFUsage) (y2 :: SemBFUsage) ->
+    SemBFSubUsage x1 x2 ->
+    SemBFSubUsage y1 y2 ->
+    SemBFSubUsage (semBFMul x1 y1) (semBFMul x2 y2)
+semBFMulMono _ _ _ _ SBFUZero _ = SBFUZero
+semBFMulMono _ _ _ _ SBFUZeroMany SBFUZero = SBFUZero
+semBFMulMono _ _ _ _ SBFUZeroMany SBFUZeroMany = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUZeroMany SBFUOne = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUZeroMany SBFUOneMany = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUZeroMany SBFUMany = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUOne dy = dy
+semBFMulMono _ _ _ _ SBFUOneMany SBFUZero = SBFUZero
+semBFMulMono _ _ _ _ SBFUOneMany SBFUZeroMany = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUOneMany SBFUOne = SBFUOneMany
+semBFMulMono _ _ _ _ SBFUOneMany SBFUOneMany = SBFUOneMany
+semBFMulMono _ _ _ _ SBFUOneMany SBFUMany = SBFUMany
+semBFMulMono _ _ _ _ SBFUMany SBFUZero = SBFUZero
+semBFMulMono _ _ _ _ SBFUMany SBFUZeroMany = SBFUZeroMany
+semBFMulMono _ _ _ _ SBFUMany SBFUOne = SBFUMany
+semBFMulMono _ _ _ _ SBFUMany SBFUOneMany = SBFUMany
+semBFMulMono _ _ _ _ SBFUMany SBFUMany = SBFUMany
+
+-- | The bottom-free semantic usage semiring @{0, 1, ω}@ satisfies all 19 laws of 'IsPreorderedSemiring'.
+semBFIsPreorderedSemiring :: IsPreorderedSemiring SemBFUsage semBFAdd SBFZero semBFMul SBFOne SemBFSubUsage
+semBFIsPreorderedSemiring =
+    MkIsPreorderedSemiring
+        semBFSubRefl
+        semBFSubTrans
+        semBFAddComm
+        (\x y z -> case semBFAddAssocEq x y z of Refl -> semBFSubRefl (semBFAdd (semBFAdd x y) z))
+        (\x y z -> case semBFAddAssocEq x y z of Refl -> semBFSubRefl (semBFAdd (semBFAdd x y) z))
+        semBFSubRefl
+        semBFSubRefl
+        (\x y z -> case semBFMulAssocEq x y z of Refl -> semBFSubRefl (semBFMul (semBFMul x y) z))
+        (\x y z -> case semBFMulAssocEq x y z of Refl -> semBFSubRefl (semBFMul (semBFMul x y) z))
+        semBFSubRefl
+        semBFSubRefl
+        (\x -> case semBFMulOneR x of Refl -> semBFSubRefl x)
+        (\x -> case semBFMulOneR x of Refl -> semBFSubRefl x)
+        (\_ -> SBFUZero)
+        (\x -> case semBFMulZeroR x of Refl -> SBFUZero)
+        semBFDistL
+        semBFDistR
+        semBFAddMono
+        semBFMulMono

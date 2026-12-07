@@ -117,7 +117,7 @@ import DHCore.Dep.Syntax (SlotTag (..))
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Relation.Rewriting.Dependent (Star (..), detStarToNF, starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -629,12 +629,11 @@ type SStepsTo = Star SStep
 
 -- | Concatenate two multi-step 'SStep' reductions.
 sStepsTrans :: SStepsTo a b -> SStepsTo b c -> SStepsTo a c
-sStepsTrans StarRefl q = q
-sStepsTrans (StarStep s p) q = StarStep s (sStepsTrans p q)
+sStepsTrans = starTrans
 
 -- | Lift a single 'SStep' to 'SStepsTo'.
 sStepsSingle :: SStep a b -> SStepsTo a b
-sStepsSingle s = StarStep s StarRefl
+sStepsSingle = starSingle
 
 -- | No 'SValue' can take an 'SStep'.
 sValueNoStep :: SValue v -> SStep v e' -> a
@@ -724,12 +723,8 @@ sStepUnique SSTLamBeta SSTLamBeta = Refl
 
 -- | Multi-step value uniqueness for 'SStepsTo'.
 sStepsUniqueValue :: SStepsTo e v1 -> SValue v1 -> SStepsTo e v2 -> SValue v2 -> v1 :~: v2
-sStepsUniqueValue StarRefl _ StarRefl _ = Refl
-sStepsUniqueValue StarRefl val1 (StarStep s2 _) _ = sValueNoStep val1 s2
-sStepsUniqueValue (StarStep s1 _) _ StarRefl val2 = sValueNoStep val2 s1
-sStepsUniqueValue (StarStep s1 rest1) val1 (StarStep s2 rest2) val2 =
-    case sStepUnique s1 s2 of
-        Refl -> sStepsUniqueValue rest1 val1 rest2 val2
+sStepsUniqueValue p1 val1 p2 val2 =
+    detStarToNF sStepUnique p1 p2 (sValueNoStep val1) (sValueNoStep val2)
 
 --------------------------------------------------------------------------------
 -- Exact erasure simulation to DHCore.Dep.EraseThm.Runtime.RTerm

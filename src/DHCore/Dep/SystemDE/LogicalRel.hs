@@ -67,12 +67,14 @@ import DHCore.Arith (LE (..), leSuccR, leTrans)
 import DHCore.Dep.SystemDE.Par (
     DCJoins (..),
     DCPar (..),
-    DJoins (..),
+    DJoins,
     DPar (..),
-    DParStar (..),
+    DParStar,
     ECtxApp (..),
     ECtxIns (..),
+    JoinR (..),
     LookupECtx (..),
+    StarR (..),
     joinsAbsCong,
     joinsAllL0Cong,
     joinsAllL0Inst,
@@ -2184,7 +2186,7 @@ convSN0Closed k t1' t2' co' Refl Refl Refl le l01 l02 dT1 dT2 dE dco j sn = case
                                         T_PiL0 _ _ _ (DomL0 dA1) dB1 -> case dT2 of
                                             T_PiL0 _ _ _ (DomL0 dA2) dB2 ->
                                                 case joinsPiFst a1 b1 a2 b2 j of
-                                                    jA@(MkDJoins _ pA1 pA2) ->
+                                                    jA@(MkJoinR _ pA1 pA2) ->
                                                         case l0TyParStarPreserves l0A1 pA1 of
                                                             (_, eqDA1) -> case l0TyParStarPreserves l0A2 pA2 of
                                                                 (_, eqDA2) -> case eqDA1 of
@@ -3826,7 +3828,7 @@ semDefEq g0 Refl (E_EqCong m0 d1 d2 _) vs =
                                     (semDefEq g0 Refl d1 vs)
                                     (semDefEq g0 Refl d2 vs)
 semDefEq _ Refl (E_ReifyCong m0 _ _ _) _ =
-    MkDJoins (DReify m0 (DCoRefl DZero)) (PSStep (DReify m0 (DCoRefl DZero)) (P_Reify m0) PSRefl) (PSStep (DReify m0 (DCoRefl DZero)) (P_Reify m0) PSRefl)
+    MkJoinR (DReify m0 (DCoRefl DZero)) (StarRStep (DReify m0 (DCoRefl DZero)) (P_Reify m0) StarRRefl) (StarRStep (DReify m0 (DCoRefl DZero)) (P_Reify m0) StarRRefl)
 semDefEq g0 Refl (E_PiCong r0 m0 g1 a1 b2 d1 d2 _ _) vs =
     case valSemCtxWrap vs of
         MkDCtxWrap g -> case valSemValWrap vs of
@@ -3876,7 +3878,7 @@ semDefEq g0 Refl (E_PiCong r0 m0 g1 a1 b2 d1 d2 _ _) vs =
                                                                             (semDefEq g0 Refl d1 vs)
                                                                             ( joinsTrans
                                                                                 (semDefEq (MkDCtxEntry (MkDelta RRel m0) a1 : g0) Refl d2 vs)
-                                                                                (MkDJoins (substValAt (Succ (lenCtx g0)) xi b2) PSRefl (PSStep (substValAt (Succ (lenCtx g0)) xi b2) pRebind PSRefl))
+                                                                                (MkJoinR (substValAt (Succ (lenCtx g0)) xi b2) StarRRefl (StarRStep (substValAt (Succ (lenCtx g0)) xi b2) pRebind StarRRefl))
                                                                             )
 semDefEq g0 Refl (E_AbsCong r0 m0 ty _ d _) vs =
     case valSemCtxWrap vs of

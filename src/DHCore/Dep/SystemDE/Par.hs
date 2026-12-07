@@ -28,13 +28,16 @@ module DHCore.Dep.SystemDE.Par (
     -- * Parallel reduction and joinability
     DCPar (..),
     DPar (..),
-    DParStar (..),
+    StarR (..),
+    JoinR (..),
+    Join1R (..),
+    DParStar,
     DCParStar (..),
-    DJoins (..),
+    DJoins,
     DCJoins (..),
-    ParJoin (..),
-    CParJoin (..),
-    ParStarJoin (..),
+    ParJoin,
+    CParJoin,
+    ParStarJoin,
 
     -- * Structural lemmas (monotone context, shift, substitution, grading)
     parMonoCtx,
@@ -60,9 +63,11 @@ module DHCore.Dep.SystemDE.Par (
     parStarSubstFixed,
     parStarSubst,
     parStarConfluent,
+    parConfluentRR,
     joinsRefl,
     joinsSym,
     joinsTrans,
+    joinsTransRR,
     joinsMonoCtx,
     joinsShift,
     joinsSubstFixed,
@@ -168,6 +173,15 @@ import DHCore.Dep.SystemDE.Syntax (
  )
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (
+    ConfluentRR,
+    Join1R (..),
+    JoinR (..),
+    StarR (..),
+    diamondToConfluentRR,
+    joinTransRR,
+    starRTrans,
+ )
 import Data.Type.Equality ((:~:) (Refl))
 
 {- Note [Direct diamond proof for relevance-guarded parallel reduction]
@@ -366,9 +380,7 @@ data DPar (w :: ECtx) (a :: DTm) (b :: DTm) where
         DPar w (DTreeInd t1 b1 s1 mot) (DTreeInd t2 b2 s2 mot')
 
 -- | Reflexive-transitive closure of parallel reduction @w |- a =>* b@.
-data DParStar (w :: ECtx) (a :: DTm) (b :: DTm) where
-    PSRefl :: DParStar w a a
-    PSStep :: foreach (b :: DTm) -> DPar w a b -> DParStar w b c -> DParStar w a c
+type DParStar w = StarR (DPar w)
 
 -- | Guarded multi-step parallel reduction.
 data DCParStar (w :: ECtx) (r :: Rel) (a :: DTm) (b :: DTm) where
@@ -376,8 +388,7 @@ data DCParStar (w :: ECtx) (r :: Rel) (a :: DTm) (b :: DTm) where
     CPS_Irrel :: DCParStar w RIrrel a b
 
 -- | Joinability under parallel reduction @w |- a <=> b@.
-data DJoins (w :: ECtx) (a :: DTm) (b :: DTm) where
-    MkDJoins :: foreach (c :: DTm) -> DParStar w a c -> DParStar w b c -> DJoins w a b
+type DJoins w = JoinR (DPar w)
 
 -- | Guarded joinability.
 data DCJoins (w :: ECtx) (r :: Rel) (a :: DTm) (b :: DTm) where
@@ -385,16 +396,13 @@ data DCJoins (w :: ECtx) (r :: Rel) (a :: DTm) (b :: DTm) where
     CJ_Irrel :: DCJoins w RIrrel a b
 
 -- | Common one-step reduct witness for 'parDiamond'.
-data ParJoin (w :: ECtx) (a :: DTm) (b :: DTm) where
-    MkParJoin :: foreach (c :: DTm) -> DPar w a c -> DPar w b c -> ParJoin w a b
+type ParJoin w = Join1R (DPar w)
 
 -- | Common one-step guarded reduct witness for 'cparDiamond'.
-data CParJoin (w :: ECtx) (r :: Rel) (a :: DTm) (b :: DTm) where
-    MkCParJoin :: foreach (c :: DTm) -> DCPar w r a c -> DCPar w r b c -> CParJoin w r a b
+type CParJoin w r = Join1R (DCPar w r)
 
 -- | Common multi-step reduct witness for 'parStarConfluent'.
-data ParStarJoin (w :: ECtx) (a :: DTm) (b :: DTm) where
-    MkParStarJoin :: foreach (c :: DTm) -> DParStar w a c -> DParStar w b c -> ParStarJoin w a b
+type ParStarJoin w = JoinR (DPar w)
 
 --------------------------------------------------------------------------------
 -- Structural lemmas (monotone context, shift, substitution, grading)
@@ -780,8 +788,8 @@ parGradeR (P_TreeIndCong p1 p2 p3) = P_TreeIndCong (parGradeR p1) (parGradeR p2)
 
 -- | Grade the right endpoint of a multi-step parallel reduction given a left grading.
 parStarGradeR :: DPar w a a -> DParStar w a b -> DPar w b b
-parStarGradeR pa PSRefl = pa
-parStarGradeR _ (PSStep _ p rest) = parStarGradeR (parGradeR p) rest
+parStarGradeR pa StarRRefl = pa
+parStarGradeR _ (StarRStep _ p rest) = parStarGradeR (parGradeR p) rest
 
 --------------------------------------------------------------------------------
 -- Diamond property and Church-Rosser confluence
@@ -790,134 +798,134 @@ parStarGradeR _ (PSStep _ p rest) = parStarGradeR (parGradeR p) rest
 -- | One-step diamond property for guarded parallel reduction.
 cparDiamond :: DCPar w r a b1 -> DCPar w r a b2 -> CParJoin w r b1 b2
 cparDiamond (CP_Rel p1) (CP_Rel p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkCParJoin c (CP_Rel q1) (CP_Rel q2)
-cparDiamond CP_Irrel CP_Irrel = MkCParJoin DZero CP_Irrel CP_Irrel
+    MkJoin1R c q1 q2 -> MkJoin1R c (CP_Rel q1) (CP_Rel q2)
+cparDiamond CP_Irrel CP_Irrel = MkJoin1R DZero CP_Irrel CP_Irrel
 
 -- | One-step diamond property for parallel reduction (ICFP 2023, Lemma 4.2).
 parDiamond :: DPar w a b1 -> DPar w a b2 -> ParJoin w b1 b2
-parDiamond (P_Var x lk) (P_Var _ _) = MkParJoin (DVar x) (P_Var x lk) (P_Var x lk)
-parDiamond P_Type P_Type = MkParJoin DType P_Type P_Type
-parDiamond P_Type0 P_Type0 = MkParJoin DType0 P_Type0 P_Type0
-parDiamond P_Type1 P_Type1 = MkParJoin DType1 P_Type1 P_Type1
+parDiamond (P_Var x lk) (P_Var _ _) = MkJoin1R (DVar x) (P_Var x lk) (P_Var x lk)
+parDiamond P_Type P_Type = MkJoin1R DType P_Type P_Type
+parDiamond P_Type0 P_Type0 = MkJoin1R DType0 P_Type0 P_Type0
+parDiamond P_Type1 P_Type1 = MkJoin1R DType1 P_Type1 P_Type1
 parDiamond (P_Pi d p11 p12) (P_Pi _ p21 p22) = case parDiamond p11 p21 of
-    MkParJoin c1 q11 q21 -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> MkParJoin (DPi d c1 c2) (P_Pi d q11 q12) (P_Pi d q21 q22)
+    MkJoin1R c1 q11 q21 -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> MkJoin1R (DPi d c1 c2) (P_Pi d q11 q12) (P_Pi d q21 q22)
 parDiamond (P_Abs r m p1) (P_Abs _ _ p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin (DAbs (MkDelta r m) DZero c) (P_Abs r m q1) (P_Abs r m q2)
+    MkJoin1R c q1 q2 -> MkJoin1R (DAbs (MkDelta r m) DZero c) (P_Abs r m q1) (P_Abs r m q2)
 parDiamond (P_AppCong r m pf1 px1) (P_AppCong _ _ pf2 px2) = case parDiamond pf1 pf2 of
-    MkParJoin cf qf1 qf2 -> case cparDiamond px1 px2 of
-        MkCParJoin cx qx1 qx2 -> MkParJoin (DApp cf (MkDelta r m) cx) (P_AppCong r m qf1 qx1) (P_AppCong r m qf2 qx2)
+    MkJoin1R cf qf1 qf2 -> case cparDiamond px1 px2 of
+        MkJoin1R cx qx1 qx2 -> MkJoin1R (DApp cf (MkDelta r m) cx) (P_AppCong r m qf1 qx1) (P_AppCong r m qf2 qx2)
 parDiamond (P_AppCong r m pf1 px1) (P_AppAbs _ _ _ _ pf2 px2) = case parDiamond pf1 pf2 of
-    MkParJoin c qf1 (P_Abs _ _ qb2) -> case c of
+    MkJoin1R c qf1 (P_Abs _ _ qb2) -> case c of
         DAbs _ _ b0 -> case cparDiamond px1 px2 of
-            MkCParJoin cx qx1 qx2 -> MkParJoin (substDTm Zero cx b0) (P_AppAbs r m cx b0 qf1 qx1) (parSubstZero cx qb2 qx2)
+            MkJoin1R cx qx1 qx2 -> MkJoin1R (substDTm Zero cx b0) (P_AppAbs r m cx b0 qf1 qx1) (parSubstZero cx qb2 qx2)
 parDiamond (P_AppAbs r m _ _ pf1 px1) (P_AppCong _ _ pf2 px2) = case parDiamond pf1 pf2 of
-    MkParJoin c (P_Abs _ _ qb1) qf2 -> case c of
+    MkJoin1R c (P_Abs _ _ qb1) qf2 -> case c of
         DAbs _ _ b0 -> case cparDiamond px1 px2 of
-            MkCParJoin cx qx1 qx2 -> MkParJoin (substDTm Zero cx b0) (parSubstZero cx qb1 qx1) (P_AppAbs r m cx b0 qf2 qx2)
+            MkJoin1R cx qx1 qx2 -> MkJoin1R (substDTm Zero cx b0) (parSubstZero cx qb1 qx1) (P_AppAbs r m cx b0 qf2 qx2)
 parDiamond (P_AppAbs _ _ _ _ pf1 px1) (P_AppAbs _ _ _ _ pf2 px2) = case parDiamond pf1 pf2 of
-    MkParJoin c (P_Abs _ _ qb1) (P_Abs _ _ qb2) -> case c of
+    MkJoin1R c (P_Abs _ _ qb1) (P_Abs _ _ qb2) -> case c of
         DAbs _ _ b0 -> case cparDiamond px1 px2 of
-            MkCParJoin cx qx1 qx2 -> MkParJoin (substDTm Zero cx b0) (parSubstZero cx qb1 qx1) (parSubstZero cx qb2 qx2)
+            MkJoin1R cx qx1 qx2 -> MkJoin1R (substDTm Zero cx b0) (parSubstZero cx qb1 qx1) (parSubstZero cx qb2 qx2)
 parDiamond (P_AllL0 p1) (P_AllL0 p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin (DAllL0 c) (P_AllL0 q1) (P_AllL0 q2)
+    MkJoin1R c q1 q2 -> MkJoin1R (DAllL0 c) (P_AllL0 q1) (P_AllL0 q2)
 parDiamond (P_TLamL0 p1) (P_TLamL0 p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin (DTLamL0 c) (P_TLamL0 q1) (P_TLamL0 q2)
+    MkJoin1R c q1 q2 -> MkJoin1R (DTLamL0 c) (P_TLamL0 q1) (P_TLamL0 q2)
 parDiamond (P_TAppL0Cong pf1) (P_TAppL0Cong pf2) = case parDiamond pf1 pf2 of
-    MkParJoin cf qf1 qf2 -> MkParJoin (DTAppL0 cf DZero) (P_TAppL0Cong qf1) (P_TAppL0Cong qf2)
+    MkJoin1R cf qf1 qf2 -> MkJoin1R (DTAppL0 cf DZero) (P_TAppL0Cong qf1) (P_TAppL0Cong qf2)
 parDiamond (P_TAppL0Cong pf1) (P_TAppL0Beta a2 _ pf2) = case parDiamond pf1 pf2 of
-    MkParJoin c qf1 (P_TLamL0 qb2) -> case c of
+    MkJoin1R c qf1 (P_TLamL0 qb2) -> case c of
         DTLamL0 b0 ->
-            MkParJoin (substDTm Zero DZero b0) (P_TAppL0Beta DZero b0 qf1) (parSubstZero DZero qb2 (cpIrrel a2 DZero))
+            MkJoin1R (substDTm Zero DZero b0) (P_TAppL0Beta DZero b0 qf1) (parSubstZero DZero qb2 (cpIrrel a2 DZero))
 parDiamond (P_TAppL0Beta a1 _ pf1) (P_TAppL0Cong pf2) = case parDiamond pf1 pf2 of
-    MkParJoin c (P_TLamL0 qb1) qf2 -> case c of
+    MkJoin1R c (P_TLamL0 qb1) qf2 -> case c of
         DTLamL0 b0 ->
-            MkParJoin (substDTm Zero DZero b0) (parSubstZero DZero qb1 (cpIrrel a1 DZero)) (P_TAppL0Beta DZero b0 qf2)
+            MkJoin1R (substDTm Zero DZero b0) (parSubstZero DZero qb1 (cpIrrel a1 DZero)) (P_TAppL0Beta DZero b0 qf2)
 parDiamond (P_TAppL0Beta a1 _ pf1) (P_TAppL0Beta a2 _ pf2) = case parDiamond pf1 pf2 of
-    MkParJoin c (P_TLamL0 qb1) (P_TLamL0 qb2) -> case c of
+    MkJoin1R c (P_TLamL0 qb1) (P_TLamL0 qb2) -> case c of
         DTLamL0 b0 ->
-            MkParJoin (substDTm Zero DZero b0) (parSubstZero DZero qb1 (cpIrrel a1 DZero)) (parSubstZero DZero qb2 (cpIrrel a2 DZero))
+            MkJoin1R (substDTm Zero DZero b0) (parSubstZero DZero qb1 (cpIrrel a1 DZero)) (parSubstZero DZero qb2 (cpIrrel a2 DZero))
 parDiamond (P_Eq m p11 p12) (P_Eq _ p21 p22) = case parDiamond p11 p21 of
-    MkParJoin c1 q11 q21 -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> MkParJoin (DEq m c1 c2) (P_Eq m q11 q12) (P_Eq m q21 q22)
+    MkJoin1R c1 q11 q21 -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> MkJoin1R (DEq m c1 c2) (P_Eq m q11 q12) (P_Eq m q21 q22)
 parDiamond (P_Conv p1) (P_Conv p2) = parDiamond p1 p2
 parDiamond (P_Conv p1) (P_ConvCong p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin c q1 (P_Conv q2)
+    MkJoin1R c q1 q2 -> MkJoin1R c q1 (P_Conv q2)
 parDiamond (P_ConvCong p1) (P_Conv p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin c (P_Conv q1) q2
+    MkJoin1R c q1 q2 -> MkJoin1R c (P_Conv q1) q2
 parDiamond (P_ConvCong p1) (P_ConvCong p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin c (P_Conv q1) (P_Conv q2)
-parDiamond (P_Reify m) (P_Reify _) = MkParJoin (DReify m (DCoRefl DZero)) (P_Reify m) (P_Reify m)
-parDiamond P_Void P_Void = MkParJoin DVoid P_Void P_Void
-parDiamond P_Nat P_Nat = MkParJoin DNat P_Nat P_Nat
-parDiamond P_Zero P_Zero = MkParJoin DZero P_Zero P_Zero
+    MkJoin1R c q1 q2 -> MkJoin1R c (P_Conv q1) (P_Conv q2)
+parDiamond (P_Reify m) (P_Reify _) = MkJoin1R (DReify m (DCoRefl DZero)) (P_Reify m) (P_Reify m)
+parDiamond P_Void P_Void = MkJoin1R DVoid P_Void P_Void
+parDiamond P_Nat P_Nat = MkJoin1R DNat P_Nat P_Nat
+parDiamond P_Zero P_Zero = MkJoin1R DZero P_Zero P_Zero
 parDiamond (P_Succ p1) (P_Succ p2) = case parDiamond p1 p2 of
-    MkParJoin c q1 q2 -> MkParJoin (DSucc c) (P_Succ q1) (P_Succ q2)
+    MkJoin1R c q1 q2 -> MkJoin1R (DSucc c) (P_Succ q1) (P_Succ q2)
 parDiamond (P_IndZero _ p12 _) (P_IndZero _ p22 _) = parDiamond p12 p22
 parDiamond (P_IndZero p11 _ _) (P_IndSucc _ _ p21 _ _) = case parDiamond p11 p21 of
-    MkParJoin _ P_Zero q2 -> case q2 of {}
+    MkJoin1R _ P_Zero q2 -> case q2 of {}
 parDiamond (P_IndZero p11 p12 p13) (P_IndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin _ P_Zero q21 -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin _ _ q23 -> MkParJoin c2 q12 (P_IndZero q21 q22 q23)
+    MkJoin1R _ P_Zero q21 -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R _ _ q23 -> MkJoin1R c2 q12 (P_IndZero q21 q22 q23)
 parDiamond (P_IndSucc _ _ p11 _ _) (P_IndZero p21 _ _) = case parDiamond p11 p21 of
-    MkParJoin _ q1 P_Zero -> case q1 of {}
+    MkJoin1R _ q1 P_Zero -> case q1 of {}
 parDiamond (P_IndSucc _ _ p11 p12 p13) (P_IndSucc _ _ p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 (P_Succ q11) (P_Succ q21) -> case c1 of
+    MkJoin1R c1 (P_Succ q11) (P_Succ q21) -> case c1 of
         DSucc d1 -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         (DApp (substDTm Zero d1 d3) (MkDelta RRel ModeL) (DInd d1 d2 d3 DZero))
                         (P_AppCong RRel ModeL (parSubstZero d1 q13 (CP_Rel q11)) (CP_Rel (P_IndCong q11 q12 q13)))
                         (P_AppCong RRel ModeL (parSubstZero d1 q23 (CP_Rel q21)) (CP_Rel (P_IndCong q21 q22 q23)))
 parDiamond (P_IndSucc _ _ p11 p12 p13) (P_IndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 (P_Succ q11) q21 -> case c1 of
+    MkJoin1R c1 (P_Succ q11) q21 -> case c1 of
         DSucc d1 -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         (DApp (substDTm Zero d1 d3) (MkDelta RRel ModeL) (DInd d1 d2 d3 DZero))
                         (P_AppCong RRel ModeL (parSubstZero d1 q13 (CP_Rel q11)) (CP_Rel (P_IndCong q11 q12 q13)))
                         (P_IndSucc d1 d3 q21 q22 q23)
 parDiamond (P_IndCong p11 p12 p13) (P_IndZero p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin _ q11 P_Zero -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin _ q13 _ -> MkParJoin c2 (P_IndZero q11 q12 q13) q22
+    MkJoin1R _ q11 P_Zero -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R _ q13 _ -> MkJoin1R c2 (P_IndZero q11 q12 q13) q22
 parDiamond (P_IndCong p11 p12 p13) (P_IndSucc _ _ p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 q11 (P_Succ q21) -> case c1 of
+    MkJoin1R c1 q11 (P_Succ q21) -> case c1 of
         DSucc d1 -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         (DApp (substDTm Zero d1 d3) (MkDelta RRel ModeL) (DInd d1 d2 d3 DZero))
                         (P_IndSucc d1 d3 q11 q12 q13)
                         (P_AppCong RRel ModeL (parSubstZero d1 q23 (CP_Rel q21)) (CP_Rel (P_IndCong q21 q22 q23)))
 parDiamond (P_IndCong p11 p12 p13) (P_IndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin d1 q11 q21 -> case parDiamond p12 p22 of
-        MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin d3 q13 q23 ->
-                MkParJoin (DInd d1 d2 d3 DZero) (P_IndCong q11 q12 q13) (P_IndCong q21 q22 q23)
-parDiamond P_Tree P_Tree = MkParJoin DTree P_Tree P_Tree
-parDiamond P_Leaf P_Leaf = MkParJoin DLeaf P_Leaf P_Leaf
+    MkJoin1R d1 q11 q21 -> case parDiamond p12 p22 of
+        MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R d3 q13 q23 ->
+                MkJoin1R (DInd d1 d2 d3 DZero) (P_IndCong q11 q12 q13) (P_IndCong q21 q22 q23)
+parDiamond P_Tree P_Tree = MkJoin1R DTree P_Tree P_Tree
+parDiamond P_Leaf P_Leaf = MkJoin1R DLeaf P_Leaf P_Leaf
 parDiamond (P_Fork p11 p12) (P_Fork p21 p22) = case parDiamond p11 p21 of
-    MkParJoin c1 q11 q21 -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> MkParJoin (DFork c1 c2) (P_Fork q11 q12) (P_Fork q21 q22)
+    MkJoin1R c1 q11 q21 -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> MkJoin1R (DFork c1 c2) (P_Fork q11 q12) (P_Fork q21 q22)
 parDiamond (P_TreeIndLeaf _ p12 _) (P_TreeIndLeaf _ p22 _) = parDiamond p12 p22
 parDiamond (P_TreeIndLeaf p11 _ _) (P_TreeIndFork _ _ _ p21 _ _) = case parDiamond p11 p21 of
-    MkParJoin _ P_Leaf q2 -> case q2 of {}
+    MkJoin1R _ P_Leaf q2 -> case q2 of {}
 parDiamond (P_TreeIndLeaf p11 p12 p13) (P_TreeIndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin _ P_Leaf q21 -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin _ _ q23 -> MkParJoin c2 q12 (P_TreeIndLeaf q21 q22 q23)
+    MkJoin1R _ P_Leaf q21 -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R _ _ q23 -> MkJoin1R c2 q12 (P_TreeIndLeaf q21 q22 q23)
 parDiamond (P_TreeIndFork _ _ _ p11 _ _) (P_TreeIndLeaf p21 _ _) = case parDiamond p11 p21 of
-    MkParJoin _ q1 P_Leaf -> case q1 of {}
+    MkJoin1R _ q1 P_Leaf -> case q1 of {}
 parDiamond (P_TreeIndFork _ _ _ p11 p12 p13) (P_TreeIndFork _ _ _ p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 (P_Fork q1l q1r) (P_Fork q2l q2r) -> case c1 of
+    MkJoin1R c1 (P_Fork q1l q1r) (P_Fork q2l q2r) -> case c1 of
         DFork dl dr -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         ( DApp
                             (DApp (substDTm2 dl dr d3) (MkDelta RRel ModeL) (DTreeInd dl d2 d3 DZero))
                             (MkDelta RRel ModeL)
@@ -936,11 +944,11 @@ parDiamond (P_TreeIndFork _ _ _ p11 p12 p13) (P_TreeIndFork _ _ _ p21 p22 p23) =
                             (CP_Rel (P_TreeIndCong q2r q22 q23))
                         )
 parDiamond (P_TreeIndFork _ _ _ p11 p12 p13) (P_TreeIndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 (P_Fork q1l q1r) q21 -> case c1 of
+    MkJoin1R c1 (P_Fork q1l q1r) q21 -> case c1 of
         DFork dl dr -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         ( DApp
                             (DApp (substDTm2 dl dr d3) (MkDelta RRel ModeL) (DTreeInd dl d2 d3 DZero))
                             (MkDelta RRel ModeL)
@@ -954,15 +962,15 @@ parDiamond (P_TreeIndFork _ _ _ p11 p12 p13) (P_TreeIndCong p21 p22 p23) = case 
                         )
                         (P_TreeIndFork dl dr d3 q21 q22 q23)
 parDiamond (P_TreeIndCong p11 p12 p13) (P_TreeIndLeaf p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin _ q11 P_Leaf -> case parDiamond p12 p22 of
-        MkParJoin c2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin _ q13 _ -> MkParJoin c2 (P_TreeIndLeaf q11 q12 q13) q22
+    MkJoin1R _ q11 P_Leaf -> case parDiamond p12 p22 of
+        MkJoin1R c2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R _ q13 _ -> MkJoin1R c2 (P_TreeIndLeaf q11 q12 q13) q22
 parDiamond (P_TreeIndCong p11 p12 p13) (P_TreeIndFork _ _ _ p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin c1 q11 (P_Fork q2l q2r) -> case c1 of
+    MkJoin1R c1 q11 (P_Fork q2l q2r) -> case c1 of
         DFork dl dr -> case parDiamond p12 p22 of
-            MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-                MkParJoin d3 q13 q23 ->
-                    MkParJoin
+            MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+                MkJoin1R d3 q13 q23 ->
+                    MkJoin1R
                         ( DApp
                             (DApp (substDTm2 dl dr d3) (MkDelta RRel ModeL) (DTreeInd dl d2 d3 DZero))
                             (MkDelta RRel ModeL)
@@ -976,20 +984,19 @@ parDiamond (P_TreeIndCong p11 p12 p13) (P_TreeIndFork _ _ _ p21 p22 p23) = case 
                             (CP_Rel (P_TreeIndCong q2r q22 q23))
                         )
 parDiamond (P_TreeIndCong p11 p12 p13) (P_TreeIndCong p21 p22 p23) = case parDiamond p11 p21 of
-    MkParJoin d1 q11 q21 -> case parDiamond p12 p22 of
-        MkParJoin d2 q12 q22 -> case parDiamond p13 p23 of
-            MkParJoin d3 q13 q23 ->
-                MkParJoin (DTreeInd d1 d2 d3 DZero) (P_TreeIndCong q11 q12 q13) (P_TreeIndCong q21 q22 q23)
+    MkJoin1R d1 q11 q21 -> case parDiamond p12 p22 of
+        MkJoin1R d2 q12 q22 -> case parDiamond p13 p23 of
+            MkJoin1R d3 q13 q23 ->
+                MkJoin1R (DTreeInd d1 d2 d3 DZero) (P_TreeIndCong q11 q12 q13) (P_TreeIndCong q21 q22 q23)
 
 -- | Transitivity of multi-step parallel reduction.
 parStarTrans :: DParStar w a b -> DParStar w b c -> DParStar w a c
-parStarTrans PSRefl q = q
-parStarTrans (PSStep mid p rest) q = PSStep mid p (parStarTrans rest q)
+parStarTrans = starRTrans
 
 -- | Multi-step parallel reduction is monotone in context relevance.
 parStarMonoCtx :: ECtxLe w1 w2 -> DParStar w2 a b -> DParStar w1 a b
-parStarMonoCtx _ PSRefl = PSRefl
-parStarMonoCtx le (PSStep mid p rest) = PSStep mid (parMonoCtx le p) (parStarMonoCtx le rest)
+parStarMonoCtx _ StarRRefl = StarRRefl
+parStarMonoCtx le (StarRStep mid p rest) = StarRStep mid (parMonoCtx le p) (parStarMonoCtx le rest)
 
 -- | Multi-step parallel reduction is preserved by weakening.
 parStarShift ::
@@ -998,9 +1005,9 @@ parStarShift ::
     ECtxIns c r0 w w' ->
     DParStar w a b ->
     DParStar w' (shiftDTm c a) (shiftDTm c b)
-parStarShift _ _ PSRefl = PSRefl
-parStarShift c ins (PSStep mid p rest) =
-    PSStep (shiftDTm c mid) (parShift c ins p) (parStarShift c ins rest)
+parStarShift _ _ StarRRefl = StarRRefl
+parStarShift c ins (StarRStep mid p rest) =
+    StarRStep (shiftDTm c mid) (parShift c ins p) (parStarShift c ins rest)
 
 -- | Substitute a fixed well-graded term into a multi-step parallel reduction.
 parStarSubstFixed ::
@@ -1010,9 +1017,9 @@ parStarSubstFixed ::
     DParStar w' a1 a2 ->
     DCPar w r0 s s ->
     DParStar w (substDTm c s a1) (substDTm c s a2)
-parStarSubstFixed _ _ _ PSRefl _ = PSRefl
-parStarSubstFixed c s ins (PSStep mid p rest) ps =
-    PSStep (substDTm c s mid) (parSubst c s ins p ps) (parStarSubstFixed c s ins rest ps)
+parStarSubstFixed _ _ _ StarRRefl _ = StarRRefl
+parStarSubstFixed c s ins (StarRStep mid p rest) ps =
+    StarRStep (substDTm c s mid) (parSubst c s ins p ps) (parStarSubstFixed c s ins rest ps)
 
 -- | Step a substituted argument through a fixed well-graded body.
 parStarSubstArg ::
@@ -1023,11 +1030,11 @@ parStarSubstArg ::
     DPar w' a a ->
     DCParStar w r0 s1 s2 ->
     DParStar w (substDTm c s1 a) (substDTm c s2 a)
-parStarSubstArg _ _ _ Refl _ _ (CPS_Rel PSRefl) = PSRefl
-parStarSubstArg c a s2' Refl ins pa (CPS_Rel (PSStep mid ps rest)) =
-    PSStep (substDTm c mid a) (parSubst c mid ins pa (CP_Rel ps)) (parStarSubstArg c a s2' Refl ins pa (CPS_Rel rest))
+parStarSubstArg _ _ _ Refl _ _ (CPS_Rel StarRRefl) = StarRRefl
+parStarSubstArg c a s2' Refl ins pa (CPS_Rel (StarRStep mid ps rest)) =
+    StarRStep (substDTm c mid a) (parSubst c mid ins pa (CP_Rel ps)) (parStarSubstArg c a s2' Refl ins pa (CPS_Rel rest))
 parStarSubstArg c a s2' Refl ins pa CPS_Irrel =
-    PSStep (substDTm c s2' a) (parSubst c s2' ins pa (CP_Irrel :: DCPar w RIrrel s1 s2')) PSRefl
+    StarRStep (substDTm c s2' a) (parSubst c s2' ins pa (CP_Irrel :: DCPar w RIrrel s1 s2')) StarRRefl
 
 -- | Substitute a multi-step reducing term into a graded multi-step reduction.
 parStarSubst ::
@@ -1051,10 +1058,10 @@ parStrip ::
     DPar w a b ->
     DParStar w a c ->
     ParStarJoin w b c
-parStrip b p PSRefl = MkParStarJoin b PSRefl (PSStep b p PSRefl)
-parStrip _ p (PSStep _ p1 rest) = case parDiamond p p1 of
-    MkParJoin d q1 q2 -> case parStrip d q2 rest of
-        MkParStarJoin e r1 r2 -> MkParStarJoin e (PSStep d q1 r1) r2
+parStrip b p StarRRefl = MkJoinR b StarRRefl (StarRStep b p StarRRefl)
+parStrip _ p (StarRStep _ p1 rest) = case parDiamond p p1 of
+    MkJoin1R d q1 q2 -> case parStrip d q2 rest of
+        MkJoinR e r1 r2 -> MkJoinR e (StarRStep d q1 r1) r2
 
 -- | Church-Rosser confluence for multi-step parallel reduction.
 parStarConfluent ::
@@ -1062,27 +1069,35 @@ parStarConfluent ::
     DParStar w a b ->
     DParStar w a c ->
     ParStarJoin w b c
-parStarConfluent c PSRefl q = MkParStarJoin c q PSRefl
-parStarConfluent _ (PSStep mid p rest) q = case parStrip mid p q of
-    MkParStarJoin d r1 r2 -> case parStarConfluent d rest r1 of
-        MkParStarJoin e s1 s2 -> MkParStarJoin e s1 (parStarTrans r2 s2)
+parStarConfluent c StarRRefl q = MkJoinR c q StarRRefl
+parStarConfluent _ (StarRStep mid p rest) q = case parStrip mid p q of
+    MkJoinR d r1 r2 -> case parStarConfluent d rest r1 of
+        MkJoinR e s1 s2 -> MkJoinR e s1 (parStarTrans r2 s2)
+
+-- | Retained-peak Church-Rosser confluence via @dependent-math@'s 'diamondToConfluentRR'.
+parConfluentRR :: ConfluentRR (DPar w)
+parConfluentRR = diamondToConfluentRR (\_ -> parDiamond)
+
+-- | Retained-midpoint transitivity of joinability via @dependent-math@'s 'joinTransRR'.
+joinsTransRR :: foreach (b :: DTm) -> DJoins w a b -> DJoins w b c -> DJoins w a c
+joinsTransRR = joinTransRR parConfluentRR
 
 -- | Reflexivity of joinability.
 joinsRefl :: foreach (a :: DTm) -> DJoins w a a
-joinsRefl a = MkDJoins a PSRefl PSRefl
+joinsRefl a = MkJoinR a StarRRefl StarRRefl
 
 -- | Symmetry of joinability.
 joinsSym :: DJoins w a b -> DJoins w b a
-joinsSym (MkDJoins c p1 p2) = MkDJoins c p2 p1
+joinsSym (MkJoinR c p1 p2) = MkJoinR c p2 p1
 
 -- | Transitivity of joinability via Church-Rosser confluence.
 joinsTrans :: DJoins w a b -> DJoins w b c -> DJoins w a c
-joinsTrans (MkDJoins d1 p1 p2) (MkDJoins d2 q1 q2) = case parStarConfluent d2 p2 q1 of
-    MkParStarJoin e r1 r2 -> MkDJoins e (parStarTrans p1 r1) (parStarTrans q2 r2)
+joinsTrans (MkJoinR d1 p1 p2) (MkJoinR d2 q1 q2) = case parStarConfluent d2 p2 q1 of
+    MkJoinR e r1 r2 -> MkJoinR e (parStarTrans p1 r1) (parStarTrans q2 r2)
 
 -- | Joinability is monotone in context relevance.
 joinsMonoCtx :: ECtxLe w1 w2 -> DJoins w2 a b -> DJoins w1 a b
-joinsMonoCtx le (MkDJoins c p1 p2) = MkDJoins c (parStarMonoCtx le p1) (parStarMonoCtx le p2)
+joinsMonoCtx le (MkJoinR c p1 p2) = MkJoinR c (parStarMonoCtx le p1) (parStarMonoCtx le p2)
 
 -- | Joinability is preserved by weakening.
 joinsShift ::
@@ -1091,8 +1106,8 @@ joinsShift ::
     ECtxIns c r0 w w' ->
     DJoins w a b ->
     DJoins w' (shiftDTm c a) (shiftDTm c b)
-joinsShift c ins (MkDJoins mid p1 p2) =
-    MkDJoins (shiftDTm c mid) (parStarShift c ins p1) (parStarShift c ins p2)
+joinsShift c ins (MkJoinR mid p1 p2) =
+    MkJoinR (shiftDTm c mid) (parStarShift c ins p1) (parStarShift c ins p2)
 
 -- | Substitute a fixed well-graded term into a joinability proof.
 joinsSubstFixed ::
@@ -1102,8 +1117,8 @@ joinsSubstFixed ::
     DJoins w' a1 a2 ->
     DCPar w r0 s s ->
     DJoins w (substDTm c s a1) (substDTm c s a2)
-joinsSubstFixed c s ins (MkDJoins mid p1 p2) ps =
-    MkDJoins (substDTm c s mid) (parStarSubstFixed c s ins p1 ps) (parStarSubstFixed c s ins p2 ps)
+joinsSubstFixed c s ins (MkJoinR mid p1 p2) ps =
+    MkJoinR (substDTm c s mid) (parStarSubstFixed c s ins p1 ps) (parStarSubstFixed c s ins p2 ps)
 
 -- | Substitute joinable well-graded terms into a joinability proof.
 joinsSubst ::
@@ -1117,29 +1132,29 @@ joinsSubst ::
     DCPar w r0 s2 s2 ->
     DCJoins w r0 s1 s2 ->
     DJoins w (substDTm c s1 a1) (substDTm c s2 a2)
-joinsSubst c s1 s2 ins pa1 pa2 (MkDJoins mid p1 p2) ps1 ps2 (CJ_Rel (MkDJoins sMid q1 q2)) =
-    MkDJoins
+joinsSubst c s1 s2 ins pa1 pa2 (MkJoinR mid p1 p2) ps1 ps2 (CJ_Rel (MkJoinR sMid q1 q2)) =
+    MkJoinR
         (substDTm c sMid mid)
         (parStarSubst c mid s1 sMid Refl ins pa1 p1 ps1 (CPS_Rel q1))
         (parStarSubst c mid s2 sMid Refl ins pa2 p2 ps2 (CPS_Rel q2))
-joinsSubst c s1 s2 ins pa1 pa2 (MkDJoins mid p1 p2) ps1 ps2 CJ_Irrel =
-    MkDJoins
+joinsSubst c s1 s2 ins pa1 pa2 (MkJoinR mid p1 p2) ps1 ps2 CJ_Irrel =
+    MkJoinR
         (substDTm c DZero mid)
         (parStarSubst c mid s1 DZero Refl ins pa1 p1 ps1 CPS_Irrel)
         (parStarSubst c mid s2 DZero Refl ins pa2 p2 ps2 CPS_Irrel)
 
 -- | Strip a cast on the left of a multi-step parallel reduction.
 parStarConvL :: foreach (a :: DTm) -> DPar w a a -> DParStar w a b -> DParStar w (DConv a g) b
-parStarConvL a pa PSRefl = PSStep a (P_Conv pa) PSRefl
-parStarConvL _ _ (PSStep mid p rest) = PSStep mid (P_Conv p) rest
+parStarConvL a pa StarRRefl = StarRStep a (P_Conv pa) StarRRefl
+parStarConvL _ _ (StarRStep mid p rest) = StarRStep mid (P_Conv p) rest
 
 -- | Strip a cast on the left of a joinability proof.
 joinsConvL :: foreach (a :: DTm) -> DPar w a a -> DJoins w a b -> DJoins w (DConv a g) b
-joinsConvL a pa (MkDJoins c p1 p2) = MkDJoins c (parStarConvL a pa p1) p2
+joinsConvL a pa (MkJoinR c p1 p2) = MkJoinR c (parStarConvL a pa p1) p2
 
 -- | Strip a cast on the right of a joinability proof.
 joinsConvR :: foreach (b :: DTm) -> DPar w b b -> DJoins w a b -> DJoins w a (DConv b g)
-joinsConvR b pb (MkDJoins c p1 p2) = MkDJoins c p1 (parStarConvL b pb p2)
+joinsConvR b pb (MkJoinR c p1 p2) = MkJoinR c p1 (parStarConvL b pb p2)
 
 --------------------------------------------------------------------------------
 -- Congruence helpers for multi-step reduction and joinability
@@ -1150,16 +1165,16 @@ parStarPiL ::
     DPar (RRel : w) b b ->
     DParStar w a1 a2 ->
     DParStar w (DPi d a1 b) (DPi d a2 b)
-parStarPiL _ _ _ PSRefl = PSRefl
-parStarPiL d b pb (PSStep mid p rest) = PSStep (DPi d mid b) (P_Pi d p pb) (parStarPiL d b pb rest)
+parStarPiL _ _ _ StarRRefl = StarRRefl
+parStarPiL d b pb (StarRStep mid p rest) = StarRStep (DPi d mid b) (P_Pi d p pb) (parStarPiL d b pb rest)
 
 parStarPiR ::
     foreach (d :: Delta) (a :: DTm) ->
     DPar w a a ->
     DParStar (RRel : w) b1 b2 ->
     DParStar w (DPi d a b1) (DPi d a b2)
-parStarPiR _ _ _ PSRefl = PSRefl
-parStarPiR d a pa (PSStep mid p rest) = PSStep (DPi d a mid) (P_Pi d pa p) (parStarPiR d a pa rest)
+parStarPiR _ _ _ StarRRefl = StarRRefl
+parStarPiR d a pa (StarRStep mid p rest) = StarRStep (DPi d a mid) (P_Pi d pa p) (parStarPiR d a pa rest)
 
 -- | Congruence for 'DPi' under multi-step parallel reduction.
 parStarPiCong ::
@@ -1174,8 +1189,8 @@ parStarPiCong d a2 b1 pa1 pb1 pA pB =
 
 -- | Congruence for 'DAllL0' under multi-step parallel reduction.
 parStarAllL0Cong :: DParStar (RRel : w) b1 b2 -> DParStar w (DAllL0 b1) (DAllL0 b2)
-parStarAllL0Cong PSRefl = PSRefl
-parStarAllL0Cong (PSStep mid p rest) = PSStep (DAllL0 mid) (P_AllL0 p) (parStarAllL0Cong rest)
+parStarAllL0Cong StarRRefl = StarRRefl
+parStarAllL0Cong (StarRStep mid p rest) = StarRStep (DAllL0 mid) (P_AllL0 p) (parStarAllL0Cong rest)
 
 -- | Congruence for 'DAbs' under multi-step parallel reduction (ignoring type annotations).
 parStarAbsCong ::
@@ -1183,33 +1198,33 @@ parStarAbsCong ::
     DPar (r : w) a1 a1 ->
     DParStar (r : w) a1 a2 ->
     DParStar w (DAbs (MkDelta r m) ty1 a1) (DAbs (MkDelta r m) ty2 a2)
-parStarAbsCong r m _ ty2 a1 pa1 PSRefl = PSStep (DAbs (MkDelta r m) ty2 a1) (P_Abs r m pa1) PSRefl
-parStarAbsCong r m _ ty2 _ _ (PSStep mid p rest) = PSStep (DAbs (MkDelta r m) ty2 mid) (P_Abs r m p) (go r m ty2 rest)
+parStarAbsCong r m _ ty2 a1 pa1 StarRRefl = StarRStep (DAbs (MkDelta r m) ty2 a1) (P_Abs r m pa1) StarRRefl
+parStarAbsCong r m _ ty2 _ _ (StarRStep mid p rest) = StarRStep (DAbs (MkDelta r m) ty2 mid) (P_Abs r m p) (go r m ty2 rest)
   where
     go :: foreach (r' :: Rel) (m' :: Mode) (ty' :: DTm) -> DParStar (r' : w) u v -> DParStar w (DAbs (MkDelta r' m') ty' u) (DAbs (MkDelta r' m') ty' v)
-    go _ _ _ PSRefl = PSRefl
-    go r' m' ty' (PSStep m0 q qs) = PSStep (DAbs (MkDelta r' m') ty' m0) (P_Abs r' m' q) (go r' m' ty' qs)
+    go _ _ _ StarRRefl = StarRRefl
+    go r' m' ty' (StarRStep m0 q qs) = StarRStep (DAbs (MkDelta r' m') ty' m0) (P_Abs r' m' q) (go r' m' ty' qs)
 
 -- | Congruence for 'DTLamL0' under multi-step parallel reduction.
 parStarTLamL0Cong :: DParStar (RIrrel : w) b1 b2 -> DParStar w (DTLamL0 b1) (DTLamL0 b2)
-parStarTLamL0Cong PSRefl = PSRefl
-parStarTLamL0Cong (PSStep mid p rest) = PSStep (DTLamL0 mid) (P_TLamL0 p) (parStarTLamL0Cong rest)
+parStarTLamL0Cong StarRRefl = StarRRefl
+parStarTLamL0Cong (StarRStep mid p rest) = StarRStep (DTLamL0 mid) (P_TLamL0 p) (parStarTLamL0Cong rest)
 
 parStarEqL ::
     foreach (m :: Mode) (b :: DTm) ->
     DPar w b b ->
     DParStar w a1 a2 ->
     DParStar w (DEq m a1 b) (DEq m a2 b)
-parStarEqL _ _ _ PSRefl = PSRefl
-parStarEqL m b pb (PSStep mid p rest) = PSStep (DEq m mid b) (P_Eq m p pb) (parStarEqL m b pb rest)
+parStarEqL _ _ _ StarRRefl = StarRRefl
+parStarEqL m b pb (StarRStep mid p rest) = StarRStep (DEq m mid b) (P_Eq m p pb) (parStarEqL m b pb rest)
 
 parStarEqR ::
     foreach (m :: Mode) (a :: DTm) ->
     DPar w a a ->
     DParStar w b1 b2 ->
     DParStar w (DEq m a b1) (DEq m a b2)
-parStarEqR _ _ _ PSRefl = PSRefl
-parStarEqR m a pa (PSStep mid p rest) = PSStep (DEq m a mid) (P_Eq m pa p) (parStarEqR m a pa rest)
+parStarEqR _ _ _ StarRRefl = StarRRefl
+parStarEqR m a pa (StarRStep mid p rest) = StarRStep (DEq m a mid) (P_Eq m pa p) (parStarEqR m a pa rest)
 
 -- | Congruence for 'DEq' under multi-step parallel reduction.
 parStarEqCong ::
@@ -1227,20 +1242,20 @@ parStarAppL ::
     DCPar w r x x ->
     DParStar w f1 f2 ->
     DParStar w (DApp f1 (MkDelta r m) x) (DApp f2 (MkDelta r m) x)
-parStarAppL _ _ _ _ PSRefl = PSRefl
-parStarAppL r m x px (PSStep mid pf rest) =
-    PSStep (DApp mid (MkDelta r m) x) (P_AppCong r m pf px) (parStarAppL r m x px rest)
+parStarAppL _ _ _ _ StarRRefl = StarRRefl
+parStarAppL r m x px (StarRStep mid pf rest) =
+    StarRStep (DApp mid (MkDelta r m) x) (P_AppCong r m pf px) (parStarAppL r m x px rest)
 
 parStarAppR ::
     foreach (r :: Rel) (m :: Mode) (f :: DTm) (x2 :: DTm) ->
     DPar w f f ->
     DCParStar w r x1 x2 ->
     DParStar w (DApp f (MkDelta r m) x1) (DApp f (MkDelta r m) x2)
-parStarAppR _ _ _ _ _ (CPS_Rel PSRefl) = PSRefl
-parStarAppR r m f x2 pf (CPS_Rel (PSStep mid px rest)) =
-    PSStep (DApp f (MkDelta r m) mid) (P_AppCong r m pf (CP_Rel px)) (parStarAppR r m f x2 pf (CPS_Rel rest))
+parStarAppR _ _ _ _ _ (CPS_Rel StarRRefl) = StarRRefl
+parStarAppR r m f x2 pf (CPS_Rel (StarRStep mid px rest)) =
+    StarRStep (DApp f (MkDelta r m) mid) (P_AppCong r m pf (CP_Rel px)) (parStarAppR r m f x2 pf (CPS_Rel rest))
 parStarAppR r m f x2 pf CPS_Irrel =
-    PSStep (DApp f (MkDelta r m) x2) (P_AppCong r m pf CP_Irrel) PSRefl
+    StarRStep (DApp f (MkDelta r m) x2) (P_AppCong r m pf CP_Irrel) StarRRefl
 
 -- | Congruence for 'DApp' under multi-step parallel reduction.
 parStarAppCong ::
@@ -1259,33 +1274,33 @@ parStarTAppL0Cong ::
     DPar w f1 f1 ->
     DParStar w f1 f2 ->
     DParStar w (DTAppL0 f1 a1) (DTAppL0 f2 a2)
-parStarTAppL0Cong f1 a2 pf1 PSRefl = PSStep (DTAppL0 f1 a2) (P_TAppL0Cong pf1) PSRefl
-parStarTAppL0Cong _ a2 _ (PSStep mid pf rest) = PSStep (DTAppL0 mid a2) (P_TAppL0Cong pf) (go a2 rest)
+parStarTAppL0Cong f1 a2 pf1 StarRRefl = StarRStep (DTAppL0 f1 a2) (P_TAppL0Cong pf1) StarRRefl
+parStarTAppL0Cong _ a2 _ (StarRStep mid pf rest) = StarRStep (DTAppL0 mid a2) (P_TAppL0Cong pf) (go a2 rest)
   where
     go :: foreach (a' :: DTm) -> DParStar w u v -> DParStar w (DTAppL0 u a') (DTAppL0 v a')
-    go _ PSRefl = PSRefl
-    go a' (PSStep m' q qs) = PSStep (DTAppL0 m' a') (P_TAppL0Cong q) (go a' qs)
+    go _ StarRRefl = StarRRefl
+    go a' (StarRStep m' q qs) = StarRStep (DTAppL0 m' a') (P_TAppL0Cong q) (go a' qs)
 
 -- | Congruence for 'DSucc' under multi-step parallel reduction.
 parStarSuccCong :: DParStar w a1 a2 -> DParStar w (DSucc a1) (DSucc a2)
-parStarSuccCong PSRefl = PSRefl
-parStarSuccCong (PSStep mid p rest) = PSStep (DSucc mid) (P_Succ p) (parStarSuccCong rest)
+parStarSuccCong StarRRefl = StarRRefl
+parStarSuccCong (StarRStep mid p rest) = StarRStep (DSucc mid) (P_Succ p) (parStarSuccCong rest)
 
 parStarForkL ::
     foreach (r :: DTm) ->
     DPar w r r ->
     DParStar w l1 l2 ->
     DParStar w (DFork l1 r) (DFork l2 r)
-parStarForkL _ _ PSRefl = PSRefl
-parStarForkL r pr (PSStep mid pl rest) = PSStep (DFork mid r) (P_Fork pl pr) (parStarForkL r pr rest)
+parStarForkL _ _ StarRRefl = StarRRefl
+parStarForkL r pr (StarRStep mid pl rest) = StarRStep (DFork mid r) (P_Fork pl pr) (parStarForkL r pr rest)
 
 parStarForkR ::
     foreach (l :: DTm) ->
     DPar w l l ->
     DParStar w r1 r2 ->
     DParStar w (DFork l r1) (DFork l r2)
-parStarForkR _ _ PSRefl = PSRefl
-parStarForkR l pl (PSStep mid pr rest) = PSStep (DFork l mid) (P_Fork pl pr) (parStarForkR l pl rest)
+parStarForkR _ _ StarRRefl = StarRRefl
+parStarForkR l pl (StarRStep mid pr rest) = StarRStep (DFork l mid) (P_Fork pl pr) (parStarForkR l pl rest)
 
 -- | Congruence for 'DFork' under multi-step parallel reduction.
 parStarForkCong ::
@@ -1304,9 +1319,9 @@ parStarInd1 ::
     DPar (RRel : w) a3 a3 ->
     DParStar w a1 b1 ->
     DParStar w (DInd a1 a2 a3 mot) (DInd b1 a2 a3 mot)
-parStarInd1 _ _ _ _ _ PSRefl = PSRefl
-parStarInd1 a2 a3 mot p2 p3 (PSStep mid p rest) =
-    PSStep (DInd mid a2 a3 mot) (P_IndCong p p2 p3) (parStarInd1 a2 a3 mot p2 p3 rest)
+parStarInd1 _ _ _ _ _ StarRRefl = StarRRefl
+parStarInd1 a2 a3 mot p2 p3 (StarRStep mid p rest) =
+    StarRStep (DInd mid a2 a3 mot) (P_IndCong p p2 p3) (parStarInd1 a2 a3 mot p2 p3 rest)
 
 parStarInd2 ::
     foreach (b1 :: DTm) (a3 :: DTm) (mot :: DTm) ->
@@ -1314,9 +1329,9 @@ parStarInd2 ::
     DPar (RRel : w) a3 a3 ->
     DParStar w a2 b2 ->
     DParStar w (DInd b1 a2 a3 mot) (DInd b1 b2 a3 mot)
-parStarInd2 _ _ _ _ _ PSRefl = PSRefl
-parStarInd2 b1 a3 mot p1 p3 (PSStep mid p rest) =
-    PSStep (DInd b1 mid a3 mot) (P_IndCong p1 p p3) (parStarInd2 b1 a3 mot p1 p3 rest)
+parStarInd2 _ _ _ _ _ StarRRefl = StarRRefl
+parStarInd2 b1 a3 mot p1 p3 (StarRStep mid p rest) =
+    StarRStep (DInd b1 mid a3 mot) (P_IndCong p1 p p3) (parStarInd2 b1 a3 mot p1 p3 rest)
 
 parStarInd3 ::
     foreach (b1 :: DTm) (b2 :: DTm) (mot :: DTm) ->
@@ -1324,9 +1339,9 @@ parStarInd3 ::
     DPar w b2 b2 ->
     DParStar (RRel : w) a3 b3 ->
     DParStar w (DInd b1 b2 a3 mot) (DInd b1 b2 b3 mot)
-parStarInd3 _ _ _ _ _ PSRefl = PSRefl
-parStarInd3 b1 b2 mot p1 p2 (PSStep mid p rest) =
-    PSStep (DInd b1 b2 mid mot) (P_IndCong p1 p2 p) (parStarInd3 b1 b2 mot p1 p2 rest)
+parStarInd3 _ _ _ _ _ StarRRefl = StarRRefl
+parStarInd3 b1 b2 mot p1 p2 (StarRStep mid p rest) =
+    StarRStep (DInd b1 b2 mid mot) (P_IndCong p1 p2 p) (parStarInd3 b1 b2 mot p1 p2 rest)
 
 -- | Congruence for 'DInd' under multi-step parallel reduction (ignoring motive annotation).
 parStarIndCong ::
@@ -1339,7 +1354,7 @@ parStarIndCong ::
     DParStar (RRel : w) a3 b3 ->
     DParStar w (DInd a1 a2 a3 mot1) (DInd b1 b2 b3 mot2)
 parStarIndCong a1 a2 a3 b1 b2 _ _ mot2 pa1 pa2 pa3 p1 p2 p3 =
-    PSStep
+    StarRStep
         (DInd a1 a2 a3 mot2)
         (P_IndCong pa1 pa2 pa3)
         ( parStarTrans
@@ -1356,9 +1371,9 @@ parStarTreeInd1 ::
     DPar (RRel : RRel : w) s s ->
     DParStar w t1 t2 ->
     DParStar w (DTreeInd t1 b s mot) (DTreeInd t2 b s mot)
-parStarTreeInd1 _ _ _ _ _ PSRefl = PSRefl
-parStarTreeInd1 b s mot pb ps (PSStep mid p rest) =
-    PSStep (DTreeInd mid b s mot) (P_TreeIndCong p pb ps) (parStarTreeInd1 b s mot pb ps rest)
+parStarTreeInd1 _ _ _ _ _ StarRRefl = StarRRefl
+parStarTreeInd1 b s mot pb ps (StarRStep mid p rest) =
+    StarRStep (DTreeInd mid b s mot) (P_TreeIndCong p pb ps) (parStarTreeInd1 b s mot pb ps rest)
 
 parStarTreeInd2 ::
     foreach (t2 :: DTm) (s :: DTm) (mot :: DTm) ->
@@ -1366,9 +1381,9 @@ parStarTreeInd2 ::
     DPar (RRel : RRel : w) s s ->
     DParStar w b1 b2 ->
     DParStar w (DTreeInd t2 b1 s mot) (DTreeInd t2 b2 s mot)
-parStarTreeInd2 _ _ _ _ _ PSRefl = PSRefl
-parStarTreeInd2 t2 s mot pt ps (PSStep mid p rest) =
-    PSStep (DTreeInd t2 mid s mot) (P_TreeIndCong pt p ps) (parStarTreeInd2 t2 s mot pt ps rest)
+parStarTreeInd2 _ _ _ _ _ StarRRefl = StarRRefl
+parStarTreeInd2 t2 s mot pt ps (StarRStep mid p rest) =
+    StarRStep (DTreeInd t2 mid s mot) (P_TreeIndCong pt p ps) (parStarTreeInd2 t2 s mot pt ps rest)
 
 parStarTreeInd3 ::
     foreach (t2 :: DTm) (b2 :: DTm) (mot :: DTm) ->
@@ -1376,9 +1391,9 @@ parStarTreeInd3 ::
     DPar w b2 b2 ->
     DParStar (RRel : RRel : w) s1 s2 ->
     DParStar w (DTreeInd t2 b2 s1 mot) (DTreeInd t2 b2 s2 mot)
-parStarTreeInd3 _ _ _ _ _ PSRefl = PSRefl
-parStarTreeInd3 t2 b2 mot pt pb (PSStep mid p rest) =
-    PSStep (DTreeInd t2 b2 mid mot) (P_TreeIndCong pt pb p) (parStarTreeInd3 t2 b2 mot pt pb rest)
+parStarTreeInd3 _ _ _ _ _ StarRRefl = StarRRefl
+parStarTreeInd3 t2 b2 mot pt pb (StarRStep mid p rest) =
+    StarRStep (DTreeInd t2 b2 mid mot) (P_TreeIndCong pt pb p) (parStarTreeInd3 t2 b2 mot pt pb rest)
 
 -- | Congruence for 'DTreeInd' under multi-step parallel reduction (ignoring motive annotation).
 parStarTreeIndCong ::
@@ -1391,7 +1406,7 @@ parStarTreeIndCong ::
     DParStar (RRel : RRel : w) s1 s2 ->
     DParStar w (DTreeInd t1 b1 s1 mot1) (DTreeInd t2 b2 s2 mot2)
 parStarTreeIndCong t1 b1 s1 t2 b2 _ _ mot2 pt1 pb1 ps1 p1 p2 p3 =
-    PSStep
+    StarRStep
         (DTreeInd t1 b1 s1 mot2)
         (P_TreeIndCong pt1 pb1 ps1)
         ( parStarTrans
@@ -1409,12 +1424,12 @@ joinsAbsCong ::
     DPar (r : w) a2 a2 ->
     DJoins (r : w) a1 a2 ->
     DJoins w (DAbs (MkDelta r m) ty1 a1) (DAbs (MkDelta r m) ty2 a2)
-joinsAbsCong r m ty1 ty2 a1 a2 pa1 pa2 (MkDJoins c p1 p2) =
-    MkDJoins (DAbs (MkDelta r m) DZero c) (parStarAbsCong r m ty1 DZero a1 pa1 p1) (parStarAbsCong r m ty2 DZero a2 pa2 p2)
+joinsAbsCong r m ty1 ty2 a1 a2 pa1 pa2 (MkJoinR c p1 p2) =
+    MkJoinR (DAbs (MkDelta r m) DZero c) (parStarAbsCong r m ty1 DZero a1 pa1 p1) (parStarAbsCong r m ty2 DZero a2 pa2 p2)
 
 -- | Congruence for 'DTLamL0' under joinability.
 joinsTLamL0Cong :: DJoins (RIrrel : w) b1 b2 -> DJoins w (DTLamL0 b1) (DTLamL0 b2)
-joinsTLamL0Cong (MkDJoins cb p1 p2) = MkDJoins (DTLamL0 cb) (parStarTLamL0Cong p1) (parStarTLamL0Cong p2)
+joinsTLamL0Cong (MkJoinR cb p1 p2) = MkJoinR (DTLamL0 cb) (parStarTLamL0Cong p1) (parStarTLamL0Cong p2)
 
 -- | Congruence for 'DInd' under joinability.
 joinsIndCong ::
@@ -1429,8 +1444,8 @@ joinsIndCong ::
     DJoins w a2 b2 ->
     DJoins (RRel : w) a3 b3 ->
     DJoins w (DInd a1 a2 a3 mot1) (DInd b1 b2 b3 mot2)
-joinsIndCong a1 a2 a3 b1 b2 b3 mot1 mot2 pa1 pb1 pa2 pb2 pa3 pb3 (MkDJoins c1 p1 q1) (MkDJoins c2 p2 q2) (MkDJoins c3 p3 q3) =
-    MkDJoins
+joinsIndCong a1 a2 a3 b1 b2 b3 mot1 mot2 pa1 pb1 pa2 pb2 pa3 pb3 (MkJoinR c1 p1 q1) (MkJoinR c2 p2 q2) (MkJoinR c3 p3 q3) =
+    MkJoinR
         (DInd c1 c2 c3 DZero)
         (parStarIndCong a1 a2 a3 c1 c2 c3 mot1 DZero pa1 pa2 pa3 p1 p2 p3)
         (parStarIndCong b1 b2 b3 c1 c2 c3 mot2 DZero pb1 pb2 pb3 q1 q2 q3)
@@ -1448,8 +1463,8 @@ joinsTreeIndCong ::
     DJoins w b1 b2 ->
     DJoins (RRel : RRel : w) s1 s2 ->
     DJoins w (DTreeInd t1 b1 s1 mot1) (DTreeInd t2 b2 s2 mot2)
-joinsTreeIndCong t1 b1 s1 t2 b2 s2 mot1 mot2 pt1 pt2 pb1 pb2 ps1 ps2 (MkDJoins ct p1 q1) (MkDJoins cb p2 q2) (MkDJoins cs p3 q3) =
-    MkDJoins
+joinsTreeIndCong t1 b1 s1 t2 b2 s2 mot1 mot2 pt1 pt2 pb1 pb2 ps1 ps2 (MkJoinR ct p1 q1) (MkJoinR cb p2 q2) (MkJoinR cs p3 q3) =
+    MkJoinR
         (DTreeInd ct cb cs DZero)
         (parStarTreeIndCong t1 b1 s1 ct cb cs mot1 DZero pt1 pb1 ps1 p1 p2 p3)
         (parStarTreeIndCong t2 b2 s2 ct cb cs mot2 DZero pt2 pb2 ps2 q1 q2 q3)
@@ -1464,12 +1479,12 @@ joinsPiCong ::
     DJoins w a1 a2 ->
     DJoins (RRel : w) b1 b2 ->
     DJoins w (DPi d a1 b1) (DPi d a2 b2)
-joinsPiCong d b1 b2 pa1 pa2 pb1 pb2 (MkDJoins ca pA1 pA2) (MkDJoins cb pB1 pB2) =
-    MkDJoins (DPi d ca cb) (parStarPiCong d ca b1 pa1 pb1 pA1 pB1) (parStarPiCong d ca b2 pa2 pb2 pA2 pB2)
+joinsPiCong d b1 b2 pa1 pa2 pb1 pb2 (MkJoinR ca pA1 pA2) (MkJoinR cb pB1 pB2) =
+    MkJoinR (DPi d ca cb) (parStarPiCong d ca b1 pa1 pb1 pA1 pB1) (parStarPiCong d ca b2 pa2 pb2 pA2 pB2)
 
 -- | Congruence for 'DAllL0' under joinability.
 joinsAllL0Cong :: DJoins (RRel : w) b1 b2 -> DJoins w (DAllL0 b1) (DAllL0 b2)
-joinsAllL0Cong (MkDJoins cb p1 p2) = MkDJoins (DAllL0 cb) (parStarAllL0Cong p1) (parStarAllL0Cong p2)
+joinsAllL0Cong (MkJoinR cb p1 p2) = MkJoinR (DAllL0 cb) (parStarAllL0Cong p1) (parStarAllL0Cong p2)
 
 -- | Congruence for 'DEq' under joinability.
 joinsEqCong ::
@@ -1481,8 +1496,8 @@ joinsEqCong ::
     DJoins w a1 a2 ->
     DJoins w b1 b2 ->
     DJoins w (DEq m a1 b1) (DEq m a2 b2)
-joinsEqCong m b1 b2 pa1 pa2 pb1 pb2 (MkDJoins ca pA1 pA2) (MkDJoins cb pB1 pB2) =
-    MkDJoins (DEq m ca cb) (parStarEqCong m ca b1 pa1 pb1 pA1 pB1) (parStarEqCong m ca b2 pa2 pb2 pA2 pB2)
+joinsEqCong m b1 b2 pa1 pa2 pb1 pb2 (MkJoinR ca pA1 pA2) (MkJoinR cb pB1 pB2) =
+    MkJoinR (DEq m ca cb) (parStarEqCong m ca b1 pa1 pb1 pA1 pB1) (parStarEqCong m ca b2 pa2 pb2 pA2 pB2)
 
 -- | Congruence for 'DApp' under joinability.
 joinsAppCong ::
@@ -1494,13 +1509,13 @@ joinsAppCong ::
     DJoins w f1 f2 ->
     DCJoins w r x1 x2 ->
     DJoins w (DApp f1 (MkDelta r m) x1) (DApp f2 (MkDelta r m) x2)
-joinsAppCong r m x1 x2 pf1 pf2 px1 px2 (MkDJoins cf pF1 pF2) (CJ_Rel (MkDJoins cx pX1 pX2)) =
-    MkDJoins
+joinsAppCong r m x1 x2 pf1 pf2 px1 px2 (MkJoinR cf pF1 pF2) (CJ_Rel (MkJoinR cx pX1 pX2)) =
+    MkJoinR
         (DApp cf (MkDelta r m) cx)
         (parStarAppCong r m cf x1 cx pf1 px1 pF1 (CPS_Rel pX1))
         (parStarAppCong r m cf x2 cx pf2 px2 pF2 (CPS_Rel pX2))
-joinsAppCong r m x1 x2 pf1 pf2 px1 px2 (MkDJoins cf pF1 pF2) CJ_Irrel =
-    MkDJoins
+joinsAppCong r m x1 x2 pf1 pf2 px1 px2 (MkJoinR cf pF1 pF2) CJ_Irrel =
+    MkJoinR
         (DApp cf (MkDelta r m) DZero)
         (parStarAppCong r m cf x1 DZero pf1 px1 pF1 CPS_Irrel)
         (parStarAppCong r m cf x2 DZero pf2 px2 pF2 CPS_Irrel)
@@ -1512,12 +1527,12 @@ joinsTAppL0Cong ::
     DPar w f2 f2 ->
     DJoins w f1 f2 ->
     DJoins w (DTAppL0 f1 a1) (DTAppL0 f2 a2)
-joinsTAppL0Cong f1 f2 pf1 pf2 (MkDJoins cf pF1 pF2) =
-    MkDJoins (DTAppL0 cf DZero) (parStarTAppL0Cong f1 DZero pf1 pF1) (parStarTAppL0Cong f2 DZero pf2 pF2)
+joinsTAppL0Cong f1 f2 pf1 pf2 (MkJoinR cf pF1 pF2) =
+    MkJoinR (DTAppL0 cf DZero) (parStarTAppL0Cong f1 DZero pf1 pF1) (parStarTAppL0Cong f2 DZero pf2 pF2)
 
 -- | Congruence for 'DSucc' under joinability.
 joinsSuccCong :: DJoins w a1 a2 -> DJoins w (DSucc a1) (DSucc a2)
-joinsSuccCong (MkDJoins c p1 p2) = MkDJoins (DSucc c) (parStarSuccCong p1) (parStarSuccCong p2)
+joinsSuccCong (MkJoinR c p1 p2) = MkJoinR (DSucc c) (parStarSuccCong p1) (parStarSuccCong p2)
 
 -- | Congruence for 'DFork' under joinability.
 joinsForkCong ::
@@ -1529,8 +1544,8 @@ joinsForkCong ::
     DJoins w l1 l2 ->
     DJoins w r1 r2 ->
     DJoins w (DFork l1 r1) (DFork l2 r2)
-joinsForkCong r1 r2 pl1 pl2 pr1 pr2 (MkDJoins cl pL1 pL2) (MkDJoins cr pR1 pR2) =
-    MkDJoins (DFork cl cr) (parStarForkCong cl r1 pl1 pr1 pL1 pR1) (parStarForkCong cl r2 pl2 pr2 pL2 pR2)
+joinsForkCong r1 r2 pl1 pl2 pr1 pr2 (MkJoinR cl pL1 pL2) (MkJoinR cr pR1 pR2) =
+    MkJoinR (DFork cl cr) (parStarForkCong cl r1 pl1 pr1 pL1 pR1) (parStarForkCong cl r2 pl2 pr2 pL2 pR2)
 
 --------------------------------------------------------------------------------
 -- Head forms, inversion, and consistency
@@ -1610,24 +1625,24 @@ parHeadForm (P_TreeIndCong _ _ _) eq = case eq of {}
 
 -- | Multi-step parallel reduction preserves any existing head form.
 parStarHeadForm :: DParStar w a b -> headForm a :~: Just h -> headForm b :~: Just h
-parStarHeadForm PSRefl eq = eq
-parStarHeadForm (PSStep _ p rest) eq = parStarHeadForm rest (parHeadForm p eq)
+parStarHeadForm StarRRefl eq = eq
+parStarHeadForm (StarRStep _ p rest) eq = parStarHeadForm rest (parHeadForm p eq)
 
 -- | Joinability consistency (ICFP 2023, Lemma 4.6): joinable head forms agree.
 joinsConsistent :: DJoins w a b -> headForm a :~: Just h1 -> headForm b :~: Just h2 -> h1 :~: h2
-joinsConsistent (MkDJoins _ p1 p2) eq1 eq2 = case parStarHeadForm p1 eq1 of
+joinsConsistent (MkJoinR _ p1 p2) eq1 eq2 = case parStarHeadForm p1 eq1 of
     Refl -> case parStarHeadForm p2 eq2 of
         Refl -> Refl
 
 -- | Multi-step inversion for 'DZero'.
 parStarZeroInv :: DParStar w DZero b -> b :~: DZero
-parStarZeroInv PSRefl = Refl
-parStarZeroInv (PSStep _ P_Zero rest) = parStarZeroInv rest
+parStarZeroInv StarRRefl = Refl
+parStarZeroInv (StarRStep _ P_Zero rest) = parStarZeroInv rest
 
 -- | Multi-step inversion for 'DLeaf'.
 parStarLeafInv :: DParStar w DLeaf b -> b :~: DLeaf
-parStarLeafInv PSRefl = Refl
-parStarLeafInv (PSStep _ P_Leaf rest) = parStarLeafInv rest
+parStarLeafInv StarRRefl = Refl
+parStarLeafInv (StarRStep _ P_Leaf rest) = parStarLeafInv rest
 
 -- | Unpacked reduct of a 'DPi' term under 'DParStar'.
 data PiParts (w :: ECtx) (d :: Delta) (a1 :: DTm) (b1 :: DTm) (c :: DTm) where
@@ -1643,10 +1658,10 @@ parStarPiInv ::
     foreach (a1 :: DTm) (b1 :: DTm) ->
     DParStar w (DPi d a1 b1) c ->
     PiParts w d a1 b1 c
-parStarPiInv a1 b1 PSRefl = MkPiParts a1 b1 PSRefl PSRefl
-parStarPiInv _ _ (PSStep mid (P_Pi _ pa pb) rest) = case mid of
+parStarPiInv a1 b1 StarRRefl = MkPiParts a1 b1 StarRRefl StarRRefl
+parStarPiInv _ _ (StarRStep mid (P_Pi _ pa pb) rest) = case mid of
     DPi _ m1 m2 -> case parStarPiInv m1 m2 rest of
-        MkPiParts a2 b2 pA pB -> MkPiParts a2 b2 (PSStep m1 pa pA) (PSStep m2 pb pB)
+        MkPiParts a2 b2 pA pB -> MkPiParts a2 b2 (StarRStep m1 pa pA) (StarRStep m2 pb pB)
 
 -- | Unpacked reduct of a 'DAllL0' term under 'DParStar'.
 data AllL0Parts (w :: ECtx) (b1 :: DTm) (c :: DTm) where
@@ -1657,10 +1672,10 @@ parStarAllL0Inv ::
     foreach (b1 :: DTm) ->
     DParStar w (DAllL0 b1) c ->
     AllL0Parts w b1 c
-parStarAllL0Inv b1 PSRefl = MkAllL0Parts b1 PSRefl
-parStarAllL0Inv _ (PSStep mid (P_AllL0 pb) rest) = case mid of
+parStarAllL0Inv b1 StarRRefl = MkAllL0Parts b1 StarRRefl
+parStarAllL0Inv _ (StarRStep mid (P_AllL0 pb) rest) = case mid of
     DAllL0 m -> case parStarAllL0Inv m rest of
-        MkAllL0Parts b2 pB -> MkAllL0Parts b2 (PSStep m pb pB)
+        MkAllL0Parts b2 pB -> MkAllL0Parts b2 (StarRStep m pb pB)
 
 -- | Unpacked reduct of a 'DEq' term under 'DParStar'.
 data EqParts (w :: ECtx) (m :: Mode) (a1 :: DTm) (b1 :: DTm) (c :: DTm) where
@@ -1676,10 +1691,10 @@ parStarEqInv ::
     foreach (a1 :: DTm) (b1 :: DTm) ->
     DParStar w (DEq m a1 b1) c ->
     EqParts w m a1 b1 c
-parStarEqInv a1 b1 PSRefl = MkEqParts a1 b1 PSRefl PSRefl
-parStarEqInv _ _ (PSStep mid (P_Eq _ pa pb) rest) = case mid of
+parStarEqInv a1 b1 StarRRefl = MkEqParts a1 b1 StarRRefl StarRRefl
+parStarEqInv _ _ (StarRStep mid (P_Eq _ pa pb) rest) = case mid of
     DEq _ m1 m2 -> case parStarEqInv m1 m2 rest of
-        MkEqParts a2 b2 pA pB -> MkEqParts a2 b2 (PSStep m1 pa pA) (PSStep m2 pb pB)
+        MkEqParts a2 b2 pA pB -> MkEqParts a2 b2 (StarRStep m1 pa pA) (StarRStep m2 pb pB)
 
 -- | Unpacked reduct of a 'DSucc' term under 'DParStar'.
 data SuccParts (w :: ECtx) (a1 :: DTm) (c :: DTm) where
@@ -1690,10 +1705,10 @@ parStarSuccInv ::
     foreach (a1 :: DTm) ->
     DParStar w (DSucc a1) c ->
     SuccParts w a1 c
-parStarSuccInv a1 PSRefl = MkSuccParts a1 PSRefl
-parStarSuccInv _ (PSStep mid (P_Succ pa) rest) = case mid of
+parStarSuccInv a1 StarRRefl = MkSuccParts a1 StarRRefl
+parStarSuccInv _ (StarRStep mid (P_Succ pa) rest) = case mid of
     DSucc m -> case parStarSuccInv m rest of
-        MkSuccParts a2 pA -> MkSuccParts a2 (PSStep m pa pA)
+        MkSuccParts a2 pA -> MkSuccParts a2 (StarRStep m pa pA)
 
 -- | Unpacked reduct of a 'DFork' term under 'DParStar'.
 data ForkParts (w :: ECtx) (l1 :: DTm) (r1 :: DTm) (c :: DTm) where
@@ -1709,10 +1724,10 @@ parStarForkInv ::
     foreach (l1 :: DTm) (r1 :: DTm) ->
     DParStar w (DFork l1 r1) c ->
     ForkParts w l1 r1 c
-parStarForkInv l1 r1 PSRefl = MkForkParts l1 r1 PSRefl PSRefl
-parStarForkInv _ _ (PSStep mid (P_Fork pl pr) rest) = case mid of
+parStarForkInv l1 r1 StarRRefl = MkForkParts l1 r1 StarRRefl StarRRefl
+parStarForkInv _ _ (StarRStep mid (P_Fork pl pr) rest) = case mid of
     DFork ml mr -> case parStarForkInv ml mr rest of
-        MkForkParts l2 r2 pL pR -> MkForkParts l2 r2 (PSStep ml pl pL) (PSStep mr pr pR)
+        MkForkParts l2 r2 pL pR -> MkForkParts l2 r2 (StarRStep ml pl pL) (StarRStep mr pr pR)
 
 -- | Unpacked reduct of a 'DAbs' term under 'DParStar'.
 data AbsParts (w :: ECtx) (r :: Rel) (m :: Mode) (b1 :: DTm) (c :: DTm) where
@@ -1720,10 +1735,10 @@ data AbsParts (w :: ECtx) (r :: Rel) (m :: Mode) (b1 :: DTm) (c :: DTm) where
 
 -- | Multi-step inversion for 'DAbs'.
 parStarAbsInv :: DParStar w (DAbs (MkDelta r m) ty1 b1) c -> AbsParts w r m b1 c
-parStarAbsInv PSRefl = MkAbsParts PSRefl
-parStarAbsInv (PSStep mid (P_Abs _ _ pb) rest) = case mid of
+parStarAbsInv StarRRefl = MkAbsParts StarRRefl
+parStarAbsInv (StarRStep mid (P_Abs _ _ pb) rest) = case mid of
     DAbs _ _ mb -> case parStarAbsInv rest of
-        MkAbsParts pB -> MkAbsParts (PSStep mb pb pB)
+        MkAbsParts pB -> MkAbsParts (StarRStep mb pb pB)
 
 -- | Unpacked reduct of a 'DTLamL0' term under 'DParStar'.
 data TLamL0Parts (w :: ECtx) (b1 :: DTm) (c :: DTm) where
@@ -1731,28 +1746,28 @@ data TLamL0Parts (w :: ECtx) (b1 :: DTm) (c :: DTm) where
 
 -- | Multi-step inversion for 'DTLamL0'.
 parStarTLamL0Inv :: DParStar w (DTLamL0 b1) c -> TLamL0Parts w b1 c
-parStarTLamL0Inv PSRefl = MkTLamL0Parts PSRefl
-parStarTLamL0Inv (PSStep mid (P_TLamL0 pb) rest) = case mid of
+parStarTLamL0Inv StarRRefl = MkTLamL0Parts StarRRefl
+parStarTLamL0Inv (StarRStep mid (P_TLamL0 pb) rest) = case mid of
     DTLamL0 mb -> case parStarTLamL0Inv rest of
-        MkTLamL0Parts pB -> MkTLamL0Parts (PSStep mb pb pB)
+        MkTLamL0Parts pB -> MkTLamL0Parts (StarRStep mb pb pB)
 
 -- | Domain projection of joinable 'DPi' types.
 joinsPiFst ::
     foreach (a1 :: DTm) (b1 :: DTm) (a2 :: DTm) (b2 :: DTm) ->
     DJoins w (DPi d a1 b1) (DPi d a2 b2) ->
     DJoins w a1 a2
-joinsPiFst a1 b1 a2 b2 (MkDJoins _ p1 p2) = case parStarPiInv a1 b1 p1 of
+joinsPiFst a1 b1 a2 b2 (MkJoinR _ p1 p2) = case parStarPiInv a1 b1 p1 of
     MkPiParts ca _ pA1 _ -> case parStarPiInv a2 b2 p2 of
-        MkPiParts _ _ pA2 _ -> MkDJoins ca pA1 pA2
+        MkPiParts _ _ pA2 _ -> MkJoinR ca pA1 pA2
 
 -- | Codomain projection of joinable 'DPi' types.
 joinsPiSnd ::
     foreach (a1 :: DTm) (b1 :: DTm) (a2 :: DTm) (b2 :: DTm) ->
     DJoins w (DPi d a1 b1) (DPi d a2 b2) ->
     DJoins (RRel : w) b1 b2
-joinsPiSnd a1 b1 a2 b2 (MkDJoins _ p1 p2) = case parStarPiInv a1 b1 p1 of
+joinsPiSnd a1 b1 a2 b2 (MkJoinR _ p1 p2) = case parStarPiInv a1 b1 p1 of
     MkPiParts _ cb _ pB1 -> case parStarPiInv a2 b2 p2 of
-        MkPiParts _ _ _ pB2 -> MkDJoins cb pB1 pB2
+        MkPiParts _ _ _ pB2 -> MkJoinR cb pB1 pB2
 
 -- | Body projection of joinable 'DAllL0' types instantiated at a well-graded type.
 joinsAllL0Inst ::
@@ -1760,54 +1775,54 @@ joinsAllL0Inst ::
     DJoins w (DAllL0 b1) (DAllL0 b2) ->
     DPar w a a ->
     DJoins w (substDTm Zero a b1) (substDTm Zero a b2)
-joinsAllL0Inst a b1 b2 (MkDJoins _ p1 p2) pa = case parStarAllL0Inv b1 p1 of
+joinsAllL0Inst a b1 b2 (MkJoinR _ p1 p2) pa = case parStarAllL0Inv b1 p1 of
     MkAllL0Parts cb pB1 -> case parStarAllL0Inv b2 p2 of
-        MkAllL0Parts _ pB2 -> joinsSubstFixed Zero a ECInsZ (MkDJoins cb pB1 pB2) (CP_Rel pa)
+        MkAllL0Parts _ pB2 -> joinsSubstFixed Zero a ECInsZ (MkJoinR cb pB1 pB2) (CP_Rel pa)
 
 -- | Left endpoint projection of joinable 'DEq' types.
 joinsEqProjL ::
     foreach (a1 :: DTm) (b1 :: DTm) (a2 :: DTm) (b2 :: DTm) ->
     DJoins w (DEq m a1 b1) (DEq m a2 b2) ->
     DJoins w a1 a2
-joinsEqProjL a1 b1 a2 b2 (MkDJoins _ p1 p2) = case parStarEqInv a1 b1 p1 of
+joinsEqProjL a1 b1 a2 b2 (MkJoinR _ p1 p2) = case parStarEqInv a1 b1 p1 of
     MkEqParts ca _ pA1 _ -> case parStarEqInv a2 b2 p2 of
-        MkEqParts _ _ pA2 _ -> MkDJoins ca pA1 pA2
+        MkEqParts _ _ pA2 _ -> MkJoinR ca pA1 pA2
 
 -- | Right endpoint projection of joinable 'DEq' types.
 joinsEqProjR ::
     foreach (a1 :: DTm) (b1 :: DTm) (a2 :: DTm) (b2 :: DTm) ->
     DJoins w (DEq m a1 b1) (DEq m a2 b2) ->
     DJoins w b1 b2
-joinsEqProjR a1 b1 a2 b2 (MkDJoins _ p1 p2) = case parStarEqInv a1 b1 p1 of
+joinsEqProjR a1 b1 a2 b2 (MkJoinR _ p1 p2) = case parStarEqInv a1 b1 p1 of
     MkEqParts _ cb _ pB1 -> case parStarEqInv a2 b2 p2 of
-        MkEqParts _ _ _ pB2 -> MkDJoins cb pB1 pB2
+        MkEqParts _ _ _ pB2 -> MkJoinR cb pB1 pB2
 
 -- | Predecessor projection of joinable 'DSucc' terms.
 joinsSuccProj ::
     foreach (a1 :: DTm) (a2 :: DTm) ->
     DJoins w (DSucc a1) (DSucc a2) ->
     DJoins w a1 a2
-joinsSuccProj a1 a2 (MkDJoins _ p1 p2) = case parStarSuccInv a1 p1 of
+joinsSuccProj a1 a2 (MkJoinR _ p1 p2) = case parStarSuccInv a1 p1 of
     MkSuccParts ca pA1 -> case parStarSuccInv a2 p2 of
-        MkSuccParts _ pA2 -> MkDJoins ca pA1 pA2
+        MkSuccParts _ pA2 -> MkJoinR ca pA1 pA2
 
 -- | Left subtree projection of joinable 'DFork' terms.
 joinsForkProjL ::
     foreach (l1 :: DTm) (r1 :: DTm) (l2 :: DTm) (r2 :: DTm) ->
     DJoins w (DFork l1 r1) (DFork l2 r2) ->
     DJoins w l1 l2
-joinsForkProjL l1 r1 l2 r2 (MkDJoins _ p1 p2) = case parStarForkInv l1 r1 p1 of
+joinsForkProjL l1 r1 l2 r2 (MkJoinR _ p1 p2) = case parStarForkInv l1 r1 p1 of
     MkForkParts cl _ pL1 _ -> case parStarForkInv l2 r2 p2 of
-        MkForkParts _ _ pL2 _ -> MkDJoins cl pL1 pL2
+        MkForkParts _ _ pL2 _ -> MkJoinR cl pL1 pL2
 
 -- | Right subtree projection of joinable 'DFork' terms.
 joinsForkProjR ::
     foreach (l1 :: DTm) (r1 :: DTm) (l2 :: DTm) (r2 :: DTm) ->
     DJoins w (DFork l1 r1) (DFork l2 r2) ->
     DJoins w r1 r2
-joinsForkProjR l1 r1 l2 r2 (MkDJoins _ p1 p2) = case parStarForkInv l1 r1 p1 of
+joinsForkProjR l1 r1 l2 r2 (MkJoinR _ p1 p2) = case parStarForkInv l1 r1 p1 of
     MkForkParts _ cr _ pR1 -> case parStarForkInv l2 r2 p2 of
-        MkForkParts _ _ _ pR2 -> MkDJoins cr pR1 pR2
+        MkForkParts _ _ _ pR2 -> MkJoinR cr pR1 pR2
 
 --------------------------------------------------------------------------------
 -- Valuation congruence for parallel reduction and joinability
@@ -1898,9 +1913,9 @@ parStarSubstValAt ::
     DValPar w xi ->
     DParStar pw a b ->
     DParStar p (substValAt c xi a) (substValAt c xi b)
-parStarSubstValAt _ _ _ _ _ Refl Refl _ _ PSRefl = PSRefl
-parStarSubstValAt c' p' xi a b Refl Refl app dv (PSStep mid p rest) =
-    PSStep
+parStarSubstValAt _ _ _ _ _ Refl Refl _ _ StarRRefl = StarRRefl
+parStarSubstValAt c' p' xi a b Refl Refl app dv (StarRStep mid p rest) =
+    StarRStep
         (substValAt c' xi mid)
         (parSubstValAt c' p' a mid Refl Refl Refl Refl app dv p)
         (parStarSubstValAt c' p' xi mid b Refl Refl app dv rest)
@@ -1915,8 +1930,8 @@ joinsSubstValAt ::
     DValPar w xi ->
     DJoins pw a b ->
     DJoins p (substValAt c xi a) (substValAt c xi b)
-joinsSubstValAt c' p' xi a b Refl Refl app dv (MkDJoins mid p1 p2) =
-    MkDJoins
+joinsSubstValAt c' p' xi a b Refl Refl app dv (MkJoinR mid p1 p2) =
+    MkJoinR
         (substValAt c' xi mid)
         (parStarSubstValAt c' p' xi a mid Refl Refl app dv p1)
         (parStarSubstValAt c' p' xi b mid Refl Refl app dv p2)
@@ -1938,9 +1953,9 @@ parStarSubstVal ::
     DValPar w xi ->
     DParStar w a b ->
     DParStar [] (substVal xi a) (substVal xi b)
-parStarSubstVal _ _ _ _ PSRefl = PSRefl
-parStarSubstVal xi a b dv (PSStep mid p rest) =
-    PSStep (substVal xi mid) (parSubstVal a mid dv p) (parStarSubstVal xi mid b dv rest)
+parStarSubstVal _ _ _ _ StarRRefl = StarRRefl
+parStarSubstVal xi a b dv (StarRStep mid p rest) =
+    StarRStep (substVal xi mid) (parSubstVal a mid dv p) (parStarSubstVal xi mid b dv rest)
 
 -- | Apply a closed graded valuation at top level to a 'DJoins' proof.
 joinsSubstVal ::
@@ -1949,5 +1964,5 @@ joinsSubstVal ::
     DValPar w xi ->
     DJoins w a b ->
     DJoins [] (substVal xi a) (substVal xi b)
-joinsSubstVal xi a b dv (MkDJoins c p1 p2) =
-    MkDJoins (substVal xi c) (parStarSubstVal xi a c dv p1) (parStarSubstVal xi b c dv p2)
+joinsSubstVal xi a b dv (MkJoinR c p1 p2) =
+    MkJoinR (substVal xi c) (parStarSubstVal xi a c dv p1) (parStarSubstVal xi b c dv p2)

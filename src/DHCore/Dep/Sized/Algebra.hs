@@ -99,6 +99,8 @@ import Data.Nat.Order.Dependent (
     ltSuccToLe,
     ltToLe,
     ltTrans,
+    maxNatLeL,
+    maxNatLeR,
     notLtZero,
  )
 import Data.Type.Equality ((:~:) (Refl))
@@ -189,18 +191,6 @@ extLeLtTrans le (ExtLTFin lt) = ExtLTFin (leLtTrans le lt)
 extLtTrans :: LTNat m n -> ExtLT n o -> ExtLT m o
 extLtTrans _ ExtLTInfty = ExtLTInfty
 extLtTrans lt1 (ExtLTFin lt2) = ExtLTFin (ltTrans lt1 lt2)
-
--- | Left bound @m <= maxNat m n@.
-maxNatLeL :: foreach (m :: Nat) (n :: Nat) -> LE m (maxNat m n)
-maxNatLeL Zero _ = LEZero
-maxNatLeL (Succ m) Zero = LESucc (leRefl m)
-maxNatLeL (Succ m) (Succ n) = LESucc (maxNatLeL m n)
-
--- | Right bound @n <= maxNat m n@.
-maxNatLeR :: foreach (m :: Nat) (n :: Nat) -> LE n (maxNat m n)
-maxNatLeR Zero n = leRefl n
-maxNatLeR (Succ _) Zero = LEZero
-maxNatLeR (Succ m) (Succ n) = LESucc (maxNatLeR m n)
 
 -- | Least upper bound for 'maxNat' under 'ExtLE'.
 maxNatLub :: foreach (m :: Nat) (n :: Nat) -> ExtLE (OFin m) o -> ExtLE (OFin n) o -> ExtLE (OFin (maxNat m n)) o

@@ -46,7 +46,8 @@ module DHCore.Dep.SystemDE.Soundness (
 
     -- * Erasure simulation (ICFP 2023, Lemmas 3.8 and 3.9)
     DEStep (..),
-    DESteps (..),
+    StarR (..),
+    DESteps,
     desTrans,
     coStepErasureEq,
     coStepsErasureEq,
@@ -126,7 +127,7 @@ module DHCore.Dep.SystemDE.Soundness (
     typeInTypeModeSeparation,
 ) where
 
-import DHCore.Arith (LE (..), leSuccR, leTrans)
+import DHCore.Arith (LE (..), leRefl, leSuccR, leTrans)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedCompleteResult (..), needCompleteDirect)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftShiftRTerm, shiftSubstRTerm, substShiftRTerm, substSubstRTerm)
@@ -225,15 +226,11 @@ import DHCore.Dep.SystemDE.Typing (
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Bool.Dependent (Bool (..))
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (Star (..), starTrans)
+import Data.Nat.Dependent (Nat (..), eqNat (..))
+import Data.Relation.Rewriting.Dependent (Star (..), StarR (..), starRTrans, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
-
-leRefl :: foreach (n :: Nat) -> LE n n
-leRefl Zero = LEZero
-leRefl (Succ n) = LESucc (leRefl n)
 
 --------------------------------------------------------------------------------
 -- Section 1: Mode separation and universe stratification
@@ -777,14 +774,11 @@ data DEStep (a :: DErased) (b :: DErased) where
     DES_TreeInd :: DEStep t1 t2 -> DEStep (DETreeInd t1 b s) (DETreeInd t2 b s)
 
 -- | Multi-step reduction on erased terms 'DErased'.
-data DESteps (a :: DErased) (b :: DErased) where
-    DESs_Refl :: DESteps a a
-    DESs_Step :: forall a c. foreach (b :: DErased) -> DEStep a b -> DESteps b c -> DESteps a c
+type DESteps = StarR DEStep
 
 -- | Transitivity of multi-step erased reduction.
 desTrans :: DESteps a b -> DESteps b c -> DESteps a c
-desTrans DESs_Refl rest = rest
-desTrans (DESs_Step mid st s1) s2 = DESs_Step mid st (desTrans s1 s2)
+desTrans = starRTrans
 
 -- | Evidence that index @c@ of context @g@ is bound irrelevantly ('RIrrel').
 data IrrelAt (g :: DCtx) (c :: Nat) where
@@ -1090,9 +1084,9 @@ redsErasureSim ::
     DHasType g m a ty ->
     DReds g m a b ->
     DESteps (eraseDTm a) (eraseDTm b)
-redsErasureSim _ _ Rs_Refl = DESs_Refl
+redsErasureSim _ _ Rs_Refl = StarRRefl
 redsErasureSim g d (Rs_Step b rStep rest) =
-    DESs_Step (eraseDTm b) (redErasureSim g d rStep) (redsErasureSim g (preserveRed g d rStep) rest)
+    StarRStep (eraseDTm b) (redErasureSim g d rStep) (redsErasureSim g (preserveRed g d rStep) rest)
 
 -- | Coercion reduction steps preserve runtime erasure 'eraseToRTerm' identically.
 coStepEraseToRTerm :: DCoStep g m a b -> eraseToRTerm a :~: eraseToRTerm b
@@ -1792,21 +1786,9 @@ data CheckResult
     | CheckFail CheckError
     deriving (Eq, Show)
 
-isZeroNat :: Nat -> Bool
-isZeroNat Zero = True
-isZeroNat (Succ _) = False
-
-natEqSucc :: Nat -> Nat -> Bool
-natEqSucc _ Zero = False
-natEqSucc a (Succ b) = natEq a b
-
-natEq :: Nat -> Nat -> Bool
-natEq Zero m = isZeroNat m
-natEq (Succ a) m = natEqSucc a m
-
 elemNat :: Nat -> List Nat -> Bool
 elemNat _ [] = False
-elemNat x (y : ys) = orBool (natEq x y) (elemNat x ys)
+elemNat x (y : ys) = orBool (eqNat x y) (elemNat x ys)
 
 orBool :: Bool -> Bool -> Bool
 orBool True _ = True
@@ -1826,7 +1808,7 @@ lookupLDeclStep False _ rest target = lookupLDecl rest target
 
 lookupLDeclMatch :: LDecl -> LSig -> Nat -> Maybe LDecl
 lookupLDeclMatch (MkLDecl cid fl ar cs) rest target =
-    lookupLDeclStep (natEq cid target) (MkLDecl cid fl ar cs) rest target
+    lookupLDeclStep (eqNat cid target) (MkLDecl cid fl ar cs) rest target
 
 lookupLDecl :: LSig -> Nat -> Maybe LDecl
 lookupLDecl [] _ = Nothing
@@ -1880,7 +1862,7 @@ tyMentionsCon _ (LTVar _) = False
 tyMentionsCon target (LTFun a b) = orBool (tyMentionsCon target a) (tyMentionsCon target b)
 tyMentionsCon target (LTForallL0 b) = tyMentionsCon target b
 tyMentionsCon target (LTEq a b) = orBool (tyMentionsCon target a) (tyMentionsCon target b)
-tyMentionsCon target (LTCon cid args) = orBool (natEq cid target) (tyListMentionsCon target args)
+tyMentionsCon target (LTCon cid args) = orBool (eqNat cid target) (tyListMentionsCon target args)
 
 tyListMentionsCon :: Nat -> List LTyExpr -> Bool
 tyListMentionsCon _ [] = False
@@ -1889,7 +1871,7 @@ tyListMentionsCon target (t : ts) = orBool (tyMentionsCon target t) (tyListMenti
 tyMentionsVar :: Nat -> LTyExpr -> Bool
 tyMentionsVar _ LTType0 = False
 tyMentionsVar _ LTType1 = False
-tyMentionsVar p (LTVar x) = natEq p x
+tyMentionsVar p (LTVar x) = eqNat p x
 tyMentionsVar p (LTFun a b) = orBool (tyMentionsVar p a) (tyMentionsVar p b)
 tyMentionsVar p (LTForallL0 b) = tyMentionsVar (Succ p) b
 tyMentionsVar p (LTEq a b) = orBool (tyMentionsVar p a) (tyMentionsVar p b)

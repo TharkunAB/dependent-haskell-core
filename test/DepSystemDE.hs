@@ -24,7 +24,7 @@ import DHCore.Dep.SystemDE (
     DCtxEntry (..),
     DCtxOk (..),
     DDefEq (..),
-    DESteps (..),
+    DESteps,
     DHasType (..),
     DIsPolyBody (..),
     DIsTypeAt (..),
@@ -51,6 +51,7 @@ import DHCore.Dep.SystemDE (
     SNatVal (..),
     STreeComp (..),
     STreeVal (..),
+    StarR (..),
     addCommProof,
     addSuccRProof,
     addZeroRProof,
@@ -140,8 +141,8 @@ dredsLen (Rs_Step _ _ rest) = 1 + dredsLen rest
 
 -- | Count the number of erased reduction steps in a 'DESteps' trace.
 desLen :: DESteps a b -> Int
-desLen DESs_Refl = 0
-desLen (DESs_Step _ _ rest) = 1 + desLen rest
+desLen StarRRefl = 0
+desLen (StarRStep _ _ rest) = 1 + desLen rest
 
 -- | Check that a 'DNeedNormalizes' pack evaluates to an 'RValue' and a 'NeedCompleteResult'.
 checkNeedPack :: DNeedNormalizes e -> Bool

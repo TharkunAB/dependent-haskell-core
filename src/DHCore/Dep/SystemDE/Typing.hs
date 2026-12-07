@@ -177,13 +177,15 @@ import DHCore.Dep.SystemDE.Par (
     DCJoins (..),
     DCPar (..),
     DCParStar (..),
-    DJoins (..),
+    DJoins,
     DPar (..),
-    DParStar (..),
+    DParStar,
     DValPar (..),
     ECtxIns (..),
     ForkParts (..),
+    JoinR (..),
     LookupECtx (..),
+    StarR (..),
     SuccParts (..),
     TLamL0Parts (..),
     eCtxLeMeet,
@@ -1899,8 +1901,8 @@ l0TyParStarPreserves ::
     IsL0Ty ms a ->
     DParStar w a b ->
     Tuple2 (IsL0Ty ms b) (tyDepth a :~: tyDepth b)
-l0TyParStarPreserves l0 PSRefl = (l0, Refl)
-l0TyParStarPreserves l0 (PSStep _ p rest) = case l0TyParPreserves l0 p of
+l0TyParStarPreserves l0 StarRRefl = (l0, Refl)
+l0TyParStarPreserves l0 (StarRStep _ p rest) = case l0TyParPreserves l0 p of
     (l1, Refl) -> l0TyParStarPreserves l1 rest
 
 -- | One parallel reduction step preserves 'IsL1Ty', 'allL0Depth', and 'tyDepth'.
@@ -1920,8 +1922,8 @@ l1TyParStarPreserves ::
     IsL1Ty ms a ->
     DParStar w a b ->
     Tuple3 (IsL1Ty ms b) (allL0Depth a :~: allL0Depth b) (tyDepth a :~: tyDepth b)
-l1TyParStarPreserves l1 PSRefl = (l1, Refl, Refl)
-l1TyParStarPreserves l1 (PSStep _ p rest) = case l1TyParPreserves l1 p of
+l1TyParStarPreserves l1 StarRRefl = (l1, Refl, Refl)
+l1TyParStarPreserves l1 (StarRStep _ p rest) = case l1TyParPreserves l1 p of
     (l1', Refl, Refl) -> l1TyParStarPreserves l1' rest
 
 --------------------------------------------------------------------------------
@@ -5445,9 +5447,9 @@ parStarIndCong ::
     DPar (RRel : w) a3 a3 ->
     DParStar w a1 b1 ->
     DParStar w (DInd a1 a2 a3 mot) (DInd b1 a2 a3 mot)
-parStarIndCong _ _ _ _ _ PSRefl = PSRefl
-parStarIndCong a2 a3 mot pa2 pa3 (PSStep mid p rest) =
-    PSStep (DInd mid a2 a3 mot) (P_IndCong p pa2 pa3) (parStarIndCong a2 a3 mot pa2 pa3 rest)
+parStarIndCong _ _ _ _ _ StarRRefl = StarRRefl
+parStarIndCong a2 a3 mot pa2 pa3 (StarRStep mid p rest) =
+    StarRStep (DInd mid a2 a3 mot) (P_IndCong p pa2 pa3) (parStarIndCong a2 a3 mot pa2 pa3 rest)
 
 parStarTreeIndCong ::
     foreach (b :: DTm) (step :: DTm) (mot :: DTm) ->
@@ -5455,9 +5457,9 @@ parStarTreeIndCong ::
     DPar (RRel : RRel : w) step step ->
     DParStar w t1 t2 ->
     DParStar w (DTreeInd t1 b step mot) (DTreeInd t2 b step mot)
-parStarTreeIndCong _ _ _ _ _ PSRefl = PSRefl
-parStarTreeIndCong b step mot pb pstep (PSStep mid p rest) =
-    PSStep (DTreeInd mid b step mot) (P_TreeIndCong p pb pstep) (parStarTreeIndCong b step mot pb pstep rest)
+parStarTreeIndCong _ _ _ _ _ StarRRefl = StarRRefl
+parStarTreeIndCong b step mot pb pstep (StarRStep mid p rest) =
+    StarRStep (DTreeInd mid b step mot) (P_TreeIndCong p pb pstep) (parStarTreeIndCong b step mot pb pstep rest)
 
 parStarSubst2Arg ::
     foreach (l1 :: DTm) (l2 :: DTm) (r1 :: DTm) (r2 :: DTm) (step :: DTm) ->
@@ -5484,7 +5486,7 @@ parStarSubst2Arg l1 l2 r1 r2 step pstep pl1 pr1 pl pr =
             Refl
             ECInsZ
             pstep
-            PSRefl
+            StarRRefl
             (CP_Rel (parShift Zero ECInsZ pr1))
             (CPS_Rel (parStarShift Zero ECInsZ pr))
         )
@@ -5536,36 +5538,36 @@ aBetaJoins ::
     DABeta g m a b ->
     DJoins (eraseCtx g) a b
 aBetaJoins _ b (AB_ConvRefl (T_Conv da _ _) _) =
-    MkDJoins b (PSStep b (P_Conv (typingParGrade da)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_Conv (typingParGrade da)) StarRRefl) StarRRefl
 aBetaJoins _ b (AB_AppAbs arg body (T_App r0 m0 _ _ (T_Abs _ _ _ _ dBody) dArg)) =
-    MkDJoins b (PSStep b (P_AppAbs r0 m0 arg body (P_Abs r0 m0 (typingParGrade dBody)) (cTypingParGrade dArg)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_AppAbs r0 m0 arg body (P_Abs r0 m0 (typingParGrade dBody)) (cTypingParGrade dArg)) StarRRefl) StarRRefl
 aBetaJoins _ b (AB_TAppL0Beta tA body (T_TAppL0 _ _ (T_TLamL0 _ dBody) _)) =
-    MkDJoins b (PSStep b (P_TAppL0Beta tA body (P_TLamL0 (typingParGrade dBody))) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_TAppL0Beta tA body (P_TLamL0 (typingParGrade dBody))) StarRRefl) StarRRefl
 aBetaJoins a _ (AB_Combine (T_Conv (T_Conv da _ _) _ _)) = case unwrapDConvConvA a Refl of
     MkDTmWrap a0 ->
-        MkDJoins
+        MkJoinR
             a0
-            (PSStep a0 (P_Conv (P_Conv (typingParGrade da))) PSRefl)
-            (PSStep a0 (P_Conv (typingParGrade da)) PSRefl)
+            (StarRStep a0 (P_Conv (P_Conv (typingParGrade da))) StarRRefl)
+            (StarRStep a0 (P_Conv (typingParGrade da)) StarRRefl)
 aBetaJoins _ _ (AB_AbsPush r0 mDom m0 co _ ty2 _ _ a1 (T_Conv (T_Abs _ _ _ _ dBody) _ _) _ _) =
-    MkDJoins
+    MkJoinR
         (DAbs (MkDelta r0 mDom) ty2 a1)
-        (PSStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Conv (P_Abs r0 mDom (typingParGrade dBody))) PSRefl)
-        (PSStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Abs r0 mDom (P_Conv (parRebindCast r0 (DCoPiFst m0 co) a1 a1 (typingParGrade dBody)))) PSRefl)
+        (StarRStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Conv (P_Abs r0 mDom (typingParGrade dBody))) StarRRefl)
+        (StarRStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Abs r0 mDom (P_Conv (parRebindCast r0 (DCoPiFst m0 co) a1 a1 (typingParGrade dBody)))) StarRRefl)
 aBetaJoins a _ (AB_TLamL0Push _ _ _ (T_Conv (T_TLamL0 _ dBody) _ _) _ _) = case unwrapDConvTLam a Refl of
     MkDTmWrap b1 ->
-        MkDJoins
+        MkJoinR
             (DTLamL0 b1)
-            (PSStep (DTLamL0 b1) (P_Conv (P_TLamL0 (typingParGrade dBody))) PSRefl)
-            (PSStep (DTLamL0 b1) (P_TLamL0 (P_Conv (typingParGrade dBody))) PSRefl)
+            (StarRStep (DTLamL0 b1) (P_Conv (P_TLamL0 (typingParGrade dBody))) StarRRefl)
+            (StarRStep (DTLamL0 b1) (P_TLamL0 (P_Conv (typingParGrade dBody))) StarRRefl)
 aBetaJoins _ b (AB_IndZero (T_Ind _ _ _ _ _ da2 da3)) =
-    MkDJoins b (PSStep b (P_IndZero P_Zero (typingParGrade da2) (typingParGrade da3)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_IndZero P_Zero (typingParGrade da2) (typingParGrade da3)) StarRRefl) StarRRefl
 aBetaJoins _ b (AB_IndSucc n _ a3 (T_Ind _ _ _ _ (T_Succ dn) da2 da3)) =
-    MkDJoins b (PSStep b (P_IndSucc n a3 (P_Succ (typingParGrade dn)) (typingParGrade da2) (typingParGrade da3)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_IndSucc n a3 (P_Succ (typingParGrade dn)) (typingParGrade da2) (typingParGrade da3)) StarRRefl) StarRRefl
 aBetaJoins _ b (AB_TreeIndLeaf (T_TreeInd _ _ _ _ _ db ds)) =
-    MkDJoins b (PSStep b (P_TreeIndLeaf P_Leaf (typingParGrade db) (typingParGrade ds)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_TreeIndLeaf P_Leaf (typingParGrade db) (typingParGrade ds)) StarRRefl) StarRRefl
 aBetaJoins _ b (AB_TreeIndFork l r _ step (T_TreeInd _ _ _ _ (T_Fork dl dr) db ds)) =
-    MkDJoins b (PSStep b (P_TreeIndFork l r step (P_Fork (typingParGrade dl) (typingParGrade dr)) (typingParGrade db) (typingParGrade ds)) PSRefl) PSRefl
+    MkJoinR b (StarRStep b (P_TreeIndFork l r step (P_Fork (typingParGrade dl) (typingParGrade dr)) (typingParGrade db) (typingParGrade ds)) StarRRefl) StarRRefl
 
 -- | Every single-step coercion reduction is joinable under 'DPar'.
 coRedJoins ::
@@ -5574,27 +5576,27 @@ coRedJoins ::
     DCoStep g m a b ->
     DJoins (eraseCtx g) a b
 coRedJoins _ _ b d (CR_ConvRefl _) = case d of
-    T_Conv da _ _ -> MkDJoins b (PSStep b (P_Conv (typingParGrade da)) PSRefl) PSRefl
+    T_Conv da _ _ -> MkJoinR b (StarRStep b (P_Conv (typingParGrade da)) StarRRefl) StarRRefl
 coRedJoins _ a _ d CR_Combine = case d of
     T_Conv (T_Conv da _ _) _ _ -> case unwrapDConvConvA a Refl of
         MkDTmWrap a0 ->
-            MkDJoins
+            MkJoinR
                 a0
-                (PSStep a0 (P_Conv (P_Conv (typingParGrade da))) PSRefl)
-                (PSStep a0 (P_Conv (typingParGrade da)) PSRefl)
+                (StarRStep a0 (P_Conv (P_Conv (typingParGrade da))) StarRRefl)
+                (StarRStep a0 (P_Conv (typingParGrade da)) StarRRefl)
 coRedJoins _ _ _ d (CR_AbsPush r0 mDom m0 co _ ty2 _ _ a1 _ _ _) = case d of
     T_Conv (T_Abs _ _ _ _ dBody) _ _ ->
-        MkDJoins
+        MkJoinR
             (DAbs (MkDelta r0 mDom) ty2 a1)
-            (PSStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Conv (P_Abs r0 mDom (typingParGrade dBody))) PSRefl)
-            (PSStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Abs r0 mDom (P_Conv (parRebindCast r0 (DCoPiFst m0 co) a1 a1 (typingParGrade dBody)))) PSRefl)
+            (StarRStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Conv (P_Abs r0 mDom (typingParGrade dBody))) StarRRefl)
+            (StarRStep (DAbs (MkDelta r0 mDom) ty2 a1) (P_Abs r0 mDom (P_Conv (parRebindCast r0 (DCoPiFst m0 co) a1 a1 (typingParGrade dBody)))) StarRRefl)
 coRedJoins _ a _ d (CR_TLamL0Push _ _ _ _ _ _) = case d of
     T_Conv (T_TLamL0 _ dBody) _ _ -> case unwrapDConvTLam a Refl of
         MkDTmWrap b1 ->
-            MkDJoins
+            MkJoinR
                 (DTLamL0 b1)
-                (PSStep (DTLamL0 b1) (P_Conv (P_TLamL0 (typingParGrade dBody))) PSRefl)
-                (PSStep (DTLamL0 b1) (P_TLamL0 (P_Conv (typingParGrade dBody))) PSRefl)
+                (StarRStep (DTLamL0 b1) (P_Conv (P_TLamL0 (typingParGrade dBody))) StarRRefl)
+                (StarRStep (DTLamL0 b1) (P_TLamL0 (P_Conv (typingParGrade dBody))) StarRRefl)
 coRedJoins g a b d (CR_ConvCong cr) = case d of
     T_Conv da _ _ -> case unwrapDConvA a Refl of
         MkDTmWrap a0 -> case unwrapDConvA b Refl of
@@ -5627,19 +5629,19 @@ redJoins g a _ d (R_AppAbs _ _ _ body _ crs) = case d of
         MkDTmWrap f -> case preserveCoReds g df crs of
             T_Abs _ _ ty0 _ dBody ->
                 case coRedsJoins g f (DAbs (MkDelta r0 m0) ty0 body) df crs of
-                    MkDJoins c pf pAbs -> case parStarAbsInv pAbs of
+                    MkJoinR c pf pAbs -> case parStarAbsInv pAbs of
                         MkAbsParts pBody -> case unwrapDAbsBody c Refl of
                             MkDTmWrap body' ->
-                                MkDJoins
+                                MkJoinR
                                     (substDTm Zero arg body')
                                     ( parStarTrans
                                         (parStarAppCong r0 m0 c arg arg (typingParGrade df) (cTypingParGrade dx) pf (cparStarRefl r0))
-                                        (PSStep (substDTm Zero arg body') (P_AppAbs r0 m0 arg body' (P_Abs r0 m0 (parStarGradeR (typingParGrade dBody) pBody)) (cTypingParGrade dx)) PSRefl)
+                                        (StarRStep (substDTm Zero arg body') (P_AppAbs r0 m0 arg body' (P_Abs r0 m0 (parStarGradeR (typingParGrade dBody) pBody)) (cTypingParGrade dx)) StarRRefl)
                                     )
                                     (parStarSubstFixed Zero arg ECInsZ pBody (cTypingParGrade dx))
   where
     cparStarRefl :: foreach (r1 :: Rel) -> DCParStar w1 r1 u u
-    cparStarRefl RRel = CPS_Rel PSRefl
+    cparStarRefl RRel = CPS_Rel StarRRefl
     cparStarRefl RIrrel = CPS_Irrel
 redJoins g a b d (R_App rStep) = case d of
     T_App r0 m0 arg _ df dx -> case unwrapDAppF a Refl of
@@ -5665,14 +5667,14 @@ redJoins g a _ d (R_TAppL0Beta _ body _ crs) = case d of
         MkDTmWrap f -> case preserveCoReds g df crs of
             T_TLamL0 _ dBody ->
                 case coRedsJoins g f (DTLamL0 body) df crs of
-                    MkDJoins c pf pLam -> case parStarTLamL0Inv pLam of
+                    MkJoinR c pf pLam -> case parStarTLamL0Inv pLam of
                         MkTLamL0Parts pBody -> case unwrapDTLamL0Body c Refl of
                             MkDTmWrap body' ->
-                                MkDJoins
+                                MkJoinR
                                     (substDTm Zero tA body')
                                     ( parStarTrans
                                         (parStarTAppL0Cong f tA (typingParGrade df) pf)
-                                        (PSStep (substDTm Zero tA body') (P_TAppL0Beta tA body' (P_TLamL0 (parStarGradeR (typingParGrade dBody) pBody))) PSRefl)
+                                        (StarRStep (substDTm Zero tA body') (P_TAppL0Beta tA body' (P_TLamL0 (parStarGradeR (typingParGrade dBody) pBody))) StarRRefl)
                                     )
                                     (parStarSubstFixed Zero tA ECInsZ pBody CP_Irrel)
 redJoins g a b d (R_TAppL0 rStep) = case d of
@@ -5692,28 +5694,28 @@ redJoins g a _ d (R_IndZero _ crs _ _ _) = case d of
     T_Ind _ _ _ _ da1 da2 da3 -> case unwrapDInd a Refl of
         MkIndWrap a1 a2 a3 mot ->
             case coRedsJoins g a1 DZero da1 crs of
-                MkDJoins _ pa1 pZero -> case parStarZeroInv pZero of
+                MkJoinR _ pa1 pZero -> case parStarZeroInv pZero of
                     Refl ->
-                        MkDJoins
+                        MkJoinR
                             a2
                             ( parStarTrans
                                 (parStarIndCong a2 a3 mot (typingParGrade da2) (typingParGrade da3) pa1)
-                                (PSStep a2 (P_IndZero P_Zero (typingParGrade da2) (typingParGrade da3)) PSRefl)
+                                (StarRStep a2 (P_IndZero P_Zero (typingParGrade da2) (typingParGrade da3)) StarRRefl)
                             )
-                            (PSStep a2 (P_Conv (typingParGrade da2)) PSRefl)
+                            (StarRStep a2 (P_Conv (typingParGrade da2)) StarRRefl)
 redJoins g a _ d (R_IndSucc n _ _ _ crs _ (T_Ind _ _ _ _ (T_Succ dn) _ _) _) = case d of
     T_Ind _ _ _ _ da1 da2 da3 -> case unwrapDInd a Refl of
         MkIndWrap a1 a2 a3 mot ->
             case coRedsJoins g a1 (DSucc n) da1 crs of
-                MkDJoins _ pa1 pSucc -> case parStarSuccInv n pSucc of
+                MkJoinR _ pa1 pSucc -> case parStarSuccInv n pSucc of
                     MkSuccParts n' pn ->
-                        MkDJoins
+                        MkJoinR
                             (DApp (substDTm Zero n' a3) (MkDelta RRel ModeL) (DInd n' a2 a3 mot))
                             ( parStarTrans
                                 (parStarIndCong a2 a3 mot (typingParGrade da2) (typingParGrade da3) pa1)
-                                (PSStep (DApp (substDTm Zero n' a3) (MkDelta RRel ModeL) (DInd n' a2 a3 mot)) (P_IndSucc n' a3 (P_Succ (parStarGradeR (typingParGrade dn) pn)) (typingParGrade da2) (typingParGrade da3)) PSRefl)
+                                (StarRStep (DApp (substDTm Zero n' a3) (MkDelta RRel ModeL) (DInd n' a2 a3 mot)) (P_IndSucc n' a3 (P_Succ (parStarGradeR (typingParGrade dn) pn)) (typingParGrade da2) (typingParGrade da3)) StarRRefl)
                             )
-                            ( PSStep
+                            ( StarRStep
                                 (DApp (substDTm Zero n a3) (MkDelta RRel ModeL) (DInd n a2 a3 mot))
                                 (P_Conv (P_AppCong RRel ModeL (parSubstZero n (typingParGrade da3) (CP_Rel (typingParGrade dn))) (CP_Rel (P_IndCong (typingParGrade dn) (typingParGrade da2) (typingParGrade da3)))))
                                 ( parStarAppCong
@@ -5724,7 +5726,7 @@ redJoins g a _ d (R_IndSucc n _ _ _ crs _ (T_Ind _ _ _ _ (T_Succ dn) _ _) _) = c
                                     (DInd n' a2 a3 mot)
                                     (parSubstZero n (typingParGrade da3) (CP_Rel (typingParGrade dn)))
                                     (CP_Rel (P_IndCong (typingParGrade dn) (typingParGrade da2) (typingParGrade da3)))
-                                    (parStarSubst Zero a3 n n' Refl ECInsZ (typingParGrade da3) PSRefl (CP_Rel (typingParGrade dn)) (CPS_Rel pn))
+                                    (parStarSubst Zero a3 n n' Refl ECInsZ (typingParGrade da3) StarRRefl (CP_Rel (typingParGrade dn)) (CPS_Rel pn))
                                     (CPS_Rel (parStarIndCong a2 a3 mot (typingParGrade da2) (typingParGrade da3) pn))
                                 )
                             )
@@ -5733,11 +5735,11 @@ redJoins g a b d (R_Ind rStep _ d1 _) = case d of
         MkIndWrap a1 a2 a3 mot -> case unwrapDConvIndA1 b Refl of
             MkDTmWrap b1 ->
                 case redJoins g a1 b1 da1 rStep of
-                    MkDJoins c pa1 pb1 ->
-                        MkDJoins
+                    MkJoinR c pa1 pb1 ->
+                        MkJoinR
                             (DInd c a2 a3 mot)
                             (parStarIndCong a2 a3 mot (typingParGrade da2) (typingParGrade da3) pa1)
-                            ( PSStep
+                            ( StarRStep
                                 (DInd b1 a2 a3 mot)
                                 (P_Conv (typingParGrade d1))
                                 (parStarIndCong a2 a3 mot (typingParGrade da2) (typingParGrade da3) pb1)
@@ -5746,26 +5748,26 @@ redJoins g a _ d (R_TreeIndLeaf _ crs _ _ _) = case d of
     T_TreeInd _ _ _ _ dt db ds -> case unwrapDTreeInd a Refl of
         MkIndWrap t b step mot ->
             case coRedsJoins g t DLeaf dt crs of
-                MkDJoins _ pt pLeaf -> case parStarLeafInv pLeaf of
+                MkJoinR _ pt pLeaf -> case parStarLeafInv pLeaf of
                     Refl ->
-                        MkDJoins
+                        MkJoinR
                             b
                             ( parStarTrans
                                 (parStarTreeIndCong b step mot (typingParGrade db) (typingParGrade ds) pt)
-                                (PSStep b (P_TreeIndLeaf P_Leaf (typingParGrade db) (typingParGrade ds)) PSRefl)
+                                (StarRStep b (P_TreeIndLeaf P_Leaf (typingParGrade db) (typingParGrade ds)) StarRRefl)
                             )
-                            (PSStep b (P_Conv (typingParGrade db)) PSRefl)
+                            (StarRStep b (P_Conv (typingParGrade db)) StarRRefl)
 redJoins g a _ d (R_TreeIndFork l r _ _ _ crs _ (T_TreeInd _ _ _ _ (T_Fork dl dr) _ _) _) = case d of
     T_TreeInd _ _ _ _ dt db ds -> case unwrapDTreeInd a Refl of
         MkIndWrap t b step mot ->
             case coRedsJoins g t (DFork l r) dt crs of
-                MkDJoins _ pt pFork -> case parStarForkInv l r pFork of
+                MkJoinR _ pt pFork -> case parStarForkInv l r pFork of
                     MkForkParts l' r' pl pr ->
-                        MkDJoins
+                        MkJoinR
                             (DApp (DApp (substDTm2 l' r' step) (MkDelta RRel ModeL) (DTreeInd l' b step mot)) (MkDelta RRel ModeL) (DTreeInd r' b step mot))
                             ( parStarTrans
                                 (parStarTreeIndCong b step mot (typingParGrade db) (typingParGrade ds) pt)
-                                ( PSStep
+                                ( StarRStep
                                     (DApp (DApp (substDTm2 l' r' step) (MkDelta RRel ModeL) (DTreeInd l' b step mot)) (MkDelta RRel ModeL) (DTreeInd r' b step mot))
                                     ( P_TreeIndFork
                                         l'
@@ -5775,10 +5777,10 @@ redJoins g a _ d (R_TreeIndFork l r _ _ _ crs _ (T_TreeInd _ _ _ _ (T_Fork dl dr
                                         (typingParGrade db)
                                         (typingParGrade ds)
                                     )
-                                    PSRefl
+                                    StarRRefl
                                 )
                             )
-                            ( PSStep
+                            ( StarRStep
                                 (DApp (DApp (substDTm2 l r step) (MkDelta RRel ModeL) (DTreeInd l b step mot)) (MkDelta RRel ModeL) (DTreeInd r b step mot))
                                 ( P_Conv
                                     ( P_AppCong
@@ -5825,11 +5827,11 @@ redJoins g a b d (R_TreeInd rStep _ d1 _) = case d of
         MkIndWrap t b0 step mot -> case unwrapDConvTreeIndT b Refl of
             MkDTmWrap t' ->
                 case redJoins g t t' dt rStep of
-                    MkDJoins c pt pt' ->
-                        MkDJoins
+                    MkJoinR c pt pt' ->
+                        MkJoinR
                             (DTreeInd c b0 step mot)
                             (parStarTreeIndCong b0 step mot (typingParGrade db) (typingParGrade ds) pt)
-                            ( PSStep
+                            ( StarRStep
                                 (DTreeInd t' b0 step mot)
                                 (P_Conv (typingParGrade d1))
                                 (parStarTreeIndCong b0 step mot (typingParGrade db) (typingParGrade ds) pt')
