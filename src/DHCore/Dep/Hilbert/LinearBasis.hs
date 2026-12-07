@@ -5,24 +5,28 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Verified pure-beta single-combinator (one-point) bases across the 4-corner
-substructural lattice:
+substructural square (@zeta / kappa / rho / iota@):
 
-  * Linear @BCI@ (= 1): @beta_BCI = \f. f C B I@ generating @B@ (2), @C@ (4),
-    @I@ (7) with exact pure-beta normal forms and linear simple typability.
-  * Affine @BCK@ (<= 1): @beta_BCK = \f. f K* B C@ generating @I@ (4), @K@ (5),
-    @C@ (5), @B@ (6) with exact pure-beta normal forms and affine simple
-    typability.
-  * Relevant @BCIW@ (>= 1, Church lambda-I): @beta_BCIW = \f. f W I B C@
-    generating @W@ (6), @C@ (6), @B@ (7), @I@ (16) with zero @K@ weakening,
-    plus Rosser's (1935) classical lambda-I basis @rho = \f. f J I I@
-    generating @I@ (6) and @J@ (7).
-  * Untypability contrast for Barker's Iota: 'iotaIotaUntypable' refutes simple
-    typability of @iota iota@ in intuitionistic natural deduction ('HasNDSK')
-    via a constructive occurs-check contradiction on 'sizeForm'.
+  * Linear @BCI@ (= 1, zero structural rules): @zeta = \f. f C B I@
+    generating @B@ (2), @C@ (4), @I@ (7) with exact pure-beta normal forms
+    and linear simple typability.
+  * Affine @BCK@ (<= 1, adds weakening @K@): @kappa = \f. f K* B C@
+    generating @I@ (4), @K@ (5), @C@ (5), @B@ (6) with exact pure-beta
+    normal forms and affine simple typability.
+  * Relevant @BCIW@ / @{I, J}@ (>= 1, adds contraction @W@, Church lambda-I,
+    zero @K@ weakening): Rosser's (1935) one-point basis @rho = \f. f J I I@
+    generating @T@ (3), @Q@ (4), @I@ (6), @J@ (7), @R = J T@ (10),
+    @C = R R R@ (30), @B = R (Q T) (J R)@ (34), and
+    @W = B (R T) (B (R I) (C (B J T)))@ (152) with exact pure-beta normal
+    forms, proving @{I, J} == {B, C, I, W}@ inside the kernel.
+  * Intuitionistic @BCIWK@ / @{S, K}@ (>= 0, default): Barker's Iota
+    @iota = \f. f S K@ with 'iotaIotaUntypable' refuting simple typability
+    of @iota iota@ in intuitionistic natural deduction ('HasNDSK') via a
+    constructive occurs-check contradiction on 'sizeForm'.
   * Hindley (1989) verified Condensed Detachment type inference on arbitrary
-    'BetaTree's ('inferBetaTreeBCISound', 'inferBetaTreeBCKSound'), prefix-free
-    bit-code round-trip ('betaBitsRoundTrip'), and compilation simulation
-    ('compileBCISim', 'compileBCKSim', 'compileBCIWSim').
+    'BetaTree's ('inferZetaTreeSound', 'inferKappaTreeSound'), prefix-free
+    bit-code round-trip ('betaBitsRoundTrip'), and compilation simulations
+    ('compileZetaSim', 'compileKappaSim', 'compileRhoSim').
 
 See Note [Exact pure-beta one-point bases and Hindley typability contrast].
 -}
@@ -45,45 +49,47 @@ module DHCore.Dep.Hilbert.LinearBasis (
     stepsAtSound,
     reduceByPath,
 
-    -- * Exact pure-beta normal-form derivations for all 4 one-point bases
-    betaBCIBRed,
-    betaBCICRed,
-    betaBCIIRed,
-    betaBCKIRed,
-    betaBCKKRed,
-    betaBCKCRed,
-    betaBCKBRed,
-    betaBCIWWRed,
-    betaBCIWCRed,
-    betaBCIWBRed,
-    betaBCIWIRed,
-    rosserIRed,
-    rosserJRed,
+    -- * Exact pure-beta normal-form derivations for the 4-corner bases (zeta, kappa, rho)
+    zetaBRed,
+    zetaCRed,
+    zetaIRed,
+    kappaIRed,
+    kappaKRed,
+    kappaCRed,
+    kappaBRed,
+    rhoTRed,
+    rhoQRed,
+    rhoIRed,
+    rhoJRed,
+    rhoRRed,
+    rhoCRed,
+    rhoBRed,
+    rhoWRed,
 
-    -- * Simple typability of beta_BCI and beta_BCK, plus Hindley inference soundness
+    -- * Simple typability of zeta and kappa, plus Hindley inference soundness
     substNDBCI,
     shiftNDBCI,
     substNDBCK,
     shiftNDBCK,
     condensedDetachNDBCI,
     condensedDetachNDBCK,
-    betaBCITyped,
-    betaBCISchemeTyped,
-    betaBCKTyped,
-    betaBCKSchemeTyped,
-    inferBetaTreeBCISound,
-    inferBetaTreeBCKSound,
-    bciBTyped,
-    bckITyped,
+    zetaTyped,
+    zetaSchemeTyped,
+    kappaTyped,
+    kappaSchemeTyped,
+    inferZetaTreeSound,
+    inferKappaTreeSound,
+    zetaBTyped,
+    kappaITyped,
 
-    -- * Untypability contrast for Barker's Iota
+    -- * Untypability contrast for Barker's Iota (BCIWK / SK)
     iotaIotaUntypable,
 
-    -- * Bit-code round-trip and Hilbert-to-one-point compilation simulation
+    -- * Bit-code round-trip and Hilbert-to-one-point compilation simulations
     betaBitsRoundTrip,
-    compileBCISim,
-    compileBCKSim,
-    compileBCIWSim,
+    compileZetaSim,
+    compileKappaSim,
+    compileRhoSim,
 ) where
 
 import DHCore.Dep.Comb.Iota (BetaStep (..), BetaStepsTo)
@@ -96,13 +102,16 @@ import DHCore.Dep.Hilbert.BetaSyntax (
     CombName (..),
     InterComb (..),
     RedexPath (..),
+    RhoCB (..),
+    RhoPrim (..),
+    RhoR (..),
     basisCombTree (..),
     basisLeaf (..),
     basisScheme (..),
     combPTerm (..),
-    compileBCIToBeta (..),
-    compileBCIWToBeta (..),
-    compileBCKToBeta (..),
+    compileBCIToZeta (..),
+    compileBCIWToRho (..),
+    compileBCKToKappa (..),
     decodeBetaApp (..),
     decodeBetaAt (..),
     decodeBetaBits (..),
@@ -115,6 +124,9 @@ import DHCore.Dep.Hilbert.BetaSyntax (
     inferBetaTree (..),
     interPTerm (..),
     lenBits (..),
+    rhoCBTree (..),
+    rhoPrimTree (..),
+    rhoRTree (..),
     shiftLinCtx (..),
     shiftMaybeForm (..),
     sizeTree (..),
@@ -179,34 +191,41 @@ import GHC.List (List)
 
 {- Note [Exact pure-beta one-point bases and Hindley typability contrast]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-All thirteen combinator identities in this module reduce to the exact syntactic
-pure-beta normal forms of @B@, @C@, @I@, @K@, @W@, and @J@ without any
-eta-conversion axiom:
+All fifteen combinator identities in this module reduce to exact syntactic
+pure-beta normal forms without any eta-conversion axiom, covering the four
+canonical corners of the substructural square (@zeta / kappa / rho / iota@):
 
-  * @beta_BCI = \f. f C B I@ (Fokker 1992, FAC 4(6):776-780):
-      - @B = beta beta@ (2 leaves, 13 normal-order steps)
-      - @C = beta (beta (beta beta))@ (4 leaves, 29 steps)
-      - @I = beta ((beta ((beta beta) (beta beta))) beta)@ (7 leaves, 55 steps)
-  * @beta_BCK = \f. f K* B C@ (@K* = \x y. y@):
-      - @I = (beta (beta beta)) beta@ (4 leaves, 21 steps)
-      - @K = ((beta beta) (beta beta)) beta@ (5 leaves, 36 steps)
-      - @C = beta ((beta (beta beta)) beta)@ (5 leaves, 25 steps)
-      - @B = ((beta beta) ((beta beta) beta)) beta@ (6 leaves, 38 steps)
-  * @beta_BCIW = \f. f W I B C@ (relevant / Church lambda-I, zero @K@):
-      - @W = beta (beta ((beta (beta beta)) beta))@ (6 leaves, 69 steps)
-      - @C = beta ((beta ((beta beta) beta)) beta)@ (6 leaves, 73 steps)
-      - @B = beta (((beta (beta beta)) (beta beta)) beta)@ (7 leaves, 76 steps)
-      - @I = beta ((beta beta) (W B))@ (16 leaves expanded, 49 steps after @W, B@)
-  * Rosser's (1935) lambda-I basis @rho = \f. f J I I@:
+  * Linear @BCI@ (= 1): @zeta = \f. f C B I@ (Fokker 1992, FAC 4(6):776-780):
+      - @B = zeta zeta@ (2 leaves, 13 normal-order steps)
+      - @C = zeta (zeta (zeta zeta))@ (4 leaves, 29 steps)
+      - @I = zeta ((zeta ((zeta zeta) (zeta zeta))) zeta)@ (7 leaves, 55 steps)
+  * Affine @BCK@ (<= 1): @kappa = \f. f K* B C@ (@K* = \x y. y@):
+      - @I = (kappa (kappa kappa)) kappa@ (4 leaves, 21 steps)
+      - @K = ((kappa kappa) (kappa kappa)) kappa@ (5 leaves, 36 steps)
+      - @C = kappa ((kappa (kappa kappa)) kappa)@ (5 leaves, 25 steps)
+      - @B = ((kappa kappa) ((kappa kappa) kappa)) kappa@ (6 leaves, 38 steps)
+  * Relevant @BCIW@ / @{I, J}@ (>= 1, Church lambda-I, zero @K@ weakening):
+    Rosser's (1935, Ann. Math. 36(1):127-150; Curry & Feys 1958) one-point
+    basis @rho = \f. f J I I@, where @{I, J}@ and @{B, C, I, W}@ generate the
+    exact same lambda-I combinator algebra:
+      - @T = rho (rho rho)@ (3 leaves, 26 steps, @\x y. y x@)
+      - @Q = rho (rho (rho rho))@ (4 leaves, 33 steps, @\a b c. a (c b)@)
       - @I = rho (rho ((rho rho) (rho rho)))@ (6 leaves, 78 steps)
       - @J = rho (rho ((rho (rho (rho rho))) rho))@ (7 leaves, 59 steps)
+      - @R = J T@ (10 leaves, 5 steps after @J, T@, @\a b c. b c a@)
+      - @C = R R R@ (30 leaves, 6 steps after @R@)
+      - @B = R (Q T) (J R)@ (34 leaves, 15 steps after @R, Q, T, J@)
+      - @W = B (R T) (B (R I) (C (B J T)))@ (152 leaves, 27 steps after @B, C, R, T, J, I@)
+  * Intuitionistic @BCIWK@ / @{S, K}@ (>= 0, @BCKW = SK@, default):
+    Barker's Iota @iota = \f. f S K@ (Barker 2001).
 
 By Hindley (1989, TCS 64:97-105) and Hindley & Meredith (1990, JSL 55(1):90-105),
-every linear or affine combinator term has a simple type computable by iterating
-Condensed Detachment ('inferBetaTreeBCISound', 'inferBetaTreeBCKSound'). By
-contrast, Barker's Iota @iota = \f. f S K@ (Barker 2001) cannot even type
-@I = iota iota@ in simple types ('iotaIotaUntypable'), because unifying the two
-occurrences of @S@ and @K@ forces @sizeForm u2 < sizeForm u1 < sizeForm u2@.
+every linear (@zeta@) or affine (@kappa@) combinator term has a simple type
+computable by iterating Condensed Detachment ('inferZetaTreeSound',
+'inferKappaTreeSound'). By contrast, Barker's Iota @iota = \f. f S K@ cannot
+even type @I = iota iota@ in simple types ('iotaIotaUntypable'), because
+unifying the two occurrences of @S@ and @K@ forces
+@sizeForm u2 < sizeForm u1 < sizeForm u2@.
 -}
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
@@ -348,140 +367,107 @@ reduceByPath ps t _ Refl = stepsAtSound ps t
 -- Part 3: Compositional exact pure-beta normal-form proofs for all 4 bases
 --------------------------------------------------------------------------------
 
-red_bci_B :: PBetaStepsTo (PApp (basisLeaf BasisBCI) (basisLeaf BasisBCI)) (combPTerm CN_B)
-red_bci_B = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : []) (PApp (basisLeaf BasisBCI) (basisLeaf BasisBCI)) (interPTerm IC_bci_B_m0) Refl) (reduceByPath (RHere : (RLam RHere) : (RLam (RLam (RLam (RAppL RHere)))) : []) (interPTerm IC_bci_B_m0) (combPTerm CN_B) Refl)
+red_bci_B :: PBetaStepsTo (PApp (basisLeaf BasisZeta) (basisLeaf BasisZeta)) (combPTerm CN_B)
+red_bci_B = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : []) (PApp (basisLeaf BasisZeta) (basisLeaf BasisZeta)) (interPTerm IC_bci_B_m0) Refl) (reduceByPath (RHere : (RLam RHere) : (RLam (RLam (RLam (RAppL RHere)))) : []) (interPTerm IC_bci_B_m0) (combPTerm CN_B) Refl)
 
-red_bci_bB :: PBetaStepsTo (PApp (basisLeaf BasisBCI) (combPTerm CN_B)) (interPTerm IC_bci_bB)
-red_bci_bB = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam RHere)) : []) (PApp (basisLeaf BasisBCI) (combPTerm CN_B)) (interPTerm IC_bci_bB) Refl
+red_bci_bB :: PBetaStepsTo (PApp (basisLeaf BasisZeta) (combPTerm CN_B)) (interPTerm IC_bci_bB)
+red_bci_bB = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam RHere)) : []) (PApp (basisLeaf BasisZeta) (combPTerm CN_B)) (interPTerm IC_bci_bB) Refl
 
-red_bci_C :: PBetaStepsTo (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_bB)) (combPTerm CN_C)
-red_bci_C = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam RHere) : (RLam (RLam (RLam (RAppL (RAppL RHere))))) : []) (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_bB)) (combPTerm CN_C) Refl
+red_bci_C :: PBetaStepsTo (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_bB)) (combPTerm CN_C)
+red_bci_C = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam RHere) : (RLam (RLam (RLam (RAppL (RAppL RHere))))) : []) (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_bB)) (combPTerm CN_C) Refl
 
 red_bci_BB :: PBetaStepsTo (PApp (combPTerm CN_B) (combPTerm CN_B)) (interPTerm IC_bci_BB)
 red_bci_BB = reduceByPath (RHere : (RLam (RLam RHere)) : []) (PApp (combPTerm CN_B) (combPTerm CN_B)) (interPTerm IC_bci_BB) Refl
 
-red_bci_bBB :: PBetaStepsTo (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_BB)) (interPTerm IC_bci_bBB)
-red_bci_bBB = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_BB)) (interPTerm IC_bci_bBB) Refl
+red_bci_bBB :: PBetaStepsTo (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_BB)) (interPTerm IC_bci_bBB)
+red_bci_bBB = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_BB)) (interPTerm IC_bci_bBB) Refl
 
-red_bci_bBBb :: PBetaStepsTo (PApp (interPTerm IC_bci_bBB) (basisLeaf BasisBCI)) (interPTerm IC_bci_bBBb)
-red_bci_bBBb = reduceByPath (RHere : (RLam (RLam (RAppR RHere))) : []) (PApp (interPTerm IC_bci_bBB) (basisLeaf BasisBCI)) (interPTerm IC_bci_bBBb) Refl
+red_bci_bBBb :: PBetaStepsTo (PApp (interPTerm IC_bci_bBB) (basisLeaf BasisZeta)) (interPTerm IC_bci_bBBb)
+red_bci_bBBb = reduceByPath (RHere : (RLam (RLam (RAppR RHere))) : []) (PApp (interPTerm IC_bci_bBB) (basisLeaf BasisZeta)) (interPTerm IC_bci_bBBb) Refl
 
-red_bci_I :: PBetaStepsTo (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_bBBb)) (combPTerm CN_I)
-red_bci_I = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL (RAppL (RAppL RHere))))) : (RLam (RAppL (RAppL (RAppL RHere)))) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisBCI) (interPTerm IC_bci_bBBb)) (interPTerm IC_bci_I_m0) Refl) (reduceByPath ((RLam RHere) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam RHere) : (RLam RHere) : []) (interPTerm IC_bci_I_m0) (combPTerm CN_I) Refl)
+red_bci_I :: PBetaStepsTo (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_bBBb)) (combPTerm CN_I)
+red_bci_I = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL (RAppL (RAppL RHere))))) : (RLam (RAppL (RAppL (RAppL RHere)))) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisZeta) (interPTerm IC_bci_bBBb)) (interPTerm IC_bci_I_m0) Refl) (reduceByPath ((RLam RHere) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam RHere) : (RLam RHere) : []) (interPTerm IC_bci_I_m0) (combPTerm CN_I) Refl)
 
-red_bck_2 :: PBetaStepsTo (PApp (basisLeaf BasisBCK) (basisLeaf BasisBCK)) (interPTerm IC_bck_2)
-red_bck_2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : []) (PApp (basisLeaf BasisBCK) (basisLeaf BasisBCK)) (interPTerm IC_bck_2_m0) Refl) (reduceByPath ((RLam (RLam RHere)) : (RLam (RLam RHere)) : []) (interPTerm IC_bck_2_m0) (interPTerm IC_bck_2) Refl)
+red_bck_2 :: PBetaStepsTo (PApp (basisLeaf BasisKappa) (basisLeaf BasisKappa)) (interPTerm IC_bck_2)
+red_bck_2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : []) (PApp (basisLeaf BasisKappa) (basisLeaf BasisKappa)) (interPTerm IC_bck_2_m0) Refl) (reduceByPath ((RLam (RLam RHere)) : (RLam (RLam RHere)) : []) (interPTerm IC_bck_2_m0) (interPTerm IC_bck_2) Refl)
 
-red_bck_b2 :: PBetaStepsTo (PApp (basisLeaf BasisBCK) (interPTerm IC_bck_2)) (interPTerm IC_bck_b2)
-red_bck_b2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam RHere) : []) (PApp (basisLeaf BasisBCK) (interPTerm IC_bck_2)) (interPTerm IC_bck_b2) Refl
+red_bck_b2 :: PBetaStepsTo (PApp (basisLeaf BasisKappa) (interPTerm IC_bck_2)) (interPTerm IC_bck_b2)
+red_bck_b2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam RHere) : []) (PApp (basisLeaf BasisKappa) (interPTerm IC_bck_2)) (interPTerm IC_bck_b2) Refl
 
-red_bck_I :: PBetaStepsTo (PApp (interPTerm IC_bck_b2) (basisLeaf BasisBCK)) (combPTerm CN_I)
-red_bck_I = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_b2) (basisLeaf BasisBCK)) (combPTerm CN_I) Refl
+red_bck_I :: PBetaStepsTo (PApp (interPTerm IC_bck_b2) (basisLeaf BasisKappa)) (combPTerm CN_I)
+red_bck_I = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_b2) (basisLeaf BasisKappa)) (combPTerm CN_I) Refl
 
 red_bck_22 :: PBetaStepsTo (PApp (interPTerm IC_bck_2) (interPTerm IC_bck_2)) (interPTerm IC_bck_22)
 red_bck_22 = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_2) (interPTerm IC_bck_2)) (interPTerm IC_bck_22) Refl
 
-red_bck_K :: PBetaStepsTo (PApp (interPTerm IC_bck_22) (basisLeaf BasisBCK)) (combPTerm CN_K)
-red_bck_K = pBetaStepsTrans (reduceByPath (RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL RHere))) : []) (PApp (interPTerm IC_bck_22) (basisLeaf BasisBCK)) (interPTerm IC_bck_K_m0) Refl) (reduceByPath ((RLam (RLam RHere)) : []) (interPTerm IC_bck_K_m0) (combPTerm CN_K) Refl)
+red_bck_K :: PBetaStepsTo (PApp (interPTerm IC_bck_22) (basisLeaf BasisKappa)) (combPTerm CN_K)
+red_bck_K = pBetaStepsTrans (reduceByPath (RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL RHere))) : []) (PApp (interPTerm IC_bck_22) (basisLeaf BasisKappa)) (interPTerm IC_bck_K_m0) Refl) (reduceByPath ((RLam (RLam RHere)) : []) (interPTerm IC_bck_K_m0) (combPTerm CN_K) Refl)
 
-red_bck_C :: PBetaStepsTo (PApp (basisLeaf BasisBCK) (combPTerm CN_I)) (combPTerm CN_C)
-red_bck_C = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisBCK) (combPTerm CN_I)) (combPTerm CN_C) Refl
+red_bck_C :: PBetaStepsTo (PApp (basisLeaf BasisKappa) (combPTerm CN_I)) (combPTerm CN_C)
+red_bck_C = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisKappa) (combPTerm CN_I)) (combPTerm CN_C) Refl
 
-red_bck_2b :: PBetaStepsTo (PApp (interPTerm IC_bck_2) (basisLeaf BasisBCK)) (interPTerm IC_bck_2b)
-red_bck_2b = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_2) (basisLeaf BasisBCK)) (interPTerm IC_bck_2b) Refl
+red_bck_2b :: PBetaStepsTo (PApp (interPTerm IC_bck_2) (basisLeaf BasisKappa)) (interPTerm IC_bck_2b)
+red_bck_2b = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_2) (basisLeaf BasisKappa)) (interPTerm IC_bck_2b) Refl
 
 red_bck_2_2b :: PBetaStepsTo (PApp (interPTerm IC_bck_2) (interPTerm IC_bck_2b)) (interPTerm IC_bck_2_2b)
 red_bck_2_2b = reduceByPath (RHere : []) (PApp (interPTerm IC_bck_2) (interPTerm IC_bck_2b)) (interPTerm IC_bck_2_2b) Refl
 
-red_bck_B :: PBetaStepsTo (PApp (interPTerm IC_bck_2_2b) (basisLeaf BasisBCK)) (combPTerm CN_B)
-red_bck_B = pBetaStepsTrans (reduceByPath (RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (PApp (interPTerm IC_bck_2_2b) (basisLeaf BasisBCK)) (interPTerm IC_bck_B_m0) Refl) (reduceByPath ((RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_bck_B_m0) (combPTerm CN_B) Refl)
+red_bck_B :: PBetaStepsTo (PApp (interPTerm IC_bck_2_2b) (basisLeaf BasisKappa)) (combPTerm CN_B)
+red_bck_B = pBetaStepsTrans (reduceByPath (RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (PApp (interPTerm IC_bck_2_2b) (basisLeaf BasisKappa)) (interPTerm IC_bck_B_m0) Refl) (reduceByPath ((RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_bck_B_m0) (combPTerm CN_B) Refl)
 
-red_w_2 :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (basisLeaf BasisBCIW)) (interPTerm IC_w_2)
-red_w_2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : []) (PApp (basisLeaf BasisBCIW) (basisLeaf BasisBCIW)) (interPTerm IC_w_2_m0) Refl) (reduceByPath ((RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppR RHere))) : []) (interPTerm IC_w_2_m0) (interPTerm IC_w_2) Refl)
-
-red_w_b2 :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2)) (interPTerm IC_w_b2)
-red_w_b2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2)) (interPTerm IC_w_b2_m0) Refl) (reduceByPath ((RLam RHere) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : []) (interPTerm IC_w_b2_m0) (interPTerm IC_w_b2) Refl)
-
-red_w_b2b :: PBetaStepsTo (PApp (interPTerm IC_w_b2) (basisLeaf BasisBCIW)) (interPTerm IC_w_b2b)
-red_w_b2b = reduceByPath (RHere : (RLam (RLam (RLam (RAppL RHere)))) : []) (PApp (interPTerm IC_w_b2) (basisLeaf BasisBCIW)) (interPTerm IC_w_b2b) Refl
-
-red_w_b_b2b :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b2b)) (interPTerm IC_w_b_b2b)
-red_w_b_b2b = pBetaStepsTrans (pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b2b)) (interPTerm IC_w_b_b2b_m0) Refl) (reduceByPath ((RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : []) (interPTerm IC_w_b_b2b_m0) (interPTerm IC_w_b_b2b_m1) Refl)) (reduceByPath ((RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_w_b_b2b_m1) (interPTerm IC_w_b_b2b) Refl)
-
-red_w_W :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b_b2b)) (combPTerm CN_W)
-red_w_W = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam RHere) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b_b2b)) (interPTerm IC_w_W_m0) Refl) (reduceByPath ((RLam (RLam RHere)) : []) (interPTerm IC_w_W_m0) (combPTerm CN_W) Refl)
-
-red_w_2b :: PBetaStepsTo (PApp (interPTerm IC_w_2) (basisLeaf BasisBCIW)) (interPTerm IC_w_2b)
-red_w_2b = reduceByPath (RHere : (RLam RHere) : (RLam (RAppL (RAppL (RAppL RHere)))) : (RLam (RAppL (RAppL RHere))) : []) (PApp (interPTerm IC_w_2) (basisLeaf BasisBCIW)) (interPTerm IC_w_2b) Refl
-
-red_w_b_2b :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2b)) (interPTerm IC_w_b_2b)
-red_w_b_2b = pBetaStepsTrans (pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2b)) (interPTerm IC_w_b_2b_m0) Refl) (reduceByPath ((RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : []) (interPTerm IC_w_b_2b_m0) (interPTerm IC_w_b_2b_m1) Refl)) (reduceByPath ((RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam RHere)) : []) (interPTerm IC_w_b_2b_m1) (interPTerm IC_w_b_2b) Refl)
-
-red_w_b_2b_b :: PBetaStepsTo (PApp (interPTerm IC_w_b_2b) (basisLeaf BasisBCIW)) (interPTerm IC_w_b_2b_b)
-red_w_b_2b_b = reduceByPath (RHere : []) (PApp (interPTerm IC_w_b_2b) (basisLeaf BasisBCIW)) (interPTerm IC_w_b_2b_b) Refl
-
-red_w_C :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b_2b_b)) (combPTerm CN_C)
-red_w_C = pBetaStepsTrans (pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b_2b_b)) (interPTerm IC_w_C_m0) Refl) (reduceByPath ((RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL (RAppL RHere)) : []) (interPTerm IC_w_C_m0) (interPTerm IC_w_C_m1) Refl)) (reduceByPath ((RAppL RHere) : RHere : (RAppL RHere) : RHere : (RLam RHere) : (RLam RHere) : []) (interPTerm IC_w_C_m1) (combPTerm CN_C) Refl)
-
-red_w_b2_2 :: PBetaStepsTo (PApp (interPTerm IC_w_b2) (interPTerm IC_w_2)) (interPTerm IC_w_b2_2)
-red_w_b2_2 = reduceByPath (RHere : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : []) (PApp (interPTerm IC_w_b2) (interPTerm IC_w_2)) (interPTerm IC_w_b2_2) Refl
-
-red_w_b2_2_b :: PBetaStepsTo (PApp (interPTerm IC_w_b2_2) (basisLeaf BasisBCIW)) (interPTerm IC_w_b2_2_b)
-red_w_b2_2_b = reduceByPath (RHere : (RLam (RLam (RAppR (RLam (RLam (RAppL (RAppL RHere))))))) : []) (PApp (interPTerm IC_w_b2_2) (basisLeaf BasisBCIW)) (interPTerm IC_w_b2_2_b) Refl
-
-red_w_B :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b2_2_b)) (combPTerm CN_B)
-red_w_B = pBetaStepsTrans (pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_b2_2_b)) (interPTerm IC_w_B_m0) Refl) (reduceByPath ((RAppL (RAppL (RAppL (RAppL (RAppL RHere))))) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_w_B_m0) (interPTerm IC_w_B_m1) Refl)) (reduceByPath ((RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_w_B_m1) (combPTerm CN_B) Refl)
-
-red_w_WB :: PBetaStepsTo (PApp (combPTerm CN_W) (combPTerm CN_B)) (interPTerm IC_w_WB)
-red_w_WB = reduceByPath (RHere : (RLam (RAppL RHere)) : (RLam RHere) : []) (PApp (combPTerm CN_W) (combPTerm CN_B)) (interPTerm IC_w_WB) Refl
-
-red_w_2_WB :: PBetaStepsTo (PApp (interPTerm IC_w_2) (interPTerm IC_w_WB)) (interPTerm IC_w_2_WB)
-red_w_2_WB = reduceByPath (RHere : (RLam RHere) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppR RHere)))) : []) (PApp (interPTerm IC_w_2) (interPTerm IC_w_WB)) (interPTerm IC_w_2_WB) Refl
-
-red_w_I :: PBetaStepsTo (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2_WB)) (combPTerm CN_I)
-red_w_I = pBetaStepsTrans (pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : []) (PApp (basisLeaf BasisBCIW) (interPTerm IC_w_2_WB)) (interPTerm IC_w_I_m0) Refl) (reduceByPath ((RAppL RHere) : RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : []) (interPTerm IC_w_I_m0) (interPTerm IC_w_I_m1) Refl)) (reduceByPath (RHere : []) (interPTerm IC_w_I_m1) (combPTerm CN_I) Refl)
-
-red_r_2 :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (basisLeaf BasisRosser)) (interPTerm IC_r_2)
-red_r_2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisRosser) (basisLeaf BasisRosser)) (interPTerm IC_r_2_m0) Refl) (reduceByPath ((RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppR (RAppL RHere)))) : []) (interPTerm IC_r_2_m0) (interPTerm IC_r_2) Refl)
+red_r_2 :: PBetaStepsTo (PApp (basisLeaf BasisRho) (basisLeaf BasisRho)) (interPTerm IC_r_2)
+red_r_2 = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisRho) (basisLeaf BasisRho)) (interPTerm IC_r_2_m0) Refl) (reduceByPath ((RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppR (RAppL RHere)))) : []) (interPTerm IC_r_2_m0) (interPTerm IC_r_2) Refl)
 
 red_r_22 :: PBetaStepsTo (PApp (interPTerm IC_r_2) (interPTerm IC_r_2)) (interPTerm IC_r_22)
 red_r_22 = reduceByPath (RHere : (RLam (RAppR RHere)) : (RLam (RAppR (RLam (RAppR RHere)))) : []) (PApp (interPTerm IC_r_2) (interPTerm IC_r_2)) (interPTerm IC_r_22) Refl
 
-red_r_b22 :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_22)) (interPTerm IC_r_b22)
-red_r_b22 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_22)) (interPTerm IC_r_b22) Refl
+red_r_b22 :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_22)) (interPTerm IC_r_b22)
+red_r_b22 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RAppL RHere)) : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_22)) (interPTerm IC_r_b22) Refl
 
-red_r_I :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b22)) (combPTerm CN_I)
-red_r_I = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL RHere) : RHere : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b22)) (combPTerm CN_I) Refl
+red_r_I :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_b22)) (combPTerm CN_I)
+red_r_I = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL RHere) : RHere : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_b22)) (combPTerm CN_I) Refl
 
-red_r_b2 :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_2)) (interPTerm IC_r_b2)
-red_r_b2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RAppL RHere))) : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_2)) (interPTerm IC_r_b2) Refl
+red_r_b2 :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_2)) (interPTerm IC_r_b2)
+red_r_b2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RAppL RHere))) : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_2)) (interPTerm IC_r_b2) Refl
 
-red_r_bb2 :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b2)) (interPTerm IC_r_bb2)
-red_r_bb2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b2)) (interPTerm IC_r_bb2) Refl
+red_r_bb2 :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_b2)) (interPTerm IC_r_bb2)
+red_r_bb2 = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL RHere) : RHere : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_b2)) (interPTerm IC_r_bb2) Refl
 
-red_r_bb2b :: PBetaStepsTo (PApp (interPTerm IC_r_bb2) (basisLeaf BasisRosser)) (interPTerm IC_r_bb2b)
-red_r_bb2b = reduceByPath (RHere : (RLam (RLam RHere)) : []) (PApp (interPTerm IC_r_bb2) (basisLeaf BasisRosser)) (interPTerm IC_r_bb2b) Refl
+red_r_bb2b :: PBetaStepsTo (PApp (interPTerm IC_r_bb2) (basisLeaf BasisRho)) (interPTerm IC_r_bb2b)
+red_r_bb2b = reduceByPath (RHere : (RLam (RLam RHere)) : []) (PApp (interPTerm IC_r_bb2) (basisLeaf BasisRho)) (interPTerm IC_r_bb2b) Refl
 
-red_r_b_bb2b :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_bb2b)) (interPTerm IC_r_b_bb2b)
-red_r_b_bb2b = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_bb2b)) (interPTerm IC_r_b_bb2b_m0) Refl) (reduceByPath ((RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (interPTerm IC_r_b_bb2b_m0) (interPTerm IC_r_b_bb2b) Refl)
+red_r_b_bb2b :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_bb2b)) (interPTerm IC_r_b_bb2b)
+red_r_b_bb2b = pBetaStepsTrans (reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : (RAppL (RAppL (RAppL (RAppL RHere)))) : (RAppL (RAppL (RAppL RHere))) : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : (RAppL RHere) : RHere : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_bb2b)) (interPTerm IC_r_b_bb2b_m0) Refl) (reduceByPath ((RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam (RAppR (RAppL RHere))))) : []) (interPTerm IC_r_b_bb2b_m0) (interPTerm IC_r_b_bb2b) Refl)
 
-red_r_J :: PBetaStepsTo (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b_bb2b)) (combPTerm CN_J)
-red_r_J = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : RHere : []) (PApp (basisLeaf BasisRosser) (interPTerm IC_r_b_bb2b)) (combPTerm CN_J) Refl
+red_r_J :: PBetaStepsTo (PApp (basisLeaf BasisRho) (interPTerm IC_r_b_bb2b)) (combPTerm CN_J)
+red_r_J = reduceByPath (RHere : (RAppL (RAppL RHere)) : (RAppL RHere) : RHere : RHere : RHere : []) (PApp (basisLeaf BasisRho) (interPTerm IC_r_b_bb2b)) (combPTerm CN_J) Refl
 
--- | @beta_BCI beta_BCI ->* B@ (2 leaves).
-betaBCIBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_B)) (combPTerm CN_B)
-betaBCIBRed = red_bci_B
+red_r_R :: PBetaStepsTo (PApp (combPTerm CN_J) (interPTerm IC_r_b2)) (interPTerm IC_r_R)
+red_r_R = reduceByPath (RHere : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : (RLam (RLam (RLam (RAppL (RAppL RHere))))) : (RLam (RLam (RLam (RAppL RHere)))) : []) (PApp (combPTerm CN_J) (interPTerm IC_r_b2)) (interPTerm IC_r_R) Refl
 
--- | @beta_BCI (beta_BCI (beta_BCI beta_BCI)) ->* C@ (4 leaves).
-betaBCICRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_C)) (combPTerm CN_C)
-betaBCICRed =
+red_r_C :: PBetaStepsTo (PApp (PApp (interPTerm IC_r_R) (interPTerm IC_r_R)) (interPTerm IC_r_R)) (combPTerm CN_C)
+red_r_C = reduceByPath ((RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (PApp (PApp (interPTerm IC_r_R) (interPTerm IC_r_R)) (interPTerm IC_r_R)) (combPTerm CN_C) Refl
+
+red_r_B :: PBetaStepsTo (PApp (PApp (interPTerm IC_r_R) (PApp (interPTerm IC_r_bb2) (interPTerm IC_r_b2))) (PApp (combPTerm CN_J) (interPTerm IC_r_R))) (combPTerm CN_B)
+red_r_B = pBetaStepsTrans (reduceByPath ((RAppL RHere) : RHere : (RLam (RAppL (RAppL RHere))) : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : (RLam (RLam (RLam (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RLam (RAppL (RAppL RHere))))) : (RLam (RLam (RLam (RAppL RHere)))) : []) (PApp (PApp (interPTerm IC_r_R) (PApp (interPTerm IC_r_bb2) (interPTerm IC_r_b2))) (PApp (combPTerm CN_J) (interPTerm IC_r_R))) (interPTerm IC_r_B_m0) Refl) (reduceByPath ((RLam (RLam (RLam (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RLam (RAppL (RAppL RHere))))) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam (RAppL RHere)))) : (RLam (RLam (RLam RHere))) : []) (interPTerm IC_r_B_m0) (combPTerm CN_B) Refl)
+
+red_r_W :: PBetaStepsTo (PApp (PApp (combPTerm CN_B) (PApp (interPTerm IC_r_R) (interPTerm IC_r_b2))) (PApp (PApp (combPTerm CN_B) (PApp (interPTerm IC_r_R) (combPTerm CN_I))) (PApp (combPTerm CN_C) (PApp (PApp (combPTerm CN_B) (combPTerm CN_J)) (interPTerm IC_r_b2))))) (combPTerm CN_W)
+red_r_W = pBetaStepsTrans (pBetaStepsTrans (reduceByPath ((RAppL RHere) : RHere : (RLam (RAppL RHere)) : (RLam RHere) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : []) (PApp (PApp (combPTerm CN_B) (PApp (interPTerm IC_r_R) (interPTerm IC_r_b2))) (PApp (PApp (combPTerm CN_B) (PApp (interPTerm IC_r_R) (combPTerm CN_I))) (PApp (combPTerm CN_C) (PApp (PApp (combPTerm CN_B) (combPTerm CN_J)) (interPTerm IC_r_b2))))) (interPTerm IC_r_W_m0) Refl) (reduceByPath ((RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL (RAppL RHere))))))) : (RLam (RLam (RAppL (RAppL (RAppL (RAppL RHere)))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL (RAppL RHere))))) : (RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam RHere)) : []) (interPTerm IC_r_W_m0) (interPTerm IC_r_W_m1) Refl)) (reduceByPath ((RLam (RLam (RAppL (RAppL RHere)))) : (RLam (RLam (RAppL RHere))) : (RLam (RLam (RAppR (RAppL (RAppL RHere))))) : (RLam (RLam (RAppR (RAppL RHere)))) : (RLam (RLam (RAppR (RAppL RHere)))) : (RLam (RLam (RAppR RHere))) : (RLam (RLam (RAppR RHere))) : []) (interPTerm IC_r_W_m1) (combPTerm CN_W) Refl)
+
+-- | @zeta zeta ->* B@ (2 leaves).
+zetaBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisZeta) (basisCombTree BC_Zeta_B)) (combPTerm CN_B)
+zetaBRed = red_bci_B
+
+-- | @zeta (zeta (zeta zeta)) ->* C@ (4 leaves).
+zetaCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisZeta) (basisCombTree BC_Zeta_C)) (combPTerm CN_C)
+zetaCRed =
     pBetaStepsTrans
         (pBetaStepsAppR (pBetaStepsTrans (pBetaStepsAppR red_bci_B) red_bci_bB))
         red_bci_C
 
--- | @beta_BCI ((beta_BCI ((beta_BCI beta_BCI) (beta_BCI beta_BCI))) beta_BCI) ->* I@ (7 leaves).
-betaBCIIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_I)) (combPTerm CN_I)
-betaBCIIRed =
+-- | @zeta ((zeta ((zeta zeta) (zeta zeta))) zeta) ->* I@ (7 leaves).
+zetaIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisZeta) (basisCombTree BC_Zeta_I)) (combPTerm CN_I)
+zetaIRed =
     pBetaStepsTrans
         ( pBetaStepsAppR
             ( pBetaStepsTrans
@@ -496,27 +482,27 @@ betaBCIIRed =
         )
         red_bci_I
 
--- | @(beta_BCK (beta_BCK beta_BCK)) beta_BCK ->* I@ (4 leaves).
-betaBCKIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_I)) (combPTerm CN_I)
-betaBCKIRed =
+-- | @(kappa (kappa kappa)) kappa ->* I@ (4 leaves).
+kappaIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_I)) (combPTerm CN_I)
+kappaIRed =
     pBetaStepsTrans
         (pBetaStepsAppL (pBetaStepsTrans (pBetaStepsAppR red_bck_2) red_bck_b2))
         red_bck_I
 
--- | @((beta_BCK beta_BCK) (beta_BCK beta_BCK)) beta_BCK ->* K@ (5 leaves).
-betaBCKKRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_K)) (combPTerm CN_K)
-betaBCKKRed =
+-- | @((kappa kappa) (kappa kappa)) kappa ->* K@ (5 leaves).
+kappaKRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_K)) (combPTerm CN_K)
+kappaKRed =
     pBetaStepsTrans
         (pBetaStepsAppL (pBetaStepsTrans (pBetaStepsApp red_bck_2 red_bck_2) red_bck_22))
         red_bck_K
 
--- | @beta_BCK ((beta_BCK (beta_BCK beta_BCK)) beta_BCK) ->* C@ (5 leaves).
-betaBCKCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_C)) (combPTerm CN_C)
-betaBCKCRed = pBetaStepsTrans (pBetaStepsAppR betaBCKIRed) red_bck_C
+-- | @kappa ((kappa (kappa kappa)) kappa) ->* C@ (5 leaves).
+kappaCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_C)) (combPTerm CN_C)
+kappaCRed = pBetaStepsTrans (pBetaStepsAppR kappaIRed) red_bck_C
 
--- | @((beta_BCK beta_BCK) ((beta_BCK beta_BCK) beta_BCK)) beta_BCK ->* B@ (6 leaves).
-betaBCKBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_B)) (combPTerm CN_B)
-betaBCKBRed =
+-- | @((kappa kappa) ((kappa kappa) kappa)) kappa ->* B@ (6 leaves).
+kappaBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_B)) (combPTerm CN_B)
+kappaBRed =
     pBetaStepsTrans
         ( pBetaStepsAppL
             ( pBetaStepsTrans
@@ -526,72 +512,17 @@ betaBCKBRed =
         )
         red_bck_B
 
--- | @beta_BCIW (beta_BCIW ((beta_BCIW (beta_BCIW beta_BCIW)) beta_BCIW)) ->* W@ (6 leaves).
-betaBCIWWRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_W)) (combPTerm CN_W)
-betaBCIWWRed =
-    pBetaStepsTrans
-        ( pBetaStepsAppR
-            ( pBetaStepsTrans
-                ( pBetaStepsAppR
-                    ( pBetaStepsTrans
-                        (pBetaStepsAppL (pBetaStepsTrans (pBetaStepsAppR red_w_2) red_w_b2))
-                        red_w_b2b
-                    )
-                )
-                red_w_b_b2b
-            )
-        )
-        red_w_W
+-- | Rosser's @rho (rho rho) ->* T = \x y. y x@ (3 leaves).
+rhoTRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_T)) (interPTerm IC_r_b2)
+rhoTRed = pBetaStepsTrans (pBetaStepsAppR red_r_2) red_r_b2
 
--- | @beta_BCIW ((beta_BCIW ((beta_BCIW beta_BCIW) beta_BCIW)) beta_BCIW) ->* C@ (6 leaves).
-betaBCIWCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_C)) (combPTerm CN_C)
-betaBCIWCRed =
-    pBetaStepsTrans
-        ( pBetaStepsAppR
-            ( pBetaStepsTrans
-                ( pBetaStepsAppL
-                    ( pBetaStepsTrans
-                        (pBetaStepsAppR (pBetaStepsTrans (pBetaStepsAppL red_w_2) red_w_2b))
-                        red_w_b_2b
-                    )
-                )
-                red_w_b_2b_b
-            )
-        )
-        red_w_C
-
--- | @beta_BCIW (((beta_BCIW (beta_BCIW beta_BCIW)) (beta_BCIW beta_BCIW)) beta_BCIW) ->* B@ (7 leaves).
-betaBCIWBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_B)) (combPTerm CN_B)
-betaBCIWBRed =
-    pBetaStepsTrans
-        ( pBetaStepsAppR
-            ( pBetaStepsTrans
-                ( pBetaStepsAppL
-                    ( pBetaStepsTrans
-                        (pBetaStepsApp (pBetaStepsTrans (pBetaStepsAppR red_w_2) red_w_b2) red_w_2)
-                        red_w_b2_2
-                    )
-                )
-                red_w_b2_2_b
-            )
-        )
-        red_w_B
-
--- | @beta_BCIW ((beta_BCIW beta_BCIW) (W B)) ->* I@ (16 leaves expanded).
-betaBCIWIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_I)) (combPTerm CN_I)
-betaBCIWIRed =
-    pBetaStepsTrans
-        ( pBetaStepsAppR
-            ( pBetaStepsTrans
-                (pBetaStepsApp red_w_2 (pBetaStepsTrans (pBetaStepsApp betaBCIWWRed betaBCIWBRed) red_w_WB))
-                red_w_2_WB
-            )
-        )
-        red_w_I
+-- | Rosser's @rho (rho (rho rho)) ->* Q = \a b c. a (c b)@ (4 leaves).
+rhoQRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_Q)) (interPTerm IC_r_bb2)
+rhoQRed = pBetaStepsTrans (pBetaStepsAppR rhoTRed) red_r_bb2
 
 -- | Rosser's @rho (rho ((rho rho) (rho rho))) ->* I@ (6 leaves).
-rosserIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRosser) (basisCombTree BC_Rosser_I)) (combPTerm CN_I)
-rosserIRed =
+rhoIRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_I)) (combPTerm CN_I)
+rhoIRed =
     pBetaStepsTrans
         ( pBetaStepsAppR
             ( pBetaStepsTrans
@@ -602,8 +533,8 @@ rosserIRed =
         red_r_I
 
 -- | Rosser's @rho (rho ((rho (rho (rho rho))) rho)) ->* J@ (7 leaves).
-rosserJRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRosser) (basisCombTree BC_Rosser_J)) (combPTerm CN_J)
-rosserJRed =
+rhoJRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_J)) (combPTerm CN_J)
+rhoJRed =
     pBetaStepsTrans
         ( pBetaStepsAppR
             ( pBetaStepsTrans
@@ -623,8 +554,39 @@ rosserJRed =
         )
         red_r_J
 
+-- | Rosser's @R = J T ->* \a b c. b c a@ (10 leaves).
+rhoRRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_R)) (interPTerm IC_r_R)
+rhoRRed = pBetaStepsTrans (pBetaStepsApp rhoJRed rhoTRed) red_r_R
+
+-- | Rosser's @C = R R R ->* \a b c. a c b@ (30 leaves).
+rhoCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_C)) (combPTerm CN_C)
+rhoCRed = pBetaStepsTrans (pBetaStepsApp (pBetaStepsApp rhoRRed rhoRRed) rhoRRed) red_r_C
+
+-- | Rosser's @B = R (Q T) (J R) ->* \a b c. a (b c)@ (34 leaves).
+rhoBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_B)) (combPTerm CN_B)
+rhoBRed =
+    pBetaStepsTrans
+        ( pBetaStepsApp
+            (pBetaStepsApp rhoRRed (pBetaStepsApp rhoQRed rhoTRed))
+            (pBetaStepsApp rhoJRed rhoRRed)
+        )
+        red_r_B
+
+-- | Rosser's @W = B (R T) (B (R I) (C (B J T))) ->* \f x. f x x@ (152 leaves).
+rhoWRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_W)) (combPTerm CN_W)
+rhoWRed =
+    pBetaStepsTrans
+        ( pBetaStepsApp
+            (pBetaStepsApp rhoBRed (pBetaStepsApp rhoRRed rhoTRed))
+            ( pBetaStepsApp
+                (pBetaStepsApp rhoBRed (pBetaStepsApp rhoRRed rhoIRed))
+                (pBetaStepsApp rhoCRed (pBetaStepsApp (pBetaStepsApp rhoBRed rhoJRed) rhoTRed))
+            )
+        )
+        red_r_W
+
 --------------------------------------------------------------------------------
--- Part 4: Simple typability of beta_BCI & beta_BCK + Hindley inference soundness
+-- Part 4: Simple typability of zeta & kappa + Hindley inference soundness
 --------------------------------------------------------------------------------
 
 substAllEmpty :: foreach (s :: FSubst) -> AllEmpty g -> AllEmpty (substLinCtx s g)
@@ -766,11 +728,11 @@ emptySplitLin :: AllEmpty g -> SplitLin g g g
 emptySplitLin AENil = SLNil
 emptySplitLin (AECons ae) = SLNone (emptySplitLin ae)
 
--- | Polymorphic linear typing of @beta_BCI = \f. f C B I@ at its exact principal type.
-betaBCITyped ::
+-- | Polymorphic linear typing of @zeta = \f. f C B I@ at its exact principal type.
+zetaTyped ::
     HasNDBCI
         []
-        (basisLeaf BasisBCI)
+        (basisLeaf BasisZeta)
         ( FArr
             ( FArr
                 (FArr (FArr c1 (FArr c2 c3)) (FArr c2 (FArr c1 c3)))
@@ -781,7 +743,7 @@ betaBCITyped ::
             )
             r
         )
-betaBCITyped =
+zetaTyped =
     NDLamBCI
         ( NDAppBCI
             (SLLeft SLNil)
@@ -797,9 +759,9 @@ betaBCITyped =
             (ndILin (AECons AENil))
         )
 
--- | Closed linear typing of @beta_BCI@ at its canonical fresh-atom scheme 'basisScheme BasisBCI'.
-betaBCISchemeTyped :: HasNDBCI [] (basisLeaf BasisBCI) (basisScheme BasisBCI)
-betaBCISchemeTyped = betaBCITyped
+-- | Closed linear typing of @zeta@ at its canonical fresh-atom scheme 'basisScheme BasisZeta'.
+zetaSchemeTyped :: HasNDBCI [] (basisLeaf BasisZeta) (basisScheme BasisZeta)
+zetaSchemeTyped = zetaTyped
 
 -- | Polymorphic affine typing of @K* = \x y. y@ in an empty context.
 ndKStarAff :: HasNDBCK g (combPTerm CN_KStar) (FArr k1 (FArr k2 k2))
@@ -841,11 +803,11 @@ ndCAff ae =
             )
         )
 
--- | Polymorphic affine typing of @beta_BCK = \f. f K* B C@ at its exact principal type.
-betaBCKTyped ::
+-- | Polymorphic affine typing of @kappa = \f. f K* B C@ at its exact principal type.
+kappaTyped ::
     HasNDBCK
         []
-        (basisLeaf BasisBCK)
+        (basisLeaf BasisKappa)
         ( FArr
             ( FArr
                 (FArr k1 (FArr k2 k2))
@@ -856,7 +818,7 @@ betaBCKTyped ::
             )
             r
         )
-betaBCKTyped =
+kappaTyped =
     NDLamBCK
         ( NDAppBCK
             (SLLeft SLNil)
@@ -872,23 +834,23 @@ betaBCKTyped =
             (ndCAff (AECons AENil))
         )
 
--- | Closed affine typing of @beta_BCK@ at its canonical fresh-atom scheme 'basisScheme BasisBCK'.
-betaBCKSchemeTyped :: HasNDBCK [] (basisLeaf BasisBCK) (basisScheme BasisBCK)
-betaBCKSchemeTyped = betaBCKTyped
+-- | Closed affine typing of @kappa@ at its canonical fresh-atom scheme 'basisScheme BasisKappa'.
+kappaSchemeTyped :: HasNDBCK [] (basisLeaf BasisKappa) (basisScheme BasisKappa)
+kappaSchemeTyped = kappaTyped
 
-{- | Hindley (1989) soundness theorem for @beta_BCI@: every 'BetaTree' whose
+{- | Hindley (1989) soundness theorem for @zeta@: every 'BetaTree' whose
 iterated Condensed Detachment type inference succeeds is linearly well-typed
 ('HasNDBCI') in the empty context.
 -}
-inferBetaTreeBCISound ::
+inferZetaTreeSound ::
     foreach (t :: BetaTree) (ty :: Form) ->
-    inferBetaTree (basisScheme BasisBCI) t :~: Just ty ->
-    HasNDBCI [] (expandBetaTree (basisLeaf BasisBCI) t) ty
-inferBetaTreeBCISound BLeaf _ Refl = betaBCISchemeTyped
-inferBetaTreeBCISound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme BasisBCI) l) of
+    inferBetaTree (basisScheme BasisZeta) t :~: Just ty ->
+    HasNDBCI [] (expandBetaTree (basisLeaf BasisZeta) t) ty
+inferZetaTreeSound BLeaf _ Refl = zetaSchemeTyped
+inferZetaTreeSound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme BasisZeta) l) of
     Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
     Reveal (Just maj) eqL -> case eqL of
-        Refl -> case reveal (inferBetaTree (basisScheme BasisBCI) r) of
+        Refl -> case reveal (inferBetaTree (basisScheme BasisZeta) r) of
             Reveal Nothing eqR -> case eqR of Refl -> case eq of {}
             Reveal (Just minF) eqR -> case eqR of
                 Refl ->
@@ -896,23 +858,23 @@ inferBetaTreeBCISound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme
                         maj
                         minF
                         ty
-                        (inferBetaTreeBCISound l maj eqL)
-                        (inferBetaTreeBCISound r minF eqR)
+                        (inferZetaTreeSound l maj eqL)
+                        (inferZetaTreeSound r minF eqR)
                         eq
 
-{- | Hindley (1989) soundness theorem for @beta_BCK@: every 'BetaTree' whose
+{- | Hindley (1989) soundness theorem for @kappa@: every 'BetaTree' whose
 iterated Condensed Detachment type inference succeeds is affinely well-typed
 ('HasNDBCK') in the empty context.
 -}
-inferBetaTreeBCKSound ::
+inferKappaTreeSound ::
     foreach (t :: BetaTree) (ty :: Form) ->
-    inferBetaTree (basisScheme BasisBCK) t :~: Just ty ->
-    HasNDBCK [] (expandBetaTree (basisLeaf BasisBCK) t) ty
-inferBetaTreeBCKSound BLeaf _ Refl = betaBCKSchemeTyped
-inferBetaTreeBCKSound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme BasisBCK) l) of
+    inferBetaTree (basisScheme BasisKappa) t :~: Just ty ->
+    HasNDBCK [] (expandBetaTree (basisLeaf BasisKappa) t) ty
+inferKappaTreeSound BLeaf _ Refl = kappaSchemeTyped
+inferKappaTreeSound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme BasisKappa) l) of
     Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
     Reveal (Just maj) eqL -> case eqL of
-        Refl -> case reveal (inferBetaTree (basisScheme BasisBCK) r) of
+        Refl -> case reveal (inferBetaTree (basisScheme BasisKappa) r) of
             Reveal Nothing eqR -> case eqR of Refl -> case eq of {}
             Reveal (Just minF) eqR -> case eqR of
                 Refl ->
@@ -920,29 +882,29 @@ inferBetaTreeBCKSound (BApp l r) ty eq = case reveal (inferBetaTree (basisScheme
                         maj
                         minF
                         ty
-                        (inferBetaTreeBCKSound l maj eqL)
-                        (inferBetaTreeBCKSound r minF eqR)
+                        (inferKappaTreeSound l maj eqL)
+                        (inferKappaTreeSound r minF eqR)
                         eq
 
--- | Direct polymorphic linear typing of @B = beta_BCI beta_BCI@ at its exact principal type.
-bciBTyped ::
+-- | Direct polymorphic linear typing of @B = zeta zeta@ at its exact principal type.
+zetaBTyped ::
     HasNDBCI
         []
-        (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_B))
+        (expandBetaTree (basisLeaf BasisZeta) (basisCombTree BC_Zeta_B))
         (FArr (FArr a0 a1) (FArr (FArr a2 a0) (FArr a2 a1)))
-bciBTyped = NDAppBCI SLNil betaBCITyped betaBCITyped
+zetaBTyped = NDAppBCI SLNil zetaTyped zetaTyped
 
--- | Direct polymorphic affine typing of @I = (beta_BCK (beta_BCK beta_BCK)) beta_BCK@ at @a -> a@.
-bckITyped ::
+-- | Direct polymorphic affine typing of @I = (kappa (kappa kappa)) kappa@ at @a -> a@.
+kappaITyped ::
     HasNDBCK
         []
-        (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_I))
+        (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_I))
         (FArr a0 a0)
-bckITyped =
+kappaITyped =
     NDAppBCK
         SLNil
-        (NDAppBCK SLNil betaBCKTyped (NDAppBCK SLNil betaBCKTyped betaBCKTyped))
-        betaBCKTyped
+        (NDAppBCK SLNil kappaTyped (NDAppBCK SLNil kappaTyped kappaTyped))
+        kappaTyped
 
 --------------------------------------------------------------------------------
 -- Part 5: Untypability contrast for Barker's Iota (iota iota has no simple type)
@@ -1142,33 +1104,33 @@ betaBitsRoundTrip t =
             Refl -> case decodeBetaAtFuel t [] (sizeTree t) (leRefl (sizeTree t)) of
                 Refl -> Refl
 
--- | Compilation simulation for linear @BCI@ proofs into @beta_BCI@ one-point trees.
-compileBCISim ::
+-- | Compilation simulation for linear @BCI@ proofs into @zeta@ one-point trees.
+compileZetaSim ::
     HilbertBCI [] e a ->
-    PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (compileBCIToBeta e)) (htermToPTerm e)
-compileBCISim (HVarBCI sv) = case sv of {}
-compileBCISim (HBBCI AENil) = betaBCIBRed
-compileBCISim (HCBCI AENil) = betaBCICRed
-compileBCISim (HIBCI AENil) = betaBCIIRed
-compileBCISim (HAppBCI SLNil hf ha) = pBetaStepsApp (compileBCISim hf) (compileBCISim ha)
+    PBetaStepsTo (expandBetaTree (basisLeaf BasisZeta) (compileBCIToZeta e)) (htermToPTerm e)
+compileZetaSim (HVarBCI sv) = case sv of {}
+compileZetaSim (HBBCI AENil) = zetaBRed
+compileZetaSim (HCBCI AENil) = zetaCRed
+compileZetaSim (HIBCI AENil) = zetaIRed
+compileZetaSim (HAppBCI SLNil hf ha) = pBetaStepsApp (compileZetaSim hf) (compileZetaSim ha)
 
--- | Compilation simulation for affine @BCK@ proofs into @beta_BCK@ one-point trees.
-compileBCKSim ::
+-- | Compilation simulation for affine @BCK@ proofs into @kappa@ one-point trees.
+compileKappaSim ::
     HilbertBCK [] e a ->
-    PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (compileBCKToBeta e)) (htermToPTerm e)
-compileBCKSim (HVarBCK av) = case av of {}
-compileBCKSim HBBCK = betaBCKBRed
-compileBCKSim HCBCK = betaBCKCRed
-compileBCKSim HKBCK = betaBCKKRed
-compileBCKSim (HAppBCK SLNil hf ha) = pBetaStepsApp (compileBCKSim hf) (compileBCKSim ha)
+    PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (compileBCKToKappa e)) (htermToPTerm e)
+compileKappaSim (HVarBCK av) = case av of {}
+compileKappaSim HBBCK = kappaBRed
+compileKappaSim HCBCK = kappaCRed
+compileKappaSim HKBCK = kappaKRed
+compileKappaSim (HAppBCK SLNil hf ha) = pBetaStepsApp (compileKappaSim hf) (compileKappaSim ha)
 
--- | Compilation simulation for relevant @BCIW@ proofs into @beta_BCIW@ one-point trees.
-compileBCIWSim ::
+-- | Compilation simulation for relevant @BCIW@ proofs into Rosser @rho@ one-point trees.
+compileRhoSim ::
     HilbertBCIW [] e a ->
-    PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (compileBCIWToBeta e)) (htermToPTerm e)
-compileBCIWSim (HVarBCIW sv) = case sv of {}
-compileBCIWSim (HBBCIW AENil) = betaBCIWBRed
-compileBCIWSim (HCBCIW AENil) = betaBCIWCRed
-compileBCIWSim (HIBCIW AENil) = betaBCIWIRed
-compileBCIWSim (HWBCIW AENil) = betaBCIWWRed
-compileBCIWSim (HAppBCIW SRNil hf ha) = pBetaStepsApp (compileBCIWSim hf) (compileBCIWSim ha)
+    PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (compileBCIWToRho e)) (htermToPTerm e)
+compileRhoSim (HVarBCIW sv) = case sv of {}
+compileRhoSim (HBBCIW AENil) = rhoBRed
+compileRhoSim (HCBCIW AENil) = rhoCRed
+compileRhoSim (HIBCIW AENil) = rhoIRed
+compileRhoSim (HWBCIW AENil) = rhoWRed
+compileRhoSim (HAppBCIW SRNil hf ha) = pBetaStepsApp (compileRhoSim hf) (compileRhoSim ha)

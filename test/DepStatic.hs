@@ -111,9 +111,9 @@ module DepStatic (
     depDerivCoAbsurd (..),
     depLiftTAbsurd (..),
     depLiftTTLam (..),
-    depBetaBCIBRed (..),
-    depBetaBCKCRed (..),
-    depBetaBCIWWRed (..),
+    depZetaBRed (..),
+    depKappaCRed (..),
+    depRhoWRed (..),
     depIotaIotaUntypable (..),
     depYTrompBitLen (..),
     depBLCRoundTripYTromp (..),
@@ -207,7 +207,7 @@ import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
-import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, betaBCIBRed, betaBCIWWRed, betaBCKCRed, iotaIotaUntypable)
+import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, iotaIotaUntypable, kappaCRed, rhoWRed, zetaBRed)
 import DHCore.Dep.Hilbert.Syntax (Form (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Linear (
@@ -1678,17 +1678,17 @@ depLiftTTLam =
             (LTAbsurd (Is (TVar (Succ Zero))) (Is (CoVar (Succ (Succ Zero)))) (KVarT (EThere EHere)) (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
         )
 
--- | Compile-time pure-beta derivation of @B = beta_BCI beta_BCI@.
-depBetaBCIBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_B)) (combPTerm CN_B)
-depBetaBCIBRed = betaBCIBRed
+-- | Compile-time pure-beta derivation of @B = zeta zeta@.
+depZetaBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisZeta) (basisCombTree BC_Zeta_B)) (combPTerm CN_B)
+depZetaBRed = zetaBRed
 
--- | Compile-time pure-beta derivation of @C@ in @beta_BCK@.
-depBetaBCKCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_C)) (combPTerm CN_C)
-depBetaBCKCRed = betaBCKCRed
+-- | Compile-time pure-beta derivation of @C@ in @kappa@.
+depKappaCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisKappa) (basisCombTree BC_Kappa_C)) (combPTerm CN_C)
+depKappaCRed = kappaCRed
 
--- | Compile-time pure-beta derivation of @W@ in @beta_BCIW@.
-depBetaBCIWWRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_W)) (combPTerm CN_W)
-depBetaBCIWWRed = betaBCIWWRed
+-- | Compile-time pure-beta derivation of @W@ in Rosser's @rho@.
+depRhoWRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisRho) (basisCombTree BC_Rho_W)) (combPTerm CN_W)
+depRhoWRed = rhoWRed
 
 -- | Compile-time untypability witness for Barker's @iota iota@ in intuitionistic ND.
 depIotaIotaUntypable ::

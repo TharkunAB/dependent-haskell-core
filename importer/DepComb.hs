@@ -178,7 +178,7 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|beta-bci|beta-bck|beta-bciw|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
@@ -761,17 +761,17 @@ main = do
                     _ -> do
                         bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
                         writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
-                CertBetaBCI -> do
+                CertZeta -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCI bt)
+                    (bits, _) <- either die pure (lowerToOnePointBits CertZeta bt)
                     writeOutput (optOutput opts) (bits ++ "\n")
-                CertBetaBCK -> do
+                CertKappa -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCK bt)
+                    (bits, _) <- either die pure (lowerToOnePointBits CertKappa bt)
                     writeOutput (optOutput opts) (bits ++ "\n")
-                CertBetaBCIW -> do
+                CertRho -> do
                     bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
-                    (bits, _) <- either die pure (lowerToOnePointBits CertBetaBCIW bt)
+                    (bits, _) <- either die pure (lowerToOnePointBits CertRho bt)
                     writeOutput (optOutput opts) (bits ++ "\n")
                 CertSystemT -> do
                     bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))

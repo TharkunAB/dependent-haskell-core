@@ -1970,6 +1970,20 @@ the generated modules retire in three stages:
   `scripts/GenDep/Indexed.hs`, `scripts/GenDep/Syntax.hs`, and
   `scripts/gen-dep.hs` (zero generated modules left in the repository).
 
+## Slice 12: Substructural Hilbert certificates, BLC, and real proof exporters
+
+**Status: Track 1 done; real proof exporters planned.**
+
+Track 1 (`DHCore.Dep.Hilbert.{Syntax,Bracket,Detachment,BetaSyntax,LinearBasis,SystemT,CertSyntax,Cert,LFSyntax,LF}`, `DHCore.Dep.Comb.{BLCSyntax,BLC}`, `importer/DHCoreHost/BLC.hs`, `importer/DepComb.hs`) mechanizes the 4-corner substructural square (`ζ` = `BCI`, `κ` = `BCK`, Rosser `ρ` = `BCIW` / `{I, J}`, default Barker `ι` = `BCIWK` / `{S, K}`), Robinson unification and Hindley–Meredith Condensed Detachment, Gödel System T hereditary normalization and embeddings, verified Tromp BLC (`25`-bit `Y_Tromp` + proved-sound `optLamIter`/`hoistDup`), flat-step Hilbert/MM0 and compact LF/$\lambda\Pi$-modulo proof checkers, and the GHC-free `dhcore-comb --cert=...` selector (keeping Barker `ι` as the default).
+
+### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
+
+Translate verified `DHCore.Dep.Logical` terms (fixpoint-free total functions and strictly-positive inductive eliminators) into Gödel System T combinator terms (`DHCore.Dep.Hilbert.BetaSyntax.TTerm`), with a machine-checked soundness/adequacy theorem relating `DHCore.Dep.Logical.NbE` evaluation to `DHCore.Dep.Hilbert.SystemT.evalSysT` / `evalNumeralCert`, and wire the certified lowering directly into `dhcore-comb --cert=system-t`.
+
+### Slice 12b: Real `.ohs` / `HasType -> LF` and `Hilbert` proof-certificate exporter
+
+Translate checked `.ohs` typing derivations (`DHCore.Dep.Typing.HasType` / `CheckedDefs`) directly into compact LF/$\lambda\Pi$-modulo proof objects (`DHCore.Dep.Hilbert.LFSyntax.LFObj`) — and implicational sub-derivations into flat-step Hilbert/MM0 DAG certificates (`DHCore.Dep.Hilbert.CertSyntax.HilbertCert`) — verified live by `checkLFObj` and `checkHilbertCert` in `dhcore-comb --cert=lf` and `--cert=hilbert`.
+
 ## Compiler limitations that shape the design
 
 All earlier certification, GADT, and sorted-descriptor repros

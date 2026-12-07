@@ -15,8 +15,8 @@ flat-step Hilbert / MM0-style proof certificates ("DHCore.Dep.Hilbert.CertSyntax
   * Exact bit-length measures ('natBitLenExact', 'formBitLenExact',
     'fsubstBitLenExact', 'stepBitLenExact', 'certBitLenExact') and lossless
     prefix-free round-trip ('certBitsRoundTrip').
-  * Example compact Condensed Detachment certificates ('certIdentitySK',
-    'certComposeBCI', 'certSelfBootstrapDemo') verified inside the kernel.
+  * Example compact Condensed Detachment certificates ('certIdentityBCI',
+    'certIdentitySK', 'certComposeBB_BCI') verified inside the kernel.
 
 See Note [Verified flat-step proof certificates and DAG sharing].
 -}

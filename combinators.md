@@ -488,21 +488,21 @@ Implicational natural deduction and Hilbert combinators form an exact 4-corner
 inclusion diamond indexed by variable multiplicity:
 
 ```text
-                BCI  (= 1, linear: {B, C, I})
-               /                             \
-              ▼                               ▼
-  BCK  (<= 1, affine: {B, C, K})     BCIW  (>= 1, relevant R_->: {B, C, I, W})
-               \                             /
-                ▼                           ▼
-                SK  (>= 0, intuitionistic: {S, K})
+                ζ = BCI  (= 1, linear: {B, C, I})
+                /                               \
+               ▼                                 ▼
+  κ = BCK (<= 1, affine: {B, C, K})     ρ = BCIW / {I, J} (>= 1, relevant λI)
+                \                               /
+                 ▼                             ▼
+                ι = BCIWK / {S, K} (>= 0, intuitionistic: BCKW = SK)
 ```
 
-| Corner | Variable use | Combinator basis | Structural rules | Deduction Theorem & Erasure |
-| --- | --- | --- | --- | --- |
-| `BCI` | Exactly once (`= 1`) | `{B, C, I}` | Exchange only | `deductionBCI`, `ndToHilbertBCI`, `eraseHilbertBCI` |
-| `BCK` | At most once (`<= 1`) | `{B, C, K}` (`I = C K K`) | Exchange + Weakening | `deductionBCK`, `ndToHilbertBCK`, `eraseHilbertBCK` |
-| `BCIW` | At least once (`>= 1`, Church $\lambda I$) | `{B, C, I, W}` (zero `K`) | Exchange + Contraction | `deductionBCIW`, `ndToHilbertBCIW`, `eraseHilbertBCIW` |
-| `SK` | Unrestricted (`>= 0`) | `{S, K}` | Exchange + Weakening + Contraction | `deductionSK`, `ndToHilbertSK`, `eraseHilbertSK` |
+| Corner | One-point basis | Variable use | Combinator basis | Structural rules | Deduction Theorem & Erasure |
+| --- | --- | --- | --- | --- | --- |
+| `BCI` | `ζ` (`--cert=zeta`, `bci`) | Exactly once (`= 1`) | `{B, C, I}` | Exchange only | `deductionBCI`, `ndToHilbertBCI`, `eraseHilbertBCI` |
+| `BCK` | `κ` (`--cert=kappa`, `bck`) | At most once (`<= 1`) | `{B, C, K}` (`I = C K K`) | Exchange + Weakening | `deductionBCK`, `ndToHilbertBCK`, `eraseHilbertBCK` |
+| `BCIW` / `{I, J}` | Rosser `ρ` (`--cert=rho`, `rosser`, `bciw`, `ij`) | At least once (`>= 1`, Church $\lambda I$) | `{I, J}` $\equiv$ `{B, C, I, W}` (zero `K`) | Exchange + Contraction | `deductionBCIW`, `ndToHilbertBCIW`, `eraseHilbertBCIW` |
+| `BCIWK` / `{S, K}` | Barker `ι` (**DEFAULT**, `--cert=iota`, `bciwk`, `sk`) | Unrestricted (`>= 0`) | `{S, K}` $\equiv$ `BCKW` $\equiv$ `BCIWK` | Exchange + Weakening + Contraction | `deductionSK`, `ndToHilbertSK`, `eraseHilbertSK` |
 
 Every constructive Deduction Theorem compiles resource-indexed natural deduction
 to a typed Hilbert combinator derivation. Diamond embeddings (`bciToBCK`,
@@ -513,25 +513,36 @@ unification soundness, idempotent MGU principality, occurs-check refutation,
 variable-elimination completeness, and Hindley–Meredith Condensed Detachment
 (Rule D: `condensedDetachSound`, `condensedDetachPrincipal`).
 
-### 7.2 Pure-$\beta$ single-combinator (one-point) bases and the Hindley typability contrast (`DHCore.Dep.Hilbert.LinearBasis`)
+### 7.2 Pure-$\beta$ single-combinator (one-point) bases (`ζ / κ / ρ / ι`) and the Hindley typability contrast (`DHCore.Dep.Hilbert.LinearBasis`)
 
-Every corner of the substructural square admits a verified single-combinator
-basis whose generated combinators reduce in exact pure-$\beta$ normal form
-(all 13 normal-form reductions are machine-checked in `LinearBasis.hs`):
+Each corner of the 4-corner substructural square has one canonical
+single-combinator basis whose derived combinators reduce to exact pure-$\beta$
+normal form without any $\eta$-axiom (all 15 normal-form reductions are
+machine-checked in `LinearBasis.hs`):
 
-| Basis | Single generator | Generated combinators (leaf counts) | Simple typability |
+| Corner / Basis | Single generator | Generated combinators (leaf counts) | Typability & properties |
 | --- | --- | --- | --- |
-| `β_BCI` (`--cert=beta-bci`) | `λf. f C B I` | `B` (2), `C` (4), `I` (7) | Linearly typable (`betaBCITyped`, `inferBetaTreeBCISound` types `B, C, I`) |
-| `β_BCK` (`--cert=beta-bck`) | `λf. f K* B C` | `I` (4), `K` (5), `C` (5), `B` (6) | Affinely typable (`betaBCKTyped`, `inferBetaTreeBCKSound` types `I, K, C, B`) |
-| `β_BCIW` (`--cert=beta-bciw`) | `λf. f W I B C` | `W` (6), `C` (6), `B` (7), `I` (16) | Relevant $\lambda I$, zero `K` weakening |
-| Rosser `ρ` (1935) | `λf. f J I I` | `I` (6), `J` (7) | Classical $\lambda I$ basis (`J = λabcd. ab(adc)`) |
-| Barker `ι` (**DEFAULT**, `--cert=iota`) | `λf. f S K` | `I` (2), `K` (4), `S` (5) | **Untypable self-application**: `iotaIotaUntypable` refutes `HasNDSK [] (ι ι) a` via an occurs-check contradiction on `sizeForm` |
+| `ζ` = `BCI` (`--cert=zeta`, `bci`) | `λf. f C B I` | `B` (2), `C` (4), `I` (7) | Linearly typable (`zetaTyped`, `inferZetaTreeSound` types `B, C, I`), untyped SN |
+| `κ` = `BCK` (`--cert=kappa`, `bck`) | `λf. f K* B C` | `I` (4), `K` (5), `C` (5), `B` (6) | Affinely typable (`kappaTyped`, `inferKappaTreeSound` types `I, K, C, B`), untyped SN |
+| Rosser `ρ` = `BCIW` / `{I, J}` (`--cert=rho`, `rosser`, `bciw`, `ij`) | `λf. f J I I` | `T` (3), `Q` (4), `I` (6), `J` (7), `R=JT` (10), `C=RRR` (30), `B=R(QT)(JR)` (34), `W` (152) | Relevant $\lambda I$, zero `K` weakening (`{I, J} ≡ {B, C, I, W}`, includes `Y_Tromp`, `WN ⇔ SN`) |
+| Barker `ι` = `BCIWK` / `{S, K}` (**DEFAULT**, `--cert=iota`, `bciwk`, `sk`) | `λf. f S K` | `I` (2), `K` (4), `S` (5) | **Untypable self-application**: `iotaIotaUntypable` refutes `HasNDSK [] (ι ι) a` via an occurs-check contradiction on `sizeForm` |
+
+For the relevant ($\lambda I$, `>= 1`) corner, Rosser's `{I, J}` and
+`{B, C, I, W}` generate the exact same combinator algebra (Rosser 1935;
+Curry & Feys 1958). `LinearBasis.hs` proves exact pure-$\beta$ normal-form
+derivations for `T`, `Q`, `I`, `J`, `R`, `C`, `B`, and `W` directly from
+`ρ = λf. f J I I` and compiles every `HilbertBCIW` proof term into a Rosser
+`ρ` binary tree (`compileBCIWToRho`, `compileRhoSim`). Because Tromp's
+`Y_Tromp = λf. (λx. x x) (λx. f (x x))` uses `f` once and each `x` twice
+with zero `K` weakening, `Y_Tromp` belongs to the relevant $\lambda I$
+fragment (`CTierBCIW`) and lowers directly into Rosser `ρ`, while strongly-normalizing
+`ζ` (`BCI`) and `κ` (`BCK`) reject it.
 
 Unlike `ι ι`, which cannot receive any simple type in intuitionistic logic
-(`iotaIotaUntypable`), every tree over `β_BCI` or `β_BCK` whose Hindley (1989)
+(`iotaIotaUntypable`), every tree over `ζ` or `κ` whose Hindley (1989)
 iterated Condensed Detachment type inference succeeds carries a machine-checked
-linear or affine natural-deduction proof (`inferBetaTreeBCISound`,
-`inferBetaTreeBCKSound`).
+linear or affine natural-deduction proof (`inferZetaTreeSound`,
+`inferKappaTreeSound`).
 
 ### 7.3 Two-tier strongly-normalizing target for `DHCore.Dep.Logical`: Gödel System T (`DHCore.Dep.Hilbert.SystemT`)
 
@@ -595,18 +606,18 @@ without combinator-abstraction blowup: `00` for `λ`, `01` for application, and
 `dhcore-comb` keeps **`--cert=iota` as the default** and remains 100% GHC-free
 (verified via `ldd`):
 
-| Flag | Target | Properties |
+| Flag (and synonyms) | Target | Scope & properties |
 | --- | --- | --- |
-| `--cert=iota` (**DEFAULT**) | Barker `ι` (raw / `--wrap halt` / `--wrap total`) + `.comb` | 1-combinator universal basis, 1-rule evaluator |
-| `--cert=blc` | Tromp BLC (25-bit `Y_Tromp`) | Direct de Bruijn bit stream, verified round-trip + `evalBLC` |
-| `--cert=blc-opt` | Optimized Tromp BLC (`optLamIter 4` + `hoistDup`) | Proved-sound dead/linear contraction + duplicate hoisting |
-| `--cert=beta-bci` | Linear one-point `β_BCI = λf. f C B I` | Linear (`= 1`) prefix bit-code, simply typable |
-| `--cert=beta-bck` | Affine one-point `β_BCK = λf. f K* B C` | Affine (`<= 1`) prefix bit-code, simply typable |
-| `--cert=beta-bciw` | Relevant one-point `β_BCIW = λf. f W I B C` | Relevant (`>= 1`, zero `K`) prefix bit-code |
-| `--cert=system-t` | Gödel System T (`S, K, Z, Succ, Rec`) | Strongly normalizing, no general fixpoint `Y` |
-| `--cert=hilbert` | Flat-step Hilbert / MM0 DAG certificate | Linear-time `checkHilbertCert` + prefix bit-code |
-| `--cert=lf` | Compact $\lambda\Pi$ / LF certificate | Bidirectional `checkLFObj` with explicit $\beta$/rewrite witnesses |
-| `--cert=auto` | Stratified mix-and-match per-binding selector | Classifies each binding to strongest tier (`β_BCI` → `β_BCK` → `β_BCIW` → `SystemT` → `BLC-opt` / `ι`) |
+| `--cert=iota` (**DEFAULT**; `bciwk`, `sk`) | Barker `ι` (`BCIWK` / `{S, K}`, raw / `--wrap halt` / `--wrap total`) + `.comb` | Lowers actual `.ohs` term; 1-combinator universal basis, 1-rule evaluator |
+| `--cert=blc` | Tromp BLC (25-bit `Y_Tromp`) | Lowers actual `.ohs` term; direct de Bruijn bit stream, verified round-trip + `evalBLC` |
+| `--cert=blc-opt` | Optimized Tromp BLC (`optLamIter 4` + `hoistDup`) | Lowers actual `.ohs` term; proved-sound dead/linear contraction + duplicate hoisting |
+| `--cert=zeta` (`bci`) | Linear one-point `ζ = λf. f C B I` (`BCI`, `= 1`) | Lowers actual `.ohs` term (fails closed outside linear `= 1`, rejects `Y_Tromp`); simply typable, SN |
+| `--cert=kappa` (`bck`) | Affine one-point `κ = λf. f K* B C` (`BCK`, `<= 1`) | Lowers actual `.ohs` term (fails closed outside affine `<= 1`, rejects `Y_Tromp`); simply typable, SN |
+| `--cert=rho` (`rosser`, `bciw`, `ij`) | Rosser one-point `ρ = λf. f J I I` (`BCIW` / `{I, J}`, `>= 1`) | Lowers actual `.ohs` term (fails closed on `K` weakening; accepts relevant `Y_Tromp`) |
+| `--cert=system-t` | Gödel System T (`S, K, Z, Succ, Rec`) | Classifies `.ohs` term & runs verified kernel System T evaluator (full `LogicalHasType -> SystemT` compiler planned in `PLAN.md`) |
+| `--cert=hilbert` | Flat-step Hilbert / MM0 DAG certificate | Classifies `.ohs` term & verifies kernel Hilbert/CD format certificates (full `HasType -> Hilbert` exporter planned in `PLAN.md`) |
+| `--cert=lf` | Compact $\lambda\Pi$ / LF certificate | Reports `.ohs` `BLC-opt` witness & verifies kernel LF format certificates (full `.ohs` `HasType -> LF` exporter planned in `PLAN.md`) |
+| `--cert=auto` | Stratified mix-and-match per-binding selector | Classifies each `.ohs` binding to strongest tier (`ζ` → `κ` → `ρ` → `BLC-opt` / default `ι`) |
 
 ### 7.7 Exact measured bit-size comparison (`BLC` vs `BLC-opt` vs Barker `ι` vs MicroHs `.comb`)
 

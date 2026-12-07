@@ -106,10 +106,10 @@ Total proofs in "DHCore.Dep.Logical" (binary-tree accessibility, structural
 recursion, and logical-relation normalization arguments) and linear/affine
 proofs separate naturally into two strongly-normalizing combinator tiers:
 
-  1. Untyped-SN tier (@beta_BCI@, @beta_BCK@ in "DHCore.Dep.Hilbert.LinearBasis"):
+  1. Untyped-SN tier (@zeta@ = @BCI@, @kappa@ = @BCK@ in "DHCore.Dep.Hilbert.LinearBasis"):
      every linear (@= 1@) or affine (@<= 1@) combinator expression reduces to a
      unique normal form even BEFORE typing (strong normalization holds for the
-     untyped combinator trees themselves, because @beta_BCI@ and @beta_BCK@
+     untyped combinator trees themselves, because @zeta@ and @kappa@
      are simply typable with zero @S@/@W@ contraction).
   2. Typed-SN tier ('HasSysT' in this module): duplicating and structurally
      recursive proofs require @S@ (contraction) plus primitive recursion 'TRec',
@@ -139,11 +139,11 @@ denominator. The stratified certificate classifier ('CertTier' in
 "DHCore.Dep.Hilbert.BetaSyntax") assigns each closed binding to the strongest
 tier it inhabits:
 
-  * Linear (@= 1@, no fix) -> @beta_BCI@ ('CTierBCI')
-  * Affine (@<= 1@, no fix) -> @beta_BCK@ ('CTierBCK')
+  * Linear (@= 1@, no fix) -> @zeta@ ('CTierBCI')
+  * Affine (@<= 1@, no fix) -> @kappa@ ('CTierBCK')
   * Total duplicating / structural recursion -> System T ('CTierSystemT')
-  * Relevant (@>= 1@, no @K@) -> @beta_BCIW@ ('CTierBCIW')
-  * General Core (@EFix@ + @K@ + @S@) -> Barker Iota [default] or BLC ('CTierSK')
+  * Relevant (@>= 1@, no @K@) -> Rosser @rho@ ('CTierBCIW')
+  * General Core (@EFix@ + @K@ + @S@, @BCIWK@) -> Barker Iota @iota@ [default] or BLC ('CTierSK')
 
 All lattice arrows ('embedBCItoBCK', 'embedBCItoBCIW', 'embedBCKtoSK',
 'embedBCIWtoSK', 'embedSystemTtoLam', 'embedSystemTtoMhs', 'embedSystemTtoSK',

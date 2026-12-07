@@ -14,8 +14,8 @@ Calculus (BLC) backend:
     and sound erasure into 'InBasis'.
   * Robinson unification soundness, idempotent MGU principality, occurs-check
     refutation, and Hindley-Meredith Condensed Detachment (Rule D).
-  * All 13 pure-beta one-point basis derivations (@beta_BCI@, @beta_BCK@,
-    @beta_BCIW@, Rosser @rho@), Hindley (1989) Condensed Detachment type
+  * All 15 pure-beta one-point basis derivations (@zeta@, @kappa@, Rosser
+    @rho@ = @BCIW@ / @{I, J}@), Hindley (1989) Condensed Detachment type
     inference on all 7 linear/affine combinators, constructive untypability
     of Barker's @iota iota@, prefix bit-code round-trip, and compilation
     simulations.
@@ -78,9 +78,9 @@ import DHCore.Dep.Hilbert.BetaSyntax (
     basisLeaf,
     basisScheme,
     classifyHTerm,
-    compileBCIToBeta,
-    compileBCIWToBeta,
-    compileBCKToBeta,
+    compileBCIToZeta,
+    compileBCIWToRho,
+    compileBCKToKappa,
     decodeBetaBits,
     encodeBetaBits,
     inferBetaTree,
@@ -157,28 +157,30 @@ import DHCore.Dep.Hilbert.LF (
 import DHCore.Dep.Hilbert.LFSyntax (LFFam, LFObj (..), LFSig, checkLFObj)
 import DHCore.Dep.Hilbert.LinearBasis (
     PBetaStepsTo (..),
-    bciBTyped,
-    bckITyped,
-    betaBCIBRed,
-    betaBCICRed,
-    betaBCIIRed,
-    betaBCIWBRed,
-    betaBCIWCRed,
-    betaBCIWIRed,
-    betaBCIWWRed,
-    betaBCKBRed,
-    betaBCKCRed,
-    betaBCKIRed,
-    betaBCKKRed,
     betaBitsRoundTrip,
-    compileBCISim,
-    compileBCIWSim,
-    compileBCKSim,
-    inferBetaTreeBCISound,
-    inferBetaTreeBCKSound,
+    compileKappaSim,
+    compileRhoSim,
+    compileZetaSim,
+    inferKappaTreeSound,
+    inferZetaTreeSound,
     iotaIotaUntypable,
-    rosserIRed,
-    rosserJRed,
+    kappaBRed,
+    kappaCRed,
+    kappaIRed,
+    kappaITyped,
+    kappaKRed,
+    rhoBRed,
+    rhoCRed,
+    rhoIRed,
+    rhoJRed,
+    rhoQRed,
+    rhoRRed,
+    rhoTRed,
+    rhoWRed,
+    zetaBRed,
+    zetaBTyped,
+    zetaCRed,
+    zetaIRed,
  )
 import DHCore.Dep.Hilbert.Syntax (
     FSubst (..),
@@ -321,7 +323,7 @@ testFourCornerDeductionAndErasure =
                             SomeHilbertSK _ h1sk -> inBasisNodes (eraseHilbertSK h1sk) > 0
                     okBCIWIncl = case bciwToSK (bciToBCIW h1) of
                         SomeHilbertSK _ h1sk -> inBasisNodes (eraseHilbertSK h1sk) > 0
-                    sim1 = compileBCISim h1
+                    sim1 = compileZetaSim h1
                  in inBasisNodes ib1 > 0
                         && okBCKIncl
                         && okBCIWIncl
@@ -331,7 +333,7 @@ testFourCornerDeductionAndErasure =
             SomeHilbertBCK (Is eK) hk ->
                 let ibK = eraseHilbertBCK hk
                     _ndBack = hilbertToNDBCK LSNil hk
-                    simK = compileBCKSim hk
+                    simK = compileKappaSim hk
                  in inBasisNodes ibK > 0
                         && pStepsLen simK >= 0
                         && classifyHTerm eK == CTierBCK
@@ -339,7 +341,7 @@ testFourCornerDeductionAndErasure =
             SomeHilbertBCIW (Is eW) hw ->
                 let ibW = eraseHilbertBCIW hw
                     _ndBack = hilbertToNDBCIW hw
-                    simW = compileBCIWSim hw
+                    simW = compileRhoSim hw
                  in inBasisNodes ibW > 0
                         && pStepsLen simW >= 0
                         && classifyHTerm eW == CTierBCIW
@@ -413,15 +415,15 @@ testUnificationAndDetachment =
 -- Part 3: Pure-beta one-point bases, Hindley inference, and iota untypability
 --------------------------------------------------------------------------------
 
-checkInferBCI :: foreach (bc :: BasisComb) -> Bool
-checkInferBCI bc = case reveal (inferBetaTree (basisScheme BasisBCI) (basisCombTree bc)) of
-    Reveal (Just ty) eq -> case inferBetaTreeBCISound (basisCombTree bc) ty eq of
+checkInferZeta :: foreach (bc :: BasisComb) -> Bool
+checkInferZeta bc = case reveal (inferBetaTree (basisScheme BasisZeta) (basisCombTree bc)) of
+    Reveal (Just ty) eq -> case inferZetaTreeSound (basisCombTree bc) ty eq of
         _ -> True
     Reveal Nothing _ -> False
 
-checkInferBCK :: foreach (bc :: BasisComb) -> Bool
-checkInferBCK bc = case reveal (inferBetaTree (basisScheme BasisBCK) (basisCombTree bc)) of
-    Reveal (Just ty) eq -> case inferBetaTreeBCKSound (basisCombTree bc) ty eq of
+checkInferKappa :: foreach (bc :: BasisComb) -> Bool
+checkInferKappa bc = case reveal (inferBetaTree (basisScheme BasisKappa) (basisCombTree bc)) of
+    Reveal (Just ty) eq -> case inferKappaTreeSound (basisCombTree bc) ty eq of
         _ -> True
     Reveal Nothing _ -> False
 
@@ -431,37 +433,39 @@ checkBetaRoundTrip t = case betaBitsRoundTrip t of
 
 testOnePointBasesAndTypability :: Bool
 testOnePointBasesAndTypability =
-    let all13Red =
-            pStepsLen betaBCIBRed > 0
-                && pStepsLen betaBCICRed > 0
-                && pStepsLen betaBCIIRed > 0
-                && pStepsLen betaBCKIRed > 0
-                && pStepsLen betaBCKKRed > 0
-                && pStepsLen betaBCKCRed > 0
-                && pStepsLen betaBCKBRed > 0
-                && pStepsLen betaBCIWWRed > 0
-                && pStepsLen betaBCIWCRed > 0
-                && pStepsLen betaBCIWBRed > 0
-                && pStepsLen betaBCIWIRed > 0
-                && pStepsLen rosserIRed > 0
-                && pStepsLen rosserJRed > 0
+    let all15Red =
+            pStepsLen zetaBRed > 0
+                && pStepsLen zetaCRed > 0
+                && pStepsLen zetaIRed > 0
+                && pStepsLen kappaIRed > 0
+                && pStepsLen kappaKRed > 0
+                && pStepsLen kappaCRed > 0
+                && pStepsLen kappaBRed > 0
+                && pStepsLen rhoTRed > 0
+                && pStepsLen rhoQRed > 0
+                && pStepsLen rhoIRed > 0
+                && pStepsLen rhoJRed > 0
+                && pStepsLen rhoRRed > 0
+                && pStepsLen rhoCRed > 0
+                && pStepsLen rhoBRed > 0
+                && pStepsLen rhoWRed > 0
         all7Typed =
-            checkInferBCI BC_BCI_B
-                && checkInferBCI BC_BCI_C
-                && checkInferBCI BC_BCI_I
-                && checkInferBCK BC_BCK_I
-                && checkInferBCK BC_BCK_K
-                && checkInferBCK BC_BCK_C
-                && checkInferBCK BC_BCK_B
+            checkInferZeta BC_Zeta_B
+                && checkInferZeta BC_Zeta_C
+                && checkInferZeta BC_Zeta_I
+                && checkInferKappa BC_Kappa_I
+                && checkInferKappa BC_Kappa_K
+                && checkInferKappa BC_Kappa_C
+                && checkInferKappa BC_Kappa_B
         allRoundTrip =
-            checkBetaRoundTrip (basisCombTree BC_BCI_I)
-                && checkBetaRoundTrip (basisCombTree BC_BCK_B)
-                && checkBetaRoundTrip (basisCombTree BC_BCIW_I)
-                && checkBetaRoundTrip (basisCombTree BC_Rosser_J)
-                && checkBetaRoundTrip (compileBCIToBeta (HApp HB HI))
-                && checkBetaRoundTrip (compileBCKToBeta (HApp HK HC))
-                && checkBetaRoundTrip (compileBCIWToBeta (HApp HW HB))
-        _directTyped = (bciBTyped, bckITyped)
+            checkBetaRoundTrip (basisCombTree BC_Zeta_I)
+                && checkBetaRoundTrip (basisCombTree BC_Kappa_B)
+                && checkBetaRoundTrip (basisCombTree BC_Rho_J)
+                && checkBetaRoundTrip (basisCombTree BC_Rho_B)
+                && checkBetaRoundTrip (compileBCIToZeta (HApp HB HI))
+                && checkBetaRoundTrip (compileBCKToKappa (HApp HK HC))
+                && checkBetaRoundTrip (compileBCIWToRho (HApp HB HI))
+        _directTyped = (zetaBTyped, kappaITyped)
         _iotaContrast ::
             foreach (b :: Form) ->
             forall (a :: Form).
@@ -469,7 +473,7 @@ testOnePointBasesAndTypability =
             HasNDSK [] (basisLeaf BasisIota) b ->
             Void
         _iotaContrast = iotaIotaUntypable
-     in all13Red && all7Typed && allRoundTrip
+     in all15Red && all7Typed && allRoundTrip
 
 --------------------------------------------------------------------------------
 -- Part 4: Gödel System T combinators and stratified lattice embeddings
@@ -694,7 +698,7 @@ hilbertTests :: List (Tuple2 String Bool)
 hilbertTests =
     [ ("4-corner substructural Deduction Theorems (BCI/BCK/BCIW/SK), diamond inclusions, and erasure", testFourCornerDeductionAndErasure)
     , ("Robinson unification soundness/occurs-check and Hindley-Meredith Condensed Detachment", testUnificationAndDetachment)
-    , ("all 13 pure-beta one-point basis derivations, Hindley 7-combinator typing, bit round-trip, and iota untypability", testOnePointBasesAndTypability)
+    , ("all 15 pure-beta one-point basis derivations (zeta/kappa/rho), Hindley 7-combinator typing, bit round-trip, and iota untypability", testOnePointBasesAndTypability)
     , ("Gödel System T hereditary model, certified numeral evaluation, and stratified lattice embeddings", testSystemTAndEmbeddings)
     , ("Tromp BLC 25-bit Y_Tromp, exact round-trip, proved-sound optimization, and typed Core adequacy", testBLCBackendAndAdequacy)
     , ("flat-step Hilbert/MM0 certificate soundness/codec and compact LF/lambda-Pi-modulo checker soundness", testHilbertCertAndLF)
