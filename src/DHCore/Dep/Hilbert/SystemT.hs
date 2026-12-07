@@ -6,11 +6,12 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Strongly-normalizing Gödel System T combinators (@S, K, Z, Succ, Rec@ — no
-general fixpoint @Y@) with a machine-checked Tait (1967) reducibility / strong
-normalization proof ('systemTNormalizes'), concrete verified primitive-recursive
-combinators ('tAdd', 'tMul'), and verified stratified inclusion embeddings into
-Scott-encoded lambda terms, MicroHs combinators, @{S, K}@, and Barker Iota
-('embedSystemTtoMhs', 'embedSystemTtoSK', 'embedSystemTtoIota').
+general fixpoint @Y@) with a machine-checked Gödel (1958) hereditary functional
+model ('evalSysT'), certified operational numeral evaluation ('evalNumeralCert'),
+concrete verified primitive-recursive combinators ('tAddTerm', 'tMulTerm'), and
+verified stratified inclusion embeddings into Scott-encoded lambda terms,
+MicroHs combinators, @{S, K}@, and Barker Iota ('embedSystemTtoMhs',
+'embedSystemTtoSK', 'embedSystemTtoIota').
 
 See Note [Strongly Normalizing Combinator Targets for Logical] and
 Note [Stratified Mix-and-Match Certificate Lowering].

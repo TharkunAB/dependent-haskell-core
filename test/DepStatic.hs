@@ -81,6 +81,12 @@ module DepStatic (
     depDerivCoCApp (..),
     depDerivCoCoArr (..),
     depPreservePushCoFun (..),
+    depBetaBCIBRed (..),
+    depBetaBCKCRed (..),
+    depBetaBCIWWRed (..),
+    depIotaIotaUntypable (..),
+    depYTrompBitLen (..),
+    depBLCRoundTripYTromp (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..))
@@ -153,10 +159,13 @@ import DHCore.Dep.Comb (
     typedToIotaTotalIff,
     typedToMhsCon,
  )
+import DHCore.Dep.Comb.BLC (blcRoundTrip, yTrompBitLen, yTrompPure)
+import DHCore.Dep.Comb.BLCSyntax (blcBitLen (..), decodeBLC (..), elimYLam (..), encodeBLC (..))
 import DHCore.Dep.Comb.Confluence (CombHeadStepsTo)
 import DHCore.Dep.Comb.Elim (lowerToSKIBCYAdequacy)
 import DHCore.Dep.Comb.Iota (ClosedPureIota, IotaHeadStepsTo, IotaStepsTo, PureIota, iotaOmegaClosedPure)
 import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..), iotaSIIOf (..))
+import DHCore.Dep.Comb.Lambda (LTerm (..))
 import DHCore.Dep.Comb.Scott (PureRTerm (..), PureSlots (..))
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (CApp, CComb, CProbe), appProbesC (..), lowerToSKIBCY (..))
 import DHCore.Dep.Context (Insert (..))
@@ -166,6 +175,10 @@ import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAde
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
+import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
+import DHCore.Dep.Hilbert.Bracket (HasNDSK)
+import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, betaBCIBRed, betaBCIWWRed, betaBCKCRed, iotaIotaUntypable)
+import DHCore.Dep.Hilbert.Syntax (Form (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Preserve (preserveOpen)
@@ -191,6 +204,7 @@ import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.Tuple (Tuple2)
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
@@ -1186,3 +1200,81 @@ depPreservePushCoFun =
             (KVarT EHere)
         )
         (SPushRTAppArr SHKCoFun RCRefl)
+
+-- | Compile-time pure-beta derivation of @B = beta_BCI beta_BCI@.
+depBetaBCIBRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCI) (basisCombTree BC_BCI_B)) (combPTerm CN_B)
+depBetaBCIBRed = betaBCIBRed
+
+-- | Compile-time pure-beta derivation of @C@ in @beta_BCK@.
+depBetaBCKCRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCK) (basisCombTree BC_BCK_C)) (combPTerm CN_C)
+depBetaBCKCRed = betaBCKCRed
+
+-- | Compile-time pure-beta derivation of @W@ in @beta_BCIW@.
+depBetaBCIWWRed :: PBetaStepsTo (expandBetaTree (basisLeaf BasisBCIW) (basisCombTree BC_BCIW_W)) (combPTerm CN_W)
+depBetaBCIWWRed = betaBCIWWRed
+
+-- | Compile-time untypability witness for Barker's @iota iota@ in intuitionistic ND.
+depIotaIotaUntypable ::
+    foreach (b :: Form) ->
+    forall (a :: Form).
+    HasNDSK [] (basisLeaf BasisIota) (FArr b a) ->
+    HasNDSK [] (basisLeaf BasisIota) b ->
+    Void
+depIotaIotaUntypable = iotaIotaUntypable
+
+-- | Compile-time proof that Tromp's fixed-point combinator @Y_Tromp@ is 25 bits.
+depYTrompBitLen ::
+    blcBitLen (elimYLam LY)
+        :~: Succ
+                ( Succ
+                    ( Succ
+                        ( Succ
+                            ( Succ
+                                ( Succ
+                                    ( Succ
+                                        ( Succ
+                                            ( Succ
+                                                ( Succ
+                                                    ( Succ
+                                                        ( Succ
+                                                            ( Succ
+                                                                ( Succ
+                                                                    ( Succ
+                                                                        ( Succ
+                                                                            ( Succ
+                                                                                ( Succ
+                                                                                    ( Succ
+                                                                                        ( Succ
+                                                                                            ( Succ
+                                                                                                ( Succ
+                                                                                                    ( Succ
+                                                                                                        ( Succ
+                                                                                                            (Succ Zero)
+                                                                                                        )
+                                                                                                    )
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+depYTrompBitLen = yTrompBitLen
+
+-- | Compile-time BLC round-trip proof on @Y_Tromp@.
+depBLCRoundTripYTromp :: decodeBLC (encodeBLC (elimYLam LY)) :~: Just (elimYLam LY)
+depBLCRoundTripYTromp = blcRoundTrip (elimYLam LY) yTrompPure
