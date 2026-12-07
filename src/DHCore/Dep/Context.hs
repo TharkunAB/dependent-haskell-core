@@ -779,6 +779,28 @@ coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
     Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> Is2 t1 t2
 coEnds sig g (CoKindDom kco) (CKindDom dk) = case kcoEnds sig g kco dk of
     Is2 (KTy a1) (KTy a2) -> Is2 a1 a2
+coEnds sig g (CoLam ca cb) (CLam da _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> Is2 (TTm (ELam a1 (unreflect u1))) (TTm (ELam a2 (adjustLamBody ca (unreflect u2))))
+coEnds sig g (CoLamR vl vr ca cb) (CLamR _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 u1 u2 -> Is2 (TTm (ELamR vl a1 (unreflect u1))) (TTm (ELamR vr a2 (adjustLamBody ca (unreflect u2))))
+coEnds sig g (CoTLam kco cb) (CTLam _ dk _ _ db _ _ _ _) = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+        Is2 u1 u2 -> Is2 (TTm (ETLam k1 (unreflect u1))) (TTm (ETLam k2 (adjustTLamBody k1 kco (unreflect u2))))
+coEnds sig g (CoCoLam e1 e2 cb) (CCoLam _ _ _ _ d1 d2 db _ _ _ _ _) = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 u1 u2 -> Is2 (TTm (ECoLam t1 s1 (unreflect u1))) (TTm (ECoLam t2 s2 (adjustCoLamBody e1 e2 (unreflect u2))))
+coEnds sig g (CoFix ca cb) (CFix da _ _ db _ _) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> Is2 (TTm (EFix a1 (unreflect u1))) (TTm (EFix a2 (adjustFixBody ca (unreflect u2))))
+coEnds sig g (CoLet ca ce cb) (CLet da _ _ de _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig g ce de of
+        Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
+            Is2 u1 u2 -> Is2 (TTm (ELet a1 (unreflect v1) (unreflect u1))) (TTm (ELet a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
+coEnds sig g (CoAbsurd dr c1 c2) (CAbsurd ddr _ _ _ _ _ _) = case coEnds sig g dr ddr of
+    Is2 r1 r2 -> Is2 (TTm (EAbsurd r1 c1)) (TTm (EAbsurd r2 c2))
 
 -- | 'coEnds' on each coercion of a list.
 coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> Is2 ts1 ts2

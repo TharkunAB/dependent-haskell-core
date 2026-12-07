@@ -144,6 +144,13 @@ toSDescCo (CoInstR x0 x1) = SDCon SCoInstR (SAOne (toSDescCo x0) : SAOne (toSDes
 toSDescCo (CoCoInst x0 x1 x2) = SDCon SCoCoInst (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAOne (toSDescCo x2) : [])
 toSDescCo (CoGRefl x0 x1) = SDCon SCoGRefl (SAOne (toSDescTy x0) : SAOne (toSDescCo x1) : [])
 toSDescCo (CoGReflFun x0 x1) = SDCon SCoGReflFun (SAOne (toSDescTy x0) : SAOne (toSDescKCo x1) : [])
+toSDescCo (CoLam x0 x1) = SDCon SCoLam (SAOne (toSDescCo x0) : SAUnder (SAOne (toSDescCo x1)) : [])
+toSDescCo (CoLamR x0 x1 x2 x3) = SDCon (SCoLamR x0 x1) (SAOne (toSDescCo x2) : SAUnder (SAOne (toSDescCo x3)) : [])
+toSDescCo (CoTLam x0 x1) = SDCon SCoTLam (SAOne (toSDescKCo x0) : SAUnder (SAOne (toSDescCo x1)) : [])
+toSDescCo (CoCoLam x0 x1 x2) = SDCon SCoCoLam (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAUnder (SAOne (toSDescCo x2)) : [])
+toSDescCo (CoFix x0 x1) = SDCon SCoFix (SAOne (toSDescCo x0) : SAUnder (SAOne (toSDescCo x1)) : [])
+toSDescCo (CoLet x0 x1 x2) = SDCon SCoLet (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAUnder (SAOne (toSDescCo x2)) : [])
+toSDescCo (CoAbsurd x0 x1 x2) = SDCon SCoAbsurd (SAOne (toSDescCo x0) : SAOne (toSDescCo x1) : SAOne (toSDescCo x2) : [])
 
 -- | Embed scoped 'KCo' into 'STm4'.
 toSDescKCo :: forall {s :: Scope}. KCo s -> STm4 SynTag s
@@ -314,6 +321,13 @@ forgetToSDescCo (CoInstR x0 x1) = case forgetToSDescCo x0 of Refl -> case forget
 forgetToSDescCo (CoCoInst x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescCo x2 of Refl -> Refl
 forgetToSDescCo (CoGRefl x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
 forgetToSDescCo (CoGReflFun x0 x1) = case forgetToSDescTy x0 of Refl -> case forgetToSDescKCo x1 of Refl -> Refl
+forgetToSDescCo (CoLam x0 x1) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
+forgetToSDescCo (CoLamR _ _ x2 x3) = case forgetToSDescCo x2 of Refl -> case forgetToSDescCo x3 of Refl -> Refl
+forgetToSDescCo (CoTLam x0 x1) = case forgetToSDescKCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
+forgetToSDescCo (CoCoLam x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescCo x2 of Refl -> Refl
+forgetToSDescCo (CoFix x0 x1) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> Refl
+forgetToSDescCo (CoLet x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescCo x2 of Refl -> Refl
+forgetToSDescCo (CoAbsurd x0 x1 x2) = case forgetToSDescCo x0 of Refl -> case forgetToSDescCo x1 of Refl -> case forgetToSDescCo x2 of Refl -> Refl
 
 -- | Forgetting bounds commutes with 'toSDescKCo'.
 forgetToSDescKCo :: forall {s :: Scope}. foreach (x :: KCo s) -> forgetTm4 (toSDescKCo x) :~: toDescKCo (forgetKCo x)
@@ -1089,6 +1103,13 @@ fromSDescTag SCoInstR as = SNCo (CoInstR (pCo (atArg0 as)) (pCo (atArg1 as)))
 fromSDescTag SCoCoInst as = SNCo (CoCoInst (pCo (atArg0 as)) (pCo (atArg1 as)) (pCo (atArg2 as)))
 fromSDescTag SCoGRefl as = SNCo (CoGRefl (pTy (atArg0 as)) (pCo (atArg1 as)))
 fromSDescTag SCoGReflFun as = SNCo (CoGReflFun (pTy (atArg0 as)) (pKCo (atArg1 as)))
+fromSDescTag SCoLam as = SNCo (CoLam (pCo (atArg0 as)) (pCo1 (atArg1 as)))
+fromSDescTag (SCoLamR s0 s1) as = SNCo (CoLamR s0 s1 (pCo (atArg0 as)) (pCo1 (atArg1 as)))
+fromSDescTag SCoTLam as = SNCo (CoTLam (pKCo (atArg0 as)) (pCo1 (atArg1 as)))
+fromSDescTag SCoCoLam as = SNCo (CoCoLam (pCo (atArg0 as)) (pCo (atArg1 as)) (pCo1 (atArg2 as)))
+fromSDescTag SCoFix as = SNCo (CoFix (pCo (atArg0 as)) (pCo1 (atArg1 as)))
+fromSDescTag SCoLet as = SNCo (CoLet (pCo (atArg0 as)) (pCo (atArg1 as)) (pCo1 (atArg2 as)))
+fromSDescTag SCoAbsurd as = SNCo (CoAbsurd (pCo (atArg0 as)) (pCo (atArg1 as)) (pCo (atArg2 as)))
 fromSDescTag SKCoRefl as = SNKCo (KCoRefl (pK (atArg0 as)))
 fromSDescTag SKCoSym as = SNKCo (KCoSym (pKCo (atArg0 as)))
 fromSDescTag SKCoTrans as = SNKCo (KCoTrans (pKCo (atArg0 as)) (pKCo (atArg1 as)))
@@ -1217,6 +1238,13 @@ fromDescTag SCoInstR as = NCo (R.CoInstR (rawPCo (rawAtArg0 as)) (rawPCo (rawAtA
 fromDescTag SCoCoInst as = NCo (R.CoCoInst (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPCo (rawAtArg2 as)))
 fromDescTag SCoGRefl as = NCo (R.CoGRefl (rawPTy (rawAtArg0 as)) (rawPCo (rawAtArg1 as)))
 fromDescTag SCoGReflFun as = NCo (R.CoGReflFun (rawPTy (rawAtArg0 as)) (rawPKCo (rawAtArg1 as)))
+fromDescTag SCoLam as = NCo (R.CoLam (rawPCo (rawAtArg0 as)) (rawPCo1 (rawAtArg1 as)))
+fromDescTag (SCoLamR s0 s1) as = NCo (R.CoLamR s0 s1 (rawPCo (rawAtArg0 as)) (rawPCo1 (rawAtArg1 as)))
+fromDescTag SCoTLam as = NCo (R.CoTLam (rawPKCo (rawAtArg0 as)) (rawPCo1 (rawAtArg1 as)))
+fromDescTag SCoCoLam as = NCo (R.CoCoLam (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPCo1 (rawAtArg2 as)))
+fromDescTag SCoFix as = NCo (R.CoFix (rawPCo (rawAtArg0 as)) (rawPCo1 (rawAtArg1 as)))
+fromDescTag SCoLet as = NCo (R.CoLet (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPCo1 (rawAtArg2 as)))
+fromDescTag SCoAbsurd as = NCo (R.CoAbsurd (rawPCo (rawAtArg0 as)) (rawPCo (rawAtArg1 as)) (rawPCo (rawAtArg2 as)))
 fromDescTag SKCoRefl as = NKCo (R.KCoRefl (rawPK (rawAtArg0 as)))
 fromDescTag SKCoSym as = NKCo (R.KCoSym (rawPKCo (rawAtArg0 as)))
 fromDescTag SKCoTrans as = NKCo (R.KCoTrans (rawPKCo (rawAtArg0 as)) (rawPKCo (rawAtArg1 as)))
@@ -1345,6 +1373,13 @@ forgetFromSDescTag SCoInstR as = case forgetAtArg0 as of Refl -> case forgetPCo 
 forgetFromSDescTag SCoCoInst as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCo (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SCoGRefl as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> Refl
 forgetFromSDescTag SCoGReflFun as = case forgetAtArg0 as of Refl -> case forgetPTy (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPKCo (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SCoLam as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo1 (atArg1 as) of Refl -> Refl
+forgetFromSDescTag (SCoLamR _ _) as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo1 (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SCoTLam as = case forgetAtArg0 as of Refl -> case forgetPKCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo1 (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SCoCoLam as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCo1 (atArg2 as) of Refl -> Refl
+forgetFromSDescTag SCoFix as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo1 (atArg1 as) of Refl -> Refl
+forgetFromSDescTag SCoLet as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCo1 (atArg2 as) of Refl -> Refl
+forgetFromSDescTag SCoAbsurd as = case forgetAtArg0 as of Refl -> case forgetPCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPCo (atArg1 as) of Refl -> case forgetAtArg2 as of Refl -> case forgetPCo (atArg2 as) of Refl -> Refl
 forgetFromSDescTag SKCoRefl as = case forgetAtArg0 as of Refl -> case forgetPK (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SKCoSym as = case forgetAtArg0 as of Refl -> case forgetPKCo (atArg0 as) of Refl -> Refl
 forgetFromSDescTag SKCoTrans as = case forgetAtArg0 as of Refl -> case forgetPKCo (atArg0 as) of Refl -> case forgetAtArg1 as of Refl -> case forgetPKCo (atArg1 as) of Refl -> Refl
@@ -1634,6 +1669,13 @@ fromDescNodeToCo (R.CoInstR x0 x1) = case fromDescNodeToCo x0 of Refl -> case fr
 fromDescNodeToCo (R.CoCoInst x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToCo x2 of Refl -> Refl
 fromDescNodeToCo (R.CoGRefl x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
 fromDescNodeToCo (R.CoGReflFun x0 x1) = case fromDescNodeToTy x0 of Refl -> case fromDescNodeToKCo x1 of Refl -> Refl
+fromDescNodeToCo (R.CoLam x0 x1) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
+fromDescNodeToCo (R.CoLamR _ _ x2 x3) = case fromDescNodeToCo x2 of Refl -> case fromDescNodeToCo x3 of Refl -> Refl
+fromDescNodeToCo (R.CoTLam x0 x1) = case fromDescNodeToKCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
+fromDescNodeToCo (R.CoCoLam x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToCo x2 of Refl -> Refl
+fromDescNodeToCo (R.CoFix x0 x1) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> Refl
+fromDescNodeToCo (R.CoLet x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToCo x2 of Refl -> Refl
+fromDescNodeToCo (R.CoAbsurd x0 x1 x2) = case fromDescNodeToCo x0 of Refl -> case fromDescNodeToCo x1 of Refl -> case fromDescNodeToCo x2 of Refl -> Refl
 
 -- | 'fromDescNode' inverts 'toDescKCo'.
 fromDescNodeToKCo :: foreach (raw :: R.KCo) -> fromDescNode (toDescKCo raw) :~: NKCo raw

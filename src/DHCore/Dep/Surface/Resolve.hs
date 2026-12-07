@@ -1042,6 +1042,47 @@ resCo env (SCoGReflFun st skco) = case resTy env st of
     ElabOk t -> case resKCo env skco of
         ElabErr err -> ElabErr err
         ElabOk kco -> ElabOk (CoGReflFun t kco)
+resCo env (SCoLam nm sca scb) = case resCo env sca of
+    ElabErr err -> ElabErr err
+    ElabOk ca -> case resCo (envPush nm env) scb of
+        ElabErr err -> ElabErr err
+        ElabOk cb -> ElabOk (CoLam ca cb)
+resCo env (SCoLamR vl vr nm sca scb) = case resCo env sca of
+    ElabErr err -> ElabErr err
+    ElabOk ca -> case resCo (envPush nm env) scb of
+        ElabErr err -> ElabErr err
+        ElabOk cb -> ElabOk (CoLamR vl vr ca cb)
+resCo env (SCoTLam nm skco scb) = case resKCo env skco of
+    ElabErr err -> ElabErr err
+    ElabOk kco -> case resCo (envPush nm env) scb of
+        ElabErr err -> ElabErr err
+        ElabOk cb -> ElabOk (CoTLam kco cb)
+resCo env (SCoCoLam mnm se1 se2 scb) = case resCo env se1 of
+    ElabErr err -> ElabErr err
+    ElabOk e1 -> case resCo env se2 of
+        ElabErr err -> ElabErr err
+        ElabOk e2 -> case resCo (envPushMaybe mnm env) scb of
+            ElabErr err -> ElabErr err
+            ElabOk cb -> ElabOk (CoCoLam e1 e2 cb)
+resCo env (SCoFix nm sca scb) = case resCo env sca of
+    ElabErr err -> ElabErr err
+    ElabOk ca -> case resCo (envPush nm env) scb of
+        ElabErr err -> ElabErr err
+        ElabOk cb -> ElabOk (CoFix ca cb)
+resCo env (SCoLet nm sca sce scb) = case resCo env sca of
+    ElabErr err -> ElabErr err
+    ElabOk ca -> case resCo env sce of
+        ElabErr err -> ElabErr err
+        ElabOk ce -> case resCo (envPush nm env) scb of
+            ElabErr err -> ElabErr err
+            ElabOk cb -> ElabOk (CoLet ca ce cb)
+resCo env (SCoAbsurd sdr sc1 sc2) = case resCo env sdr of
+    ElabErr err -> ElabErr err
+    ElabOk dr -> case resCo env sc1 of
+        ElabErr err -> ElabErr err
+        ElabOk c1 -> case resCo env sc2 of
+            ElabErr err -> ElabErr err
+            ElabOk c2 -> ElabOk (CoAbsurd dr c1 c2)
 resCo env@(MkResEnv _ scope) (SCoUnfold nm sargs) = case lookupVar nm scope of
     Nothing -> ElabErr (ErrUnknownVar nm)
     Just (MkFoundVar (Succ eqIdx) (HasTrans ty0 body0)) -> case resExprs env sargs of

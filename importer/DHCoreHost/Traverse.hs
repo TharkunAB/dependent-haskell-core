@@ -245,6 +245,13 @@ traverseDeclsCo f (CoInstR c arg) = CoInstR <$> traverseDeclsCo f c <*> traverse
 traverseDeclsCo f (CoCoInst c c1 c2) = CoCoInst <$> traverseDeclsCo f c <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoGRefl t c) = CoGRefl <$> traverseDeclsTy f t <*> traverseDeclsCo f c
 traverseDeclsCo f (CoGReflFun t kco) = CoGReflFun <$> traverseDeclsTy f t <*> traverseDeclsKCo f kco
+traverseDeclsCo f (CoLam ca cb) = CoLam <$> traverseDeclsCo f ca <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoLamR vl vr ca cb) = CoLamR vl vr <$> traverseDeclsCo f ca <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoTLam kco cb) = CoTLam <$> traverseDeclsKCo f kco <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoCoLam e1 e2 cb) = CoCoLam <$> traverseDeclsCo f e1 <*> traverseDeclsCo f e2 <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoFix ca cb) = CoFix <$> traverseDeclsCo f ca <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoLet ca ce cb) = CoLet <$> traverseDeclsCo f ca <*> traverseDeclsCo f ce <*> traverseDeclsCo f cb
+traverseDeclsCo f (CoAbsurd dr c1 c2) = CoAbsurd <$> traverseDeclsCo f dr <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 
 -- | Traverse all declaration indices inside a representational coercion.
 traverseDeclsRCo :: (Applicative f) => (Nat -> f Nat) -> RCo -> f RCo
@@ -513,6 +520,13 @@ traverseVarsCo f c (CoInstR co arg) = CoInstR <$> traverseVarsCo f c co <*> trav
 traverseVarsCo f c (CoCoInst co c1 c2) = CoCoInst <$> traverseVarsCo f c co <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoGReflFun t kco) = CoGReflFun <$> traverseVarsTy f c t <*> traverseVarsKCo f c kco
 traverseVarsCo f c (CoGRefl t co) = CoGRefl <$> traverseVarsTy f c t <*> traverseVarsCo f c co
+traverseVarsCo f c (CoLam ca cb) = CoLam <$> traverseVarsCo f c ca <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoLamR vl vr ca cb) = CoLamR vl vr <$> traverseVarsCo f c ca <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoTLam kco cb) = CoTLam <$> traverseVarsKCo f c kco <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoCoLam e1 e2 cb) = CoCoLam <$> traverseVarsCo f c e1 <*> traverseVarsCo f c e2 <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoFix ca cb) = CoFix <$> traverseVarsCo f c ca <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoLet ca ce cb) = CoLet <$> traverseVarsCo f c ca <*> traverseVarsCo f c ce <*> traverseVarsCo f (c + 1) cb
+traverseVarsCo f c (CoAbsurd dr c1 c2) = CoAbsurd <$> traverseVarsCo f c dr <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 
 -- | Traverse de Bruijn variables inside a representational coercion with the current binder depth.
 traverseVarsRCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> RCo -> f RCo

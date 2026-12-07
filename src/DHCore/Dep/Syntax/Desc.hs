@@ -194,6 +194,13 @@ data SynTag
     | SCoCoInst
     | SCoGRefl
     | SCoGReflFun
+    | SCoLam
+    | SCoLamR RetVis RetVis
+    | SCoTLam
+    | SCoCoLam
+    | SCoFix
+    | SCoLet
+    | SCoAbsurd
     | SKCoRefl
     | SKCoSym
     | SKCoTrans
@@ -382,6 +389,18 @@ eqSynTag SCoInstR SCoInstR = Just Refl
 eqSynTag SCoCoInst SCoCoInst = Just Refl
 eqSynTag SCoGRefl SCoGRefl = Just Refl
 eqSynTag SCoGReflFun SCoGReflFun = Just Refl
+eqSynTag SCoLam SCoLam = Just Refl
+eqSynTag (SCoLamR x0 x1) (SCoLamR y0 y1) =
+    case eqRetVis x0 y0 of
+        Just Refl -> case eqRetVis x1 y1 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+eqSynTag SCoTLam SCoTLam = Just Refl
+eqSynTag SCoCoLam SCoCoLam = Just Refl
+eqSynTag SCoFix SCoFix = Just Refl
+eqSynTag SCoLet SCoLet = Just Refl
+eqSynTag SCoAbsurd SCoAbsurd = Just Refl
 eqSynTag SKCoRefl SKCoRefl = Just Refl
 eqSynTag SKCoSym SKCoSym = Just Refl
 eqSynTag SKCoTrans SKCoTrans = Just Refl
@@ -562,6 +581,13 @@ toDescCo (CoInstR a0 a1) = DCon SCoInstR [AOne (toDescCo a0), AOne (toDescCo a1)
 toDescCo (CoCoInst a0 a1 a2) = DCon SCoCoInst [AOne (toDescCo a0), AOne (toDescCo a1), AOne (toDescCo a2)]
 toDescCo (CoGRefl a0 a1) = DCon SCoGRefl [AOne (toDescTy a0), AOne (toDescCo a1)]
 toDescCo (CoGReflFun a0 a1) = DCon SCoGReflFun [AOne (toDescTy a0), AOne (toDescKCo a1)]
+toDescCo (CoLam a0 a1) = DCon SCoLam [AOne (toDescCo a0), AUnder (AOne (toDescCo a1))]
+toDescCo (CoLamR a0 a1 a2 a3) = DCon (SCoLamR a0 a1) [AOne (toDescCo a2), AUnder (AOne (toDescCo a3))]
+toDescCo (CoTLam a0 a1) = DCon SCoTLam [AOne (toDescKCo a0), AUnder (AOne (toDescCo a1))]
+toDescCo (CoCoLam a0 a1 a2) = DCon SCoCoLam [AOne (toDescCo a0), AOne (toDescCo a1), AUnder (AOne (toDescCo a2))]
+toDescCo (CoFix a0 a1) = DCon SCoFix [AOne (toDescCo a0), AUnder (AOne (toDescCo a1))]
+toDescCo (CoLet a0 a1 a2) = DCon SCoLet [AOne (toDescCo a0), AOne (toDescCo a1), AUnder (AOne (toDescCo a2))]
+toDescCo (CoAbsurd a0 a1 a2) = DCon SCoAbsurd [AOne (toDescCo a0), AOne (toDescCo a1), AOne (toDescCo a2)]
 
 -- | Embed 'KCo' into 'Tm4'.
 toDescKCo :: KCo -> Tm4 SynTag
@@ -750,6 +776,13 @@ fromDescCo (DCon SCoInstR [AOne a0, AOne a1]) = CoInstR (fromDescCo a0) (fromDes
 fromDescCo (DCon SCoCoInst [AOne a0, AOne a1, AOne a2]) = CoCoInst (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo (DCon SCoGRefl [AOne a0, AOne a1]) = CoGRefl (fromDescTy a0) (fromDescCo a1)
 fromDescCo (DCon SCoGReflFun [AOne a0, AOne a1]) = CoGReflFun (fromDescTy a0) (fromDescKCo a1)
+fromDescCo (DCon SCoLam [AOne a0, AUnder (AOne a1)]) = CoLam (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon (SCoLamR a0 a1) [AOne a2, AUnder (AOne a3)]) = CoLamR a0 a1 (fromDescCo a2) (fromDescCo a3)
+fromDescCo (DCon SCoTLam [AOne a0, AUnder (AOne a1)]) = CoTLam (fromDescKCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoCoLam [AOne a0, AOne a1, AUnder (AOne a2)]) = CoCoLam (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
+fromDescCo (DCon SCoFix [AOne a0, AUnder (AOne a1)]) = CoFix (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoLet [AOne a0, AOne a1, AUnder (AOne a2)]) = CoLet (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
+fromDescCo (DCon SCoAbsurd [AOne a0, AOne a1, AOne a2]) = CoAbsurd (fromDescCo a0) (fromDescCo a1) (fromDescCo a2)
 fromDescCo _ = CoRefl TMatchability
 
 -- | Left inverse of 'toDescKCo'.
@@ -937,6 +970,13 @@ fromToCo (CoInstR a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl 
 fromToCo (CoCoInst a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoGRefl a0 a1) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToCo (CoGReflFun a0 a1) = case fromToTy a0 of Refl -> case fromToKCo a1 of Refl -> Refl
+fromToCo (CoLam a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoLamR _ _ a2 a3) = case fromToCo a2 of Refl -> case fromToCo a3 of Refl -> Refl
+fromToCo (CoTLam a0 a1) = case fromToKCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoCoLam a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
+fromToCo (CoFix a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoLet a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
+fromToCo (CoAbsurd a0 a1 a2) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
 
 -- | Injectivity of 'toDescCo'.
 toDescCoInj :: foreach (a :: Co) (b :: Co) -> toDescCo a :~: toDescCo b -> a :~: b

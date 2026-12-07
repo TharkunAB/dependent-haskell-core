@@ -21,6 +21,7 @@ module DHCore.Dep.Rel (
     rxTy (..),
     rxKind (..),
     rxKArgs (..),
+    rxCo (..),
     rxRCo (..),
     rxStep (..),
     rxValue (..),
@@ -239,6 +240,20 @@ rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = CFieldR (rxRCo r d) eqSp
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CKindDom d) = CKindDom (rxKCo r d)
+rxCo r (CLam da ka1 ka2 db du1 fr1 du2 fr2) = case relaxRel r of
+    Refl -> CLam (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) du1 fr1 du2 fr2
+rxCo r (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) = case relaxRel r of
+    Refl -> CLamR v (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) kr1 du1 kr2 du2
+rxCo r (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) = case relaxRel r of
+    Refl -> CTLam skt (rxKCo r dk) (rxWfKind r wk1) (rxWfKind r wk2) (rxCo (RSame r) db) kr1 du1 kr2 du2
+rxCo r (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2) = case relaxRel r of
+    Refl -> CCoLam (rxKind r kt1) (rxKind r ks1) (rxKind r kt2) (rxKind r ks2) (rxCo r d1) (rxCo r d2) (rxCo (RSame r) db) ad kr1 du1 kr2 du2
+rxCo r (CFix da ka1 ka2 db du1 du2) = case relaxRel r of
+    Refl -> CFix (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo (RSame r) db) du1 du2
+rxCo r (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) = case relaxRel r of
+    Refl -> CLet (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo r de) dv1 dv2 (rxCo (RSame r) db) du1 fr1 du2 fr2
+rxCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) = case relaxRel r of
+    Refl -> CAbsurd (rxCo r dr) (rxKind r kr1) (rxKind r kr2) d1 ap1 d2 ap2
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2

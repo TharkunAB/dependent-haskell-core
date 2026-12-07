@@ -753,6 +753,117 @@ data CoHas sig g co t1 t2 where
     CKindDom ::
         KCoHas sig g kco (KTy a1) (KTy a2) ->
         CoHas sig g (CoKindDom kco) a1 a2
+    CLam ::
+        CoHas sig g ca a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        CoHas sig (ETerm a1 : g) cb u1 u2 ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u1) r1 ->
+        FreshTy Zero r1 ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u2) r2 ->
+        FreshTy Zero r2 ->
+        CoHas
+            sig
+            g
+            (CoLam ca cb)
+            (TTm (ELam a1 (unreflect u1)))
+            (TTm (ELam a2 (adjustLamBody ca (unreflect u2))))
+    CLamR ::
+        SameRetVis vl vr ->
+        CoHas sig g ca a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        CoHas sig (ERet a1 : g) cb u1 u2 ->
+        HasKind sig (ERet a1 : relCtx g) r1 KType ->
+        HasType sig (ERet a1 : relCtx g) (unreflect u1) r1 ->
+        HasKind sig (ERet a1 : relCtx g) r2 KType ->
+        HasType sig (ERet a1 : relCtx g) (unreflect u2) r2 ->
+        CoHas
+            sig
+            g
+            (CoLamR vl vr ca cb)
+            (TTm (ELamR vl a1 (unreflect u1)))
+            (TTm (ELamR vr a2 (adjustLamBody ca (unreflect u2))))
+    CTLam ::
+        SameKindTag k1 k2 ->
+        KCoHas sig g kco k1 k2 ->
+        WfKind sig g k1 ->
+        WfKind sig g k2 ->
+        CoHas sig (EType k1 : g) cb u1 u2 ->
+        HasKind sig (EType k1 : relCtx g) r1 KType ->
+        HasType sig (EType k1 : relCtx g) (unreflect u1) r1 ->
+        HasKind sig (EType k1 : relCtx g) r2 KType ->
+        HasType sig (EType k1 : relCtx g) (unreflect u2) r2 ->
+        CoHas
+            sig
+            g
+            (CoTLam kco cb)
+            (TTm (ETLam k1 (unreflect u1)))
+            (TTm (ETLam k2 (adjustTLamBody k1 kco (unreflect u2))))
+    CCoLam ::
+        HasKind sig g t1 k1 ->
+        HasKind sig g s1 k1' ->
+        HasKind sig g t2 k2 ->
+        HasKind sig g s2 k2' ->
+        CoHas sig g e1 t1 t2 ->
+        CoHas sig g e2 s1 s2 ->
+        CoHas sig (ECoer t1 s1 : g) cb u1 u2 ->
+        DevoidCo (True : []) cb ->
+        HasKind sig (ECoer t1 s1 : relCtx g) r1 KType ->
+        HasType sig (ECoer t1 s1 : relCtx g) (unreflect u1) r1 ->
+        HasKind sig (ECoer t1 s1 : relCtx g) r2 KType ->
+        HasType sig (ECoer t1 s1 : relCtx g) (unreflect u2) r2 ->
+        CoHas
+            sig
+            g
+            (CoCoLam e1 e2 cb)
+            (TTm (ECoLam t1 s1 (unreflect u1)))
+            (TTm (ECoLam t2 s2 (adjustCoLamBody e1 e2 (unreflect u2))))
+    CFix ::
+        CoHas sig g ca a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        CoHas sig (ETerm a1 : g) cb u1 u2 ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u1) (shiftTy Zero a1) ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u2) (shiftTy Zero a1) ->
+        CoHas
+            sig
+            g
+            (CoFix ca cb)
+            (TTm (EFix a1 (unreflect u1)))
+            (TTm (EFix a2 (adjustFixBody ca (unreflect u2))))
+    CLet ::
+        CoHas sig g ca a1 a2 ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        CoHas sig g ce v1 v2 ->
+        HasType sig (relCtx g) (unreflect v1) a1 ->
+        HasType sig (relCtx g) (unreflect v2) a2 ->
+        CoHas sig (ETerm a1 : g) cb u1 u2 ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u1) r1 ->
+        FreshTy Zero r1 ->
+        HasType sig (ETerm a1 : relCtx g) (unreflect u2) r2 ->
+        FreshTy Zero r2 ->
+        CoHas
+            sig
+            g
+            (CoLet ca ce cb)
+            (TTm (ELet a1 (unreflect v1) (unreflect u1)))
+            (TTm (ELet a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
+    CAbsurd ::
+        CoHas sig g dr r1 r2 ->
+        HasKind sig g r1 KType ->
+        HasKind sig g r2 KType ->
+        CoHas sig (relCtx g) c1 t1 s1 ->
+        Apart t1 s1 ->
+        CoHas sig (relCtx g) c2 t2 s2 ->
+        Apart t2 s2 ->
+        CoHas
+            sig
+            g
+            (CoAbsurd dr c1 c2)
+            (TTm (EAbsurd r1 c1))
+            (TTm (EAbsurd r2 c2))
 
 {- | Witness that slot-type position @k@ of @slots@ has uninstantiated type
 @f@ and role demand @r@ ('RNom' for dependent existential kinds and equation

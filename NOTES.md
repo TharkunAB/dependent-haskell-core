@@ -1469,6 +1469,64 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   heterogeneous `CoApp`, and heterogeneous `(~~)` binders at `-O0`, `-O1`, and
   `-O2`, and roundtrips losslessly through `.ohs v7 <-> .dhs`.
 
+### Expression congruence coercions (Slice 9b item 4)
+
+* **Seven nominal expression congruence constructors (Pico Figures 5.8 and 5.9):**
+  `Co` adds `CoLam Co Co` (`CLam`), `CoLamR RetVis RetVis Co Co` (`CLamR`),
+  `CoTLam KCo Co` (`CTLam`), `CoCoLam Co Co Co` (`CCoLam`), `CoFix Co Co`
+  (`CFix`), `CoLet Co Co Co` (`CLet`), and `CoAbsurd Co Co Co` (`CAbsurd`).
+  Each rule proves nominal equality between reflected `TTm` expressions, so
+  `Co` now covers every expression binder and elimination form in the kernel
+  (alongside Slice 8e's `CoCase` and `CoCaseR`, and Slice 9b item 3's
+  `CoAllD`).
+* **Right-endpoint re-indexing helpers (`adjustLamBody`, `adjustTLamBody`,
+  `adjustCoLamBody`, `adjustFixBody`):**
+  * `adjustLamBody ca e` re-indexes `e` by substituting
+    `ECast (EVar Zero) (CoSym (shiftCo Zero ca))` for variable `Zero` (matching
+    `CPiD` and Pico `Co_Lam`). `CoLam`, `CoLamR`, and `CoLet` use
+    `adjustLamBody`.
+  * `adjustFixBody ca e` applies `adjustLamBody ca e` and wraps the body in an
+    outer `ECast _ (shiftCo Zero ca)` so the right-hand `EFix a2 _` body has
+    type `shiftTy Zero a2` (matching Pico `Co_Fix`).
+  * `adjustCoLamBody e1 e2 e` substitutes
+    `CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))`
+    for coercion variable `Zero` (matching `CCoArr` and Pico `Co_CLam`).
+  * `adjustLamBody`, `adjustFixBody`, and `adjustCoLamBody` do not short-circuit
+    on `CoRefl`. Because `Co` has `CoVar`, substituting a `CoRefl` for a
+    coercion variable would otherwise break substitution stability
+    (`substLamBody`, `substFixBody`, `substCoLamBody`). By contrast, `KCo` has
+    no coercion variables, so `adjustTLamBody k1 kco e` short-circuits on
+    `KCoRefl` (matching `adjustAllBody` and `adjustFunBody`), which lets
+    `AppendixC.Congruence.LTTLam` emit `CoTLam (KCoRefl k') eb` with exact
+    right endpoint `TTm (ETLam k' (unreflect u2))`.
+* **Binder context invariants (`CTLam`, `CCoLam`, `CAbsurd`):**
+  * `CTLam` checks the two reflected body endpoints in `EType k1 : relCtx g`
+    (not `relCtx (EType k1 : g)`). Preserving the irrelevant `EType k1` binder
+    prevents an erased `KTy a` binder from typing as a runtime `EVar Zero`.
+  * `CCoLam` allows heterogeneous nominal equality endpoints `t1 ~ s1` and
+    `t2 ~ s2` (consistent with item 3) and requires `DevoidCo (True : []) cb`
+    so completeness (`Complete.completeNDevoid`) erases the body coercion
+    without referencing the bound coercion variable via
+    `EraseCoerFree.coerUnusedTy`.
+  * `CAbsurd` checks `c1` and `c2` in `relCtx g` against `Apart` endpoints and
+    matches `TyAbsurd` directly. Because `EAbsurd` erases to `UErased`,
+    `completeNDevoid` closes `CAbsurd` with `JoinRefl`.
+* **Appendix C congruence lifting (`LTTLam`, `LTAbsurd`):**
+  `DHCore.Dep.AppendixC.Congruence` adds `LTTLam` (using `CoTLam (KCoRefl k')`)
+  and `LTAbsurd` (using `CoAbsurd`) to `LiftTy` and `liftCo`.
+* **`.ohs` format v8 (`ohsVersion = 8`) and lossless `.dhs`:** adds `NCoLam`,
+  `NCoLamR`, `NCoTLam`, `NCoCoLam`, `NCoFix`, `NCoLet`, and `NCoAbsurd` to
+  `DHCoreHost.OHS`, and adds contextual coercion forms `lamCo`, `lamRCo`,
+  `tlamCo`, `coLamCo`, `fixCo`, `letCo`, and `absurdCo` to
+  `DHCore.Dep.Surface.{AST,Parse,Resolve}` and `DHCoreHost.SurfaceDhs`.
+* **GHC Core boundary:** the `dependent-ghc` fork has no `LamCo`, `CLamCo`,
+  `FixCo`, `LetCo`, or `AbsurdCo` constructors in `GHC.Core.TyCo.Rep.Coercion`.
+  Per `PLAN.md`, kernel static derivations (`test/DepStatic.hs`), runtime
+  accepting and rejecting checks (`test/DepTests.hs`), Surface `.dhs` tests
+  (`test/DepSurface.hs`), and `.ohs` v8 roundtrip and version-rejection tests
+  (`importer/TestOhsLink.hs`, rejecting formats `1`, `3`, `4`, `5`, `6`, and
+  `7`) stand in for real Core examples.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and

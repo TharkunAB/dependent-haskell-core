@@ -355,6 +355,13 @@ data SCo
     | SCoCoInst SCo SCo SCo
     | SCoGRefl STy SCo
     | SCoGReflFun STy SKCo
+    | SCoLam Name SCo SCo
+    | SCoLamR RetVis RetVis Name SCo SCo
+    | SCoTLam Name SKCo SCo
+    | SCoCoLam (Maybe Name) SCo SCo SCo
+    | SCoFix Name SCo SCo
+    | SCoLet Name SCo SCo SCo
+    | SCoAbsurd SCo SCo SCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
     | -- | Zero-trust fuel-bounded reduction of an expression in a type.

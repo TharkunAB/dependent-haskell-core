@@ -102,6 +102,15 @@ module DepStatic (
     depDerivKCoCoFun (..),
     depDerivCoAllD (..),
     depDerivRCoAllD (..),
+    depDerivCoLam (..),
+    depDerivCoLamR (..),
+    depDerivCoTLam (..),
+    depDerivCoCoLam (..),
+    depDerivCoFix (..),
+    depDerivCoLet (..),
+    depDerivCoAbsurd (..),
+    depLiftTAbsurd (..),
+    depLiftTTLam (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -260,7 +269,7 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), adjustCoLamBody (..), adjustFixBody (..), adjustLamBody (..), adjustTLamBody (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
@@ -1465,3 +1474,193 @@ depDerivRCoAllD =
         (KCon (LThere LHere))
         (KCon LHere)
         (RCNew (LThere LHere) KArgsNil)
+
+-- | Slice 9b item 4: ordinary lambda congruence 'CLam'.
+depDerivCoLam ::
+    CoHas
+        AgeSig
+        []
+        (CoLam (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
+        (TTm (ELam (TCon Zero) (EVar Zero)))
+        (TTm (ELam (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+depDerivCoLam =
+    CLam
+        CRefl
+        (KCon LHere)
+        (KCon LHere)
+        CRefl
+        (TyVar EHere)
+        (fTyTCon Zero)
+        (TyVar EHere)
+        (fTyTCon Zero)
+
+-- | Slice 9b item 4: retained lambda congruence 'CLamR' across specified and inferred visibility.
+depDerivCoLamR ::
+    CoHas
+        AgeSig
+        []
+        (CoLamR Specified Inferred (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
+        (TTm (ELamR Specified (TCon Zero) (EVar Zero)))
+        (TTm (ELamR Inferred (TCon Zero) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+depDerivCoLamR =
+    CLamR
+        SpecifiedInferred
+        CRefl
+        (KCon LHere)
+        (KCon LHere)
+        CRefl
+        (KCon LHere)
+        (TyVarR EHere)
+        (KCon LHere)
+        (TyVarR EHere)
+
+-- | Slice 9b item 4: type abstraction congruence 'CTLam' with reflexive kind coercion.
+depDerivCoTLam ::
+    CoHas
+        AgeSig
+        []
+        (CoTLam (KCoRefl KType) (CoRefl (TTm (EMatch Matchable))))
+        (TTm (ETLam KType (EMatch Matchable)))
+        (TTm (ETLam KType (adjustTLamBody KType (KCoRefl KType) (EMatch Matchable))))
+depDerivCoTLam =
+    CTLam
+        SKType
+        KCRefl
+        WfKType
+        WfKType
+        CRefl
+        KMatchability
+        TyMatch
+        KMatchability
+        TyMatch
+
+-- | Slice 9b item 4: coercion abstraction congruence 'CCoLam' with heterogeneous endpoints and 'DevoidCo'.
+depDerivCoCoLam ::
+    CoHas
+        AgeSig
+        []
+        (CoCoLam (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (CoRefl (TPro Zero Zero [] [])))
+        (TTm (ECoLam (TCon Zero) (TPro Zero Zero [] []) (ECon Zero Zero [] [] [] [] [])))
+        (TTm (ECoLam (TCon Zero) (TPro Zero Zero [] []) (adjustCoLamBody (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (ECon Zero Zero [] [] [] [] []))))
+depDerivCoCoLam =
+    CCoLam
+        (KCon LHere)
+        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KCon LHere)
+        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        CRefl
+        CRefl
+        CRefl
+        DCRefl
+        (KCon LHere)
+        (TyCon LHere LHere KArgsNil SlotsNil)
+        (KCon LHere)
+        (TyCon LHere LHere KArgsNil SlotsNil)
+
+-- | Slice 9b item 4: fixpoint congruence 'CFix' with outer cast in 'adjustFixBody'.
+depDerivCoFix ::
+    CoHas
+        AgeSig
+        []
+        (CoFix (CoRefl (TCon Zero)) (CoRefl (TVar Zero)))
+        (TTm (EFix (TCon Zero) (EVar Zero)))
+        (TTm (EFix (TCon Zero) (adjustFixBody (CoRefl (TCon Zero)) (EVar Zero))))
+depDerivCoFix =
+    CFix
+        CRefl
+        (KCon LHere)
+        (KCon LHere)
+        CRefl
+        (TyVar EHere)
+        (TyVar EHere)
+
+-- | Slice 9b item 4: let congruence 'CLet'.
+depDerivCoLet ::
+    CoHas
+        AgeSig
+        []
+        (CoLet (CoRefl (TCon Zero)) (CoRefl (TPro Zero Zero [] [])) (CoRefl (TVar Zero)))
+        (TTm (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (EVar Zero)))
+        (TTm (ELet (TCon Zero) (ECon Zero Zero [] [] [] [] []) (adjustLamBody (CoRefl (TCon Zero)) (EVar Zero))))
+depDerivCoLet =
+    CLet
+        CRefl
+        (KCon LHere)
+        (KCon LHere)
+        CRefl
+        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon LHere LHere KArgsNil SlotsNil)
+        CRefl
+        (TyVar EHere)
+        (fTyTCon Zero)
+        (TyVar EHere)
+        (fTyTCon Zero)
+
+-- | Slice 9b item 4: absurd congruence 'CAbsurd' under an apart nominal assumption.
+depDerivCoAbsurd ::
+    CoHas
+        AgeSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        (CoAbsurd (CoRefl (TCon Zero)) (CoVar Zero) (CoVar Zero))
+        (TTm (EAbsurd (TCon Zero) (CoVar Zero)))
+        (TTm (EAbsurd (TCon Zero) (CoVar Zero)))
+depDerivCoAbsurd =
+    CAbsurd
+        CRefl
+        (KCon LHere)
+        (KCon LHere)
+        (CVar EHere)
+        (ApartCon (NeqLt ltZeroSucc))
+        (CVar EHere)
+        (ApartCon (NeqLt ltZeroSucc))
+
+-- | Slice 9b item 4: congruence lifting through 'EAbsurd' ('LTAbsurd').
+depLiftTAbsurd ::
+    LiftedCo
+        AgeSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        (TTm (EAbsurd (TCon Zero) (CoVar Zero)))
+        (TTm (EAbsurd (TCon (Succ Zero)) (CoVar Zero)))
+depLiftTAbsurd =
+    liftCoZero
+        ageSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        KType
+        (TCon Zero)
+        (TCon (Succ Zero))
+        (CoVar Zero)
+        (TTm (EAbsurd (TVar Zero) (CoVar (Succ Zero))))
+        (KCon LHere)
+        (KCon (LThere LHere))
+        (CVar EHere)
+        (LTAbsurd (Is (TVar Zero)) (Is (CoVar (Succ Zero))) (KVarT EHere) (CVar (EThere EHere)) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
+
+-- | Slice 9b item 4: congruence lifting under 'ETLam' ('LTTLam') combined with 'LTAbsurd'.
+depLiftTTLam ::
+    LiftedCo
+        AgeSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        (TTm (ETLam KType (EAbsurd (TCon Zero) (CoVar (Succ Zero)))))
+        (TTm (ETLam KType (EAbsurd (TCon (Succ Zero)) (CoVar (Succ Zero)))))
+depLiftTTLam =
+    liftCoZero
+        ageSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        KType
+        (TCon Zero)
+        (TCon (Succ Zero))
+        (CoVar Zero)
+        (TTm (ETLam KType (EAbsurd (TVar (Succ Zero)) (CoVar (Succ (Succ Zero))))))
+        (KCon LHere)
+        (KCon (LThere LHere))
+        (CVar EHere)
+        ( LTTLam
+            (Is KType)
+            (Is (TTm (EAbsurd (TVar (Succ Zero)) (CoVar (Succ (Succ Zero))))))
+            (Is (TVar (Succ Zero)))
+            WfKType
+            fKKType
+            (KVarT (EThere EHere))
+            (TyAbsurd (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) (KVarT (EThere EHere)))
+            (LTAbsurd (Is (TVar (Succ Zero))) (Is (CoVar (Succ (Succ Zero)))) (KVarT (EThere EHere)) (CVar (EThere (EThere EHere))) (ApartCon (NeqLt ltZeroSucc)) LTVarHit)
+        )

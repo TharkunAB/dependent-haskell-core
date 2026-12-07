@@ -18,6 +18,7 @@ module DHCore.Dep.EraseCoerFree (
     coerNoVarTy,
     coerUnusedWfKind,
     coerUnusedKind,
+    coerUnusedTy,
 ) where
 
 import DHCore.Arith (LE (..), invLTSucc, ltZeroSucc)
@@ -583,3 +584,14 @@ coerUnusedKind ::
     HasKind sig g t k ->
     substU c u (shiftU (Succ c) (eraseTy t)) :~: eraseTy t
 coerUnusedKind sig c ca hk = substShiftSuccNoVar @u c (coerNoVarKind sig c ca hk)
+
+{- | Substituting any erased term at a coercion variable index @c@ into a
+well-typed expression shifted at @Succ c@ leaves the erasure unchanged.
+-}
+coerUnusedTy ::
+    forall g e a u.
+    foreach (sig :: Sig) (c :: Nat) ->
+    CoerAt g c ->
+    HasType sig g e a ->
+    substU c u (shiftU (Succ c) (eraseE e)) :~: eraseE e
+coerUnusedTy sig c ca de = substShiftSuccNoVar @u c (coerNoVarTy sig c ca de)

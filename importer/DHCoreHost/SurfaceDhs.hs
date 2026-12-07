@@ -3,7 +3,7 @@
 
 {- | GHC-free lossless @.ohs -> .dhs@ renderer for Surface Dependent Haskell.
 
-Converts any standalone or bundled @.ohs@ v7 artifact ('OhsModule') into
+Converts any standalone or bundled @.ohs@ v8 artifact ('OhsModule') into
 explicit-delimiter @.dhs@ source text that parses inside the 100%-total kernel
 parser ("DHCore.Dep.Surface.Parse") and elaborates back to an equivalent
 verified @.ohs@ artifact.
@@ -206,6 +206,13 @@ coKeywords =
         , "coArrR"
         , "kindDom"
         , "greflFun"
+        , "lamCo"
+        , "lamRCo"
+        , "tlamCo"
+        , "coLamCo"
+        , "fixCo"
+        , "letCo"
+        , "absurdCo"
         , "krefl"
         , "ksym"
         , "ktrans"
@@ -934,6 +941,43 @@ renderCo env sc = \case
         st <- renderTyAtom env sc t
         sk <- renderKCoAtom env sc kco
         Right ("greflFun " ++ st ++ " " ++ sk)
+    CoLam ca cb -> do
+        let nm = freshLocal "x" sc
+        sa <- renderCo env sc ca
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("lamCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoLamR vl vr ca cb -> do
+        let nm = freshLocal "x" sc
+        sa <- renderCo env sc ca
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("lamRCo " ++ renderRetVis vl ++ " " ++ renderRetVis vr ++ " (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoTLam kco cb -> do
+        let nm = freshLocal "a" sc
+        sk <- renderKCo env sc kco
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("tlamCo (" ++ nm ++ " :: " ++ sk ++ ") " ++ sb)
+    CoCoLam e1 e2 cb -> do
+        let nm = freshLocal "c" sc
+        s1 <- renderCo env sc e1
+        s2 <- renderCo env sc e2
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("coLamCo (" ++ nm ++ " :: " ++ s1 ++ " ~ " ++ s2 ++ ") " ++ sb)
+    CoFix ca cb -> do
+        let nm = freshLocal "f" sc
+        sa <- renderCo env sc ca
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("fixCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ sb)
+    CoLet ca ce cb -> do
+        let nm = freshLocal "x" sc
+        sa <- renderCo env sc ca
+        se <- renderCoAtom env sc ce
+        sb <- renderCoAtom env (pushLocal nm Nothing sc) cb
+        Right ("letCo (" ++ nm ++ " :: " ++ sa ++ ") " ++ se ++ " " ++ sb)
+    CoAbsurd dr c1 c2 -> do
+        sr <- renderCoAtom env sc dr
+        s1 <- renderCoAtom env sc c1
+        s2 <- renderCoAtom env sc c2
+        Right ("absurdCo " ++ sr ++ " " ++ s1 ++ " " ++ s2)
 
 renderCoAtom :: RenderEnv -> Scope -> Co -> Either String String
 renderCoAtom env sc = \case

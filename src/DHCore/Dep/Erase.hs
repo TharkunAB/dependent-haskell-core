@@ -59,6 +59,12 @@ module DHCore.Dep.Erase (
     eraseCastKindVar (..),
     eraseAdjustAllBody (..),
     eraseAdjustFunKind (..),
+    eraseInstTyE (..),
+    eraseInstTmE (..),
+    eraseInstCoE (..),
+    eraseAdjustLamBody (..),
+    eraseAdjustTLamBody (..),
+    eraseAdjustFixBody (..),
     eraseInstTm (..),
     eraseInstCo (..),
     eraseInstRCo (..),
@@ -1447,6 +1453,26 @@ eraseInstRCo ::
     eraseTy (instRCo b co) :~: substU Zero uBullet (eraseTy b)
 eraseInstRCo b co = eraseSubstTy Zero (RARep co) (ETy unitBody) b
 
+-- | Erasure of 'instTyE' matches 'substU'.
+eraseInstTyE ::
+    foreach (b :: Expr) (t :: Ty) ->
+    eraseE (instTyE b t) :~: substU Zero (eraseTy t) (eraseE b)
+eraseInstTyE b t = case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect t) b of
+    Refl -> case eraseUnreflect t of
+        Refl -> Refl
+
+-- | Erasure of 'instTmE' matches 'substU'.
+eraseInstTmE ::
+    foreach (b :: Expr) (e :: Expr) ->
+    eraseE (instTmE b e) :~: substU Zero (eraseE e) (eraseE b)
+eraseInstTmE b e = eraseSubstE Zero (RANom (CoRefl unitBody)) e b
+
+-- | Erasure of 'instCoE' matches 'substU' with bullet.
+eraseInstCoE ::
+    foreach (b :: Expr) (co :: Co) ->
+    eraseE (instCoE b co) :~: substU Zero uBullet (eraseE b)
+eraseInstCoE b co = eraseSubstE Zero (RANom co) (ETy unitBody) b
+
 -- | Erasure commutes with curried type application to a list of arguments.
 eraseApplyTyArgs ::
     foreach (f :: Ty) (ts :: List Ty) ->
@@ -1680,6 +1706,42 @@ eraseAdjustFunKind k kco@(KCoTy _) kb = eraseAdjustFunKindStep k kco kb
 eraseAdjustFunKind k kco@(KCoFunK _ _ _) kb = eraseAdjustFunKindStep k kco kb
 eraseAdjustFunKind k kco@(KCoCoFun _ _ _) kb = eraseAdjustFunKindStep k kco kb
 eraseAdjustFunKind k kco@(KCoAllDom _) kb = eraseAdjustFunKindStep k kco kb
+
+-- | Adjusting a term body under a term binder keeps its consistency erasure.
+eraseAdjustLamBody ::
+    foreach (ca :: Co) (e :: Expr) ->
+    eraseE (adjustLamBody ca e) :~: eraseE e
+eraseAdjustLamBody ca e =
+    case eraseInstTmE (shiftE (Succ Zero) e) (ECast (EVar Zero) (CoSym (shiftCo Zero ca))) of
+        Refl -> case eraseShiftE (Succ Zero) e of
+            Refl -> substSelfShiftU Zero (eraseE e)
+
+eraseAdjustTLamBodyStep ::
+    foreach (k :: Kind) (kco :: KCo) (e :: Expr) ->
+    eraseE (instTyE (shiftE (Succ Zero) e) (castKindVar k kco)) :~: eraseE e
+eraseAdjustTLamBodyStep k kco e =
+    case eraseInstTyE (shiftE (Succ Zero) e) (castKindVar k kco) of
+        Refl -> case eraseCastKindVar k kco of
+            Refl -> case eraseShiftE (Succ Zero) e of
+                Refl -> substSelfShiftU Zero (eraseE e)
+
+-- | Adjusting a term body under a type binder keeps its consistency erasure.
+eraseAdjustTLamBody ::
+    foreach (k :: Kind) (kco :: KCo) (e :: Expr) ->
+    eraseE (adjustTLamBody k kco e) :~: eraseE e
+eraseAdjustTLamBody _ (KCoRefl _) _ = Refl
+eraseAdjustTLamBody k kco@(KCoSym _) e = eraseAdjustTLamBodyStep k kco e
+eraseAdjustTLamBody k kco@(KCoTrans _ _) e = eraseAdjustTLamBodyStep k kco e
+eraseAdjustTLamBody k kco@(KCoTy _) e = eraseAdjustTLamBodyStep k kco e
+eraseAdjustTLamBody k kco@(KCoFunK _ _ _) e = eraseAdjustTLamBodyStep k kco e
+eraseAdjustTLamBody k kco@(KCoCoFun _ _ _) e = eraseAdjustTLamBodyStep k kco e
+eraseAdjustTLamBody k kco@(KCoAllDom _) e = eraseAdjustTLamBodyStep k kco e
+
+-- | Adjusting a recursive fixpoint body keeps its consistency erasure.
+eraseAdjustFixBody ::
+    foreach (ca :: Co) (e :: Expr) ->
+    eraseE (adjustFixBody ca e) :~: eraseE e
+eraseAdjustFixBody ca e = eraseAdjustLamBody ca e
 
 -- | The target witness has the same consistency erasure for every binder kind.
 erasedPackWitness :: foreach (k :: Kind) (w :: Ty) (co :: RCo) -> eraseTy w :~: eraseTy (adjustPackWitness k w co)

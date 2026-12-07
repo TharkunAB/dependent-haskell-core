@@ -148,6 +148,8 @@ Version history:
 - v7: added 'KCo' ('NKCoRefl'..'NKCoAllDom'), 'NCoKindDom', 'NCoAllD', and
   'NRCoAllD'; switched 'NTCast' and 'NCoGReflFun' to 'KCo'; retired
   'NCoAllDom', 'NCoAllFunFlag', 'NCoAllIndexDom', and 'NCoAllFunBody'.
+- v8: added 'NCoLam', 'NCoLamR', 'NCoTLam', 'NCoCoLam', 'NCoFix', 'NCoLet',
+  and 'NCoAbsurd' (Slice 9b item 4 expression congruences).
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -201,7 +203,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 7
+ohsVersion = 8
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -565,6 +567,13 @@ data FlatNode
     | NCoGReflFun !NodeId !NodeId
     | NCoInstR !NodeId !NodeId
     | NCoCoInst !NodeId !NodeId !NodeId
+    | NCoLam !NodeId !NodeId
+    | NCoLamR !FRetVis !FRetVis !NodeId !NodeId
+    | NCoTLam !NodeId !NodeId
+    | NCoCoLam !NodeId !NodeId !NodeId
+    | NCoFix !NodeId !NodeId
+    | NCoLet !NodeId !NodeId !NodeId
+    | NCoAbsurd !NodeId !NodeId !NodeId
     | -- RCo
       NRCoVar !Word32
     | NRCoRefl !NodeId
@@ -1014,6 +1023,37 @@ internCo co = case co of
         t' <- internTy t
         kco' <- internKCo kco
         internNode (NCoGReflFun t' kco')
+    CoLam ca cb -> do
+        ca' <- internCo ca
+        cb' <- internCo cb
+        internNode (NCoLam ca' cb')
+    CoLamR vl vr ca cb -> do
+        ca' <- internCo ca
+        cb' <- internCo cb
+        internNode (NCoLamR (toFRetVis vl) (toFRetVis vr) ca' cb')
+    CoTLam kco cb -> do
+        kco' <- internKCo kco
+        cb' <- internCo cb
+        internNode (NCoTLam kco' cb')
+    CoCoLam e1 e2 cb -> do
+        e1' <- internCo e1
+        e2' <- internCo e2
+        cb' <- internCo cb
+        internNode (NCoCoLam e1' e2' cb')
+    CoFix ca cb -> do
+        ca' <- internCo ca
+        cb' <- internCo cb
+        internNode (NCoFix ca' cb')
+    CoLet ca ce cb -> do
+        ca' <- internCo ca
+        ce' <- internCo ce
+        cb' <- internCo cb
+        internNode (NCoLet ca' ce' cb')
+    CoAbsurd dr c1 c2 -> do
+        dr' <- internCo dr
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoAbsurd dr' c1' c2')
 
 internRCo :: RCo -> IM NodeId
 internRCo rco = case rco of
@@ -1425,6 +1465,13 @@ decodeTableFast total flatNodes = do
             NCoGReflFun t k -> (\t' k' -> DC (CoGReflFun t' k')) <$> getT t <*> getKC k
             NCoInstR c arg -> (\c' arg' -> DC (CoInstR c' arg')) <$> getC c <*> getC arg
             NCoCoInst c c1 c2 -> (\c' c1' c2' -> DC (CoCoInst c' c1' c2')) <$> getC c <*> getC c1 <*> getC c2
+            NCoLam ca cb -> (\ca' cb' -> DC (CoLam ca' cb')) <$> getC ca <*> getC cb
+            NCoLamR vl vr ca cb -> (\ca' cb' -> DC (CoLamR (fromFRetVis vl) (fromFRetVis vr) ca' cb')) <$> getC ca <*> getC cb
+            NCoTLam kco cb -> (\kco' cb' -> DC (CoTLam kco' cb')) <$> getKC kco <*> getC cb
+            NCoCoLam e1 e2 cb -> (\e1' e2' cb' -> DC (CoCoLam e1' e2' cb')) <$> getC e1 <*> getC e2 <*> getC cb
+            NCoFix ca cb -> (\ca' cb' -> DC (CoFix ca' cb')) <$> getC ca <*> getC cb
+            NCoLet ca ce cb -> (\ca' ce' cb' -> DC (CoLet ca' ce' cb')) <$> getC ca <*> getC ce <*> getC cb
+            NCoAbsurd dr c1 c2 -> (\dr' c1' c2' -> DC (CoAbsurd dr' c1' c2')) <$> getC dr <*> getC c1 <*> getC c2
             NRCoVar n -> Right (DR (RCoVar (decodeNat n)))
             NRCoRefl t -> DR . RCoRefl <$> getT t
             NRCoPackPush t1 t2 e r -> (\t1' t2' e' r' -> DR (RCoPackPush t1' t2' e' r')) <$> getT t1 <*> getT t2 <*> getE e <*> getR r

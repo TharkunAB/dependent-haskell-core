@@ -82,6 +82,8 @@ isReflKernelCo rvs co = case co of
     CoGRefl _ _ -> False
     CoGReflFun _ _ -> False
     CoKindDom k -> isReflKernelKCo rvs k
+    CoTLam kco cb -> isReflKernelKCo rvs kco && isReflKernelCo (map Succ rvs) cb
+    CoAbsurd dr c1 c2 -> isReflKernelCo rvs dr && c1 == c2
     _ -> False
 
 {- | Whether a representational coercion is structurally reflexive (so flipping

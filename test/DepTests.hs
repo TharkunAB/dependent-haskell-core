@@ -2590,6 +2590,204 @@ slice9bItem3RCoTests =
         Nothing
     ]
 
+-- | Slice 9b item 4 tests: CoLam, CoLamR, CoTLam, CoCoLam, CoFix, CoLet, CoAbsurd, and negative controls.
+slice9bItem4SigTests :: [SigTest]
+slice9bItem4SigTests =
+    [ SigTest
+        "accept CoAbsurd with non-reflexive result coercion under apart nominal assumption"
+        sigTag
+        ( ECoLam
+            natTy
+            boolTy
+            ( ELam
+                (TCoArr (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
+                ( ECast
+                    (EVar n0)
+                    (CoCoArr (CoAbsurd tagStepCo (CoVar n1) (CoVar n1)) (CoRefl natTy) (CoRefl boolTy))
+                )
+            )
+        )
+        ( Just
+            ( TCoArr
+                natTy
+                boolTy
+                ( TArr
+                    unmatchableTy
+                    (TCoArr (TTm (EAbsurd (tagTy (TTm (EApp idE zeroE))) (CoVar n0))) natTy boolTy)
+                    (TCoArr (TTm (EAbsurd (tagTy proZ) (CoVar n0))) natTy boolTy)
+                )
+            )
+        )
+    , SigTest
+        "accept CoCoLam with heterogeneous endpoints and CoVar body cast via adjustCoLamBody"
+        sigTag
+        ( ELam
+            ( TCoArr
+                (TTm (ECoLam (tagTy (TTm (EApp idE zeroE))) (tagTy proZ) (ELam (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1)))))
+                natTy
+                boolTy
+            )
+            ( ECast
+                (EVar n0)
+                ( CoCoArr
+                    ( CoCoLam
+                        tagStepCo
+                        (CoRefl (tagTy proZ))
+                        (CoRefl (TTm (ELam (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1)))))
+                    )
+                    (CoRefl natTy)
+                    (CoRefl boolTy)
+                )
+            )
+        )
+        ( let lhsE = ECoLam (tagTy (TTm (EApp idE zeroE))) (tagTy proZ) (ELam (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1)))
+              rhsE =
+                ECoLam
+                    (tagTy proZ)
+                    (tagTy proZ)
+                    (adjustCoLamBody tagStepCo (CoRefl (tagTy proZ)) (ELam (tagTy (TTm (EApp idE zeroE))) (ECast (EVar n0) (CoVar n1))))
+           in Just (TArr unmatchableTy (TCoArr (TTm lhsE) natTy boolTy) (TCoArr (TTm rhsE) natTy boolTy))
+        )
+    , SigTest
+        "reject CoAbsurd with non-apart witness endpoints"
+        sigTag
+        ( ECoLam
+            natTy
+            natTy
+            ( ELam
+                (TCoArr (TTm (EAbsurd natTy (CoVar n0))) natTy boolTy)
+                ( ECast
+                    (EVar n0)
+                    (CoCoArr (CoAbsurd (CoRefl natTy) (CoVar n1) (CoVar n1)) (CoRefl natTy) (CoRefl boolTy))
+                )
+            )
+        )
+        Nothing
+    ]
+
+slice9bItem4RCoTests :: [RCoTest]
+slice9bItem4RCoTests =
+    [ RCoTest
+        "CoLam with non-reflexive domain coercion adjusts body via adjustLamBody"
+        (RCoSub (CoLam tagStepCo (CoRefl (TVar n0))))
+        ( Just
+            ( TTm (ELam (tagTy (TTm (EApp idE zeroE))) (EVar n0))
+            , TTm (ELam (tagTy proZ) (adjustLamBody tagStepCo (EVar n0)))
+            )
+        )
+    , RCoTest
+        "CoLamR Required with dependent body type Tag (TVar 0)"
+        (RCoSub (CoLamR Required Required (CoRefl natTy) (CoRefl (TTm (mkTag (TVar n0) trueE)))))
+        ( Just
+            ( TTm (ELamR Required natTy (mkTag (TVar n0) trueE))
+            , TTm (ELamR Required natTy (adjustLamBody (CoRefl natTy) (mkTag (TVar n0) trueE)))
+            )
+        )
+    , RCoTest
+        "CoLamR Specified/Inferred with non-reflexive domain coercion"
+        (RCoSub (CoLamR Specified Inferred tagStepCo (CoRefl (TVar n0))))
+        ( Just
+            ( TTm (ELamR Specified (tagTy (TTm (EApp idE zeroE))) (EVar n0))
+            , TTm (ELamR Inferred (tagTy proZ) (adjustLamBody tagStepCo (EVar n0)))
+            )
+        )
+    , RCoTest
+        "CoTLam with KCoRefl keeps right body definitionally unchanged"
+        (RCoSub (CoTLam (KCoRefl KType) (CoRefl (TTm (ELam (TVar n0) (EVar n0))))))
+        ( Just
+            ( TTm (ETLam KType (ELam (TVar n0) (EVar n0)))
+            , TTm (ETLam KType (ELam (TVar n0) (EVar n0)))
+            )
+        )
+    , RCoTest
+        "CoTLam with non-reflexive KCoFunK adjusts body via adjustTLamBody"
+        ( let kco = KCoFunK (CoRefl matchableTy) (KCoTy tagStepCo) (KCoRefl KType)
+              tWitness = TPro n2 n0 [TTm (EApp idE zeroE)] [TPro n1 n0 [] []]
+              bodyE = ELam (TApp (TVar n0) tWitness) (EVar n0)
+           in RCoSub (CoTLam kco (CoRefl (TTm bodyE)))
+        )
+        ( let kco = KCoFunK (CoRefl matchableTy) (KCoTy tagStepCo) (KCoRefl KType)
+              fKind1 = KFun matchableTy (KTy (tagTy (TTm (EApp idE zeroE)))) KType
+              fKind2 = KFun matchableTy (KTy (tagTy proZ)) KType
+              tWitness = TPro n2 n0 [TTm (EApp idE zeroE)] [TPro n1 n0 [] []]
+              bodyE = ELam (TApp (TVar n0) tWitness) (EVar n0)
+           in Just
+                ( TTm (ETLam fKind1 bodyE)
+                , TTm (ETLam fKind2 (adjustTLamBody fKind1 kco bodyE))
+                )
+        )
+    , RCoTest
+        "CoCoLam with heterogeneous endpoints (id Z ~ Z vs Nat ~ Nat) and non-reflexive step body"
+        (RCoSub (CoCoLam (CoStep (EApp idE zeroE) zeroE) (CoRefl natTy) (CoStep (EApp idE zeroE) zeroE)))
+        ( Just
+            ( TTm (ECoLam (TTm (EApp idE zeroE)) natTy (EApp idE zeroE))
+            , TTm (ECoLam proZ natTy zeroE)
+            )
+        )
+    , RCoTest
+        "CoFix with non-reflexive domain coercion casts body via adjustFixBody"
+        (RCoSub (CoFix tagStepCo (CoRefl (TVar n0))))
+        ( Just
+            ( TTm (EFix (tagTy (TTm (EApp idE zeroE))) (EVar n0))
+            , TTm (EFix (tagTy proZ) (adjustFixBody tagStepCo (EVar n0)))
+            )
+        )
+    , RCoTest
+        "CoLet with non-reflexive binder type and heterogeneous stepping RHS"
+        ( let t0 = tagTy (TTm (EApp idE zeroE))
+              v0 = mkTag (TTm (EApp idE zeroE)) trueE
+              rhsStep = CoTrans (CoStep (EApp (ELam t0 (EVar n0)) v0) v0) (CoGRefl (reflect v0) tagStepCo)
+           in RCoSub (CoLet tagStepCo rhsStep (CoRefl (TVar n0)))
+        )
+        ( let t0 = tagTy (TTm (EApp idE zeroE))
+              v0 = mkTag (TTm (EApp idE zeroE)) trueE
+           in Just
+                ( TTm (ELet t0 (EApp (ELam t0 (EVar n0)) v0) (EVar n0))
+                , TTm (ELet (tagTy proZ) (ECast v0 tagStepCo) (adjustLamBody tagStepCo (EVar n0)))
+                )
+        )
+    , RCoTest
+        "reject CoLam violating FreshTy Zero on body result type"
+        (RCoSub (CoLam (CoRefl natTy) (CoRefl (TTm (mkTag (TVar n0) trueE)))))
+        Nothing
+    , RCoTest
+        "reject CoLamR with incompatible Required/Specified visibility"
+        (RCoSub (CoLamR Required Specified (CoRefl natTy) (CoRefl (TVar n0))))
+        Nothing
+    , RCoTest
+        "reject CoTLam with invalid non-KType KCoTy"
+        (RCoSub (CoTLam (KCoTy (CoStep (EApp idE zeroE) zeroE)) (CoRefl proZ)))
+        Nothing
+    , RCoTest
+        "reject CoTLam using erased KTy binder as runtime EVar Zero"
+        (RCoSub (CoTLam (KCoRefl natK) (CoRefl (TVar n0))))
+        Nothing
+    , RCoTest
+        "reject CoCoLam violating DevoidCo with direct CoVar Zero"
+        (RCoSub (CoCoLam (CoRefl natTy) (CoRefl natTy) (CoVar n0)))
+        Nothing
+    , RCoTest
+        "reject CoCoLam violating DevoidCo with CoVar Zero inside CoAbsurd"
+        (RCoSub (CoCoLam (CoRefl natTy) (CoRefl boolTy) (CoAbsurd (CoRefl natTy) (CoVar n0) (CoVar n0))))
+        Nothing
+    , RCoTest
+        "reject CoFix with body type mismatched to binder type"
+        (RCoSub (CoFix (CoRefl natTy) (CoRefl (TTm trueE))))
+        Nothing
+    , RCoTest
+        "reject CoLet with RHS type mismatched to binder type"
+        (RCoSub (CoLet (CoRefl natTy) (CoRefl (TTm trueE)) (CoRefl (TVar n0))))
+        Nothing
+    , RCoTest
+        "reject CoLet violating FreshTy Zero on body result type"
+        (RCoSub (CoLet (CoRefl natTy) (CoRefl proZ) (CoRefl (TTm (mkTag (TVar n0) trueE)))))
+        Nothing
+    , RCoTest
+        "reject CoAbsurd when witness endpoints are not apart"
+        (RCoSub (CoAbsurd (CoRefl natTy) (CoRefl natTy) (CoRefl natTy)))
+        Nothing
+    ]
+
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
     let actual = kernelType sig e
@@ -3337,9 +3535,9 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests ++ slice9bItem3SigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests ++ slice9bItem2SigTests ++ slice9bItem3SigTests ++ slice9bItem4SigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests ++ slice9bItem2RoleTests)
-    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests ++ slice9bItem3RCoTests)
+    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests ++ slice9bItem2RCoTests ++ slice9bItem3RCoTests ++ slice9bItem4RCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
     rc8c <- mapM (runRCoSigTest sigSlice8c) slice8cRCoTests
     rcTyEq <-

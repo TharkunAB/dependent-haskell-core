@@ -222,6 +222,20 @@ coSize (CFieldR dr Refl Refl ld lc Refl sa ok Refl Refl) =
 coSize (CCoArrL dr) = 1 + rcoSize dr
 coSize (CCoArrR dr) = 1 + rcoSize dr
 coSize (CKindDom dk) = 1 + kcoSize dk
+coSize (CLam da ka1 ka2 db du1 fr1 du2 fr2) =
+    1 + coSize da + kindSize ka1 + kindSize ka2 + coSize db + derivSize du1 + freshTySize fr1 + derivSize du2 + freshTySize fr2
+coSize (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) =
+    1 + sameRetVisSize v + coSize da + kindSize ka1 + kindSize ka2 + coSize db + kindSize kr1 + derivSize du1 + kindSize kr2 + derivSize du2
+coSize (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) =
+    1 + sameKindTagSize skt + kcoSize dk + wfKindSize wk1 + wfKindSize wk2 + coSize db + kindSize kr1 + derivSize du1 + kindSize kr2 + derivSize du2
+coSize (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2) =
+    1 + kindSize kt1 + kindSize ks1 + kindSize kt2 + kindSize ks2 + coSize d1 + coSize d2 + coSize db + devoidCoSize ad + kindSize kr1 + derivSize du1 + kindSize kr2 + derivSize du2
+coSize (CFix da ka1 ka2 db du1 du2) =
+    1 + coSize da + kindSize ka1 + kindSize ka2 + coSize db + derivSize du1 + derivSize du2
+coSize (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) =
+    1 + coSize da + kindSize ka1 + kindSize ka2 + coSize de + derivSize dv1 + derivSize dv2 + coSize db + derivSize du1 + freshTySize fr1 + derivSize du2 + freshTySize fr2
+coSize (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
+    1 + coSize dr + kindSize kr1 + kindSize kr2 + coSize d1 + apartSize ap1 + coSize d2 + apartSize ap2
 
 coArgsSize :: CoArgs sig g kos ts1 ts2 -> Int
 coArgsSize CoArgsNil = 1
@@ -660,6 +674,13 @@ devoidCoSize (DCInstR d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCCoInst d0 d1 d2) = 1 + devoidCoSize d0 + devoidCoSize d1 + devoidCoSize d2
 devoidCoSize (DCGRefl d) = 1 + devoidCoSize d
 devoidCoSize (DCGReflFun k) = 1 + devoidKCoSize k
+devoidCoSize (DCLam da db) = 1 + devoidCoSize da + devoidCoSize db
+devoidCoSize (DCLamR da db) = 1 + devoidCoSize da + devoidCoSize db
+devoidCoSize (DCTLam dk db) = 1 + devoidKCoSize dk + devoidCoSize db
+devoidCoSize (DCCoLam d1 d2 db) = 1 + devoidCoSize d1 + devoidCoSize d2 + devoidCoSize db
+devoidCoSize (DCFix da db) = 1 + devoidCoSize da + devoidCoSize db
+devoidCoSize (DCLet da de db) = 1 + devoidCoSize da + devoidCoSize de + devoidCoSize db
+devoidCoSize (DCAbsurd dr d1 d2) = 1 + devoidCoSize dr + devoidCoSize d1 + devoidCoSize d2
 
 devoidKCoSize :: DevoidKCo m kco -> Int
 devoidKCoSize DKCRefl = 1

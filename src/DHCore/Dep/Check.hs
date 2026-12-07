@@ -59,13 +59,13 @@ import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (repProjection)
 import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kcoEnd, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
-import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, kcoEnds, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
+import DHCore.Dep.Context (Insert (InsZ), Relax (RSame), coEnds, coEndsArgs, kcoEnds, rcoEnds, kindOfD, relaxAll, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.LocalContext
 import DHCore.Dep.Regularity
 import DHCore.Dep.SourceRegularity
-import DHCore.Dep.Rel (relWkCo, relWkKind)
+import DHCore.Dep.Rel (relWkCo, relWkKind, relWkWfKind, rxCo)
 import DHCore.Dep.Subst (adjustAllBodyKind, adjustCoFunBodyWfKind, adjustFunBodyWfKind)
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq
@@ -1655,6 +1655,122 @@ coSynthFinite sig cr g wg (I.CoFieldR j k xs kos es rco) =
 coSynthFinite sig cr g wg (I.CoCoArrL rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrLSynth t1 t2 drco
 coSynthFinite sig cr g wg (I.CoCoArrR rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrRSynth t1 t2 drco
 coSynthFinite sig cr g wg (I.CoKindDom kco) = kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dk) -> coKindDomSynth k1 k2 dk
+coSynthFinite sig cr g wg (I.CoLam ca cb) =
+    coSynthFinite sig cr g wg ca >>=? \(CoSynth a1 a2 da) ->
+        nominalAt sig cr g wg ca a1 KType da LeftEnd >>=? \ka1 ->
+            nominalAt sig cr g wg ca a2 KType da RightEnd >>=? \ka2 ->
+                let g1 = ETerm a1 : g
+                    wg1 = ExtendCtx (TermEntry (LiftedResult ka1)) wg
+                 in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                        endTerm sig cr g1 wg1 cb u1 db LeftEnd >>=? \(Synth r1 du1) ->
+                            freshDecTy Zero r1 >>=? \fr1 ->
+                                endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(Synth r2 du2) ->
+                                    freshDecTy Zero r2 >>=? \fr2 ->
+                                        Just (CoSynth (TTm (ELam a1 (unreflect u1))) (TTm (ELam a2 (adjustLamBody (I.forgetCo ca) (unreflect u2)))) (CLam da ka1 ka2 db du1 fr1 du2 fr2))
+coSynthFinite sig cr g wg (I.CoLamR vl vr ca cb) =
+    sameRetVis vl vr >>=? \compat ->
+        coSynthFinite sig cr g wg ca >>=? \(CoSynth a1 a2 da) ->
+            nominalAt sig cr g wg ca a1 KType da LeftEnd >>=? \ka1 ->
+                nominalAt sig cr g wg ca a2 KType da RightEnd >>=? \ka2 ->
+                    let g1 = ERet a1 : g
+                        wg1 = ExtendCtx (RetEntry (LiftedResult ka1)) wg
+                        g1Rel = ERet a1 : relCtx g
+                        wg1Rel = relWfCtx g1 wg1
+                     in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                            endTerm sig cr g1 wg1 cb u1 db LeftEnd >>=? \(Synth r1 du1) ->
+                                liftedEndKind sig g1Rel (unreflect u1) r1 wg1Rel du1 >>=? \kr1 ->
+                                    endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(Synth r2 du2) ->
+                                        liftedEndKind sig g1Rel (unreflect u2) r2 wg1Rel du2 >>=? \kr2 ->
+                                            Just (CoSynth (TTm (ELamR vl a1 (unreflect u1))) (TTm (ELamR vr a2 (adjustLamBody (I.forgetCo ca) (unreflect u2)))) (CLamR compat da ka1 ka2 db kr1 du1 kr2 du2))
+coSynthFinite sig cr g wg (I.CoTLam kco cb) =
+    kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 dk) ->
+        sameKindTagDec k1 k2 >>=? \skt ->
+            kcoWfKind sig cr g wg kco k1 dk LeftEnd >>=? \wk1 ->
+                kcoWfKind sig cr g wg kco k2 dk RightEnd >>=? \wk2 ->
+                    let g1 = EType k1 : g
+                        wg1 = ExtendCtx (TypeEntry wk1) wg
+                        g1Rel = EType k1 : relCtx g
+                        wg1Rel = ExtendCtx (TypeEntry (relWkWfKind g wk1)) (relWfCtx g wg)
+                     in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                            case relCtxLength g of
+                                Refl ->
+                                    let dbRel = rxCo (RSame (relaxAll g)) db
+                                     in nominalKind sig cr g1Rel wg1Rel cb u1 dbRel LeftEnd >>=? \case
+                                            SynthKind (KTy r1) ku1 ->
+                                                endTermIn sig cr g1Rel wg1Rel cb u1 r1 dbRel ku1 LeftEnd >>=? \du1 ->
+                                                    liftedEndKind sig g1Rel (unreflect u1) r1 wg1Rel du1 >>=? \kr1 ->
+                                                        nominalKind sig cr g1Rel wg1Rel cb u2 dbRel RightEnd >>=? \case
+                                                            SynthKind (KTy r2) ku2 ->
+                                                                endTermIn sig cr g1Rel wg1Rel cb u2 r2 dbRel ku2 RightEnd >>=? \du2 ->
+                                                                    liftedEndKind sig g1Rel (unreflect u2) r2 wg1Rel du2 >>=? \kr2 ->
+                                                                        Just (CoSynth (TTm (ETLam k1 (unreflect u1))) (TTm (ETLam k2 (adjustTLamBody k1 (I.forgetKCo kco) (unreflect u2)))) (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2))
+                                                            _ -> Nothing
+                                            _ -> Nothing
+coSynthFinite sig cr g wg (I.CoCoLam e1 e2 cb) =
+    coSynthFinite sig cr g wg e1 >>=? \(CoSynth t1 t2 d1) ->
+        coSynthFinite sig cr g wg e2 >>=? \(CoSynth s1 s2 d2) ->
+            nominalKind sig cr g wg e1 t1 d1 LeftEnd >>=? \(SynthKind _ kt1) ->
+                nominalKind sig cr g wg e2 s1 d2 LeftEnd >>=? \(SynthKind _ ks1) ->
+                    nominalKind sig cr g wg e1 t2 d1 RightEnd >>=? \(SynthKind _ kt2) ->
+                        nominalKind sig cr g wg e2 s2 d2 RightEnd >>=? \(SynthKind _ ks2) ->
+                            let g1 = ECoer t1 s1 : g
+                                wg1 = ExtendCtx (NomEntry kt1 ks1) wg
+                                g1Rel = ECoer t1 s1 : relCtx g
+                                wg1Rel = relWfCtx g1 wg1
+                             in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                                    devoidDec (True : []) (I.forgetCo cb) >>=? \ad ->
+                                        endTerm sig cr g1 wg1 cb u1 db LeftEnd >>=? \(Synth r1 du1) ->
+                                            liftedEndKind sig g1Rel (unreflect u1) r1 wg1Rel du1 >>=? \kr1 ->
+                                                endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(Synth r2 du2) ->
+                                                    liftedEndKind sig g1Rel (unreflect u2) r2 wg1Rel du2 >>=? \kr2 ->
+                                                        Just (CoSynth (TTm (ECoLam t1 s1 (unreflect u1))) (TTm (ECoLam t2 s2 (adjustCoLamBody (I.forgetCo e1) (I.forgetCo e2) (unreflect u2)))) (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2))
+coSynthFinite sig cr g wg (I.CoFix ca cb) =
+    coSynthFinite sig cr g wg ca >>=? \(CoSynth a1 a2 da) ->
+        nominalAt sig cr g wg ca a1 KType da LeftEnd >>=? \ka1 ->
+            nominalAt sig cr g wg ca a2 KType da RightEnd >>=? \ka2 ->
+                let g1 = ETerm a1 : g
+                    wg1 = ExtendCtx (TermEntry (LiftedResult ka1)) wg
+                 in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                        endTerm sig cr g1 wg1 cb u1 db LeftEnd >>=? \(Synth r1 du1) ->
+                            eqTy r1 (shiftTy Zero a1) >>=? \Refl ->
+                                endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(Synth r2 du2) ->
+                                    eqTy r2 (shiftTy Zero a1) >>=? \Refl ->
+                                        Just (CoSynth (TTm (EFix a1 (unreflect u1))) (TTm (EFix a2 (adjustFixBody (I.forgetCo ca) (unreflect u2)))) (CFix da ka1 ka2 db du1 du2))
+coSynthFinite sig cr g wg (I.CoLet ca ce cb) =
+    coSynthFinite sig cr g wg ca >>=? \(CoSynth a1 a2 da) ->
+        nominalAt sig cr g wg ca a1 KType da LeftEnd >>=? \ka1 ->
+            nominalAt sig cr g wg ca a2 KType da RightEnd >>=? \ka2 ->
+                coSynthFinite sig cr g wg ce >>=? \(CoSynth v1 v2 de) ->
+                    endTerm sig cr g wg ce v1 de LeftEnd >>=? \(Synth tv1 dv1) ->
+                        eqTy tv1 a1 >>=? \Refl ->
+                            endTerm sig cr g wg ce v2 de RightEnd >>=? \(Synth tv2 dv2) ->
+                                eqTy tv2 a2 >>=? \Refl ->
+                                    let g1 = ETerm a1 : g
+                                        wg1 = ExtendCtx (TermEntry (LiftedResult ka1)) wg
+                                     in coSynthFinite sig cr g1 wg1 cb >>=? \(CoSynth u1 u2 db) ->
+                                            endTerm sig cr g1 wg1 cb u1 db LeftEnd >>=? \(Synth r1 du1) ->
+                                                freshDecTy Zero r1 >>=? \fr1 ->
+                                                    endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(Synth r2 du2) ->
+                                                        freshDecTy Zero r2 >>=? \fr2 ->
+                                                            Just (CoSynth (TTm (ELet a1 (unreflect v1) (unreflect u1))) (TTm (ELet a2 (unreflect v2) (adjustLamBody (I.forgetCo ca) (unreflect u2)))) (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2))
+coSynthFinite sig cr g wg (I.CoAbsurd dr c1 c2) =
+    coSynthFinite sig cr g wg dr >>=? \(CoSynth r1 r2 ddr) ->
+        nominalAt sig cr g wg dr r1 KType ddr LeftEnd >>=? \kr1 ->
+            nominalAt sig cr g wg dr r2 KType ddr RightEnd >>=? \kr2 ->
+                case relCtxLength g of
+                    Refl ->
+                        coSynthFinite sig cr (relCtx g) (relWfCtx g wg) c1 >>=? \(CoSynth t1 s1 dc1) ->
+                            apartDec t1 s1 >>=? \ap1 ->
+                                coSynthFinite sig cr (relCtx g) (relWfCtx g wg) c2 >>=? \(CoSynth t2 s2 dc2) ->
+                                    apartDec t2 s2 >>=? \ap2 ->
+                                        Just (CoSynth (TTm (EAbsurd r1 (I.forgetCo c1))) (TTm (EAbsurd r2 (I.forgetCo c2))) (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2))
+
+-- | Recover the lifted result kind of an expression endpoint without re-entering 'Check'.
+liftedEndKind :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (r :: Ty) -> WfCtx sig g -> HasType sig g e r -> Maybe (HasKind sig g r KType)
+liftedEndKind sig g e _ wg de =
+    isTrue (sourceResultForm e) Refl >>=? \Refl -> case sourceRuntime sig g e wg Refl de of
+        LiftedResult kr -> Just kr
+        PrimitiveResult -> Nothing
 
 -- | The two kinds of a kind coercion, with its derivation.
 data KCoSynth (sig :: Sig) (g :: List Entry) (kco :: KCo) where
@@ -2588,6 +2704,12 @@ endTermIn sig cr g wg (I.CoGRefl t c) _ b (CGRefl _ dc) _ RightEnd = case coEnds
             unreflectedTermIn sig cr g wg t a >>=? \de ->
                 isTrue (sourceResultForm (unreflect (I.forgetTy t))) Refl >>=? \Refl ->
                     castIn a b (sourceRuntime sig g (unreflect (I.forgetTy t)) wg Refl de) de dc (nominalAt sig cr g wg c b KType dc RightEnd)
+endTermIn sig cr g wg (I.CoStep e _) _ a (CStep _ _) _ LeftEnd =
+    checkFinite sig cr g wg e a >>=? \de -> case typedCanon sig (I.forgetE e) de of
+        Refl -> Just de
+endTermIn sig cr g wg (I.CoStep _ e) _ a (CStep _ _) _ RightEnd =
+    checkFinite sig cr g wg e a >>=? \de -> case typedCanon sig (I.forgetE e) de of
+        Refl -> Just de
 endTermIn sig _ g _ _ t a _ kt _ = termFromKind sig g t a kt
 
 -- | Check the type at this endpoint in the context in which its case is typed.

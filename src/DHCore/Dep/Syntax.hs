@@ -72,6 +72,13 @@ module DHCore.Dep.Syntax (
     castKindVar (..),
     adjustAllBody (..),
     adjustFunBody (..),
+    instTyE (..),
+    instTmE (..),
+    instCoE (..),
+    adjustLamBody (..),
+    adjustTLamBody (..),
+    adjustCoLamBody (..),
+    adjustFixBody (..),
     instTm (..),
     lowerTy (..),
     instCo (..),
@@ -547,6 +554,22 @@ data Co
       CoGRefl Ty Co
     | -- | Nominal coherence of a witness at a converted higher kind.
       CoGReflFun Ty KCo
+    | -- | Nominal congruence under an ordinary lambda (Pico @Co_Lam@ for 'ELam').
+      CoLam Co Co
+    | -- | Nominal congruence under a retained lambda (Pico @Co_Lam@ at @ρ = Rel@ for 'ELamR').
+      CoLamR RetVis RetVis Co Co
+    | -- | Nominal congruence under a type lambda (Pico @Co_Lam@ at @ρ = Irrel@ for 'ETLam').
+      CoTLam KCo Co
+    | {- | Nominal congruence under a nominal coercion lambda (Pico @Co_CLam@ for 'ECoLam').
+      The third argument binds index 0 and must be almost devoid of index 0.
+      -}
+      CoCoLam Co Co Co
+    | -- | Nominal congruence under a recursive fixpoint (Pico @Co_Fix@ for 'EFix').
+      CoFix Co Co
+    | -- | Nominal congruence of a local let-binding (Pico @Co_Let@ for 'ELet').
+      CoLet Co Co Co
+    | -- | Nominal congruence of an absurd term (Pico @Co_Absurd@ for 'EAbsurd').
+      CoAbsurd Co Co Co
     deriving (Eq, Show)
 
 {- | First-order kind coercions relating two kinds with the same outer
@@ -949,6 +972,45 @@ adjustFunBody :: Kind -> KCo -> Kind -> Kind
 adjustFunBody _ (KCoRefl _) k2b = k2b
 adjustFunBody k1a kc1 k2b = instKind (shiftKind (Succ Zero) k2b) (castKindVar k1a kc1)
 
+-- | Instantiate the bound type variable of an expression with a type.
+instTyE :: Expr -> Ty -> Expr
+instTyE b t = substE Zero (typeRepl t) b
+
+-- | Instantiate the bound term variable of an expression with an expression.
+instTmE :: Expr -> Expr -> Expr
+instTmE b e = substE Zero (termRepl e) b
+
+-- | Instantiate the bound nominal coercion variable of an expression with a coercion.
+instCoE :: Expr -> Co -> Expr
+instCoE b k = substE Zero (coerRepl k) b
+
+{- | Adjust a right-hand term body under a term binder from domain @a1@ to
+domain @a2@ along @ca : a1 ~ a2@.
+-}
+adjustLamBody :: Co -> Expr -> Expr
+adjustLamBody ca e = instTmE (shiftE (Succ Zero) e) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
+
+{- | Adjust a right-hand term body under a type binder from kind @k1@ to
+kind @k2@ along @kco : k1 ~ k2@. A reflexive kind coercion ('KCoRefl') leaves
+the body untouched.
+-}
+adjustTLamBody :: Kind -> KCo -> Expr -> Expr
+adjustTLamBody _ (KCoRefl _) e = e
+adjustTLamBody k1 kco e = instTyE (shiftE (Succ Zero) e) (castKindVar k1 kco)
+
+{- | Adjust a right-hand term body under a nominal coercion binder from
+@ECoer t1 s1 : g@ to @ECoer t2 s2 : g@.
+-}
+adjustCoLamBody :: Co -> Co -> Expr -> Expr
+adjustCoLamBody e1 e2 e = instCoE (shiftE (Succ Zero) e) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))
+
+{- | Adjust a right-hand recursive body of 'EFix' from type @a1@ to type @a2@
+along @ca : a1 ~ a2@. The bound self-variable casts back to @a1@ and the body
+casts forward to @a2@.
+-}
+adjustFixBody :: Co -> Expr -> Expr
+adjustFixBody ca e = ECast (adjustLamBody ca e) (shiftCo Zero ca)
+
 {- | Remove the bound variable of a body that does not mention it. The
 replacements are junk; see the rules 'DHCore.Dep.Typing.TyLam' and
 'DHCore.Dep.Typing.TyLet', which check that the variable is fresh.
@@ -1024,6 +1086,13 @@ shiftCo c (CoInstR co arg) = CoInstR (shiftCo c co) (shiftCo c arg)
 shiftCo c (CoCoInst co c1 c2) = CoCoInst (shiftCo c co) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoGReflFun t kco) = CoGReflFun (shiftTy c t) (shiftKCo c kco)
 shiftCo c (CoGRefl t co) = CoGRefl (shiftTy c t) (shiftCo c co)
+shiftCo c (CoLam ca cb) = CoLam (shiftCo c ca) (shiftCo (Succ c) cb)
+shiftCo c (CoLamR vl vr ca cb) = CoLamR vl vr (shiftCo c ca) (shiftCo (Succ c) cb)
+shiftCo c (CoTLam kco cb) = CoTLam (shiftKCo c kco) (shiftCo (Succ c) cb)
+shiftCo c (CoCoLam e1 e2 cb) = CoCoLam (shiftCo c e1) (shiftCo c e2) (shiftCo (Succ c) cb)
+shiftCo c (CoFix ca cb) = CoFix (shiftCo c ca) (shiftCo (Succ c) cb)
+shiftCo c (CoLet ca ce cb) = CoLet (shiftCo c ca) (shiftCo c ce) (shiftCo (Succ c) cb)
+shiftCo c (CoAbsurd r c1 c2) = CoAbsurd (shiftCo c r) (shiftCo c c1) (shiftCo c c2)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -1073,6 +1142,13 @@ substCo c s (CoInstR co arg) = CoInstR (substCo c s co) (substCo c s arg)
 substCo c s (CoCoInst co c1 c2) = CoCoInst (substCo c s co) (substCo c s c1) (substCo c s c2)
 substCo c s (CoGReflFun t kco) = CoGReflFun (substTy c s t) (substKCo c s kco)
 substCo c s (CoGRefl t co) = CoGRefl (substTy c s t) (substCo c s co)
+substCo c s (CoLam ca cb) = CoLam (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoLamR vl vr ca cb) = CoLamR vl vr (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoTLam kco cb) = CoTLam (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoCoLam e1 e2 cb) = CoCoLam (substCo c s e1) (substCo c s e2) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoFix ca cb) = CoFix (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoLet ca ce cb) = CoLet (substCo c s ca) (substCo c s ce) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoAbsurd r c1 c2) = CoAbsurd (substCo c s r) (substCo c s c1) (substCo c s c2)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co
@@ -1618,6 +1694,13 @@ substParamsCoD d ts (CoInstR co arg) = CoInstR (substParamsCoD d ts co) (substPa
 substParamsCoD d ts (CoCoInst co c1 c2) = CoCoInst (substParamsCoD d ts co) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoGReflFun t kco) = CoGReflFun (substParamsD d ts t) (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoGRefl t co) = CoGRefl (substParamsD d ts t) (substParamsCoD d ts co)
+substParamsCoD d ts (CoLam ca cb) = CoLam (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoLamR vl vr ca cb) = CoLamR vl vr (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoTLam kco cb) = CoTLam (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoCoLam e1 e2 cb) = CoCoLam (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoFix ca cb) = CoFix (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoLet ca ce cb) = CoLet (substParamsCoD d ts ca) (substParamsCoD d ts ce) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoAbsurd r c1 c2) = CoAbsurd (substParamsCoD d ts r) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 
 -- | 'substParamsCoD' on each coercion of a list.
 substParamsCosD :: Nat -> List Arg -> List Co -> List Co

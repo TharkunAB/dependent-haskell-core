@@ -247,6 +247,13 @@ scopedCoDom (I.CoInstR _ _) eq = case eq of {}
 scopedCoDom (I.CoCoInst _ _ _) eq = case eq of {}
 scopedCoDom (I.CoGRefl _ _) eq = case eq of {}
 scopedCoDom (I.CoGReflFun _ _) eq = case eq of {}
+scopedCoDom (I.CoLam _ _) eq = case eq of {}
+scopedCoDom (I.CoLamR _ _ _ _) eq = case eq of {}
+scopedCoDom (I.CoTLam _ _) eq = case eq of {}
+scopedCoDom (I.CoCoLam _ _ _) eq = case eq of {}
+scopedCoDom (I.CoFix _ _) eq = case eq of {}
+scopedCoDom (I.CoLet _ _ _) eq = case eq of {}
+scopedCoDom (I.CoAbsurd _ _ _) eq = case eq of {}
 
 scopedCoRefl ::
     foreach (c :: I.Co (I.Bounds d n)) ->
@@ -288,6 +295,13 @@ scopedCoRefl (I.CoInstR _ _) eq = case eq of {}
 scopedCoRefl (I.CoCoInst _ _ _) eq = case eq of {}
 scopedCoRefl (I.CoGRefl _ _) eq = case eq of {}
 scopedCoRefl (I.CoGReflFun _ _) eq = case eq of {}
+scopedCoRefl (I.CoLam _ _) eq = case eq of {}
+scopedCoRefl (I.CoLamR _ _ _ _) eq = case eq of {}
+scopedCoRefl (I.CoTLam _ _) eq = case eq of {}
+scopedCoRefl (I.CoCoLam _ _ _) eq = case eq of {}
+scopedCoRefl (I.CoFix _ _) eq = case eq of {}
+scopedCoRefl (I.CoLet _ _ _) eq = case eq of {}
+scopedCoRefl (I.CoAbsurd _ _ _) eq = case eq of {}
 
 scopedTArrCod ::
     foreach (t :: I.Ty (I.Bounds d n)) ->

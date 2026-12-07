@@ -117,6 +117,13 @@ data Co s where
     CoCoInst :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoGRefl :: Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoGReflFun :: Ty (Bounds d n) -> KCo (Bounds d n) -> Co (Bounds d n)
+    CoLam :: Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoLamR :: R.RetVis -> R.RetVis -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoTLam :: KCo (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoCoLam :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoFix :: Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoLet :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
+    CoAbsurd :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
 
 -- | The scope-indexed form of 'R.KCo'.
 type KCo :: Scope -> Type
@@ -271,6 +278,13 @@ forgetCo (CoInstR x0 x1) = R.CoInstR (forgetCo x0) (forgetCo x1)
 forgetCo (CoCoInst x0 x1 x2) = R.CoCoInst (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoGRefl x0 x1) = R.CoGRefl (forgetTy x0) (forgetCo x1)
 forgetCo (CoGReflFun x0 x1) = R.CoGReflFun (forgetTy x0) (forgetKCo x1)
+forgetCo (CoLam x0 x1) = R.CoLam (forgetCo x0) (forgetCo x1)
+forgetCo (CoLamR x0 x1 x2 x3) = R.CoLamR x0 x1 (forgetCo x2) (forgetCo x3)
+forgetCo (CoTLam x0 x1) = R.CoTLam (forgetKCo x0) (forgetCo x1)
+forgetCo (CoCoLam x0 x1 x2) = R.CoCoLam (forgetCo x0) (forgetCo x1) (forgetCo x2)
+forgetCo (CoFix x0 x1) = R.CoFix (forgetCo x0) (forgetCo x1)
+forgetCo (CoLet x0 x1 x2) = R.CoLet (forgetCo x0) (forgetCo x1) (forgetCo x2)
+forgetCo (CoAbsurd x0 x1 x2) = R.CoAbsurd (forgetCo x0) (forgetCo x1) (forgetCo x2)
 
 -- | Forget the finite bounds of KCo.
 forgetKCo :: forall {s :: Scope}. KCo s -> R.KCo

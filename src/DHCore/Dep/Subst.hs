@@ -26,6 +26,13 @@ module DHCore.Dep.Subst (
     adjustAllBodyKind (..),
     adjustFunBodyWfKind (..),
     adjustCoFunBodyWfKind (..),
+    adjustLamBodyTy (..),
+    adjustLamBodyTyFresh (..),
+    adjustLamRBodyTy (..),
+    adjustTLamBodyTy (..),
+    adjustCoLamBodyTy (..),
+    adjustFixBodyTy (..),
+    apartSubst (..),
     kcoSubst (..),
     coSubst (..),
     rcoSubst (..),
@@ -55,7 +62,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
-import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
+import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))
@@ -65,7 +72,7 @@ import DHCore.Dep.Rel (relWk, relWkCo, relWkKCo, relWkKind, relWkRCo, relWkWfKin
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCohRepl, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substTConSpineCast, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
+import DHCore.Dep.StepLemmas (lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFixBody, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -888,6 +895,163 @@ coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoKindDom kco) sub (CKindDom dk) = CKindDom (kcoSubst sig c g g' k0 e0 kco sub dk)
+coSubst sig c g g' k0 e0 (CoLam ca cb) sub (CLam da ka1 ka2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                    Refl -> case substLamBody c k0 e0 ca (unreflect u2) of
+                        Refl -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u1) du1 of
+                            Is r1 -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u2) du2 of
+                                Is r2 ->
+                                    let sub' = under sig c g' sub
+                                        subRel' = under sig c (relCtx g') (relSub g g' sub)
+                                        a1' = substTy c (cohEvidence k0 e0) a1
+                                     in CLam
+                                            (coSubst sig c g g' k0 e0 ca sub da)
+                                            (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                            (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                            (coSubst sig (Succ c) (ETerm a1 : g) (ETerm a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
+                                            (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
+                                            (freshSubstTy (Succ c) r1 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr1)
+                                            (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
+                                            (freshSubstTy (Succ c) r2 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr2)
+coSubst sig c g g' k0 e0 (CoLamR _ _ ca cb) sub (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                    Refl -> case substLamBody c k0 e0 ca (unreflect u2) of
+                        Refl -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u1) du1 of
+                            Is r1 -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u2) du2 of
+                                Is r2 ->
+                                    let sub' = under sig c g' sub
+                                        subRel' = under sig c (relCtx g') (relSub g g' sub)
+                                        a1' = substTy c (cohEvidence k0 e0) a1
+                                     in CLamR
+                                            v
+                                            (coSubst sig c g g' k0 e0 ca sub da)
+                                            (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                            (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                            (coSubst sig (Succ c) (ERet a1 : g) (ERet a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
+                                            (kindSubst sig (Succ c) (ERet a1 : relCtx g) (ERet a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r1 subRel' kr1)
+                                            (tySubst sig (Succ c) (ERet a1 : relCtx g) (ERet a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
+                                            (kindSubst sig (Succ c) (ERet a1 : relCtx g) (ERet a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r2 subRel' kr2)
+                                            (tySubst sig (Succ c) (ERet a1 : relCtx g) (ERet a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
+coSubst sig c g g' k0 e0 (CoTLam kco cb) sub (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+        Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                    Refl -> case substTLamBody c (cohEvidence k0 e0) k1 kco (unreflect u2) of
+                        Refl -> case typeOfD sig (EType k1 : relCtx g) (unreflect u1) du1 of
+                            Is r1 -> case typeOfD sig (EType k1 : relCtx g) (unreflect u2) du2 of
+                                Is r2 ->
+                                    let sub' = under sig c g' sub
+                                        subRel' = under sig c (relCtx g') (relSub g g' sub)
+                                        k1' = substKind c (cohEvidence k0 e0) k1
+                                     in CTLam
+                                            (substSameKindTag c (cohEvidence k0 e0) k1 k2 skt)
+                                            (kcoSubst sig c g g' k0 e0 kco sub dk)
+                                            (wfKindSubst sig c g g' k0 e0 k1 sub wk1)
+                                            (wfKindSubst sig c g g' k0 e0 k2 sub wk2)
+                                            (coSubst sig (Succ c) (EType k1 : g) (EType k1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
+                                            (kindSubst sig (Succ c) (EType k1 : relCtx g) (EType k1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r1 subRel' kr1)
+                                            (tySubst sig (Succ c) (EType k1 : relCtx g) (EType k1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
+                                            (kindSubst sig (Succ c) (EType k1 : relCtx g) (EType k1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r2 subRel' kr2)
+                                            (tySubst sig (Succ c) (EType k1 : relCtx g) (EType k1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
+coSubst sig c g g' k0 e0 (CoCoLam e1 e2 cb) sub (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2) = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+                Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                    Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                        Refl -> case substCoLamBody c k0 e0 e1 e2 (unreflect u2) of
+                            Refl -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u1) du1 of
+                                Is r1 -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u2) du2 of
+                                    Is r2 ->
+                                        let t1' = substTy c (cohEvidence k0 e0) t1
+                                            s1' = substTy c (cohEvidence k0 e0) s1
+                                         in case replCoShift Zero (cohEvidence k0 e0) of
+                                                Refl -> case replRCoShift Zero (cohEvidence k0 e0) of
+                                                    Refl ->
+                                                        CCoLam
+                                                            (kindSubst sig c g g' k0 e0 t1 sub kt1)
+                                                            (kindSubst sig c g g' k0 e0 s1 sub ks1)
+                                                            (kindSubst sig c g g' k0 e0 t2 sub kt2)
+                                                            (kindSubst sig c g g' k0 e0 s2 sub ks2)
+                                                            (coSubst sig c g g' k0 e0 e1 sub d1)
+                                                            (coSubst sig c g g' k0 e0 e2 sub d2)
+                                                            (coSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer t1' s1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb (under sig c g' sub) db)
+                                                            ( devoidSubst
+                                                                (Succ c)
+                                                                (True : [])
+                                                                (shiftRepl Zero (cohEvidence k0 e0))
+                                                                cb
+                                                                (devoidShiftWith True Zero [] (replCo (cohEvidence k0 e0)) (devoidEmpty (replCo (cohEvidence k0 e0))))
+                                                                (devoidRShiftWith True Zero [] (replRCo (cohEvidence k0 e0)) (devoidREmpty (replRCo (cohEvidence k0 e0))))
+                                                                ad
+                                                            )
+                                                            (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r1 (under sig c (relCtx g') (relSub g g' sub)) kr1)
+                                                            (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) (under sig c (relCtx g') (relSub g g' sub)) du1)
+                                                            (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r2 (under sig c (relCtx g') (relSub g g' sub)) kr2)
+                                                            (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) (under sig c (relCtx g') (relSub g g' sub)) du2)
+coSubst sig c g g' k0 e0 (CoFix ca cb) sub (CFix da ka1 ka2 db du1 du2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                    Refl -> case substFixBody c k0 e0 ca (unreflect u2) of
+                        Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) a1 of
+                            Refl ->
+                                let sub' = under sig c g' sub
+                                    subRel' = under sig c (relCtx g') (relSub g g' sub)
+                                    a1' = substTy c (cohEvidence k0 e0) a1
+                                 in CFix
+                                        (coSubst sig c g g' k0 e0 ca sub da)
+                                        (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                        (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                        (coSubst sig (Succ c) (ETerm a1 : g) (ETerm a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
+                                        (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
+                                        (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
+coSubst sig c g g' k0 e0 (CoLet ca ce cb) sub (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig g ce de of
+        Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
+            Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
+                Refl -> case substUnreflect c k0 e0 v1 (hitCanon sig (hitOf sub)) of
+                    Refl -> case substUnreflect c k0 e0 v2 (hitCanon sig (hitOf sub)) of
+                        Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u1 (hitCanon sig (hitOf (under sig c g' sub))) of
+                            Refl -> case substUnreflect (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) u2 (hitCanon sig (hitOf (under sig c g' sub))) of
+                                Refl -> case substLamBody c k0 e0 ca (unreflect u2) of
+                                    Refl -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u1) du1 of
+                                        Is r1 -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u2) du2 of
+                                            Is r2 ->
+                                                let sub' = under sig c g' sub
+                                                    subRel = relSub g g' sub
+                                                    subRel' = under sig c (relCtx g') subRel
+                                                    a1' = substTy c (cohEvidence k0 e0) a1
+                                                 in CLet
+                                                        (coSubst sig c g g' k0 e0 ca sub da)
+                                                        (kindSubst sig c g g' k0 e0 a1 sub ka1)
+                                                        (kindSubst sig c g g' k0 e0 a2 sub ka2)
+                                                        (coSubst sig c g g' k0 e0 ce sub de)
+                                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (unreflect v1) subRel dv1)
+                                                        (tySubst sig c (relCtx g) (relCtx g') k0 e0 (unreflect v2) subRel dv2)
+                                                        (coSubst sig (Succ c) (ETerm a1 : g) (ETerm a1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb sub' db)
+                                                        (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) subRel' du1)
+                                                        (freshSubstTy (Succ c) r1 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr1)
+                                                        (tySubst sig (Succ c) (ETerm a1 : relCtx g) (ETerm a1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) subRel' du2)
+                                                        (freshSubstTy (Succ c) r2 ltZeroSucc (freshShiftedRepl (cohEvidence k0 e0)) fr2)
+coSubst sig c g g' k0 e0 (CoAbsurd dr c1 c2) sub (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2) = case coEnds sig g dr ddr of
+    Is2 r1 r2 ->
+        CAbsurd
+            (coSubst sig c g g' k0 e0 dr sub ddr)
+            (kindSubst sig c g g' k0 e0 r1 sub kr1)
+            (kindSubst sig c g g' k0 e0 r2 sub kr2)
+            (coSubst sig c (relCtx g) (relCtx g') k0 e0 c1 (relSub g g' sub) dc1)
+            (apartSubst @c @(cohEvidence k0 e0) ap1)
+            (coSubst sig c (relCtx g) (relCtx g') k0 e0 c2 (relSub g g' sub) dc2)
+            (apartSubst @c @(cohEvidence k0 e0) ap2)
 
 -- | 'coSubst' on each coercion of a list.
 coArgsSubst ::
@@ -1756,6 +1920,185 @@ adjustCoFunBodyWfKind sig g t1 s1 t2 s2 e1 e2 kb2 de1 de2 wkb2 =
             (shiftKind (Succ Zero) kb2)
             (SZ (Is old) (HitCoer (Is eta) deta))
             inserted
+
+-- | Place a right-hand term body under 'ETerm' in @ETerm a2 : relCtx g@.
+adjustLamBodyTy ::
+    foreach (sig :: Sig) (g :: List Entry) (a1 :: Ty) (a2 :: Ty) (ca :: Co) (e :: Expr) (r :: Ty) ->
+    CoHas sig g ca a1 a2 ->
+    HasKind sig g a1 KType ->
+    HasType sig (ETerm a1 : relCtx g) e r ->
+    HasType
+        sig
+        (ETerm a2 : relCtx g)
+        (adjustLamBody ca e)
+        (instTm (shiftTy (Succ Zero) r) (ECast (EVar Zero) (CoSym (shiftCo Zero ca))))
+adjustLamBodyTy sig g a1 a2 ca e _ dca ka1 de =
+    let arg = ECast (EVar Zero) (CoSym (shiftCo Zero ca))
+        right = ETerm a2 : relCtx g
+        old = ETerm (shiftTy Zero a1)
+        darg =
+            TyCast
+                (TyVar EHere)
+                (CSym (coWk @(ETerm a2) sig Zero (relCtx g) ca InsZ (relWkCo g dca)))
+                (kindWk @(ETerm a2) sig Zero (relCtx g) a1 InsZ (relWkKind g ka1))
+        inserted = tyWk @(ETerm a2) sig (Succ Zero) (ETerm a1 : relCtx g) e (InsS InsZ) de
+     in tySubst
+            sig
+            Zero
+            (old : right)
+            right
+            (RANom (CoRefl unitBody))
+            arg
+            (shiftE (Succ Zero) e)
+            (SZ (Is old) (HitTerm (Is arg) darg))
+            inserted
+
+-- | Instantiating a shifted type fresh at index 0 leaves it unchanged.
+instShiftFreshTy ::
+    foreach (r :: Ty) (e0 :: Expr) ->
+    FreshTy Zero r ->
+    instTm (shiftTy (Succ Zero) r) e0 :~: r
+instShiftFreshTy r e0 fr = case lowerFresh r fr of
+    Refl -> case shiftShiftTy (LEZero :: LE Zero Zero) (lowerTy r) of
+        Refl -> case substShiftTy Zero (termRepl e0) (shiftTy Zero (lowerTy r)) of
+            Refl -> Refl
+
+-- | Place a right-hand 'CoLam' / 'CoLet' body with a fresh return type in @ETerm a2 : relCtx g@.
+adjustLamBodyTyFresh ::
+    foreach (sig :: Sig) (g :: List Entry) (a1 :: Ty) (a2 :: Ty) (ca :: Co) (e :: Expr) (r :: Ty) ->
+    CoHas sig g ca a1 a2 ->
+    HasKind sig g a1 KType ->
+    HasType sig (ETerm a1 : relCtx g) e r ->
+    FreshTy Zero r ->
+    HasType sig (ETerm a2 : relCtx g) (adjustLamBody ca e) r
+adjustLamBodyTyFresh sig g a1 a2 ca e r dca ka1 de fr =
+    case instShiftFreshTy r (ECast (EVar Zero) (CoSym (shiftCo Zero ca))) fr of
+        Refl -> adjustLamBodyTy sig g a1 a2 ca e r dca ka1 de
+
+-- | Place a right-hand 'CoLamR' body in @ERet a2 : relCtx g@.
+adjustLamRBodyTy ::
+    foreach (sig :: Sig) (g :: List Entry) (a1 :: Ty) (a2 :: Ty) (ca :: Co) (e :: Expr) (r :: Ty) ->
+    CoHas sig g ca a1 a2 ->
+    HasKind sig g a1 KType ->
+    HasType sig (ERet a1 : relCtx g) e r ->
+    HasType
+        sig
+        (ERet a2 : relCtx g)
+        (adjustLamBody ca e)
+        (instTm (shiftTy (Succ Zero) r) (ECast (EVar Zero) (CoSym (shiftCo Zero ca))))
+adjustLamRBodyTy sig g a1 a2 ca e _ dca ka1 de =
+    let arg = ECast (EVar Zero) (CoSym (shiftCo Zero ca))
+        right = ERet a2 : relCtx g
+        old = ERet (shiftTy Zero a1)
+        darg =
+            TyCast
+                (TyVarR EHere)
+                (CSym (coWk @(ERet a2) sig Zero (relCtx g) ca InsZ (relWkCo g dca)))
+                (kindWk @(ERet a2) sig Zero (relCtx g) a1 InsZ (relWkKind g ka1))
+        inserted = tyWk @(ERet a2) sig (Succ Zero) (ERet a1 : relCtx g) e (InsS InsZ) de
+     in tySubst
+            sig
+            Zero
+            (old : right)
+            right
+            (RANom (CoRefl unitBody))
+            arg
+            (shiftE (Succ Zero) e)
+            (SZ (Is old) (HitRet (Is arg) darg))
+            inserted
+
+adjustTLamBodyTyStep ::
+    foreach (sig :: Sig) (g :: List Entry) (k1 :: Kind) (k2 :: Kind) (kco :: KCo) (e :: Expr) (r :: Ty) ->
+    SameKindTag k1 k2 ->
+    WfKind sig g k1 ->
+    KCoHas sig g kco k1 k2 ->
+    HasType sig (EType k1 : relCtx g) e r ->
+    HasType
+        sig
+        (EType k2 : relCtx g)
+        (instTyE (shiftE (Succ Zero) e) (castKindVar k1 kco))
+        (instTy (shiftTy (Succ Zero) r) (castKindVar k1 kco))
+adjustTLamBodyTyStep sig g k1 k2 kco e _ skt wk1 hkco de =
+    let h = castKindVar k1 kco
+        right = EType k2 : relCtx g
+        old = EType (shiftKind Zero k1)
+        kh = castKindVarKind sig (relCtx g) k1 k2 kco skt (relWkWfKind g wk1) (relWkKCo g hkco)
+        inserted = tyWk @(EType k2) sig (Succ Zero) (EType k1 : relCtx g) e (InsS InsZ) de
+     in tySubst
+            sig
+            Zero
+            (old : right)
+            right
+            (RANom (CoRefl unitBody))
+            (unreflect h)
+            (shiftE (Succ Zero) e)
+            (SZ (Is old) (HitType (Is h) kh))
+            inserted
+
+-- | Place a right-hand 'CoTLam' body in @EType k2 : relCtx g@.
+adjustTLamBodyTy ::
+    foreach (sig :: Sig) (g :: List Entry) (k1 :: Kind) (k2 :: Kind) (kco :: KCo) (e :: Expr) (r :: Ty) ->
+    SameKindTag k1 k2 ->
+    WfKind sig g k1 ->
+    KCoHas sig g kco k1 k2 ->
+    HasType sig (EType k1 : relCtx g) e r ->
+    HasType sig (EType k2 : relCtx g) (adjustTLamBody k1 kco e) (adjustAllBody k1 kco r)
+adjustTLamBodyTy _ _ _ _ (KCoRefl _) _ _ _ _ KCRefl de = de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoSym _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoTrans _ _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoTy _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoFunK _ _ _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoCoFun _ _ _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+adjustTLamBodyTy sig g k1 k2 kco@(KCoAllDom _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
+
+-- | Place a right-hand 'CoCoLam' body in @ECoer t2 s2 : relCtx g@.
+adjustCoLamBodyTy ::
+    foreach (sig :: Sig) (g :: List Entry) (t1 :: Ty) (s1 :: Ty) (t2 :: Ty) (s2 :: Ty) (e1 :: Co) (e2 :: Co) (e :: Expr) (r :: Ty) ->
+    CoHas sig g e1 t1 t2 ->
+    CoHas sig g e2 s1 s2 ->
+    HasType sig (ECoer t1 s1 : relCtx g) e r ->
+    HasType
+        sig
+        (ECoer t2 s2 : relCtx g)
+        (adjustCoLamBody e1 e2 e)
+        (instCo (shiftTy (Succ Zero) r) (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+adjustCoLamBodyTy sig g t1 s1 t2 s2 e1 e2 e _ de1 de2 de =
+    let eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
+        right = ECoer t2 s2 : relCtx g
+        old = ECoer (shiftTy Zero t1) (shiftTy Zero s1)
+        deta =
+            CTrans
+                (CTrans (coWk @(ECoer t2 s2) sig Zero (relCtx g) e1 InsZ (relWkCo g de1)) (CVar EHere))
+                (CSym (coWk @(ECoer t2 s2) sig Zero (relCtx g) e2 InsZ (relWkCo g de2)))
+        inserted = tyWk @(ECoer t2 s2) sig (Succ Zero) (ECoer t1 s1 : relCtx g) e (InsS InsZ) de
+     in tySubst
+            sig
+            Zero
+            (old : right)
+            right
+            (RANom eta)
+            (ETy unitBody)
+            (shiftE (Succ Zero) e)
+            (SZ (Is old) (HitCoer (Is eta) deta))
+            inserted
+
+-- | Place a right-hand 'CoFix' body in @ETerm a2 : relCtx g@ at type @shiftTy Zero a2@.
+adjustFixBodyTy ::
+    foreach (sig :: Sig) (g :: List Entry) (a1 :: Ty) (a2 :: Ty) (ca :: Co) (e :: Expr) ->
+    CoHas sig g ca a1 a2 ->
+    HasKind sig g a1 KType ->
+    HasKind sig g a2 KType ->
+    HasType sig (ETerm a1 : relCtx g) e (shiftTy Zero a1) ->
+    HasType sig (ETerm a2 : relCtx g) (adjustFixBody ca e) (shiftTy Zero a2)
+adjustFixBodyTy sig g a1 a2 ca e dca ka1 ka2 de =
+    let v = ECast (EVar Zero) (CoSym (shiftCo Zero ca))
+     in case shiftShiftTy (LEZero :: LE Zero Zero) a1 of
+            Refl -> case substShiftTy Zero (termRepl v) (shiftTy Zero a1) of
+                Refl ->
+                    TyCast
+                        (adjustLamBodyTy sig g a1 a2 ca e (shiftTy Zero a1) dca ka1 de)
+                        (coWk @(ETerm a2) sig Zero (relCtx g) ca InsZ (relWkCo g dca))
+                        (kindWk @(ETerm a2) sig Zero (relCtx g) a2 InsZ (relWkKind g ka2))
 
 -- | Coherent substitution preserves values.
 valueSubst ::

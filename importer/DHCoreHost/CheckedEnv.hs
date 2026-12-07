@@ -430,6 +430,13 @@ localAssumptions ty mBody past
             CoCoInst c1 a1 a2 -> goCo d a2 (goCo d a1 (goCo d c1 st))
             CoGRefl t c1 -> goCo d c1 (goTy d t st)
             CoGReflFun t kco -> goKCo d kco (goTy d t st)
+            CoLam ca cb -> goCo (d + 1) cb (goCo d ca st)
+            CoLamR _ _ ca cb -> goCo (d + 1) cb (goCo d ca st)
+            CoTLam kco cb -> goCo (d + 1) cb (goKCo d kco st)
+            CoCoLam e1 e2 cb -> goCo (d + 1) cb (goCo d e2 (goCo d e1 st))
+            CoFix ca cb -> goCo (d + 1) cb (goCo d ca st)
+            CoLet ca ce cb -> goCo (d + 1) cb (goCo d ce (goCo d ca st))
+            CoAbsurd dr c1 c2 -> goCo d c2 (goCo d c1 (goCo d dr st))
 
     goRCo !d rc st
         | IntMap.null (fst st) = st

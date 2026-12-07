@@ -20,10 +20,10 @@ import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx, WfEntry(..), lookupEntryWf)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, unreflectTyping)
 import DHCore.Dep.Prim (primRep (..))
-import DHCore.Dep.Rel (relWkCo, relWkKind)
-import DHCore.Dep.Retained (FunView (..), canonicalRetained, lowerFresh)
+import DHCore.Dep.Rel (relWkCo, relWkKCo, relWkKind, relWkWfKind)
+import DHCore.Dep.Retained (FunView (..), canonicalRetained, lowerFresh, mkRetFun)
 import DHCore.Dep.Sig (Found (..), lookupAt, lookupVal, typeRetKindDec)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), adjustAllBodyKind, adjustCoFunBodyWfKind, adjustFunBodyWfKind, kindSubst)
+import DHCore.Dep.Subst (Hit (..), SubstAt (..), adjustAllBodyKind, adjustCoFunBodyWfKind, adjustCoLamBodyTy, adjustFixBodyTy, adjustFunBodyWfKind, adjustLamBodyTyFresh, adjustLamRBodyTy, adjustTLamBodyTy, kindSubst)
 import DHCore.Dep.Syntax hiding (instKind)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -725,6 +725,68 @@ nominalEnd sig _ _ g c@(CoCaseR _ _ _ _ _ _) d@(CCaseR _ _ _ _ _ r) RightEnd = c
     Is2 _ (TTm e) -> case typeOfD sig (relCtx g) e r of Is t -> Just (SynthKind (KTy t) (KTm r Refl))
 nominalEnd sig _ _ g (CoStep _ e) (CStep _ d) RightEnd = case typeOfD sig (relCtx g) e d of
     Is t -> eqTy (reflect e) (TTm e) >>=? \Refl -> Just (SynthKind (KTy t) (KTm d Refl))
+nominalEnd sig _ _ g (CoLam ca cb) (CLam da ka1 _ db du1 fr1 _ _) LeftEnd = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 _ -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u1) du1 of
+            Is r1 -> Just (SynthKind (KTy (TArr (TTm (EMatch Unmatchable)) a1 (lowerTy r1))) (KTm (TyLam (relWkKind g ka1) du1 fr1) Refl))
+nominalEnd sig _ _ g (CoLam ca cb) (CLam da ka1 ka2 db _ _ du2 fr2) RightEnd = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 _ u2 -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u2) du2 of
+            Is r2 -> Just (SynthKind (KTy (TArr (TTm (EMatch Unmatchable)) a2 (lowerTy r2))) (KTm (TyLam (relWkKind g ka2) (adjustLamBodyTyFresh sig g a1 a2 ca (unreflect u2) r2 da ka1 du2 fr2) fr2) Refl))
+nominalEnd sig _ _ g (CoLamR vl _ ca cb) (CLamR _ da ka1 _ db kr1 du1 _ _) LeftEnd = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 u1 _ -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u1) du1 of
+            Is r1 -> Just (SynthKind (KTy (mkRetFun vl a1 r1)) (KTm (TyLamR (relWkKind g ka1) kr1 du1) Refl))
+nominalEnd sig _ _ g (CoLamR _ vr ca cb) (CLamR _ da ka1 ka2 db _ _ kr2 du2) RightEnd = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 _ u2 -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u2) du2 of
+            Is r2 ->
+                let r2' = instTm (shiftTy (Succ Zero) r2) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
+                    kr2' = castBodyKind sig (relCtx g) a1 a2 ca r2 (relWkCo g da) (relWkKind g ka1) kr2
+                    du2' = adjustLamRBodyTy sig g a1 a2 ca (unreflect u2) r2 da ka1 du2
+                 in Just (SynthKind (KTy (mkRetFun vr a2 r2')) (KTm (TyLamR (relWkKind g ka2) kr2' du2') Refl))
+nominalEnd sig _ _ g (CoTLam kco cb) (CTLam _ dk wk1 _ db kr1 du1 _ _) LeftEnd = case kcoEnds sig g kco dk of
+    Is2 k1 _ -> case coEnds sig (EType k1 : g) cb db of
+        Is2 u1 _ -> case typeOfD sig (EType k1 : relCtx g) (unreflect u1) du1 of
+            Is r1 -> Just (SynthKind (KTy (TAll (TTm (EMatch Unmatchable)) k1 r1)) (KTm (TyTLam (relWkWfKind g wk1) kr1 du1) Refl))
+nominalEnd sig _ _ g (CoTLam kco cb) (CTLam skt dk wk1 wk2 db _ _ kr2 du2) RightEnd = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+        Is2 _ u2 -> case typeOfD sig (EType k1 : relCtx g) (unreflect u2) du2 of
+            Is r2 ->
+                let kr2' = adjustAllBodyKind sig (relCtx g) k1 k2 kco r2 skt (relWkWfKind g wk1) (relWkKCo g dk) kr2
+                    du2' = adjustTLamBodyTy sig g k1 k2 kco (unreflect u2) r2 skt wk1 dk du2
+                 in Just (SynthKind (KTy (TAll (TTm (EMatch Unmatchable)) k2 (adjustAllBody k1 kco r2))) (KTm (TyTLam (relWkWfKind g wk2) kr2' du2') Refl))
+nominalEnd sig _ _ g (CoCoLam e1 e2 cb) (CCoLam kt1 ks1 _ _ d1 d2 db _ kr1 du1 _ _) LeftEnd = case coEnds sig g e1 d1 of
+    Is2 t1 _ -> case coEnds sig g e2 d2 of
+        Is2 s1 _ -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 u1 _ -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u1) du1 of
+                Is r1 -> Just (SynthKind (KTy (TCoArr t1 s1 r1)) (KTm (TyCoLam (relWkKind g kt1) (relWkKind g ks1) kr1 du1) Refl))
+nominalEnd sig _ _ g (CoCoLam e1 e2 cb) (CCoLam _ _ kt2 ks2 d1 d2 db _ _ _ kr2 du2) RightEnd = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 _ u2 -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u2) du2 of
+                Is r2 ->
+                    let eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
+                        kr2' = castCoArrBodyKind sig (relCtx g) t1 s1 t2 s2 e1 e2 r2 (relWkCo g d1) (relWkCo g d2) kr2
+                        du2' = adjustCoLamBodyTy sig g t1 s1 t2 s2 e1 e2 (unreflect u2) r2 d1 d2 du2
+                     in Just (SynthKind (KTy (TCoArr t2 s2 (instCo (shiftTy (Succ Zero) r2) eta))) (KTm (TyCoLam (relWkKind g kt2) (relWkKind g ks2) kr2' du2') Refl))
+nominalEnd sig _ _ g (CoFix ca _) (CFix da ka1 _ _ du1 _) LeftEnd = case coEnds sig g ca da of
+    Is2 a1 _ -> Just (SynthKind (KTy a1) (KTm (TyFix (relWkKind g ka1) du1) Refl))
+nominalEnd sig _ _ g (CoFix ca cb) (CFix da ka1 ka2 db _ du2) RightEnd = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 _ u2 -> Just (SynthKind (KTy a2) (KTm (TyFix (relWkKind g ka2) (adjustFixBodyTy sig g a1 a2 ca (unreflect u2) da ka1 ka2 du2)) Refl))
+nominalEnd sig _ _ g (CoLet ca _ cb) (CLet da ka1 _ _ dv1 _ db du1 fr1 _ _) LeftEnd = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 _ -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u1) du1 of
+            Is r1 -> Just (SynthKind (KTy (lowerTy r1)) (KTm (TyLet (relWkKind g ka1) dv1 du1 fr1) Refl))
+nominalEnd sig _ _ g (CoLet ca _ cb) (CLet da ka1 ka2 _ _ dv2 db _ _ du2 fr2) RightEnd = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 _ u2 -> case typeOfD sig (ETerm a1 : relCtx g) (unreflect u2) du2 of
+            Is r2 -> Just (SynthKind (KTy (lowerTy r2)) (KTm (TyLet (relWkKind g ka2) dv2 (adjustLamBodyTyFresh sig g a1 a2 ca (unreflect u2) r2 da ka1 du2 fr2) fr2) Refl))
+nominalEnd sig _ _ g (CoAbsurd dr _ _) (CAbsurd ddr kr1 _ dc1 ap1 _ _) LeftEnd = case coEnds sig g dr ddr of
+    Is2 r1 _ -> Just (SynthKind (KTy r1) (KTm (TyAbsurd dc1 ap1 (relWkKind g kr1)) Refl))
+nominalEnd sig _ _ g (CoAbsurd dr _ _) (CAbsurd ddr _ kr2 _ _ dc2 ap2) RightEnd = case coEnds sig g dr ddr of
+    Is2 _ r2 -> Just (SynthKind (KTy r2) (KTm (TyAbsurd dc2 ap2 (relWkKind g kr2)) Refl))
 nominalEnd _ _ _ _ _ _ _ = Nothing
 
 -- | Recover a representational endpoint kind from its demanded premises.

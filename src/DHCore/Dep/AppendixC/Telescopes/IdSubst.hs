@@ -268,6 +268,30 @@ substParamsIdCo d p (I.CoGRefl x0 x1) = case substParamsIdTy d p x0 of
 substParamsIdCo d p (I.CoGReflFun x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdKCo d p x1 of
         Refl -> Refl
+substParamsIdCo d p (I.CoLam x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo (Succ d) p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoLamR _ _ x2 x3) = case substParamsIdCo d p x2 of
+    Refl -> case substParamsIdCo (Succ d) p x3 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoTLam x0 x1) = case substParamsIdKCo d p x0 of
+    Refl -> case substParamsIdCo (Succ d) p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoCoLam x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdCo (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdCo d p (I.CoFix x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo (Succ d) p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoLet x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdCo (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdCo d p (I.CoAbsurd x0 x1 x2) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> case substParamsIdCo d p x2 of
+            Refl -> Refl
 
 -- | Identity parameter substitution on a scoped kind coercion.
 substParamsIdKCo ::

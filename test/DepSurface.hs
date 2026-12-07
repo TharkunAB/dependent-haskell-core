@@ -301,6 +301,21 @@ dhsKCoModule =
         , "def useGReflFun :: forall (f :: foreach (k :: KTy Nat) -> Type). f 'Z -> (f |>K (krefl (foreach (k :: KTy Nat) -> Type))) 'Z = /\\(f :: foreach (k :: KTy Nat) -> Type) -> \\(x :: f 'Z) -> cast x (app (greflFun f (krefl (foreach (k :: KTy Nat) -> Type))) (refl 'Z));"
         ]
 
+-- | Lossless Slice 9b item 4 forms in @.dhs@: @lamCo@, @lamRCo@, @tlamCo@, @coLamCo@, @fixCo@, @letCo@, and @absurdCo@.
+dhsExprCongModule :: String
+dhsExprCongModule =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "def useLamCo :: (([\\(x :: Nat) -> x] ~ Nat) => Nat) -> (([\\(x :: Nat) -> cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([\\(x :: Nat) -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: lamCo (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useLamRCo :: (([\\foreach {x :: Nat} -> x] ~ Nat) => Nat) -> (([\\foreach [inf] (x :: Nat) -> cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([\\foreach {x :: Nat} -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: lamRCo spec inf (x :: refl Nat) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useTLamCo :: (([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) -> (([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) = \\(g :: ([/\\(a :: Type) -> \\(x :: a) -> x] ~ Nat) => Nat) -> cast g (coArr (_ :: tlamCo (a :: krefl Type) (refl [\\(x :: a) -> x]) ~ refl Nat) (refl Nat));"
+        , "def useCoLamCo :: (([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) -> (([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) = \\(g :: ([\\~(c :: Nat ~ 'Z) -> Z] ~ Nat) => Nat) -> cast g (coArr (_ :: coLamCo (c :: refl Nat ~ refl 'Z) (refl 'Z) ~ refl Nat) (refl Nat));"
+        , "def useFixCo :: (([fix (f :: Nat) -> f] ~ Nat) => Nat) -> (([fix (f :: Nat) -> cast (cast f (sym (refl Nat))) (refl Nat)] ~ Nat) => Nat) = \\(g :: ([fix (f :: Nat) -> f] ~ Nat) => Nat) -> cast g (coArr (_ :: fixCo (f :: refl Nat) (refl f) ~ refl Nat) (refl Nat));"
+        , "def useLetCo :: (([let (x :: Nat) = Z in x] ~ Nat) => Nat) -> (([let (x :: Nat) = Z in cast x (sym (refl Nat))] ~ Nat) => Nat) = \\(g :: ([let (x :: Nat) = Z in x] ~ Nat) => Nat) -> cast g (coArr (_ :: letCo (x :: refl Nat) (refl 'Z) (refl x) ~ refl Nat) (refl Nat));"
+        , "def useAbsurdCo :: (c :: Nat ~ Bool) => (([absurd Nat c] ~ Nat) => Nat) -> (([absurd Nat c] ~ Nat) => Nat) = \\~(c :: Nat ~ Bool) -> \\(g :: ([absurd Nat c] ~ Nat) => Nat) -> cast g (coArr (_ :: absurdCo (refl Nat) c c ~ refl Nat) (refl Nat));"
+        ]
+
 -- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
 testLosslessSurfaceForms :: Bool
 testLosslessSurfaceForms =
@@ -331,7 +346,13 @@ testLosslessSurfaceForms =
         kcoElab = case elaborateModuleBytes (strToBytes dhsKCoModule) of
             BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
             BytesErr _ -> False
-     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab
+        exprCongParsed = case parseFile (strToBytes dhsExprCongModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        exprCongElab = case elaborateModuleBytes (strToBytes dhsExprCongModule) of
+            BytesOk (ElaboratedModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected && coFunParsed && coFunElab && kcoParsed && kcoElab && exprCongParsed && exprCongElab
 
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]

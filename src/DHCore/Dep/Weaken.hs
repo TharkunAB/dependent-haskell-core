@@ -50,7 +50,7 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCohRepl, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftTConSpineCast, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StepLemmas (lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFixBody, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -466,6 +466,124 @@ coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa
 coWk sig c g (CoCoArrL rco) ins (CCoArrL r) = CCoArrL (rcoWk sig c g rco ins r)
 coWk sig c g (CoCoArrR rco) ins (CCoArrR r) = CCoArrR (rcoWk sig c g rco ins r)
 coWk sig c g (CoKindDom kco) ins (CKindDom dk) = CKindDom (kcoWk sig c g kco ins dk)
+coWk sig c g (CoLam ca cb) ins (CLam da ka1 ka2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case shiftUnreflect (Succ c) u1 of
+            Refl -> case shiftUnreflect (Succ c) u2 of
+                Refl -> case shiftLamBody c ca (unreflect u2) of
+                    Refl ->
+                        CLam
+                            (coWk sig c g ca ins da)
+                            (kindWk sig c g a1 ins ka1)
+                            (kindWk sig c g a2 ins ka2)
+                            (coWk sig (Succ c) (ETerm a1 : g) cb (InsS ins) db)
+                            (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                            (freshShiftTy (Succ c) fr1)
+                            (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+                            (freshShiftTy (Succ c) fr2)
+coWk sig c g (CoLamR _ _ ca cb) ins (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 u1 u2 -> case shiftUnreflect (Succ c) u1 of
+            Refl -> case shiftUnreflect (Succ c) u2 of
+                Refl -> case shiftLamBody c ca (unreflect u2) of
+                    Refl -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u1) du1 of
+                        Is r1 -> case typeOfD sig (ERet a1 : relCtx g) (unreflect u2) du2 of
+                            Is r2 ->
+                                CLamR
+                                    v
+                                    (coWk sig c g ca ins da)
+                                    (kindWk sig c g a1 ins ka1)
+                                    (kindWk sig c g a2 ins ka2)
+                                    (coWk sig (Succ c) (ERet a1 : g) cb (InsS ins) db)
+                                    (kindWk sig (Succ c) (ERet a1 : relCtx g) r1 (InsS (insertRel g ins)) kr1)
+                                    (tyWk sig (Succ c) (ERet a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                                    (kindWk sig (Succ c) (ERet a1 : relCtx g) r2 (InsS (insertRel g ins)) kr2)
+                                    (tyWk sig (Succ c) (ERet a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+coWk sig c g (CoTLam kco cb) ins (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) = case kcoEnds sig g kco dk of
+    Is2 k1 k2 -> case coEnds sig (EType k1 : g) cb db of
+        Is2 u1 u2 -> case shiftUnreflect (Succ c) u1 of
+            Refl -> case shiftUnreflect (Succ c) u2 of
+                Refl -> case shiftTLamBody c k1 kco (unreflect u2) of
+                    Refl -> case typeOfD sig (EType k1 : relCtx g) (unreflect u1) du1 of
+                        Is r1 -> case typeOfD sig (EType k1 : relCtx g) (unreflect u2) du2 of
+                            Is r2 ->
+                                CTLam
+                                    (shiftSameKindTag c k1 k2 skt)
+                                    (kcoWk sig c g kco ins dk)
+                                    (wfKindWk sig c g k1 ins wk1)
+                                    (wfKindWk sig c g k2 ins wk2)
+                                    (coWk sig (Succ c) (EType k1 : g) cb (InsS ins) db)
+                                    (kindWk sig (Succ c) (EType k1 : relCtx g) r1 (InsS (insertRel g ins)) kr1)
+                                    (tyWk sig (Succ c) (EType k1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                                    (kindWk sig (Succ c) (EType k1 : relCtx g) r2 (InsS (insertRel g ins)) kr2)
+                                    (tyWk sig (Succ c) (EType k1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+coWk sig c g (CoCoLam e1 e2 cb) ins (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2) = case coEnds sig g e1 d1 of
+    Is2 t1 t2 -> case coEnds sig g e2 d2 of
+        Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 u1 u2 -> case shiftUnreflect (Succ c) u1 of
+                Refl -> case shiftUnreflect (Succ c) u2 of
+                    Refl -> case shiftCoLamBody c e1 e2 (unreflect u2) of
+                        Refl -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u1) du1 of
+                            Is r1 -> case typeOfD sig (ECoer t1 s1 : relCtx g) (unreflect u2) du2 of
+                                Is r2 ->
+                                    CCoLam
+                                        (kindWk sig c g t1 ins kt1)
+                                        (kindWk sig c g s1 ins ks1)
+                                        (kindWk sig c g t2 ins kt2)
+                                        (kindWk sig c g s2 ins ks2)
+                                        (coWk sig c g e1 ins d1)
+                                        (coWk sig c g e2 ins d2)
+                                        (coWk sig (Succ c) (ECoer t1 s1 : g) cb (InsS ins) db)
+                                        (devoidShift (Succ c) (True : []) cb ad)
+                                        (kindWk sig (Succ c) (ECoer t1 s1 : relCtx g) r1 (InsS (insertRel g ins)) kr1)
+                                        (tyWk sig (Succ c) (ECoer t1 s1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                                        (kindWk sig (Succ c) (ECoer t1 s1 : relCtx g) r2 (InsS (insertRel g ins)) kr2)
+                                        (tyWk sig (Succ c) (ECoer t1 s1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+coWk sig c g (CoFix ca cb) ins (CFix da ka1 ka2 db du1 du2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case shiftUnreflect (Succ c) u1 of
+            Refl -> case shiftUnreflect (Succ c) u2 of
+                Refl -> case shiftFixBody c ca (unreflect u2) of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero c) a1 of
+                        Refl ->
+                            CFix
+                                (coWk sig c g ca ins da)
+                                (kindWk sig c g a1 ins ka1)
+                                (kindWk sig c g a2 ins ka2)
+                                (coWk sig (Succ c) (ETerm a1 : g) cb (InsS ins) db)
+                                (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                                (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+coWk sig c g (CoLet ca ce cb) ins (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) = case coEnds sig g ca da of
+    Is2 a1 a2 -> case coEnds sig g ce de of
+        Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
+            Is2 u1 u2 -> case shiftUnreflect c v1 of
+                Refl -> case shiftUnreflect c v2 of
+                    Refl -> case shiftUnreflect (Succ c) u1 of
+                        Refl -> case shiftUnreflect (Succ c) u2 of
+                            Refl -> case shiftLamBody c ca (unreflect u2) of
+                                Refl ->
+                                    CLet
+                                        (coWk sig c g ca ins da)
+                                        (kindWk sig c g a1 ins ka1)
+                                        (kindWk sig c g a2 ins ka2)
+                                        (coWk sig c g ce ins de)
+                                        (tyWk sig c (relCtx g) (unreflect v1) (insertRel g ins) dv1)
+                                        (tyWk sig c (relCtx g) (unreflect v2) (insertRel g ins) dv2)
+                                        (coWk sig (Succ c) (ETerm a1 : g) cb (InsS ins) db)
+                                        (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u1) (InsS (insertRel g ins)) du1)
+                                        (freshShiftTy (Succ c) fr1)
+                                        (tyWk sig (Succ c) (ETerm a1 : relCtx g) (unreflect u2) (InsS (insertRel g ins)) du2)
+                                        (freshShiftTy (Succ c) fr2)
+coWk sig c g (CoAbsurd dr c1 c2) ins (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2) = case coEnds sig g dr ddr of
+    Is2 r1 r2 ->
+        CAbsurd
+            (coWk sig c g dr ins ddr)
+            (kindWk sig c g r1 ins kr1)
+            (kindWk sig c g r2 ins kr2)
+            (coWk sig c (relCtx g) c1 (insertRel g ins) dc1)
+            (apartShift @c ap1)
+            (coWk sig c (relCtx g) c2 (insertRel g ins) dc2)
+            (apartShift @c ap2)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -1428,6 +1546,20 @@ snocCo r (CFieldR d eq1 eq2 ld lc sl sa ok e1 e2) = CFieldR (snocRCo r d) eq1 eq
 snocCo r (CCoArrL d) = CCoArrL (snocRCo r d)
 snocCo r (CCoArrR d) = CCoArrR (snocRCo r d)
 snocCo r (CKindDom d) = CKindDom (snocKCo r d)
+snocCo r (CLam da ka1 ka2 db du1 fr1 du2 fr2) =
+    CLam (snocCo r da) (snocKind r ka1) (snocKind r ka2) (snocCo (SnocCons r) db) (snocTy (SnocCons (snocRel r)) du1) fr1 (snocTy (SnocCons (snocRel r)) du2) fr2
+snocCo r (CLamR v da ka1 ka2 db kr1 du1 kr2 du2) =
+    CLamR v (snocCo r da) (snocKind r ka1) (snocKind r ka2) (snocCo (SnocCons r) db) (snocKind (SnocCons (snocRel r)) kr1) (snocTy (SnocCons (snocRel r)) du1) (snocKind (SnocCons (snocRel r)) kr2) (snocTy (SnocCons (snocRel r)) du2)
+snocCo r (CTLam skt dk wk1 wk2 db kr1 du1 kr2 du2) =
+    CTLam skt (snocKCo r dk) (snocWfKind r wk1) (snocWfKind r wk2) (snocCo (SnocCons r) db) (snocKind (SnocCons (snocRel r)) kr1) (snocTy (SnocCons (snocRel r)) du1) (snocKind (SnocCons (snocRel r)) kr2) (snocTy (SnocCons (snocRel r)) du2)
+snocCo r (CCoLam kt1 ks1 kt2 ks2 d1 d2 db ad kr1 du1 kr2 du2) =
+    CCoLam (snocKind r kt1) (snocKind r ks1) (snocKind r kt2) (snocKind r ks2) (snocCo r d1) (snocCo r d2) (snocCo (SnocCons r) db) ad (snocKind (SnocCons (snocRel r)) kr1) (snocTy (SnocCons (snocRel r)) du1) (snocKind (SnocCons (snocRel r)) kr2) (snocTy (SnocCons (snocRel r)) du2)
+snocCo r (CFix da ka1 ka2 db du1 du2) =
+    CFix (snocCo r da) (snocKind r ka1) (snocKind r ka2) (snocCo (SnocCons r) db) (snocTy (SnocCons (snocRel r)) du1) (snocTy (SnocCons (snocRel r)) du2)
+snocCo r (CLet da ka1 ka2 de dv1 dv2 db du1 fr1 du2 fr2) =
+    CLet (snocCo r da) (snocKind r ka1) (snocKind r ka2) (snocCo r de) (snocTy (snocRel r) dv1) (snocTy (snocRel r) dv2) (snocCo (SnocCons r) db) (snocTy (SnocCons (snocRel r)) du1) fr1 (snocTy (SnocCons (snocRel r)) du2) fr2
+snocCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
+    CAbsurd (snocCo r dr) (snocKind r kr1) (snocKind r kr2) (snocCo (snocRel r) d1) ap1 (snocCo (snocRel r) d2) ap2
 
 snocCoArgs :: Snoc g b g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
 snocCoArgs _ CoArgsNil = CoArgsNil

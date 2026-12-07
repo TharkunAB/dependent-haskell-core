@@ -306,6 +306,28 @@ coUnique (CCoArrR d1) (CCoArrR d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CKindDom d1) (CKindDom d2) = case kcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CLam da1 _ _ db1 _ _ _ _) (CLam da2 _ _ db2 _ _ _ _) = case coUnique da1 da2 of
+    Eq2 Refl Refl -> case coUnique db1 db2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CLamR _ da1 _ _ db1 _ _ _ _) (CLamR _ da2 _ _ db2 _ _ _ _) = case coUnique da1 da2 of
+    Eq2 Refl Refl -> case coUnique db1 db2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CTLam _ dk1 _ _ db1 _ _ _ _) (CTLam _ dk2 _ _ db2 _ _ _ _) = case kcoUnique dk1 dk2 of
+    Eq2 Refl Refl -> case coUnique db1 db2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCoLam _ _ _ _ d1a d2a dba _ _ _ _ _) (CCoLam _ _ _ _ d1b d2b dbb _ _ _ _ _) = case coUnique d1a d1b of
+    Eq2 Refl Refl -> case coUnique d2a d2b of
+        Eq2 Refl Refl -> case coUnique dba dbb of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CFix da1 _ _ db1 _ _) (CFix da2 _ _ db2 _ _) = case coUnique da1 da2 of
+    Eq2 Refl Refl -> case coUnique db1 db2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CLet da1 _ _ de1 _ _ db1 _ _ _ _) (CLet da2 _ _ de2 _ _ db2 _ _ _ _) = case coUnique da1 da2 of
+    Eq2 Refl Refl -> case coUnique de1 de2 of
+        Eq2 Refl Refl -> case coUnique db1 db2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAbsurd d1 _ _ _ _ _ _) (CAbsurd d2 _ _ _ _ _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 
 -- | Nominal coercion argument list endpoints are unique in every context @g@.
 coArgsUnique :: CoArgs sig g kos ts1 us1 -> CoArgs sig g kos ts2 us2 -> Eq2 ts1 ts2 us1 us2

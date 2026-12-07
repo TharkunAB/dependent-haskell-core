@@ -74,6 +74,14 @@ module DHCore.Dep.StepLemmas (
     substPiDRight (..),
     substPiDRightR (..),
     substCoArrRight (..),
+    shiftLamBody (..),
+    substLamBody (..),
+    shiftTLamBody (..),
+    substTLamBody (..),
+    shiftCoLamBody (..),
+    substCoLamBody (..),
+    shiftFixBody (..),
+    substFixBody (..),
     lookupShiftE (..),
     lookupSubstE (..),
     shiftParamsKindU (..),
@@ -1200,6 +1208,143 @@ substPiDRight c k0 e0 c1 b2 =
                         Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
                             Refl -> case shiftSubstTy (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k0 e0)) b2 of
                                 Refl -> Refl
+
+-- | Shifting commutes with 'adjustLamBody'.
+shiftLamBody ::
+    foreach (c :: Nat) (ca :: Co) (e :: Expr) ->
+    shiftE (Succ c) (adjustLamBody ca e)
+        :~: adjustLamBody (shiftCo c ca) (shiftE (Succ c) e)
+shiftLamBody c ca e =
+    case shiftInstE Zero (Succ c) LEZero (termRepl (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))) (shiftE (Succ Zero) e) of
+        Refl ->
+            case shiftCohRepl (Succ c) (CoRefl unitBody) (ECast (EVar Zero) (CoSym (shiftCo Zero ca))) of
+                Refl -> case shiftShiftCo (LEZero :: LE Zero c) ca of
+                    Refl -> case shiftShiftE (LESucc LEZero :: LE (Succ Zero) (Succ c)) e of
+                        Refl -> Refl
+
+-- | Coherent substitution commutes with 'adjustLamBody'.
+substLamBody ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (ca :: Co) (e :: Expr) ->
+    substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (adjustLamBody ca e)
+        :~: adjustLamBody (substCo c (cohEvidence k0 e0) ca) (substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) e)
+substLamBody c k0 e0 ca e =
+    case substSubstE
+        Zero
+        (Succ c)
+        LEZero
+        (shiftRepl Zero (cohEvidence k0 e0))
+        (termRepl (ECast (EVar Zero) (CoSym (shiftCo Zero ca))))
+        (shiftE (Succ Zero) e) of
+        Refl -> case shiftCohEvidence Zero k0 e0 of
+            Refl ->
+                case substCohRepl
+                    (Succ c)
+                    (shiftRArg Zero k0)
+                    (shiftE Zero e0)
+                    (CoRefl unitBody)
+                    (ECast (EVar Zero) (CoSym (shiftCo Zero ca))) of
+                    Refl -> case shiftSubstCo Zero c LEZero (cohEvidence k0 e0) ca of
+                        Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
+                            Refl -> case shiftSubstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k0 e0)) e of
+                                Refl -> Refl
+
+shiftTLamBodyStep ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (e :: Expr) ->
+    shiftE (Succ c) (instTyE (shiftE (Succ Zero) e) (castKindVar k1 kco))
+        :~: instTyE (shiftE (Succ Zero) (shiftE (Succ c) e)) (castKindVar (shiftKind c k1) (shiftKCo c kco))
+shiftTLamBodyStep c k1 kco e =
+    case shiftInstE Zero (Succ c) LEZero (typeRepl (castKindVar k1 kco)) (shiftE (Succ Zero) e) of
+        Refl -> case shiftCastKindVarRepl c k1 kco of
+            Refl -> case shiftShiftE (LESucc LEZero :: LE (Succ Zero) (Succ c)) e of
+                Refl -> Refl
+
+-- | Shifting commutes with 'adjustTLamBody'.
+shiftTLamBody ::
+    foreach (c :: Nat) (k1 :: Kind) (kco :: KCo) (e :: Expr) ->
+    shiftE (Succ c) (adjustTLamBody k1 kco e)
+        :~: adjustTLamBody (shiftKind c k1) (shiftKCo c kco) (shiftE (Succ c) e)
+shiftTLamBody _ _ (KCoRefl _) _ = Refl
+shiftTLamBody c k1 kco@(KCoSym _) e = shiftTLamBodyStep c k1 kco e
+shiftTLamBody c k1 kco@(KCoTrans _ _) e = shiftTLamBodyStep c k1 kco e
+shiftTLamBody c k1 kco@(KCoTy _) e = shiftTLamBodyStep c k1 kco e
+shiftTLamBody c k1 kco@(KCoFunK _ _ _) e = shiftTLamBodyStep c k1 kco e
+shiftTLamBody c k1 kco@(KCoCoFun _ _ _) e = shiftTLamBodyStep c k1 kco e
+shiftTLamBody c k1 kco@(KCoAllDom _) e = shiftTLamBodyStep c k1 kco e
+
+substTLamBodyStep ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (e :: Expr) ->
+    substE (Succ c) (shiftRepl Zero s) (instTyE (shiftE (Succ Zero) e) (castKindVar k1 kco))
+        :~: instTyE (shiftE (Succ Zero) (substE (Succ c) (shiftRepl Zero s) e)) (castKindVar (substKind c s k1) (substKCo c s kco))
+substTLamBodyStep c s k1 kco e =
+    case substSubstE Zero (Succ c) LEZero (shiftRepl Zero s) (typeRepl (castKindVar k1 kco)) (shiftE (Succ Zero) e) of
+        Refl -> case substCastKindVarRepl c s k1 kco of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                Refl -> case shiftSubstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) e of
+                    Refl -> Refl
+
+-- | Substitution commutes with 'adjustTLamBody'.
+substTLamBody ::
+    foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (kco :: KCo) (e :: Expr) ->
+    substE (Succ c) (shiftRepl Zero s) (adjustTLamBody k1 kco e)
+        :~: adjustTLamBody (substKind c s k1) (substKCo c s kco) (substE (Succ c) (shiftRepl Zero s) e)
+substTLamBody _ _ _ (KCoRefl _) _ = Refl
+substTLamBody c s k1 kco@(KCoSym _) e = substTLamBodyStep c s k1 kco e
+substTLamBody c s k1 kco@(KCoTrans _ _) e = substTLamBodyStep c s k1 kco e
+substTLamBody c s k1 kco@(KCoTy _) e = substTLamBodyStep c s k1 kco e
+substTLamBody c s k1 kco@(KCoFunK _ _ _) e = substTLamBodyStep c s k1 kco e
+substTLamBody c s k1 kco@(KCoCoFun _ _ _) e = substTLamBodyStep c s k1 kco e
+substTLamBody c s k1 kco@(KCoAllDom _) e = substTLamBodyStep c s k1 kco e
+
+-- | Shifting commutes with 'adjustCoLamBody'.
+shiftCoLamBody ::
+    foreach (c :: Nat) (e1 :: Co) (e2 :: Co) (e :: Expr) ->
+    shiftE (Succ c) (adjustCoLamBody e1 e2 e)
+        :~: adjustCoLamBody (shiftCo c e1) (shiftCo c e2) (shiftE (Succ c) e)
+shiftCoLamBody c e1 e2 e =
+    case shiftInstE Zero (Succ c) LEZero (coerRepl (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2)))) (shiftE (Succ Zero) e) of
+        Refl -> case shiftShiftCo (LEZero :: LE Zero c) e1 of
+            Refl -> case shiftShiftCo (LEZero :: LE Zero c) e2 of
+                Refl -> case shiftShiftE (LESucc LEZero :: LE (Succ Zero) (Succ c)) e of
+                    Refl -> Refl
+
+-- | Coherent substitution commutes with 'adjustCoLamBody'.
+substCoLamBody ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (e1 :: Co) (e2 :: Co) (e :: Expr) ->
+    substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (adjustCoLamBody e1 e2 e)
+        :~: adjustCoLamBody (substCo c (cohEvidence k0 e0) e1) (substCo c (cohEvidence k0 e0) e2) (substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) e)
+substCoLamBody c k0 e0 e1 e2 e =
+    case substSubstE
+        Zero
+        (Succ c)
+        LEZero
+        (shiftRepl Zero (cohEvidence k0 e0))
+        (coerRepl (CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))))
+        (shiftE (Succ Zero) e) of
+        Refl -> case shiftSubstCo Zero c LEZero (cohEvidence k0 e0) e1 of
+            Refl -> case shiftSubstCo Zero c LEZero (cohEvidence k0 e0) e2 of
+                Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
+                    Refl -> case shiftSubstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k0 e0)) e of
+                        Refl -> Refl
+
+-- | Shifting commutes with 'adjustFixBody'.
+shiftFixBody ::
+    foreach (c :: Nat) (ca :: Co) (e :: Expr) ->
+    shiftE (Succ c) (adjustFixBody ca e)
+        :~: adjustFixBody (shiftCo c ca) (shiftE (Succ c) e)
+shiftFixBody c ca e =
+    case shiftLamBody c ca e of
+        Refl -> case shiftShiftCo (LEZero :: LE Zero c) ca of
+            Refl -> Refl
+
+-- | Coherent substitution commutes with 'adjustFixBody'.
+substFixBody ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (ca :: Co) (e :: Expr) ->
+    substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (adjustFixBody ca e)
+        :~: adjustFixBody (substCo c (cohEvidence k0 e0) ca) (substE (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) e)
+substFixBody c k0 e0 ca e =
+    case substLamBody c k0 e0 ca e of
+        Refl -> case shiftSubstCo Zero c LEZero (cohEvidence k0 e0) ca of
+            Refl -> Refl
 
 -- | Coherent substitution commutes with the right-hand body cast of 'RCoPiD'.
 substPiDRightR ::

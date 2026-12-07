@@ -143,7 +143,7 @@ import DHCore.Dep.Context (
  )
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
-import DHCore.Dep.EraseCoerFree (CoerAt (..), coerUnusedKind, coerUnusedWfKind)
+import DHCore.Dep.EraseCoerFree (CoerAt (..), coerUnusedKind, coerUnusedTy, coerUnusedWfKind)
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Family.Select (forgetIndex)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
@@ -1772,6 +1772,59 @@ completeNDevoid sig rt g (CoKindDom kco) ws lr (DCKindDom adk) (CKindDom dk) = c
     Is2 (KTy a1) (KTy a2) ->
         case nodeJoinNom [UNom (eraseTy a1)] [UNom (eraseTy a2)] (completeKCoDevoid sig rt g kco ws lr adk dk) of
             NodeJoinNom (ACons2 ja _) -> nomJoinNom ja
+completeNDevoid sig rt g (CoLam ca cb) ws lr (DCLam _ adb) (CLam da _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case eraseAdjustLamBody ca (unreflect u2) of
+            Refl -> case eraseUnreflect u1 of
+                Refl -> case eraseUnreflect u2 of
+                    Refl -> joinNomLam (completeNDevoid sig rt (ETerm a1 : g) cb ws lr adb db)
+completeNDevoid sig rt g (CoLamR _ _ ca cb) ws lr (DCLamR _ adb) (CLamR _ da _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ERet a1 : g) cb db of
+        Is2 u1 u2 -> case eraseAdjustLamBody ca (unreflect u2) of
+            Refl -> case eraseUnreflect u1 of
+                Refl -> case eraseUnreflect u2 of
+                    Refl -> joinNomLam (completeNDevoid sig rt (ERet a1 : g) cb ws lr adb db)
+completeNDevoid sig rt g (CoTLam kco cb) ws lr (DCTLam _ adb) (CTLam _ dk _ _ db _ _ _ _) = case kcoEnds sig g kco dk of
+    Is2 k1 _ -> case coEnds sig (EType k1 : g) cb db of
+        Is2 u1 u2 -> case eraseAdjustTLamBody k1 kco (unreflect u2) of
+            Refl -> case eraseUnreflect u1 of
+                Refl -> case eraseUnreflect u2 of
+                    Refl -> joinNomLam (completeNDevoid sig rt (EType k1 : g) cb ws lr adb db)
+completeNDevoid sig rt g (CoCoLam e1 e2 cb) ws lr (DCCoLam _ _ adb) (CCoLam _ _ _ _ d1 d2 db adZero _ _ _ du2) = case coEnds sig g e1 d1 of
+    Is2 t1 _ -> case coEnds sig g e2 d2 of
+        Is2 s1 _ -> case coEnds sig (ECoer t1 s1 : g) cb db of
+            Is2 u1 u2 ->
+                let eta = CoTrans (CoTrans (shiftCo Zero e1) (CoVar Zero)) (CoSym (shiftCo Zero e2))
+                    adb' = devoidUnion (True : []) (False : coerMask g) cb adZero adb
+                 in case eraseInstCoE (shiftE (Succ Zero) (unreflect u2)) eta of
+                        Refl -> case eraseShiftE (Succ Zero) (unreflect u2) of
+                            Refl -> case coerUnusedTy @_ @_ @_ @(nthU [] Zero) sig Zero CAHere du2 of
+                                Refl -> case eraseUnreflect u1 of
+                                    Refl -> case eraseUnreflect u2 of
+                                        Refl -> joinNomLam (completeNDevoid sig rt (ECoer t1 s1 : g) cb ws lr adb' db)
+completeNDevoid sig rt g (CoFix ca cb) ws lr (DCFix _ adb) (CFix da _ _ db _ _) = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig (ETerm a1 : g) cb db of
+        Is2 u1 u2 -> case eraseAdjustFixBody ca (unreflect u2) of
+            Refl -> case eraseUnreflect u1 of
+                Refl -> case eraseUnreflect u2 of
+                    Refl -> joinNomFix (completeNDevoid sig rt (ETerm a1 : g) cb ws lr adb db)
+completeNDevoid sig rt g (CoLet ca ce cb) ws lr (DCLet _ ade adb) (CLet da _ _ de _ _ db _ _ _ _) = case coEnds sig g ca da of
+    Is2 a1 _ -> case coEnds sig g ce de of
+        Is2 v1 v2 -> case coEnds sig (ETerm a1 : g) cb db of
+            Is2 u1 u2 -> case eraseAdjustLamBody ca (unreflect u2) of
+                Refl -> case eraseUnreflect v1 of
+                    Refl -> case eraseUnreflect v2 of
+                        Refl -> case eraseUnreflect u1 of
+                            Refl -> case eraseUnreflect u2 of
+                                Refl ->
+                                    joinNomApp
+                                        (ULam (eraseTy u1))
+                                        (ULam (eraseTy u2))
+                                        (eraseTy v1)
+                                        (eraseTy v2)
+                                        (joinNomLam (completeNDevoid sig rt (ETerm a1 : g) cb ws lr adb db))
+                                        (completeNDevoid sig rt g ce ws lr ade de)
+completeNDevoid _ _ _ (CoAbsurd _ _ _) _ _ _ (CAbsurd _ _ _ _ _ _ _) = joinNomRefl
 
 -- | Completeness for kind coercions almost devoid of every coercion variable in @g@.
 completeKCoDevoid ::

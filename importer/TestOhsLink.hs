@@ -44,6 +44,10 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     SlotTag (..),
     Ty (..),
+    adjustCoLamBody,
+    adjustFixBody,
+    adjustLamBody,
+    adjustTLamBody,
     reflect,
     tConApp,
  )
@@ -92,6 +96,9 @@ import DHCoreHost.OHS (
     stampOhsAbiHashes,
     zeroFingerprint,
  )
+import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileToOhs)
+import DHCoreHost.SurfaceDhs (renderOhsToDhs)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Functor.Identity (Identity (..))
 import Data.List (find, isInfixOf)
@@ -672,7 +679,7 @@ testSyntheticTamper = do
     expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
 
--- | Test 7: The reader rejects format-1 through format-6 artifacts and round-trips v7 nodes.
+-- | Test 7: The reader rejects format-1 through format-7 artifacts and round-trips v8 nodes.
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
@@ -684,7 +691,9 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 4)) "format-4 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 5)) "format-5 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 6)) "format-6 artifact must be rejected with a re-export hint"
-    -- Roundtrip test for v7 nodes: KCo, CoKindDom, CoAllD, RCoAllD, TCast, CoGReflFun, plus KCoFun/TCApp/CoCApp/CoCoArr.
+    expectLeftWith "re-export" (decodeOhs (withVer 7)) "format-7 artifact must be rejected with a re-export hint"
+    -- Roundtrip test for v8 nodes: CoLam, CoLamR, CoTLam, CoCoLam, CoFix, CoLet, CoAbsurd,
+    -- plus v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun and v6 KCoFun/TCApp/CoCApp/CoCoArr.
     let kCo = KCoFun TMatchability TMatchability KType
         tyCApp = TAll uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
         coCAppExpr =
@@ -735,23 +744,88 @@ testOldFormat = do
                     (TApp (TVar n0) (TTm (EMatch Matchable)))
                     (TApp (TCast (TVar n0) kcoFun) (TTm (EMatch Matchable)))
                 )
-    v7Mod <-
+        -- v8 expression congruence coercions observed via CoCoArr.
+        wrapCong lhsE rhsE co =
+            ( TArr uFlag (TCoArr (TTm lhsE) TMatchability TMatchability) (TCoArr (TTm rhsE) TMatchability TMatchability)
+            , ELam
+                (TCoArr (TTm lhsE) TMatchability TMatchability)
+                (ECast (EVar n0) (CoCoArr co (CoRefl TMatchability) (CoRefl TMatchability)))
+            )
+        (tyCoLam, coLamExpr) =
+            wrapCong
+                (ELam TMatchability (EVar n0))
+                (ELam TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLam (CoRefl TMatchability) (CoRefl (TVar n0)))
+        (tyCoLamR, coLamRExpr) =
+            wrapCong
+                (ELamR Specified TMatchability (EVar n0))
+                (ELamR Inferred TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLamR Specified Inferred (CoRefl TMatchability) (CoRefl (TVar n0)))
+        (tyCoTLam, coTLamExpr) =
+            wrapCong
+                (ETLam KType (ELam (TVar n0) (EVar n0)))
+                (ETLam KType (adjustTLamBody KType (KCoRefl KType) (ELam (TVar n0) (EVar n0))))
+                (CoTLam (KCoRefl KType) (CoRefl (TTm (ELam (TVar n0) (EVar n0)))))
+        (tyCoCoLam, coCoLamExpr) =
+            wrapCong
+                (ECoLam TMatchability (TTm (EMatch Matchable)) (EMatch Matchable))
+                (ECoLam TMatchability (TTm (EMatch Matchable)) (adjustCoLamBody (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (EMatch Matchable)))
+                (CoCoLam (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TTm (EMatch Matchable))))
+        (tyCoFix, coFixExpr) =
+            wrapCong
+                (EFix TMatchability (EVar n0))
+                (EFix TMatchability (adjustFixBody (CoRefl TMatchability) (EVar n0)))
+                (CoFix (CoRefl TMatchability) (CoRefl (TVar n0)))
+        (tyCoLet, coLetExpr) =
+            wrapCong
+                (ELet TMatchability (EMatch Matchable) (EVar n0))
+                (ELet TMatchability (EMatch Matchable) (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLet (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TVar n0)))
+        tyCoAbsurd =
+            TCoArr
+                (TTm (EMatch Matchable))
+                (TTm (EMatch Unmatchable))
+                ( TArr
+                    uFlag
+                    (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                    (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                )
+        coAbsurdExpr =
+            ECoLam
+                (TTm (EMatch Matchable))
+                (TTm (EMatch Unmatchable))
+                ( ELam
+                    (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                    (ECast (EVar n0) (CoCoArr (CoAbsurd (CoRefl TMatchability) (CoVar n1) (CoVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
+                )
+    v8Mod <-
         mkMod
-            "V7Nodes"
+            "V8Nodes"
             []
             []
             []
-            [ mkBind "V7Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
-            , mkBind "V7Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
-            , mkBind "V7Nodes" "allDId" OhsVerified (Just (TArr uFlag (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
-            , mkBind "V7Nodes" "rallDId" OhsVerified (Just (TArr uFlag (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
-            , mkBind "V7Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMatchability TMatchability)) (Just kindDomExpr)
-            , mkBind "V7Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
+            [ mkBind "V8Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V8Nodes" "coArrId" OhsVerified (Just (TArr uFlag tyCoArr tyCoArr)) (Just coCoArrExpr)
+            , mkBind "V8Nodes" "allDId" OhsVerified (Just (TArr uFlag (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
+            , mkBind "V8Nodes" "rallDId" OhsVerified (Just (TArr uFlag (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
+            , mkBind "V8Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMatchability TMatchability)) (Just kindDomExpr)
+            , mkBind "V8Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
+            , mkBind "V8Nodes" "coLamId" OhsVerified (Just tyCoLam) (Just coLamExpr)
+            , mkBind "V8Nodes" "coLamRId" OhsVerified (Just tyCoLamR) (Just coLamRExpr)
+            , mkBind "V8Nodes" "coTLamId" OhsVerified (Just tyCoTLam) (Just coTLamExpr)
+            , mkBind "V8Nodes" "coCoLamId" OhsVerified (Just tyCoCoLam) (Just coCoLamExpr)
+            , mkBind "V8Nodes" "coFixId" OhsVerified (Just tyCoFix) (Just coFixExpr)
+            , mkBind "V8Nodes" "coLetId" OhsVerified (Just tyCoLet) (Just coLetExpr)
+            , mkBind "V8Nodes" "coAbsurdId" OhsVerified (Just tyCoAbsurd) (Just coAbsurdExpr)
             ]
-    v7Rt <- expectRight (decodeOhs (encodeOhs v7Mod)) "v7 round-trip decode"
-    expect (v7Rt == v7Mod && tyCApp == tyCApp) "v7 round-trip mismatch"
-    _ <- expectRight (checkLinkedOhs True True False [] v7Rt) "v7 kernel check"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6 and round-trips v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun"
+    v8Rt <- expectRight (decodeOhs (encodeOhs v8Mod)) "v8 round-trip decode"
+    expect (v8Rt == v8Mod && tyCApp == tyCApp) "v8 round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v8Rt) "v8 kernel check"
+    v8Dhs <- expectRight (renderOhsToDhs Nothing v8Rt) "v8 renderOhsToDhs"
+    v8Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v8Dhs))) "v8 parseSurfaceFileBytes"
+    v8FromDhs <- expectRight (surfaceFileToOhs "V8Nodes" "" v8Parsed) "v8 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v8FromDhs) "v8 lossless .ohs <-> .dhs kernel check"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7 and round-trips v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
@@ -1225,7 +1299,7 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v7)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v8)"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect

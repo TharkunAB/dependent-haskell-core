@@ -957,6 +957,13 @@ shiftByCo k c (CoInstR co arg) = CoInstR (shiftByCo k c co) (shiftByCo k c arg)
 shiftByCo k c (CoCoInst co c1 c2) = CoCoInst (shiftByCo k c co) (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoGReflFun t kco) = CoGReflFun (shiftByTy k c t) (shiftByKCo k c kco)
 shiftByCo k c (CoGRefl t co) = CoGRefl (shiftByTy k c t) (shiftByCo k c co)
+shiftByCo k c (CoLam ca cb) = CoLam (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoLamR vl vr ca cb) = CoLamR vl vr (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoTLam kco cb) = CoTLam (shiftByKCo k c kco) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoCoLam e1 e2 cb) = CoCoLam (shiftByCo k c e1) (shiftByCo k c e2) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoFix ca cb) = CoFix (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoLet ca ce cb) = CoLet (shiftByCo k c ca) (shiftByCo k c ce) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoAbsurd dr c1 c2) = CoAbsurd (shiftByCo k c dr) (shiftByCo k c c1) (shiftByCo k c c2)
 
 -- | Shift a representational coercion by @k@ binders at cutoff @c@.
 shiftByRCo :: Int -> Int -> RCo -> RCo
