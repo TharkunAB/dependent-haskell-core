@@ -97,10 +97,12 @@ dup (+W)        ρ  (BCIW / IJ,  ≥ 1)  ───────▶   ι  (BCIWK /
 | `zeta` | `bci` | Linear one-point `ζ = λf. f C B I` (`= 1`) | Lowers verified `.ohs` closures; fails closed outside linear `= 1` or on `Y_Tromp` |
 | `kappa` | `bck` | Affine one-point `κ = λf. f K* B C` (`≤ 1`) | Lowers verified `.ohs` closures; fails closed outside affine `≤ 1` or on `Y_Tromp` |
 | `rho` | `rosser`, `bciw`, `ij` | Rosser one-point `ρ = λf. f J I I` (`≥ 1`) | Lowers verified `.ohs` closures; fails closed on `K` weakening; accepts relevant `Y_Tromp` |
-| `auto` | — | Stratified per-binding selector | Classifies each `.ohs` binding to the strongest valid tier (`ζ` → `κ` → `ρ` → `BLC-opt` / default `ι`) |
+| `lf` | — | Flat DAG Edinburgh LF certificate + `reflectLFDagHasType` | Exports checked `.ohs` derivations, verifies bijective-base-2 round-trip, `checkLFDag`, and live reflection into `HasType` (fails closed outside the non-`CoStep` fragment) |
+| `auto-tier` | `resource` | Strongest substructural resource discipline | Selects the strongest valid tier (`ζ` → `κ` → `ρ` → `ι` / `BLC-opt`) |
+| `auto-size` | `smallest` | Smallest encoded bitstream | Compares actual encoded bit lengths across `blc-opt`, `blc-raw`, `iota`, `zeta`, `kappa`, `rho` and selects the smallest |
+| `auto` | — | Combined resource-tier and bit-size report | Reports both orthogonal axes (`selected-tier` and `selected-size`) plus per-binding tier classification |
+| `hilbert` | — | Propositional flat-step Hilbert / CD certificate | Verifies kernel propositional Hilbert/CD certificates (`Cert.hs`); Dependent Core proofs use `--cert=lf` |
 | `system-t` | — | Gödel System T (`S, K, Z, Succ, Rec`, no `Y`) | Classifies `.ohs` entries and runs the verified kernel System T evaluator; full `LogicalHasType -> SystemT` lowering is planned ([PLAN.md](PLAN.md) Slice 12a) |
-| `hilbert` | — | Flat-step Hilbert / MM0 DAG certificate | Classifies `.ohs` entries and verifies kernel Hilbert/CD certificates; full `HasType -> Hilbert` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
-| `lf` | — | Compact Edinburgh LF / $\lambda\Pi$-modulo certificate | Reports `.ohs` `BLC-opt` size and verifies kernel LF certificates; full `.ohs` `HasType -> LF` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
 
 See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), packed binary bitstreams (`--format bin` for `.iota`, `.rho`, `.kappa`, `.zeta`, `.blc`), and the full bibliography.
 
@@ -150,9 +152,9 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 | `src/DHCore/Dep/Logical/` | Slice 10a-1 standalone logical soundness: strict positivity, `L0`/`L1` stratification, AVW17 NbE, consistency |
 | `src/DHCore/Dep/Linear/` | Slice 9f Phase 2a standalone graded linearity: multiplicity semiring, `UsageOk`, call-by-need single-use guarantees |
 | `src/DHCore/Dep/Comb/` | Verified Scott encoding, bracket abstraction, MicroHs combinators, Barker `ι`, and Tromp `BLC` / `BLC-opt` (`BLC`, `BLCSyntax`) |
-| `src/DHCore/Dep/Hilbert/` | 4-corner substructural Hilbert calculi, Condensed Detachment, pure-$\beta$ `ζ`/`κ`/`ρ`/`ι` bases, Gödel System T, Hilbert/MM0 and LF certificate checkers |
+| `src/DHCore/Dep/Hilbert/` | 4-corner substructural Hilbert calculi, Condensed Detachment, pure-$\beta$ `ζ`/`κ`/`ρ`/`ι` bases, WHNF-preserving substructural lowering, Gödel System T, propositional Hilbert/CD certificates, and flat DAG Edinburgh LF checker + Core reflection (`LFDag*`, `LFReflect*`) |
 | `src/DHCore/Dep/Surface/` | 100%-total `.dhs` parser (`Parse`), name resolution, and sound-by-construction elaborator |
-| `importer/DHCoreHost/` | Host tooling: `OHS` (v8 codec), `Link`, `CheckedEnv`, `Mutate`, `GhcExport`, `Combinators`, `Iota`, `BLC`, `Surface`, `SurfaceDhs`, `SurfaceHs`, `Traverse`, `BindingScope` |
+| `importer/DHCoreHost/` | Host tooling: `OHS` (v8 codec), `Link`, `CheckedEnv`, `Mutate`, `GhcExport`, `Combinators`, `Iota`, `BLC`, `LFDagExport`, `Surface`, `SurfaceDhs`, `SurfaceHs`, `Traverse`, `BindingScope` |
 | `importer/` | CLI entry points (`DepExport.hs`, `DepCheck.hs`, `DepComb.hs`, `DepSurfaceEmit.hs`, `DepMain.hs`, `Main.hs`) and importer integration tests |
 
 ### Importer and `.ohs` tools (`importer/`)
@@ -160,7 +162,7 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 * `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (handling type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep` / `-I` cross-module references), and writes a binary `.ohs` v8 artifact (`DHCoreHost.OHS`).
 * `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It ignores the advisory `ohsKernelChecked` header bit on disk. It checks `WfSig` and every upstream and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), writes checked `.ohs` files (`--write-checked`), and writes tree-shaken bundles (`--bundle` with `--entry`).
 * `dhcore-surface` (`importer/DepSurfaceEmit.hs`): GHC-free Surface Dependent Haskell CLI (`DHCoreHost.Surface`, `DHCoreHost.SurfaceDhs`, `DHCoreHost.SurfaceHs`). It parses `.dhs` bytes inside `DHCore.Dep.Surface.Parse`, writes verified `.ohs` v8 artifacts, renders `.ohs` files back to lossless `.dhs` (`--from-ohs`), and prints standalone `-XDependentTypes` Haskell (`--emit-hs`).
-* `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`, `DHCoreHost.BLC`). It emits MicroHs `.comb` (`v8.4`), JSON, Tromp `BLC` / `BLC-opt`, substructural one-point bit codes (`ζ`, `κ`, Rosser `ρ`, default Barker `ι`), s-expressions, and differential `evalRTerm` / `evalComb` / `evalIota` / `evalBLC` checks.
+* `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler, evaluator, and flat DAG LF proof certificate exporter over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`, `DHCoreHost.BLC`, `DHCoreHost.LFDagExport`). It emits MicroHs `.comb` (`v8.4`), JSON, Tromp `BLC` / `BLC-opt`, substructural one-point bit codes (`ζ`, `κ`, Rosser `ρ`, default Barker `ι`), live reflected flat DAG LF certificates (`--cert=lf`), s-expressions, and differential `evalRTerm` / `evalComb` / `evalIota` / `evalBLC` checks.
 * `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): single-process export and check driver for quick iteration, with `--dep UPSTREAM.ohs` support.
 
 ## Quick start
@@ -257,7 +259,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 
 5. **Remaining Core coverage and proof exporters.**
    * Remaining GHC Core forms in [PLAN.md](PLAN.md) Slice 9 include kind polymorphism and unspecialized `GHC.Exists` combinators (Slice 9c), broader open and closed type families (Slice 9d), broader unboxed/primitive and `IO` contracts (Slice 9e), and core linearity integration (Slice 9f Phase 1).
-   * Full proof-certificate exporters for `--cert=system-t` (`LogicalHasType -> SystemT`, Slice 12a) and `--cert=hilbert` / `--cert=lf` (`HasType -> Hilbert/LF`, Slice 12b) remain open in [PLAN.md](PLAN.md).
+   * Flat DAG Edinburgh LF proof-certificate export and linear reflection (`--cert=lf`, Slice 12b) are landed for the non-`CoStep` fragment; extending `coreSig` with `CoStep` and building the certified `--cert=system-t` compiler (`LogicalHasType -> SystemT`, Slice 12a) remain open in [PLAN.md](PLAN.md).
 
 ## Logical soundness (`DHCore.Dep.Logical`) and graded linearity (`DHCore.Dep.Linear`)
 

@@ -70,10 +70,12 @@ import DHCore.Dep.Comb.Lambda (LTerm (..), rtermToLam)
 import DHCore.Dep.Comb.Scott (LamStep (..))
 import DHCore.Dep.Comb.Syntax (CombTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm)
+import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Hilbert.BetaSyntax (
     BasisComb (..),
     BasisKind (..),
     BetaTree (..),
+    Bit (..),
     CertTier (..),
     TTerm (TK, TRec, TS, TSucc, TZ),
     TTy (TNat),
@@ -150,6 +152,7 @@ import DHCore.Dep.Hilbert.Detachment (
     unifyMGUSound,
  )
 import DHCore.Dep.Hilbert.LF (
+    HasLFType (..),
     checkLFObjSound,
     lfBetaCastObj,
     lfBetaCastTy,
@@ -157,7 +160,30 @@ import DHCore.Dep.Hilbert.LF (
     lfProofIdTy,
     sigHilbertLF,
  )
-import DHCore.Dep.Hilbert.LFSyntax (LFFam, LFObj (..), LFSig, checkLFObj)
+import DHCore.Dep.Hilbert.LFDag (
+    checkLFDagToLF,
+    dagHilbertExample,
+    dagHilbertExampleTy,
+    lfDagBitsRoundTrip,
+ )
+import DHCore.Dep.Hilbert.LFDagSyntax (
+    LFDag,
+    LFDagEntry (..),
+    checkLFDag,
+    decodeLFDagBits,
+    encodeLFDagBits,
+ )
+import DHCore.Dep.Hilbert.LFReflect (
+    CoreJudgment (..),
+    ValidCoreJudgment (..),
+    coreDagIdExample,
+    coreDagIdJudgment,
+    coreDagIdSig,
+    coreSig,
+    encodeJudgment,
+    reflectLFDag,
+ )
+import DHCore.Dep.Hilbert.LFSyntax (LFFam (..), LFObj (..), LFSig (..), checkLFObj)
 import DHCore.Dep.Hilbert.LinearBasis (
     PBetaStepsTo (..),
     betaBitsRoundTrip,
@@ -1009,7 +1035,73 @@ testVerifiedSubstructuralOnePoint =
      in
         okClassify && okReject && okIotaBeta && okLower4Corners && okWhnfSim && okProbeSim && okEtaCounter && okBridge
 
--- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, LF, and verified substructural lowering.
+--------------------------------------------------------------------------------
+-- Part 8: Flat DAG LF checker, bijective-base-2 codec, and Core reflection
+--------------------------------------------------------------------------------
+
+sigHilbertLFWithAtom :: LFSig
+sigHilbertLFWithAtom = case sigHilbertLF of
+    MkLFSig fk ods eqs -> MkLFSig fk (ods ++ [LFCon Zero]) eqs
+
+dropLastDag :: LFDag -> LFDag
+dropLastDag [] = []
+dropLastDag [_] = []
+dropLastDag (x : xs) = x : dropLastDag xs
+
+mutateLastRuleDag :: LFDag -> LFDag
+mutateLastRuleDag [] = []
+mutateLastRuleDag [DagApp r args] = [DagApp (Succ r) args]
+mutateLastRuleDag (x : xs) = x : mutateLastRuleDag xs
+
+checkDagBridge :: foreach (sig :: LFSig) (dag :: LFDag) (target :: LFFam) -> Bool
+checkDagBridge sig dag target = case reveal (checkLFDag sig dag target) of
+    Reveal False _ -> False
+    Reveal True eq -> case checkLFDagToLF sig dag target eq of
+        LFTCon _ -> True
+        LFTApp _ _ -> True
+        LFTVar _ -> True
+        LFTLam _ _ -> True
+        LFTCast _ _ -> True
+
+checkReflectCoreDag :: foreach (sig :: Sig) (dag :: LFDag) (j :: CoreJudgment) -> Bool
+checkReflectCoreDag sig dag j = case reveal (checkLFDag (coreSig sig) dag (encodeJudgment j)) of
+    Reveal False _ -> False
+    Reveal True eq -> case reflectLFDag sig dag j eq of
+        VCHasType ht -> derivSize ht > 0
+        VCHasKind _ -> True
+        VCCoHas _ -> True
+        VCRCoHas _ -> True
+
+testFlatDagLFAndReflection :: Bool
+testFlatDagLFAndReflection =
+    let okLayer1 =
+            checkDagBridge sigHilbertLFWithAtom dagHilbertExample dagHilbertExampleTy
+                && case lfDagBitsRoundTrip dagHilbertExample of
+                    Refl -> decodeLFDagBits (encodeLFDagBits dagHilbertExample) == Just dagHilbertExample
+        okLayer1Neg =
+            not (checkLFDag sigHilbertLFWithAtom (dropLastDag dagHilbertExample) dagHilbertExampleTy)
+                && not (checkLFDag sigHilbertLFWithAtom (mutateLastRuleDag dagHilbertExample) dagHilbertExampleTy)
+                && not (checkLFDag sigHilbertLFWithAtom dagHilbertExample (LFCon Zero))
+                && not (checkLFDag sigHilbertLFWithAtom [DagApp n20 []] dagHilbertExampleTy)
+                && decodeLFDagBits [] == Nothing
+                && decodeLFDagBits [B1] == Nothing
+                && decodeLFDagBits [B0, B0] == Nothing
+        okLayer2 =
+            checkReflectCoreDag coreDagIdSig coreDagIdExample coreDagIdJudgment
+                && case lfDagBitsRoundTrip coreDagIdExample of
+                    Refl -> decodeLFDagBits (encodeLFDagBits coreDagIdExample) == Just coreDagIdExample
+        wrongJ = CJHasType [] (ECon Zero Zero [] [] [] [] []) (TCon Zero)
+        badBits = case encodeLFDagBits coreDagIdExample of
+            [] -> []
+            (_ : rest) -> rest
+        okLayer2Neg =
+            not (checkLFDag (coreSig coreDagIdSig) (dropLastDag coreDagIdExample) (encodeJudgment coreDagIdJudgment))
+                && not (checkLFDag (coreSig coreDagIdSig) (mutateLastRuleDag coreDagIdExample) (encodeJudgment coreDagIdJudgment))
+                && not (checkLFDag (coreSig coreDagIdSig) coreDagIdExample (encodeJudgment wrongJ))
+                && decodeLFDagBits badBits /= Just coreDagIdExample
+     in okLayer1 && okLayer1Neg && okLayer2 && okLayer2Neg
+
+-- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, LF, verified substructural lowering, and flat DAG LF reflection.
 hilbertTests :: List (Tuple2 String Bool)
 hilbertTests =
     [ ("4-corner substructural Deduction Theorems (BCI/BCK/BCIW/SK), diamond inclusions, and erasure", testFourCornerDeductionAndErasure)
@@ -1019,4 +1111,5 @@ hilbertTests =
     , ("Tromp BLC 25-bit Y_Tromp, exact round-trip, proved-sound optimization, and typed Core adequacy", testBLCBackendAndAdequacy)
     , ("flat-step Hilbert/MM0 certificate soundness/codec and compact LF/lambda-Pi-modulo checker soundness", testHilbertCertAndLF)
     , ("verified resource-aware substructural bracket abstraction, 4-corner one-point WHNF/probe adequacy, and eta-collapse counterexample", testVerifiedSubstructuralOnePoint)
+    , ("logic-agnostic flat DAG LF checker, bijective-base-2 codec, HasLFType bridge, and Dependent Core reflection (reflectLFDag)", testFlatDagLFAndReflection)
     ]

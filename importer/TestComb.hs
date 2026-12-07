@@ -22,12 +22,16 @@ This executable verifies:
 module Main (main) where
 
 import Control.Monad (unless, when)
+import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb (compileIota, compileIotaHalt, compileIotaTotal, compileMhs)
 import DHCore.Dep.Comb.BLCSyntax (compileBLC, compileBLCOpt)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
+import DHCore.Dep.Hilbert.LFDagSyntax (checkLFDag, decodeLFDagBits, encodeLFDagBits)
+import DHCore.Dep.Hilbert.LFReflect (CoreJudgment (..), coreSig, encodeJudgment)
+import DHCore.Dep.Hilbert.Syntax (HTerm (..))
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
@@ -42,12 +46,14 @@ import DHCoreHost.BLC (
     BLCStats (..),
     BLCTerm (..),
     CertMode (..),
+    abstractToHTerm,
     bitsToString,
     blcStats,
     certModeIdentityPrefix,
     classifyBLCTier,
     encodeBLCString,
     evalBLC,
+    formatAutoModeReport,
     formatHilbertCertReport,
     formatLFCertReport,
     formatSystemTCert,
@@ -107,6 +113,14 @@ import DHCoreHost.Iota (
     readIotaNat,
     wrapIotaHalt,
     wrapIotaTotal,
+ )
+import DHCoreHost.LFDagExport (
+    LFDagReport (..),
+    exportAndVerifyOhsEntry,
+    exportHasTypeToLFDag,
+    formatLFDagReport,
+    tamperLFDagDropLast,
+    tamperLFDagMutateRule,
  )
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
@@ -728,6 +742,23 @@ testBLCAndCertificates = do
     assert "parseCertMode hilbert" (parseCertMode "hilbert" == Right CertHilbert)
     assert "parseCertMode lf" (parseCertMode "lf" == Right CertLF)
     assert "parseCertMode auto" (parseCertMode "auto" == Right CertAuto)
+    assert "parseCertMode auto-tier" (parseCertMode "auto-tier" == Right CertAutoTier)
+    assert "parseCertMode resource synonym" (parseCertMode "resource" == Right CertAutoTier)
+    assert "parseCertMode auto-size" (parseCertMode "auto-size" == Right CertAutoSize)
+    assert "parseCertMode smallest synonym" (parseCertMode "smallest" == Right CertAutoSize)
+    -- WHNF-preserving bracket abstraction: \f x. f x and \x. Omega x never eta-contract!
+    let etaWrap = BLLam (BLLam (BLApp (BLVar 1) (BLVar 0)))
+        omegaBLC = BLApp (BLLam (BLApp (BLVar 0) (BLVar 0))) (BLLam (BLApp (BLVar 0) (BLVar 0)))
+        etaOmega = BLLam (BLApp omegaBLC (BLVar 0))
+    etaWrapH <- assertRight "abstractToHTerm etaWrap" (abstractToHTerm CTierBCI etaWrap)
+    assert "etaWrap compiles without eta-collapse (C (B B I) I, not HI)" (etaWrapH == HApp (HApp HC (HApp (HApp HB HB) HI)) HI)
+    etaOmegaH <- assertRight "abstractToHTerm etaOmega" (abstractToHTerm CTierBCIW etaOmega)
+    assert
+        "etaOmega compiles to WHNF-preserving B Omega I"
+        ( case etaOmegaH of
+            HApp (HApp HB _) HI -> True
+            _ -> False
+        )
     let idTerm = BLLam (BLVar 0)
         kTerm = BLLam (BLLam (BLVar 1))
         wTerm = BLLam (BLLam (BLApp (BLApp (BLVar 1) (BLVar 0)) (BLVar 0)))
@@ -765,6 +796,9 @@ testBLCAndCertificates = do
     assert "packed .blc id bytes == [0x48, 0x80]" (packBitstream CertBLC "0010" == Right (BS.pack [0x48, 0x80]))
     assert "packed .kappa K prefix byte == 0x17" (fmap (BS.take 1) (packBitstream CertKappa kappaBits) == Right (BS.pack [0x17]))
     assert "packBitstream rejects CertAuto" (either (const True) (const False) (packBitstream CertAuto "1"))
+    assert "packBitstream rejects CertAutoTier" (either (const True) (const False) (packBitstream CertAutoTier "1"))
+    assert "packBitstream rejects CertAutoSize" (either (const True) (const False) (packBitstream CertAutoSize "1"))
+    assert "packBitstream rejects CertLF" (either (const True) (const False) (packBitstream CertLF "1"))
     assert "packBitstream rejects incomplete combinator tree" (either (const True) (const False) (packBitstream CertIota "01"))
     assert "packBitstream rejects trailing combinator bits" (either (const True) (const False) (packBitstream CertIota "0111"))
     assert "packBitstream rejects truncated BLC term" (either (const True) (const False) (packBitstream CertBLC "001"))
@@ -778,10 +812,32 @@ testBLCAndCertificates = do
     assert "W rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa wTerm))
     assert "Y_Tromp rejected by strongly-normalizing zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta yTrompBLC))
     assert "Y_Tromp rejected by strongly-normalizing kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa yTrompBLC))
-    assert "SystemT cert report mentions 5 and 12" ("5" `isInfixOf` formatSystemTCert "id" idTerm && "12" `isInfixOf` formatSystemTCert "id" idTerm)
-    assert "Hilbert cert report verifies all 3 certs" ("Just" `isInfixOf` formatHilbertCertReport "id" idTerm)
+    let sysTReport = formatSystemTCert "id" idTerm
+        hilbReport = formatHilbertCertReport "id" idTerm
+    assert "SystemT cert report mentions 5 and 12" ("5" `isInfixOf` sysTReport && "12" `isInfixOf` sysTReport)
+    assert "SystemT cert report does not make false fixpoint-free SN claim" (not ("fixpoint-free (classified" `isInfixOf` sysTReport))
+    assert "Hilbert cert report verifies all 3 certs" ("Just" `isInfixOf` hilbReport)
+    assert "Hilbert cert report points Dependent Core proofs to --cert=lf" ("--cert=lf" `isInfixOf` hilbReport)
     assert "LF cert report verifies id and beta" ("= True" `isInfixOf` formatLFCertReport "id" idTerm)
-    putStrLn ("PASS BLC, one-point bases (zeta=" ++ show nZeta ++ "b, kappa=" ++ show nKappa ++ "b, rho(W)=" ++ show nRhoW ++ "b, rho(Y)=" ++ show nRhoY ++ "b), Hilbert, and LF checks")
+    -- Host LFDagExport round-trip, checkLFDag, live reflectLFDagHasType, and tamper controls on kernel-checked Bool id/not
+    let notBoolE = ELam tBool (ECase (EVar Zero) tBool [eTrue, eFalse])
+    case checkClosed miniSig notBoolE of
+        Nothing -> do
+            hPutStrLn stderr "FAIL: checkClosed miniSig notBoolE returned Nothing"
+            exitFailure
+        Just (Checked _ notTy notDeriv) -> do
+            dag <- assertRight "exportHasTypeToLFDag notBool" (exportHasTypeToLFDag miniSig [] notBoolE notDeriv)
+            let lfSig = coreSig miniSig
+                targetJ = CJHasType [] notBoolE notTy
+                targetFam = encodeJudgment targetJ
+                bits = encodeLFDagBits dag
+            assert "LFDagExport notBool bits round-trip" (decodeLFDagBits bits == Just dag)
+            assert "LFDagExport notBool checkLFDag" (checkLFDag lfSig dag targetFam)
+            assert "LFDagExport notBool tamper drop-last rejected" (not (checkLFDag lfSig (tamperLFDagDropLast dag) targetFam))
+            assert "LFDagExport notBool tamper mutate-rule rejected" (not (checkLFDag lfSig (tamperLFDagMutateRule dag) targetFam))
+            assert "LFDagExport notBool wrong judgment rejected" (not (checkLFDag lfSig dag (encodeJudgment (CJHasType [] eTrue tBool))))
+            assert "LFDagExport notBool truncated bits rejected" (decodeLFDagBits (drop 1 bits) /= Just dag)
+    putStrLn ("PASS BLC, one-point bases (zeta=" ++ show nZeta ++ "b, kappa=" ++ show nKappa ++ "b, rho(W)=" ++ show nRhoW ++ "b, rho(Y)=" ++ show nRhoY ++ "b), WHNF eta, Hilbert, and LFDag checks")
 
 -- ---------------------------------------------------------------------------
 -- Optional .ohs end-to-end differential tests (--ohs FILE.ohs ENTRY)
@@ -821,6 +877,25 @@ testOhsEntry path entryName = do
     _ <- assertRight (entryName ++ " evalIota") (evalIota fuel bitsRT)
     (iotaOk, iotaSteps) <- assertRight (entryName ++ " matchIotaRTerm") (matchIotaRTerm fuel sig bitsRT rVal)
     assert (entryName ++ " evalIota == evalRTerm") iotaOk
+    -- Live flat DAG LF export, bijective-base-2 round-trip, checkLFDag, reflectLFDagHasType, and tamper controls
+    lfRep <- assertRight (entryName ++ " exportAndVerifyOhsEntry") (exportAndVerifyOhsEntry env targetEntry)
+    assert (entryName ++ " LFDag checkLFDag") (ldrCheckOk lfRep)
+    assert (entryName ++ " LFDag bits round-trip") (ldrRoundTripOk lfRep)
+    assert (entryName ++ " LFDag reflectLFDagHasType derivSize > 0") (ldrReflectedDerivSize lfRep > 0)
+    let lfSig = coreSig sig
+        lfTarget = encodeJudgment (CJHasType [] (ldrClosedExpr lfRep) (ldrClosedTy lfRep))
+    assert (entryName ++ " LFDag tamper drop-last rejected") (not (checkLFDag lfSig (tamperLFDagDropLast (ldrDag lfRep)) lfTarget))
+    assert (entryName ++ " LFDag tamper mutate-rule rejected") (not (checkLFDag lfSig (tamperLFDagMutateRule (ldrDag lfRep)) lfTarget))
+    let lfTxt = formatLFDagReport lfRep Nothing Nothing (Just (length bits))
+    assert (entryName ++ " LFDag report mentions reflected OK") ("reflected: OK" `isInfixOf` lfTxt && "checkLFDag: True" `isInfixOf` lfTxt)
+    -- Verify split --cert=auto-tier / --cert=auto-size / --cert=auto reports
+    blcEntry <- assertRight (entryName ++ " rtermToBLC") (rtermToBLC sig closedRT)
+    let tierRep = formatAutoModeReport CertAutoTier env targetEntry (Just (length bits)) blcEntry
+        sizeRep = formatAutoModeReport CertAutoSize env targetEntry (Just (length bits)) blcEntry
+        bothRep = formatAutoModeReport CertAuto env targetEntry (Just (length bits)) blcEntry
+    assert (entryName ++ " auto-tier report") ("cert-mode: auto-tier" `isInfixOf` tierRep && "selected:" `isInfixOf` tierRep)
+    assert (entryName ++ " auto-size report") ("cert-mode: auto-size" `isInfixOf` sizeRep && "selected:" `isInfixOf` sizeRep && "iota" `isInfixOf` sizeRep)
+    assert (entryName ++ " auto report") ("selected-tier:" `isInfixOf` bothRep && "selected-size:" `isInfixOf` bothRep)
     putStrLn
         ( "PASS .ohs "
             ++ entryName
@@ -834,7 +909,15 @@ testOhsEntry path entryName = do
             ++ show combSteps
             ++ " steps, iota="
             ++ show iotaSteps
-            ++ " steps"
+            ++ " steps, lfdag="
+            ++ show (ldrDagNodes lfRep)
+            ++ " nodes ("
+            ++ show (ldrDagBits lfRep)
+            ++ "b, derivSize="
+            ++ show (ldrReflectedDerivSize lfRep)
+            ++ ", "
+            ++ ldrAxiomsTag lfRep
+            ++ ")"
         )
 
 parseOhsArgs :: [String] -> IO [(FilePath, String)]

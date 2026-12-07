@@ -587,24 +587,52 @@ without combinator-abstraction blowup: `00` for `λ`, `01` for application, and
   - `typedStepsToBLC` and `typedStepsToBLCOpt` compose with `typedStepsToLam`
     for end-to-end Dependent Core adequacy.
 
-### 7.5 Compact Hilbert/MM0 and LF/$\lambda\Pi$-modulo proof certificates (`Cert.hs`, `LF.hs`)
+### 7.5 Propositional Hilbert/CD certificates (`Cert.hs`) and flat DAG Edinburgh LF reflection (`LFDag.hs`, `LFReflect.hs`)
 
 * **`DHCore.Dep.Hilbert.Cert` (`--cert=hilbert`):** Flat reverse-indexed DAG
   proof tapes (`HSB`, `HSC`, `HSI`, `HSK`, `HSW`, `HSS`, `HSSubst`, `HSMP`,
   `HSCD` Condensed Detachment) gated across all 4 substructural tiers, verified
   by the ~60-line linear-time total checker `checkHilbertCert` with machine-checked
   soundness (`checkHilbertCertSound`) and prefix bit round-trip
-  (`certBitsRoundTrip`).
-* **`DHCore.Dep.Hilbert.LF` (`--cert=lf`):** Compact Edinburgh LF /
+  (`certBitsRoundTrip`). Scoped strictly to propositional Hilbert and Condensed
+  Detachment proofs; full Dependent Core proofs use flat DAG LF (`--cert=lf`,
+  see `Note [Flat DAG LF vs MM0]` in `DHCore.Dep.Hilbert.LFDagSyntax`).
+* **`DHCore.Dep.Hilbert.LF`:** Compact tree-structured Edinburgh LF /
   $\lambda\Pi$-modulo proof certificates (`LFKind`, `LFFam`, `LFObj`, explicit
   $\beta$ and signature-rewrite witnesses `LOEq`/`LFEq`), verified by the
   AST-size-bounded bidirectional checker `checkLFObj` with machine-checked
   soundness (`checkLFObjSound`).
+* **`DHCore.Dep.Hilbert.LFDagSyntax` + `LFDag` (Layer 1 — logic-agnostic flat DAG LF):**
+  Flat topologically ordered LF DAG certificates (`LFDag`) with O(1) `DRef`
+  identity checks and single-pass worklist equality (`eqDagTasks`), verified by
+  the ~80-line total checker `checkLFDag` (zero Dependent Core imports), with
+  soundness into declarative `HasLFType` (`checkLFDagToLF`) and an O(log n)
+  bijective-base-2 prefix bit codec (`encodeLFDagBits`/`decodeLFDagBits`,
+  `lfDagBitsRoundTrip`).
+* **`DHCore.Dep.Hilbert.LFReflect*` + `DHCoreHost.LFDagExport` (Layer 2 — Dependent Core reflection, `--cert=lf`):**
+  Encodes `DHCore.Dep.Syntax`, `DHCore.Dep.Typing`, and pure relational
+  meta-operations as a first-order LF signature `coreSig sig`, and proves linear
+  single-pass reflection:
+
+  ```haskell
+  reflectLFDag ::
+      foreach (sig :: Sig) (dag :: LFDag) (j :: CoreJudgment) ->
+      checkLFDag (coreSig sig) dag (encodeJudgment j) :~: True ->
+      ValidCoreJudgment sig j
+  ```
+
+  yielding genuine `HasType`, `HasKind`, `CoHas`, or `RCoHas` derivations in
+  `DHCore.Dep.Typing` without trusting `DHCore.Dep.Check`. `DHCoreHost.LFDagExport`
+  (GHC-free, zero `libHSghc`) exports real `.ohs` derivations, runs live
+  `encodeLFDagBits`/`decodeLFDagBits`, `checkLFDag`, and `reflectLFDagHasType`
+  (forcing `derivSize > 0`), and reports whether the certificate is
+  `logical (EFix-free)` or `programmatic (EFix)`.
 
 ### 7.6 Unified CLI selector and stratified mix-and-match lowering (`dhcore-comb --cert=...`)
 
 `dhcore-comb` keeps **`--cert=iota` as the default** and remains 100% GHC-free
-(verified via `ldd`):
+(verified via `ldd`). Host bracket abstraction in `DHCoreHost.BLC` uses
+WHNF-preserving `B f I` rather than unsound $\eta$-contraction (`Note [Eta contraction and observable WHNF]`):
 
 | Flag (and synonyms) | Target | Scope & properties |
 | --- | --- | --- |
@@ -614,10 +642,12 @@ without combinator-abstraction blowup: `00` for `λ`, `01` for application, and
 | `--cert=zeta` (`bci`) | Linear one-point `ζ = λf. f C B I` (`BCI`, `= 1`) | Lowers actual `.ohs` term (fails closed outside linear `= 1`, rejects `Y_Tromp`); simply typable, SN |
 | `--cert=kappa` (`bck`) | Affine one-point `κ = λf. f K* B C` (`BCK`, `<= 1`) | Lowers actual `.ohs` term (fails closed outside affine `<= 1`, rejects `Y_Tromp`); simply typable, SN |
 | `--cert=rho` (`rosser`, `bciw`, `ij`) | Rosser one-point `ρ = λf. f J I I` (`BCIW` / `{I, J}`, `>= 1`) | Lowers actual `.ohs` term (fails closed on `K` weakening; accepts relevant `Y_Tromp`) |
-| `--cert=system-t` | Gödel System T (`S, K, Z, Succ, Rec`) | Classifies `.ohs` term & runs verified kernel System T evaluator (full `LogicalHasType -> SystemT` compiler planned in `PLAN.md`) |
-| `--cert=hilbert` | Flat-step Hilbert / MM0 DAG certificate | Classifies `.ohs` term & verifies kernel Hilbert/CD format certificates (full `HasType -> Hilbert` exporter planned in `PLAN.md`) |
-| `--cert=lf` | Compact $\lambda\Pi$ / LF certificate | Reports `.ohs` `BLC-opt` witness & verifies kernel LF format certificates (full `.ohs` `HasType -> LF` exporter planned in `PLAN.md`) |
-| `--cert=auto` | Stratified mix-and-match per-binding selector | Classifies each `.ohs` binding to strongest tier (`ζ` → `κ` → `ρ` → `BLC-opt` / default `ι`) |
+| `--cert=lf` | Flat DAG Edinburgh LF certificate + `reflectLFDagHasType` | Exports checked `.ohs` derivation, verifies bijective-base-2 round-trip, `checkLFDag`, and live reflection into `HasType` (fails closed outside the non-`CoStep` fragment) |
+| `--cert=auto-tier` (`resource`) | Strongest substructural resource discipline | Selects the strongest valid tier (`ζ` → `κ` → `ρ` → `ι` / `BLC-opt`) |
+| `--cert=auto-size` (`smallest`) | Smallest encoded bitstream | Compares actual encoded bit lengths across `blc-opt`, `blc-raw`, `iota`, `zeta`, `kappa`, `rho` and selects the smallest |
+| `--cert=auto` | Combined resource-tier and bit-size report | Reports both orthogonal axes (`selected-tier` and `selected-size`) plus per-binding tier classification |
+| `--cert=hilbert` | Propositional flat-step Hilbert / CD certificate | Verifies kernel propositional Hilbert/CD certificates (`Cert.hs`); Dependent Core proofs use `--cert=lf` |
+| `--cert=system-t` | Gödel System T (`S, K, Z, Succ, Rec`) | Classifies `.ohs` term & runs verified kernel System T evaluator (full `LogicalHasType -> SystemT` compiler planned in `PLAN.md` Slice 12a) |
 
 **Identity-framed self-evaluating binary bitstreams (`--format bin`) and standalone H-tree SVG rendering:** Pass `--format bin` with `--cert=iota|rho|kappa|zeta|blc|blc-opt` to emit the MSB-first packed bitstream of `I_basis payload` (zero ASCII magic, zero length field, zero-padded to the byte boundary): `0011` for `.iota`, `00010111` for `.kappa`, `001010011011` for `.rho`, `00100100110111` for `.zeta`, and `010010` for `.blc`. All five prefixes are pairwise prefix-free, self-delimiting, and valid executable terms (`I_basis e ->* e`). `scripts/render-htree.hs` reads identity-framed binary, legacy 12-byte `"IOTA"`, or ASCII `.iota`/`.rho`/`.kappa`/`.zeta` files with only GHC boot packages (`base`, `bytestring`) and writes a standalone H-tree SVG (stripping the outer `I_basis` marker by default; pass `--keep-marker` to render `I_basis payload`):
 
@@ -640,6 +670,23 @@ GHC-free `TestComb` proof-to-combinator suite (`accepts` mini Core type-checker)
 | `plus 1 2` | `114` bits | **`106` bits** | `595 ι` (`1,189` bits) | `39` nodes | **`11.2×` smaller** |
 | `proof-to-blc`: `accepts ((\x:Bool. x) True)` | `648` bits (`84` steps) | **`581` bits** (`75` steps) | `7,318 ι` (`14,635` bits, `15,222` steps) | `120` steps | **`25.2×` smaller (`203×` fewer steps)** |
 | `proof-to-blc`: `accepts (True True)` | `618` bits (`34` steps) | **`547` bits** (`29` steps) | `7,078 ι` (`14,155` bits, `5,704` steps) | `48` steps | **`25.9×` smaller (`197×` fewer steps)** |
+
+Measured live flat DAG LF proof certificates (`--cert=lf`, bijective-base-2 bits,
+verified by `checkLFDag` and reflected into `DHCore.Dep.Typing.HasType` by
+`reflectLFDagHasType`, with tamper controls rejecting dropped/mutated nodes):
+
+| `.ohs` binding | DAG nodes | `.lfdag` bits (bytes) | Reflected `derivSize` | Axioms tag |
+| --- | ---: | ---: | ---: | --- |
+| `DepLinkUp.idNat` | `38` | `1,101` (`138` B) | `6` | `logical (EFix-free)` |
+| `DepTag.isZero` | `86` | `4,049` (`507` B) | `36` | `logical (EFix-free)` |
+| `DepTag.retag` | `108` | `4,421` (`553` B) | `32` | `logical (EFix-free)` |
+| `DepLinkUp.plus` | `133` | `7,388` (`924` B) | `58` | `programmatic (EFix)` |
+| `DepTag.tag` | `289` | `19,296` (`2,412` B) | `181` | `logical (EFix-free)` |
+| `DepTag.twice` | `400` | `30,483` (`3,811` B) | `308` | `logical (EFix-free)` |
+| `DepTag.deepTwo` | `422` | `30,925` (`3,866` B) | `251` | `programmatic (EFix)` |
+| `DepLinkUp.headV` | `531` | `37,280` (`4,660` B) | `317` | `logical (EFix-free)` |
+| `DepLinkUp.replicateV` | `623` | `47,382` (`5,923` B) | `350` | `programmatic (EFix)` |
+| `DepLinkUp.tailV` | `666` | `50,365` (`6,296` B) | `435` | `logical (EFix-free)` |
 
 ---
 

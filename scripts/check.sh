@@ -2075,6 +2075,7 @@ check_ohs_group() {
 check_comb() {
   local comb_tag_eval comb_link_eval comb_ver_v84 comb_ver_tag
   local comb_ver_false_halt comb_ver_false_tot comb_ver_true_halt comb_ver_true_tot comb_ver_bits
+  local comb_lf_tag comb_lf_deep comb_auto_tier comb_auto_size
   local mhs_false mhs_true mhs_tag
   echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
   mkdir -p "$build_dir/comb-check"
@@ -2153,6 +2154,34 @@ check_comb() {
     echo "FAIL dhcore-comb --verified gave unexpected error on assumed .ohs"
     exit 1
   }
+  comb_lf_tag=$("$build_dir/dhcore-comb" --cert=lf --entry tag "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_lf_tag"; exit 1; }
+  grep -q 'checkLFDag: True' <<<"$comb_lf_tag" &&
+    grep -q 'roundtrip: True' <<<"$comb_lf_tag" &&
+    grep -q 'reflected: OK' <<<"$comb_lf_tag" &&
+    grep -q 'axioms:    logical (EFix-free)' <<<"$comb_lf_tag" || {
+    echo "$comb_lf_tag"; echo "FAIL dhcore-comb --cert=lf DepTag.tag"; exit 1
+  }
+  comb_lf_deep=$("$build_dir/dhcore-comb" --cert=lf --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_lf_deep"; exit 1; }
+  grep -q 'checkLFDag: True' <<<"$comb_lf_deep" &&
+    grep -q 'reflected: OK' <<<"$comb_lf_deep" &&
+    grep -q 'axioms:    programmatic (EFix)' <<<"$comb_lf_deep" || {
+    echo "$comb_lf_deep"; echo "FAIL dhcore-comb --cert=lf DepTag.deepTwo"; exit 1
+  }
+  comb_auto_tier=$("$build_dir/dhcore-comb" --cert=auto-tier --entry tag "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_auto_tier"; exit 1; }
+  grep -q 'cert-mode: auto-tier' <<<"$comb_auto_tier" &&
+    grep -q 'selected:' <<<"$comb_auto_tier" || {
+    echo "$comb_auto_tier"; echo "FAIL dhcore-comb --cert=auto-tier DepTag.tag"; exit 1
+  }
+  comb_auto_size=$("$build_dir/dhcore-comb" --cert=auto-size --entry tag "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_auto_size"; exit 1; }
+  grep -q 'cert-mode: auto-size' <<<"$comb_auto_size" &&
+    grep -q 'selected:' <<<"$comb_auto_size" || {
+    echo "$comb_auto_size"; echo "FAIL dhcore-comb --cert=auto-size DepTag.tag"; exit 1
+  }
+  if "$build_dir/dhcore-comb" --cert=lf --format bin --entry tag "$build_dir/comb-check/DepTag.ohs" >"$build_dir/comb-check/lf-bin.log" 2>&1; then
+    cat "$build_dir/comb-check/lf-bin.log"
+    echo "FAIL dhcore-comb --cert=lf --format bin unexpectedly succeeded"
+    exit 1
+  fi
   if [[ -x "$build_dir/comb-check/mhseval" ]]; then
     "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
       --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \

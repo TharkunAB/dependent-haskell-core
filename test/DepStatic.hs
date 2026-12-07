@@ -148,6 +148,13 @@ module DepStatic (
     depSysTNormalizesRec (..),
     depCompileSystemTType (..),
     depCompileSystemTExtType (..),
+    depLFDagToLF,
+    depLFDagBitsRoundTrip,
+    depReflectLFDag,
+    depReflectLFDagHasType,
+    depReflectLFDagHasKind,
+    depReflectLFDagCoHas,
+    depReflectLFDagRCoHas,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -240,6 +247,21 @@ import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
 import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
+import DHCore.Dep.Hilbert.LF (HasLFType)
+import DHCore.Dep.Hilbert.LFDag (checkLFDagToLF, lfDagBitsRoundTrip)
+import DHCore.Dep.Hilbert.LFDagSyntax (LFDag, checkLFDag (..), decodeLFDagBits (..), encodeLFDagBits (..), unfoldDag (..))
+import DHCore.Dep.Hilbert.LFReflect (
+    CoreJudgment (..),
+    ValidCoreJudgment (..),
+    coreSig,
+    encodeJudgment,
+    reflectLFDag,
+    reflectLFDagCoHas,
+    reflectLFDagHasKind,
+    reflectLFDagHasType,
+    reflectLFDagRCoHas,
+ )
+import DHCore.Dep.Hilbert.LFSyntax (LFFam, LFSig)
 import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, iotaIotaUntypable, kappaCRed, rhoWRed, zetaBRed)
 import DHCore.Dep.Hilbert.Syntax (Form (..))
 import DHCore.Dep.Hilbert.SystemT (HaltsNat, HasSysT (..))
@@ -386,6 +408,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
+import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
@@ -2061,3 +2084,51 @@ depCompileSystemTExtType ::
     Tuple2 (CompiledSysT sig e ty) (Maybe (CompiledIotaResult sig e ty))
 depCompileSystemTExtType sig e ty dh frag =
     (compileSystemTExt sig e ty dh frag, compileSystemTExtToIota sig e ty dh frag)
+
+-- | Logic-agnostic flat DAG LF soundness bridge into declarative 'HasLFType'.
+depLFDagToLF ::
+    foreach (sig :: LFSig) (dag :: LFDag) (target :: LFFam) ->
+    checkLFDag sig dag target :~: True ->
+    HasLFType sig [] (unfoldDag dag) target
+depLFDagToLF = checkLFDagToLF
+
+-- | Exact bijective-base-2 prefix bit round-trip theorem for every flat 'LFDag'.
+depLFDagBitsRoundTrip ::
+    foreach (dag :: LFDag) ->
+    decodeLFDagBits (encodeLFDagBits dag) :~: Just dag
+depLFDagBitsRoundTrip = lfDagBitsRoundTrip
+
+-- | Linear single-pass flat DAG LF reflection into Dependent Core judgments.
+depReflectLFDag ::
+    foreach (sig :: Sig) (dag :: LFDag) (j :: CoreJudgment) ->
+    checkLFDag (coreSig sig) dag (encodeJudgment j) :~: True ->
+    ValidCoreJudgment sig j
+depReflectLFDag = reflectLFDag
+
+-- | Flat DAG LF reflection corollary for 'HasType'.
+depReflectLFDagHasType ::
+    foreach (sig :: Sig) (dag :: LFDag) (g :: List Entry) (e :: Expr) (a :: Ty) ->
+    checkLFDag (coreSig sig) dag (encodeJudgment (CJHasType g e a)) :~: True ->
+    HasType sig g e a
+depReflectLFDagHasType = reflectLFDagHasType
+
+-- | Flat DAG LF reflection corollary for 'HasKind'.
+depReflectLFDagHasKind ::
+    foreach (sig :: Sig) (dag :: LFDag) (g :: List Entry) (t :: Ty) (k :: Kind) ->
+    checkLFDag (coreSig sig) dag (encodeJudgment (CJHasKind g t k)) :~: True ->
+    HasKind sig g t k
+depReflectLFDagHasKind = reflectLFDagHasKind
+
+-- | Flat DAG LF reflection corollary for 'CoHas'.
+depReflectLFDagCoHas ::
+    foreach (sig :: Sig) (dag :: LFDag) (g :: List Entry) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
+    checkLFDag (coreSig sig) dag (encodeJudgment (CJCoHas g co t1 t2)) :~: True ->
+    CoHas sig g co t1 t2
+depReflectLFDagCoHas = reflectLFDagCoHas
+
+-- | Flat DAG LF reflection corollary for 'RCoHas'.
+depReflectLFDagRCoHas ::
+    foreach (sig :: Sig) (dag :: LFDag) (g :: List Entry) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
+    checkLFDag (coreSig sig) dag (encodeJudgment (CJRCoHas g rco t1 t2)) :~: True ->
+    RCoHas sig g rco t1 t2
+depReflectLFDagRCoHas = reflectLFDagRCoHas

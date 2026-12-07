@@ -10,7 +10,7 @@ Combinate JSON) and Chris Barker's Iota calculus (raw, single-@ι@ halt-wrapped,
 and total two-normal-form wrapped).
 
 Usage:
-  @dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
+  @dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
 
 This executable validates every @.ohs@ artifact (including any @--dep@ upstream
 modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
@@ -66,9 +66,8 @@ import DHCoreHost.BLC (
     certModeName,
     encodeBLCString,
     evalBLC,
-    formatAutoCertReport,
+    formatAutoModeReport,
     formatHilbertCertReport,
-    formatLFCertReport,
     formatSystemTCert,
     lowerToOnePointBits,
     matchBLCRTerm,
@@ -113,6 +112,10 @@ import DHCoreHost.Iota (
     readIotaNat,
     wrapIotaHalt,
     wrapIotaTotal,
+ )
+import DHCoreHost.LFDagExport (
+    exportAndVerifyOhsEntry,
+    formatLFDagReport,
  )
 import DHCoreHost.Link (checkLinkedOhs, discoverOhsDeps)
 import DHCoreHost.OHS (
@@ -181,7 +184,7 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
@@ -813,9 +816,18 @@ main = do
                     writeOutput (optOutput opts) (formatHilbertCertReport entryName bt)
                 CertLF -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
-                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                    writeOutput (optOutput opts) (formatLFCertReport entryName bt)
-                CertAuto -> do
-                    unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
-                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
-                    writeOutput (optOutput opts) (formatAutoCertReport env entryName bt)
+                    rep <- either die pure (exportAndVerifyOhsEntry env entryName)
+                    ohsBytes <- BS.length <$> BS.readFile ohsPath
+                    let mBlcOptBits = either (const Nothing) (Just . bsBits . blcStats) (rtermToBLCOpt sig (caClosedRTerm arts))
+                        mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
+                    writeOutput (optOutput opts) (formatLFDagReport rep (Just ohsBytes) mBlcOptBits mIotaBits)
+                CertAuto -> runAutoMode CertAuto sig env entryName arts (optFormat opts) (optOutput opts)
+                CertAutoTier -> runAutoMode CertAutoTier sig env entryName arts (optFormat opts) (optOutput opts)
+                CertAutoSize -> runAutoMode CertAutoSize sig env entryName arts (optFormat opts) (optOutput opts)
+
+runAutoMode :: CertMode -> Sig -> CheckedEnv -> String -> CompiledArtifacts -> OutputFormat -> Maybe FilePath -> IO ()
+runAutoMode mode sig env entryName arts fmt outPath = do
+    unless (fmt /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
+    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+    let mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
+    writeOutput outPath (formatAutoModeReport mode env entryName mIotaBits bt)

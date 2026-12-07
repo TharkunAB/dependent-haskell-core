@@ -2000,11 +2000,20 @@ the generated modules retire in three stages:
   `scripts/GenDep/Indexed.hs`, `scripts/GenDep/Syntax.hs`, and
   `scripts/gen-dep.hs` (zero generated modules left in the repository).
 
-## Slice 12: Substructural Hilbert certificates, BLC, and real proof exporters
+## Slice 12: Substructural Hilbert certificates, BLC, and flat DAG LF reflection
 
-**Status: Track 1 done; real proof exporters planned.**
+**Status: Track 1 done; Slice 12b (flat DAG LF + machine-checked Core reflection) done; Slice 12a (kernel System T compiler + adequacy) done.**
 
-Track 1 (`DHCore.Dep.Hilbert.{Syntax,Bracket,Detachment,BetaSyntax,LinearBasis,SystemT,CertSyntax,Cert,LFSyntax,LF}`, `DHCore.Dep.Comb.{BLCSyntax,BLC}`, `importer/DHCoreHost/BLC.hs`, `importer/DepComb.hs`) mechanizes the 4-corner substructural square (`ζ` = `BCI`, `κ` = `BCK`, Rosser `ρ` = `BCIW` / `{I, J}`, default Barker `ι` = `BCIWK` / `{S, K}`), Robinson unification and Hindley–Meredith Condensed Detachment, Gödel System T hereditary normalization and embeddings, verified Tromp BLC (`25`-bit `Y_Tromp` + proved-sound `optLamIter`/`hoistDup`), flat-step Hilbert/MM0 and compact LF/$\lambda\Pi$-modulo proof checkers, and the GHC-free `dhcore-comb --cert=...` selector (keeping Barker `ι` as the default).
+Track 1 (`DHCore.Dep.Hilbert.{Syntax,Bracket,Detachment,BetaSyntax,LinearBasis,SystemT,CertSyntax,Cert,LFSyntax,LF,SubstructuralSyntax,Substructural}`, `DHCore.Dep.Comb.{BLCSyntax,BLC}`, `importer/DHCoreHost/BLC.hs`, `importer/DepComb.hs`) mechanizes the 4-corner substructural square (`ζ` = `BCI`, `κ` = `BCK`, Rosser `ρ` = `BCIW` / `{I, J}`, default Barker `ι` = `BCIWK` / `{S, K}`), WHNF-preserving eta-free bracket abstraction (`B f I`), Robinson unification and Hindley–Meredith Condensed Detachment, Gödel System T hereditary normalization and embeddings, verified Tromp BLC (`25`-bit `Y_Tromp` + proved-sound `optLamIter`/`hoistDup`), flat-step propositional Hilbert/CD certificates, compact LF/$\lambda\Pi$-modulo checkers, and the GHC-free `dhcore-comb --cert=...` selector (keeping Barker `ι` as the default, with orthogonal `--cert=auto-tier` / `--cert=auto-size`).
+
+### Slice 12b: Flat DAG Edinburgh LF + machine-checked reflection into `DHCore.Dep.Typing` (DONE)
+
+Implemented in two clean layers (`DHCore.Dep.Hilbert.{LFDagSyntax,LFDag,LFReflectSyntax,LFReflectSig,LFReflectInj,LFReflectBase,LFReflectMeta,LFReflect}`, `importer/DHCoreHost/LFDagExport.hs`, `importer/DepComb.hs`):
+
+* **Layer 1 (logic-agnostic flat DAG LF):** `LFDagSyntax` defines the ~80-line total checker `checkLFDag` with O(1) `DRef` fast path and single-pass worklist equality (`eqDagTasks`), plus an O(log n) bijective-base-2 prefix bit codec (`encodeLFDagBits`/`decodeLFDagBits`). `LFDag` proves `checkLFDagToLF` (soundness into declarative `HasLFType` for any `LFSig`) and `lfDagBitsRoundTrip`.
+* **Layer 2 (Dependent Core reflection):** `LFReflect` encodes `DHCore.Dep.Syntax`, `DHCore.Dep.Typing`, and all pure relational meta-operations as a first-order LF signature `coreSig sig`, proves linear single-pass reflection `reflectLFDag :: checkLFDag (coreSig sig) dag (encodeJudgment j) :~: True -> ValidCoreJudgment sig j` (with corollaries `reflectLFDagHasType`, `reflectLFDagHasKind`, `reflectLFDagCoHas`, `reflectLFDagRCoHas`), and exports real `.ohs` derivations via GHC-free `DHCoreHost.LFDagExport` wired into `dhcore-comb --cert=lf` (10/10 `DepTag.ohs` bindings + 7/7 non-`CoStep` `DepLinkUp.ohs` bindings verified live with bit round-trip, `checkLFDag`, `reflectLFDagHasType`, and negative tamper rejection).
+* **Design note (Core-to-Hilbert export dropped):** Propositional `Cert.hs` stays intact for Hilbert/Condensed Detachment proofs; full Dependent Core proofs use flat DAG LF (`--cert=lf`) rather than MM0/Hilbert export (see `Note [Flat DAG LF vs MM0]` in `DHCore.Dep.Hilbert.LFDagSyntax`).
+* **Strict follow-up extension:** Extending `coreSig` and `LFDagExport` with `CoStep` and full expression-level `shiftE`/`freshFlagE` (for `EFix` inside type-level terms, such as `DepLinkUp.appendV` and `plusZeroR`).
 
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 
@@ -2020,10 +2029,6 @@ Track 1 (`DHCore.Dep.Hilbert.{Syntax,Bracket,Detachment,BetaSyntax,LinearBasis,S
   * Wrapper-free binary Tait reducibility (`TRel`) proves fuel-free operational strong normalization `sysTNormalizes :: HasSysT e TNat -> HaltsNat e` and verified `K`/`eta`-optimized open bracket abstraction (`absTO`, `tRelAbsTO`, `drop2ZTO`, `recStepOptTO`).
   * Strictly positive `RAdeq` relates compiled System T terms to erased `RTerm` evaluation (`RStepsTo`), yielding `compiledHaltsNat` and verified end-to-end lowering through Scott lambda (`compileSystemTToLam`), MicroHs (`compileSystemTToMhs`), `{S, K}` (`compileSystemTToSK`), and Barker Iota (`compileSystemTToIota`, `compileSystemTExtToIota`).
   * Total fail-closed recognizers (`recognizeLogicalSystemT`, `recognizeClosedSystemT`, `recognizeClosedSystemTExt`) reject `Omega` (negative newtype and negative datatype), `efixInhabitsVoid`, Guard #1 cyclic wrappers, non-`Nat` `EFix`, all 5 Guard #2 violations, `L1` polymorphism, multi-field ADTs, and literals (`test/DepSystemTCompile.hs`, 24 tests; `test/DepStatic.hs`).
-
-### Slice 12b: Real `.ohs` / `HasType -> LF` and `Hilbert` proof-certificate exporter
-
-Translate checked `.ohs` typing derivations (`DHCore.Dep.Typing.HasType` / `CheckedDefs`) directly into compact LF/$\lambda\Pi$-modulo proof objects (`DHCore.Dep.Hilbert.LFSyntax.LFObj`) — and implicational sub-derivations into flat-step Hilbert/MM0 DAG certificates (`DHCore.Dep.Hilbert.CertSyntax.HilbertCert`) — verified live by `checkLFObj` and `checkHilbertCert` in `dhcore-comb --cert=lf` and `--cert=hilbert`.
 
 ## Compiler limitations that shape the design
 
