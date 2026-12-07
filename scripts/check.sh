@@ -776,6 +776,47 @@ check_dep_exists() {
   echo "PASS DepExists.hs"
 }
 
+check_dep_linear() {
+  local lvl deplinear ohs_lvl ohs_dir ohs_file ohs_out
+  for lvl in $(ex_opts 0 1 2); do
+    deplinear=$("$build_dir/dhcore-import-dep" --check-linear "$ohs_libdir" "$build_dir/import-deplinear-O$lvl" "$lvl" "$ROOT/importer/examples/DepLinear.hs" both) || { echo "$deplinear"; exit 1; }
+    if ! grep -q "^OK   dupUr :: .* \[linear\]$" <<<"$deplinear" ||
+       ! grep -q "^OK   useWeakenedBool :: .* \[linear\]$" <<<"$deplinear" ||
+       ! grep -q "^OK   lZip :: .* \[linear\]$" <<<"$deplinear" ||
+       ! grep -q "checked, 0 failed," <<<"$deplinear" ||
+       ! grep -q "changed bindings rejected, 0 accepted," <<<"$deplinear" ||
+       ! grep -q "linear mutations rejected, 0 accepted," <<<"$deplinear"; then
+      echo "$deplinear"
+      echo "FAIL DepLinear.hs --check-linear at -O$lvl"
+      exit 1
+    fi
+    if [[ "$lvl" -eq 0 ]]; then
+      if ! grep -q "^45 checked, 0 failed, 0 outside the subset$" <<<"$deplinear" ||
+         ! grep -q "^45 changed bindings rejected, 0 accepted, 0 not changed$" <<<"$deplinear" ||
+         ! grep -q "^35 linear mutations rejected, 0 accepted, 10 not changed$" <<<"$deplinear"; then
+        echo "$deplinear"
+        echo "FAIL DepLinear.hs: unexpected -O0 counts"
+        exit 1
+      fi
+    fi
+  done
+  ohs_lvl=2
+  if [[ "$fast_mode" -eq 1 ]]; then ohs_lvl=0; fi
+  ohs_dir="$build_dir/ohs-deplinear"
+  ohs_file="$ohs_dir/DepLinear.ohs"
+  mkdir -p "$ohs_dir"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$ohs_dir" "$ohs_lvl" "$ROOT/importer/examples/DepLinear.hs" "$ohs_file" >/dev/null
+  ohs_out=$("$build_dir/dhcore-check" --check-linear "$ohs_file" both) || { echo "$ohs_out"; exit 1; }
+  if ! grep -q "checked, 0 failed," <<<"$ohs_out" ||
+     ! grep -q "changed bindings rejected, 0 accepted," <<<"$ohs_out" ||
+     ! grep -q "linear mutations rejected, 0 accepted," <<<"$ohs_out"; then
+    echo "$ohs_out"
+    echo "FAIL DepLinear.hs GHC-free .ohs v9 --check-linear at -O$ohs_lvl"
+    exit 1
+  fi
+  echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v9 + linear mutation rejection)"
+}
+
 check_dep_function_witness() {
   local lvl higher binding
   for lvl in $(ex_opts 0 1 2); do
@@ -2717,6 +2758,7 @@ batch_add "DepTele" check_dep_tele
 batch_add "DepReject" check_dep_reject
 batch_add "DepInstCo" check_dep_instco
 batch_add "DepExists" check_dep_exists
+batch_add "DepLinear" check_dep_linear
 batch_add "DepFunctionWitness" check_dep_function_witness
 batch_add "DepObservedCase" check_dep_observed_case
 batch_add "DepExistsBoolCallback" check_dep_exists_bool_callback

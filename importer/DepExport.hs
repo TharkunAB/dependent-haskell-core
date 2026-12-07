@@ -4,7 +4,7 @@
 {- | Export one Dependent Haskell module from GHC Core to a binary @.ohs@
 artifact without running the kernel checker.
 
-Usage: @dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
+Usage: @dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
 
 This executable isolates the GHC API and the untrusted "DHCore.DepImport"
 translator from the standalone @dhcore-check@ kernel verifier.
@@ -17,7 +17,7 @@ import DHCore.DepImport (
     importBindsForCheckNamed,
     importBindsForCheckWithUpstreamNamed,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
+import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, omitBind, toUpstreamEnv)
 import DHCoreHost.Link (discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModule)
 import DHCoreHost.OHS (
     GlobalKey,
@@ -32,22 +32,30 @@ import System.Exit (exitFailure)
 
 data ExportOpts = ExportOpts
     { eoIncDirs :: ![FilePath]
+    , eoPkgDbs :: ![FilePath]
+    , eoPkgs :: ![String]
     , eoDepPaths :: ![FilePath]
     , eoOmit :: !Bool
     }
 
 parseFlags :: [String] -> (ExportOpts, [String])
-parseFlags = go (ExportOpts [] [] False)
+parseFlags = go (ExportOpts [] [] [] [] False)
   where
     go o ("-I" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
     go o ("-i" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
     go o (('-' : 'I' : dir@(_ : _)) : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
     go o (('-' : 'i' : dir@(_ : _)) : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
+    go o ("-package-db" : db : rest) = go o{eoPkgDbs = db : eoPkgDbs o} rest
+    go o ("--package-db" : db : rest) = go o{eoPkgDbs = db : eoPkgDbs o} rest
+    go o ("-package" : pkg : rest) = go o{eoPkgs = pkg : eoPkgs o} rest
+    go o ("--package" : pkg : rest) = go o{eoPkgs = pkg : eoPkgs o} rest
     go o ("--dep" : path : rest) = go o{eoDepPaths = path : eoDepPaths o} rest
     go o ("--omit" : rest) = go o{eoOmit = True} rest
     go o pos =
         ( o
             { eoIncDirs = reverse (eoIncDirs o)
+            , eoPkgDbs = reverse (eoPkgDbs o)
+            , eoPkgs = reverse (eoPkgs o)
             , eoDepPaths = reverse (eoDepPaths o)
             }
         , pos
@@ -96,7 +104,7 @@ main = do
     (libdir, outDir, opt, file, outOhs) <- case posArgs of
         [l, d, o, f, oh] -> pure (l, d, read o, f, oh)
         _ ->
-            putStrLn "usage: dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs"
+            putStrLn "usage: dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs"
                 >> exitFailure
     depMods <-
         discoverOhsUpstreamRoots (eoIncDirs opts) (eoDepPaths opts)
@@ -107,7 +115,8 @@ main = do
             else case linkUpstreamOhs depMods of
                 Left err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure
                 Right lu -> pure (Just lu)
-    cc <- compileWithDeps depMods (eoIncDirs opts) libdir outDir opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
+    let ghcOpts = GhcCompileOpts (eoPkgDbs opts) (eoPkgs opts)
+    cc <- compileWithDepsWithOpts ghcOpts depMods (eoIncDirs opts) libdir outDir opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
             Nothing -> importBindsForCheckNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds

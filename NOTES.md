@@ -2255,3 +2255,73 @@ MicroHs, `{S, K}`, and Barker Iota.
   I"*, Journal of Symbolic Logic 32(2):198-212, 1967 (reducibility method).
 * David A. Turner, *"Another Algorithm for Bracket Abstraction"*, Journal of
   Symbolic Logic 44(2):267-270, 1979 (optimized SK bracket abstraction).
+
+## Slice 9f: Graded multiplicities, directed `SubMultCo`, and `TypedUsageOk` (2026-12-07)
+
+* **Intrinsic multiplicity sort (`TMultiplicity`, `TMultOne`, `TMultMany`, `TMultMul`):**
+  * Multiplicities live inside kernel `Ty` at kind `KTy TMultiplicity` rather
+    than in a separate syntactic sort, mirroring `TMatchability` and GHC's
+    `Multiplicity` kind. Value-level reflections (`EMultOne`, `EMultMany`,
+    `EMultMul`) give `TMultOne`, `TMultMany`, and `TMultMul` uniform `HasType`
+    and `CoHas` support without extra substitution namespaces.
+  * Every arrow, retained binder, let, case, unpack, and constructor field
+    carries its multiplicity (`TArr`, `TPi`, `ELam`, `ELamR`, `ELet`, `ECase`,
+    `ECaseR`, `EUnpack`, `EUnpackPack`, `SField`).
+* **Directed sub-multiplicity weakening strictly outside symmetric `Co`/`RCo`:**
+  * GHC's `SubMultProv` (`One <= w`) is represented by a dedicated non-symmetric
+    judgment `SubMultHas sig g sc t1 t2` and expression wrapper `ESubMult e sc`.
+  * Keeping `SubMultHas` out of `CoHas` and `RCoHas` prevents `CoSym` from
+    forging `Many <= One` (which would break linearity, refuted by
+    `DHCore.Dep.Linear.Consistency.symSubMultBreaksLinearity`).
+  * `ESubMult` erases in zero steps (`eraseTerm (ESubMult e _) = eraseTerm e`),
+    and `Step` reduces `SMCoRefl`/`SMCoTrans` and pushes atomic `SMCoOne`,
+    `SMCoArr`, `SMCoAll`, and `SMCoPi` past `EApp`/`ETApp` (including behind
+    `ECastR`).
+* **`CORE.md` §3.1/§3.2 `LetIndexOk` on `TyLet`:**
+  * `TyLet` requires `LetIndexOk mp b`: either `mp = TMultMany` or `Zero` does
+    not occur in any type, kind, or coercion inside `b` (`TypeUnusedE Zero b`).
+    This prevents call-by-need type reduction (`CoStep`) from duplicating a
+    linear thunk referenced through a `TermVarTy`.
+* **`DHCore.Dep.Linear.TypedUsage` layered over `HasType`:**
+  * `DHCore.Dep.Linear.Usage` proves call-by-name (`Preserve`) and call-by-need
+    (`CallByNeed`) usage preservation over the monomorphic `LTy` skeleton.
+  * `DHCore.Dep.Linear.TypedUsage` layers `TypedUsageOk` and a single-pass
+    checker `checkTypedUsage` directly over `HasType` derivations, inheriting
+    full System F and Pico type and multiplicity substitution (`TyTApp`,
+    `SlotsOk` with `substParamsD`, `AltsOk`/`SlotMultsOk`, `TySubMult`).
+  * Omitted GADT branches (`EAbsurd` under telescope binders) carry first-order
+    `IsAbsurdBranch` witnesses and instantiate at the sibling branches' exact
+    `BotFreeCtx` usage so linear variables across GADT matches (such as `lZip`)
+    are not falsely widened to `MMany`.
+  * Lifting `Preserve` and `CallByNeed` from `LTy` onto `Ty`/`HasType` is
+    tracked as Slice 9f Phase 2c in `PLAN.md`.
+* **Importer fidelity (`DHCore.DepImport`) and `.ohs` v9:**
+  * `.ohs` bumps to format version 9 to serialize all multiplicity annotations,
+    `SubMultCo`/`ESubMult`, and `CoSelMult`/`CoSelMultR`.
+  * `DHCore.Dep.Hilbert.LFReflect` and `LFDagExport` stay on the non-linear
+    `TMultMany` fragment and fail closed on non-`TMultMany` multiplicities or
+    `ESubMult`.
+  * `coerceSubMult` fails closed on unjustified multiplicity changes (for
+    example an imported unfolding whose Core lambda dropped `%1` to `%Many`
+    when built without `-dlinear-core-lint`).
+  * For a linear `Core.Case` whose case binder is reused as a value alias in a
+    vanilla `DataAlt` (for example GHC `-O1`/`-O2` CSE rewriting `MkUr x` to
+    the case binder `wild` in `dupUr`), `trCase` binds `wild` inside that
+    alternative to the reconstructed constructor application, matching
+    `GHC.Core.Lint.checkCaseLinearity`.
+  * For a dead-binder `Core.Case` on a zero-field datatype inside a linear
+    scope (such as `linear-base`'s `lseq` on `()`, where `GHC.IfaceToCore`
+    hardcodes `case_mult = ManyTy` on deserialized `IfaceCase`), `trCase`
+    emits `ECase TMultOne`, which forces the scrutinee once without extracting
+    fields.
+
+### Primary references for Slice 9f
+
+* Pritam Choudhury, Harley Eades III, Richard A. Eisenberg, and Stephanie
+  Weirich, *"A Graded Dependent Type System with a Usage-Aware Semantics"*,
+  POPL 2021 (GraD).
+* Jean-Philippe Bernardy, Mathieu Boespflug, Ryan R. Newton, Simon Peyton
+  Jones, and Arnaud Spiwack, *"Linear Haskell: Practical Linearity in a
+  Higher-Order Polymorphic Language"*, POPL 2018.
+* Dependent GHC `CORE.md` (§3.1, §3.2, §6.4) and `GHC.Core.Lint`
+  (`checkCaseLinearity`).

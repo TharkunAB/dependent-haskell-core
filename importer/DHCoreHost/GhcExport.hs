@@ -8,8 +8,12 @@ of the GHC API.
 -}
 module DHCoreHost.GhcExport (
     CompiledCore (..),
+    GhcCompileOpts (..),
+    defaultGhcCompileOpts,
     compileToDependentCore,
+    compileToDependentCoreWithOpts,
     compileWithDeps,
+    compileWithDepsWithOpts,
     toUpstreamEnv,
     omitBind,
     omitFailing,
@@ -29,7 +33,19 @@ import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynF
 import GHC.Core (noUnfolding)
 import qualified GHC.Core as Core
 import GHC.Core.TyCon (tyConName)
-import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), ModRenaming (..), PackageArg (..), PackageFlag (..), gopt_set, gopt_unset)
+import qualified GHC.Data.OsPath as OsPath
+import GHC.Driver.DynFlags (
+    DynFlags (..),
+    GeneralFlag (..),
+    GhcLink (..),
+    ModRenaming (..),
+    PackageArg (..),
+    PackageDBFlag (PackageDB),
+    PackageFlag (..),
+    PkgDbRef (PkgDbPath),
+    gopt_set,
+    gopt_unset,
+ )
 import GHC.Driver.Env (hscEPS, hsc_HPT)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Platform (Platform)
@@ -60,11 +76,27 @@ data CompiledCore = CompiledCore
     -}
     }
 
+-- | Optional package database and package exposure flags for GHC API compilation.
+data GhcCompileOpts = GhcCompileOpts
+    { gcoPackageDbs :: ![FilePath]
+    , gcoPackages :: ![String]
+    }
+    deriving (Eq, Show)
+
+-- | Empty optional GHC compilation options.
+defaultGhcCompileOpts :: GhcCompileOpts
+defaultGhcCompileOpts = GhcCompileOpts [] []
+
 -- | Compile a Haskell source file to simplified Core with Core Lint enabled.
 compileToDependentCore :: [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO CompiledCore
-compileToDependentCore incDirs libdir out opt file = do
+compileToDependentCore = compileToDependentCoreWithOpts defaultGhcCompileOpts
+
+-- | Compile a Haskell source file with optional extra package databases and packages.
+compileToDependentCoreWithOpts :: GhcCompileOpts -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO CompiledCore
+compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
-        extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
+        extraPkgs = map exposePkg (["base", "ghc-experimental", "ghc-internal"] ++ gcoPackages copts)
+        extraPkgDbs = reverse (map (PackageDB . PkgDbPath . OsPath.unsafeEncodeUtf) (gcoPackageDbs copts))
     runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
         let opt0Extra = [Opt_ExposeAllUnfoldings | opt == 0]
@@ -77,6 +109,7 @@ compileToDependentCore incDirs libdir out opt file = do
                             opt
                             dflags
                                 { packageEnv = Just "-"
+                                , packageDBFlags = extraPkgDbs ++ packageDBFlags dflags
                                 , packageFlags = extraPkgs ++ packageFlags dflags
                                 , ghcLink = NoLink
                                 , objectDir = Just out
@@ -126,8 +159,12 @@ this is 'compileToDependentCore'. See Note [Upstream unfoldings in --dep
 exports] and Note [Stale --dep artifacts].
 -}
 compileWithDeps :: [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] CompiledCore)
-compileWithDeps deps incDirs libdir out opt file = do
-    cc <- stripUpstreamUnfoldings (map ohsModuleName deps) <$> compileToDependentCore incDirs libdir out opt file
+compileWithDeps = compileWithDepsWithOpts defaultGhcCompileOpts
+
+-- | Compile a file against @--dep@ artifacts with optional extra package databases and packages.
+compileWithDepsWithOpts :: GhcCompileOpts -> [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] CompiledCore)
+compileWithDepsWithOpts copts deps incDirs libdir out opt file = do
+    cc <- stripUpstreamUnfoldings (map ohsModuleName deps) <$> compileToDependentCoreWithOpts copts incDirs libdir out opt file
     pure $ case staleUpstreamIds deps cc of
         [] -> Right cc
         stale ->

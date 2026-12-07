@@ -10,6 +10,7 @@ module DHCoreHost.Mutate (
     isReflKernelCo,
     isReflKernelRCo,
     mutate,
+    mutateLinear,
     prettyTy,
 ) where
 
@@ -28,6 +29,8 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     SubMultCo (..),
     Ty (..),
+    shiftE,
+    shiftTy,
     tConSpine,
     unmatchableTy,
  )
@@ -218,6 +221,62 @@ mutate = go []
         EFix a e -> EFix a <$> go (map Succ rvs) e
     mutateList _ [] = Nothing
     mutateList rvs (x : xs) = (: xs) <$> go rvs x <|> (x :) <$> mutateList rvs xs
+
+{- | Inject an unrestricted @let@-alias of the first linear ('TMultOne') binder
+in pre-order. The mutated term preserves kernel 'HasType' at the original type
+when the binder is not reflected into a dependent type, while violating graded
+linearity ('UsageOk') by scaling the linear variable by 'MMany'.
+-}
+mutateLinear :: Expr -> Maybe Expr
+mutateLinear = go
+  where
+    dupZero a b = ELet TMultMany (shiftTy Zero a) (EVar Zero) (shiftE Zero b)
+    go expr = case expr of
+        ELam TMultOne a b -> Just (ELam TMultOne a (dupZero a b))
+        ELam mp a b -> ELam mp a <$> go b
+        ELet TMultOne a e b -> Just (ELet TMultOne a e (dupZero a b))
+        ELet mp a e b -> (\e' -> ELet mp a e' b) <$> go e <|> ELet mp a e <$> go b
+        ELamR vis mp a b -> ELamR vis mp a <$> go b
+        ETLam k b -> ETLam k <$> go b
+        ECoLam t1 t2 b -> ECoLam t1 t2 <$> go b
+        ECoLamR t1 t2 b -> ECoLamR t1 t2 <$> go b
+        EFix a e -> EFix a <$> go e
+        EApp f e -> (\f' -> EApp f' e) <$> go f <|> EApp f <$> go e
+        ETApp e t -> (`ETApp` t) <$> go e
+        ECoApp f c -> (`ECoApp` c) <$> go f
+        ECoAppR f c -> (`ECoAppR` c) <$> go f
+        ECast e c -> (`ECast` c) <$> go e
+        ECastR e c -> (`ECastR` c) <$> go e
+        ESubMult e sc -> (`ESubMult` sc) <$> go e
+        ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> goList es
+        ECase q e r alts -> (\e' -> ECase q e' r alts) <$> go e <|> ECase q e r <$> goList alts
+        ECaseR q i e c r alts -> (\e' -> ECaseR q i e' c r alts) <$> go e <|> ECaseR q i e c r <$> goList alts
+        ECaseMatch e r m u ->
+            (\e' -> ECaseMatch e' r m u) <$> go e
+                <|> (\m' -> ECaseMatch e r m' u) <$> go m
+                <|> ECaseMatch e r m <$> go u
+        ECaseLit e r ks arms def ->
+            (\e' -> ECaseLit e' r ks arms def) <$> go e
+                <|> (\arms' -> ECaseLit e r ks arms' def) <$> goList arms
+                <|> ECaseLit e r ks arms <$> go def
+        EPack d w e -> EPack d w <$> go e
+        EUnpack q s p r b -> (\p' -> EUnpack q s p' r b) <$> go p <|> EUnpack q s p r <$> go b
+        EUnpackPack q d w e b -> (\e' -> EUnpackPack q d w e' b) <$> go e <|> EUnpackPack q d w e <$> go b
+        EUnpackCase s p r arms -> (\p' -> EUnpackCase s p' r arms) <$> go p <|> EUnpackCase s p r <$> goList arms
+        EUnpackNested s p r arms -> (\p' -> EUnpackNested s p' r arms) <$> go p <|> EUnpackNested s p r <$> goList arms
+        EObservedCase s o c r arms -> EObservedCase s o c r <$> goList arms
+        EMultMul p q -> (\p' -> EMultMul p' q) <$> go p <|> EMultMul p <$> go q
+        EVar _ -> Nothing
+        EMatch _ -> Nothing
+        EMultOne -> Nothing
+        EMultMany -> Nothing
+        EPrivateField{} -> Nothing
+        EObservedField{} -> Nothing
+        ELit _ -> Nothing
+        ETy _ -> Nothing
+        EAbsurd _ _ -> Nothing
+    goList [] = Nothing
+    goList (x : xs) = (: xs) <$> go x <|> (x :) <$> goList xs
 
 -- | Print a type with de Bruijn indices.
 prettyTy :: Ty -> String

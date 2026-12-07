@@ -59,7 +59,7 @@ import qualified Data.Set as Set
 import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, manyDataCon, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
@@ -6380,13 +6380,14 @@ coerceSubMult env fromGhc toGhc e
     | fromGhc `eqType` toGhc = pure e
     | not (fromGhc `eqTypeIgnoringMultiplicity` toGhc) = pure e
     | otherwise = do
-        res <- tryM $ do
-            t1 <- trTy env fromGhc
-            t2 <- trTy env toGhc
-            pure (if t1 == t2 then Nothing else bridgeSubMultTy t1 t2)
-        pure $ case res of
-            Right (Just smc) -> ESubMult e smc
-            _ -> e
+        t1 <- trTy env fromGhc
+        t2 <- trTy env toGhc
+        if t1 == t2
+            then pure e
+            else case bridgeSubMultTy t1 t2 of
+                Just smc -> pure (ESubMult e smc)
+                Nothing ->
+                    failM ("unjustified multiplicity change: " ++ pp fromGhc ++ " -> " ++ pp toGhc)
 
 -- | Check that 'R.FunCo' arrow flags match the argument and result kinds (as Core Lint does).
 checkFunCoFlags :: R.FunTyFlag -> R.FunTyFlag -> R.Coercion -> R.Coercion -> M ()
@@ -8180,21 +8181,62 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         not (isCoVar b)
                             && not (any ((b `elemVarSet`) . tyCoVarsOfType) (resTy : tyArgs))
                             && not (any (\(Core.Alt _ bs rhs) -> b `elemVarSet` exprFreeVars (Core.mkLams bs rhs)) alts)
+                    hasLinearInEnv =
+                        any (\case BVar v -> Var.isNonCoVarId v && not (isManyTy (Var.idMult v)); _ -> False) env
+                    isPlainFieldSlot (SField _ _) = True
+                    isPlainFieldSlot (SPrimField _) = True
+                    isPlainFieldSlot _ = False
+                    isManyFieldSlot (SField TMultMany _) = True
+                    isManyFieldSlot (SPrimField _) = True
+                    isManyFieldSlot _ = False
+                    canReconstructCaseBndr =
+                        not bDead
+                            && q /= TMultMany
+                            && not (isCoVar b)
+                            && not (any ((b `elemVarSet`) . tyCoVarsOfType) (resTy : tyArgs))
+                            && not (any (\(Core.Alt _ bs rhs) -> varUsedInTypes b bs rhs) alts)
+                            && not (any (\(Core.Alt con _ rhs) -> con == Core.DEFAULT && b `elemVarSet` exprFreeVars rhs) alts)
+                            && all
+                                ( \(dc, MkCon slots) -> case findAlt dc alts of
+                                    Just (Core.Alt _ bs rhs)
+                                        | b `elemVarSet` exprFreeVars (Core.mkLams bs rhs) ->
+                                            isVanillaDataCon dc && b `notElem` bs && all isPlainFieldSlot slots
+                                    _ -> True
+                                )
+                                (zip (tyConDataCons tc) cons)
                 let liftedRes = isLiftedTypeKind (typeKind resTy)
-                if bDead
+                if bDead || canReconstructCaseBndr
                     then do
+                        -- GHC's IfaceToCore.tcIfaceExpr hardcodes case_mult = ManyTy for every
+                        -- deserialized IfaceCase (for example linear-base's lseq on ()). When the
+                        -- case binder is dead and every constructor has zero slots, scrutinizing at
+                        -- TMultOne forces the scrutinee once without extracting any fields.
+                        let qEff =
+                                if bDead && q == TMultMany && hasLinearInEnv && all (\(MkCon ss) -> null ss) cons
+                                    then TMultOne
+                                    else q
                         r <- trTy env resTy
                         slotArgs <- mapM (slotArgIn env) declSlots
                         ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams env dc q argEnv slots bs resTy rhs liftedRes
+                            Just (Core.Alt _ bs rhs) ->
+                                let rhs'
+                                        | canReconstructCaseBndr && b `elemVarSet` exprFreeVars (Core.mkLams bs rhs) =
+                                            let bLocal =
+                                                    if all isManyFieldSlot slots
+                                                        then Var.setIdMult b manyDataConTy
+                                                        else b
+                                                conExpr = Core.mkConApp dc (map Core.Type tyArgs ++ map Core.varToCoreExpr bs)
+                                             in Core.Let (Core.NonRec bLocal conExpr) rhs
+                                        | otherwise = rhs
+                                 in altLams env dc qEff argEnv slots bs resTy rhs' liftedRes
                             Nothing ->
-                                let ty = galtTy slots (slotFieldPis q slots argEnv) argEnv r
+                                let ty = galtTy slots (slotFieldPis qEff slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt env dc slots ty (\env' -> trExprAt env' resTy rhs)
                                         _ -> absurdAlt env dc slots ty
-                        pure (ECase q scrut' r alts')
+                        pure (ECase qEff scrut' r alts')
                     else do
                         bTy <- trTy env (idType b)
                         let inner = BVar b : env

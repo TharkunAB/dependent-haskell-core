@@ -20,6 +20,7 @@ module DHCore.Dep.Linear (
     module DHCore.Dep.Linear.ScopedSelector,
     module DHCore.Dep.Linear.Consistency,
     module DHCore.Dep.Linear.Bridge,
+    module DHCore.Dep.Linear.TypedUsage,
 ) where
 
 import DHCore.Dep.Linear.Bridge
@@ -28,4 +29,5 @@ import DHCore.Dep.Linear.Consistency
 import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Linear.Preserve
 import DHCore.Dep.Linear.ScopedSelector
+import DHCore.Dep.Linear.TypedUsage
 import DHCore.Dep.Linear.Usage

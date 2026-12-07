@@ -22,6 +22,7 @@ module DHCoreHost.CheckedEnv (
     checkedEnvEntries,
     setCheckedEnvEval,
     inferInCheckedEnv,
+    checkLinearInCheckedEnv,
     evalInCheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
@@ -36,6 +37,7 @@ import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (..), checkTypedUsage)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..), Sig)
@@ -55,7 +57,7 @@ import DHCore.Dep.Syntax (
     tConSpine,
     unmatchableTy,
  )
-import DHCore.Dep.Typing (WfSig)
+import DHCore.Dep.Typing (Entry (..), WfSig)
 import DHCoreHost.Mutate (prettyTy)
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Traverse (
@@ -156,6 +158,27 @@ checkedEnvDepth env = case ceScope env of
 -- | All recorded bindings in declaration order.
 checkedEnvEntries :: CheckedEnv -> [CheckedEntry]
 checkedEnvEntries = reverse . ceEntriesRev
+
+{- | Verify a binding against the full polymorphic graded kernel usage checker
+('DHCore.Dep.Linear.TypedUsage.checkTypedUsage') layered over its verified
+'HasType' derivation. Prior top-level module bindings in 'CheckedEnv' are
+treated as unrestricted.
+-}
+checkLinearInCheckedEnv :: CheckedEnv -> Expr -> Ty -> Bool
+checkLinearInCheckedEnv env expr ty = case ceScope env of
+    EnvScope (Is n) sig g _ cr mwg -> case mwg of
+        Nothing -> False
+        Just wg
+            | not (null (illKindedIn env (`freshFlagE` expr))) -> False
+            | otherwise -> case I.elaborateE n n expr of
+                Just (I.ImageE (Is term) Refl) -> case synthInContext sig cr g wg term of
+                    Just (InferredIn (Is a) d)
+                        | derivSize d > 0 && I.forgetTy a == ty ->
+                            case checkTypedUsage sig (IC.forgetContext g) (I.forgetE term) d of
+                                Just (CheckedTypedUsage _ u) -> u `seq` True
+                                Nothing -> False
+                    _ -> False
+                Nothing -> False
 
 -- | Enable or disable closed-term evaluation while preserving stored closure steps.
 setCheckedEnvEval :: Bool -> CheckedEnv -> CheckedEnv

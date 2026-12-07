@@ -248,7 +248,54 @@ testPhase1KernelAndBridge =
                 )
      in rtOk && bridgePosOk && bridgeNegOk && letIdxOk && selNomOk && selRepOk && selBadRejected
 
--- | All Slice 9f Phase 1 and Phase 2a runtime and proof-forcing tests.
+-- | Phase 2b polymorphic TypedUsageOk checks over HasType (polymorphic LPair, ESubMult, and rejecting dup/drop).
+testTypedUsage :: Bool
+testTypedUsage =
+    let natT = TCon (Succ Zero)
+        urT = TCon (Succ (Succ (Succ Zero)))
+        dPoly = Succ (Succ (Succ (Succ (Succ (Succ Zero)))))
+        -- Append polymorphic PolyPair :: Type -> Type -> Type with two %1 fields (slot 2 shifts past slot 1)
+        polyPairDecl = MkDecl [KType, KType] [MkCon [SField TMultOne (TVar (Succ Zero)), SField TMultOne (TVar (Succ Zero))]]
+        sig = phase1Sig ++ [polyPairDecl]
+        polyPairUrT = TApp (TApp (TCon dPoly) urT) urT
+        mkUrE x = ECon (Succ (Succ (Succ Zero))) Zero [] [TagTm] [] [] [x]
+        mkPolyPairUr a b = ECon dPoly Zero [urT, urT] [TagTm, TagTm] [] [] [a, b]
+        dupPolyUrE =
+            ELam
+                TMultOne
+                urT
+                ( ECase
+                    TMultOne
+                    (EVar Zero)
+                    polyPairUrT
+                    [ELam TMultMany natT (mkPolyPairUr (mkUrE (EVar Zero)) (mkUrE (EVar Zero)))]
+                )
+        badDupPolyE = ELam TMultOne urT (mkPolyPairUr (EVar Zero) (EVar Zero))
+        zE = ECon (Succ Zero) Zero [] [] [] [] []
+        badDropE = ELam TMultOne natT zE
+        weakenE = ESubMult (ELam TMultOne natT (EVar Zero)) (SMCoOne unmatchableTy TMultMany natT natT)
+        acceptsLinear :: foreach (e :: Expr) -> Bool
+        acceptsLinear e = case checkClosed sig e of
+            Just (Checked _ _ d) -> case checkTypedUsageClosed sig e d of
+                Just u -> u `seq` True
+                Nothing -> False
+            Nothing -> False
+        rejectsLinearPreservingType :: foreach (e :: Expr) -> Bool
+        rejectsLinearPreservingType e = case checkClosed sig e of
+            Just (Checked _ _ d) -> case checkTypedUsageClosed sig e d of
+                Just _ -> False
+                Nothing -> True
+            Nothing -> False
+     in acceptsLinear dupPolyUrE
+            && acceptsLinear weakenE
+            && rejectsLinearPreservingType badDupPolyE
+            && rejectsLinearPreservingType badDropE
+  where
+    (++) :: List a -> List a -> List a
+    [] ++ ys = ys
+    (x : xs) ++ ys = x : (xs ++ ys)
+
+-- | All Slice 9f Phase 1, Phase 2a, and Phase 2b runtime and proof-forcing tests.
 linearTests :: List (Tuple2 String Bool)
 linearTests =
     [ ("linear semiring: 1 <= 1, 1 <= Many, Many <= Many", isJust (checkSubMult MOne MOne) && isJust (checkSubMult MOne MMany) && isJust (checkSubMult MMany MMany))
@@ -272,6 +319,7 @@ linearTests =
     , ("linear checker: reject lazy Many EAbsurd drop at MOne", isNothing (checkUsageClosed linTestSig lazyManyAbsurdDropExpr (LArr MOne (LCon dNat) (LCon dUnit))))
     , ("linear CORE.md 3.2: reject MOne let-bound TermVarTy, accept MMany and unused", isNothing (checkLetTermVarOk MOne linLetTermVarBody) && isJust (checkLetTermVarOk MMany linLetTermVarBody) && isJust (checkLetTermVarOk MOne (EVar Zero)))
     , ("linear Phase 1: kernel Bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk controls", testPhase1KernelAndBridge)
+    , ("linear Phase 2b: TypedUsageOk polymorphic LPair, ESubMult, and rejecting dup/drop", testTypedUsage)
     , ("linear preservation: CBN usageStep on linear beta", testCbnUsageStep)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

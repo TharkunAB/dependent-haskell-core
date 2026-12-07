@@ -3,7 +3,7 @@
 
 {- | Standalone kernel verifier for binary @.ohs@ module artifacts.
 
-Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]@
+Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]@
 
 This executable links only the verified kernel ("DHCore.Dep.*") and the
 GHC-free host modules ("DHCoreHost.OHS", "DHCoreHost.CheckedEnv",
@@ -17,6 +17,7 @@ import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
     CheckedEnv,
     checkAndExtendEnv,
+    checkLinearInCheckedEnv,
     extendAssumedInEnv,
     extendAssumedRowInEnv,
     formatAssumptions,
@@ -30,7 +31,7 @@ import DHCoreHost.Link (
     linkOhsModules,
     verifyLinkedUpstreams,
  )
-import DHCoreHost.Mutate (mutate, prettyTy)
+import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
 import DHCoreHost.OHS (
     OhsBinding (..),
     OhsModule (..),
@@ -57,6 +58,7 @@ data CheckOpts = CheckOpts
     { optDeps :: ![FilePath]
     , optIncDirs :: ![FilePath]
     , optEval :: !Bool
+    , optCheckLinear :: !Bool
     , optExplain :: !Bool
     , optInspect :: !Bool
     , optWriteChecked :: !(Maybe FilePath)
@@ -66,10 +68,10 @@ data CheckOpts = CheckOpts
 
 usage :: String
 usage =
-    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
+    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
 
 parseFlags :: [String] -> Either String (CheckOpts, [String])
-parseFlags = go (CheckOpts [] [] True False False Nothing Nothing []) []
+parseFlags = go (CheckOpts [] [] True False False False Nothing Nothing []) []
   where
     go o posRev [] =
         Right
@@ -89,6 +91,7 @@ parseFlags = go (CheckOpts [] [] True False False Nothing Nothing []) []
     go o posRev (('-' : 'I' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
     go o posRev (('-' : 'i' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
     go o posRev ("--no-eval" : rest) = go o{optEval = False} posRev rest
+    go o posRev ("--check-linear" : rest) = go o{optCheckLinear = True} posRev rest
     go o posRev ("--show-assumptions" : rest) = go o{optExplain = True} posRev rest
     go o posRev ("--inspect" : rest) = go o{optInspect = True} posRev rest
     go o posRev ("--write-checked" : path : rest) = go o{optWriteChecked = Just path} posRev rest
@@ -108,16 +111,23 @@ report mode outcomes = do
         _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
     unless (count Failed == 0) exitFailure
 
+reportLinearMut :: [Outcome] -> IO ()
+reportLinearMut outcomes = do
+    let count x = length (filter (== x) outcomes)
+    putStrLn (show (count Passed) ++ " linear mutations rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed")
+    unless (count Failed == 0) exitFailure
+
 checkRow ::
     Mode ->
     Bool ->
-    (CheckedEnv, [Outcome], [(Outcome, Maybe String)]) ->
+    Bool ->
+    (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)]) ->
     OhsBinding ->
-    IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)])
-checkRow mode explain (env, outs, muts) b = case ohbStatus b of
+    IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)])
+checkRow mode checkLin explain (env, outs, muts, linMuts) b = case ohbStatus b of
     OhsSkipped -> do
         when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ ": " ++ ohbReason b))
-        pure (env, Skipped : outs, skipMut)
+        pure (env, Skipped : outs, skipMut, skipLinMut)
     OhsAssumed -> case ohbType b of
         Nothing -> putStrLn ("FAIL " ++ ohbName b ++ ": assumed binding missing type in .ohs") >> exitFailure
         Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
@@ -125,21 +135,26 @@ checkRow mode explain (env, outs, muts) b = case ohbStatus b of
             -- See Note [Assumed rows whose types do not kind-check] in "DHCoreHost.CheckedEnv".
             CheckFailed env' msg -> do
                 when (mode /= Mutate) (putStrLn ("FAIL " ++ msg))
-                pure (env', Failed : outs, skipMut)
+                pure (env', Failed : outs, skipMut, skipLinMut)
             CheckPassed env' _ _ -> do
                 when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ ohbReason b))
-                pure (env', Skipped : outs, skipMut)
+                pure (env', Skipped : outs, skipMut, skipLinMut)
     st -> case (ohbType b, ohbBody b) of
         (Just ty, Just expr) -> do
             let mutRes =
                     if mode == Both || mode == Mutate
                         then Just (runMut ty expr)
                         else Nothing
+                linMutRes =
+                    if checkLin && (mode == Both || mode == Mutate)
+                        then Just (runLinMut ty expr)
+                        else Nothing
             case mode of
                 Mutate ->
                     let next env' =
                             let m = maybe (Skipped, Nothing) id mutRes
-                             in fst m `seq` pure (env', Skipped : outs, m : muts)
+                                lm = maybe (Skipped, Nothing) id linMutRes
+                             in fst m `seq` fst lm `seq` pure (env', Skipped : outs, m : muts, maybe linMuts (: linMuts) linMutRes)
                      in case extendAssumedRowInEnv env (ohbName b) st ty "" of
                             CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
                             CheckFailed env' _ -> next env'
@@ -149,27 +164,48 @@ checkRow mode explain (env, outs, muts) b = case ohbStatus b of
                     CheckFailed env' msg -> do
                         putStrLn ("FAIL " ++ msg)
                         let muts' = maybe muts (: muts) mutRes
-                        pure (env', Failed : outs, muts')
-                    CheckPassed env' mRoots mVal -> do
-                        let assumpSuffix = case mRoots of
-                                Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
-                                _ -> ""
-                        putStrLn ("OK   " ++ ohbName b ++ " :: " ++ prettyTy ty ++ assumpSuffix)
-                        case mVal of
-                            Just valStr -> putStrLn ("     " ++ ohbName b ++ " = " ++ valStr)
-                            Nothing -> pure ()
-                        when explain $ case mRoots of
-                            Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ ohbName b ++ ": " ++ formatAssumptions roots)
-                            Nothing -> pure ()
-                        let muts' = maybe muts (: muts) mutRes
-                        pure (env', Passed : outs, muts')
+                            linMuts' = maybe linMuts (: linMuts) linMutRes
+                        pure (env', Failed : outs, muts', linMuts')
+                    CheckPassed env' mRoots mVal ->
+                        if checkLin && not (checkLinearInCheckedEnv env expr ty)
+                            then do
+                                putStrLn ("FAIL " ++ ohbName b ++ ": linear usage check failed")
+                                let muts' = maybe muts (: muts) mutRes
+                                    linMuts' = maybe linMuts (: linMuts) linMutRes
+                                pure (env', Failed : outs, muts', linMuts')
+                            else do
+                                let assumpSuffix = case mRoots of
+                                        Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
+                                        _ -> ""
+                                    linSuffix = if checkLin then " [linear]" else ""
+                                putStrLn ("OK   " ++ ohbName b ++ " :: " ++ prettyTy ty ++ linSuffix ++ assumpSuffix)
+                                case mVal of
+                                    Just valStr -> putStrLn ("     " ++ ohbName b ++ " = " ++ valStr)
+                                    Nothing -> pure ()
+                                when explain $ case mRoots of
+                                    Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ ohbName b ++ ": " ++ formatAssumptions roots)
+                                    Nothing -> pure ()
+                                let muts' = maybe muts (: muts) mutRes
+                                    linMuts' = maybe linMuts (: linMuts) linMutRes
+                                pure (env', Passed : outs, muts', linMuts')
         _ -> putStrLn ("FAIL " ++ ohbName b ++ ": verified binding missing type or body in .ohs") >> exitFailure
   where
     skipMut = if mode == Both || mode == Mutate then (Skipped, Nothing) : muts else muts
+    skipLinMut = if checkLin && (mode == Both || mode == Mutate) then (Skipped, Nothing) : linMuts else linMuts
     runMut ty original = case mutate original of
         Just changed -> case inferInCheckedEnv env changed of
             Just a | a == ty -> (Failed, Just ("MISS " ++ ohbName b ++ ": the kernel accepts the changed binding"))
             _ -> (Passed, Just ("OK   " ++ ohbName b ++ ": the kernel rejects the changed binding"))
+        Nothing -> (Skipped, Nothing)
+    runLinMut ty original = case mutateLinear original of
+        Just changed ->
+            if checkLinearInCheckedEnv env changed ty
+                then (Failed, Just ("MISS " ++ ohbName b ++ ": linear usage checker accepts duplicated linear binder"))
+                else
+                    let tyNote = case inferInCheckedEnv env changed of
+                            Just a | a == ty -> " (HasType preserved)"
+                            _ -> ""
+                     in (Passed, Just ("OK   " ++ ohbName b ++ ": linear usage checker rejects duplicated linear binder" ++ tyNote))
         Nothing -> (Skipped, Nothing)
 
 main :: IO ()
@@ -242,12 +278,16 @@ main = do
                 let nUpMods = length (loUpstreams linked)
                     nUpBinds = sum [length (lmBindings u) | u <- loUpstreams linked]
                 putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
-            (_, plainRev, mutRev) <- foldM (checkRow mode (optExplain opts)) (env0, [], []) (lmBindings (loTarget linked))
+            (_, plainRev, mutRev, linMutRev) <- foldM (checkRow mode (optCheckLinear opts) (optExplain opts)) (env0, [], [], []) (lmBindings (loTarget linked))
             when (mode /= Mutate) (report mode plainRev)
             when (mode == Both || mode == Mutate) $ do
                 let results = reverse mutRev
                 mapM_ (maybe (pure ()) putStrLn . snd) results
                 report Mutate (map fst results)
+                when (optCheckLinear opts) $ do
+                    let lresults = reverse linMutRev
+                    mapM_ (maybe (pure ()) putStrLn . snd) lresults
+                    reportLinearMut (map fst lresults)
             case optWriteChecked opts of
                 Nothing -> pure ()
                 Just outPath -> do
