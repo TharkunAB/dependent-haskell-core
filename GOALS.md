@@ -89,15 +89,21 @@ Bridging type safety to logical soundness requires four additions, tracked as
      (`reifyClosed`), and logical consistency (`logicalConsistent`,
      `logicalConsistentApp`), alongside unconstrained-`HasType` counterexamples
      for `EFix`, negative newtypes, and negative datatypes.
-   - **Slice 10a-2 (active — standalone AVW17 sized types):** Extend
-     `DHCore.Dep.Logical` as an orthogonal top-level sibling `DHCore.Dep.Sized` with bounded `Size`,
-     `<#`/`<=#` entailment, `ExtSize`/`Infty`, polarized size variance, and
-     sized inductive/coinductive NbE without modifying core syntax.
-   - **Slice 10b (long-term — with `system-de` and `sized-types`):** Connect
-     `system-de`'s surface and Core `%L`/`%P` termination modality, `GHC.Size`,
-     positivity checks, and logical universe discipline to the Slice 10a NbE
-     theorems, establishing end-to-end logical soundness for the logical
-     fragment.
+   - **Slice 10a-2 (satisfied — standalone sized types, `DHCore.Dep.Sized.*`):**
+     Formalizes Agda/AVW17 sized inductive recursion and guarded coinduction as
+     an orthogonal top-level sibling of `DHCore.Dep.Logical.*` and
+     `DHCore.Dep.Linear.*`, following Abel (LMCS 2008, MiniAgda 2010, FICS
+     2012), Abel–Pientka (ICFP 2013, JFP 2016), Abel–Vezzosi–Winterhalter
+     (ICFP 2017, AVW17), and Agda issues `#1201`/`#1946`/`#2820`/`#3026`.
+     Proves weak-head normalization, exact `RTerm` erasure and call-by-need
+     termination, inductive and coinductive consistency (`sizedConsistent`,
+     `sizedConsistentCoind`), coinductive stream prefix productivity, and
+     necessity counterexamples for each weakened soundness wall.
+   - **Slice 10b (with System DE and sized-types Core integration):** Connect
+     `system-de`'s `%L`/`%P` termination modality, positivity checks, Variant A
+     `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core extensions
+     to the Slice 10a-1 and 10a-2 NbE theorems, establishing end-to-end
+     logical soundness.
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a

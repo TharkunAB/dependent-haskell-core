@@ -117,6 +117,14 @@ module DepStatic (
     depIotaIotaUntypable (..),
     depYTrompBitLen (..),
     depBLCRoundTripYTromp (..),
+    depSizedConsistent,
+    depSizedConsistentCoind,
+    depAgda1946Rejected,
+    depSizedEvalUp,
+    depSizedCheckLt,
+    depBadInftyVoid,
+    depBadAgda1946Void,
+    depBadSymSubVoid,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -270,6 +278,7 @@ import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
+import qualified DHCore.Dep.Sized as Sz
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..))
@@ -1755,3 +1764,63 @@ depYTrompBitLen = yTrompBitLen
 -- | Compile-time BLC round-trip proof on @Y_Tromp@.
 depBLCRoundTripYTromp :: decodeBLC (encodeBLC (elimYLam LY)) :~: Just (elimYLam LY)
 depBLCRoundTripYTromp = blcRoundTrip (elimYLam LY) yTrompPure
+
+-- | Slice 10a-2 compile-time check: logical consistency of 'voidSig' (inductive).
+depSizedConsistent ::
+    foreach (lvl :: Sz.SLevel) (s :: Sz.ExtSizeExpr) (e :: Sz.SExpr) ->
+    Sz.SHasType Sz.voidSig [] Zero [] lvl e (Sz.STMu Zero s []) ->
+    a
+depSizedConsistent lvl s e deriv =
+    Sz.sizedConsistent
+        Sz.voidSig
+        lvl
+        Zero
+        s
+        e
+        (Sz.MkWfSizedSig (Sz.WfSDeclsCons (Sz.WfSDecl Sz.WfSConsNil) Sz.WfSDeclsNil))
+        LHere
+        deriv
+
+-- | Minimal signature containing only an empty coinductive type at index 0.
+emptyCoindSig :: Sz.SSig
+emptyCoindSig = Sz.MkSDecl Sz.CoinductiveDecl Zero [] : []
+
+-- | Slice 10a-2 compile-time check: coinductive logical consistency.
+depSizedConsistentCoind ::
+    foreach (lvl :: Sz.SLevel) (s :: Sz.ExtSizeExpr) (e :: Sz.SExpr) ->
+    Sz.SHasType emptyCoindSig [] Zero [] lvl e (Sz.STNu Zero s []) ->
+    a
+depSizedConsistentCoind lvl s e deriv =
+    Sz.sizedConsistentCoind
+        emptyCoindSig
+        lvl
+        Zero
+        s
+        e
+        (Sz.MkWfSizedSig (Sz.WfSDeclsCons (Sz.WfSDecl Sz.WfSConsNil) Sz.WfSDeclsNil))
+        LHere
+        deriv
+
+-- | Slice 10a-2 compile-time check: Agda #1946 contravariant inductive signature is rejected.
+depAgda1946Rejected :: Sz.WfSizedSig Sz.agda1946Sig -> a
+depAgda1946Rejected = Sz.agda1946Rejected
+
+-- | Slice 10a-2 compile-time check: size evaluation of @SizeUp Size0@.
+depSizedEvalUp :: Sz.evalExtSize [] (Sz.EFin (Sz.SizeUp Sz.Size0)) :~: Sz.OFin (Succ Zero)
+depSizedEvalUp = Refl
+
+-- | Slice 10a-2 compile-time check: proof-producing strict-size solver witness.
+depSizedCheckLt :: Maybe (Sz.SizeLt [] Sz.Size0 (Sz.EFin (Sz.SizeUp Sz.Size0)))
+depSizedCheckLt = Sz.checkSizeLt [] Sz.Size0 (Sz.EFin (Sz.SizeUp Sz.Size0))
+
+-- | Slice 10a-2 compile-time check: necessity counterexample 1 (Wall 1, @Infty <# Infty@).
+depBadInftyVoid :: Sz.BadInftyHasType Sz.voidSig [] Zero [] Sz.badInftyTerm (Sz.STMu Zero Sz.EInfty [])
+depBadInftyVoid = Sz.badInftyInhabitsVoid
+
+-- | Slice 10a-2 compile-time check: necessity counterexample 2 (Wall 3, Agda #1946).
+depBadAgda1946Void :: Sz.BadAgda1946HasType Sz.voidSig [] [] Sz.badAgda1946Term (Sz.STMu Zero Sz.EInfty [])
+depBadAgda1946Void = Sz.badAgda1946InhabitsVoid
+
+-- | Slice 10a-2 compile-time check: necessity counterexample 3 (Wall 6, symmetric 'SizeSub').
+depBadSymSubVoid :: Sz.BadSymHasType Sz.voidSig [] [] Sz.badSymSubTerm (Sz.STMu Zero Sz.EInfty [])
+depBadSymSubVoid = Sz.badSymmetricSubInhabitsVoid

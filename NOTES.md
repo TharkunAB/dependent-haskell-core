@@ -1947,7 +1947,6 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     `(..)` so `DHCore.Dep.Indexed.Context` stays free of `STm4` in its public
     source-table closure while all callers continue to transport via
     `forgetShift*` and `forgetSubst*`.
-
 ## Slice 10a-1: Standalone logical fragment, AVW17 NbE, and consistency
 
 Slice 10a-1 lives exclusively in `src/DHCore/Dep/Logical/` (`Positivity`,
@@ -2069,3 +2068,55 @@ incompleteness boundary]` in `DHCore.Dep.Logical.Typing`.
   Equality Reflection"*, ICFP 2023 (System DE).
 * Antonius J. C. Hurkens, *"A Simplification of Girard's Paradox"*, TLCA 1995
   (Hurkens' paradox).
+
+## Slice 10a-2: Standalone AVW17 sized types (`DHCore.Dep.Sized.*`)
+
+* **Standalone AVW17 sized types (Slice 10a-2, `DHCore.Dep.Sized.*`):**
+  Six orthogonal top-level modules (`DHCore.Dep.Sized.Algebra`,
+  `DHCore.Dep.Sized.Variance`, `DHCore.Dep.Sized.Typing`,
+  `DHCore.Dep.Sized.NbE`, `DHCore.Dep.Sized.Consistency`, and facade
+  `DHCore.Dep.Sized`) formalize sized inductive recursion and guarded
+  coinduction independently of `DHCore.Dep.Logical.*` and
+  `DHCore.Dep.Linear.*`, with zero edits to existing core kernel or importer
+  modules (kept untouched until Slice 10b connects to GHC's `-XSizedTypes`
+  and System DE Core extensions).
+  - **Design authority:** Agda's sized-types theory — Andreas Abel (LMCS 2008,
+    semi-continuous sized types and `EInfty` co-continuity), Andreas Abel
+    (MiniAgda, PAR 2010; FICS 2012, polarized size variance and strict
+    positivity), Andreas Abel and Brigitte Pientka (ICFP 2013; JFP 26:e2,
+    2016, well-founded sized recursion and guarded coinduction), Andreas Abel,
+    Andrea Vezzosi, and Theo Winterhalter (PACMPL 1(ICFP):33, 2017 — AVW17,
+    two-kind `Size`/`ExtSize` separation and ordinal-stratified NbE), and Agda
+    soundness issues `#1201`, `#1946`, `#2820`, and `#3026`.
+  - **Two-kind size algebra (`DHCore.Dep.Sized.Algebra`):** `SizeExpr`
+    (finite sizes `Size0`, `SVar`, `SizeUp`, `SizeMax`) and `ExtSizeExpr`
+    (`EFin SizeExpr | EInfty`) make `Infty <# Infty` and `SizeUp Infty`
+    unrepresentable by construction (closing Agda `#1201`/`#3026`).
+    `checkSizeLe` and `checkSizeLt` return explicit `SizeLe`/`SizeLt`
+    derivations sound under `Nat`/`ExtOrd` evaluation.
+  - **Polarized variance and directional subtyping (`DHCore.Dep.Sized.Variance`):**
+    Inductive declarations (`InductiveDecl`) are covariant (`+`) in their
+    size parameter and require strictly positive covariant fields (closing
+    Agda `#1946` and non-regular type-parameter variance exploits).
+    Coinductive declarations (`CoinductiveDecl`) are contravariant (`-`),
+    forbid existential constructors, and guard every recursive occurrence
+    under `STDelayed` (`NFDelaySelf`, `NFDelayArr`). `SizeSub` is strictly
+    directional with no symmetry rule (preventing the `Coercible` hazard).
+  - **Strictly positive ordinal NbE (`DHCore.Dep.Sized.NbE`):** Uses
+    first-order bottom-up `BinPath` + `BinSub`/`BinAt` and `MuBinKind`/
+    `NuBinKind` tags so `InterpMu`, `MuValFin`, `InterpNu`, `NuValFin`, and
+    all predicate-tree morphisms stay uniform in their higher-kinded root
+    parameters (100% strictly positive and 100% SCT-total with `0 TyVarTrap`).
+    Proves Abel (LMCS 2008) `EInfty` co-continuity, exact `RTerm` erasure
+    simulation (`sizedNormalizeRuntime`), call-by-need termination
+    (`sizedNormalizeNeed` via `needCompleteDirect`), canonical forms
+    (`sizedCanonicalMu`, `sizedCanonicalList`, `sizedCanonicalNu`), and
+    arbitrary-prefix stream productivity (`sizedObserveStreamN`,
+    `sizedObserveCoInfStreamN`).
+  - **Consistency and necessity counterexamples (`DHCore.Dep.Sized.Consistency`):**
+    Proves `sizedConsistent` (inductive `Void` uninhabited) and
+    `sizedConsistentCoind` (coinductive `Void` uninhabited), rejects six
+    ill-formed signatures including Agda `#1946`, and formalizes three
+    necessity counterexamples inhabiting `Void` when Wall 1 (`Infty <# Infty`),
+    Wall 3 (contravariant inductive), or Wall 6 (symmetric `SizeSub`) is
+    weakened.

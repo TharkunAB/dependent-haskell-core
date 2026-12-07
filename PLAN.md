@@ -1364,16 +1364,26 @@ four ingredients, also tracked in `GOALS.md`:
      `logicalConsistentApp`), and all three necessity counterexamples in
      unconstrained `HasType` (`efixInhabitsVoid`, `negNewtypeInhabitsVoid`,
      `negDataInhabitsVoid`).
-   - **Slice 10a-2 (next, standalone under `src/DHCore/Dep/Sized/`):**
-     Formalize the standalone AVW17 sized-types model (`Size`, `Size0`,
-     `SizeUp`, `SizeMax`, `<#`, `<=#` entailment, `ExtSize`/`Infty`, polarized
-     size variance `+`/`-`, sized inductive recursion, and coinductive
-     corecursion via `Delayed`) and extend NbE and consistency without touching
-     core `DHCore.Dep.Syntax` or `DHCore.DepImport`.
-   - **Slice 10b (separate branch after `system-de` and `sized-types` land in
-     GHC):** Connect the compiler's `%L`/`%P` Core modality, wired-in
-     `GHC.Size`, positivity checks, and logical universe discipline to the
-     Slice 10a NbE proofs.
+   - **Slice 10a-2 (implemented, standalone sized types, `DHCore.Dep.Sized.*`):**
+     Formalizes Agda/AVW17 sized inductive and guarded coinductive types as an
+     orthogonal top-level hierarchy alongside `DHCore.Dep.Logical.*` and
+     `DHCore.Dep.Linear.*` (`DHCore.Dep.Sized.{Algebra,Variance,Typing,NbE,Consistency}`
+     and `DHCore.Dep.Sized`), following Abel (LMCS 2008, MiniAgda 2010, FICS
+     2012), Abel–Pientka (ICFP 2013, JFP 2016), Abel–Vezzosi–Winterhalter
+     (ICFP 2017, AVW17), and Agda issues `#1201`/`#1946`/`#2820`/`#3026`.
+     Proves two-kind `Size`/`ExtSize` separation (making `Infty <# Infty`
+     unrepresentable), polarized size variance and directional `SizeSub`,
+     `Nat`-stratified ordinal NbE with Abel LMCS 2008 `EInfty` co-continuity,
+     exact `RTerm` erasure simulation and call-by-need termination via
+     `needCompleteDirect`, inductive and coinductive consistency
+     (`sizedConsistent`, `sizedConsistentCoind`), coinductive stream prefix
+     productivity (`sizedObserveStreamN`, `sizedObserveCoInfStreamN`), and
+     formal necessity counterexamples for Walls 1, 3, and 6. Keeps existing core
+     kernel modules and `importer/DHCore/DepImport.hs` untouched until Slice 10b.
+   - **Slice 10b (after `system-de` and `sized-types` integration):** Connect
+     the compiler's `%L`/`%P` termination modality, positivity checks,
+     Variant A `-XLogicalTypes` universe discipline, and `-XSizedTypes` Core
+     extensions to the Slice 10a-1 and 10a-2 NbE proofs.
 
 ## Slice 11: Alignment with Pico and the fork
 
