@@ -2,70 +2,107 @@
 
 An independently verified type-checking kernel for Dependent GHC Core, written in Dependent Haskell (`-XDependentTypes`).
 
-Following the [Lean4Lean](https://arxiv.org/abs/2403.14064) architecture, this project writes the typing specification, metatheory, and executable checker for GHC's dependent Core language inside Dependent Haskell itself ([TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc), branch `dependent-haskell`). Compiled Haskell modules are exported to standalone binary `.ohs` artifacts (`dhcore-export`) and verified independently by a GHC-free kernel executable (`dhcore-check`) that never links `-package ghc`.
+Following the [Lean4Lean](https://arxiv.org/abs/2403.14064) architecture, this project writes the typing specification, metatheory, and executable checker for GHC's dependent Core language inside Dependent Haskell itself ([TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc), branch `dependent-haskell`). `dhcore-export` translates compiled Haskell modules into standalone binary `.ohs` artifacts. A GHC-free kernel executable (`dhcore-check`) then verifies those artifacts without linking `-package ghc`.
 
-Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeCoerce` and `PluginProv` coercions from type-checker plugins) and cached environment metadata, an independent kernel provides a small, auditable checking boundary for real compiled modules.
+GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeCoerce` and `PluginProv` coercions from type-checker plugins) and cached environment metadata. An independent kernel provides a small, auditable checking boundary for real compiled modules.
 
 ## Highlights
 
-* **Machine-checked type safety, erasure, lazy existentials, and call-by-need soundness:** `DHCore.Dep.*` proves progress, preservation, closed and coercion-free open coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), complete multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector.{OpenReflect,MultiFocus,Transition}`), call-by-need soundness and unconditional progress over shared `RLet` bindings (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality:** `runhaskell -package-env=- scripts/check-totality.hs` (or `./scripts/check-totality.hs`) certifies all **5,121 / 5,121** standalone values across **116** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
-* **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` v3 files (analogous to Lean's `.olean` artifacts), supporting `--dep UPSTREAM.ohs` to link across modules using `.ohs` directly, with each import pinned to the fingerprint of the upstream artifact. `dhcore-check` verifies single- and multi-module `.ohs` closures, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
-* **GHC-free execution via MicroHs combinators and Barker's Iota calculus:** `dhcore-comb` (`importer/DepComb.hs`) compiles independently verified `.ohs` closures (single- or multi-module) to Lennart Augustsson's standard MicroHs combinator set (`.comb` `v8.4` compatible with `eval.c`, plus structured JSON) and down to Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`) with a minimal 1-rule evaluator, removing GHC's backend and RTS from the execution trust layer.
-* **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
-* **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls.
+* **Machine-checked type safety, full coercions, erasure, lazy existentials, and call-by-need adequacy:** `DHCore.Dep.*` proves progress, preservation, closed and coercion-free open coercion consistency (`DHCore.Dep.Complete`), heterogeneous kind coercions and binder congruences (`KCo`, `CoAllD`, `RCoAllD`, `CoLam`..`CoAbsurd`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector`), two-way call-by-need soundness and completeness (`DHCore.Dep.EraseThm.CallByNeed.Adequacy`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
+* **100% compiler-checked kernel totality and test coverage:** `./scripts/check-totality.hs` certifies all **11,842 / 11,842** standalone values (**7,355** source-named bindings) across **186** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with **0** `unknown`, **0** `partial`, and **0** `assumed` entries. The kernel test suite passes **996 / 996** tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`) with `0 TyVarTrap`.
+* **Standalone logical soundness and graded linearity:** `DHCore.Dep.Logical` (Slice 10a-1) proves normalization and logical consistency for an `EFix`-free predicative fragment over unchanged `DHCore.Dep.Syntax`. `DHCore.Dep.Linear` (Slice 9f Phase 2a) proves graded multiplicity preservation and call-by-need single-use guarantees.
+* **Decoupled single- and multi-module `.ohs` v8 verification without GHC:** `dhcore-export` writes hash-consed binary `.ohs` v8 artifacts with named declaration and binding tables and per-item ABI hashes. `dhcore-check` verifies standalone and multi-module closures (`--dep` or `-I` / `-i` discovery), produces tree-shaken standalone bundles (`--bundle` with `--entry`), builds kernel `CheckedEnv` values, and rejects injected mutations without linking `-package ghc`. `dhcore-surface` adds an in-kernel total `.dhs` parser, lossless `.ohs` to `.dhs` round-trip (`--from-ohs`), and standalone Haskell emission (`--emit-hs`).
+* **GHC-free execution via MicroHs, Tromp BLC, and the `ζ / κ / ρ / ι` combinator square:** `dhcore-comb` compiles verified `.ohs` closures to Lennart Augustsson's MicroHs `.comb` (`v8.4`, compatible with `eval.c`), John Tromp's Binary Lambda Calculus (`--cert=blc`, `--cert=blc-opt`), and four substructural one-point bases (`ζ`, `κ`, Rosser `ρ`, and default Barker `ι`), removing GHC's backend and RTS from the execution trust layer.
+* **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **90** runs across **65** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules) against the default sibling `dependent-libraries` checkout, checking **2,209** bindings with **0** failures and rejecting **1,785** injected mutations.
+* **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls (`test/CompileTime.hs`).
 
 ## Formats and pipelines
 
-The repository uses five formats connected by four CLI tools:
+The repository connects six formats through four CLI tools:
 
 ```text
                     dhcore-export (links -package ghc)
-       .hs ───────────────────────────────────────────────────▶ .ohs
+       .hs ───────────────────────────────────────────────────▶ .ohs (v8)
         ▲                                                      ▲  │  │
         │                                  dhcore-surface      │  │  │ dhcore-check
         │ dhcore-surface --emit-hs        (GHC-free, verified) │  │  │ (GHC-free)
         │ (GHC-free, differential         ┌────────────────────┘  │  ▼
         │  or native GHC codegen)         │  dhcore-surface       │ checked / bundled
-        │                                 │  --from-ohs           │ .ohs
+        │                                 │  --from-ohs           │ .ohs (v8)
        .dhs ◀─────────────────────────────┴───────────────────────┘  │
-                                                                     │ dhcore-comb
+                                                                     │ dhcore-comb --cert=...
                                                                      │ (GHC-free)
                                                                      ▼
-                                                          MicroHs .comb (v8.4)
-                                                          and Barker Iota (ι)
+                                                          MicroHs .comb (v8.4),
+                                                          Tromp BLC / BLC-opt,
+                                                          and one-point ζ / κ / ρ / ι
 ```
 
 * **`.hs`** — Dependent Haskell source compiled by Dependent GHC (`-XDependentTypes`).
 * **`.dhs`** — Explicit-delimiter Surface Dependent Haskell source parsed inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`). It uses explicit `{ ... ; ... }` blocks and `;`-separated top-level declarations, with no layout rule and no user-defined fixity.
-* **`.ohs`** — Hash-consed binary Dependent Core IR artifact (`DHCoreHost.OHS`, format v7) with named declaration and binding tables and per-item ABI hashes.
+* **`.ohs`** — Hash-consed binary Dependent Core IR artifact (`DHCoreHost.OHS`, format v8) with named declaration and binding tables, per-item ABI hashes, and optional tree-shaken bundles.
 * **`.comb`** — Lennart Augustsson's MicroHs combinator format (`v8.4`), executable by `eval.c`.
-* **`ι`** — Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`), emitted by `dhcore-comb` and `scripts/emit-iota.sh`.
+* **`BLC`** — John Tromp's Binary Lambda Calculus prefix bit stream (`DHCore.Dep.Comb.BLC`, `DHCoreHost.BLC`), using Tromp's 25-bit `Y_Tromp` fixed-point combinator.
+* **`ζ / κ / ρ / ι`** — Pure-$\beta$ one-point combinator bit codes for linear `BCI` (`ζ`), affine `BCK` (`κ`), relevant `BCIW` / `{I, J}` (Rosser `ρ`), and unrestricted `BCIWK` / `{S, K}` (default Barker `ι`), emitted by `dhcore-comb` and `scripts/emit-iota.sh`.
 
 | Tool | Inputs | Outputs | Links `-package ghc`? | Trust boundary |
 | :--- | :--- | :--- | :--- | :--- |
-| `dhcore-export` | `.hs` (+ optional `--dep UPSTREAM.ohs`) | `.ohs` | Yes | Untrusted translator from GHC Core |
-| `dhcore-surface` | `.dhs` or standalone/bundled `.ohs` | verified `.ohs`, `.dhs` (`--from-ohs`), or `.hs` (`--emit-hs`) | No | In-kernel total parser and sound-by-construction elaborator; `--from-ohs` and `--emit-hs` are outside the kernel TCB |
-| `dhcore-check` | `.ohs` (+ optional `--dep` / `-I` dirs) | checked or bundled `.ohs` | No | Independent kernel verifier (`WfSig` + `CheckedEnv`); ignores on-disk `ohsKernelChecked` flags |
-| `dhcore-comb` | verified standalone/bundled `.ohs` | `.comb` (`v8.4`), JSON, or Barker Iota `ι` | No | Verified erasure and combinator compilation (`DHCore.Dep.Comb`) |
+| `dhcore-export` | `.hs` (+ optional `--dep UPSTREAM.ohs` / `-I` dirs) | `.ohs` (v8) | Yes | Untrusted translator from GHC Core |
+| `dhcore-surface` | `.dhs` or standalone/bundled `.ohs` | verified `.ohs` (v8), `.dhs` (`--from-ohs`), or `.hs` (`--emit-hs`) | No | In-kernel total parser and sound-by-construction elaborator; `--from-ohs` and `--emit-hs` are outside the kernel TCB |
+| `dhcore-check` | `.ohs` (+ optional `--dep` / `-I` / `-i` dirs) | checked or bundled `.ohs` (v8) | No | Independent kernel verifier (`WfSig` + `CheckedEnv`); ignores on-disk `ohsKernelChecked` flags |
+| `dhcore-comb` | verified standalone/bundled `.ohs` (+ `--dep` / `-I` / `-i`) | `.comb` (`v8.4`), JSON, `BLC` / `BLC-opt`, or one-point `ζ` / `κ` / `ρ` / `ι` | No | Verified erasure, combinator compilation (`DHCore.Dep.Comb.*`), and certificate checks (`DHCore.Dep.Hilbert.*`) |
 
-Two execution paths connect `.dhs` to runnable code:
+Three execution paths connect `.dhs` and `.ohs` artifacts to runnable code:
 
-1. **Verified GHC-free path:** `dhcore-surface` parses raw `.dhs` bytes in the kernel, builds checked derivations (`WfSig`, `CheckedDefs`, `HasType`), and writes a `.ohs` artifact. `dhcore-check` re-verifies it, and `dhcore-comb` compiles it to MicroHs `.comb` (`eval.c`) or Barker Iota `ι`.
-2. **Native GHC and differential path:** `dhcore-surface --emit-hs` erases Core coercions and prints standalone `-XDependentTypes` Haskell for compilation with Dependent GHC. Assumed bindings (`assume f :: Ty;`) emit an `-- ASSUMED:` comment and an informative runtime `error` naming the binding, module, and type.
+1. **Verified GHC-free path:** `dhcore-surface` parses raw `.dhs` bytes in the kernel, builds checked derivations (`WfSig`, `CheckedDefs`, `HasType`), and writes a `.ohs` v8 artifact. `dhcore-check` re-verifies it, and `dhcore-comb` compiles it to MicroHs `.comb` (`eval.c`), Tromp `BLC`, or one-point `ζ` / `κ` / `ρ` / `ι`.
+2. **Native GHC and differential path:** `dhcore-surface --emit-hs` erases Core coercions and prints standalone `-XDependentTypes` Haskell for compilation with Dependent GHC. Assumed bindings (`assume f :: Ty;`) emit an `-- ASSUMED:` comment and a runtime `error` naming the binding, module, and type.
 3. **Lossless `.ohs` inspection and round-trip:** `dhcore-surface --from-ohs` renders any standalone or bundled `.ohs` artifact back into valid `.dhs` text that re-elaborates through `dhcore-surface` and `dhcore-check` with zero failures.
 
 ```sh
 # Render a standalone or bundled .ohs artifact to lossless .dhs text
-_build/O2/dhcore-surface --from-ohs DepLinkTop.bundle.ohs -o DepLinkTop.dhs
+_build/dhcore-surface --from-ohs DepLinkTop.bundle.ohs -o DepLinkTop.dhs
 
 # Re-parse in-kernel and re-verify as .ohs without GHC
-_build/O2/dhcore-surface DepLinkTop.dhs -o DepLinkTop.rt.ohs
-_build/O2/dhcore-check DepLinkTop.rt.ohs plain
+_build/dhcore-surface DepLinkTop.dhs -o DepLinkTop.rt.ohs
+_build/dhcore-check DepLinkTop.rt.ohs plain
 
 # Emit standalone -XDependentTypes Haskell for native GHC compilation
-_build/O2/dhcore-surface --emit-hs DepLinkTop.dhs --module DepLinkTop -o DepLinkTop.hs
+_build/dhcore-surface --emit-hs DepLinkTop.dhs --module DepLinkTop -o DepLinkTop.hs
 ```
+
+## Substructural combinator and certificate square
+
+`DHCore.Dep.Hilbert.*` and `DHCore.Dep.Comb.*` organize combinator lowering along the four substructural corners defined by weakening (`K`) and contraction (`W`). Each corner has a single-combinator (one-point) basis whose derived combinators reduce in pure $\beta$-reduction without $\eta$ (`DHCore.Dep.Hilbert.LinearBasis`):
+
+```text
+               no weakening (no K)              weakening (+K)
+no dup (no W)   ζ  (BCI,        = 1)  ───────▶   κ  (BCK,         ≤ 1)
+                      │                                │
+                      ▼                                ▼
+dup (+W)        ρ  (BCIW / IJ,  ≥ 1)  ───────▶   ι  (BCIWK / SK,  ≥ 0)
+```
+
+* **`ζ` (`λf. f C B I` = `BCI`, variable use `= 1`):** linear corner (exchange only). Every `ζ` tree accepted by Hindley's Condensed Detachment type inference carries a linear proof and is strongly normalizing.
+* **`κ` (`λf. f K* B C` = `BCK`, variable use `≤ 1`):** affine corner (exchange + weakening). Every typable `κ` tree carries an affine proof and is strongly normalizing.
+* **Rosser `ρ` (`λf. f J I I` = `BCIW` / `{I, J}`, variable use `≥ 1`):** relevant corner (exchange + contraction, zero `K` weakening). It matches Church's Turing-complete $\lambda I$-calculus and compiles `Y_Tromp` directly without weakening.
+* **Barker `ι` (`λf. f S K` = `BCIWK` / `{S, K}`, variable use `≥ 0`, default):** unrestricted universal corner with a minimal 1-rule evaluator. Unlike `ζ` and `κ`, self-application `ι ι` has no simple type (`iotaIotaUntypable`).
+
+`dhcore-comb` selects the certificate backend with `--cert=...`. Barker `ι` (`--cert=iota`) is the default. The substructural modes `zeta`, `kappa`, and `rho` fail closed on any term outside their resource fragment (for example, `zeta` and `kappa` reject duplication and `Y_Tromp`, and `rho` rejects unused binders that require `K`).
+
+| `--cert` value | Synonyms | Target | Current scope |
+| :--- | :--- | :--- | :--- |
+| `iota` (default) | `bciwk`, `sk` | Barker `ι` (`BCIWK` / `{S, K}`) + MicroHs `.comb` | Lowers verified `.ohs` closures; universal 1-combinator basis and 1-rule evaluator |
+| `blc` | — | Tromp BLC (25-bit `Y_Tromp`) | Lowers verified `.ohs` closures; direct de Bruijn bit stream with proved round-trip and call-by-need `evalBLC` |
+| `blc-opt` | — | Optimized Tromp BLC | Lowers verified `.ohs` closures; proved-sound dead/linear contraction (`optLamIter`) and duplicate hoisting (`hoistDup`) |
+| `zeta` | `bci` | Linear one-point `ζ = λf. f C B I` (`= 1`) | Lowers verified `.ohs` closures; fails closed outside linear `= 1` or on `Y_Tromp` |
+| `kappa` | `bck` | Affine one-point `κ = λf. f K* B C` (`≤ 1`) | Lowers verified `.ohs` closures; fails closed outside affine `≤ 1` or on `Y_Tromp` |
+| `rho` | `rosser`, `bciw`, `ij` | Rosser one-point `ρ = λf. f J I I` (`≥ 1`) | Lowers verified `.ohs` closures; fails closed on `K` weakening; accepts relevant `Y_Tromp` |
+| `auto` | — | Stratified per-binding selector | Classifies each `.ohs` binding to the strongest valid tier (`ζ` → `κ` → `ρ` → `BLC-opt` / default `ι`) |
+| `system-t` | — | Gödel System T (`S, K, Z, Succ, Rec`, no `Y`) | Classifies `.ohs` entries and runs the verified kernel System T evaluator; full `LogicalHasType -> SystemT` lowering is planned ([PLAN.md](PLAN.md) Slice 12a) |
+| `hilbert` | — | Flat-step Hilbert / MM0 DAG certificate | Classifies `.ohs` entries and verifies kernel Hilbert/CD certificates; full `HasType -> Hilbert` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
+| `lf` | — | Compact Edinburgh LF / $\lambda\Pi$-modulo certificate | Reports `.ohs` `BLC-opt` size and verifies kernel LF certificates; full `.ohs` `HasType -> LF` export is planned ([PLAN.md](PLAN.md) Slice 12b) |
+
+See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), and the full bibliography.
 
 ## Architecture
 
@@ -73,71 +110,97 @@ _build/O2/dhcore-surface --emit-hs DepLinkTop.dhs --module DepLinkTop -o DepLink
   .hs module ──▶ dhcore-export (links -package ghc; untrusted translator)
                        │
                        ▼
-                 module.ohs   (hash-consed binary artifact: signature, types, bodies)
+                 module.ohs   (hash-consed v8 binary artifact: signature, types, bodies)
                        │
                        ▼
                  dhcore-check (no -package ghc; ignores advisory on-disk flags)
                        │  1. checks WfSig sig
                        │  2. replays every binding into kernel CheckedEnv
-                       │  3. optionally runs GHC-free mutation rejection
+                       │  3. optionally runs GHC-free mutation rejection or --bundle
                        ▼
-           module.checked.ohs / forced kernel derivations
+           module.checked.ohs / module.bundle.ohs / forced kernel derivations
 ```
 
 ### The two kernels
 
-1. **Dependent Core kernel (`src/DHCore/Dep/`):** Models the dependent Core language of Dependent GHC following **Pico** ([Eisenberg 2016](https://arxiv.org/abs/1610.07978), Chapter 5) and **System DC** ([Weirich et al. 2017](https://doi.org/10.1145/3110275)) in one de Bruijn namespace for type, term, and coercion variables.
-   * **Syntax and judgments (`Syntax`, `Typing`, `Step`):** general kinds (`KType`, `KTy Ty`, `KFun`), curried datatype applications (`TCon`/`TApp`), higher-kinded type casts (`TCast`), retained functions (`TPi` / `ELamR`) and retained matches (`ECaseR`), promoted constructors (`TPro`), expressions in types (`TTm`), nominal and representational coercions (`CoHas`, `RCoHas`), roles and newtypes (`Roles`), matchability, algebraic primitive literals (`Prim`), open and closed type families, and erased existentials.
-   * **Metatheory (`Complete`, `Par`, `Erase`, `EraseThm`, `Weaken`, `Subst`, `Preserve`, `Eval`):** two-polarity parallel rewriting (`ParNom`/`ParRep`) with fuel-free confluence, role-independent coercion erasure with the `UNom` barrier, closed coercion consistency (`closedCon`, `absurdClosed`), preservation, progress, and forward/converse type-erasure simulation.
-   * **Checker and module environments (`Check`, `Env`, `Force`):** `DHCore.Dep.Check` builds explicit derivations from verified premises. `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing both verified types and verified bodies (`DefAssumed`, opaque `DefChecked`, and transparent `DefTransparent` with body equalities), with a proved closing theorem (`closeCheckedDefs`) back into closed `HasType`. `DHCore.Dep.Force` forces derivations strictly (`wfSigSize`, `derivSize`, `rcoSize`) and provides compile-time `accepts`.
-2. **Plain System F + datatypes kernel (`src/DHCore/`):** A compact 10-module kernel covering System F with algebraic datatypes, `case`, `let`, `fix`, `WfSig`, sound-and-complete type synthesis (`synth`), call-by-name evaluation, progress, preservation, and a standalone Core importer (`importer/Main.hs`).
+1. **Dependent Core kernel (`src/DHCore/Dep/`, 176 modules):** Models the dependent Core language of Dependent GHC following **Pico** ([Eisenberg 2016](https://arxiv.org/abs/1610.07978), Chapter 5) and **System DC** ([Weirich et al. 2017](https://doi.org/10.1145/3110275)) in one de Bruijn namespace for type, term, and coercion variables.
+   * **Syntax, coercions, and judgments (`Syntax`, `Typing`, `Step`, `Roles`, `Prim`):** general kinds (`KType`, `KUnboxed`, `KTy`, `KFun`, `KCoFun`), curried datatype applications (`TCon`/`TApp`), higher-kinded type casts (`TCast`), retained functions (`TPi` / `ELamR`) and retained matches (`ECaseR`), promoted constructors (`TPro`), expressions in types (`TTm`), nominal and representational coercions (`Co`, `RCo`, `KCo`) including Slice 9b heterogeneous universal coercions (`CoAllD`, `RCoAllD`) and expression binder congruences (`CoLam`, `CoLamR`, `CoTLam`, `CoCoLam`, `CoFix`, `CoLet`, `CoAbsurd`), roles and newtypes, matchability, primitive literals, open and closed type families, and erased existentials.
+   * **Metatheory and evaluation (`Complete`, `Par`, `Erase`, `EraseThm`, `Weaken`, `Subst`, `Preserve`, `Eval`, `Run`):** two-polarity parallel rewriting (`ParNom`/`ParRep`) with fuel-free confluence, role-independent coercion erasure with the `UNom` barrier, closed coercion consistency (`closedCon`, `absurdClosed`), preservation, progress, forward and converse type-erasure simulation, full two-way call-by-need adequacy, and burst evaluation (`evalFast`).
+   * **Checker and module environments (`Check`, `Env`, `Force`):** `DHCore.Dep.Check` builds explicit derivations from verified premises. `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing verified types and bodies (`DefAssumed`, opaque `DefChecked`, and transparent `DefTransparent`), with a proved closing theorem (`closeCheckedDefs`) back into closed `HasType`. `DHCore.Dep.Force` forces derivations strictly (`wfSigSize`, `derivSize`, `rcoSize`) and provides compile-time `accepts`.
+2. **Plain System F + datatypes kernel (`src/DHCore/`, 10 modules):** A compact kernel covering System F with algebraic datatypes, `case`, `let`, `fix`, `WfSig`, sound-and-complete type synthesis (`synth`), call-by-name evaluation, progress, preservation, and a standalone Core importer (`importer/Main.hs`).
+
+### Module layout
+
+| Path | Role |
+| :--- | :--- |
+| `src/DHCore/` | Plain System F + datatypes kernel (10 modules) |
+| `src/DHCore/Dep/` | Core Dependent Core syntax, typing, stepping, coercions, roles, `Check`, `Env`, `Force`, `Preserve`, `Complete` |
+| `src/DHCore/Dep/EraseThm/` | Runtime erasure and two-way call-by-need adequacy (`CallByNeed/{Dev,Confluence,Mark,Standardize,Admin,Adequacy}`) |
+| `src/DHCore/Dep/ScopedSelector/` | Multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts |
+| `src/DHCore/Dep/Indexed/` | Indexed operational semantics, cast fusion, and burst evaluator (`evalFast`) |
+| `src/DHCore/Dep/AppendixC/` | Open-evaluation, telescope, and strengthening metatheory following Pico Appendix C |
+| `src/DHCore/Dep/Family/` | Open and closed type-family matching, selection, and confluence |
+| `src/DHCore/Dep/Logical/` | Slice 10a-1 standalone logical soundness: strict positivity, `L0`/`L1` stratification, AVW17 NbE, consistency |
+| `src/DHCore/Dep/Linear/` | Slice 9f Phase 2a standalone graded linearity: multiplicity semiring, `UsageOk`, call-by-need single-use guarantees |
+| `src/DHCore/Dep/Comb/` | Verified Scott encoding, bracket abstraction, MicroHs combinators, Barker `ι`, and Tromp `BLC` / `BLC-opt` (`BLC`, `BLCSyntax`) |
+| `src/DHCore/Dep/Hilbert/` | 4-corner substructural Hilbert calculi, Condensed Detachment, pure-$\beta$ `ζ`/`κ`/`ρ`/`ι` bases, Gödel System T, Hilbert/MM0 and LF certificate checkers |
+| `src/DHCore/Dep/Surface/` | 100%-total `.dhs` parser (`Parse`), name resolution, and sound-by-construction elaborator |
+| `importer/DHCoreHost/` | Host tooling: `OHS` (v8 codec), `Link`, `CheckedEnv`, `Mutate`, `GhcExport`, `Combinators`, `Iota`, `BLC`, `Surface`, `SurfaceDhs`, `SurfaceHs`, `Traverse`, `BindingScope` |
+| `importer/` | CLI entry points (`DepExport.hs`, `DepCheck.hs`, `DepComb.hs`, `DepSurfaceEmit.hs`, `DepMain.hs`, `Main.hs`) and importer integration tests |
 
 ### Importer and `.ohs` tools (`importer/`)
 
-* `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (including type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep UPSTREAM.ohs` cross-module references), and writes a binary `.ohs` artifact (`DHCoreHost.OHS`).
-* `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It never trusts the advisory `ohsKernelChecked` header bit on disk; it independently checks `WfSig` and every upstream `--dep` and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), and writes checked `.ohs` files (`--write-checked`).
-* `dhcore-surface` (`importer/DepSurfaceEmit.hs`): GHC-free Surface Dependent Haskell CLI (`DHCoreHost.Surface`, `DHCoreHost.SurfaceDhs`, `DHCoreHost.SurfaceHs`). Parses `.dhs` bytes inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`), elaborates verified `.ohs` artifacts, renders standalone or bundled `.ohs` files back to lossless `.dhs` (`--from-ohs`), and prints standalone `-XDependentTypes` Haskell (`--emit-hs`).
-* `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`). Emits MicroHs `.comb` (`v8.4`), structured JSON, Barker Iota prefix bit-code (`0`/`1`), s-expressions, and differential `evalRTerm` / `evalComb` / 1-rule `evalIota` verification.
-* `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): combined single-process export and check driver for quick iteration. With `--dep UPSTREAM.ohs`, it checks the module against verified upstream artifacts, as `dhcore-export --dep` followed by `dhcore-check --dep` does.
+* `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (handling type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep` / `-I` cross-module references), and writes a binary `.ohs` v8 artifact (`DHCoreHost.OHS`).
+* `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It ignores the advisory `ohsKernelChecked` header bit on disk. It checks `WfSig` and every upstream and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), writes checked `.ohs` files (`--write-checked`), and writes tree-shaken bundles (`--bundle` with `--entry`).
+* `dhcore-surface` (`importer/DepSurfaceEmit.hs`): GHC-free Surface Dependent Haskell CLI (`DHCoreHost.Surface`, `DHCoreHost.SurfaceDhs`, `DHCoreHost.SurfaceHs`). It parses `.dhs` bytes inside `DHCore.Dep.Surface.Parse`, writes verified `.ohs` v8 artifacts, renders `.ohs` files back to lossless `.dhs` (`--from-ohs`), and prints standalone `-XDependentTypes` Haskell (`--emit-hs`).
+* `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`, `DHCoreHost.BLC`). It emits MicroHs `.comb` (`v8.4`), JSON, Tromp `BLC` / `BLC-opt`, substructural one-point bit codes (`ζ`, `κ`, Rosser `ρ`, default Barker `ι`), s-expressions, and differential `evalRTerm` / `evalComb` / `evalIota` / `evalBLC` checks.
+* `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): single-process export and check driver for quick iteration, with `--dep UPSTREAM.ohs` support.
 
 ## Quick start
 
-Set `DHCORE_GHC` to the `ghc` binary from [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch). By default `scripts/ghc.sh` expects [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) next to this checkout (override with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database via `DHCORE_PACKAGE_DB`).
+Set `DHCORE_GHC` to the `ghc` binary from [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch). By default, `scripts/ghc.sh` expects [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) next to this checkout (override with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database via `DHCORE_PACKAGE_DB`).
 
 ```sh
 # Full verification gate: -O0 and -O2 builds (-dcore-lint -dstg-lint),
-# kernel proof tests, compile-time checks, negative controls, self-hosting, and .ohs roundtrip
+# 996/996 kernel tests, compile-time checks, negative controls, self-hosting, and .ohs/combinator suites
 scripts/check.sh full
 
 # Fast -O0 iteration suite
 scripts/check.sh fast
 
-# Certify 100% totality across all 116 kernel modules
+# Certify 100% totality across all 186 kernel modules (11,842 values)
 ./scripts/check-totality.hs
 
 # Check a single Dependent Haskell module with mutation controls
 scripts/import-dep.sh importer/examples/DepTag.hs 0 1
 
-# Run the 107-run self-hosting suite
+# Run the 90-run self-hosting suite (65 distinct modules)
 scripts/import-selfhost.sh
+
+# Seed warm relocatable _build caches into a new worktree
+scripts/seed-build.sh /path/to/warm-checkout .
 ```
 
-Running the decoupled `.ohs` pipeline directly (after building with `scripts/check.sh`):
+Running the decoupled `.ohs` v8 and combinator pipeline directly (after building with `scripts/check.sh`):
 
 ```sh
 LIBDIR="$("$DHCORE_GHC" --print-libdir)"
 
-# 1. Export simplified Dependent Core to a binary .ohs artifact (uses GHC API)
-_build/O2/dhcore-export "$LIBDIR" _build/out 2 importer/examples/DepTag.hs DepTag.ohs
+# 1. Export simplified Dependent Core to a binary .ohs v8 artifact (uses GHC API)
+_build/dhcore-export "$LIBDIR" _build/out 2 importer/examples/DepTag.hs DepTag.ohs
 
 # 2. Verify .ohs and injected mutations without linking -package ghc
-_build/O2/dhcore-check --show-assumptions --write-checked DepTag.checked.ohs DepTag.ohs both
+_build/dhcore-check --show-assumptions --write-checked DepTag.checked.ohs DepTag.ohs both
 
 # 3. Inspect a raw or checked .ohs artifact
-_build/O2/dhcore-check --inspect DepTag.checked.ohs
+_build/dhcore-check --inspect DepTag.checked.ohs
+
+# 4. Lower a verified binding to Tromp BLC-opt or inspect the auto-selected tier
+_build/dhcore-comb --cert=blc-opt --entry deepTwo DepTag.checked.ohs
+_build/dhcore-comb --cert=auto --entry deepTwo DepTag.checked.ohs
 ```
 
-Using an installed Cabal package database (with `dependent-base`, `dependent-math` exporting `maybeSucc (..)` from `Data.List.Thinning.Dependent`, and `dependent-transformers`):
+Using an installed Cabal package database (with `dependent-base`, `dependent-math`, and `dependent-transformers`):
 
 ```sh
 export DHCORE_PACKAGE_DB=/path/to/cabal/packagedb/compiler-directory
@@ -164,74 +227,81 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 ## Scope and current limitations
 
 1. **Full `HasType` proves type safety; standalone logical soundness lives in `DHCore.Dep.Logical`.**
-   The full kernel (`HasType`) proves type safety (progress, preservation, coercion consistency) and erasure simulation, not logical consistency (`Void` is inhabited via `EFix`, negative datatypes, and negative recursive newtypes). The standalone `EFix`-free fragment in `DHCore.Dep.Logical` (Slice 10a-1, described below) proves normalization and logical consistency over unchanged `DHCore.Dep.Syntax`. Completing full logical soundness for GHC Core requires the remaining Slice 10 stages tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md):
+   The full kernel (`HasType`) proves type safety (progress, preservation, coercion consistency) and erasure simulation, not logical consistency (`Void` is inhabited via `EFix`, negative datatypes, and negative recursive newtypes). The standalone `EFix`-free fragment in `DHCore.Dep.Logical` (Slice 10a-1, below) proves normalization and logical consistency over unchanged `DHCore.Dep.Syntax`. Full logical soundness for GHC Core requires the remaining Slice 10 stages tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md):
    * *Termination modality and mode separation* (connecting to [System DE](https://doi.org/10.1145/3607852)): exclude `EFix`, partial matches, exceptions, `IO`, and unsafe casts from the logical fragment (`%L`), and prevent programmatic (`%P`) terms from entering logical positions.
    * *Strict positivity and guarded recursive newtypes:* forbid negative datatypes and unguarded recursive newtypes in the logical fragment.
    * *Universe stratification:* replace `Type :: Type` in the logical fragment with stratified universes (`Type 0 : Type 1 : ...`), because an impredicative self-typed universe admits Hurkens' paradox even without `EFix` or negative datatypes.
    * *Normalization to consistency:* prove Normalization by Evaluation (or a semantic logical-relations model) for the logical fragment so progress and canonical forms yield uninhabitedness of `Void`, within Gödel's second incompleteness bound on metatheory universe strength.
 
 2. **Trusted Computing Base (TCB) boundaries.**
-   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all 5,121/5,121 standalone kernel values as `total` and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
-   * *Untrusted importer (`dhcore-export` / `DHCore.DepImport`):* translation from GHC Core to `.ohs` is outside the kernel TCB. A translation bug cannot make `dhcore-check` accept an ill-typed `.ohs` term, but equivalence between GHC Core and the emitted `.ohs` IR is not yet mechanically proved.
+   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all **11,842 / 11,842** standalone kernel values across **186** modules as `total`, and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
+   * *Untrusted importer (`dhcore-export` / `DHCore.DepImport`):* translation from GHC Core to `.ohs` is outside the kernel TCB. A translation bug cannot make `dhcore-check` accept an ill-typed `.ohs` term, but equivalence between GHC Core and the emitted `.ohs` IR is not mechanically proved.
    * *Signature well-formedness:* `HasType` assumes `WfSig sig`; every checker entry point validates `WfSig sig` first (Note `[Well-formed signatures]` in `DHCore.Typing`).
 
 3. **Explicit importer projection boundaries.**
    `DHCore.DepImport` checks a strict subset of GHC Core with four explicit boundaries (see [NOTES.md](NOTES.md)):
-   * *Linearity vs. matchability:* linearity multiplicities are projected away while arrow matchability is preserved.
+   * *Linearity vs. matchability:* `DHCore.DepImport` currently projects linearity multiplicities away while preserving arrow matchability. `DHCore.Dep.Linear` (Slice 9f Phase 2a) proves graded linearity as a standalone side-judgment; wiring multiplicities into `DHCore.Dep.Syntax` and the importer is tracked as Slice 9f Phase 1.
    * *Newtype `DEFAULT` cases:* a `DEFAULT`-only newtype `case` translates to call-by-name `ELet`, dropping strict evaluation on bottoming scrutinees.
    * *Explicit assumptions:* skipped top-level bindings whose types translate cleanly enter the module telescope as `DefAssumed` (`assumed :: ...`); `--show-assumptions` reports every assumed dependency and GHC's effective Safe Haskell mode.
    * *No `UnivCo` escape hatch:* the kernel has no `UnivCo` rule, so non-phantom `UnivCo` coercions — including `unsafeCoerce` and `PluginProv` coercions from type-checker plugins — are rejected even when GHC accepts them under `-dcore-lint`.
 
 4. **Multi-module `.ohs` linking and self-hosting scale.**
-   `dhcore-export --dep` and GHC-free `dhcore-check --dep` now link and independently verify multi-module `.ohs` closures (including signature merging, structural twin separation, fingerprint-pinned imports, and cross-module `OhsTransparent` unfolding in synthetic tests). The exporter writes source-table functions as `OhsTransparent` rows, and a downstream module refers to their slots; a source-table function in the reference component of a mutually recursive group or of a function that a declaration mentions stays an `OhsVerified` row, and a downstream module copies its body where it unfolds it. Whole-package DAG builds over `dependent-base` and larger libraries are not yet automated end-to-end.
+   `dhcore-export` and GHC-free `dhcore-check` link and verify multi-module `.ohs` v8 closures with named declaration/binding tables, per-item ABI hashes, `-I` / `-i` auto-discovery, `--bundle` / `--entry` tree-shaking, structural twin separation, and cross-module `OhsTransparent` unfolding. Source-table functions in the reference component of a mutually recursive group or mentioned by a declaration stay `OhsVerified` rows, and a downstream module copies their body where it unfolds them. Whole-package DAG builds over `dependent-base` and larger libraries are not yet automated end-to-end.
 
-5. **Remaining Core coverage and operational semantics.**
-   * Remaining GHC Core forms in Slice 9 (broader representational evidence, heterogeneous kind coercions, broader open/closed families, kind polymorphism — including unspecialized kind-polymorphic `GHC.Exists` combinators — scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
-   * `DHCore.Dep.EraseThm.CallByNeed` proves call-by-need soundness and unconditional progress over shared `RLet` bindings, while full call-by-need completeness (converse termination via `ParR` confluence and standardization) and verified bracket abstraction remain open in [combinators.md](combinators.md).
+5. **Remaining Core coverage and proof exporters.**
+   * Remaining GHC Core forms in [PLAN.md](PLAN.md) Slice 9 include kind polymorphism and unspecialized `GHC.Exists` combinators (Slice 9c), broader open and closed type families (Slice 9d), broader unboxed/primitive and `IO` contracts (Slice 9e), and core linearity integration (Slice 9f Phase 1).
+   * Full proof-certificate exporters for `--cert=system-t` (`LogicalHasType -> SystemT`, Slice 12a) and `--cert=hilbert` / `--cert=lf` (`HasType -> Hilbert/LF`, Slice 12b) remain open in [PLAN.md](PLAN.md).
 
-## Logical soundness (`DHCore.Dep.Logical`)
+## Logical soundness (`DHCore.Dep.Logical`) and graded linearity (`DHCore.Dep.Linear`)
 
-`DHCore.Dep.Logical` proves normalization, canonical forms, and logical consistency for a standalone `EFix`-free fragment of `DHCore.Dep.Syntax`, with zero edits to the core kernel or importer. It is **not** derived from the System DE Coq mechanization; it is an original mechanization over this Pico and System DR kernel using the AVW17 type-shape and logical-relations NbE method.
+### Logical soundness (`DHCore.Dep.Logical`, Slice 10a-1)
 
-Slice 10 is split into three explicit stages:
+`DHCore.Dep.Logical` proves normalization, canonical forms, and logical consistency for a standalone `EFix`-free fragment of `DHCore.Dep.Syntax`, with zero edits to the core kernel or importer. It is an original mechanization over this Pico and System DR kernel using the AVW17 type-shape and logical-relations NbE method.
+
+Slice 10 is split into three stages:
 
 * **Slice 10a-1 (`DHCore.Dep.Logical`):** the non-recursive core of current `DHCore.Dep.Syntax`, with strict positivity, acyclic newtypes, `EFix`-freedom, and invisible two-level predicative stratification (`L0`/`L1`).
-* **Slice 10a-2 (separate development under `DHCore.Dep.Sized`):** standalone Agda/AVW17 sized inductive and coinductive types with guarded recursion and corecursion (orthogonal sibling of `DHCore.Dep.Logical` and `DHCore.Dep.Linear`).
+* **Slice 10a-2 (planned `DHCore.Dep.Sized`):** standalone Agda/AVW17 sized inductive and coinductive types with guarded recursion and corecursion.
 * **Slice 10b (future integration):** wiring GHC Core's `%L`/`%P` termination modality and `GHC.Size` primitives once GHC's `logical-types` / `system-de` and `sized-types` branches land.
-
-The invisible predicative stratification (`L0`/`L1`, generalizing to inferred finite levels) also matches the planned design for GHC's `logical-types` branch: it closes `Type :: Type` (Hurkens 1995) strictly inside logical code (`%L`) while leaving `Type :: Type` and ordinary Haskell syntax unchanged in programmatic (`%P`) code.
 
 **Key definitions in `DHCore.Dep.Logical`:**
 
-* **`LogicalSig`:** proves that every algebraic datatype in a signature is strictly positive, every newtype is acyclic, and no type families or impredicative existential slots appear.
-* **`LogicalWfSig`:** bundles a kernel well-formed signature (`WfSig`), a `LogicalSig` proof, and the inferred least sound role table (`LeastRoles`).
+* **`LogicalSig` / `LogicalWfSig`:** proves that every algebraic datatype is strictly positive, every newtype is acyclic, and no type families or impredicative existential slots appear, bundled with `WfSig` and inferred least sound roles (`LeastRoles`).
 * **`Level` (`L0` / `L1`):** stratifies logical types into small types (`L0`) and predicative Rank-1 polymorphism over small types (`L1`) to avoid `Type :: Type`.
-* **`LogicalHasType`:** proves that a term is well typed in the `EFix`-free, stratified logical fragment over unchanged `DHCore.Dep.Syntax`.
-* **`logicalToHasType`:** embeds every `LogicalHasType` derivation directly into the full kernel typing judgment `HasType`.
-* **`logicalNormalize`, `logicalNormalizeRuntime`, `logicalNormalizeNeed`:** prove that every closed logical term terminates under typed small-step evaluation, erased call-by-name evaluation, and erased call-by-need evaluation.
+* **`LogicalHasType` / `logicalToHasType`:** types terms in the `EFix`-free stratified logical fragment and embeds every derivation directly into full `HasType`.
+* **`logicalNormalize`, `logicalNormalizeRuntime`, `logicalNormalizeNeed`:** prove termination of closed logical terms under typed small-step, erased call-by-name, and erased call-by-need evaluation.
 * **`logicalConsistent`, `logicalConsistentApp`:** prove that no closed logical term inhabits an empty algebraic datatype (`MkDecl ks []`).
 * **`efixInhabitsVoid`, `negNewtypeInhabitsVoid`, `negDataInhabitsVoid`:** construct closed `HasType` terms of type `Void` in the unconstrained kernel to show that `EFix`-freedom, acyclic newtypes, and strict positivity are each necessary.
+
+### Graded linearity (`DHCore.Dep.Linear`, Slice 9f Phase 2a)
+
+`DHCore.Dep.Linear` layers a graded multiplicity and usage side-judgment over unchanged `DHCore.Dep.Syntax` following GraD and Linear Haskell, with zero edits to the core kernel:
+
+* **`DHCore.Dep.Linear.Mult` / `Usage`:** defines syntactic multiplicities (`Mult`: `MOne`, `MMany`, `MVar`, `MMul`), usage grades (`Usage`: `UBot`, `UZero`, `UMult`), the layered judgment `UsageOk`, and a sound-by-construction usage checker. Type, kind, and coercion positions carry zero runtime usage.
+* **`DHCore.Dep.Linear.Preserve` / `CallByNeed` / `ScopedSelector`:** proves usage preservation under call-by-name evaluation, call-by-need reduction (with single-use guarantees on linear shared thunks), and scoped existential selectors.
+* **`DHCore.Dep.Linear.Consistency`:** proves refutation theorems showing that linear variables cannot be dropped (`UZero <= UMult MOne` is uninhabited) or duplicated.
 
 ## Academic foundations and prior art
 
 * **Pico / Dependent Haskell Core:** Richard A. Eisenberg, [*Dependent Types in Haskell: Theory and Practice*](https://arxiv.org/abs/1610.07978) (PhD thesis, University of Pennsylvania, 2016). Chapter 5 defines Pico and the coercion-consistency proof structure followed by `DHCore.Dep.*`.
 * **System DC and type erasure:** Stephanie Weirich, Antoine Voizard, Pedro Henrique Azevedo de Amorim, and Richard A. Eisenberg, [*A Specification for Dependent Types in Haskell*](https://doi.org/10.1145/3110275) (ICFP 2017; [Coq mechanization](https://github.com/sweirich/corespec)). Defines System DC and its type-erasure theorems (`DHCore.Dep.EraseThm`).
 * **System DR and dependent roles:** Stephanie Weirich, Pritam Choudhury, Antoine Voizard, and Richard A. Eisenberg, [*A Role for Dependent Types in Haskell*](https://doi.org/10.1145/3341705) (ICFP 2019). Defines nominal/representational role separation for dependent types (`DHCore.Dep.Roles`, `DHCore.Dep.Logical.Skeleton`).
+* **Linear Haskell and GraD:** Jean-Philippe Bernardy, Mathieu Boespflug, Ryan R. Newton, Simon Peyton Jones, and Arnaud Spiwack, [*Linear Haskell: Practical Linearity in a Higher-Order Polymorphic Language*](https://doi.org/10.1145/3158093) (POPL 2018); Pritam Choudhury, Harley Eades III, Richard A. Eisenberg, and Stephanie Weirich, [*A Graded Dependent Type System with a Usage-Aware Semantics*](https://doi.org/10.1145/3434331) (POPL 2021). Basis for `DHCore.Dep.Linear.*`.
 * **AVW17 sized-type NbE:** Andreas Abel, Andrea Vezzosi, and Théo Winterhalter, [*Normalization by Evaluation for Sized Dependent Types*](https://doi.org/10.1145/3110277) (ICFP 2017). Defines the type-shape erasure and logical-relations NbE method used in `DHCore.Dep.Logical.{Skeleton,NbE}`.
 * **System DE and logical equality reflection:** Yiyun Liu and Stephanie Weirich, [*Dependently-Typed Programming with Logical Equality Reflection*](https://doi.org/10.1145/3607852) (ICFP 2023; [Coq mechanization](https://github.com/yiyunliu/LogicProgram)). Defines the `%L`/`%P` logical/programmatic termination modality targeted for future Slice 10b integration.
 * **Hurkens' paradox:** Antonius J. C. Hurkens, [*A Simplification of Girard's Paradox*](https://doi.org/10.1007/BFb0014058) (TLCA 1995). Shows why `Type :: Type` is logically inconsistent without predicative stratification (`DHCore.Dep.Logical.Typing`).
-* **Lean4Lean:** Mario Carneiro, [*Lean4Lean: Verifying a Typechecker for Lean, in Lean*](https://arxiv.org/abs/2403.14064) (2024; [GitHub](https://github.com/digama0/lean4lean)). Inspires writing a self-hosted kernel and decoupled binary artifact checker (`.olean` / `.ohs`) in the language itself.
+* **Lean4Lean and Metamath Zero:** Mario Carneiro, [*Lean4Lean: Verifying a Typechecker for Lean, in Lean*](https://arxiv.org/abs/2403.14064) (2024; [GitHub](https://github.com/digama0/lean4lean)) and [*Metamath Zero*](https://arxiv.org/abs/1910.10703) (CICM 2020). Inspire the self-hosted kernel, decoupled binary artifact checker (`.olean` / `.ohs`), and flat-step Hilbert certificate verifier (`DHCore.Dep.Hilbert.Cert`).
 * **MetaCoq:** Matthieu Sozeau, Simon Boulier, Yannick Forster, Nicolas Tabareau, and Théo Winterhalter, [*Coq Coq Correct! Verification of Type Checking and Erasure for Coq, in Coq*](https://doi.org/10.1145/3371076) (POPL 2020; [project site](https://metacoq.github.io/)). Verified type checking and erasure for a proof-assistant kernel.
-* **Call-by-need lambda calculus:** Zena M. Ariola and Matthias Felleisen, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796897002724) (JFP 1997); John Maraist, Martin Odersky, and Philip Wadler, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796898003037) (JFP 1998); John Launchbury (POPL 1993); Joachim Breitner ([JFP 2018](https://doi.org/10.1017/S0956796817000144)). Basis for `DHCore.Dep.EraseThm.CallByNeed`.
-* **Combinators, MicroHs, and Iota:** D. A. Turner ([SPE 1979](https://doi.org/10.1002/spe.4380090105)), Lennart Augustsson's [MicroHs](https://github.com/augustss/MicroHs), Jeroen Fokker ([FAC 1992](https://doi.org/10.1007/BF03180572)), Chris Barker's *Iota and Jot* (2001), and John Tromp's *Binary Lambda Calculus and Combinatory Logic* ([2008](https://doi.org/10.1142/9789812770837_0014)). See [combinators.md](combinators.md) for the full bibliography.
+* **Call-by-need lambda calculus:** Zena M. Ariola and Matthias Felleisen ([JFP 1997](https://doi.org/10.1017/S0956796897002724)); John Maraist, Martin Odersky, and Philip Wadler ([JFP 1998](https://doi.org/10.1017/S0956796898003037)); John Launchbury ([POPL 1993](https://doi.org/10.1145/158511.158618)); Joachim Breitner ([JFP 2018](https://doi.org/10.1017/S0956796817000144)). Basis for `DHCore.Dep.EraseThm.CallByNeed.*`.
+* **Combinators, substructural Hilbert calculi, System T, BLC, and LF:** J. Barkley Rosser ([Ann. Math. 1935](https://doi.org/10.2307/1968669)), Kurt Gödel ([Dialectica 1958](https://doi.org/10.1111/j.1746-8361.1958.tb01464.x)), J. Alan Robinson ([JACM 1965](https://doi.org/10.1145/321250.321253)), D. A. Turner ([SPE 1979](https://doi.org/10.1002/spe.4380090105)), J. Roger Hindley ([TCS 1989](https://doi.org/10.1016/0304-3975(89)90100-X)), J. Roger Hindley and David Meredith ([JSL 1990](https://doi.org/10.2307/2274956)), Jeroen Fokker ([FAC 1992](https://doi.org/10.1007/BF03180572)), Robert Harper, Furio Honsell, and Gordon Plotkin ([JACM 1993](https://doi.org/10.1145/138027.138060)), Chris Barker (*Iota and Jot*, 2001), John Tromp ([2008](https://doi.org/10.1142/9789812770837_0014)), and Lennart Augustsson's [MicroHs](https://github.com/augustss/MicroHs). See [combinators.md](combinators.md) for the full bibliography.
 * **GHC Proposal #378:** Richard A. Eisenberg et al., [*Dependent Type Design Principles*](https://ghc-proposals.readthedocs.io/en/latest/proposals/0378-dependent-type-design.html). Separates dependent types in Haskell from whole-program termination.
 * **PLFA:** Philip Wadler, Wen Kokke, and Jeremy G. Siek, [*Programming Language Foundations in Agda*](https://plfa.github.io/). Influences the de Bruijn encoding, intrinsic typing, and decision-procedure style used throughout the kernels.
 
 ## Documentation map
 
 * [GOALS.md](GOALS.md) — satisfied, active, and long-term goals (including the path from type safety to logical soundness).
-* [PLAN.md](PLAN.md) — slice-by-slice specification, checkpoints, and remaining proof obligations.
-* [combinators.md](combinators.md) — call-by-need adequacy, multi-module `.ohs` linking, MicroHs combinators, Barker's Iota calculus, and full references.
+* [PLAN.md](PLAN.md) — slice-by-slice specification, checkpoints, and remaining proof obligations (including Slices 9, 10, and 12).
+* [combinators.md](combinators.md) — call-by-need adequacy, multi-module `.ohs` linking, MicroHs combinators, Tromp BLC, the 4-corner `ζ / κ / ρ / ι` square, Gödel System T, Hilbert/LF certificates, and full references.
 * [NOTES.md](NOTES.md) — detailed design notes, projection boundaries, and every deviation from Eisenberg's thesis.
 * [HANDOFF.md](HANDOFF.md) — operational status, recent verification runs, and developer notes.
 * [repros/](repros/) — standalone compiler reproducers discovered while developing the kernel.
