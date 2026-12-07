@@ -56,8 +56,17 @@ import DHCore.Dep.Syntax (
 import DHCore.Dep.Typing (WfSig)
 import DHCoreHost.Mutate (prettyTy)
 import DHCoreHost.OHS (OhsStatus (..))
+import DHCoreHost.Traverse (
+    CollectIntSet (..),
+    reindexExpr,
+    reindexTy,
+    toNat,
+    traverseVarsExpr,
+    traverseVarsTy,
+ )
 import qualified Data.IntMap.Strict as IntMap
-import Data.List (intercalate)
+import qualified Data.IntSet as IntSet
+import Data.List (foldl', intercalate)
 import Data.Maybe (listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
@@ -167,6 +176,105 @@ inferInCheckedEnv env e = case ceScope env of
                     _ -> Nothing
                 Nothing -> Nothing
 
+{- Note [Dead-binding pruning before closed evaluation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'evalInCheckedEnv' closes the target expression over 'ceCloseChain' and runs
+the kernel evaluator ('synthIn' and 'evalFinite') in the empty context.
+Wrapping dead preceding bindings around the target term builds nested
+call-by-name 'ELet' and 'ECoApp'/'EApp'/'ELamR'/'ECoLam' redexes whose
+preservation derivations grow quickly with the number of dead wrappers.
+
+'pruneCloseChain' removes unreachable steps before building the closed term:
+
+  1. Collect all free de Bruijn levels referenced by the target expression.
+  2. Scan 'ceCloseChain' in reverse declaration order (newest first). Keep a
+     'CloseOpaque' step when its single level is needed. Keep a
+     'CloseTransparent' step (both its retained value slot and its equation
+     slot) when either of its two levels is needed. Add all free de Bruijn
+     levels of each kept step's type and body to the needed set.
+  3. Assign compact de Bruijn levels @0 .. M - 1@ to the kept steps in
+     declaration order, and re-index each kept step and the target expression
+     with 'reindexTy' and 'reindexExpr'.
+
+The kernel checks the pruned closed expression from scratch with 'I.elaborateE',
+'synthIn', and 'evalFinite', so pruning adds no trust.
+-}
+
+{- | Prune dead bindings from 'ceCloseChain' before closing an expression for
+evaluation. See Note [Dead-binding pruning before closed evaluation].
+-}
+pruneCloseChain :: [CloseStep] -> Expr -> ([CloseStep], Expr)
+pruneCloseChain stepsRev e =
+    let (totalDepth, indexedAsc) = assignLevels 0 (reverse stepsRev)
+        freeIn depth trav x acc =
+            runCollectIntSet
+                ( trav
+                    ( \c v ->
+                        CollectIntSet $ \s ->
+                            let !vi = natToInt v
+                             in if vi >= c
+                                    then
+                                        let !lvl = depth - 1 - (vi - c)
+                                         in if lvl >= 0 then IntSet.insert lvl s else s
+                                    else s
+                    )
+                    0
+                    x
+                )
+                acc
+        stepFree depth step acc = case step of
+            CloseOpaque a ex -> freeIn depth traverseVarsExpr ex (freeIn depth traverseVarsTy a acc)
+            CloseTransparent a ex -> freeIn depth traverseVarsExpr ex (freeIn depth traverseVarsTy a acc)
+        stepNeeded needed lvl step = case step of
+            CloseOpaque _ _ -> IntSet.member lvl needed
+            CloseTransparent _ _ -> IntSet.member lvl needed || IntSet.member (lvl + 1) needed
+        (_, keptAsc) =
+            foldl'
+                ( \(!needed, !kept) item@(lvl, _, step) ->
+                    if stepNeeded needed lvl step
+                        then (stepFree lvl step needed, item : kept)
+                        else (needed, kept)
+                )
+                (freeIn totalDepth traverseVarsExpr e IntSet.empty, [])
+                (reverse indexedAsc)
+     in if length keptAsc == length indexedAsc
+            then (stepsRev, e)
+            else
+                let remapVar oldDepth newDepth levelMap c v =
+                        let !vi = natToInt v
+                         in if vi < c
+                                then v
+                                else
+                                    let !oldLvl = oldDepth - 1 - (vi - c)
+                                     in case IntMap.lookup oldLvl levelMap of
+                                            Just newLvl -> toNat (c + (newDepth - 1 - newLvl))
+                                            Nothing -> v
+                    (finalDepth, finalMap, reindexedRev) =
+                        foldl'
+                            ( \(!newDepth, !levelMap, !accRev) (oldLvl, w, step) ->
+                                let f = remapVar oldLvl newDepth levelMap
+                                    step' = case step of
+                                        CloseOpaque a ex -> CloseOpaque (reindexTy f 0 a) (reindexExpr f 0 ex)
+                                        CloseTransparent a ex -> CloseTransparent (reindexTy f 0 a) (reindexExpr f 0 ex)
+                                    levelMap' = case step of
+                                        CloseOpaque _ _ -> IntMap.insert oldLvl newDepth levelMap
+                                        CloseTransparent _ _ ->
+                                            IntMap.insert (oldLvl + 1) (newDepth + 1) (IntMap.insert oldLvl newDepth levelMap)
+                                 in (newDepth + w, levelMap', step' : accRev)
+                            )
+                            (0, IntMap.empty, [])
+                            keptAsc
+                    e' = reindexExpr (remapVar totalDepth finalDepth finalMap) 0 e
+                 in (reindexedRev, e')
+  where
+    stepWidth (CloseOpaque _ _) = 1
+    stepWidth (CloseTransparent _ _) = 2
+    assignLevels !depth [] = (depth, [])
+    assignLevels !depth (s : ss) =
+        let !w = stepWidth s
+            (tot, rest) = assignLevels (depth + w) ss
+         in (tot, (depth, w, s) : rest)
+
 -- | Evaluate a closed datatype expression by closing it over the stored bodies in 'CheckedEnv'.
 evalInCheckedEnv :: CheckedEnv -> Ty -> Expr -> Maybe String
 evalInCheckedEnv env ty e
@@ -183,7 +291,8 @@ evalInCheckedEnv env ty e
     wrapStep body (CloseTransparent a ex) =
         ECoApp (EApp (ELamR Specified a (ECoLam (TVar Zero) (shiftTy Zero (reflect ex)) body)) ex) (CoRefl (reflect ex))
     evalClosed steps =
-        let closed = foldl wrapStep e steps
+        let (prunedSteps, prunedExpr) = pruneCloseChain steps e
+            closed = foldl wrapStep prunedExpr prunedSteps
          in case ceScope env of
                 EnvScope _ sig _ ws cr _ -> case I.elaborateE Zero Zero closed of
                     Just (I.ImageE (Is term) Refl) -> case synthIn sig cr IC.Empty term of
