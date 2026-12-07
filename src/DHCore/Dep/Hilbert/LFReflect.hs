@@ -76,10 +76,9 @@ import DHCore.Dep.Hilbert.LFDagSyntax (
     checkLFDagSteps (..),
     checkLFDagTarget (..),
     dagAppSpineAcc (..),
-    dagFamSize (..),
-    doubleNat (..),
     entryToDagObj (..),
     eqDagFam (..),
+    eqDagFuel (..),
     liftFam (..),
     unfoldObj (..),
  )
@@ -2722,7 +2721,7 @@ reflectLFDag sig dag j eq = case reveal (checkLFDagSteps (coreSig sig) Zero [] d
                 Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
                 Reveal (Just expFam) eqL -> case eqL of
                     Refl ->
-                        let fuel = Succ (plus (doubleNat (Succ m)) (plus (dagFamSize got) (dagFamSize expFam)))
+                        let fuel = eqDagFuel (Succ m) got expFam
                             ta = reflectedTapeAcyclic rt
                          in case eqDagFamSound fuel (Succ m) (MkDagSlot eLast got : rest) got expFam ta eq of
                                 eqUnf ->

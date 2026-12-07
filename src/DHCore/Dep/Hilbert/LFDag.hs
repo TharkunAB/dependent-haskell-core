@@ -21,6 +21,7 @@ Note [Flat DAG LF vs MM0] in "DHCore.Dep.Hilbert.LFDagSyntax".
 -}
 module DHCore.Dep.Hilbert.LFDag (
     -- * Acyclicity and specification unfolding lemmas
+    LEInc (..),
     DRefsBelow (..),
     FamRefsBelow (..),
     TapeAcyclic (..),
@@ -32,9 +33,12 @@ module DHCore.Dep.Hilbert.LFDag (
     lookupDagLT,
     substDRefAboveObj,
     substDRefAboveFam,
+    substDRefAboveObjInc,
+    substDRefAboveFamInc,
     unfoldLiftObj,
     unfoldLiftFam,
     unfoldObjCon,
+    unfoldObjVar,
     unfoldObjApp,
     unfoldFamCon,
     unfoldFamPi,
@@ -42,6 +46,7 @@ module DHCore.Dep.Hilbert.LFDag (
     unfoldLookupObj,
     unfoldSubstDagObj,
     unfoldSubstDagFam,
+    ltNotEq,
     eqDagObjSound,
     eqDagFamSound,
     eqNatRefl,
@@ -85,6 +90,7 @@ import DHCore.Dep.Hilbert.LFDagSyntax (
     DagFam (..),
     DagObj (..),
     DagSlot (..),
+    EqTask (..),
     LFDag,
     LFDagEntry (..),
     binNatBitLen (..),
@@ -134,11 +140,14 @@ import DHCore.Dep.Hilbert.LFDagSyntax (
     encodeLFDagBits (..),
     encodeNatListAcc (..),
     entryToDagObj (..),
+    eqDagCont (..),
+    eqDagExpandL (..),
+    eqDagExpandR (..),
     eqDagFam (..),
+    eqDagFuel (..),
     eqDagObj (..),
-    eqDagObjExpandL (..),
-    eqDagObjExpandR (..),
-    eqDagObjRef (..),
+    eqDagRef (..),
+    eqDagTasks (..),
     expandDagRef (..),
     lfDagBitLen (..),
     liftFam (..),
@@ -249,6 +258,31 @@ weakenFRB _ FRBCon = FRBCon
 weakenFRB le (FRBPi a b) = FRBPi (weakenFRB le a) (weakenFRB le b)
 weakenFRB le (FRBApp a m) = FRBApp (weakenFRB le a) (weakenDRB le m)
 
+-- | Right-incrementable @<=@ witness ('LEIncStep' is O(1) without traversing @LE@).
+type LEInc :: Nat -> Nat -> Type
+data LEInc a b where
+    LEIncRefl :: LEInc a a
+    LEIncStep :: LEInc a b -> LEInc a (Succ b)
+
+leIncToLE :: foreach (a :: Nat) (b :: Nat) -> LEInc a b -> LE a b
+leIncToLE a _ LEIncRefl = leRefl a
+leIncToLE a (Succ b) (LEIncStep le) = leSuccR (leIncToLE a b le)
+
+ltLEIncAbsurd :: forall r. foreach (a :: Nat) (b :: Nat) -> LTNat a b -> LEInc b a -> r
+ltLEIncAbsurd a b lt le = case eqNatRefl a of
+    eqT -> case eqNatLTFalse a a (leTrans lt (leIncToLE b a le)) of
+        eqF -> case eqT of Refl -> case eqF of {}
+
+eqNatLTInc ::
+    foreach (r :: Nat) (i :: Nat) (k :: Nat) ->
+    LTNat r i ->
+    LEInc i k ->
+    eqNat r k :~: False
+eqNatLTInc r i k lt le = case reveal (eqNat r k) of
+    Reveal False eqB -> eqB
+    Reveal True eqB -> case eqNatSound r k eqB of
+        Refl -> ltLEIncAbsurd r i lt le
+
 -- | Any successful 'lookupDag' yields an index strictly below @n@.
 lookupDagLT ::
     foreach (n :: Nat) (i :: Nat) (tape :: List DagSlot) (slot :: DagSlot) ->
@@ -256,11 +290,11 @@ lookupDagLT ::
     LTNat i n
 lookupDagLT _ _ [] _ eq = case eq of {}
 lookupDagLT Zero _ (_ : _) _ eq = case eq of {}
-lookupDagLT (Succ n) i (s : rest) slot eq = case reveal (eqNat i n) of
+lookupDagLT (Succ n) i (_ : rest) slot eq = case reveal (eqNat i n) of
     Reveal True eqB -> case eqB of
         Refl -> case eqNatSound i n eqB of Refl -> leRefl (Succ n)
     Reveal False eqB -> case eqB of
-        Refl -> leTrans (lookupDagLT n i rest slot eq) (leSuccR (leRefl n))
+        Refl -> leSuccR (lookupDagLT n i rest slot eq)
 
 -- | Substituting a 'DRef' at or above bound @n@ leaves any 'DRefsBelow n' object unchanged.
 substDRefAboveObj ::
@@ -269,8 +303,12 @@ substDRefAboveObj ::
     DRefsBelow n obj ->
     substDRefObj m rep obj :~: obj
 substDRefAboveObj _ _ _ (DVar _) _ DRBVar = Refl
-substDRefAboveObj _ m _ (DRef i) le (DRBRef lt) =
-    case eqNatLTFalse i m (leTrans lt le) of Refl -> Refl
+substDRefAboveObj _ m _ (DRef i) le (DRBRef lt) = case reveal (eqNat i m) of
+    Reveal False eqB -> case eqB of Refl -> Refl
+    Reveal True eqB -> case eqNatSound i m eqB of
+        Refl -> case eqNatRefl i of
+            eqT -> case eqNatLTFalse i i (leTrans lt le) of
+                eqF -> case eqT of Refl -> case eqF of {}
 substDRefAboveObj _ _ _ (DCon _) _ DRBCon = Refl
 substDRefAboveObj n m rep (DApp f a) le (DRBApp df da) =
     case substDRefAboveObj n m rep f le df of
@@ -289,6 +327,34 @@ substDRefAboveFam n m rep (DFPi a b) le (FRBPi da db) =
 substDRefAboveFam n m rep (DFApp a obj) le (FRBApp da dm) =
     case substDRefAboveFam n m rep a le da of
         Refl -> case substDRefAboveObj n m rep obj le dm of Refl -> Refl
+
+-- | Zero-allocation 'LEInc' version of 'substDRefAboveObj'.
+substDRefAboveObjInc ::
+    foreach (n :: Nat) (m :: Nat) (rep :: DagObj) (obj :: DagObj) ->
+    LEInc n m ->
+    DRefsBelow n obj ->
+    substDRefObj m rep obj :~: obj
+substDRefAboveObjInc _ _ _ (DVar _) _ DRBVar = Refl
+substDRefAboveObjInc n m _ (DRef r) le (DRBRef lt) =
+    case eqNatLTInc r n m lt le of Refl -> Refl
+substDRefAboveObjInc _ _ _ (DCon _) _ DRBCon = Refl
+substDRefAboveObjInc n m rep (DApp f a) le (DRBApp df da) =
+    case substDRefAboveObjInc n m rep f le df of
+        Refl -> case substDRefAboveObjInc n m rep a le da of Refl -> Refl
+
+-- | Zero-allocation 'LEInc' version of 'substDRefAboveFam'.
+substDRefAboveFamInc ::
+    foreach (n :: Nat) (m :: Nat) (rep :: DagObj) (fam :: DagFam) ->
+    LEInc n m ->
+    FamRefsBelow n fam ->
+    substDRefFam m rep fam :~: fam
+substDRefAboveFamInc _ _ _ (DFCon _) _ FRBCon = Refl
+substDRefAboveFamInc n m rep (DFPi a b) le (FRBPi da db) =
+    case substDRefAboveFamInc n m rep a le da of
+        Refl -> case substDRefAboveFamInc n m rep b le db of Refl -> Refl
+substDRefAboveFamInc n m rep (DFApp a obj) le (FRBApp da dm) =
+    case substDRefAboveFamInc n m rep a le da of
+        Refl -> case substDRefAboveObjInc n m rep obj le dm of Refl -> Refl
 
 -- | Any object lifted from a plain 'LFObj' has zero 'DRef's (hence 'DRefsBelow Zero').
 liftObjZeroRefs ::
@@ -425,56 +491,44 @@ unfoldFamApp Zero (_ : _) _ _ = Refl
 unfoldFamApp (Succ n) (MkDagSlot entry _ : rest) a m =
     unfoldFamApp n rest (substDRefFam n (entryToDagObj entry) a) (substDRefObj n (entryToDagObj entry) m)
 
--- | Key acyclicity lemma: looking up node @i@ yields an entry with the exact same unfolding as @DRef i@.
+type UnfoldLookupRes :: Nat -> Nat -> List DagSlot -> LFDagEntry -> Type
+data UnfoldLookupRes n i tape entry where
+    MkUnfoldLookupRes ::
+        DRefsBelow i (entryToDagObj entry) ->
+        LEInc i n ->
+        (unfoldObj n tape (DRef i) :~: unfoldObj n tape (entryToDagObj entry)) ->
+        UnfoldLookupRes n i tape entry
+
+unfoldLookupObjGo ::
+    foreach (n :: Nat) (i :: Nat) (tape :: List DagSlot) (entry :: LFDagEntry) (fam :: DagFam) ->
+    TapeAcyclic n tape ->
+    lookupDag n i tape :~: Just (MkDagSlot entry fam) ->
+    UnfoldLookupRes n i tape entry
+unfoldLookupObjGo Zero _ _ _ _ TANil eq = case eq of {}
+unfoldLookupObjGo (Succ n) i tape entry fam ta eq = case ta of
+    TACons drb0 taRest -> case tape of
+        s0 : rest -> case s0 of
+            MkDagSlot e0 _ -> case reveal (eqNat i n) of
+                Reveal True eqB -> case eqB of
+                    Refl -> case eqNatSound i n eqB of
+                        Refl -> case eq of
+                            Refl ->
+                                case substDRefAboveObjInc n n (entryToDagObj entry) (entryToDagObj entry) LEIncRefl drb0 of
+                                    Refl -> MkUnfoldLookupRes drb0 (LEIncStep LEIncRefl) Refl
+                Reveal False eqB -> case eqB of
+                    Refl -> case unfoldLookupObjGo n i rest entry fam taRest eq of
+                        MkUnfoldLookupRes drbI leIN eqRec ->
+                            case substDRefAboveObjInc i n (entryToDagObj e0) (entryToDagObj entry) leIN drbI of
+                                Refl -> MkUnfoldLookupRes drbI (LEIncStep leIN) eqRec
+
+-- | Key acyclicity lemma: looking up node @i@ yields an entry with the exact same unfolding as @DRef i@ (single linear pass).
 unfoldLookupObj ::
     foreach (n :: Nat) (i :: Nat) (tape :: List DagSlot) (entry :: LFDagEntry) (fam :: DagFam) ->
     TapeAcyclic n tape ->
     lookupDag n i tape :~: Just (MkDagSlot entry fam) ->
     unfoldObj n tape (DRef i) :~: unfoldObj n tape (entryToDagObj entry)
-unfoldLookupObj Zero _ _ _ _ TANil eq = case eq of {}
-unfoldLookupObj (Succ n) i tape entry fam ta eq = case ta of
-    TACons drb0 taRest -> case tape of
-        s0 : rest -> case s0 of
-            MkDagSlot e0 _ -> case reveal (eqNat i n) of
-                Reveal True eqB -> case eqB of
-                    Refl -> case eq of
-                        Refl -> case substDRefAboveObj n n (entryToDagObj entry) (entryToDagObj entry) (leRefl n) drb0 of
-                            Refl -> Refl
-                Reveal False eqB -> case eqB of
-                    Refl -> unfoldLookupObjTail n i e0 rest entry fam taRest eq
-
--- | Extract 'DRefsBelow n' for any entry found in an acyclic tape of length @n@.
-lookupAcyclicN ::
-    foreach (n :: Nat) (i :: Nat) (tape :: List DagSlot) (entry :: LFDagEntry) (fam :: DagFam) ->
-    TapeAcyclic n tape ->
-    lookupDag n i tape :~: Just (MkDagSlot entry fam) ->
-    DRefsBelow n (entryToDagObj entry)
-lookupAcyclicN Zero _ _ _ _ TANil eq = case eq of {}
-lookupAcyclicN (Succ n) i tape entry fam ta eq = case ta of
-    TACons drb0 taRest -> case tape of
-        s0 : rest -> case s0 of
-            MkDagSlot _ _ -> case reveal (eqNat i n) of
-                Reveal True eqB -> case eqB of
-                    Refl -> case eq of
-                        Refl -> weakenDRB (leSuccR (leRefl n)) drb0
-                Reveal False eqB -> case eqB of
-                    Refl -> weakenDRB (leSuccR (leRefl n)) (lookupAcyclicN n i rest entry fam taRest eq)
-
-lookupAcyclic ::
-    foreach (n :: Nat) (i :: Nat) (tape :: List DagSlot) (entry :: LFDagEntry) (fam :: DagFam) ->
-    TapeAcyclic n tape ->
-    lookupDag n i tape :~: Just (MkDagSlot entry fam) ->
-    DRefsBelow n (entryToDagObj entry)
-lookupAcyclic = lookupAcyclicN
-
-unfoldLookupObjTail ::
-    foreach (n :: Nat) (i :: Nat) (e0 :: LFDagEntry) (rest :: List DagSlot) (entry :: LFDagEntry) (fam :: DagFam) ->
-    TapeAcyclic n rest ->
-    lookupDag n i rest :~: Just (MkDagSlot entry fam) ->
-    unfoldObj n rest (DRef i) :~: unfoldObj n rest (substDRefObj n (entryToDagObj e0) (entryToDagObj entry))
-unfoldLookupObjTail n i e0 rest entry fam taRest eq =
-    case substDRefAboveObj n n (entryToDagObj e0) (entryToDagObj entry) (leRefl n) (lookupAcyclicN n i rest entry fam taRest eq) of
-        Refl -> unfoldLookupObj n i rest entry fam taRest eq
+unfoldLookupObj n i tape entry fam ta eq = case unfoldLookupObjGo n i tape entry fam ta eq of
+    MkUnfoldLookupRes _ _ eqRes -> eqRes
 
 -- | Every 'entryToDagObj' has zero local 'DVar's, so shifting/substituting local vars leaves it unchanged.
 noDVarEntry :: foreach (c :: Nat) (acc :: DagObj) (args :: List Nat) -> (shiftDagObj c acc :~: acc) -> shiftDagObj c (dagAppSpineAcc acc args) :~: dagAppSpineAcc acc args
@@ -650,58 +704,119 @@ unfoldSubstDagFam (Succ n) (MkDagSlot entry _ : rest) c u fam (TACons drbE taRes
                 (substDRefBelowObj n (entryToDagObj entry) u drbE dru)
                 (substDRefBelowFam n (entryToDagObj entry) fam drbE frb)
 
+-- | Proof witness that every pending 'EqTask' holds under specification unfolding.
+type AllUnfoldEq :: Nat -> List DagSlot -> List EqTask -> Type
+data AllUnfoldEq n tape ts where
+    AUENil :: AllUnfoldEq n tape []
+    AUEObj :: unfoldObj n tape o1 :~: unfoldObj n tape o2 -> AllUnfoldEq n tape rest -> AllUnfoldEq n tape (EqObj o1 o2 : rest)
+    AUEFam :: unfoldFam n tape f1 :~: unfoldFam n tape f2 -> AllUnfoldEq n tape rest -> AllUnfoldEq n tape (EqFam f1 f2 : rest)
+
+-- | Single-pass linear soundness of the worklist equality checker 'eqDagTasks'.
+eqDagTasksSound ::
+    foreach (fuel :: Nat) (n :: Nat) (tape :: List DagSlot) (ts :: List EqTask) ->
+    TapeAcyclic n tape ->
+    eqDagTasks fuel n tape ts :~: True ->
+    AllUnfoldEq n tape ts
+eqDagTasksSound _ _ _ [] _ _ = AUENil
+eqDagTasksSound Zero _ _ (_ : _) _ eq = case eq of {}
+eqDagTasksSound (Succ fuel) n tape (EqObj (DVar x) (DVar y) : rest) ta eq = case reveal (eqNat x y) of
+    Reveal False eqB -> case eqB of Refl -> case eq of {}
+    Reveal True eqB -> case eqB of
+        Refl -> case eqNatSound x y eqB of
+            Refl -> AUEObj Refl (eqDagTasksSound fuel n tape rest ta eq)
+eqDagTasksSound (Succ fuel) n tape (EqObj (DCon x) (DCon y) : rest) ta eq = case reveal (eqNat x y) of
+    Reveal False eqB -> case eqB of Refl -> case eq of {}
+    Reveal True eqB -> case eqB of
+        Refl -> case eqNatSound x y eqB of
+            Refl -> AUEObj Refl (eqDagTasksSound fuel n tape rest ta eq)
+eqDagTasksSound (Succ fuel) n tape (EqObj (DRef i) (DRef j) : rest) ta eq = case reveal (eqNat i j) of
+    Reveal True eqB -> case eqB of
+        Refl -> case eqNatSound i j eqB of
+            Refl -> AUEObj Refl (eqDagTasksSound fuel n tape rest ta eq)
+    Reveal False eqB -> case eqB of
+        Refl -> case reveal (lookupDag n i tape) of
+            Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
+            Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
+                Refl -> case eqDagTasksSound fuel n tape (EqObj (entryToDagObj entry) (DRef j) : rest) ta eq of
+                    AUEObj eqHead restEq -> case unfoldLookupObj n i tape entry fam ta eqL of
+                        Refl -> AUEObj eqHead restEq
+eqDagTasksSound (Succ fuel) n tape (EqObj (DRef i) (DCon c) : rest) ta eq = case reveal (lookupDag n i tape) of
+    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
+    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
+        Refl -> case eqDagTasksSound fuel n tape (EqObj (entryToDagObj entry) (DCon c) : rest) ta eq of
+            AUEObj eqHead restEq -> case unfoldLookupObj n i tape entry fam ta eqL of
+                Refl -> AUEObj eqHead restEq
+eqDagTasksSound (Succ fuel) n tape (EqObj (DRef i) (DApp f a) : rest) ta eq = case reveal (lookupDag n i tape) of
+    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
+    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
+        Refl -> case eqDagTasksSound fuel n tape (EqObj (entryToDagObj entry) (DApp f a) : rest) ta eq of
+            AUEObj eqHead restEq -> case unfoldLookupObj n i tape entry fam ta eqL of
+                Refl -> AUEObj eqHead restEq
+eqDagTasksSound (Succ _) _ _ (EqObj (DRef _) (DVar _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ fuel) n tape (EqObj (DCon c) (DRef j) : rest) ta eq = case reveal (lookupDag n j tape) of
+    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
+    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
+        Refl -> case eqDagTasksSound fuel n tape (EqObj (DCon c) (entryToDagObj entry) : rest) ta eq of
+            AUEObj eqHead restEq -> case unfoldLookupObj n j tape entry fam ta eqL of
+                Refl -> AUEObj eqHead restEq
+eqDagTasksSound (Succ fuel) n tape (EqObj (DApp f a) (DRef j) : rest) ta eq = case reveal (lookupDag n j tape) of
+    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
+    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
+        Refl -> case eqDagTasksSound fuel n tape (EqObj (DApp f a) (entryToDagObj entry) : rest) ta eq of
+            AUEObj eqHead restEq -> case unfoldLookupObj n j tape entry fam ta eqL of
+                Refl -> AUEObj eqHead restEq
+eqDagTasksSound (Succ _) _ _ (EqObj (DVar _) (DRef _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ fuel) n tape (EqObj (DApp f1 a1) (DApp f2 a2) : rest) ta eq =
+    case eqDagTasksSound fuel n tape (EqObj f1 f2 : EqObj a1 a2 : rest) ta eq of
+        AUEObj eqF (AUEObj eqA restEq) ->
+            case unfoldObjApp n tape f1 a1 of
+                Refl -> case unfoldObjApp n tape f2 a2 of
+                    Refl -> case eqF of
+                        Refl -> case eqA of
+                            Refl -> AUEObj Refl restEq
+eqDagTasksSound (Succ _) _ _ (EqObj (DVar _) (DCon _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqObj (DVar _) (DApp _ _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqObj (DCon _) (DVar _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqObj (DCon _) (DApp _ _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqObj (DApp _ _) (DVar _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqObj (DApp _ _) (DCon _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ fuel) n tape (EqFam (DFCon x) (DFCon y) : rest) ta eq = case reveal (eqNat x y) of
+    Reveal False eqB -> case eqB of Refl -> case eq of {}
+    Reveal True eqB -> case eqB of
+        Refl -> case eqNatSound x y eqB of
+            Refl -> AUEFam Refl (eqDagTasksSound fuel n tape rest ta eq)
+eqDagTasksSound (Succ fuel) n tape (EqFam (DFPi a1 b1) (DFPi a2 b2) : rest) ta eq =
+    case eqDagTasksSound fuel n tape (EqFam a1 a2 : EqFam b1 b2 : rest) ta eq of
+        AUEFam eqA (AUEFam eqB restEq) ->
+            case unfoldFamPi n tape a1 b1 of
+                Refl -> case unfoldFamPi n tape a2 b2 of
+                    Refl -> case eqA of
+                        Refl -> case eqB of
+                            Refl -> AUEFam Refl restEq
+eqDagTasksSound (Succ fuel) n tape (EqFam (DFApp a1 m1) (DFApp a2 m2) : rest) ta eq =
+    case eqDagTasksSound fuel n tape (EqFam a1 a2 : EqObj m1 m2 : rest) ta eq of
+        AUEFam eqA (AUEObj eqM restEq) ->
+            case unfoldFamApp n tape a1 m1 of
+                Refl -> case unfoldFamApp n tape a2 m2 of
+                    Refl -> case eqA of
+                        Refl -> case eqM of
+                            Refl -> AUEFam Refl restEq
+eqDagTasksSound (Succ _) _ _ (EqFam (DFCon _) (DFPi _ _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqFam (DFCon _) (DFApp _ _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqFam (DFPi _ _) (DFCon _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqFam (DFPi _ _) (DFApp _ _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqFam (DFApp _ _) (DFCon _) : _) _ eq = case eq of {}
+eqDagTasksSound (Succ _) _ _ (EqFam (DFApp _ _) (DFPi _ _) : _) _ eq = case eq of {}
+
 -- | Soundness of DAG-aware 'eqDagObj' against specification unfolding 'unfoldObj'.
 eqDagObjSound ::
     foreach (fuel :: Nat) (n :: Nat) (tape :: List DagSlot) (o1 :: DagObj) (o2 :: DagObj) ->
     TapeAcyclic n tape ->
     eqDagObj fuel n tape o1 o2 :~: True ->
     unfoldObj n tape o1 :~: unfoldObj n tape o2
-eqDagObjSound Zero _ _ _ _ _ eq = case eq of {}
-eqDagObjSound (Succ _) n tape (DVar x) (DVar y) _ eq = case eqNatSound x y eq of Refl -> Refl
-eqDagObjSound (Succ _) n tape (DCon x) (DCon y) _ eq = case eqNatSound x y eq of Refl -> Refl
-eqDagObjSound (Succ fuel) n tape (DRef i) (DRef j) ta eq = case reveal (eqNat i j) of
-    Reveal True eqB -> case eqNatSound i j eqB of Refl -> Refl
-    Reveal False eqB -> case eqB of
-        Refl -> case reveal (lookupDag n i tape) of
-            Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-            Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
-                Refl -> case unfoldLookupObj n i tape entry fam ta eqL of
-                    Refl -> eqDagObjSound fuel n tape (entryToDagObj entry) (DRef j) ta eq
-eqDagObjSound (Succ fuel) n tape (DRef i) o2@(DCon _) ta eq = case reveal (lookupDag n i tape) of
-    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
-        Refl -> case unfoldLookupObj n i tape entry fam ta eqL of
-            Refl -> eqDagObjSound fuel n tape (entryToDagObj entry) o2 ta eq
-eqDagObjSound (Succ fuel) n tape (DRef i) o2@(DApp _ _) ta eq = case reveal (lookupDag n i tape) of
-    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
-        Refl -> case unfoldLookupObj n i tape entry fam ta eqL of
-            Refl -> eqDagObjSound fuel n tape (entryToDagObj entry) o2 ta eq
-eqDagObjSound (Succ _) _ _ (DRef _) (DVar _) _ eq = case eq of {}
-eqDagObjSound (Succ fuel) n tape o1@(DCon _) (DRef j) ta eq = case reveal (lookupDag n j tape) of
-    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
-        Refl -> case unfoldLookupObj n j tape entry fam ta eqL of
-            Refl -> eqDagObjSound fuel n tape o1 (entryToDagObj entry) ta eq
-eqDagObjSound (Succ fuel) n tape o1@(DApp _ _) (DRef j) ta eq = case reveal (lookupDag n j tape) of
-    Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
-    Reveal (Just (MkDagSlot entry fam)) eqL -> case eqL of
-        Refl -> case unfoldLookupObj n j tape entry fam ta eqL of
-            Refl -> eqDagObjSound fuel n tape o1 (entryToDagObj entry) ta eq
-eqDagObjSound (Succ _) _ _ (DVar _) (DRef _) _ eq = case eq of {}
-eqDagObjSound (Succ fuel) n tape (DApp f1 a1) (DApp f2 a2) ta eq =
-    case andBoolSound (eqDagObj fuel n tape f1 f2) (eqDagObj fuel n tape a1 a2) eq of
-        (eqF, eqA) ->
-            case unfoldObjApp n tape f1 a1 of
-                Refl -> case unfoldObjApp n tape f2 a2 of
-                    Refl -> case eqDagObjSound fuel n tape f1 f2 ta eqF of
-                        Refl -> case eqDagObjSound fuel n tape a1 a2 ta eqA of Refl -> Refl
-eqDagObjSound (Succ _) _ _ (DVar _) (DCon _) _ eq = case eq of {}
-eqDagObjSound (Succ _) _ _ (DVar _) (DApp _ _) _ eq = case eq of {}
-eqDagObjSound (Succ _) _ _ (DCon _) (DVar _) _ eq = case eq of {}
-eqDagObjSound (Succ _) _ _ (DCon _) (DApp _ _) _ eq = case eq of {}
-eqDagObjSound (Succ _) _ _ (DApp _ _) (DVar _) _ eq = case eq of {}
-eqDagObjSound (Succ _) _ _ (DApp _ _) (DCon _) _ eq = case eq of {}
+eqDagObjSound fuel n tape o1 o2 ta eq =
+    case eqDagTasksSound fuel n tape [EqObj o1 o2] ta eq of
+        AUEObj eqO AUENil -> eqO
 
 -- | Soundness of DAG-aware 'eqDagFam' against specification unfolding 'unfoldFam'.
 eqDagFamSound ::
@@ -709,29 +824,9 @@ eqDagFamSound ::
     TapeAcyclic n tape ->
     eqDagFam fuel n tape f1 f2 :~: True ->
     unfoldFam n tape f1 :~: unfoldFam n tape f2
-eqDagFamSound Zero _ _ _ _ _ eq = case eq of {}
-eqDagFamSound (Succ _) n tape (DFCon x) (DFCon y) _ eq = case eqNatSound x y eq of
-    Refl -> Refl
-eqDagFamSound (Succ fuel) n tape (DFPi a1 b1) (DFPi a2 b2) ta eq =
-    case andBoolSound (eqDagFam fuel n tape a1 a2) (eqDagFam fuel n tape b1 b2) eq of
-        (eqA, eqB) ->
-            case unfoldFamPi n tape a1 b1 of
-                Refl -> case unfoldFamPi n tape a2 b2 of
-                    Refl -> case eqDagFamSound fuel n tape a1 a2 ta eqA of
-                        Refl -> case eqDagFamSound fuel n tape b1 b2 ta eqB of Refl -> Refl
-eqDagFamSound (Succ fuel) n tape (DFApp a1 m1) (DFApp a2 m2) ta eq =
-    case andBoolSound (eqDagFam fuel n tape a1 a2) (eqDagObj fuel n tape m1 m2) eq of
-        (eqA, eqM) ->
-            case unfoldFamApp n tape a1 m1 of
-                Refl -> case unfoldFamApp n tape a2 m2 of
-                    Refl -> case eqDagFamSound fuel n tape a1 a2 ta eqA of
-                        Refl -> case eqDagObjSound fuel n tape m1 m2 ta eqM of Refl -> Refl
-eqDagFamSound (Succ _) _ _ (DFCon _) (DFPi _ _) _ eq = case eq of {}
-eqDagFamSound (Succ _) _ _ (DFCon _) (DFApp _ _) _ eq = case eq of {}
-eqDagFamSound (Succ _) _ _ (DFPi _ _) (DFCon _) _ eq = case eq of {}
-eqDagFamSound (Succ _) _ _ (DFPi _ _) (DFApp _ _) _ eq = case eq of {}
-eqDagFamSound (Succ _) _ _ (DFApp _ _) (DFCon _) _ eq = case eq of {}
-eqDagFamSound (Succ _) _ _ (DFApp _ _) (DFPi _ _) _ eq = case eq of {}
+eqDagFamSound fuel n tape f1 f2 ta eq =
+    case eqDagTasksSound fuel n tape [EqFam f1 f2] ta eq of
+        AUEFam eqF AUENil -> eqF
 
 --------------------------------------------------------------------------------
 -- Part 2: Verified DAG tape and soundness into declarative Edinburgh LF
@@ -836,7 +931,7 @@ checkDagArgsSound sig n tape headObj (DFPi dom cod) (i : rest) outFam vt drb (FR
                         outFam
                         eI
                         tyI
-                        (eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dom)))) n tape tyI dom)
+                        (eqDagFam (eqDagFuel n tyI dom) n tape tyI dom)
                         vt
                         drb
                         frbCod
@@ -852,14 +947,14 @@ checkDagArgsEqSound ::
     FamRefsBelow n cod ->
     HasLFType sig [] (unfoldObj n tape headObj) (unfoldFam n tape (DFPi dom cod)) ->
     lookupDag n i tape :~: Just (MkDagSlot eI tyI) ->
-    eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dom)))) n tape tyI dom :~: ok ->
+    eqDagFam (eqDagFuel n tyI dom) n tape tyI dom :~: ok ->
     checkDagArgsCheck n tape cod i rest ok :~: Just outFam ->
     CheckedSpineRes sig n tape (dagAppSpineAcc headObj (i : rest)) outFam
 checkDagArgsEqSound _ _ _ _ _ _ _ _ _ _ _ False _ _ _ _ _ _ eq = case eq of {}
 checkDagArgsEqSound sig n tape headObj dom cod i rest outFam eI tyI True vt drb frbCod ht eqL eqEq eq =
     let ta = validTapeAcyclic vt
      in case lookupValidDag sig n i tape eI tyI vt eqL of
-            (_, htI) -> case eqDagFamSound (Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dom)))) n tape tyI dom ta eqEq of
+            (_, htI) -> case eqDagFamSound (eqDagFuel n tyI dom) n tape tyI dom ta eqEq of
                 Refl ->
                     let ltI = lookupDagLT n i tape (MkDagSlot eI tyI) eqL
                         drbRef = DRBRef ltI
@@ -996,7 +1091,7 @@ checkLFDagToLF sig dag target eq = case reveal (checkLFDagSteps sig Zero [] dag)
                 Reveal Nothing eqL -> case eqL of Refl -> case eq of {}
                 Reveal (Just expFam) eqL -> case eqL of
                     Refl ->
-                        let fuel = Succ (plus (doubleNat (Succ m)) (plus (dagFamSize got) (dagFamSize expFam)))
+                        let fuel = eqDagFuel (Succ m) got expFam
                             ta = validTapeAcyclic vt
                          in case eqDagFamSound fuel (Succ m) (MkDagSlot eLast got : rest) got expFam ta eq of
                                 eqUnf ->

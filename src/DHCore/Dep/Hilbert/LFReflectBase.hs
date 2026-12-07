@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
@@ -199,7 +200,7 @@ module DHCore.Dep.Hilbert.LFReflectBase (
     popAltTy,
 ) where
 
-import DHCore.Arith (LE (..), leSuccR)
+import DHCore.Arith (LTNat)
 import DHCore.Dep.EraseThm.CallByNeed (plusZeroR)
 import DHCore.Dep.Fresh (
     freshBoth (..),
@@ -213,15 +214,19 @@ import DHCore.Dep.Fresh (
 import DHCore.Dep.Hilbert.LFDag (
     DRefsBelow (..),
     FamRefsBelow (..),
+    LEInc (..),
     TapeAcyclic (..),
     eqDagFamSound,
     lookupDagLT,
+    ltNotEq,
     substDRBFam,
-    substDRefAboveFam,
+    substDRefAboveFamInc,
+    unfoldFamApp,
+    unfoldFamCon,
     unfoldFamPi,
     unfoldObjApp,
-    unfoldSubstDagFam,
-    weakenFRB,
+    unfoldObjCon,
+    unfoldObjVar,
  )
 import DHCore.Dep.Hilbert.LFDagSyntax (
     DagFam (..),
@@ -231,14 +236,14 @@ import DHCore.Dep.Hilbert.LFDagSyntax (
     checkDagArgs (..),
     checkDagArgsCheck (..),
     dagAppSpineAcc (..),
-    dagFamSize (..),
-    doubleNat (..),
     entryToDagObj (..),
     eqDagFam (..),
+    eqDagFuel (..),
     liftFam (..),
     liftObj (..),
     lookupDag (..),
     substDagFam (..),
+    substDagObj (..),
     unfoldFam (..),
     unfoldObj (..),
  )
@@ -330,6 +335,7 @@ import DHCore.Dep.Hilbert.LFSyntax (
     substFam (..),
     substObj (..),
  )
+import DHCore.Dep.Hilbert.Syntax (orBool (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (
     Con (..),
@@ -422,7 +428,7 @@ import DHCore.Dep.Typing (
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
-import Data.Nat.Order.Dependent (Neq (..), leRefl)
+import Data.Nat.Order.Dependent (Neq (..))
 import Data.Type.Equality (sym, (:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -501,15 +507,6 @@ data FOFam fam where
     FOFPi :: FOFam a -> FOFam b -> FOFam (LFPi a b)
     FOFApp :: FOFam a -> FOObj m -> FOFam (LFApp a m)
 
-closedToFO :: ClosedObj m -> FOObj m
-closedToFO COCon = FOCon
-closedToFO (COApp cf ca) = FOApp (closedToFO cf) (closedToFO ca)
-
-shiftFOObj :: foreach (c :: Nat) (m :: LFObj) -> FOObj m -> FOObj (shiftObj c m)
-shiftFOObj _ (LOVar _) FOVar = FOVar
-shiftFOObj _ (LOCon _) FOCon = FOCon
-shiftFOObj c (LOApp f a) (FOApp ff fa) = FOApp (shiftFOObj c f ff) (shiftFOObj c a fa)
-
 liftObjFO :: foreach (m :: LFObj) (dm :: DagObj) -> liftObj m :~: Just dm -> FOObj m
 liftObjFO (LOVar _) _ _ = FOVar
 liftObjFO (LOCon _) _ _ = FOCon
@@ -544,39 +541,78 @@ shiftClosedObj c (LOApp f a) (COApp cf ca) =
     case shiftClosedObj c f cf of
         Refl -> case shiftClosedObj c a ca of Refl -> Refl
 
-thickShiftVar :: foreach (c :: Nat) (x :: Nat) -> thick c (shiftVar c x) :~: Just x
-thickShiftVar Zero _ = Refl
-thickShiftVar (Succ _) Zero = Refl
-thickShiftVar (Succ c) (Succ x) = case thickShiftVar c x of Refl -> Refl
+-- | Erased-argument shifting identity on closed 'LFObj' (zero runtime term args).
+shiftClosedObjErased :: forall (c :: Nat) (m :: LFObj). ClosedObj m -> shiftObj c m :~: m
+shiftClosedObjErased COCon = Refl
+shiftClosedObjErased (COApp cf ca) =
+    case shiftClosedObjErased @c cf of
+        Refl -> case shiftClosedObjErased @c ca of Refl -> Refl
 
-substShiftObjFO :: foreach (c :: Nat) (u :: LFObj) (m :: LFObj) -> FOObj m -> substObj c u (shiftObj c m) :~: m
-substShiftObjFO c _ (LOVar x) FOVar = case thickShiftVar c x of Refl -> Refl
-substShiftObjFO _ _ (LOCon _) FOCon = Refl
-substShiftObjFO c u (LOApp f a) (FOApp ff fa) =
-    case substShiftObjFO c u f ff of
-        Refl -> case substShiftObjFO c u a fa of Refl -> Refl
+-- | Erased-argument substitution identity on closed 'LFObj' (zero runtime term args).
+substClosedObjErased :: forall (c :: Nat) (u :: LFObj) (m :: LFObj). ClosedObj m -> substObj c u m :~: m
+substClosedObjErased COCon = Refl
+substClosedObjErased (COApp cf ca) =
+    case substClosedObjErased @c @u cf of
+        Refl -> case substClosedObjErased @c @u ca of Refl -> Refl
 
-shiftSubstCommFO ::
-    foreach (d :: Nat) (u :: LFObj) (m :: LFObj) ->
-    FOObj m ->
-    substObj (Succ d) (shiftObj Zero u) (shiftObj Zero m) :~: shiftObj Zero (substObj d u m)
-shiftSubstCommFO d _ (LOVar x) FOVar = case thick d x of
-    Nothing -> Refl
-    Just _ -> Refl
-shiftSubstCommFO _ _ (LOCon _) FOCon = Refl
-shiftSubstCommFO d u (LOApp f a) (FOApp ff fa) =
-    case shiftSubstCommFO d u f ff of
-        Refl -> case shiftSubstCommFO d u a fa of Refl -> Refl
+-- | Erased-argument occurrence check on closed 'LFObj' (zero runtime term args).
+varOccursClosedErased :: forall (c :: Nat) (m :: LFObj). ClosedObj m -> varOccursObj c m :~: False
+varOccursClosedErased COCon = Refl
+varOccursClosedErased (COApp cf ca) =
+    case varOccursClosedErased @c cf of
+        Refl -> case varOccursClosedErased @c ca of Refl -> Refl
 
-lookupLFEnvFO :: foreach (x :: Nat) (env :: List LFObj) -> AllClosed env -> FOObj (lookupLFEnv x env)
-lookupLFEnvFO _ [] ACNil = FOVar
-lookupLFEnvFO Zero (_ : _) (ACCons cu _) = closedToFO cu
-lookupLFEnvFO (Succ k) (_ : us) (ACCons _ acRest) = lookupLFEnvFO k us acRest
+-- | Boolean occurrence check for de Bruijn variable @c@ in a first-order 'LFObj'.
+varOccursObj :: Nat -> LFObj -> Bool
+varOccursObj c (LOVar x) = eqNat c x
+varOccursObj _ (LOCon _) = False
+varOccursObj c (LOApp f a) = orBool (varOccursObj c f) (varOccursObj c a)
+varOccursObj _ (LOLam _ _) = True
+varOccursObj _ (LOCast _ _) = True
 
-substListVarFO :: foreach (d :: Nat) (env :: List LFObj) (x :: Nat) -> AllClosed env -> FOObj (substListVar d env x)
-substListVarFO Zero env x ac = lookupLFEnvFO x env ac
-substListVarFO (Succ _) _ Zero _ = FOVar
-substListVarFO (Succ d) env (Succ x) ac = shiftFOObj Zero (substListVar d env x) (substListVarFO d env x ac)
+-- | Boolean occurrence check for de Bruijn variable @c@ in an 'LFFam'.
+varOccursFam :: Nat -> LFFam -> Bool
+varOccursFam _ (LFCon _) = False
+varOccursFam c (LFPi a b) = orBool (varOccursFam c a) (varOccursFam (Succ c) b)
+varOccursFam c (LFApp a m) = orBool (varOccursFam c a) (varOccursObj c m)
+
+-- | Boolean occurrence check for de Bruijn variable @c@ in a 'DagObj'.
+varOccursDagObj :: Nat -> DagObj -> Bool
+varOccursDagObj c (DVar x) = eqNat c x
+varOccursDagObj _ (DRef _) = False
+varOccursDagObj _ (DCon _) = False
+varOccursDagObj c (DApp f a) = orBool (varOccursDagObj c f) (varOccursDagObj c a)
+
+-- | Boolean occurrence check for de Bruijn variable @c@ in a 'DagFam'.
+varOccursDagFam :: Nat -> DagFam -> Bool
+varOccursDagFam _ (DFCon _) = False
+varOccursDagFam c (DFPi a b) = orBool (varOccursDagFam c a) (varOccursDagFam (Succ c) b)
+varOccursDagFam c (DFApp a m) = orBool (varOccursDagFam c a) (varOccursDagObj c m)
+
+data Both a b = Both a b
+
+orBoolFalse :: foreach (a :: Bool) (b :: Bool) -> orBool a b :~: False -> Both (a :~: False) (b :~: False)
+orBoolFalse False False _ = Both Refl Refl
+orBoolFalse True _ eq = case eq of {}
+orBoolFalse False True eq = case eq of {}
+
+thickNeqJust :: forall a. foreach (c :: Nat) (x :: Nat) -> eqNat c x :~: False -> thick c x :~: Nothing -> a
+thickNeqJust Zero Zero eq _ = case eq of {}
+thickNeqJust Zero (Succ _) _ eqT = case eqT of {}
+thickNeqJust (Succ _) Zero _ eqT = case eqT of {}
+thickNeqJust (Succ c) (Succ x) eq eqT = case reveal (thick c x) of
+    Reveal Nothing eq1 -> case eq1 of Refl -> thickNeqJust c x eq eq1
+    Reveal (Just _) eq1 -> case eq1 of Refl -> case eqT of {}
+
+type ClosedOrVar :: LFObj -> Type
+data ClosedOrVar m where
+    COVVar :: foreach (y :: Nat) -> ClosedOrVar (LOVar y)
+    COVClosed :: ClosedObj m -> (shiftObj Zero m :~: m) -> ClosedOrVar m
+
+lookupLFEnvCOV :: forall (env :: List LFObj). foreach (x :: Nat) -> AllClosed env -> ClosedOrVar (lookupLFEnv x env)
+lookupLFEnvCOV x ACNil = COVVar x
+lookupLFEnvCOV Zero (ACCons cu _) = COVClosed cu (shiftClosedObjErased @Zero cu)
+lookupLFEnvCOV (Succ k) (ACCons _ acRest) = lookupLFEnvCOV k acRest
 
 substListVarNil :: foreach (d :: Nat) (x :: Nat) -> substListVar d [] x :~: LOVar x
 substListVarNil Zero _ = Refl
@@ -600,48 +636,157 @@ substListFamNil d (LFApp a m) (FOFApp fa fm) =
     case substListFamNil d a fa of
         Refl -> case substListObjNil d m fm of Refl -> Refl
 
+type VarAppRes :: LFObj -> List LFObj -> Nat -> Nat -> Type
+data VarAppRes u env d x where
+    MkVarAppRes ::
+        ClosedOrVar (substListVar (Succ d) env x) ->
+        (substObj d u (substListVar (Succ d) env x) :~: substListVar d (u : env) x) ->
+        VarAppRes u env d x
+
+substVarAppendGo ::
+    forall (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (x :: Nat) ->
+    (shiftObj Zero u :~: u) ->
+    AllClosed env ->
+    VarAppRes u env d x
+substVarAppendGo Zero Zero _ _ = MkVarAppRes (COVVar Zero) Refl
+substVarAppendGo Zero (Succ x) _ ac = case lookupLFEnvCOV @env x ac of
+    COVVar y -> MkVarAppRes (COVVar (Succ y)) Refl
+    COVClosed cm eqSh -> case eqSh of
+        Refl -> MkVarAppRes (COVClosed cm eqSh) (substClosedObjErased @Zero @u cm)
+substVarAppendGo (Succ _) Zero _ _ = MkVarAppRes (COVVar Zero) Refl
+substVarAppendGo (Succ d) (Succ x) eqShU ac = case substVarAppendGo @u @env d x eqShU ac of
+    MkVarAppRes (COVVar y) eqRec -> case eqShU of
+        Refl -> case reveal (thick d y) of
+            Reveal Nothing eqT -> case eqT of
+                Refl -> case eqRec of
+                    Refl -> MkVarAppRes (COVVar (Succ y)) Refl
+            Reveal (Just _) eqT -> case eqT of
+                Refl -> case eqRec of
+                    Refl -> MkVarAppRes (COVVar (Succ y)) Refl
+    MkVarAppRes (COVClosed cm eqSh) eqRec -> case eqSh of
+        Refl -> case substClosedObjErased @(Succ d) @u cm of
+            Refl -> case substClosedObjErased @d @u cm of
+                Refl -> case eqRec of
+                    Refl -> MkVarAppRes (COVClosed cm eqSh) Refl
+
 substVarAppend ::
-    foreach (d :: Nat) (u :: LFObj) (env :: List LFObj) (x :: Nat) ->
-    ClosedObj u ->
+    forall (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (x :: Nat) ->
+    (shiftObj Zero u :~: u) ->
     AllClosed env ->
     substObj d u (substListVar (Succ d) env x) :~: substListVar d (u : env) x
-substVarAppend Zero _ _ Zero _ _ = Refl
-substVarAppend Zero u env (Succ x) _ ac =
-    substShiftObjFO Zero u (lookupLFEnv x env) (lookupLFEnvFO x env ac)
-substVarAppend (Succ _) _ _ Zero _ _ = Refl
-substVarAppend (Succ d) u env (Succ x) cu ac =
-    case shiftClosedObj Zero u cu of
-        Refl ->
-            case shiftSubstCommFO d u (substListVar (Succ d) env x) (substListVarFO (Succ d) env x ac) of
-                Refl -> case substVarAppend d u env x cu ac of Refl -> Refl
+substVarAppend d x eqShU ac = case substVarAppendGo @u @env d x eqShU ac of
+    MkVarAppRes _ eq -> eq
 
 substObjAppend ::
-    foreach (d :: Nat) (u :: LFObj) (env :: List LFObj) (m :: LFObj) ->
-    ClosedObj u ->
+    forall (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (m :: LFObj) ->
+    (shiftObj Zero u :~: u) ->
     AllClosed env ->
     FOObj m ->
     substObj d u (substListObj (Succ d) env m) :~: substListObj d (u : env) m
-substObjAppend d u env (LOVar x) cu ac FOVar = substVarAppend d u env x cu ac
-substObjAppend _ _ _ (LOCon _) _ _ FOCon = Refl
-substObjAppend d u env (LOApp f a) cu ac (FOApp ff fa) =
-    case substObjAppend d u env f cu ac ff of
-        Refl -> case substObjAppend d u env a cu ac fa of Refl -> Refl
+substObjAppend d (LOVar x) eqShU ac FOVar = substVarAppend @u @env d x eqShU ac
+substObjAppend _ (LOCon _) _ _ FOCon = Refl
+substObjAppend d (LOApp f a) eqShU ac (FOApp ff fa) =
+    case substObjAppend @u @env d f eqShU ac ff of
+        Refl -> case substObjAppend @u @env d a eqShU ac fa of Refl -> Refl
 
--- | Consing a closed argument onto a parallel environment matches single 'substFam'.
+-- | Consing a closed argument onto a parallel environment matches single 'substFam' (zero runtime 'unfoldObj').
 substFamAppend ::
-    foreach (d :: Nat) (u :: LFObj) (env :: List LFObj) (fam :: LFFam) ->
-    ClosedObj u ->
+    forall (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (fam :: LFFam) ->
+    (shiftObj Zero u :~: u) ->
     AllClosed env ->
     FOFam fam ->
     substFam d u (substListFam (Succ d) env fam) :~: substListFam d (u : env) fam
-substFamAppend _ _ _ (LFCon _) _ _ FOFCon = Refl
-substFamAppend d u env (LFPi a b) cu ac (FOFPi fa fb) =
-    case substFamAppend d u env a cu ac fa of
-        Refl -> case shiftClosedObj Zero u cu of
-            Refl -> case substFamAppend (Succ d) u env b cu ac fb of Refl -> Refl
-substFamAppend d u env (LFApp a m) cu ac (FOFApp fa fm) =
-    case substFamAppend d u env a cu ac fa of
-        Refl -> case substObjAppend d u env m cu ac fm of Refl -> Refl
+substFamAppend _ (LFCon _) _ _ FOFCon = Refl
+substFamAppend d (LFPi a b) eqShU ac (FOFPi fa fb) =
+    case substFamAppend @u @env d a eqShU ac fa of
+        Refl -> case eqShU of
+            Refl -> case substFamAppend @u @env (Succ d) b eqShU ac fb of Refl -> Refl
+substFamAppend d (LFApp a m) eqShU ac (FOFApp fa fm) =
+    case substFamAppend @u @env d a eqShU ac fa of
+        Refl -> case substObjAppend @u @env d m eqShU ac fm of Refl -> Refl
+
+type VarSkipRes :: LFObj -> LFObj -> List LFObj -> Nat -> Nat -> Type
+data VarSkipRes v u env d x where
+    MkVarSkipRes ::
+        ClosedOrVar (substListVar (Succ d) env x) ->
+        (varOccursObj d (substListVar (Succ d) env x) :~: False) ->
+        (substObj d v (substListVar (Succ d) env x) :~: substListVar d (u : env) x) ->
+        VarSkipRes v u env d x
+
+substVarAppendSkipGo ::
+    forall (v :: LFObj) (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (x :: Nat) ->
+    AllClosed env ->
+    eqNat d x :~: False ->
+    VarSkipRes v u env d x
+substVarAppendSkipGo Zero Zero _ eq = case eq of {}
+substVarAppendSkipGo Zero (Succ x) ac _ = case lookupLFEnvCOV @env x ac of
+    COVVar y -> MkVarSkipRes (COVVar (Succ y)) Refl Refl
+    COVClosed cm eqSh -> case eqSh of
+        Refl -> MkVarSkipRes (COVClosed cm eqSh) (varOccursClosedErased @Zero cm) (substClosedObjErased @Zero @v cm)
+substVarAppendSkipGo (Succ _) Zero _ _ = MkVarSkipRes (COVVar Zero) Refl Refl
+substVarAppendSkipGo (Succ d) (Succ x) ac eq = case substVarAppendSkipGo @u @u @env d x ac eq of
+    MkVarSkipRes (COVVar y) eqOcc eqRec -> case reveal (thick d y) of
+        Reveal Nothing eqT -> thickNeqJust d y eqOcc eqT
+        Reveal (Just _) eqT -> case eqT of
+            Refl -> case eqRec of
+                Refl -> MkVarSkipRes (COVVar (Succ y)) eqOcc Refl
+    MkVarSkipRes (COVClosed cm eqSh) _ eqRec -> case eqSh of
+        Refl -> case substClosedObjErased @(Succ d) @v cm of
+            Refl -> case substClosedObjErased @d @u cm of
+                Refl -> case eqRec of
+                    Refl -> MkVarSkipRes (COVClosed cm eqSh) (varOccursClosedErased @(Succ d) cm) Refl
+
+substVarAppendSkip ::
+    forall (v :: LFObj) (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (x :: Nat) ->
+    AllClosed env ->
+    eqNat d x :~: False ->
+    substObj d v (substListVar (Succ d) env x) :~: substListVar d (u : env) x
+substVarAppendSkip d x ac eq = case substVarAppendSkipGo @v @u @env d x ac eq of
+    MkVarSkipRes _ _ eqRes -> eqRes
+
+substObjAppendSkip ::
+    forall (v :: LFObj) (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (m :: LFObj) ->
+    AllClosed env ->
+    FOObj m ->
+    varOccursObj d m :~: False ->
+    substObj d v (substListObj (Succ d) env m) :~: substListObj d (u : env) m
+substObjAppendSkip d (LOVar x) ac FOVar eq = substVarAppendSkip @v @u @env d x ac eq
+substObjAppendSkip _ (LOCon _) _ FOCon _ = Refl
+substObjAppendSkip d (LOApp f a) ac (FOApp ff fa) eq =
+    case orBoolFalse (varOccursObj d f) (varOccursObj d a) eq of
+        Both eqF eqA ->
+            case substObjAppendSkip @v @u @env d f ac ff eqF of
+                Refl -> case substObjAppendSkip @v @u @env d a ac fa eqA of Refl -> Refl
+
+{- | Non-dependent fast path for 'substFamAppend': when variable @d@ does not
+occur in @fam@ (every proof premise @lpi@), neither @u@ nor @ClosedObj u@ is
+ever inspected or traversed.
+-}
+substFamAppendSkip ::
+    forall (v :: LFObj) (u :: LFObj) (env :: List LFObj).
+    foreach (d :: Nat) (fam :: LFFam) ->
+    AllClosed env ->
+    FOFam fam ->
+    varOccursFam d fam :~: False ->
+    substFam d v (substListFam (Succ d) env fam) :~: substListFam d (u : env) fam
+substFamAppendSkip _ (LFCon _) _ FOFCon _ = Refl
+substFamAppendSkip d (LFPi a b) ac (FOFPi fa fb) eq =
+    case orBoolFalse (varOccursFam d a) (varOccursFam (Succ d) b) eq of
+        Both eqA eqB ->
+            case substFamAppendSkip @v @u @env d a ac fa eqA of
+                Refl -> case substFamAppendSkip @(shiftObj Zero v) @u @env (Succ d) b ac fb eqB of Refl -> Refl
+substFamAppendSkip d (LFApp a m) ac (FOFApp fa fm) eq =
+    case orBoolFalse (varOccursFam d a) (varOccursObj d m) eq of
+        Both eqA eqM ->
+            case substFamAppendSkip @v @u @env d a ac fa eqA of
+                Refl -> case substObjAppendSkip @v @u @env d m ac fm eqM of Refl -> Refl
 
 --------------------------------------------------------------------------------
 -- Arity-grouped ReflectedVal (10 outer constructors)
@@ -820,7 +965,9 @@ reflectedTapeAcyclic (RTCons drb _ _ _ rest) = TACons drb (reflectedTapeAcyclic 
 type FoundReflected :: Sig -> Nat -> List DagSlot -> Nat -> DagFam -> Type
 data FoundReflected sig n tape i fam where
     MkFoundReflected ::
-        FamRefsBelow n fam ->
+        foreach (k :: Nat) ->
+        LEInc k n ->
+        FamRefsBelow k fam ->
         ClosedObj (unfoldObj n tape (DRef i)) ->
         ReflectedVal sig (unfoldObj n tape (DRef i)) (unfoldFam n tape fam) ->
         FoundReflected sig n tape i fam
@@ -836,13 +983,121 @@ lookupReflectedTape sig (Succ n) i (MkDagSlot e0 f0 : rest) entry fam (RTCons dr
     case reveal (eqNat i n) of
         Reveal True eqB -> case eqB of
             Refl -> case eq of
-                Refl -> case substDRefAboveFam n n (entryToDagObj entry) fam (leRefl n) frb0 of
-                    Refl -> MkFoundReflected (weakenFRB (leSuccR (leRefl n)) frb0) co0 rv0
+                Refl -> case substDRefAboveFamInc n n (entryToDagObj entry) fam LEIncRefl frb0 of
+                    Refl -> MkFoundReflected n (LEIncStep LEIncRefl) frb0 co0 rv0
         Reveal False eqB -> case eqB of
             Refl -> case lookupReflectedTape sig n i rest entry fam rtRest eq of
-                MkFoundReflected frbI coI rvI ->
-                    case substDRefAboveFam n n (entryToDagObj e0) fam (leRefl n) frbI of
-                        Refl -> MkFoundReflected (weakenFRB (leSuccR (leRefl n)) frbI) coI rvI
+                MkFoundReflected k leK frbK coI rvI ->
+                    case substDRefAboveFamInc k n (entryToDagObj e0) fam leK frbK of
+                        Refl -> MkFoundReflected k (LEIncStep leK) frbK coI rvI
+
+-- | Look up the 'ClosedObj' witness of node @i < n@ directly from 'ReflectedTape'.
+lookupClosedRT ::
+    foreach (sig :: Sig) (n :: Nat) (i :: Nat) (tape :: List DagSlot) ->
+    ReflectedTape sig n tape ->
+    LTNat i n ->
+    ClosedObj (unfoldObj n tape (DRef i))
+lookupClosedRT _ Zero _ [] RTNil lt = case lt of {}
+lookupClosedRT sig (Succ n) i (MkDagSlot _ _ : rest) (RTCons _ _ co0 _ rtRest) lt =
+    case reveal (eqNat i n) of
+        Reveal True eqB -> case eqB of Refl -> co0
+        Reveal False eqB -> case eqB of Refl -> lookupClosedRT sig n i rest rtRest (ltNotEq i n lt eqB)
+
+-- | Structural unfolding commutation for substituting a DAG reference into a 'DagObj' (zero tape unrolling).
+unfoldSubstDagObjRef ::
+    foreach (sig :: Sig) (n :: Nat) (tape :: List DagSlot) (c :: Nat) (i :: Nat) (obj :: DagObj) ->
+    ReflectedTape sig n tape ->
+    DRefsBelow n obj ->
+    unfoldObj n tape (substDagObj c (DRef i) obj) :~: substObj c (unfoldObj n tape (DRef i)) (unfoldObj n tape obj)
+unfoldSubstDagObjRef _ n tape c _ (DVar x) _ DRBVar = case reveal (thick c x) of
+    Reveal Nothing eqT -> case eqT of
+        Refl -> case unfoldObjVar n tape x of Refl -> Refl
+    Reveal (Just y) eqT -> case eqT of
+        Refl -> case unfoldObjVar n tape x of
+            Refl -> case unfoldObjVar n tape y of Refl -> Refl
+unfoldSubstDagObjRef sig n tape c i (DRef j) rt (DRBRef ltJ) =
+    case substClosedObjErased @c @(unfoldObj n tape (DRef i)) (lookupClosedRT sig n j tape rt ltJ) of
+        Refl -> Refl
+unfoldSubstDagObjRef _ n tape _ _ (DCon k) _ DRBCon =
+    case unfoldObjCon n tape k of Refl -> Refl
+unfoldSubstDagObjRef sig n tape c i (DApp f a) rt (DRBApp df da) =
+    case unfoldObjApp n tape (substDagObj c (DRef i) f) (substDagObj c (DRef i) a) of
+        Refl -> case unfoldObjApp n tape f a of
+            Refl -> case unfoldSubstDagObjRef sig n tape c i f rt df of
+                Refl -> case unfoldSubstDagObjRef sig n tape c i a rt da of Refl -> Refl
+
+unfoldSubstDagObjSkip ::
+    forall (v :: LFObj).
+    foreach (sig :: Sig) (n :: Nat) (tape :: List DagSlot) (c :: Nat) (i :: Nat) (obj :: DagObj) ->
+    ReflectedTape sig n tape ->
+    DRefsBelow n obj ->
+    varOccursDagObj c obj :~: False ->
+    unfoldObj n tape (substDagObj c (DRef i) obj) :~: substObj c v (unfoldObj n tape obj)
+unfoldSubstDagObjSkip _ n tape c _ (DVar x) _ DRBVar eq = case reveal (thick c x) of
+    Reveal Nothing eqT -> thickNeqJust c x eq eqT
+    Reveal (Just y) eqT -> case eqT of
+        Refl -> case unfoldObjVar n tape x of
+            Refl -> case unfoldObjVar n tape y of Refl -> Refl
+unfoldSubstDagObjSkip sig n tape c _ (DRef j) rt (DRBRef ltJ) _ =
+    case substClosedObjErased @c @v (lookupClosedRT sig n j tape rt ltJ) of Refl -> Refl
+unfoldSubstDagObjSkip _ n tape _ _ (DCon k) _ DRBCon _ =
+    case unfoldObjCon n tape k of Refl -> Refl
+unfoldSubstDagObjSkip sig n tape c i (DApp f a) rt (DRBApp df da) eq =
+    case orBoolFalse (varOccursDagObj c f) (varOccursDagObj c a) eq of
+        Both eqF eqA ->
+            case unfoldObjApp n tape (substDagObj c (DRef i) f) (substDagObj c (DRef i) a) of
+                Refl -> case unfoldObjApp n tape f a of
+                    Refl -> case unfoldSubstDagObjSkip @v sig n tape c i f rt df eqF of
+                        Refl -> case unfoldSubstDagObjSkip @v sig n tape c i a rt da eqA of Refl -> Refl
+
+{- | Non-dependent fast path for 'unfoldSubstDagFamRef': when variable @c@ does
+not occur in @fam@ (every proof premise @lpi@), @ClosedObj@ of the proof node
+@i@ is never inspected or traversed.
+-}
+unfoldSubstDagFamSkip ::
+    forall (v :: LFObj).
+    foreach (sig :: Sig) (n :: Nat) (tape :: List DagSlot) (c :: Nat) (i :: Nat) (fam :: DagFam) ->
+    ReflectedTape sig n tape ->
+    FamRefsBelow n fam ->
+    varOccursDagFam c fam :~: False ->
+    unfoldFam n tape (substDagFam c (DRef i) fam) :~: substFam c v (unfoldFam n tape fam)
+unfoldSubstDagFamSkip _ n tape _ _ (DFCon k) _ FRBCon _ =
+    case unfoldFamCon n tape k of Refl -> Refl
+unfoldSubstDagFamSkip sig n tape c i (DFPi a b) rt (FRBPi da db) eq =
+    case orBoolFalse (varOccursDagFam c a) (varOccursDagFam (Succ c) b) eq of
+        Both eqA eqB ->
+            case unfoldFamPi n tape (substDagFam c (DRef i) a) (substDagFam (Succ c) (DRef i) b) of
+                Refl -> case unfoldFamPi n tape a b of
+                    Refl -> case unfoldSubstDagFamSkip @v sig n tape c i a rt da eqA of
+                        Refl -> case unfoldSubstDagFamSkip @(shiftObj Zero v) sig n tape (Succ c) i b rt db eqB of Refl -> Refl
+unfoldSubstDagFamSkip sig n tape c i (DFApp a m) rt (FRBApp da dm) eq =
+    case orBoolFalse (varOccursDagFam c a) (varOccursDagObj c m) eq of
+        Both eqA eqM ->
+            case unfoldFamApp n tape (substDagFam c (DRef i) a) (substDagObj c (DRef i) m) of
+                Refl -> case unfoldFamApp n tape a m of
+                    Refl -> case unfoldSubstDagFamSkip @v sig n tape c i a rt da eqA of
+                        Refl -> case unfoldSubstDagObjSkip @v sig n tape c i m rt dm eqM of Refl -> Refl
+
+-- | Structural unfolding commutation for substituting a DAG reference into a 'DagFam' (zero tape unrolling).
+unfoldSubstDagFamRef ::
+    foreach (sig :: Sig) (n :: Nat) (tape :: List DagSlot) (c :: Nat) (i :: Nat) (fam :: DagFam) ->
+    ReflectedTape sig n tape ->
+    (shiftObj Zero (unfoldObj n tape (DRef i)) :~: unfoldObj n tape (DRef i)) ->
+    FamRefsBelow n fam ->
+    unfoldFam n tape (substDagFam c (DRef i) fam) :~: substFam c (unfoldObj n tape (DRef i)) (unfoldFam n tape fam)
+unfoldSubstDagFamRef _ n tape _ _ (DFCon k) _ _ FRBCon =
+    case unfoldFamCon n tape k of Refl -> Refl
+unfoldSubstDagFamRef sig n tape c i (DFPi a b) rt eqShI (FRBPi da db) =
+    case unfoldFamPi n tape (substDagFam c (DRef i) a) (substDagFam (Succ c) (DRef i) b) of
+        Refl -> case unfoldFamPi n tape a b of
+            Refl -> case unfoldSubstDagFamRef sig n tape c i a rt eqShI da of
+                Refl -> case eqShI of
+                    Refl -> case unfoldSubstDagFamRef sig n tape (Succ c) i b rt eqShI db of Refl -> Refl
+unfoldSubstDagFamRef sig n tape c i (DFApp a m) rt eqShI (FRBApp da dm) =
+    case unfoldFamApp n tape (substDagFam c (DRef i) a) (substDagObj c (DRef i) m) of
+        Refl -> case unfoldFamApp n tape a m of
+            Refl -> case unfoldSubstDagFamRef sig n tape c i a rt eqShI da of
+                Refl -> case unfoldSubstDagObjRef sig n tape c i m rt dm of Refl -> Refl
 
 -- | Final reflected result of checking one 'LFDagEntry' (for 'RTCons').
 type ReflectedEntryRes :: Sig -> Nat -> List DagSlot -> DagObj -> DagFam -> Type
@@ -901,15 +1156,15 @@ stepCursorEq ::
     dagAppSpineAcc spine (i : rest) :~: finalSpine ->
     unfoldFam n tape (DFPi dDom dCod) :~: substListFam Zero env (LFPi dom cod) ->
     lookupDag n i tape :~: Just (MkDagSlot eI tyI) ->
-    eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dDom)))) n tape tyI dDom :~: ok ->
+    eqDagFam (eqDagFuel n tyI dDom) n tape tyI dDom :~: ok ->
     checkDagArgsCheck n tape dCod i rest ok :~: Just outFam ->
     StepCursorRes sig n tape dom cod env spine finalSpine outFam
 stepCursorEq _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ False _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
 stepCursorEq sig n tape dom cod env spine finalSpine outFam dDom dCod i rest eI tyI True rt drb frbCod coSp acEnv foCod eqFin eqPi eqL eqEq eqRest =
     let ta = reflectedTapeAcyclic rt
-        fuel = Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dDom)))
+        fuel = eqDagFuel n tyI dDom
      in case lookupReflectedTape sig n i tape eI tyI rt eqL of
-            MkFoundReflected _ coU rvU ->
+            MkFoundReflected _ _ _ coU rvU ->
                 case eqDagFamSound fuel n tape tyI dDom ta eqEq of
                     Refl -> case unfoldFamPi n tape dDom dCod of
                         Refl -> case eqPi of
@@ -919,12 +1174,27 @@ stepCursorEq sig n tape dom cod env spine finalSpine outFam dDom dCod i rest eI 
                                     eqSp1 = unfoldObjApp n tape spine (DRef i)
                                     coSp1 :: ClosedObj (unfoldObj n tape (DApp spine (DRef i)))
                                     coSp1 = case eqSp1 of Refl -> COApp coSp coU
+                                    eqShU = shiftClosedObjErased @Zero coU
+                                    eqUnfSub ::
+                                        unfoldFam n tape (substDagFam Zero (DRef i) dCod)
+                                            :~: substFam Zero (unfoldObj n tape (DRef i)) (unfoldFam n tape dCod)
+                                    eqUnfSub = case reveal (varOccursDagFam Zero dCod) of
+                                        Reveal False eqSk ->
+                                            unfoldSubstDagFamSkip @(unfoldObj n tape (DRef i)) sig n tape Zero i dCod rt frbCod eqSk
+                                        Reveal True _ ->
+                                            unfoldSubstDagFamRef sig n tape Zero i dCod rt eqShU frbCod
+                                    eqAppSub ::
+                                        substFam Zero (unfoldObj n tape (DRef i)) (substListFam (Succ Zero) env cod)
+                                            :~: substListFam Zero (unfoldObj n tape (DRef i) : env) cod
+                                    eqAppSub = case reveal (varOccursFam Zero cod) of
+                                        Reveal False eqSk ->
+                                            substFamAppendSkip @(unfoldObj n tape (DRef i)) @(unfoldObj n tape (DRef i)) @env Zero cod acEnv foCod eqSk
+                                        Reveal True _ ->
+                                            substFamAppend @(unfoldObj n tape (DRef i)) @env Zero cod eqShU acEnv foCod
                                     eqNextFam ::
                                         unfoldFam n tape (substDagFam Zero (DRef i) dCod)
                                             :~: substListFam Zero (unfoldObj n tape (DRef i) : env) cod
-                                    eqNextFam =
-                                        case unfoldSubstDagFam n tape Zero (DRef i) dCod ta drbRef frbCod of
-                                            Refl -> substFamAppend Zero (unfoldObj n tape (DRef i)) env cod coU acEnv foCod
+                                    eqNextFam = case eqUnfSub of Refl -> eqAppSub
                                  in StepArg
                                         (unfoldObj n tape (DRef i))
                                         (DApp spine (DRef i))
@@ -983,7 +1253,7 @@ stepCursor (MkCursor sig n tape (LFPi dom cod) env spine finalSpine outFam (DFPi
                     rest
                     eI
                     tyI
-                    (eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize tyI) (dagFamSize dDom)))) n tape tyI dDom)
+                    (eqDagFam (eqDagFuel n tyI dDom) n tape tyI dDom)
                     rt
                     drb
                     frbCod

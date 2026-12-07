@@ -52,9 +52,13 @@ module DHCore.Dep.Hilbert.LFDagSyntax (
     dagFamSize (..),
     slotEntry (..),
     expandDagRef (..),
-    eqDagObjRef (..),
-    eqDagObjExpandL (..),
-    eqDagObjExpandR (..),
+    EqTask (..),
+    eqDagCont (..),
+    eqDagExpandL (..),
+    eqDagExpandR (..),
+    eqDagRef (..),
+    eqDagTasks (..),
+    eqDagFuel (..),
     eqDagObj (..),
     eqDagFam (..),
 
@@ -361,59 +365,79 @@ expandDagRef :: Maybe DagSlot -> Maybe DagObj
 expandDagRef Nothing = Nothing
 expandDagRef (Just slot) = Just (entryToDagObj (slotEntry slot))
 
--- | Expand left 'DRef' one step and compare with right 'DagObj'.
-eqDagObjExpandL :: Nat -> Nat -> List DagSlot -> Maybe DagObj -> DagObj -> Bool
-eqDagObjExpandL _ _ _ Nothing _ = False
-eqDagObjExpandL fuel n tape (Just o1) o2 = eqDagObj fuel n tape o1 o2
+-- | One pending equality obligation in the linear worklist checker 'eqDagTasks'.
+data EqTask
+    = EqObj DagObj DagObj
+    | EqFam DagFam DagFam
+    deriving (Eq, Show)
 
--- | Expand right 'DRef' one step and compare with left 'DagObj'.
-eqDagObjExpandR :: Nat -> Nat -> List DagSlot -> DagObj -> Maybe DagObj -> Bool
-eqDagObjExpandR _ _ _ _ Nothing = False
-eqDagObjExpandR fuel n tape o1 (Just o2) = eqDagObj fuel n tape o1 o2
+-- | Continue the equality worklist if the head comparison succeeded.
+eqDagCont :: Bool -> Nat -> Nat -> List DagSlot -> List EqTask -> Bool
+eqDagCont False _ _ _ _ = False
+eqDagCont True fuel n tape rest = eqDagTasks fuel n tape rest
+
+-- | Expand a left 'DRef' one step and resume the worklist.
+eqDagExpandL :: Nat -> Nat -> List DagSlot -> Maybe DagObj -> DagObj -> List EqTask -> Bool
+eqDagExpandL _ _ _ Nothing _ _ = False
+eqDagExpandL fuel n tape (Just o1) o2 rest = eqDagTasks fuel n tape (EqObj o1 o2 : rest)
+
+-- | Expand a right 'DRef' one step and resume the worklist.
+eqDagExpandR :: Nat -> Nat -> List DagSlot -> DagObj -> Maybe DagObj -> List EqTask -> Bool
+eqDagExpandR _ _ _ _ Nothing _ = False
+eqDagExpandR fuel n tape o1 (Just o2) rest = eqDagTasks fuel n tape (EqObj o1 o2 : rest)
 
 -- | Fast path for comparing two 'DRef's: O(1) on identical IDs, else 1-step expansion.
-eqDagObjRef :: Bool -> Nat -> Nat -> List DagSlot -> Nat -> Nat -> Bool
-eqDagObjRef True _ _ _ _ _ = True
-eqDagObjRef False fuel n tape i j =
-    eqDagObjExpandL fuel n tape (expandDagRef (lookupDag n i tape)) (DRef j)
+eqDagRef :: Bool -> Nat -> Nat -> List DagSlot -> Nat -> Nat -> List EqTask -> Bool
+eqDagRef True fuel n tape _ _ rest = eqDagTasks fuel n tape rest
+eqDagRef False fuel n tape i j rest =
+    eqDagExpandL fuel n tape (expandDagRef (lookupDag n i tape)) (DRef j) rest
+
+{- | Tail-recursive linear-pass DAG-aware equality worklist. Eliminates
+exponential @andBool@ re-evaluation during soundness and reflection proofs.
+-}
+eqDagTasks :: Nat -> Nat -> List DagSlot -> List EqTask -> Bool
+eqDagTasks _ _ _ [] = True
+eqDagTasks Zero _ _ (_ : _) = False
+eqDagTasks (Succ fuel) n tape (EqObj (DVar x) (DVar y) : rest) = eqDagCont (eqNat x y) fuel n tape rest
+eqDagTasks (Succ fuel) n tape (EqObj (DCon x) (DCon y) : rest) = eqDagCont (eqNat x y) fuel n tape rest
+eqDagTasks (Succ fuel) n tape (EqObj (DRef i) (DRef j) : rest) = eqDagRef (eqNat i j) fuel n tape i j rest
+eqDagTasks (Succ fuel) n tape (EqObj (DRef i) (DCon c) : rest) = eqDagExpandL fuel n tape (expandDagRef (lookupDag n i tape)) (DCon c) rest
+eqDagTasks (Succ fuel) n tape (EqObj (DRef i) (DApp f a) : rest) = eqDagExpandL fuel n tape (expandDagRef (lookupDag n i tape)) (DApp f a) rest
+eqDagTasks (Succ _) _ _ (EqObj (DRef _) (DVar _) : _) = False
+eqDagTasks (Succ fuel) n tape (EqObj (DCon c) (DRef j) : rest) = eqDagExpandR fuel n tape (DCon c) (expandDagRef (lookupDag n j tape)) rest
+eqDagTasks (Succ fuel) n tape (EqObj (DApp f a) (DRef j) : rest) = eqDagExpandR fuel n tape (DApp f a) (expandDagRef (lookupDag n j tape)) rest
+eqDagTasks (Succ _) _ _ (EqObj (DVar _) (DRef _) : _) = False
+eqDagTasks (Succ fuel) n tape (EqObj (DApp f1 a1) (DApp f2 a2) : rest) = eqDagTasks fuel n tape (EqObj f1 f2 : EqObj a1 a2 : rest)
+eqDagTasks (Succ _) _ _ (EqObj (DVar _) (DCon _) : _) = False
+eqDagTasks (Succ _) _ _ (EqObj (DVar _) (DApp _ _) : _) = False
+eqDagTasks (Succ _) _ _ (EqObj (DCon _) (DVar _) : _) = False
+eqDagTasks (Succ _) _ _ (EqObj (DCon _) (DApp _ _) : _) = False
+eqDagTasks (Succ _) _ _ (EqObj (DApp _ _) (DVar _) : _) = False
+eqDagTasks (Succ _) _ _ (EqObj (DApp _ _) (DCon _) : _) = False
+eqDagTasks (Succ fuel) n tape (EqFam (DFCon x) (DFCon y) : rest) = eqDagCont (eqNat x y) fuel n tape rest
+eqDagTasks (Succ fuel) n tape (EqFam (DFPi a1 b1) (DFPi a2 b2) : rest) = eqDagTasks fuel n tape (EqFam a1 a2 : EqFam b1 b2 : rest)
+eqDagTasks (Succ fuel) n tape (EqFam (DFApp a1 m1) (DFApp a2 m2) : rest) = eqDagTasks fuel n tape (EqFam a1 a2 : EqObj m1 m2 : rest)
+eqDagTasks (Succ _) _ _ (EqFam (DFCon _) (DFPi _ _) : _) = False
+eqDagTasks (Succ _) _ _ (EqFam (DFCon _) (DFApp _ _) : _) = False
+eqDagTasks (Succ _) _ _ (EqFam (DFPi _ _) (DFCon _) : _) = False
+eqDagTasks (Succ _) _ _ (EqFam (DFPi _ _) (DFApp _ _) : _) = False
+eqDagTasks (Succ _) _ _ (EqFam (DFApp _ _) (DFCon _) : _) = False
+eqDagTasks (Succ _) _ _ (EqFam (DFApp _ _) (DFPi _ _) : _) = False
+
+-- | Linear worklist fuel bound @1 + 2*n + 3*(|f1| + |f2|)@.
+eqDagFuel :: Nat -> DagFam -> DagFam -> Nat
+eqDagFuel n f1 f2 =
+    Succ (plus (doubleNat n) (plus (doubleNat (plus (dagFamSize f1) (dagFamSize f2))) (plus (dagFamSize f1) (dagFamSize f2))))
 
 {- | Fuel-bounded DAG-aware equality on 'DagObj': O(1) on matching 'DRef's,
 with 1-step lazy expansion when comparing a 'DRef' against a rule-schema term.
 -}
 eqDagObj :: Nat -> Nat -> List DagSlot -> DagObj -> DagObj -> Bool
-eqDagObj Zero _ _ _ _ = False
-eqDagObj (Succ _) _ _ (DVar x) (DVar y) = eqNat x y
-eqDagObj (Succ _) _ _ (DCon x) (DCon y) = eqNat x y
-eqDagObj (Succ fuel) n tape (DRef i) (DRef j) = eqDagObjRef (eqNat i j) fuel n tape i j
-eqDagObj (Succ fuel) n tape (DRef i) o2@(DCon _) = eqDagObjExpandL fuel n tape (expandDagRef (lookupDag n i tape)) o2
-eqDagObj (Succ fuel) n tape (DRef i) o2@(DApp _ _) = eqDagObjExpandL fuel n tape (expandDagRef (lookupDag n i tape)) o2
-eqDagObj (Succ fuel) n tape (DRef _) (DVar _) = False
-eqDagObj (Succ fuel) n tape o1@(DCon _) (DRef j) = eqDagObjExpandR fuel n tape o1 (expandDagRef (lookupDag n j tape))
-eqDagObj (Succ fuel) n tape o1@(DApp _ _) (DRef j) = eqDagObjExpandR fuel n tape o1 (expandDagRef (lookupDag n j tape))
-eqDagObj (Succ _) _ _ (DVar _) (DRef _) = False
-eqDagObj (Succ fuel) n tape (DApp f1 a1) (DApp f2 a2) =
-    andBool (eqDagObj fuel n tape f1 f2) (eqDagObj fuel n tape a1 a2)
-eqDagObj (Succ _) _ _ (DVar _) (DCon _) = False
-eqDagObj (Succ _) _ _ (DVar _) (DApp _ _) = False
-eqDagObj (Succ _) _ _ (DCon _) (DVar _) = False
-eqDagObj (Succ _) _ _ (DCon _) (DApp _ _) = False
-eqDagObj (Succ _) _ _ (DApp _ _) (DVar _) = False
-eqDagObj (Succ _) _ _ (DApp _ _) (DCon _) = False
+eqDagObj fuel n tape o1 o2 = eqDagTasks fuel n tape [EqObj o1 o2]
 
 -- | Fuel-bounded DAG-aware equality on 'DagFam'.
 eqDagFam :: Nat -> Nat -> List DagSlot -> DagFam -> DagFam -> Bool
-eqDagFam Zero _ _ _ _ = False
-eqDagFam (Succ _) _ _ (DFCon x) (DFCon y) = eqNat x y
-eqDagFam (Succ fuel) n tape (DFPi a1 b1) (DFPi a2 b2) =
-    andBool (eqDagFam fuel n tape a1 a2) (eqDagFam fuel n tape b1 b2)
-eqDagFam (Succ fuel) n tape (DFApp a1 m1) (DFApp a2 m2) =
-    andBool (eqDagFam fuel n tape a1 a2) (eqDagObj fuel n tape m1 m2)
-eqDagFam (Succ _) _ _ (DFCon _) (DFPi _ _) = False
-eqDagFam (Succ _) _ _ (DFCon _) (DFApp _ _) = False
-eqDagFam (Succ _) _ _ (DFPi _ _) (DFCon _) = False
-eqDagFam (Succ _) _ _ (DFPi _ _) (DFApp _ _) = False
-eqDagFam (Succ _) _ _ (DFApp _ _) (DFCon _) = False
-eqDagFam (Succ _) _ _ (DFApp _ _) (DFPi _ _) = False
+eqDagFam fuel n tape f1 f2 = eqDagTasks fuel n tape [EqFam f1 f2]
 
 --------------------------------------------------------------------------------
 -- Logic-agnostic flat DAG LF checker (~50 lines)
@@ -433,7 +457,7 @@ checkDagArgsSlot n tape dom cod i rest (MkDagSlot _ argTy) =
         cod
         i
         rest
-        (eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize argTy) (dagFamSize dom)))) n tape argTy dom)
+        (eqDagFam (eqDagFuel n argTy dom) n tape argTy dom)
 
 -- | Verify one argument node @i@ against expected Pi domain @dom@.
 checkDagArgsLook :: Nat -> List DagSlot -> DagFam -> DagFam -> Nat -> List Nat -> Maybe DagSlot -> Maybe DagFam
@@ -479,7 +503,7 @@ checkLFDagSteps sig n tape (entry : rest) =
 checkLFDagTarget :: Nat -> List DagSlot -> DagFam -> Maybe DagFam -> Bool
 checkLFDagTarget _ _ _ Nothing = False
 checkLFDagTarget n tape got (Just expected) =
-    eqDagFam (Succ (plus (doubleNat n) (plus (dagFamSize got) (dagFamSize expected)))) n tape got expected
+    eqDagFam (eqDagFuel n got expected) n tape got expected
 
 -- | Check the head slot of a non-empty verified reverse tape against @expected@.
 checkLFDagHead :: LFFam -> Nat -> List DagSlot -> DagSlot -> Bool
