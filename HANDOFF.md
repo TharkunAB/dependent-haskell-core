@@ -1,332 +1,40 @@
-# Handoff (2026-12-07)
+# Handoff (2026-12-08)
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `5ff69ed` (**Slice `9b` item 2: `KCoFun`, Option B
-`TCApp Ty Co`, homogeneous `CoCApp`, `CoCoArr` / `Co_PiCo` with
-`AlmostDevoid` + `EraseCoerFree`, `cappKindWf` regularity, `.ohs` v6 +
-lossless `.ohs v6 <-> .dhs` Surface support**) + Slice `9f` Linear Core
-elevation (`c88589f`) + Full `.hs <-> .ohs <-> .dhs` triangle
-(`5a86b46..420c266`) + Surface Option 2 `.dhs` verified frontend
-(`1959d4b..9c057dd`) + Align Cleanups 2 & 3 (`fe1fad3..d5a688f`) + Slice
-`9b-1` COMPLETE (`a5c4245`) + Desc Stages 1–3 (`-9,561` net LOC, zero code
-generators) + Part (b) Combinators & live MicroHs `eval.c` validation +
-Appendix C `11d` Batches 1–3. Verified on promoted Landing 5 compiler
-`433f7a2164` (`hiVersion 87`): totality `#14024` **`8,978/8,978` across
-`161` kernel modules with `0/0/0`** (`5,573/5,573` source-named); full gate
-`#14025` with live `MICROHS_EVAL_C`: **`905/905`** at `-O0`/`-O2`,
-`PASS CompileTime.hs`, `PASS TestOhsLink` (v1/3/4/5 rejected, v6 roundtrip),
-`PASS external MicroHs eval.c validation`, `PASS Surface Dependent Haskell`,
-`0 TyVarTrap`, **`PASS selfhost: 90 runs (65 distinct modules), 2,154
-checked (0 failed), 1,739 mutated rejected`** (`DHCore.Dep.Context` `-O0`:
-`52`).
+`origin/main` is at `a90d56f` (21 merges past `5ff69ed`):
 
-Work on the local branches, in their planned order:
+- **Core & Slices landed on `main`:**
+  - **Slice `9b` complete (`2ef0779`, `924bcfa`):** `KCo`, unified `CoAllD`/`RCoAllD`, `CoLam`/`CoCLam`/`CoFix`/`CoLet`/`CoAbsurd`, and `.ohs` v8 (`Surface/*` lossless `.ohs v8 <-> .dhs`).
+  - **Slice `9f` Phase 2a (`47d4fd9`):** standalone `DHCore.Dep.Linear.*` (`Mult`, `Usage`, `Preserve`, `CallByNeed`, `ScopedSelector`, `Consistency`).
+  - **Slices `10a-1`, `10a-2`, and `10b` (`e0bd73f`, `99ff9d7`):** `DHCore.Dep.Logical.*`, `DHCore.Dep.Sized.*`, and `DHCore.Dep.SystemDE.*`, plus cross-subsystem call-by-need composition proofs with `DHCore.Dep.Linear`.
+  - **Performance & tooling (`3b37c3d`, `a42c51e`, `c1f2e94`, `3ed760d`, `ecc70d5`, `9441f01`, `9296a9f`):** `-O2` gate parallelization and warm `_build` seeding, 4-rule general cast fusion, importer and kernel fast paths (`FreshTyFlag`, direct `Eq`, `NatTable`, `evalFast`), live `../dependent-libraries` default with zero `DEPENDENT_*` overrides, and `Opt_EraseTotalProofs` disabled during zero-trust Core extraction.
+  - **Combinators, PCC, and proof-carrying certificates (`3e649ee`, `e027c2d`, `d319072`, `0403426`, `503ee30`, `c5f1527`, `39689e7`, `a90d56f`):**
+    - Substructural Hilbert bases `ζ / κ / ρ / ι`, BLC, self-evaluating identity-framed binary bitstreams (`I_basis payload`), and standalone `scripts/render-htree.hs` SVG renderer.
+    - Verified WHNF-preserving substructural abstraction (`DHCore.Dep.Hilbert.Substructural{Syntax,}`) wired live into `BLC.hs` (`containsYTromp` deleted).
+    - Typed System T fragment compiler (`DHCore.Dep.Hilbert.SystemTCompile{Syntax,Core,}`) wired live into `dhcore-comb --cert=system-t` (`10/10` `DepTag.ohs` verified, negative controls fail closed).
+    - Flat DAG LF checker (`DHCore.Dep.Hilbert.LFDag{Syntax,}`) and linear single-pass reflection theorem (`DHCore.Dep.Hilbert.LFReflect*`) wired into `--cert=lf`.
+    - Self-bootstrapping unmodified `checkLFDag` compiled to `.blc` (`1,992 B` verified / `858 B` host), `.iota` (rendered to valid H-tree SVG), and `.comb`, executed live in `evalBLC` and external MicroHs `eval.c` on Hilbert, Core `id`, and real `DepTag.isZero` (`90 ms` valid, `70 ms` tamper).
+- **Branch-only research snapshot:** `origin/team/hilbert-cert` (`68c5e0b`, Track 2 Busy Beaver) stays branch-only.
 
-- **Slice 9b** (branch `team/slice9`). Steps 1, 2, 3, 4, and **5** of
-  9b-1 are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`,
-  `8341126`, `75ca3e1`, `4b5fd21`):
-  - Step 1: constructor telescopes take Pico argument environments
-    (`Arg = ArgTy Ty | ArgCo Co`). Accepted deviation:
-    `substParamsInstD` requires a type entry (`argCo (argAt ts d) :~:
-    unitCo`), satisfied by `Refl` at every call site.
-  - Step 2 (Option A): `SEq` binds its nominal coercion and pushes
-    `ArgCo` (`WfSlots` at `I.Bounds (lenCtx ps) (lenCtx ps)`,
-    `RoleSlots` pushes `RNom`, `SlotsEq`/`envTysFrom`/`instSlotAt`
-    thread `kos`, `galtTy` pushes `ArgCo (CoVar Zero)`). `SEqR` does
-    not bind. `TPro`/`KPro` stay vanilla-only; promoted constructors
-    with `SEq` or `SRField` use `TTm (ECon ...)` via `KTm (TyCon ...)`.
-  - Step 3 (`γ@ω`, `8341126`): generalized `CoInst :: Co -> Co -> Co`
-    (`CInst`, Pico `Co_InstIrrel`), added `CoInstR :: Co -> Co -> Co`
-    (`CInstR`, Pico `Co_InstRel`, `HasKind` premises) and
-    `CoCoInst :: Co -> Co -> Co -> Co` (`CCoInst`, Pico `Co_CInst`),
-    extended `Par` (`joinNomSubst2`), `Complete`, `Check`,
-    `DepImport.hs` (`DepInstCo.hs` real Core 4/4 at `-O0`/`-O1`/`-O2`,
-    `+4` self-host checked), `Traverse.hs`, and `OHS.hs`.
-  - **Step 4 (`75ca3e1`, `-3,010` net lines deleted):** indexed `Step`,
-    `Value`, `CastRValue`, `PrimFieldReduction`, `PackedWitness`, and
-    `StepsTo` by the local context `g` mutually recursively with
-    `HasType`/`CoHas`/`RCoHas` (`CStep` in `relCtx g`), added Pico
-    coercion-typing and `SameKindTag` premises, proved unconditional
-    `coUnique`/`rcoUnique`/`valueNoStep`/`stepUnique` in every `g`,
-    dropped `NoCoer g`, `Complete`, and `Roles` from `preserveOpen`
-    (Theorem `C.46` in arbitrary contexts, removing the last temporary
-    proof hypothesis in `src/DHCore/Dep/`), and deleted dead syntactic
-    endpoint calculators (`coLeft`..`rcoEndsOk`) and 3 dead `Indexed/`
-    modules (`Ends`, `Reduce/Cast`, `Reduce/Push`).
-  - **Step 5 (`4b5fd21`, `-404` net lines deleted):** replaced nominal
-    `CoField`/`CField` in `SPush` with Pico's `build_kpush_co` (Fig.
-    5.14) in `DHCore.Dep.Ends` using zero new `Co` constructors, proved
-    Theorem `C.45` (`kpushParamsOk`/`pushSlotsOk`), reserved tag
-    `NCoFieldReserved` in `OHS.hs` (Option B1, stable `.ohs` v4 tags),
-    and kept `CoFieldR`/`RCoField` intact for representational
-    `SPushRCon` (`DHCore.Dep.Ends` self-host `21/21 checked / 0 outside /
-    21 mutated rejected`).
-  - **Step 6 (`cf0f892`, `-242` net lines deleted):** merged `SField` and
-    `SRField` into one binding `SField` slot (`TagTm`), deleted `SRField`,
-    `TagRet`, `LazyRet`, and all `FieldR` judgments across kernel, `Desc`,
-    `Comb`, `Surface/Resolve.hs`, `DepImport.hs`, and `OHS.hs`, switched
-    `galtTy (SField f)` to `mkRetFun Required`, threaded `env :: List Arg`
-    through `KFields`/`altTy` (extending `TPro`/`KPro`/`ECaseR` to
-    dependent all-field constructors), and added 6 `sigDepPair` tests
-    (`865/865` at `-O0`/`-O2`).
-  - **Step 7 (`a5c4245`, Slice `9b-1` COMPLETE):** added the `HEq#`
-    worker / `HRefl` importer view in `DepImport.hs` (zero kernel edits,
-    `importer/examples/DepHEq.hs` `17/0` at `-O0`, `16/0` at `-O1`/`-O2`,
-    `10` mutations rejected; clears `"heterogeneous equation in a
-    constructor: HRefl"` in `Data.Vec.Dependent.Properties`).
-  - **Item 2 (`5ff69ed`, `.ohs` v6):** added `KCoFun`, Option B `TCApp Ty Co`
-    replacing `TCo`, `cappKindWf`/`cappKindWfLocal` regularity (`C.43`),
-    homogeneous `CoCApp`, `CoCoArr` (`Co_PiCo`) with `AlmostDevoid` +
-    `EraseCoerFree`, generalized `Complete` to `AllAlmostDevoid`/`AllAlmostDevoidR`,
-    bumped `.ohs` to `ohsVersion = 6`, and updated lossless `.ohs v6 <-> .dhs`
-    (`Surface/*`, `SurfaceDhs`, `SurfaceHs`).
-  - Next: Slice `9b` item 3 (approved: heterogeneous nominal equality
-    binders, compact 7-constructor `KCo` + `CoKindDom`, unified `CoAllD`/
-    `RCoAllD` with matchability coercion retiring the 3 ad-hoc `CoAll*`
-    constructors, Option A deferring irreducible `KCoKind` cleanly to Slice
-    `11c`), followed by item 4 (`Co_Lam`/`Co_CLam`/`Co_Fix`/`Co_Let`) and
-    Slices `11c`/`11d` regularity follow-ups.
-- **Slice 9f — Linear Core & graded multiplicities** (branch `team/linear`):
-  Phase 2a standalone `src/DHCore/Dep/Linear/*` (`Mult`, `Usage`, `Preserve`,
-  `CallByNeed`, `ScopedSelector`, `Consistency`, `Linear`) in progress;
-  Phase 1 (`Mult` in `Syntax`/`OHS`/`Surface`/`DepImport` + `DepLinear.hs` +
-  `dependent-linear`) follows Slice `9b` item 3.
-- **Orthogonal logical & sized branches:**
-  - Slice `10a-1` (`team/logical-10a1-main`, `DHCore.Dep.Logical.*` + reader
-    glossary & citations): totality `#14020` passed (`165` modules,
-    `9,709/9,709` `0/0/0`); full gate `#14043` running for integration onto
-    `main` (with ~15-line adaptation to `5ff69ed`'s `KCoFun`/`TCApp`/`CoCApp`/
-    `CoCoArr`).
-  - Slice `10a-2` (`team/logical-10a2`, top-level `DHCore.Dep.Sized.*`
-    modeling Agda / Abel et al. sized types): building `#14061` (branch push
-    only until GHC's `sized-types` branch merges).
-- **Gate & build speedups** (branch `team/ohs`): linking `check.sh full`
-  tools against `-O2`, parallelizing `check.sh` Phases 2–4 and
-  `import-selfhost.sh`, and adding warm `_build` seeding (`scripts/seed-build.sh`).
-- **Appendix C (`11d`) independent proofs** (branch `team/meta`).
-  - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
-    `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
-    disproof of untyped `C.83` (`C83Counterexample`), `C.5`,
-    `C.6(6)/C.10(6)/C.35(6)/C.36(6)` `WfCtx` lemmas (`ContextLemmas`),
-    `C.52` (`ParExt`), unconditional `C.11` strengthening across all 7
-    judgments (`Strengthen`), `C.12` erased & signature scoping plus
-    pre-`11c` raw coercion scoping counterexample (`Scoping`),
-    unconditional `C.20(1-2)` determinacy (`Determinacy`), unified
-    `C.75` canonical forms, and `C.78`/`C.86` open `IrrelOnly` progress
-    and erasure (`OpenEval`), re-exported via `DHCore.Dep.AppendixC`.
-  - **Batch 2 is on `main` (`a4595d4..bd118b6`, +5 modules, +226 total
-    values, 5,937/5,937 across 133 modules 0/0/0, full gate `#13702`
-    `1,890 PASS / 0 FAIL` on `d55a163b67`):** `C.7`/`C.8`
-    subcontext-returning lookups (`SubcontextLookup`), `C.39` identity
-    telescopes + `C.24`–`C.26` heterogeneous vector snoc/append +
-    `C.32` telescope coercion instantiation (`Telescopes`,
-    `Telescopes.IdSubst`), `C.76` bare/cast value types & head
-    consistency (`ValueTypes`), and `C.90` nominal congruence lifting
-    (`Congruence`).
-  - **Batch 3 is on `main` (`71f4382..5776fd6`, +3 modules, +145 total
-    values, 6,616/6,616 across 143 modules 0/0/0, full gate `#13782`
-    `1,929 PASS / 0 FAIL`):** `C.21`–`C.23` snoc-ordered `TeleCevOk`
-    prepending + `C.27` `Vec`/`Cev` equivalence + `C.28` vector lengths
-    (`Telescopes.Cev`), `C.31` unified telescope application + `C.30`
-    sound inversion & **second machine-checked Eisenberg thesis gap
-    `c30UnrestrictedFalse`** for `f : forall a. a` (`AppSpine`), and
-    `C.37` simultaneous vector substitution across all 7 judgments
-    (`VecSubst`).
-  - All standalone Appendix C (`11d`) items are now complete; remaining
-    regularity rows (`C.9`, `C.43`, `C.44`, `C.60`, `C.62(2)`, `C.89`)
-    wait on Slice `9b`/`11c`, and `team/meta` is parked cleanly.
-- **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
-  `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
-  `274c8ae..8dca73d`) are on `main`:
-  - v4 uses canonical `DeclKey` / `GlobalKey` references, per-slot
-    virtual base (`SlotVal`/`SlotEq`), per-item ABI hashing recomputed
-    on link, diamond bundled non-home declaration deduplication, and
-    unified `DHCoreHost.Traverse` (`src/DHCore/Dep/*` untouched).
-  - Slice 4 translates closed-type mutually recursive source-table
-    groups as transparent rows on canonical `GKGroup`/`DKGroup`, with
-    2-slot `CloseTransparent` checks and rejecting controls in
-    `RawLocalGroup.hs`/`RawOhs.hs`, linear `stepN` in
-    `unfoldGroupMember`, preserved external `SKGroupTuple` sharing in
-    `buildPlainGroup`, and cross-module ABI stability (`DepLinkEven` /
-    `DepLinkEvenDown` / `DepEvenValOnly`, zero RTS blowup).
-  - **Standalone closed `.ohs` v4 `--bundle` (with `--entry`
-    tree-shaking) + `-I`/`-i` search-path auto-discovery** are on `main`
-    (`821d27e..390e96e`): `DHCoreHost.Link` (`discoverOhsDeps`,
-    `bundleLinkedOhs`) and all 4 CLI drivers (`dhcore-check`,
-    `dhcore-comb`, `dhcore-export`, `dhcore-import-dep`) auto-discover
-    and topologically sort `ohsImportModules` across `-I`/`-i`
-    directories (rejecting missing/ambiguous/cyclic deps), and
-    `dhcore-check --bundle OUT.ohs [--entry NAME ...]` emits a closed
-    v4 witness (`0` imports, `0` global imports, `DeclDef` only)
-    pruned to the reachable closure while preserving `OhsTransparent`
-    equations and `[assumes: ...]` on reachable `OhsAssumed` bindings.
-  - **`11g` export withholding + `-O2` CSE alias unfolding** are on
-    `main` (`c86dde4..6947566`): `DepImport` enforces fail-closed type-context
-    (`stInType`) refusal for withheld/uninterpreted non-axiom functions
-    (`WithheldBodyId`, `UninterpTableId _ _ True`, unbound non-source-table
-    `Id`, directly or transitively via interface unfoldings before
-    value-level caches) while preserving source-table transparent rows
-    (`D:T:f`) and value-level calls; `resolveTransparent` and
-    `replaceGroupMembersCo` unfold named `BTransparent` `-O2` CSE alias
-    chains and fail closed on opaque targets or cycles (`RawWithheld` +
-    `DepWithheld*` at `-O0`/`-O2`).
-  - **Form A (declarations over slots — `.ohs` roadmap complete!)** is
-    on `main` (`8dbb4c7..0aefce7`, zero `src/` diff, zero `.ohs` v4
-    wire bump): `computeDeclSlots` abstracts top-level value slots
-    (including lazy-EPS `BUpSlot` rows) as canonical leading `KTy`
-    parameters with uniform use-site threading (`SelTyCon` `+ p`,
-    `inferSigRoles` for `RCoCon`/`trNewAx`), `orderBindsForSlots`
-    topologically orders binding groups, independent-slot type families
-    check without pins (dependent kinds fail closed until Slice `9c`),
-    and general `declRoots` pins are removed (unpinning all 10
-    source-table functions in `DHCore.Dep.Typing`, keeping only
-    `declCoRoots` fast-path pins — `0` in self-host — until `ECoer`
-    parameters in `MkDecl`); `DepFormA*` + `SlotVal`/`SlotEq`/reorder
-    ABI stability pass at `-O0`/`-O2` (`Note [Form A declarations over
-    slots]`, `Note [Form A family slot ordering]`).
-  - **Slice `11g` importer census burn-down** is on `main`
-    (`fb33a31..10b03c0`, zero `src/` or `OHS.hs` diff, full gate `#13806`
-    on `c7d5574bd0` `1,933 PASS / 0 FAIL`, self-host **`2,154 checked /
-    0 failed / 1,742 mutated rejected`**): `DEFAULT [cv]` native index
-    aliases (`trCaseAlias`) + dead trailing proof `CoVar` stripping
-    (`free coercion variable` `19 -> 0`), inlined transparent RHS helper
-    unfolding (`no reduction for the axiom` `36 -> 2`), extended
-    `bridgeCastTy`, global `R.TermVarTy`, `findApartCallCo` apartness,
-    3 `-O0`/`-O2` examples, 16 `Raw11g` controls, and 14 raised
-    self-host thresholds (`AVL`/`RedBlack`/`NatMap`/`NatSet`/`BST` at
-    100% of non-deriving bindings; all 309 `free variable in a type`
-    skips root-caused to Slice `9c` `patternArgs`). `team/ohs` parked
-    cleanly.
-- **Slice 10a — Standalone logical soundness & AVW17 NbE** (branch
-  `team/logical`, zero `system-de` dependency; branch pushed for review
-  before merging onto `main`):
-  - In progress: `10a-1` (`src/DHCore/Dep/Logical/{Positivity,Typing,Skeleton,NbE,Consistency}.hs`: strict positivity + acyclic newtypes, standalone `EFix`-free `LogicalHasType`, AVW17 `SkelTy`/`skelU`, SCT-total semantic model giving typed/CBN/call-by-need normalization and `Not (LogicalHasType sig [] e Void)`, plus `efix`/`negNewtype`/`negData` necessity counterexamples).
-  - Next: `10a-2` (standalone AVW17 sized types matching `sized-types.rst` + sized NbE).
-- **Slice 11 importer, Desc transport, and audit work** (branch `team/align`).
-  - 11a, 11b, **all of 11h**, **Slice `11d` Step 1**, standalone `.ohs`
-    `--bundle` + `-I`/`-i`, pure `Bool` `DHCore.Check.accepts`,
-    disentangled `scripts/emit-iota.sh`, Desc Stages 1–3 (`dd6684e`,
-    `a53ac35..a4f6aa7`, **`fbc4451..d718804`: `-9,561` net LOC deleted
-    across Stages 1–3 + Cleanup 1; `scripts/gen-dep.hs` and
-    `scripts/GenDep/*` completely retired — zero code generators remain
-    in the repository; `repros/README.md` `47/48` fixed; totality
-    `#13902` `7,905/7,905` across `156` modules `0/0/0`; full gate
-    `#13903` `1,964 PASS / 0 FAIL`**) are ALL on `main`.
-  - **Cleanups 2 & 3 (`fe1fad3..d5a688f`, on `main`):** deduplicated
-    220+ inline `unitBody`/`uBullet` copies, consolidated `IsKE`/`hitKE`/
-    `relSub` (`Sig.Is2`), `Eval` -> `OpenReflect`, `lookupUnique`, and
-    `lookupEntryUnique`, empirically retired `8/10` legacy `-O2`
-    `NOINLINE` pragmas, and cleaned `-O0` diagonal GADT fail-joins
-    (`Roles` `-O0` `50`, `Context` `-O0` `48` without `--omit-absurd`).
-    `team/align` / `team/cleanup2` parked cleanly.
-- **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4,
-  **Milestone 5a** (`b78d12e..866837e`), and **Milestones 5b + 5c**
-  (`c04e62b..fe1c2d0`, totality `#13840` `7,520/7,520` across `152`
-  modules `0/0/0`, full gate `#13849` `1,952 PASS / 0 FAIL`, `859/859`
-  at `-O0`/`-O2`) are ALL on `main`:
-  - **Milestone 5a:** Full two-way call-by-need adequacy
-    (`DHCore.Dep.EraseThm.CallByNeed.*`, 6 modules, 100% total):
-    Takahashi `ParR` confluence, de Vrijer weight-bounded
-    standardization (`needSoundRStep`), and two-way `needAdequate`.
-  - **Milestone 5b (`c04e62b..d6dc037`):** Verified Scott encoding
-    (`Comb.Lambda`, `Comb.Scott`), uniform combinator confluence &
-    standardization (`Comb.Syntax`, `Comb.Confluence`), 18 CakeML-style
-    one-by-one elimination passes (`Comb.Elim`, `OpElimSpec`/`OpForwardSpec`/
-    `OpJoinSpec`), MicroHs bracket abstraction (`Comb.Bracket`), and
-    Barker Iota confluence & simulation (`Comb.IotaSyntax`, `Comb.Iota`,
-    `Comb.hs`: `mhsConIff`, `mhsBoolIff`, `iotaConIff`, `iotaBoolIff`,
-    `iotaNatReadback`, `needToMhsCon`, `needToIotaCon`).
-  - **Milestone 5c (`1e43a8d..fe1c2d0`):** Constructive `Ω` divergence
-    (`iotaOmegaDiverges`), single-`ι` halt & total wrappers
-    (`iotaHaltIff`, `iotaHaltFalseDiverges`, `iotaTotalIff`), total
-    `decidePureRTerm`, verified `CheckedDefs Complete` (`.ohs`) bridge
-    (`compileCheckedMhs`, `compileCheckedIota*`, `verified*`), GHC-free
-    `dhcore-comb --verified --wrap raw|halt|total --format comb-print`,
-    and live external validation in real MicroHs `eval.c`
-    (`evalCrossModule=K`, `topBoxHead=A`, `deepTwo=(U A)`).
-  - `team/comb` parked cleanly.
-- **Verified Surface Dependent Haskell frontend** (branch `team/surface`).
-  - **Part (c) is on `main` (`fffac00..b53cd1a`, 409/409 new values
-    total, `0/0/0`, full gate `#13768` `1,921 PASS / 0 FAIL`):**
-    100%-total, sound-by-construction named-binder surface Dependent
-    Haskell AST (`Name = MkName (List Binary)`, zero-trust `SCoUnfold` &
-    `SCoEval`), resolver, and elaborator under `src/DHCore/Dep/Surface/*`
-    returning genuine `WfSig`/`CheckedDefs`/`HasType` derivations, plus
-    GHC-free (`ldd`-verified) `.ohs` v4 emitter (`DepSurfaceEmit.hs`)
-    checked end-to-end across 7 demos through `.ohs` v4 -> `dhcore-check`
-    -> `dhcore-comb` (`.comb v8.4`) -> Barker Iota (`scripts/check.sh`).
-  - **Option 2 `.dhs` verified frontend is on `main` (`1959d4b..8e7fecb`,
-    totality `#13932` `8,527/8,527`, `#13939` `8,504/8,504` across `159`
-    modules `0/0/0`, `881/881` at `-O0`/`-O2`, `0 TyVarTrap`):**
-    100%-total in-kernel LL(1) `.dhs` byte parser over `List Binary`
-    (`Surface.Parse`, zero host parser in the TCB), direct named
-    `SurfaceStep` semantics + `surfaceStepToRSteps` simulation theorem
-    (`Surface.Semantics`), end-to-end `DHCore.Dep.Surface.Comb`
-    (`verifiedSurfaceMhsIff`, `verifiedSurfaceIotaHaltIff`,
-    `verifiedSurfaceIotaHaltFalseDiverges`, `verifiedSurfaceIotaTotalIff`),
-    GHC-free `dhcore-surface foo.dhs -o foo.ohs` CLI, `--emit-hs`
-    differential GHC printer (`SurfaceHs.hs`), and 9 `examples/surface/*.dhs`
-    files (7 positive passing BOTH verified `.ohs -> eval.c/ι` and
-    `--emit-hs -> dependent-ghc -> dhcore-export` paths; 2 negatives
-    rejected by both).
-  - **Lossless `.ohs <-> .dhs` triangle is on `main` (`5a86b46..420c266`,
-    totality `#13981` `8,722/8,722` across `159` modules `0/0/0`, full
-    gate `#13982` `882/882` `-O0`/`-O2`, `0 TyVarTrap`, `2,142/0`
-    self-host):** lossless `.ohs v5` Core coverage in `Surface/{AST,Parse,
-    Resolve,Elaborate,Semantics}.hs`, GHC-free `--from-ohs` renderer
-    (`SurfaceDhs.hs`), extended `--emit-hs` (`SurfaceHs.hs` with
-    `-XTypeAbstractions` and informative `-- ASSUMED:` comment & runtime
-    `error` stubs), `README.md` "Formats and pipelines" triangle, and
-    real-bundle `.ohs -> .dhs -> .rt.ohs -> dhcore-check` (6/6) +
-    `--emit-hs -> dependent-ghc` (5/5) gate checks. `team/surface`
-    parked cleanly (small follow-up once Slice `9b` item 2 adds
-    `KCoFun`/`TCApp`/`CoCApp`/`CoCoArr`).
-- **`.ohs` format version cleanup (`e2dec18`, on `main`):** renamed
-  `ohsFormatVersion` -> `ohsVersion` (documented like GHC's `hiVersion`
-  in `Note [OHS format version]`), bumped `4 -> 5`, deleted
-  `NCoFieldReserved`/`FSFieldReserved`/`FTagRetReserved`, compacted wire
-  tags, and verified format `1`/`3`/`4` rejection in `TestOhsLink`
-  (`#13905` `1,964 PASS / 0 FAIL`). `team/ohs` parked cleanly.
-- **Slice 11j** is done. PLAN Slice 11 records the results.
-- **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
-  compiler fixes to be promoted:
-  - source tables for constructors with a retained field that is the
-    result index, or that the result index computes;
-  - case refinement on `foreach` values.
-  - Until the compiler supports a computed result index, the spike
-    writes `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`.
-  - A known compiler panic (`extendTCvSubst`) occurs if GHC infers the
-    kind of a `'Con` application. Annotate the kind, for example
-    `('Con OAll as :: Tm STy)`.
+Active branches and next work, in planned merge order:
 
-Decisions of 2026-12-05 and 2026-12-06 that the work above depends on:
-
-- The scope is the union of Pico (with the extensions of thesis section
-  5.13) and the Core of the fork. The forms that the corpora show do not
-  decide the scope.
-- Cost does not decide a design. A fast path first is acceptable.
-- System DE work (PLAN Slice 10 and the `system-de` branch) is out of
-  scope for now.
-- Slice 9b-1 Step 2 keeps `TPro`/`KPro` vanilla-only and represents
-  promoted `SEq`/`SRField` constructors via `TTm (ECon ...)`.
-- `.ohs` v4 uses global `DeclKey`/`GlobalKey` names and per-item ABI
-  hashes as GHC-free independent proof witnesses.
+1. **Slice `9f` Phase 1 + 2b + `hiVersion 88` sync (`team/linear-phase1`, exclusive `Syntax.hs` editor):**
+   Adds `Mult` (`TMultiplicity`/`TMult*`/`EMult*`/`SubMultCo`/`SubMultHas`), `.ohs` v9, lossless `.dhs` multiplicities, `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` layered over `HasType`), `--check-linear`, `mutateLinear`, `importer/examples/DepLinear.hs` (45/45 at `-O0`/`-O1`/`-O2`), real `dependent-linear` receipts (`114/0` at `-O0`, `87/0` at `-O2`, fail-closed `coerceSubMult`), plus the 3-line `hiVersion 88` `DepImport.hs` `trRetVis` update.
+2. **Proof-carrying superoptimization (`team/pcc-superopt`, Priority #5):**
+   Strictly additive `DHCore.Dep.Superopt.{Syntax,Core,Lower}` + `Superopt` + orthogonal `dhcore-comb --superopt` flag (GADT dead-branch pruning, contextual/phantom-rebox/case-of-case specialization, termination-guarded proof erasure with explicit in-kernel `keepBottomDiverges`/`efixReflDiverges` counterexamples, typed `ECaseR -> RCase` stripping, monotonic `hoistCommonL`, and `--superopt --cert=lf` reflection). Totality green (`215` modules `17,102/17,102` `0/0/0`), verified `checkLFDag.blc` `1,992 B -> 1,205 B` (`-39.5%`), waiting to rebase once onto `team/linear-phase1`.
+3. **Upstream `dependent-libraries` `U1`–`U7` adoption (`team/adopt-u1-u7`):**
+   `dependent-base 0.1.4.0` and `dependent-math 0.4.0.0` (`dependent-libraries@068536b`) are live. Sequentially adopting `U1`/`U2a`/`U3` (`Arith`, `Lookup`), `U6`/`U7` (`SystemDE/Par`, `Sized`, `Confluence`, `Linear/Mult`), and `U5` (`Data.Codec.PrefixBit.Dependent` across BLC/Iota/Substructural/LFDag), followed by Phase-2 `U2a`/`U4` (`Context` `NatTable` `CtxCache`, `Dep/Desc`, `Indexed/Desc`) after `team/linear-phase1` lands.
+4. **Queued next (after `team/linear-phase1` lands):**
+   - **Priority #4:** Certify `Substructural` classification against `DHCore.Dep.Linear` plus tiered `ζ / κ / ρ / ι` supercombinator batch decomposition with `Linear` boundary-ownership (`Mult = One`) certificates.
+   - **Slice `9c`:** Form A `patternArgs` type families (next exclusive `Syntax.hs` baton).
+   - **Simplification & perf cleanups:** Split `importer/DHCore/DepImport.hs` + `wave1` scheduling (`R1`), resolve 10 public facade export collisions (`R4`), and deduplicate `Sized/NbE` & `SystemDE/Typing` (`R6`).
 
 ## Current checkpoint
 
-Use compiler `3d21de8fc5` (`hiVersion 85`, same interface ABI as `c2d60c0dc5`;
-fixes `collectCoreAnnotationVars` binder-`Unique` caching across sibling
-bindings in `GHC.Core.FVs` and dependent `RULE` type preservation in
-`GHC.Core.Rules` for `-O2` `SpecConstr`). The kernel has 5,121/5,121
-standalone kernel values certified total across 116 modules (including
-`DHCore.Dep.Env`, `DHCore.Dep.ScopedSelector.{OpenReflect,Release,Focus,MultiFocus,Transition}`,
-and `DHCore.Dep.EraseThm.CallByNeed`). This includes 3,183 source-named
-values and 1,938 generated values. The reporter lists 74 dictionaries
-separately and found no unknown, partial or assumed verdicts. All tooling in
-`scripts/` now runs in pure Haskell via `runhaskell -package-env=-` using GHC
-boot packages only (`scripts/check-totality.hs` and `scripts/gen-dep.hs` +
-`scripts/GenDep/*.hs`, zero Python scripts).
+- **Compiler:** Live promoted compiler is `bc432e45a7` (GHC `10.1.20261206`, `hiVersion 88`, adding `-XSizedTypes`, `-XLogicalTypes`, and the `CoreToStg:467` `SubCo`/`etaInfoApp` fix; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions). Note: `a90d56f` requires the 3-line `DepFunTyFlag` `trRetVis` update in `importer/DHCore/DepImport.hs` (carried by `team/linear-phase1`) to build `dhcore-import-dep` under `hiVersion 88`.
+- **Sibling libraries:** `../dependent-libraries` at `068536b` (`dependent-base-0.1.4.0`, `dependent-math-0.4.0.0`, `dependent-containers-0.5.0.1`, `dependent-transformers-0.3.0.1`, `dependent-mtl-0.3.0.1`; `0` references to retired `LookupHere`/`LookupThere`).
+- **Kernel & gate counts on `a90d56f`:** `211` kernel modules, `16,870/16,870` total (`100.00%`, `0` unknown, `0` partial, `0` assumed; `10,405/10,405` source-named); `1,078/1,078` kernel tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`); `2,402 PASS / 0 FAIL` full gate; `2,330/0` live self-host (`1,899` mutated rejected); `0 TyVarTrap`; `0 libHSghc` on all 5 standalone host binaries. All tooling in `scripts/` runs in pure Haskell via `runhaskell -package-env=-` using GHC boot packages only (`0` code generators).
 
 The full gate (`scripts/check.sh full`) passes cleanly:
 779/779 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
