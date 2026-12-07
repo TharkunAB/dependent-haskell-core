@@ -280,8 +280,9 @@ run_pool() {
   spawn_job run_check_module 47 "Data.Deque.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
   spawn_job run_check_module 48 "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
   spawn_job run_check_module 49 "Data.Sequence.Dependent" 0 25 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" splitFin
-  spawn_job run_check_module 50 "Data.Map.Dependent" 0 6 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
-  spawn_job run_check_module 51 "Data.Set.Dependent" 0 4 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
+  # dependent-libraries@69d817b (192089a) backed Map/Set with AVLMap wrappers (6 -> 2, 4 -> 1; 0 failed).
+  spawn_job run_check_module 50 "Data.Map.Dependent" 0 2 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
+  spawn_job run_check_module 51 "Data.Set.Dependent" 0 1 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
   spawn_job run_check_module 52 "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
   spawn_job run_check_module 53 "Control.Monad.Lawful.Dependent" 0 8 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs"
   spawn_job run_check_module 54 "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
