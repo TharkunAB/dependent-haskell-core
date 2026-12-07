@@ -12,12 +12,14 @@ module DHCore.Dep.Run (
     eval (..),
     FiniteResult (..),
     evalFinite (..),
+    evalFastWith (..),
+    evalFast (..),
 ) where
 
 import DHCore.Dep.Context (typeOfD)
 import DHCore.Dep.Eval (Progress (..), progress)
 import qualified DHCore.Dep.Indexed as I
-import DHCore.Dep.Indexed.Eval (FiniteResult (..), evalFinite (..))
+import DHCore.Dep.Indexed.Eval (FiniteResult (..), evalFast (..), evalFastWith (..), evalFinite (..))
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (Star (..), Step, StepsTo, Value)
