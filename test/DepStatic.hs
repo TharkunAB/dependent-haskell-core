@@ -141,6 +141,10 @@ module DepStatic (
     depSystemDEModeSep,
     depSystemDEProgressNatAdd,
     depSystemDEWeakNormCopyTree,
+    LinearNeedNorm (..),
+    depLogicalLinearNeedCompose,
+    depSizedLinearNeedCompose,
+    depSystemDELinearNeedCompose,
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -225,7 +229,8 @@ import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (CApp, CComb, CProbe), appP
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Env (CheckedDefs (..), EnvMode (Complete))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
-import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
+import DHCore.Dep.EraseThm.CallByNeed (Answer, NeedStepsTo)
+import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, NeedCompleteResult (..), devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
@@ -235,16 +240,22 @@ import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, iotaIotaUntypable, kappaCRe
 import DHCore.Dep.Hilbert.Syntax (Form (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Linear (
+    EraseUsageResult (..),
     ForEachLinearExpr,
     LEntry (..),
     LTy (..),
     LetTermVarOk,
     LinCon (..),
     LinField (..),
+    LinSig,
     LinTestSig,
     Mult (..),
+    NeedStepResult (..),
+    NeedUsageOk,
     SingleUseTrace,
+    SubCtx,
     SubMult,
+    UsageCtx,
     UsageOk,
     absurdDupExpr (..),
     absurdUntouchedExpr (..),
@@ -262,12 +273,17 @@ import DHCore.Dep.Linear (
     dropNotLinear,
     dupExpr (..),
     dupNotLinear,
+    eraseLTy (..),
+    eraseLinSig (..),
+    eraseUsageOk,
     forEachLinearTermVarOk,
     lazyManyAbsurdDropExpr (..),
     lazyManyAbsurdDropNotLinear,
     linLetTermVarBody (..),
     linLetTermVarRejected,
+    needUsagePreserveStar,
     singleUseLinearThunk,
+    subCtxTrans,
     symSubMultBreaksLinearity,
  )
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
@@ -278,6 +294,7 @@ import DHCore.Dep.Logical (
     LogicalKind (..),
     LogicalRuntimeType (..),
     LogicalWfSig,
+    NeedNormalizes (..),
     NegDataSig,
     NegDataVoidExpr,
     NegNewtypeSig,
@@ -287,6 +304,7 @@ import DHCore.Dep.Logical (
     efixInhabitsVoid,
     logicalConsistent,
     logicalNormalize,
+    logicalNormalizeNeed,
     negDataInhabitsVoid,
     negNewtypeInhabitsVoid,
  )
@@ -312,7 +330,7 @@ import DHCore.Dep.SystemDE (
     ClosedProof,
     DCo (..),
     DHasType,
-    DNeedNormalizes,
+    DNeedNormalizes (..),
     DNormalizes,
     DProgress,
     DTm (..),
@@ -325,6 +343,7 @@ import DHCore.Dep.SystemDE (
     copyTreeNeedNorm,
     copyTreeTm (..),
     copyTreeTyped,
+    eraseToRTerm (..),
     idL0AtNatTyped,
     idL0Tm (..),
     impredAllL0NotInType0,
@@ -340,6 +359,7 @@ import DHCore.Dep.SystemDE (
     progReflLogicTyped,
     progressClosed,
     systemDEConsistent,
+    systemDENeedNorm,
     typeInTypeAllowedP,
     typeInTypeModeSeparation,
  )
@@ -1936,3 +1956,58 @@ depSystemDEProgressNatAdd = progressClosed ModeL natAddTyped
 -- | Slice 10b (System DE): weak normalization witness on closed 'copyTreeTm'.
 depSystemDEWeakNormCopyTree :: DNormalizes copyTreeTm
 depSystemDEWeakNormCopyTree = logicalWeakNorm copyTreeTyped
+
+-- | Combined call-by-need normalization and graded-usage preservation witness.
+data LinearNeedNorm (lsig :: LinSig) (r :: RTerm) (la :: LTy) where
+    MkLinearNeedNorm ::
+        foreach (ans :: RTerm) (dFin :: UsageCtx) ->
+        NeedStepsTo r ans ->
+        Answer ans ->
+        NeedUsageOk lsig [] ans la dFin ->
+        SubCtx dFin [] ->
+        LinearNeedNorm lsig r la
+
+-- | Cross-subsystem composition: 'DHCore.Dep.Logical' + 'DHCore.Dep.Linear' over shared 'RTerm' call-by-need.
+depLogicalLinearNeedCompose ::
+    forall lvl.
+    foreach (sig :: Sig) (lsig :: LinSig) (e :: Expr) (a :: Ty) (la :: LTy) ->
+    LogicalWfSig sig ->
+    LogicalHasType sig [] lvl e a ->
+    UsageOk lsig [] e la [] ->
+    LinearNeedNorm (eraseLinSig lsig) (eraseTerm e) (eraseLTy la)
+depLogicalLinearNeedCompose sig lsig e a _ lws logD linD =
+    case eraseUsageOk lsig e linD of
+        EraseUsageResult _ nu0 sub0 ->
+            case logicalNormalizeNeed sig e a lws logD of
+                NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) steps isAns _) ->
+                    case needUsagePreserveStar (eraseTerm e) nu0 steps of
+                        NeedStepResult d1 nu1 sub1 ->
+                            MkLinearNeedNorm ans d1 steps isAns nu1 (subCtxTrans sub1 sub0)
+
+-- | Cross-subsystem composition: 'DHCore.Dep.Sized' + 'DHCore.Dep.Linear' over shared 'RTerm' call-by-need.
+depSizedLinearNeedCompose ::
+    foreach (sig :: Sz.SSig) (lsig :: LinSig) (lvl :: Sz.SLevel) (e :: Sz.SExpr) (a :: Sz.STy) (la :: LTy) ->
+    Sz.WfSizedSig sig ->
+    Sz.SHasType sig [] Zero [] lvl e a ->
+    NeedUsageOk lsig [] (Sz.eraseSExpr e) la [] ->
+    LinearNeedNorm lsig (Sz.eraseSExpr e) la
+depSizedLinearNeedCompose sig _ lvl e a _ ws sizedD nu0 =
+    case Sz.sizedNormalizeNeed sig lvl e a ws sizedD of
+        Sz.MkSNeedNormalizes _ _ _ (NeedCompleteResult (Is ans) steps isAns _) ->
+            case needUsagePreserveStar (Sz.eraseSExpr e) nu0 steps of
+                NeedStepResult d1 nu1 sub1 ->
+                    MkLinearNeedNorm ans d1 steps isAns nu1 sub1
+
+-- | Cross-subsystem composition: 'DHCore.Dep.SystemDE' + 'DHCore.Dep.Linear' over shared 'RTerm' call-by-need.
+depSystemDELinearNeedCompose ::
+    forall ty.
+    foreach (lsig :: LinSig) (e :: DTm) (la :: LTy) ->
+    DHasType [] ModeL e ty ->
+    NeedUsageOk lsig [] (eraseToRTerm e) la [] ->
+    LinearNeedNorm lsig (eraseToRTerm e) la
+depSystemDELinearNeedCompose _ e _ deD nu0 =
+    case systemDENeedNorm deD of
+        MkDNeedNormalizes _ Refl _ _ _ _ (NeedCompleteResult (Is ans) steps isAns _) ->
+            case needUsagePreserveStar (eraseToRTerm e) nu0 steps of
+                NeedStepResult d1 nu1 sub1 ->
+                    MkLinearNeedNorm ans d1 steps isAns nu1 sub1
