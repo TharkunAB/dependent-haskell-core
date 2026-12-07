@@ -2201,6 +2201,135 @@ check_comb() {
   echo "PASS MicroHs combinator and Iota compilation, verified --verified/--wrap pipeline, 1-rule eval, and multi-module closure"
 }
 
+check_lfdag_boot() {
+  local boot_dep_base boot_dep_math boot_dep_trans
+  local boot_chk boot_bits_chk boot_auto boot_bits_auto
+  local mhs_out fname want runhs
+  local boot_flags=()
+  echo "=== Self-bootstrapping checkLFDag (.blc / .iota / .comb + live execution + render-htree) ==="
+  rm -rf "$build_dir/lfdag-boot"
+  mkdir -p "$build_dir/lfdag-boot/hi" "$build_dir/lfdag-boot/deptag-out"
+  boot_dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+  boot_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+  boot_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+  "$build_dir/dhcore-export" \
+    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
+    "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
+    "$ROOT/src/DHCore/Dep/Hilbert/LFDagSyntax.hs" "$build_dir/lfdag-boot/LFDagSyntax.ohs" >/dev/null
+  "$build_dir/dhcore-export" \
+    --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
+    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
+    "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
+    "$ROOT/importer/examples/DepLFDagBoot.hs" "$build_dir/lfdag-boot/DepLFDagBoot.ohs" >/dev/null
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/lfdag-boot/deptag-out" 0 \
+    "$ROOT/importer/examples/DepTag.hs" "$build_dir/lfdag-boot/DepTag.ohs" >/dev/null
+  boot_chk=$("$build_dir/dhcore-check" --no-eval --show-assumptions \
+    --entry checkLFDag --bundle "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" \
+    "$build_dir/lfdag-boot/LFDagSyntax.ohs" plain) || { echo "$boot_chk"; exit 1; }
+  grep -q 'LOCAL ASSUMPTIONS checkLFDag: none' <<<"$boot_chk" &&
+    grep -q ', 0 failed,' <<<"$boot_chk" &&
+    "$build_dir/dhcore-check" --inspect "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" | grep -q '0 assumed, 0 skipped$' || {
+    echo "$boot_chk"; echo "FAIL checkLFDag.bundle.ohs must verify with 0 assumptions"; exit 1;
+  }
+  boot_bits_chk=$("$build_dir/dhcore-check" --no-eval --show-assumptions \
+    --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
+    --entry checkLFDagBits --bundle "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs" \
+    "$build_dir/lfdag-boot/DepLFDagBoot.ohs" plain) || { echo "$boot_bits_chk"; exit 1; }
+  grep -q 'LOCAL ASSUMPTIONS checkLFDagBits: none' <<<"$boot_bits_chk" &&
+    grep -q ', 0 failed,' <<<"$boot_bits_chk" &&
+    "$build_dir/dhcore-check" --inspect "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs" | grep -q '0 assumed, 0 skipped$' || {
+    echo "$boot_bits_chk"; echo "FAIL checkLFDagBits.bundle.ohs must verify with 0 assumptions"; exit 1;
+  }
+  "$build_dir/dhcore-comb" --verified --cert=blc-opt --format bin --entry checkLFDag \
+    -o "$build_dir/lfdag-boot/checkLFDag.blc" "$build_dir/lfdag-boot/checkLFDag.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --cert=iota --format bin --entry checkLFDag \
+    -o "$build_dir/lfdag-boot/checkLFDag.iota" "$build_dir/lfdag-boot/checkLFDag.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --entry checkLFDag --format comb \
+    -o "$build_dir/lfdag-boot/checkLFDag.comb" "$build_dir/lfdag-boot/checkLFDag.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --cert=blc-opt --format bin --entry checkLFDagBits \
+    -o "$build_dir/lfdag-boot/checkLFDagBits.blc" "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --cert=iota --format bin --entry checkLFDagBits \
+    -o "$build_dir/lfdag-boot/checkLFDagBits.iota" "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --entry checkLFDagBits --format comb \
+    -o "$build_dir/lfdag-boot/checkLFDagBits.comb" "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs"
+  grep -q '^v8\.4$' "$build_dir/lfdag-boot/checkLFDag.comb" &&
+    grep -q '^v8\.4$' "$build_dir/lfdag-boot/checkLFDagBits.comb" || {
+    echo "FAIL checkLFDag*.comb missing v8.4 header"; exit 1;
+  }
+  boot_auto=$("$build_dir/dhcore-comb" --cert=auto --entry checkLFDag "$build_dir/lfdag-boot/checkLFDag.bundle.ohs") || { echo "$boot_auto"; exit 1; }
+  grep -q 'selected-size: blc-opt' <<<"$boot_auto" || {
+    echo "$boot_auto"; echo "FAIL checkLFDag --cert=auto must select blc-opt by size"; exit 1;
+  }
+  boot_bits_auto=$("$build_dir/dhcore-comb" --cert=auto --entry checkLFDagBits "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs") || { echo "$boot_bits_auto"; exit 1; }
+  grep -q 'selected-size: blc-opt' <<<"$boot_bits_auto" || {
+    echo "$boot_bits_auto"; echo "FAIL checkLFDagBits --cert=auto must select blc-opt by size"; exit 1;
+  }
+  boot_flags=(--only-boot)
+  if [[ "$fast_mode" -eq 1 ]]; then
+    boot_flags+=(--fast-boot)
+  fi
+  "$build_dir/test-comb" "${boot_flags[@]}" \
+    --lfdag-boot "$build_dir/lfdag-boot/checkLFDag.blc" \
+    "$build_dir/lfdag-boot/checkLFDagBits.blc" \
+    "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" \
+    "$build_dir/lfdag-boot/DepTag.ohs" isZero \
+    --emit-boot-comb "$build_dir/lfdag-boot"
+  if [[ -x "$build_dir/comb-check/mhseval" ]]; then
+    for pair in \
+      "boot_hilbert_ok.comb:A" \
+      "boot_hilbert_tamper.comb:K" \
+      "boot_core_id_ok.comb:A" \
+      "boot_core_id_tamper.comb:K" \
+      "boot_deptag_ok.comb:A" \
+      "boot_deptag_tamper.comb:K"; do
+      IFS=':' read -r fname want <<<"$pair"
+      mhs_out=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/lfdag-boot/$fname" -RTS)
+      if [[ "$mhs_out" != "$want" ]]; then
+        echo "FAIL external MicroHs eval.c on $fname: expected $want, got $mhs_out"
+        exit 1
+      fi
+    done
+    "$build_dir/dhcore-check" --no-eval --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
+      --entry bootHilbertBitsOk --bundle "$build_dir/lfdag-boot/bootHilbertBitsOk.bundle.ohs" \
+      "$build_dir/lfdag-boot/DepLFDagBoot.ohs" plain >/dev/null
+    "$build_dir/dhcore-check" --no-eval --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
+      --entry bootHilbertTamperBits --bundle "$build_dir/lfdag-boot/bootHilbertTamperBits.bundle.ohs" \
+      "$build_dir/lfdag-boot/DepLFDagBoot.ohs" plain >/dev/null
+    "$build_dir/dhcore-comb" --verified --entry bootHilbertBitsOk --format comb-print \
+      -o "$build_dir/lfdag-boot/bootHilbertBitsOk.comb" "$build_dir/lfdag-boot/bootHilbertBitsOk.bundle.ohs"
+    "$build_dir/dhcore-comb" --verified --entry bootHilbertTamperBits --format comb-print \
+      -o "$build_dir/lfdag-boot/bootHilbertTamperBits.comb" "$build_dir/lfdag-boot/bootHilbertTamperBits.bundle.ohs"
+    if [[ "$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/lfdag-boot/bootHilbertBitsOk.comb" -RTS)" != "A" ||
+          "$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/lfdag-boot/bootHilbertTamperBits.comb" -RTS)" != "K" ]]; then
+      echo "FAIL external MicroHs eval.c on DepLFDagBoot bit-codec entries"
+      exit 1
+    fi
+    echo "PASS external MicroHs eval.c live self-bootstrapping (Hilbert=A/K, Core id=A/K, DepTag.isZero=A/K, DepLFDagBoot bits=A/K)"
+  fi
+  "$build_dir/dhcore-comb" --verified --cert=iota --format bin --entry isZero \
+    -o "$build_dir/lfdag-boot/isZero.iota" "$build_dir/lfdag-boot/DepTag.ohs"
+  runhs=""
+  if command -v runhaskell >/dev/null 2>&1; then
+    runhs="runhaskell"
+  elif [[ -x "$(dirname "$GHC")/runghc" ]]; then
+    runhs="$(dirname "$GHC")/runghc"
+  elif command -v runghc >/dev/null 2>&1; then
+    runhs="runghc"
+  fi
+  if [[ -n "$runhs" ]]; then
+    "$runhs" -package-env=- "$ROOT/scripts/render-htree.hs" \
+      "$build_dir/lfdag-boot/isZero.iota" -o "$build_dir/lfdag-boot/isZero.svg"
+    grep -q '<title>Barker ι (BCIWK / SK)' "$build_dir/lfdag-boot/isZero.svg" &&
+      tail -c 20 "$build_dir/lfdag-boot/isZero.svg" | grep -q '</svg>' || {
+      echo "FAIL render-htree.hs smoke produced invalid SVG"
+      exit 1
+    }
+    rm -f "$build_dir/lfdag-boot/isZero.svg"
+    echo "PASS render-htree.hs standalone H-tree SVG smoke"
+  fi
+  echo "PASS self-bootstrapping checkLFDag (.blc / .iota / .comb + live BLC/Comb/eval.c execution + render-htree)"
+}
+
 check_ohs_bundle() {
   local auto_top_I auto_top_i comb_auto_top auto_exp_chk auto_imp_chk sub_slash sub_dot
   local full_info shaken_info full_decls shaken_decls full_binds shaken_binds
@@ -2467,6 +2596,7 @@ batch_add "ohs-withheld-O2" check_ohs_withheld_opt 2
 batch_add "ohs-guard-import-dep" check_ohs_guard_and_import_dep
 batch_add "ohs-group" check_ohs_group
 batch_add "comb-check" check_comb
+batch_add "lfdag-boot" check_lfdag_boot
 batch_add "surface-rt-export-DepVec" export_surface_rt_one DepVec
 batch_add "surface-rt-export-FamilyWitnesses" export_surface_rt_one FamilyWitnesses
 batch_add "surface-rt-export-DepSlotTm" export_surface_rt_one DepSlotTm

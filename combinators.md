@@ -688,6 +688,79 @@ verified by `checkLFDag` and reflected into `DHCore.Dep.Typing.HasType` by
 | `DepLinkUp.replicateV` | `623` | `47,382` (`5,923` B) | `350` | `programmatic (EFix)` |
 | `DepLinkUp.tailV` | `666` | `50,365` (`6,296` B) | `435` | `logical (EFix-free)` |
 
+### 7.8 Self-bootstrapping flat DAG LF checker (`checkLFDag.blc` / `.iota` / `.comb`)
+
+Because `DHCore.Dep.Hilbert.LFDagSyntax.checkLFDag` and `decodeLFDagBits` depend
+only on `LFSyntax` (zero Dependent Core `Syntax`/`Typing`/`Check` imports), the
+unmodified kernel checker itself exports to `.ohs`, verifies with `0`
+assumptions (`18` declarations, `21` bindings for `checkLFDag`; `19`
+declarations, `27` bindings for `DepLFDagBoot.checkLFDagBits`), compiles through
+the verified `dhcore-comb --verified` pipeline into standalone `.blc`, `.iota`,
+and `.comb` executables, and runs live on real `.lfdag` proof certificates:
+
+```text
+  DepTag.hs ──▶ dhcore-export ──▶ DepTag.ohs ──▶ dhcore-comb --cert=lf ──▶ DepTag.isZero.lfdag (86 nodes, 4,049 bits)
+                                                                                     │
+  LFDagSyntax.hs (unmodified, 0 assumed)                                             ▼
+    ──▶ dhcore-export ──▶ dhcore-check --bundle ──▶ dhcore-comb --verified ──▶ checkLFDag.blc (1,992 B)
+                                                                               checkLFDagBits.blc (2,188 B)
+                                                                               checkLFDag.comb (13,195 B)
+                                                                                     │
+                                       evalBLC / evalComb / MicroHs eval.c ──────────┘
+                                                       │
+                                                       ▼
+                             Scott True (A) on valid .lfdag / Scott False (K) on tampered .lfdag
+                                                       │
+                                                       ▼
+                         reflectLFDagHasType ──▶ HasType (derivSize = 36) ──▶ Preserve ──▶ Comb
+```
+
+Measured standalone checker artifact sizes (verified kernel `--verified`
+pipeline, plus sharing-preserving `--cert=auto` host sizes in parentheses):
+
+| Checker entry (`0` assumed) | `BLC` raw | `BLC-opt` (`.blc` `010010`-framed) | MicroHs `.comb` (`v8.4`) | Barker `ι` (`.iota` `0011`-framed) | `BLC-opt` vs `ι` | `--cert=auto` tier |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `checkLFDag` (`LFDagSyntax`, `21` binds) | `16,947` b (`2,119` B) *(host `7,531` b)* | **`15,925` b (`1,992` B)** *(host `6,862` b / `858` B)* | `13,195` B | `374,337` b / `187,169 ι` (`46,793` B) *(host `192,817` b)* | **`23.5×` smaller** *(host `28.1×`)* | `CTierSK` (`blc-opt`) |
+| `checkLFDagBits` (`DepLFDagBoot`, `27` binds) | `18,594` b (`2,325` B) *(host `8,848` b)* | **`17,491` b (`2,188` B)** *(host `7,999` b / `1,000` B)* | `14,281` B | `406,657` b / `203,329 ι` (`50,833` B) *(host `219,647` b)* | **`23.2×` smaller** *(host `27.5×`)* | `CTierSK` (`blc-opt`) |
+
+Rendering `checkLFDag.iota` directly with `runhaskell -package-env=- scripts/render-htree.hs`
+produces a valid standalone H-tree SVG with `187,169` leaves, `374,337` nodes,
+`374,337` bits, and `748,675` SVG XML elements (`73,687,181` B).
+
+Measured live execution of the compiled `1,992`-byte `checkLFDag.blc`,
+`2,188`-byte `checkLFDagBits.blc`, and verified `checkLFDag.comb` executables
+(`importer/TestComb.hs --lfdag-boot` and `scripts/check.sh` `lfdag-boot`). Every
+positive control evaluates to Scott `True` (`A` in MicroHs `eval.c`), and every
+negative tamper control (mutated rule ID, truncated DAG, wrong target judgment,
+and corrupted `.lfdag` bit stream) evaluates to Scott `False` (`K` in `eval.c`):
+
+| Live `.lfdag` certificate | DAG size | `checkLFDag.blc` steps | `checkLFDagBits.blc` steps | `checkLFDag.comb` steps | External `eval.c` (valid / tamper) |
+| --- | --- | ---: | ---: | ---: | --- |
+| `dagHilbertExample` (Hilbert `K`/`S`) | `2` nodes | `1,340` (`True`) | `1,792` (`True`) | `2,925` (`True`) | `A` (`< 10 ms`) / `K` (`< 10 ms`) |
+| `coreDagIdExample` (`id :: Bool -> Bool`, 470-rule `coreSig`) | `35` nodes, `946` b | `365,496` (`True`) | `498,065` (`True`) | `469,212` (`True`) | `A` (`20 ms`) / `K` (`20 ms`) |
+| Real exported `DepTag.isZero` (full `coreSig`, `derivSize = 36`) | `86` nodes, `4,049` b | `5,106,099` (`True`) | `7,339,024` (`True`) | `5,680,104` (`True`) | `A` (`90 ms`) / `K` (`70 ms`) |
+
+```sh
+# 1. Export and bundle the unmodified flat DAG LF checker (0 assumed)
+_build/dhcore-export -I ../dependent-libraries/dependent-base/src -I src \
+  "$LIBDIR" _build/lfdag-boot/hi 0 src/DHCore/Dep/Hilbert/LFDagSyntax.hs _build/lfdag-boot/LFDagSyntax.ohs
+_build/dhcore-check --no-eval --entry checkLFDag --bundle _build/lfdag-boot/checkLFDag.bundle.ohs \
+  _build/lfdag-boot/LFDagSyntax.ohs plain
+
+# 2. Compile checkLFDag via the verified pipeline to .blc (1,992 B), .iota, and .comb
+_build/dhcore-comb --verified --cert=blc-opt --format bin --entry checkLFDag \
+  -o _build/lfdag-boot/checkLFDag.blc _build/lfdag-boot/checkLFDag.bundle.ohs
+_build/dhcore-comb --verified --cert=iota --format bin --entry checkLFDag \
+  -o _build/lfdag-boot/checkLFDag.iota _build/lfdag-boot/checkLFDag.bundle.ohs
+_build/dhcore-comb --verified --format comb --entry checkLFDag \
+  -o _build/lfdag-boot/checkLFDag.comb _build/lfdag-boot/checkLFDag.bundle.ohs
+
+# 3. Execute checkLFDag.blc, checkLFDagBits.blc, and checkLFDag.comb live on real .lfdag certificates
+_build/test-comb --only-boot --lfdag-boot _build/lfdag-boot/checkLFDag.blc \
+  _build/lfdag-boot/checkLFDagBits.blc _build/lfdag-boot/checkLFDag.bundle.ohs \
+  _build/lfdag-boot/DepTag.ohs isZero --emit-boot-comb _build/lfdag-boot
+```
+
 ---
 
 ## 8. References
