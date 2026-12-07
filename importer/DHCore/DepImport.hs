@@ -1629,11 +1629,67 @@ ensureExtProofGroup v = do
                                         pure Nothing
             | otherwise -> pure Nothing
 
+{- | Check whether any variable reachable through external non-recursive unfoldings
+hits a polymorphic imported recursive source-table group that 'inlineExt' cannot import.
+-}
+reachesPolyExtSourceGroup :: [Bnd] -> [Core.CoreExpr] -> M Bool
+reachesPolyExtSourceGroup env exprs = M $ \st ->
+    let extMap = extIds (stExt st)
+        localMap = stLocalDefs st
+        sharedMap = stSharedDefs st
+        extMembers = stExternalMembers st
+        extGroups = stExternalGroups st
+        boundNames =
+            Set.fromList $
+                concatMap
+                    ( \case
+                        BVar w -> [idName w]
+                        BPrimVar w -> [idName w]
+                        BPackage w -> [idName w]
+                        BCaseDef w _ -> [idName w]
+                        BUnitJoin w -> [idName w]
+                        BDef w _ _ -> [idName w]
+                        BUpDef w _ _ -> [idName w]
+                        BGroup _ ms -> map (idName . fst) ms
+                        BDefGroup w _ _ _ _ _ -> [idName w]
+                        _ -> []
+                    )
+                    env
+        isPolySourceGroup pairs =
+            let ids = map fst pairs
+             in any (not . null . fst . splitForAllTyCoVars . idType) ids
+                    && any (isJust . sourceTableId_maybe) ids
+                    && null (concatMap (exprCoRuleTyCons . snd) pairs)
+        dfs _ [] = False
+        dfs seen (x : xs)
+            | x `Set.member` seen
+                || x `Set.member` boundNames
+                || Map.member x localMap
+                || Map.member x sharedMap
+                || Map.member x extMembers =
+                dfs seen xs
+            | otherwise =
+                let seen' = Set.insert x seen
+                 in case nameModule_maybe x >>= (`Map.lookup` extGroups) >>= Map.lookup x of
+                        Just pairs
+                            | isPolySourceGroup pairs -> True
+                            | otherwise -> dfs seen' (concatMap (exprAllVarNames . snd) pairs ++ xs)
+                        Nothing -> case Map.lookup x extMap of
+                            Just v
+                                | isNothing (isDataConId_maybe v)
+                                , Just body <- Core.maybeUnfoldingTemplate (realIdUnfolding v) ->
+                                    dfs seen' (exprAllVarNames body ++ xs)
+                            _ -> dfs seen' xs
+     in Right (dfs Set.empty (concatMap exprAllVarNames exprs), st)
+
 -- | Translate an imported proof group once, parameterized over its shared helper type dependencies.
 buildExtProofGroup :: Name -> [Id] -> [(Id, Core.CoreExpr)] -> M ExtProofGroup
 buildExtProofGroup key ids pairs = do
     unless (all (isLiftedTypeKind . typeKind . idType) ids) $
         failM "unlifted field in an imported proof group"
+    polyHit <- reachesPolyExtSourceGroup [] (map snd pairs)
+    when polyHit $
+        failM "polymorphic imported recursive group"
     let selfSet = Set.fromList (map idName ids)
         filt = filter (\u -> not (idName u `Set.member` selfSet))
     typeCandIds <- collectHelperIds [] (map idType ids) []
@@ -1710,6 +1766,9 @@ withSharedWrapper env tys exprs buildBody = do
     if not (all (isLiftedTypeKind . typeKind) tys)
         then buildBody env
         else do
+            polyHit <- reachesPolyExtSourceGroup env exprs
+            when polyHit $
+                failM "polymorphic imported recursive group"
             candIds <- collectHelperIds env tys exprs
             depMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) candIds
             extProofIds <- collectExtProofGroupIds env Set.empty tys exprs
@@ -3671,31 +3730,36 @@ computeDeclSlots rootTc rootMask = do
             go _ [] = Nothing
             go i (BUpSlot m' occ' _ : _) | m' == m && occ' == occ = Just i
             go i (_ : rest) = go (i + 1) rest
-        resolveSourceTc tc =
-            let tcNm = tyConName tc
-                stripped = stripPrefix "T:" (getOccString tcNm)
-                exactVar v = isId v && sourceTableId_maybe v == Just tc
-                sameModOcc v =
-                    isId v
-                        && not (isWithheldBodyId v)
-                        && isNothing (uninterpTableId_maybe v)
-                        && nameModule_maybe (idName v) == nameModule_maybe tcNm
-                        && maybe False (== getOccString v) stripped
-                collect p = reverse (concatMap (cand p) topEnv)
-                cand p (BVar v) = [v | p v]
-                cand p (BCaseDef v _) = [v | p v]
-                cand p (BDef v _ _) = [v | p v]
-                cand p (BUpDef v _ _) = [v | p v]
-                cand p (BDefGroup v _ _ _ _ _) = [v | p v]
-                cand p (BGroup _ members) = [v | (v, _) <- members, p v]
-                cand _ _ = []
-             in case collect exactVar of
-                    v : _ -> Just v
-                    [] ->
-                        Map.lookup tcNm (stLocalSourceTcs st)
-                            <|> Map.lookup tcNm (extSourceTcs (stExt st))
-                            <|> listToMaybe (collect sameModOcc)
-                            <|> listToMaybe [v | (v, _, _) <- Map.elems (stLocalDefs st), sameModOcc v]
+        resolveSourceTc tc
+            | not (isTypeFamilyTyCon tc) = Nothing
+            | otherwise =
+                let tcNm = tyConName tc
+                    stripped = stripPrefix "T:" (getOccString tcNm)
+                    exactVar v = isId v && sourceTableId_maybe v == Just tc
+                    sameModOcc strippedStr v =
+                        isId v
+                            && not (isWithheldBodyId v)
+                            && isNothing (uninterpTableId_maybe v)
+                            && nameModule_maybe (idName v) == nameModule_maybe tcNm
+                            && getOccString v == strippedStr
+                    collect p = reverse (concatMap (cand p) topEnv)
+                    cand p (BVar v) = [v | p v]
+                    cand p (BCaseDef v _) = [v | p v]
+                    cand p (BDef v _ _) = [v | p v]
+                    cand p (BUpDef v _ _) = [v | p v]
+                    cand p (BDefGroup v _ _ _ _ _) = [v | p v]
+                    cand p (BGroup _ members) = [v | (v, _) <- members, p v]
+                    cand _ _ = []
+                 in case collect exactVar of
+                        v : _ -> Just v
+                        [] ->
+                            Map.lookup tcNm (stLocalSourceTcs st)
+                                <|> Map.lookup tcNm (extSourceTcs (stExt st))
+                                <|> case stripped of
+                                    Nothing -> Nothing
+                                    Just strippedStr ->
+                                        listToMaybe (collect (sameModOcc strippedStr))
+                                            <|> listToMaybe [v | (v, _, _) <- Map.elems (stLocalDefs st), sameModOcc strippedStr v]
         classifyId v
             | not (isId v) = DSCNone
             | otherwise = case bndOf v topEnv of
@@ -4258,16 +4322,17 @@ eqSides t = case getEqPredTys_maybe t of
 matching the stripped 'OccName' in local scope for the same module.
 -}
 sourceFun :: [Bnd] -> TyCon -> M (Maybe Id)
+sourceFun _ tc | not (isTypeFamilyTyCon tc) = pure Nothing
 sourceFun env tc = do
     let tcNm = tyConName tc
         stripped = stripPrefix "T:" (getOccString tcNm)
         exactVar v = isId v && sourceTableId_maybe v == Just tc
-        sameModOcc v =
+        sameModOcc strippedStr v =
             isId v
                 && not (isWithheldBodyId v)
                 && isNothing (uninterpTableId_maybe v)
                 && nameModule_maybe (idName v) == nameModule_maybe tcNm
-                && maybe False (== getOccString v) stripped
+                && getOccString v == strippedStr
         collect p = reverse (concatMap (cand p) env)
         cand p (BVar v) = [v | p v]
         cand p (BCaseDef v _) = [v | p v]
@@ -4295,13 +4360,15 @@ sourceFun env tc = do
                     ext <- M (\s -> Right (stExt s, s))
                     case Map.lookup tcNm (extSourceTcs ext) of
                         Just v -> pure (Just v)
-                        Nothing -> case collect sameModOcc of
-                            v : _ -> pure (Just v)
-                            [] -> do
-                                localDefs <- M (\s -> Right (stLocalDefs s, s))
-                                case [v | (v, _, _) <- Map.elems localDefs, sameModOcc v] of
-                                    v : _ -> pure (Just v)
-                                    [] -> pure Nothing
+                        Nothing -> case stripped of
+                            Nothing -> pure Nothing
+                            Just strippedStr -> case collect (sameModOcc strippedStr) of
+                                v : _ -> pure (Just v)
+                                [] -> do
+                                    localDefs <- M (\s -> Right (stLocalDefs s, s))
+                                    case [v | (v, _, _) <- Map.elems localDefs, sameModOcc strippedStr v] of
+                                        v : _ -> pure (Just v)
+                                        [] -> pure Nothing
 
 -- | Whether a type is a call 'R.TermAppTy', with more arguments by 'R.AppTy'.
 isTermApp :: R.Type -> Bool
@@ -7930,14 +7997,69 @@ findApartCallCo sig curEnv eqs0
                   directEdge = (other, reflect newExpr, c1)
                   redEdges = case unfoldTransparentHead sig curEnv newExpr of
                     Just (cUnf, unfE) ->
-                        let (mcStep, nf) = whnfCo sig 12 unfE
+                        let (mcStep, nfTy) = case whnfCoAbstracting sig 12 unfE of
+                                Just (cStep, t) -> (Just cStep, t)
+                                Nothing -> (Nothing, reflect unfE)
                             cRed = maybe (CoTrans c1 cUnf) (CoTrans (CoTrans c1 cUnf)) mcStep
-                         in [(other, reflect nf, cRed)]
-                    Nothing -> case whnfCo sig 12 newExpr of
-                        (Just cStep, nf) -> [(other, reflect nf, CoTrans c1 cStep)]
-                        (Nothing, _) -> []
+                         in [(other, nfTy, cRed)]
+                    Nothing -> case whnfCoAbstracting sig 12 newExpr of
+                        Just (cStep, nfTy) -> [(other, nfTy, CoTrans c1 cStep)]
+                        Nothing -> []
             , edge <- directEdge : redEdges
             ]
+
+-- | Check whether an expression exceeds @limit@ AST nodes without traversing further.
+exprSizeGt :: Int -> Expr -> Bool
+exprSizeGt limit e0 = go [e0] (limit + 1)
+  where
+    go _ 0 = True
+    go [] _ = False
+    go (e : rest) n = case e of
+        EApp f x -> go (f : x : rest) (n - 1)
+        ELam _ b -> go (b : rest) (n - 1)
+        ELamR _ _ b -> go (b : rest) (n - 1)
+        ETLam _ b -> go (b : rest) (n - 1)
+        ETApp f _ -> go (f : rest) (n - 1)
+        ECoLam _ _ b -> go (b : rest) (n - 1)
+        ECoLamR _ _ b -> go (b : rest) (n - 1)
+        ECoApp f _ -> go (f : rest) (n - 1)
+        ECoAppR f _ -> go (f : rest) (n - 1)
+        ECast x _ -> go (x : rest) (n - 1)
+        ECastR x _ -> go (x : rest) (n - 1)
+        ECon _ _ _ _ _ _ es -> go (es ++ rest) (n - 1)
+        ECase s _ alts -> go (s : alts ++ rest) (n - 1)
+        ECaseR _ s _ _ alts -> go (s : alts ++ rest) (n - 1)
+        ELet _ x b -> go (x : b : rest) (n - 1)
+        EFix _ b -> go (b : rest) (n - 1)
+        _ -> go rest (n - 1)
+
+{- | Abstract a large leading value argument to a lambda head with 'CoAll'+'CoInst'
+before weak-head reduction so 'CoStep' chains do not duplicate closed recursive groups.
+-}
+whnfCoAbstracting :: Sig -> Int -> Expr -> Maybe (Co, Ty)
+whnfCoAbstracting sig fuel e = case splitCallArgs e of
+    (h@(ELamR _ domTy _), a0 : rest)
+        | exprSizeGt 40 a0
+        , reflect a0 == TTm a0 ->
+            tryAbstract h domTy a0 rest
+    (h@(ELam domTy _), a0 : rest)
+        | exprSizeGt 40 a0
+        , reflect a0 == TTm a0 ->
+            tryAbstract h domTy a0 rest
+    _ -> fallback
+  where
+    fallback = case whnfCo sig fuel e of
+        (Just cStep, nf) -> Just (cStep, reflect nf)
+        (Nothing, _) -> Nothing
+    tryAbstract h domTy a0 rest =
+        let symE = foldl EApp (shiftEN 1 h) (EVar Zero : map (shiftEN 1) rest)
+         in case whnfCo sig fuel symE of
+                (Just cSym, nfSym)
+                    | hasOuterHead (reflect nfSym) ->
+                        let c = CoInst (CoAll unmatchableTy (KTy domTy) cSym) (CoRefl (TTm a0))
+                            nfTy = substTy Zero (typeRepl (TTm a0)) (reflect nfSym)
+                         in Just (c, nfTy)
+                _ -> fallback
 
 {- | A decomposition of a coercion between two types to a coercion between
 types with distinct outer heads ('Apart'), if there is one.
@@ -8987,6 +9109,18 @@ namedSelector rhs = case Core.collectBinders (selectorAliases rhs) of
                 _ -> pure Nothing
         | otherwise = pure Nothing
 
+-- | Errors from 'withSharedWrapper' that cannot succeed by retrying without the sharing wrapper.
+isFatalImportError :: String -> Bool
+isFatalImportError err =
+    any
+        (`isPrefixOf` err)
+        [ "polymorphic imported recursive group"
+        , "free or imported variable: patError"
+        , "unsaturated promoted constructor:"
+        , "imported proof group outside the subset:"
+        , "withheld or uninterpreted function in a type:"
+        ]
+
 -- | Translate one strongly connected component and extend the source environment.
 importGroup :: [Bnd] -> Core.CoreBind -> M ([(GlobalKey, Binding)], [Bnd])
 importGroup env (Core.NonRec v rhs)
@@ -9002,26 +9136,31 @@ importGroup env (Core.NonRec v rhs)
         M (\s -> Right ((), s{stCurrentOwner = getOccString v, stTopEnv = env}))
         curMod <- M (\s -> Right (stModuleName s, s))
         ty0 <- tryM (trTy env (idType v))
-        named <- tryM (namedSelector rhs)
-        (ty, e) <- case named of
-            Right (Just checked) -> pure (ty0, Right checked)
+        (ty, e) <- case ty0 of
+            Left err | isFatalImportError err -> pure (ty0, Left err)
             _ -> do
-                wrapped <- tryM (withSharedWrapper env [idType v] [rhs] (\env' -> trBinderRhs env' v rhs))
-                case wrapped of
-                    Right _ -> do
-                        ty1 <- tryM (trTy env (idType v))
-                        pure (ty1, wrapped)
-                    Left _ -> do
-                        ordinary <- tryM (trBinderRhs env v rhs)
-                        res <- case ordinary of
-                            Right _ -> pure ordinary
-                            Left _ -> do
-                                fused <- tryM (trScopedSelector False rhs)
-                                pure $ case fused of
-                                    Right (Just value) -> Right value
-                                    Right Nothing -> ordinary
-                                    Left err -> Left err
-                        pure (ty0, res)
+                named <- tryM (namedSelector rhs)
+                case named of
+                    Right (Just checked) -> pure (ty0, Right checked)
+                    _ -> do
+                        wrapped <- tryM (withSharedWrapper env [idType v] [rhs] (\env' -> trBinderRhs env' v rhs))
+                        case wrapped of
+                            Right _ -> do
+                                ty1 <- tryM (trTy env (idType v))
+                                pure (ty1, wrapped)
+                            Left err
+                                | isFatalImportError err -> pure (ty0, Left err)
+                                | otherwise -> do
+                                    ordinary <- tryM (trBinderRhs env v rhs)
+                                    res <- case ordinary of
+                                        Right _ -> pure ordinary
+                                        Left _ -> do
+                                            fused <- tryM (trScopedSelector False rhs)
+                                            pure $ case fused of
+                                                Right (Just value) -> Right value
+                                                Right Nothing -> ordinary
+                                                Left ferr -> Left ferr
+                                    pure (ty0, res)
         transparent <- isTransparentRow v ty e
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
         pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs False ty e transparent env)
@@ -9051,9 +9190,11 @@ importGroup env (Core.Rec [(v, rhs)])
                     Right _ -> do
                         ty1 <- tryM (trTy env (idType v))
                         pure (ty1, wrapped)
-                    Left _ -> do
-                        e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
-                        pure (ty0, e0)
+                    Left err
+                        | isFatalImportError err -> pure (ty0, Left err)
+                        | otherwise -> do
+                            e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
+                            pure (ty0, e0)
         transparent <- isTransparentRow v ty e
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
         pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs True ty e transparent env)
