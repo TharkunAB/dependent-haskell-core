@@ -46,7 +46,10 @@ fi
 # Use -hidir/-odir/-gbcdir instead of -outputdir: -outputdir implies -stubdir,
 # which GHC hashes into IfaceCppOptions.ifaceCppIncludes and prevents warm
 # _build caches seeded from another worktree from hitting Self-Recomp.
+# Pass -fwrite-totality so sibling dependent-libraries modules with TOTAL
+# pragmas (for example Data.Relation.WellFounded.Dependent) verify when
+# compiled from source.
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
-  -i "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
+  -fwrite-totality -i "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
   -hidir "$build_dir/$tag" -odir "$build_dir/$tag" -gbcdir "$build_dir/$tag" \
   "${jobs_flag[@]}" "$@"

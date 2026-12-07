@@ -260,7 +260,8 @@ run_pool() {
   spawn_job run_check_module 30 "Data.Lattice.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Lattice/Order/Dependent.hs"
   spawn_job run_check_module 31 "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
   spawn_job run_check_module 32 "Data.Category.Dependent" 0 33 "$DEPENDENT_MATH/Data/Category/Dependent.hs"
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 18 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
+  # dependent-libraries@502e2ad inlined private revealPreId in Functor (18 -> 17; 0 failed).
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 17 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
   spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs"
   spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
   # dependent-libraries@606589f (f5f56c9) dropped sndSpec from Topos (5 -> 4).

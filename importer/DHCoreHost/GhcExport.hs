@@ -84,7 +84,7 @@ compileToDependentCore incDirs libdir out opt file = do
                                 , importPaths = incDirs ++ [takeDirectory file]
                                 }
                         )
-                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ opt0Extra)
+                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting, Opt_WriteTotality] ++ opt0Extra)
                     )
                     [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
