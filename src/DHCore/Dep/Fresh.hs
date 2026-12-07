@@ -197,10 +197,42 @@ type FreshK :: Nat -> Kind -> Type
 data FreshK x t where
     FreshK :: foreach (t :: Kind) -> FreshTm4 x (toDescK t) -> FreshK x t
 
+{- Note [Reflected boolean freshness]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'FreshTyFlag' stores the variable @x@, the type @t@, and a proof that
+@freshFlagTy x t :~: True@. This representation avoids converting @t@ to
+@Tm4@ and allocating a structural @FreshTm4@ tree during type checking.
+'freshTyView' reconstructs the @FreshTm4@ proof on demand from the boolean
+reflection theorem ('freshFlagToDescTy' and 'freshDecision4') whenever a
+metatheory lemma needs structural induction.
+-}
+
 -- | @FreshTy x t@: the variable @x@ does not occur free in @t@.
 type FreshTy :: Nat -> Ty -> Type
 data FreshTy x t where
     FreshTy :: foreach (t :: Ty) -> FreshTm4 x (toDescTy t) -> FreshTy x t
+    FreshTyFlag :: foreach (x :: Nat) (t :: Ty) -> freshFlagTy x t :~: True -> FreshTy x t
+
+-- | Structural view of a 'FreshTy' proof over 'toDescTy'.
+type FreshTyView :: Nat -> Ty -> Type
+data FreshTyView x t where
+    FreshTyView :: foreach (t :: Ty) -> FreshTm4 x (toDescTy t) -> FreshTyView x t
+
+-- | Reconstruct the structural 'FreshTm4' proof for any 'FreshTy'.
+freshTyView :: FreshTy x t -> FreshTyView x t
+freshTyView (FreshTy t p) = FreshTyView t p
+freshTyView (FreshTyFlag x t eq) = case freshFlagToDescTy x t of
+    Refl -> case eq of
+        Refl -> case freshDecision4 x (toDescTy t) of
+            FreshYes4 p -> FreshTyView t p
+
+-- | Refute 'FreshTy' when 'freshFlagTy' returns 'False'.
+refuteFreshTy :: foreach (x :: Nat) (t :: Ty) -> freshFlagTy x t :~: False -> FreshTy x t -> Void
+refuteFreshTy x t eq fr = case freshTyView fr of
+    FreshTyView _ p -> case freshFlagToDescTy x t of
+        Refl -> case eq of
+            Refl -> case freshDecision4 x (toDescTy t) of
+                FreshNo4 refute -> refute p
 
 -- | See 'FreshTy'.
 type FreshTys :: Nat -> List Ty -> Type
@@ -253,7 +285,8 @@ fKKType = FreshK KType (FrCon4 FrArgsNil4)
 
 -- | Construct 'FreshK' for 'KTy'.
 fKKTy :: FreshTy x a0 -> FreshK x (KTy a0)
-fKKTy (FreshTy a0 p0) = FreshK (KTy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
+fKKTy fr0 = case freshTyView fr0 of
+    FreshTyView a0 p0 -> FreshK (KTy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
 
 -- | Construct 'FreshTy' for 'TVar'.
 fTyVar :: foreach (y :: Nat) -> Neq x y -> FreshTy x (TVar y)
@@ -265,17 +298,21 @@ fTyTMatchability = FreshTy TMatchability (FrCon4 FrArgsNil4)
 
 -- | Construct 'FreshTy' for 'TArr'.
 fTyTArr :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x a2 -> FreshTy x (TArr a0 a1 a2)
-fTyTArr (FreshTy a0 p0) (FreshTy a1 p1) (FreshTy a2 p2) =
-    FreshTy
-        (TArr a0 a1 a2)
-        (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) FrArgsNil4))))
+fTyTArr fr0 fr1 fr2 = case freshTyView fr0 of
+    FreshTyView a0 p0 -> case freshTyView fr1 of
+        FreshTyView a1 p1 -> case freshTyView fr2 of
+            FreshTyView a2 p2 ->
+                FreshTy
+                    (TArr a0 a1 a2)
+                    (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) FrArgsNil4))))
 
 -- | Construct 'FreshTy' for 'TExists'.
 fTyTExists :: foreach (ef :: ExistsFlag) -> FreshK x a1 -> FreshTy (Succ x) a2 -> FreshTy x (TExists ef a1 a2)
-fTyTExists ef (FreshK a1 p1) (FreshTy a2 p2) =
-    FreshTy
-        (TExists ef a1 a2)
-        (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))
+fTyTExists ef (FreshK a1 p1) fr2 = case freshTyView fr2 of
+    FreshTyView a2 p2 ->
+        FreshTy
+            (TExists ef a1 a2)
+            (FrCon4 (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))
 
 -- | Construct 'FreshTy' for 'TCon'.
 fTyTCon :: foreach (d :: Nat) -> FreshTy x (TCon d)
@@ -295,7 +332,8 @@ fTysNil = FreshTys [] FrTmsNil4
 
 -- | Construct 'FreshCo' for 'CoRefl'.
 fCoCoRefl :: FreshTy x a0 -> FreshCo x (CoRefl a0)
-fCoCoRefl (FreshTy a0 p0) = FreshCo (CoRefl a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
+fCoCoRefl fr0 = case freshTyView fr0 of
+    FreshTyView a0 p0 -> FreshCo (CoRefl a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
 
 -- | Construct 'FreshRCo' for 'RCoNew'.
 fRCoRCoNew :: foreach (d :: Nat) -> FreshTys x a1 -> FreshRCo x (RCoNew d a1)
@@ -316,12 +354,14 @@ fEETLam (FreshK a0 p0) (FreshE a1 p1) =
 
 -- | Construct 'FreshE' for 'ETApp'.
 fEETApp :: FreshE x a0 -> FreshTy x a1 -> FreshE x (ETApp a0 a1)
-fEETApp (FreshE a0 p0) (FreshTy a1 p1) =
-    FreshE (ETApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4)))
+fEETApp (FreshE a0 p0) fr1 = case freshTyView fr1 of
+    FreshTyView a1 p1 ->
+        FreshE (ETApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4)))
 
 -- | Construct 'FreshE' for 'ETy'.
 fEETy :: FreshTy x a0 -> FreshE x (ETy a0)
-fEETy (FreshTy a0 p0) = FreshE (ETy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
+fEETy fr0 = case freshTyView fr0 of
+    FreshTyView a0 p0 -> FreshE (ETy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
 
 freshDummyTm4 :: FreshTm4 x (toDescTy unitBody)
 freshDummyTm4 =
@@ -379,12 +419,15 @@ data FreshRepl4View x s where
         FreshRepl4View x s
 
 toFreshRepl4 :: FreshRepl x s -> FreshRepl4View x s
-toFreshRepl4 (FreshRepl (FreshTy t pt) (FreshRArg (RANom k) (FrCon4 (FrArgsCons4 (FrOne4 pk) FrArgsNil4))) (FreshE e pe)) =
-    FreshRepl4View (Repl t (RANom k) e) Refl Refl (FreshRepl4 pt pk (FrCon4 (FrArgsCons4 (FrOne4 pk) FrArgsNil4)) pe)
-toFreshRepl4 (FreshRepl (FreshTy t pt) (FreshRArg (RARep r) (FrCon4 (FrArgsCons4 (FrOne4 pr) FrArgsNil4))) (FreshE e pe)) =
-    FreshRepl4View (Repl t (RARep r) e) Refl Refl (FreshRepl4 pt freshDummyCo4 pr pe)
-toFreshRepl4 (FreshRepl (FreshTy t pt) (FreshRArg (RAPhant a b) _) (FreshE e pe)) =
-    FreshRepl4View (Repl t (RAPhant a b) e) Refl Refl (FreshRepl4 pt freshDummyCo4 freshDummyRCo4 pe)
+toFreshRepl4 (FreshRepl frt (FreshRArg (RANom k) (FrCon4 (FrArgsCons4 (FrOne4 pk) FrArgsNil4))) (FreshE e pe)) =
+    case freshTyView frt of
+        FreshTyView t pt -> FreshRepl4View (Repl t (RANom k) e) Refl Refl (FreshRepl4 pt pk (FrCon4 (FrArgsCons4 (FrOne4 pk) FrArgsNil4)) pe)
+toFreshRepl4 (FreshRepl frt (FreshRArg (RARep r) (FrCon4 (FrArgsCons4 (FrOne4 pr) FrArgsNil4))) (FreshE e pe)) =
+    case freshTyView frt of
+        FreshTyView t pt -> FreshRepl4View (Repl t (RARep r) e) Refl Refl (FreshRepl4 pt freshDummyCo4 pr pe)
+toFreshRepl4 (FreshRepl frt (FreshRArg (RAPhant a b) _) (FreshE e pe)) =
+    case freshTyView frt of
+        FreshTyView t pt -> FreshRepl4View (Repl t (RAPhant a b) e) Refl Refl (FreshRepl4 pt freshDummyCo4 freshDummyRCo4 pe)
 
 -- | Shifting at @Succ c@ and at @c@ agree when @c@ does not occur free in 'Kind'.
 adjacentShiftK :: forall c t. FreshK c t -> shiftKind (Succ c) t :~: shiftKind c t
@@ -394,9 +437,10 @@ adjacentShiftK (FreshK t p) = case fromShift1K @(Succ c) t of
 
 -- | Shifting at @Succ c@ and at @c@ agree when @c@ does not occur free in 'Ty'.
 adjacentShiftTy :: forall c t. FreshTy c t -> shiftTy (Succ c) t :~: shiftTy c t
-adjacentShiftTy (FreshTy t p) = case fromShift1Ty @(Succ c) t of
-    Refl -> case fromShift1Ty @c t of
-        Refl -> case adjacentShift4 p of Refl -> Refl
+adjacentShiftTy fr = case freshTyView fr of
+    FreshTyView t p -> case fromShift1Ty @(Succ c) t of
+        Refl -> case fromShift1Ty @c t of
+            Refl -> case adjacentShift4 p of Refl -> Refl
 
 -- | 'adjacentShiftTy' for 'List Ty'.
 adjacentShiftTys :: forall c t. FreshTys c t -> shiftTys (Succ c) t :~: shiftTys c t
@@ -453,8 +497,9 @@ freshShiftK c (FreshK t p) = case toShiftK c t of
 
 -- | Shifting preserves freshness of a shifted variable in 'Ty'.
 freshShiftTy :: forall x t. foreach (c :: Nat) -> FreshTy x t -> FreshTy (shiftVar c x) (shiftTy c t)
-freshShiftTy c (FreshTy t p) = case toShiftTy c t of
-    Refl -> FreshTy (shiftTy c t) (freshShift4 c p)
+freshShiftTy c fr = case freshTyView fr of
+    FreshTyView t p -> case toShiftTy c t of
+        Refl -> FreshTy (shiftTy c t) (freshShift4 c p)
 
 -- | 'freshShiftTy' for 'List Ty'.
 freshShiftTys :: forall x t. foreach (c :: Nat) -> FreshTys x t -> FreshTys (shiftVar c x) (shiftTys c t)
@@ -503,8 +548,9 @@ freshIndepK (FreshK t p) = case fromSubstFreshK @c @s t p of
 
 -- | Substituting a variable that does not occur free does not depend on the replacement.
 freshIndepTy :: forall s s' c t. FreshTy c t -> substTy c s t :~: substTy c s' t
-freshIndepTy (FreshTy t p) = case fromSubstFreshTy @c @s t p of
-    Refl -> case fromSubstFreshTy @c @s' t p of Refl -> Refl
+freshIndepTy fr = case freshTyView fr of
+    FreshTyView t p -> case fromSubstFreshTy @c @s t p of
+        Refl -> case fromSubstFreshTy @c @s' t p of Refl -> Refl
 
 -- | 'freshIndepTy' for 'List Ty'.
 freshIndepTys :: forall s s' c t. FreshTys c t -> substTys c s t :~: substTys c s' t
@@ -604,9 +650,10 @@ freshSubstK c t lt fr (FreshK _ p) = case toFreshRepl4 fr of
 
 -- | A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.
 freshSubstTy :: forall x s. foreach (c :: Nat) (t :: Ty) -> LTNat x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
-freshSubstTy c t lt fr (FreshTy _ p) = case toFreshRepl4 fr of
-    FreshRepl4View s Refl Refl fr4 -> case toSubstTy c s t of
-        Refl -> FreshTy (substTy c s t) (freshSubst4 c (toDescTy t) lt fr4 p)
+freshSubstTy c t lt fr frt = case freshTyView frt of
+    FreshTyView _ p -> case toFreshRepl4 fr of
+        FreshRepl4View s Refl Refl fr4 -> case toSubstTy c s t of
+            Refl -> FreshTy (substTy c s t) (freshSubst4 c (toDescTy t) lt fr4 p)
 
 -- | 'freshSubstTy' for 'List Ty'.
 freshSubstTys :: forall x s. foreach (c :: Nat) (t :: List Ty) -> LTNat x c -> FreshRepl x s -> FreshTys x t -> FreshTys x (substTys c s t)
@@ -1034,18 +1081,21 @@ freshDecK x t = case freshDecisionK x t of
     ProvenFresh proof -> Just proof
     Mentioned _ -> Nothing
 
+freshDecisionTyFrom :: foreach (x :: Nat) (t :: Ty) (b :: Bool) -> freshFlagTy x t :~: b -> FreshDecision b (FreshTy x t)
+freshDecisionTyFrom x t True eq = ProvenFresh (FreshTyFlag x t eq)
+freshDecisionTyFrom x t False eq = Mentioned (refuteFreshTy x t eq)
+
 -- | Decide freshness and retain its Boolean result for 'Ty'.
 freshDecisionTy :: foreach (x :: Nat) (t :: Ty) -> FreshDecision (freshFlagTy x t) (FreshTy x t)
-freshDecisionTy x t = case freshFlagToDescTy x t of
-    Refl -> case freshDecision4 x (toDescTy t) of
-        FreshYes4 p -> ProvenFresh (FreshTy t p)
-        FreshNo4 refute -> Mentioned (\(FreshTy _ p) -> refute p)
+freshDecisionTy x t = freshDecisionTyFrom x t (freshFlagTy x t) Refl
+
+freshDecTyFrom :: foreach (x :: Nat) (t :: Ty) (b :: Bool) -> freshFlagTy x t :~: b -> Maybe (FreshTy x t)
+freshDecTyFrom x t True eq = Just (FreshTyFlag x t eq)
+freshDecTyFrom _ _ False _ = Nothing
 
 -- | Decide whether an index is fresh in 'Ty'.
 freshDecTy :: foreach (x :: Nat) (t :: Ty) -> Maybe (FreshTy x t)
-freshDecTy x t = case freshDecisionTy x t of
-    ProvenFresh proof -> Just proof
-    Mentioned _ -> Nothing
+freshDecTy x t = freshDecTyFrom x t (freshFlagTy x t) Refl
 
 -- | Decide freshness and retain its Boolean result for 'List Ty'.
 freshDecisionTys :: foreach (x :: Nat) (t :: List Ty) -> FreshDecision (freshFlagTys x t) (FreshTys x t)
@@ -1158,8 +1208,9 @@ unsubstFreshK x c s t lt (FreshK _ p) = case toSubstK c s t of
 
 -- | Reflect freshness below a substitution cutoff in 'Ty'.
 unsubstFreshTy :: foreach (x :: Nat) (c :: Nat) (s :: Repl) (t :: Ty) -> LTNat x c -> FreshTy x (substTy c s t) -> FreshTy x t
-unsubstFreshTy x c s t lt (FreshTy _ p) = case toSubstTy c s t of
-    Refl -> FreshTy t (unsubstFresh4 x c (toDescRepl s) (toDescTy t) lt p)
+unsubstFreshTy x c s t lt frt = case freshTyView frt of
+    FreshTyView _ p -> case toSubstTy c s t of
+        Refl -> FreshTy t (unsubstFresh4 x c (toDescRepl s) (toDescTy t) lt p)
 
 -- | Reflect freshness below a substitution cutoff in 'List Ty'.
 unsubstFreshTys :: foreach (x :: Nat) (c :: Nat) (s :: Repl) (t :: List Ty) -> LTNat x c -> FreshTys x (substTys c s t) -> FreshTys x t
