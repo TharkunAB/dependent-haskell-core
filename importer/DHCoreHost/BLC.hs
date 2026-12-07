@@ -44,11 +44,13 @@ module DHCoreHost.BLC (
     parseCertMode,
     certModeName,
     classifyBLCTier,
+    abstractToHTerm,
     lowerToOnePointBits,
     formatSystemTCert,
     formatHilbertCertReport,
     formatLFCertReport,
     formatAutoCertReport,
+    formatAutoModeReport,
 
     -- * Identity-framed self-evaluating binary bitstreams (.iota, .rho, .kappa, .zeta, .blc)
     certModeIdentityPrefix,
@@ -84,8 +86,9 @@ import DHCoreHost.OHS (OhsStatus (..))
 import Data.Bits (setBit, shiftR, testBit, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isSpace)
-import Data.List (stripPrefix)
+import Data.List (minimumBy, stripPrefix)
 import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Ord (comparing)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Word (Word8)
 
@@ -159,6 +162,8 @@ data CertMode
     | CertHilbert
     | CertLF
     | CertAuto
+    | CertAutoTier
+    | CertAutoSize
     deriving (Eq, Ord, Show)
 
 -- | Parse a @--cert@ flag value or substructural synonym (default is 'CertIota').
@@ -181,11 +186,15 @@ parseCertMode = \case
     "hilbert" -> Right CertHilbert
     "lf" -> Right CertLF
     "auto" -> Right CertAuto
+    "auto-tier" -> Right CertAutoTier
+    "resource" -> Right CertAutoTier
+    "auto-size" -> Right CertAutoSize
+    "smallest" -> Right CertAutoSize
     other ->
         Left
             ( "unsupported --cert: "
                 ++ other
-                ++ " (expected iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto; synonyms: bci, bck, rosser, bciw, ij, bciwk, sk)"
+                ++ " (expected iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size; synonyms: bci, bck, rosser, bciw, ij, bciwk, sk, resource, smallest)"
             )
 
 -- | Canonical CLI name of a 'CertMode'.
@@ -201,6 +210,8 @@ certModeName = \case
     CertHilbert -> "hilbert"
     CertLF -> "lf"
     CertAuto -> "auto"
+    CertAutoTier -> "auto-tier"
+    CertAutoSize -> "auto-size"
 
 -- | Convert a kernel bit list ('Bit') to an ASCII @0@/@1@ string.
 bitsToString :: [Bit] -> String
@@ -601,6 +612,22 @@ classifyBLCTier = go
                 | otherwise = CTierBCIW
          in joinTier binderTier (go b)
 
+{- Note [Eta contraction and observable WHNF]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Eta contraction (@\x. f x -> f@) is unsound under lazy evaluation with
+observable weak head normal forms. For example, @\x. Omega x@ is already a
+WHNF value, while @Omega@ diverges without reaching WHNF.
+
+In 'elimVar', the right-only case @(False, True)@ does not contract @f x@ to
+@f@. It emits @B f I@ (@HApp (HApp HB (unshiftH c f)) HI@). Because @B@ is
+3-ary, @B f I@ is a 2-argument partial application and is already a WHNF
+value, while applying an argument @v@ reduces @(B f I) v -> f (I v) -> f v@.
+
+This matches the eta-free bracket abstraction in "DHCore.Dep.Comb.Bracket"
+and Note [WHNF-preserving substructural bracket abstraction] in
+"DHCore.Dep.Hilbert.SubstructuralSyntax".
+-}
+
 -- | Bracket-abstract a closed 'BLCTerm' into an 'HTerm' in the requested substructural tier.
 abstractToHTerm :: CertTier -> BLCTerm -> Either String HTerm
 abstractToHTerm tier = go 0
@@ -635,11 +662,10 @@ abstractToHTerm tier = go 0
         | otherwise = case e of
             HVar x | natToInt x == c -> Right HI
             HApp f a -> case (freeIn c f, freeIn c a) of
-                (False, True) -> case a of
-                    HVar x | natToInt x == c -> Right (unshiftH c f)
-                    _ -> do
-                        a' <- elimVar t c a
-                        Right (HApp (HApp HB (unshiftH c f)) a')
+                -- See Note [Eta contraction and observable WHNF].
+                (False, True) -> do
+                    a' <- elimVar t c a
+                    Right (HApp (HApp HB (unshiftH c f)) a')
                 (True, False) -> do
                     f' <- elimVar t c f
                     Right (HApp (HApp HC f') (unshiftH c a))
@@ -689,7 +715,7 @@ lowerToOnePointBits mode term = case mode of
         Right (bits, length bits)
     _ -> Left ("lowerToOnePointBits called with non-one-point mode: " ++ certModeName mode)
 
--- | Format a strongly-normalizing Gödel System T classification and kernel-SN report for a closed 'BLCTerm'.
+-- | Format a Gödel System T classification and kernel evaluator report for a closed 'BLCTerm'.
 formatSystemTCert :: String -> BLCTerm -> String
 formatSystemTCert entryName term =
     let tier = classifyBLCTier term
@@ -700,11 +726,14 @@ formatSystemTCert entryName term =
         mul34 = natToInt (evalSysTMul (Succ (Succ (Succ Zero))) (Succ (Succ (Succ (Succ Zero)))))
         snStatus =
             if containsYTromp term
-                then "contains general recursion Y_Tromp (falls back to Rosser ρ / BLC-opt / default Barker ι)"
-                else "fixpoint-free (classified in " ++ show tier ++ "; full LogicalHasType -> SystemT compiler planned)"
+                then "contains Tromp Y_Tromp fixpoint (outside System T; falls back to Rosser rho / BLC-opt / default Barker iota)"
+                else
+                    "no syntactic Y_Tromp detected (classified in "
+                        ++ show tier
+                        ++ "; untyped BLC absence of Y_Tromp does not prove strong normalization, e.g. Omega; typed LogicalHasType -> SystemT lowering is planned)"
      in unlines
             [ "cert-mode: system-t (Gödel System T: S, K, Z, Succ, Rec; no Y)"
-            , "scope:     classifies .ohs entry and runs verified kernel System T evaluator (full LogicalHasType -> SystemT lowering planned)"
+            , "scope:     classifies .ohs entry and runs verified kernel System T evaluator (typed LogicalHasType -> SystemT compiler planned)"
             , "entry:     " ++ entryName
             , "tier:      " ++ show tier
             , "status:    " ++ snStatus
@@ -712,7 +741,7 @@ formatSystemTCert entryName term =
             , "blc-bits:  " ++ show (bsBits st) ++ "b (opt: " ++ show (bsBits stOpt) ++ "b)"
             ]
 
--- | Format and kernel-verify flat-step Hilbert / MM0 proof certificates alongside .ohs tier classification.
+-- | Format and kernel-verify propositional Hilbert / Condensed Detachment certificates alongside .ohs tier classification.
 formatHilbertCertReport :: String -> BLCTerm -> String
 formatHilbertCertReport entryName term =
     let tier = classifyBLCTier term
@@ -723,15 +752,15 @@ formatHilbertCertReport entryName term =
         skBits = bitsToString (encodeCertBits certIdentitySK)
         bbBits = bitsToString (encodeCertBits certComposeBB_BCI)
      in unlines
-            [ "cert-mode: hilbert (flat-step MM0-style DAG certificate, verified by DHCore.Dep.Hilbert.Cert)"
-            , "scope:     classifies .ohs entry and verifies kernel Hilbert/CD format certificates (full HasType -> Hilbert export planned)"
+            [ "cert-mode: hilbert (propositional Hilbert / Condensed Detachment certificate, verified by DHCore.Dep.Hilbert.Cert)"
+            , "scope:     propositional Hilbert/CD certificates only; Dependent Core proof certificates use --cert=lf (flat DAG LF)"
             , "entry:     " ++ entryName ++ " (classified tier: " ++ show tier ++ ")"
             , "cert-id-BCI:  " ++ show bciOk ++ " (" ++ show (length idBits) ++ " bits: " ++ idBits ++ ")"
             , "cert-id-SK:   " ++ show skOk ++ " (" ++ show (length skBits) ++ " bits: " ++ skBits ++ ")"
             , "cert-BB-BCI:  " ++ show bbOk ++ " (" ++ show (length bbBits) ++ " bits: " ++ bbBits ++ ")"
             ]
 
--- | Format and kernel-verify compact Edinburgh LF / lambda-Pi-modulo proof certificates alongside .ohs BLC witness.
+-- | Format and kernel-verify compact Edinburgh LF / lambda-Pi-modulo certificates alongside .ohs BLC witness.
 formatLFCertReport :: String -> BLCTerm -> String
 formatLFCertReport entryName term =
     let idOk = checkLFObj sigHilbertLF [] lfProofIdObj lfProofIdTy
@@ -739,7 +768,7 @@ formatLFCertReport entryName term =
         st = blcStats (optBLCTerm term)
      in unlines
             [ "cert-mode: lf (compact λΠ-modulo certificate, verified by DHCore.Dep.Hilbert.LF)"
-            , "scope:     reports .ohs BLC-opt size and verifies kernel LF format certificates (full .ohs HasType -> LF export planned)"
+            , "scope:     verifies propositional LF examples alongside .ohs BLC-opt size (for full Core DAG certificates use DHCoreHost.LFDagExport)"
             , "entry:     " ++ entryName ++ " (BLC-opt witness: " ++ show (bsBits st) ++ " bits)"
             , "lf-id:     checkLFObj sigHilbertLF [] lfProofIdObj lfProofIdTy = " ++ show idOk
             , "lf-beta:   checkLFObj sigHilbertLF [] lfBetaCastObj lfBetaCastTy = " ++ show betaOk
@@ -747,25 +776,50 @@ formatLFCertReport entryName term =
 
 -- | Stratified mix-and-match per-binding certificate report (@--cert=auto@).
 formatAutoCertReport :: CheckedEnv -> String -> BLCTerm -> String
-formatAutoCertReport env entryName entryTerm =
+formatAutoCertReport env entryName = formatAutoModeReport CertAuto env entryName Nothing
+
+{- | Stratified certificate report supporting orthogonal @--cert=auto-tier@
+(strongest substructural resource discipline), @--cert=auto-size@ (smallest
+encoded bitstream), and @--cert=auto@ (both axes).
+-}
+formatAutoModeReport :: CertMode -> CheckedEnv -> String -> Maybe Int -> BLCTerm -> String
+formatAutoModeReport mode env entryName mIotaBits entryTerm =
     let sig = checkedEnvSig env
         optEntry = optBLCTerm entryTerm
         entryTier = classifyBLCTier optEntry
-        recommended = case entryTier of
-            CTierBCI ->
-                case lowerToOnePointBits CertZeta optEntry of
-                    Right (bits, n) -> "zeta / BCI (" ++ show n ++ " bits, linear = 1: " ++ take 48 bits ++ (if n > 48 then "..." else "") ++ ")"
-                    Left _ -> "blc-opt (" ++ show (bsBits (blcStats optEntry)) ++ " bits)"
-            CTierBCK ->
-                case lowerToOnePointBits CertKappa optEntry of
-                    Right (bits, n) -> "kappa / BCK (" ++ show n ++ " bits, affine <= 1: " ++ take 48 bits ++ (if n > 48 then "..." else "") ++ ")"
-                    Left _ -> "blc-opt (" ++ show (bsBits (blcStats optEntry)) ++ " bits)"
-            CTierBCIW ->
-                case lowerToOnePointBits CertRho optEntry of
-                    Right (bits, n) -> "rho / Rosser BCIW (" ++ show n ++ " bits, relevant >= 1: " ++ take 48 bits ++ (if n > 48 then "..." else "") ++ ")"
-                    Left _ -> "blc-opt (" ++ show (bsBits (blcStats optEntry)) ++ " bits)"
-            CTierSystemT -> "system-t / blc-opt (" ++ show (bsBits (blcStats optEntry)) ++ " bits)"
-            CTierSK -> "blc-opt (" ++ show (bsBits (blcStats optEntry)) ++ " bits; default fallback: iota / BCIWK)"
+        rawBits = bsBits (blcStats entryTerm)
+        optBits = bsBits (blcStats optEntry)
+        tryTierLabel m label = case lowerToOnePointBits m optEntry of
+            Right (bits, n) -> Just (label, n, bits)
+            Left _ -> Nothing
+        zetaRes = tryTierLabel CertZeta "zeta / BCI"
+        kappaRes = tryTierLabel CertKappa "kappa / BCK"
+        rhoRes = tryTierLabel CertRho "rho / Rosser BCIW"
+        preview bits n = take 48 bits ++ (if n > 48 then "..." else "")
+        selectedTier = case entryTier of
+            CTierBCI -> case zetaRes of
+                Just (lbl, n, bits) -> lbl ++ " (" ++ show n ++ " bits, linear = 1: " ++ preview bits n ++ ")"
+                Nothing -> "blc-opt (" ++ show optBits ++ " bits)"
+            CTierBCK -> case kappaRes of
+                Just (lbl, n, bits) -> lbl ++ " (" ++ show n ++ " bits, affine <= 1: " ++ preview bits n ++ ")"
+                Nothing -> "blc-opt (" ++ show optBits ++ " bits)"
+            CTierBCIW -> case rhoRes of
+                Just (lbl, n, bits) -> lbl ++ " (" ++ show n ++ " bits, relevant >= 1: " ++ preview bits n ++ ")"
+                Nothing -> "blc-opt (" ++ show optBits ++ " bits)"
+            CTierSystemT -> "system-t / blc-opt (" ++ show optBits ++ " bits)"
+            CTierSK -> "blc-opt (" ++ show optBits ++ " bits; default fallback: iota / BCIWK)"
+        sizeCandidates :: [(String, Int)]
+        sizeCandidates =
+            [ ("blc-opt", optBits)
+            , ("blc-raw", rawBits)
+            ]
+                ++ maybe [] (\n -> [("iota", n)]) mIotaBits
+                ++ maybe [] (\(_, n, _) -> [("zeta", n)]) zetaRes
+                ++ maybe [] (\(_, n, _) -> [("kappa", n)]) kappaRes
+                ++ maybe [] (\(_, n, _) -> [("rho", n)]) rhoRes
+        (bestName, bestBits) = minimumBy (comparing snd) sizeCandidates
+        selectedSize = bestName ++ " (" ++ show bestBits ++ " bits)"
+        sizeTableLine (lbl, n) = "  " ++ lbl ++ ": " ++ show n ++ " bits (" ++ show ((n + 7) `div` 8) ++ " bytes)"
         bindingLine ce = case (ceStatus ce, ceBody ce) of
             (st, Just body)
                 | st == OhsVerified || st == OhsTransparent ->
@@ -779,14 +833,34 @@ formatAutoCertReport env entryName entryTerm =
                                 "  " ++ ceName ce ++ ": tier=HostOnly (primitives/literals)"
             _ -> "  " ++ ceName ce ++ ": skipped (" ++ show (ceStatus ce) ++ ")"
         _ = basisCombTree BC_Zeta_B
+        headerLines = case mode of
+            CertAutoTier ->
+                [ "cert-mode: auto-tier (strongest substructural resource discipline; default target remains iota)"
+                , "entry:     " ++ entryName
+                , "tier:      " ++ show entryTier
+                , "selected:  " ++ selectedTier
+                ]
+            CertAutoSize ->
+                [ "cert-mode: auto-size (smallest encoded bitstream; default target remains iota)"
+                , "entry:     " ++ entryName
+                , "tier:      " ++ show entryTier
+                , "selected:  " ++ selectedSize
+                ]
+            _ ->
+                [ "cert-mode: auto (stratified mix-and-match lowering; default target remains iota)"
+                , "entry:     " ++ entryName
+                , "tier:      " ++ show entryTier
+                , "selected-tier: " ++ selectedTier
+                , "selected-size: " ++ selectedSize
+                ]
      in unlines
-            ( [ "cert-mode: auto (stratified mix-and-match lowering; default target remains iota)"
-              , "entry:     " ++ entryName
-              , "selected:  " ++ recommended
-              , "blc-raw:   " ++ show (bsBits (blcStats entryTerm)) ++ " bits"
-              , "blc-opt:   " ++ show (bsBits (blcStats optEntry)) ++ " bits"
-              , "bindings:"
-              ]
+            ( headerLines
+                ++ [ "blc-raw:   " ++ show rawBits ++ " bits"
+                   , "blc-opt:   " ++ show optBits ++ " bits"
+                   , "sizes:"
+                   ]
+                ++ map sizeTableLine sizeCandidates
+                ++ ["bindings:"]
                 ++ map bindingLine (checkedEnvEntries env)
             )
 
@@ -831,6 +905,8 @@ certModeIdentityPrefix = \case
     CertHilbert -> Nothing
     CertLF -> Nothing
     CertAuto -> Nothing
+    CertAutoTier -> Nothing
+    CertAutoSize -> Nothing
 
 -- | Scan one complete prefix binary combinator tree (@0@ = app, @1@ = leaf).
 scanPrefixTreeBits :: String -> Either String (String, String)
