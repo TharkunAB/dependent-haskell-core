@@ -8,10 +8,24 @@
 #   scripts/check.sh full     # same as default
 #   scripts/check.sh fast     # fast dev gate (shared -O0 -dynamic-too, CompileTime, -O0 examples, negative)
 #   scripts/check.sh O0       # run only the -O0 kernel build + full checks without -O2
+#
+# Environment:
+#   DHCORE_BUILD_DIR      Build output root (default: _build in the checkout).
+#   DHCORE_GHC            Path to the Dependent Haskell ghc (default: ghc on PATH).
+#   DHCORE_JOBS           GHC --make parallelism (default: 8 via scripts/ghc.sh).
+#   DHCORE_TEST_JOBS      Parallel workers for independent checks (default: 8).
+#   DHCORE_SELFHOST_JOBS  Parallel workers for scripts/import-selfhost.sh (default: 4).
+#   MICROHS_EVAL_C        Optional path to MicroHs eval.c for external validation.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
+TEST_JOBS=${DHCORE_TEST_JOBS:-8}
+
+if ! [[ "$TEST_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "FAIL check.sh: DHCORE_TEST_JOBS must be a positive integer (got: $TEST_JOBS)" >&2
+  exit 1
+fi
 
 fast_mode=0
 levels=()
@@ -26,43 +40,73 @@ else
   levels=("$@")
 fi
 
-mkdir -p "$build_dir"
+has_O0=0
+has_O2=0
 for lvl in "${levels[@]}"; do
-  echo "=== -$lvl ==="
-  extra=()
-  if [[ "$lvl" == "O0" ]]; then
-    # Share one -O0 -dynamic-too build across Main, CompileTime, importers, and negative controls.
-    extra=(-dynamic-too)
-  fi
-  "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
-    "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$build_dir/main-$lvl"
-  "$build_dir/main-$lvl"
+  [[ "$lvl" == "O0" ]] && has_O0=1
+  [[ "$lvl" == "O2" ]] && has_O2=1
 done
 
-# The closed evaluator runs the kernel while GHC compiles this module. It
-# reuses _build/O0's -dynamic-too objects without rebuilding the kernel.
-echo "=== compile-time checks ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs"
-echo "PASS CompileTime.hs"
+mkdir -p "$build_dir"
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
 
-if [[ "$fast_mode" -eq 1 ]]; then
-  "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0
-else
-  "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0 1 2
-fi
+ohs_libdir=$("$GHC" --print-libdir)
+export DHCORE_GHC_LIBDIR="$ohs_libdir"
 
-# Bindings outside the subset: a group with a call outside the subset stays
-# outside the subset, with its members.
-echo "=== Outside.hs at -O0 ==="
-outside=$("$ROOT/scripts/import.sh" "$ROOT/importer/examples/Outside.hs" 0)
-if grep -q "^SKIP pong+ping" <<<"$outside" &&
-  grep -q "^4 checked, 0 failed, 8 outside the subset" <<<"$outside"; then
-  echo "PASS Outside.hs"
-else
-  echo "FAIL Outside.hs"
-  echo "$outside"
-  exit 1
-fi
+# Run named jobs in parallel (up to MAX_JOBS), buffering each job's output to
+# its own log file, printing logs in submission order once the batch finishes,
+# and exiting non-zero if any job fails.
+batch_init() {
+  BATCH_DIR=$1
+  BATCH_MAX=$2
+  mkdir -p "$BATCH_DIR"
+  BATCH_PIDS=()
+  BATCH_LABELS=()
+  BATCH_LOGS=()
+  local fifo="$BATCH_DIR/sem.fifo"
+  rm -f "$fifo"
+  mkfifo "$fifo"
+  exec {BATCH_FD}<>"$fifo"
+  rm -f "$fifo"
+  local i
+  for ((i = 0; i < BATCH_MAX; i++)); do
+    printf '\n' >&"$BATCH_FD"
+  done
+}
+
+batch_add() {
+  local label=$1
+  shift
+  local idx=${#BATCH_PIDS[@]}
+  local log="$BATCH_DIR/$(printf '%03d' "$idx")-$label.log"
+  local token
+  IFS= read -r -u "$BATCH_FD" token
+  (
+    trap 'printf "\n" >&'"$BATCH_FD" EXIT
+    "$@"
+  ) >"$log" 2>&1 &
+  BATCH_PIDS+=("$!")
+  BATCH_LABELS+=("$label")
+  BATCH_LOGS+=("$log")
+}
+
+batch_wait() {
+  local i rc failed=0
+  for ((i = 0; i < ${#BATCH_PIDS[@]}; i++)); do
+    rc=0
+    wait "${BATCH_PIDS[$i]}" || rc=$?
+    cat "${BATCH_LOGS[$i]}"
+    if [[ "$rc" -ne 0 ]]; then
+      echo "FAIL batch job ${BATCH_LABELS[$i]} (exit $rc)"
+      failed=1
+    fi
+  done
+  exec {BATCH_FD}>&-
+  if [[ "$failed" -ne 0 ]]; then
+    exit 1
+  fi
+}
 
 # Helper: opt-level list for an example (0 only in fast mode, full list otherwise).
 ex_opts() {
@@ -73,936 +117,6 @@ ex_opts() {
   fi
 }
 
-# The second kernel on the Core of -XDependentTypes modules. The script
-# fails when the kernel rejects a translation or accepts a changed binding.
-# shellcheck disable=SC2046
-source "$ROOT/scripts/import-dep.sh"
-build_dep_importer
-
-assumptions_default=$("$build_dir/dhcore-import-dep" --no-eval "$("$GHC" --print-libdir)" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions_default"; exit 1; }
-opaque_default=$(sed -n 's/^OK   caller :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$assumptions_default")
-if [[ "$opaque_default" =~ ^opaque@[0-9]+$ ]] &&
-   grep -Eq "^OK   throughCaller :: .* \[assumes: $opaque_default\]$" <<<"$assumptions_default" &&
-   grep -q '^OK   independent :: ' <<<"$assumptions_default" &&
-   ! grep -q '^OK   independent :: .*\[assumes:' <<<"$assumptions_default" &&
-   ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$assumptions_default" &&
-   ! grep -q '^GHC Safe Haskell mode:' <<<"$assumptions_default"; then
-  echo "PASS default OK-line assumptions (direct and transitive)"
-else
-  echo "$assumptions_default"
-  exit 1
-fi
-
-assumptions=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$("$GHC" --print-libdir)" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions"; exit 1; }
-opaque=$(sed -n 's/^LOCAL ASSUMPTIONS caller: //p' <<<"$assumptions")
-if [[ "$opaque" =~ ^opaque@[0-9]+$ ]] &&
-   grep -q '^GHC Safe Haskell mode:' <<<"$assumptions" &&
-   grep -Fxq "LOCAL ASSUMPTIONS throughCaller: $opaque" <<<"$assumptions" &&
-   grep -Fxq 'LOCAL ASSUMPTIONS independent: none' <<<"$assumptions"; then
-  echo "PASS direct and transitive local assumptions (--show-assumptions)"
-else
-  echo "$assumptions"
-  exit 1
-fi
-
-deptag=$(run_dep_example "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || {
-  echo "$deptag"
-  exit 1
-}
-echo "$deptag"
-if grep -q "^10 checked, 0 failed, 0 outside the subset" <<<"$deptag"; then
-  echo "PASS DepTag.hs"
-else
-  echo "FAIL DepTag.hs: expected 10 bindings in the subset at -O0"
-  exit 1
-fi
-
-deplazy=$(run_dep_example "$ROOT/importer/examples/DepLazy.hs" 0) || {
-  echo "$deplazy"
-  exit 1
-}
-echo "$deplazy"
-if grep -q "^OK   useF " <<<"$deplazy" &&
-  grep -q "^OK   congF " <<<"$deplazy" &&
-  grep -q "^OK   congF2 " <<<"$deplazy" &&
-  grep -q "^OK   congF2b " <<<"$deplazy" &&
-  grep -q "^14 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
-  echo "PASS DepLazy.hs"
-else
-  echo "FAIL DepLazy.hs: expected 14 bindings in the subset at -O0, including useF and congF*"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depvec=$(run_dep_example "$ROOT/importer/examples/DepVec.hs" $(ex_opts 0 1)) || {
-  echo "$depvec"
-  exit 1
-}
-echo "$depvec"
-if grep -q "^6 checked, 0 failed, 0 outside the subset" <<<"$depvec" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$depvec"; }; then
-  echo "PASS DepVec.hs"
-else
-  echo "FAIL DepVec.hs: expected 6 bindings at -O0 and 7 at -O1 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depplus=$(run_dep_example "$ROOT/importer/examples/DepPlus.hs" $(ex_opts 0 1)) || {
-  echo "$depplus"
-  exit 1
-}
-echo "$depplus"
-if grep -q "^OK   append " <<<"$depplus" &&
-  grep -q "^OK   useCall " <<<"$depplus" &&
-  grep -q "^OK   nest " <<<"$depplus" &&
-  grep -q "^OK   both " <<<"$depplus" &&
-  grep -q "^OK   tagSucc " <<<"$depplus" &&
-  grep -q "^OK   tagSuccOne " <<<"$depplus" &&
-  grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depplus" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depplus"; }; then
-  echo "PASS DepPlus.hs"
-else
-  echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 17 at -O1 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depnewtype=$(run_dep_example "$ROOT/importer/examples/DepNewtype.hs" $(ex_opts 0 1 2)) || {
-  echo "$depnewtype"
-  exit 1
-}
-echo "$depnewtype"
-if grep -q "^OK   unAge " <<<"$depnewtype" &&
-  grep -q "^OK   succViaApply " <<<"$depnewtype" &&
-  grep -q "^OK   consViaApply " <<<"$depnewtype" &&
-  grep -q "^OK   endoAge " <<<"$depnewtype" &&
-  grep -q "^OK   coerceVec " <<<"$depnewtype" &&
-  grep -q "^OK   coerceTag " <<<"$depnewtype" &&
-  grep -q "^OK   coerceTagW2 " <<<"$depnewtype" &&
-  grep -q "^OK   coerceWrapPoly " <<<"$depnewtype" &&
-  grep -q "^OK   coerceDepFn " <<<"$depnewtype" &&
-  grep -q "^OK   applyRec " <<<"$depnewtype" &&
-  grep -q "^52 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^51 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; }; then
-  echo "PASS DepNewtype.hs"
-else
-  echo "FAIL DepNewtype.hs: expected 52 bindings at -O0 and 51 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-deptele=$(run_dep_example "$ROOT/importer/examples/DepTele.hs" 0) || {
-  echo "$deptele"
-  exit 1
-}
-echo "$deptele"
-depteleomit=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
-if grep -q "^OK   isZero2 ::" <<<"$deptele" &&
-  grep -q "^OK   isZero2: the kernel rejects the changed binding" <<<"$deptele" &&
-  grep -q "^OK   onlyBRZ ::" <<<"$deptele" &&
-  grep -q "^OK   onlyBRZ: the kernel rejects the changed binding" <<<"$deptele" &&
-  grep -q "^OK   anyBR " <<<"$deptele" &&
-  grep -q "^OK   mkIxR " <<<"$deptele" &&
-  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$deptele" &&
-  grep -q "^OK   isZero2" <<<"$depteleomit" &&
-  grep -q "^OK   onlyBRZ" <<<"$depteleomit" &&
-  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
-  echo "PASS DepTele.hs"
-else
-  echo "FAIL DepTele.hs: expected all 19 bindings in ordinary and omit modes"
-  exit 1
-fi
-
-echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
-depreject=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
-if grep -q "^OK   noW " <<<"$depreject" &&
-  grep -q "^SKIP badW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
-  grep -q "^1 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
-  echo "PASS DepReject.hs"
-else
-  echo "FAIL DepReject.hs"
-  echo "$depreject"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depeq=$(run_dep_example "$ROOT/importer/examples/DepEq.hs" $(ex_opts 0 1 2)) || {
-  echo "$depeq"
-  exit 1
-}
-echo "$depeq"
-if grep -q "^OK   plusZero " <<<"$depeq" &&
-  grep -q "^OK   checkPlusZero2 " <<<"$depeq" &&
-  grep -q "^OK   plusSucc " <<<"$depeq" &&
-  grep -q "^OK   plusAssoc " <<<"$depeq" &&
-  grep -q "^OK   notInvolutive " <<<"$depeq" &&
-  grep -q "^OK   congSucc " <<<"$depeq" &&
-  grep -q "^OK   succInjective " <<<"$depeq" &&
-  grep -q "^OK   symNat " <<<"$depeq" &&
-  grep -q "^OK   transNat " <<<"$depeq" &&
-  grep -q "^OK   useBoxedEq " <<<"$depeq" &&
-  grep -q "^OK   mkBoxedEq " <<<"$depeq" &&
-  grep -q "^OK   partialWitness " <<<"$depeq" &&
-  grep -q "^OK   partialWitness1 " <<<"$depeq" &&
-  grep -q "^OK   useTB " <<<"$depeq" &&
-  grep -q "^OK   checkUseTB " <<<"$depeq" &&
-  grep -q "^OK   impossibleTB " <<<"$depeq" &&
-  grep -q "^OK   impossibleArrCon " <<<"$depeq" &&
-  grep -q "^OK   castTypeEq " <<<"$depeq" &&
-  grep -q "^OK   symTypeEq " <<<"$depeq" &&
-  grep -q "^OK   arrCongType " <<<"$depeq" &&
-  grep -q "^OK   arrDomType " <<<"$depeq" &&
-  grep -q "^OK   arrCodType " <<<"$depeq" &&
-  grep -q "^OK   useBoxedEqType " <<<"$depeq" &&
-  grep -q "^OK   mkBoxedEqType " <<<"$depeq" &&
-  grep -q "^OK   boxedEqAtType " <<<"$depeq" &&
-  grep -q "^28 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; }; then
-  echo "PASS DepEq.hs"
-else
-  echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depho=$(run_dep_example "$ROOT/importer/examples/DepHO.hs" $(ex_opts 0 1 2)) || {
-  echo "$depho"
-  exit 1
-}
-echo "$depho"
-if grep -q "^OK   applyFunBox " <<<"$depho" &&
-  grep -q "^OK   decBit " <<<"$depho" &&
-  grep -q "^OK   checkDecBitEq " <<<"$depho" &&
-  grep -q "^OK   checkDecBitNeq " <<<"$depho" &&
-  grep -q "^OK   isoRefl " <<<"$depho" &&
-  grep -q "^OK   isoSym " <<<"$depho" &&
-  grep -q "^OK   isoComp " <<<"$depho" &&
-  grep -q "^OK   usePolyBox " <<<"$depho" &&
-  grep -q "^OK   useDepFunBox " <<<"$depho" &&
-  grep -q "^OK   castHOBox " <<<"$depho" &&
-  grep -q "^OK   evalCastHOBox " <<<"$depho" &&
-  grep -q "^OK   coerceFunWrap " <<<"$depho" &&
-  grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
-  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depho" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(24|27) checked, 0 failed, 0 outside the subset" <<<"$depho"; }; then
-  echo "PASS DepHO.hs"
-else
-  echo "FAIL DepHO.hs: expected 19 checked at -O0 and 24 or 27 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depparam=$(run_dep_example "$ROOT/importer/examples/DepParamIdx.hs" $(ex_opts 0 1 2)) || {
-  echo "$depparam"
-  exit 1
-}
-echo "$depparam"
-if grep -q "^OK   inSubsetM " <<<"$depparam" &&
-  grep -q "^OK   useRetM " <<<"$depparam" &&
-  grep -q "^OK   tagList " <<<"$depparam" &&
-  grep -q "^OK   tagListDefault " <<<"$depparam" &&
-  grep -q "^OK   tagNil " <<<"$depparam" &&
-  grep -q "^OK   tagCons " <<<"$depparam" &&
-  grep -q "^OK   tagConsDefault " <<<"$depparam" &&
-  grep -q "^OK   appendNilR " <<<"$depparam" &&
-  grep -q "^OK   checkAppendNilR " <<<"$depparam" &&
-  grep -q "^OK   tagMaybe " <<<"$depparam" &&
-  grep -q "^OK   tagJustZ " <<<"$depparam" &&
-  grep -q "^OK   constOpenKind " <<<"$depparam" &&
-  grep -q "^OK   idOpenList " <<<"$depparam" &&
-  grep -q "^OK   tagAge " <<<"$depparam" &&
-  grep -q "^OK   idFunKind " <<<"$depparam" &&
-  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depparam" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depparam"; }; then
-  echo "PASS DepParamIdx.hs"
-else
-  echo "FAIL DepParamIdx.hs: expected 16 bindings at -O0 and 18 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-deptelekind=$(run_dep_example "$ROOT/importer/examples/DepTeleKind.hs" $(ex_opts 0 1 2)) || {
-  echo "$deptelekind"
-  exit 1
-}
-echo "$deptelekind"
-if grep -q "^OK   symPoly " <<<"$deptelekind" &&
-  grep -q "^OK   transPoly " <<<"$deptelekind" &&
-  grep -q "^OK   congPoly " <<<"$deptelekind" &&
-  grep -q "^OK   usePolyBoxedEq " <<<"$deptelekind" &&
-  grep -q "^OK   unIs " <<<"$deptelekind" &&
-  grep -q "^OK   useIsZ " <<<"$deptelekind" &&
-  grep -q "^OK   coerceOpenRet " <<<"$deptelekind" &&
-  grep -q "^OK   evalCoerceOpenRet " <<<"$deptelekind" &&
-  grep -q "^OK   unDepEx " <<<"$deptelekind" &&
-  grep -q "^OK   evalDepEx " <<<"$deptelekind" &&
-  grep -q "^OK   lookupVal " <<<"$deptelekind" &&
-  grep -q "^OK   evalLookup " <<<"$deptelekind" &&
-  grep -Eq "^(17|18) checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; }; then
-  echo "PASS DepTeleKind.hs"
-else
-  echo "FAIL DepTeleKind.hs: expected 17 bindings at -O0 and 18 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-dephk=$(run_dep_example "$ROOT/importer/examples/DepHigherKind.hs" $(ex_opts 0 1)) || {
-  echo "$dephk"
-  exit 1
-}
-echo "$dephk"
-if grep -q "^OK   useHK " <<<"$dephk" &&
-  grep -q "^OK   mapHK " <<<"$dephk" &&
-  grep -q "^OK   useNatF " <<<"$dephk" &&
-  grep -q "^OK   useDepHK " <<<"$dephk" &&
-  grep -q "^OK   headAll " <<<"$dephk" &&
-  grep -q "^OK   mapAll " <<<"$dephk" &&
-  grep -q "^OK   castNatF " <<<"$dephk" &&
-  grep -q "^OK   evalCastNatF " <<<"$dephk" &&
-  grep -q "^OK   congApp " <<<"$dephk" &&
-  grep -q "^OK   congFun " <<<"$dephk" &&
-  grep -q "^OK   impossibleHK " <<<"$dephk" &&
-  grep -q "^OK   coerceMaybeBox " <<<"$dephk" &&
-  grep -q "^OK   coercePartial " <<<"$dephk" &&
-  grep -q "^OK   evalCoercePartial " <<<"$dephk" &&
-  grep -q "^OK   coerceFlip " <<<"$dephk" &&
-  grep -q "^OK   useHKEx " <<<"$dephk" &&
-  grep -q "^OK   evalHKEx " <<<"$dephk" &&
-  grep -q "^30 checked, 0 failed, 0 outside the subset" <<<"$dephk" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(33|34) checked, 0 failed, 0 outside the subset" <<<"$dephk"; }; then
-  echo "PASS DepHigherKind.hs"
-else
-  echo "FAIL DepHigherKind.hs: expected 30 bindings at -O0 and 33 or 34 at -O1 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depclass=$(run_dep_example "$ROOT/importer/examples/DepClass.hs" $(ex_opts 0 1 2)) || {
-  echo "$depclass"
-  exit 1
-}
-echo "$depclass"
-if grep -q "^OK   useFlag " <<<"$depclass" &&
-  grep -q "^OK   evalFlagBool " <<<"$depclass" &&
-  grep -q "^OK   evalFlagNat " <<<"$depclass" &&
-  grep -q "^OK   diffMaybe " <<<"$depclass" &&
-  grep -q "^OK   evalEqMaybe " <<<"$depclass" &&
-  grep -q "^OK   evalNeqMaybe " <<<"$depclass" &&
-  grep -q "^OK   eqViaOrd " <<<"$depclass" &&
-  grep -q "^OK   ltViaOrd " <<<"$depclass" &&
-  grep -q "^OK   evalLtOrd " <<<"$depclass" &&
-  grep -q "^OK   evalMyMap " <<<"$depclass" &&
-  grep -q "^OK   withDict " <<<"$depclass" &&
-  grep -q "^OK   evalDict " <<<"$depclass" &&
-  grep -q "^OK   checkEqBox " <<<"$depclass" &&
-  grep -q "^OK   evalEqBox " <<<"$depclass" &&
-  grep -q "^OK   useCG " <<<"$depclass" &&
-  grep -q "^OK   evalCG " <<<"$depclass" &&
-  grep -q "^OK   castBySame " <<<"$depclass" &&
-  grep -q "^OK   evalSame " <<<"$depclass" &&
-  grep -q "^OK   evalIsZero " <<<"$depclass" &&
-  grep -q "^OK   evalIsNotZero " <<<"$depclass" &&
-  grep -q "^46 checked, 0 failed, 0 outside the subset" <<<"$depclass" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -q "^44 checked, 0 failed, 0 outside the subset" <<<"$depclass"; }; then
-  echo "PASS DepClass.hs"
-else
-  echo "FAIL DepClass.hs: expected 46 bindings at -O0 and 44 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depdepfun=$(run_dep_example "$ROOT/importer/examples/DepDepFunCo.hs" $(ex_opts 0 1 2)) || {
-  echo "$depdepfun"
-  exit 1
-}
-echo "$depdepfun"
-if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
-  grep -q "^OK   castPiPoly " <<<"$depdepfun" &&
-  grep -q "^OK   castPiStep " <<<"$depdepfun" &&
-  grep -q "^OK   castPiBox " <<<"$depdepfun" &&
-  grep -q "^OK   castPiBoxStep " <<<"$depdepfun" &&
-  grep -q "^OK   unwrapBoxKeep " <<<"$depdepfun" &&
-  grep -q "^OK   castPiStepAndNewtype " <<<"$depdepfun" &&
-  grep -q "^OK   evalCastPiDom " <<<"$depdepfun" &&
-  grep -q "^OK   evalCastPiPoly " <<<"$depdepfun" &&
-  grep -q "^OK   evalCastPiStep " <<<"$depdepfun" &&
-  grep -q "^OK   evalCastPiBoxStep " <<<"$depdepfun" &&
-  grep -q "^OK   evalCastPiStepAndNewtype " <<<"$depdepfun" &&
-  grep -Eq "^(15|16) checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
-  { [[ "$fast_mode" -eq 1 ]] || { grep -Eq "^(17|19) checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -Eq "^(16|19) checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
-  echo "PASS DepDepFunCo.hs"
-else
-  echo "FAIL DepDepFunCo.hs: expected all DepDepFunCo bindings in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depslottm=$(run_dep_example "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || {
-  echo "$depslottm"
-  exit 1
-}
-echo "$depslottm"
-if grep -q "^OK   pair " <<<"$depslottm" &&
-  grep -q "^OK   unpackTwo " <<<"$depslottm" &&
-  grep -q "^OK   useTmBox " <<<"$depslottm" &&
-  grep -q "^OK   castTmBox " <<<"$depslottm" &&
-  grep -q "^OK   unwrapTmWrap " <<<"$depslottm" &&
-  grep -q "^OK   useTmEx " <<<"$depslottm" &&
-  grep -q "^OK   evenTag " <<<"$depslottm" &&
-  grep -q "^OK   oddTag " <<<"$depslottm" &&
-  grep -q "^OK   evalPair " <<<"$depslottm" &&
-  grep -q "^OK   evalCastTmBox " <<<"$depslottm" &&
-  grep -q "^OK   evalTmWrap " <<<"$depslottm" &&
-  grep -q "^OK   evalTmEx " <<<"$depslottm" &&
-  grep -q "^OK   evalEvenTag " <<<"$depslottm" &&
-  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depslottm" &&
-  { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(16 checked, 0 failed, 4|19 checked, 0 failed, 3) outside the subset" <<<"$depslottm"; }; then
-  echo "PASS DepSlotTm.hs"
-else
-  echo "FAIL DepSlotTm.hs: expected 19 bindings at -O0 and 16 or 19 at -O1/-O2 in the subset"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depinstco=$(run_dep_example "$ROOT/importer/examples/DepInstCo.hs" $(ex_opts 0 1 2)) || {
-  echo "$depinstco"
-  exit 1
-}
-echo "$depinstco"
-if grep -q "^OK   castEq " <<<"$depinstco" &&
-  grep -q "^OK   castForallIdx " <<<"$depinstco" &&
-  grep -q "^OK   castForallIdxVar " <<<"$depinstco" &&
-  grep -q "^OK   useCastForallIdx " <<<"$depinstco" &&
-  grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depinstco" &&
-  grep -q "^3 changed bindings rejected, 0 accepted, 1 not changed" <<<"$depinstco"; then
-  echo "PASS DepInstCo.hs"
-else
-  echo "FAIL DepInstCo.hs: expected all 4 bindings in the subset and 3 mutations rejected"
-  exit 1
-fi
-
-# shellcheck disable=SC2046
-depheq=$(run_dep_example "$ROOT/importer/examples/DepHEq.hs" $(ex_opts 0 1 2)) || {
-  echo "$depheq"
-  exit 1
-}
-echo "$depheq"
-if grep -q "^OK   heqRefl " <<<"$depheq" &&
-  grep -q "^OK   heqCast " <<<"$depheq" &&
-  grep -q "^OK   heqSym " <<<"$depheq" &&
-  grep -q "^OK   heqTrans " <<<"$depheq" &&
-  grep -q "^OK   heqVecRefl " <<<"$depheq" &&
-  grep -q "^OK   heqVecSym " <<<"$depheq" &&
-  grep -q "^OK   heqVecLen " <<<"$depheq" &&
-  grep -q "^OK   heqDict " <<<"$depheq" &&
-  grep -q "^OK   useHeqDict " <<<"$depheq" &&
-  grep -q "^OK   heqDictCast " <<<"$depheq" &&
-  grep -q "^OK   useHeqDictCast " <<<"$depheq" &&
-  grep -q "^OK   useMyHEq " <<<"$depheq" &&
-  grep -q "^OK   mkMyHEqVal " <<<"$depheq" &&
-  grep -q "^OK   useMyHEqVal " <<<"$depheq" &&
-  grep -q "^OK   tagHRefl " <<<"$depheq" &&
-  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depheq" &&
-  grep -q "^10 changed bindings rejected, 0 accepted, 7 not changed" <<<"$depheq" &&
-  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depheq" && grep -q "^10 changed bindings rejected, 0 accepted, 6 not changed" <<<"$depheq"; }; }; then
-  echo "PASS DepHEq.hs"
-else
-  echo "FAIL DepHEq.hs: expected all bindings in the subset at -O0/-O1/-O2 and 10 mutations rejected"
-  exit 1
-fi
-
-for lvl in $(ex_opts 0 1 2); do
-  depexists=$(run_dep_example "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
-    echo "$depexists"
-    exit 1
-  }
-  echo "$depexists"
-  for binding in transportExplicit congImplicit; do
-    if ! grep -q "^OK   $binding ::" <<<"$depexists"; then
-      echo "FAIL DepExists.hs: missing $binding at -O$lvl"
-      exit 1
-    fi
-  done
-done
-echo "PASS DepExists.hs"
-
-for lvl in $(ex_opts 0 1 2); do
-  higher=$(run_dep_example "$ROOT/importer/examples/DepFunctionWitness.hs" "$lvl") || { echo "$higher"; exit 1; }
-  for binding in use useField test testField; do
-    grep -q "^OK   $binding ::" <<<"$higher" || { echo "$higher"; echo "FAIL DepFunctionWitness.$binding at -O$lvl"; exit 1; }
-  done
-  for binding in use useField; do
-    grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$higher" || { echo "$higher"; exit 1; }
-  done
-  if grep -Fq 'existential unpack:' <<<"$higher"; then echo "$higher"; exit 1; fi
-done
-for lvl in $(ex_opts 0 2); do
-  observed=$(run_dep_example "$ROOT/importer/examples/DepObservedCase.hs" "$lvl") || { echo "$observed"; exit 1; }
-  for binding in callback delay observed delayed; do
-    grep -q "^OK   $binding ::" <<<"$observed" || { echo "$observed"; exit 1; }
-  done
-  grep -q '^OK   callback: the kernel rejects the changed binding' <<<"$observed" || { echo "$observed"; exit 1; }
-done
-for lvl in $(ex_opts 0 1 2); do
-  discarded=$(run_dep_example "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
-    echo "$discarded"
-    exit 1
-  }
-  echo "$discarded"
-  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit usePayload delayDemand twoDemands useWitness useAgain repackWitness witnessOnLoop; do
-    if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
-      echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
-      exit 1
-    fi
-  done
-done
-# Data.Exists.Dependent reexports the installed GHC.Exists operations.
-for lvl in $(ex_opts 0 1 2); do
-  library=$("$build_dir/dhcore-import-dep" -I "${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}" \
-    "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/exists-library-$lvl" "$lvl" "$ROOT/importer/examples/DepExistsLibrary.hs" both) || { echo "$library"; exit 1; }
-  # Every binding in the closed library client has a checked RHS.
-  grep -q '^19 checked, 0 failed, 0 outside the subset' <<<"$library" || {
-    echo "$library"; echo "FAIL DepExistsLibrary at -O$lvl"; exit 1;
-  }
-  # The optimized reexport is an alias. The closed nested application then has a mutable body.
-  mutations=(withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith partialMap)
-  if [[ "$lvl" == 0 ]]; then mutations+=(reexportMap); else mutations+=(visibleNested); fi
-  for binding in "${mutations[@]}"; do
-    grep -q "^OK   $binding: the kernel rejects" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding mutation at -O$lvl"; exit 1; }
-  done
-done
-# Both callbacks receive an observed Bool index. The nested callback uses a fresh field.
-for lvl in $(ex_opts 0 2); do
-  callbacks=$(run_dep_example "$ROOT/importer/examples/DepExistsBoolCallback.hs" "$lvl") || { echo "$callbacks"; exit 1; }
-  for binding in afterWith afterUncurryFresh; do
-    grep -q "^OK   $binding ::" <<<"$callbacks" && grep -q "^OK   $binding: the kernel rejects" <<<"$callbacks" || {
-      echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding at -O$lvl"; exit 1;
-    }
-  done
-  for binding in arbitraryWith arbitraryMap arbitraryUncurry; do
-    grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$callbacks" || {
-      echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding has no translated type"; exit 1;
-    }
-  done
-done
-# Track the original fully polymorphic signatures separately from closed clients.
-for lvl in $(ex_opts 0 2); do
-  generic=$(run_dep_example "$ROOT/importer/examples/DepExistsPolymorphic.hs" "$lvl") || { echo "$generic"; exit 1; }
-  echo "$generic"
-  for binding in wholeWith wholeMap wholeUncurry; do
-    grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$generic" || {
-      echo "FAIL DepExistsPolymorphic.$binding has no translated type"; exit 1;
-    }
-  done
-done
-for lvl in $(ex_opts 0 2); do
-  kind_clients=$(run_dep_example "$ROOT/importer/examples/DepExistsKindClients.hs" "$lvl") || { echo "$kind_clients"; exit 1; }
-  grep -q '^7 checked, 0 failed, 0 outside the subset' <<<"$kind_clients" &&
-    grep -q '^7 changed bindings rejected, 0 accepted, 0 not changed' <<<"$kind_clients" || { echo "$kind_clients"; exit 1; }
-done
-for lvl in $(ex_opts 0 2); do
-  local_kind=$(run_dep_example "$ROOT/importer/examples/DepExistsLocalKind.hs" "$lvl") || { echo "$local_kind"; exit 1; }
-  for binding in useType useHigher; do
-    grep -q "^OK   $binding ::" <<<"$local_kind" && grep -q "^OK   $binding: the kernel rejects" <<<"$local_kind" || { echo "$local_kind"; exit 1; }
-  done
-  grep -q '^SKIP throughOpaque ' <<<"$local_kind" || { echo "$local_kind"; exit 1; }
-done
-for lvl in $(ex_opts 0 2); do
-  index_case=$(run_dep_example "$ROOT/importer/examples/DepExistsIndexConsumer.hs" "$lvl") || { echo "$index_case"; exit 1; }
-  grep -q '^OK   useNonempty ::' <<<"$index_case" && grep -q '^OK   useNonempty: the kernel rejects' <<<"$index_case" || {
-    echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;
-  }
-done
-for lvl in $(ex_opts 0 2); do
-  nested_case=$(run_dep_example "$ROOT/importer/examples/NestedIndexCase.hs" "$lvl") || { echo "$nested_case"; exit 1; }
-  grep -q '^OK   leftFlag ::' <<<"$nested_case" && grep -q '^OK   leftFlag: the kernel rejects' <<<"$nested_case" &&
-    grep -q '^OK   repeatPayload ::' <<<"$nested_case" && grep -q '^OK   repeatPayload: the kernel rejects' <<<"$nested_case" || {
-    echo "$nested_case"; echo "FAIL NestedIndexCase.leftFlag at -O$lvl"; exit 1;
-  }
-done
-for lvl in $(ex_opts 0 2); do
-  selector=$(run_dep_example "$ROOT/importer/examples/IndexSelector.hs" "$lvl") || { echo "$selector"; exit 1; }
-  for binding in directSelector composedSelector; do
-    grep -q "^OK   $binding ::" <<<"$selector" && grep -q "^OK   $binding: the kernel rejects" <<<"$selector" || {
-      echo "$selector"; echo "FAIL IndexSelector.$binding at -O$lvl"; exit 1;
-    }
-  done
-  grep -q '^OK   composedCyclic ::' <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.composedCyclic at -O$lvl"; exit 1; }
-  for binding in prepend escapingSelector opaqueSelector; do
-    grep -q "^SKIP $binding " <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.$binding crossed the scoped selector boundary"; exit 1; }
-  done
-done
-# All native probes share one GHC API build and link.
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package ghc -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs" "$build_dir/raw11g-input" "$ROOT/importer/examples/DepIndexAlias.hs" "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$ROOT/importer/examples/DepGlobalTermVar.hs"
-
-for lvl in $(ex_opts 0 1 2); do
-  primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
-  echo "$primitive"
-  for binding in signed character selectSigned selectCharacter; do
-    grep -q "^OK   $binding ::" <<<"$primitive"
-    grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$primitive"
-  done
-done
-echo "PASS DepPrimitive.hs"
-
-for lvl in $(ex_opts 0 1 2); do
-  indices=$(run_dep_example "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$lvl") || { echo "$indices"; exit 1; }
-  echo "$indices"
-  grep -q '^10 checked, 0 failed, 0 outside the subset' <<<"$indices"
-  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$indices"
-done
-echo "PASS DepPrimitiveIndex.hs"
-for lvl in $(ex_opts 0 1 2); do
-  words=$(run_dep_example "$ROOT/importer/examples/DepWordIndex.hs" "$lvl") || { echo "$words"; exit 1; }
-  echo "$words"
-  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$words"
-  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$words"
-  for name in nonzero atZero unsigned selected observed; do grep -q "^OK   $name ::" <<<"$words"; done
-done
-echo "PASS DepWordIndex.hs"
-
-for lvl in $(ex_opts 0 1 2); do
-  floating=$(run_dep_example "$ROOT/importer/examples/DepFloating.hs" "$lvl") || { echo "$floating"; exit 1; }
-  echo "$floating"
-  grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$floating"
-  grep -q '^2 changed bindings rejected, 0 accepted,' <<<"$floating"
-done
-echo "PASS DepFloating.hs"
-
-for lvl in $(ex_opts 0 2); do
-  alias_out=$(run_dep_example "$ROOT/importer/examples/DepIndexAlias.hs" "$lvl") || { echo "$alias_out"; exit 1; }
-  echo "$alias_out"
-  grep -Eq '^(9|10) checked, 0 failed, 0 outside the subset' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs at -O$lvl"; exit 1; }
-  grep -q ' 0 accepted,' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs mutate at -O$lvl"; exit 1; }
-  for name in cmpOrdW transOrd mergeGHeap testAlias testMerge; do
-    grep -q "^OK   $name ::" <<<"$alias_out" || { echo "FAIL DepIndexAlias.$name at -O$lvl"; exit 1; }
-  done
-done
-echo "PASS DepIndexAlias.hs"
-
-for lvl in $(ex_opts 0 2); do
-  helper_out=$(run_dep_example "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$lvl") || { echo "$helper_out"; exit 1; }
-  echo "$helper_out"
-  grep -Eq '^(11|12) checked, 0 failed, 0 outside the subset' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs at -O$lvl"; exit 1; }
-  grep -q ' 0 accepted,' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs mutate at -O$lvl"; exit 1; }
-  for name in thick2Eq lookupWrapNone diffPairSelf testInlineHelper; do
-    grep -q "^OK   $name ::" <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.$name at -O$lvl"; exit 1; }
-  done
-done
-echo "PASS DepInlineHelperAxiom.hs"
-
-for lvl in $(ex_opts 0 2); do
-  global_out=$(run_dep_example "$ROOT/importer/examples/DepGlobalTermVar.hs" "$lvl") || { echo "$global_out"; exit 1; }
-  echo "$global_out"
-  grep -q '^11 checked, 0 failed,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs at -O$lvl"; exit 1; }
-  grep -q ' 0 accepted,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs mutate at -O$lvl"; exit 1; }
-  for name in useBeforeVal mkGlobalTag mkHigherInc castFamStep absurdCallApart testGlobalTermVar; do
-    grep -q "^OK   $name ::" <<<"$global_out" || { echo "FAIL DepGlobalTermVar.$name at -O$lvl"; exit 1; }
-  done
-done
-echo "PASS DepGlobalTermVar.hs"
-
-for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
-  read -r -a fields <<<"$spec"
-  file="$ROOT/importer/examples/${fields[0]}.hs"
-  "$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$("$GHC" --print-libdir)" "$build_dir/match-flag-import" 0 "$file" both > "$build_dir/${fields[0]}.log"
-  for binding in "${fields[@]:1}"; do
-    grep -q "^OK   $binding ::" "$build_dir/${fields[0]}.log" || { cat "$build_dir/${fields[0]}.log"; exit 1; }
-  done
-  if [[ ${fields[0]} == DepMatchFlag ]]; then
-    grep -Eq 'chosen = .*EMatch Unmatchable' "$build_dir/DepMatchFlag.log" || { cat "$build_dir/DepMatchFlag.log"; exit 1; }
-  fi
-  echo "PASS ${fields[0]}.hs"
-done
-
-# The raw fixture supplies all three Core visibility flags and a divergent cast.
-visibility=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/visibility-import" 0 \
-  "$ROOT/importer/examples/DepRetainedVisibility.hs" both) || { echo "$visibility"; exit 1; }
-echo "$visibility"
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$visibility"
-grep -q '^7 changed bindings rejected, 0 accepted,' <<<"$visibility"
-grep -q '^OK   nominalShape ::' <<<"$visibility"
-grep -Eq 'chosen = .*ECon' <<<"$visibility"
-echo "PASS DepRetainedVisibility.hs"
-
-for lvl in $(ex_opts 0 2); do
-  flags=$(run_dep_example "$ROOT/importer/examples/DepMatchFlagApart.hs" "$lvl")
-  echo "$flags"
-  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$flags"
-  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$flags"
-done
-echo "PASS DepMatchFlagApart.hs"
-for lvl in $(ex_opts 0 1 2); do
-  methods=$(run_dep_example "$ROOT/importer/examples/DepScopedMethod.hs" "$lvl") || { echo "$methods"; exit 1; }
-  echo "$methods"
-  grep -q ' checked, 0 failed, 0 outside the subset' <<<"$methods"
-  for name in direct curried inherited both observed; do grep -q "^OK   $name ::" <<<"$methods"; done
-done
-echo "PASS DepScopedMethod.hs"
-
-for lvl in $(ex_opts 0 1 2); do
-  promoted=$(run_dep_example "$ROOT/importer/examples/DepPromotedGadt.hs" "$lvl") || { echo "$promoted"; exit 1; }
-  grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$promoted" || { echo "$promoted"; exit 1; }
-  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$promoted"
-done
-echo "PASS DepPromotedGadt.hs"
-
-for lvl in $(ex_opts 0 2); do
-  report=$(run_dep_example "$ROOT/importer/examples/DepRetainedSubCast.hs" "$lvl") || { echo "$report"; exit 1; }
-  grep -q '^OK   branch ::' <<<"$report" || { echo "$report"; exit 1; }
-  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
-  grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
-done
-echo "PASS DepRetainedSubCast.hs"
-
-for fixture in SourceFunCoherence SourceForAllBody SourceForAllCompose SourceForAllDomain; do
- for lvl in $(ex_opts 0 2); do
-  report=$(run_dep_example "$ROOT/importer/examples/$fixture.hs" "$lvl") || { echo "$report"; exit 1; }
-  grep -q '^OK   change ::' <<<"$report" || { echo "$report"; exit 1; }
-  grep -q 'checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
-  grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
-done
-done
-echo "PASS higher-kinded coherence and the dependent forall body"
-report=$(run_dep_example "$ROOT/importer/examples/SourceForAllDomainApplied.hs" 0)
-grep -q '^SKIP change ' <<<"$report" && grep -q '^0 checked, 0 failed, 1 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
-
-
-# These workers receive primitive representational evidence through a boxed dictionary.
-for lvl in $(ex_opts 0 1 2); do
-  for fixture in DepRepBinders DepRepSlots; do
-    report=$("$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$("$GHC" --print-libdir)" "$build_dir/import-dep" "$lvl" "$ROOT/importer/examples/$fixture.hs" both) || { echo "$report"; exit 1; }
-    n=3
-    if [[ $fixture == DepRepBinders ]]; then n=7; fi
-    if [[ $lvl != 0 ]]; then n=$((n + 2)); fi
-    grep -q "^$n checked, 0 failed, 0 outside the subset" <<< "$report" || { echo "$report"; exit 1; }
-    grep -q 'changed bindings rejected, 0 accepted,' <<< "$report" || { echo "$report"; exit 1; }
-  done
-done
-echo "PASS representational evidence in workers and constructor telescopes"
-
-for opt in $(ex_opts 0 2); do
-  family=$("$build_dir/dhcore-import-dep" --no-eval "$("$GHC" --print-libdir)" "$build_dir/family-import-$opt" "$opt" "$ROOT/importer/examples/FamilyWitnesses.hs" both) || { echo "$family"; exit 1; }
-  echo "$family"
-  for binding in haskObject oppAtType1 oppAtType first later; do
-    grep -q "^OK   $binding ::" <<<"$family"
-  done
-  grep -q '^SKIP compatible.*earlier closed family branch has no rigid mismatch' <<<"$family"
-  grep -q '^SKIP openCompatible.*overlap' <<<"$family"
-  grep -q '^8 changed bindings rejected, 0 accepted,' <<<"$family"
-  if [[ $opt == 0 ]]; then
-    grep -q '^8 checked, 0 failed, 4 outside the subset' <<<"$family"
-  else
-    grep -q '^9 checked, 0 failed, 4 outside the subset' <<<"$family"
-  fi
-done
-for check in stuck conflict; do
-  extra=()
-  [[ $check == conflict ]] && extra=(-DCONFLICT)
-  negdir="$build_dir/family-negative-$check"
-  mkdir -p "$negdir"
-  if "$GHC" -package-env - -package base -O0 -fno-code --make -v0 -i"$ROOT/importer/examples" -outputdir "$negdir" "${extra[@]}" \
-      "$ROOT/importer/examples/FamilyCounterexamples.hs" >"$negdir/diagnostic" 2>&1; then
-    echo "FAIL FamilyCounterexamples.hs $check"
-    exit 1
-  fi
-  if [[ $check == conflict ]]; then
-    grep -q 'Conflicting family instance' "$negdir/diagnostic"
-  else
-    grep -q 'badVariable' "$negdir/diagnostic"
-    grep -q 'badFamily' "$negdir/diagnostic"
-  fi
-done
-echo "PASS saturated open and closed family equations"
-
-# Primitive field order and the three wired boxes at the normal importer entry point.
-for lvl in $(ex_opts 0 1 2); do
-  strict=$(run_dep_example "$ROOT/importer/examples/DepStrictPrimitive.hs" "$lvl") || { echo "$strict"; exit 1; }
-  wordbox=$(run_dep_example "$ROOT/importer/examples/DepStrictWord.hs" "$lvl") || { echo "$wordbox"; exit 1; }
-  if [[ $lvl == 0 ]]; then
-    grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$strict"
-    grep -Eq 'observe = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$strict"
-    grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
-    grep -Eq 'observedInteger = ECon .*\[TagPrim\].*ELit \(LInt' <<<"$strict"
-    grep -Eq 'observedCharacter = ECon .*\[TagPrim\].*ELit \(LChar' <<<"$strict"
-  else
-    grep -q '^11 checked, 0 failed, 3 outside the subset' <<<"$strict"
-    grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
-  fi
-  grep -Eq 'chosen = ECon .*\[TagPrim\].*ELit \(LWord' <<<"$wordbox"
-  grep -q 'changed bindings rejected, 0 accepted,' <<<"$strict"
-  grep -q 'changed bindings rejected, 0 accepted,' <<<"$wordbox"
-done
-echo "PASS strict primitive constructor fields"
-
-for lvl in $(ex_opts 0 2); do
-  magnitude=$(run_dep_example "$ROOT/importer/examples/BigMagnitude.hs" "$lvl") || { echo "$magnitude"; exit 1; }
-  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$magnitude"
-  grep -q '^5 changed bindings rejected, 0 accepted,' <<<"$magnitude"
-  grep -Fq 'small = ECon Zero Zero [] [TagPrim] [] [] [ELit (LInt (Negative (B2 BZero)))]' <<<"$magnitude"
-  grep -Fq 'positive = ECon Zero (Succ Zero) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
-  grep -Fq 'negative = ECon Zero (Succ (Succ Zero)) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
-  scoped=$(run_dep_example "$ROOT/importer/examples/DepScopedMagnitude.hs" "$lvl") || { echo "$scoped"; exit 1; }
-  if [[ "$lvl" == 0 ]]; then
-    grep -q '^OK   negative ::' <<<"$scoped" || { echo "$scoped"; exit 1; }
-    grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped" || { echo "$scoped"; exit 1; }
-    grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
-  else
-    # At -O2, GHC CPR splits nullary Proxy returns into workers returning unboxed (##).
-    # Slice 11h skips unlifted datatype results until Slice 11i tracks levity.
-    grep -Fq 'SKIP $wnegative: datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
-    grep -Fq 'datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
-    grep -q '^0 checked, 0 failed, 4 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
-  fi
-  signed=$(run_dep_example "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$lvl") || { echo "$signed"; exit 1; }
-  grep -q '^OK   scopedNegative ::' <<<"$signed"
-  grep -q '^OK   scopedNegative: the kernel rejects the changed binding' <<<"$signed"
-  if [[ "$lvl" == 0 ]]; then
-    grep -q '^OK   scopedFromInteger ::' <<<"$signed"
-    grep -q '^OK   scopedFromInteger: the kernel rejects the changed binding' <<<"$signed"
-  fi
-done
-echo "PASS signed Integer constructors, magnitudes, and scoped numeric evidence"
-
-echo "=== DepOutside.hs at -O0 ==="
-depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^OK   useTypeFam ::" <<<"$depout" &&
-  grep -q "^OK   useCoercible ::" <<<"$depout" &&
-  grep -q "^OK   useCoercible: the kernel rejects the changed binding" <<<"$depout" &&
-  grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depout"; then
-  echo "PASS DepOutside.hs"
-else
-  echo "FAIL DepOutside.hs"
-  echo "$depout"
-  exit 1
-fi
-
-echo "=== DepUnliftedData.hs at -O0 ==="
-depunlifted=$(run_dep_example "$ROOT/importer/examples/DepUnliftedData.hs" 0) || {
-  echo "$depunlifted"
-  exit 1
-}
-if grep -q "^SKIP mkU: datatype result requires a lifted representation: U" <<<"$depunlifted" &&
-  grep -q "^SKIP mkUN: datatype result requires a lifted representation: UN" <<<"$depunlifted" &&
-  grep -q "^OK   okBool ::" <<<"$depunlifted" &&
-  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depunlifted"; then
-  echo "PASS DepUnliftedData.hs"
-else
-  echo "FAIL DepUnliftedData.hs"
-  echo "$depunlifted"
-  exit 1
-fi
-
-echo "=== decoupled .ohs export and GHC-free kernel check ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" "$ROOT/importer/DepCheck.hs" -o "$build_dir/dhcore-check"
-if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-check" | grep -Eq 'libHSghc-[0-9]'; then
-  echo "FAIL dhcore-check: unexpectedly linked libHSghc"
-  exit 1
-fi
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package ghc -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" "$ROOT/importer/DepExport.hs" -o "$build_dir/dhcore-export"
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" -main-is RawOhs "$ROOT/importer/RawOhs.hs" -o "$build_dir/raw-ohs"
-mkdir -p "$build_dir/ohs-check"
-"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/ohs-check/hk-out" 0 \
-  "$ROOT/importer/examples/DepHigherKind.hs" "$build_dir/ohs-check/DepHigherKind.ohs"
-ohs_hk=$("$build_dir/dhcore-check" --write-checked "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
-  "$build_dir/ohs-check/DepHigherKind.ohs" both) || { echo "$ohs_hk"; exit 1; }
-grep -q '^30 checked, 0 failed, 0 outside the subset' <<<"$ohs_hk" &&
-  grep -q '^22 changed bindings rejected, 0 accepted,' <<<"$ohs_hk" || {
-  echo "$ohs_hk"; echo "FAIL staged .ohs DepHigherKind.hs"; exit 1;
-}
-ohs_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-check/DepHigherKind.checked.ohs")
-grep -q 'checked=True' <<<"$ohs_info" || { echo "$ohs_info"; echo "FAIL .ohs checked metadata"; exit 1; }
-"$build_dir/raw-ohs" \
-  "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
-  "$build_dir/ohs-check/tampered.ohs" \
-  "$build_dir/ohs-check/transparent.ohs" \
-  "$build_dir/ohs-check/ill-kinded.ohs" \
-  "$build_dir/ohs-check/transparent-group.ohs"
-if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/ohs-check/tampered.log" 2>&1; then
-  cat "$build_dir/ohs-check/tampered.log"
-  echo "FAIL dhcore-check accepted tampered .ohs with checked=True"
-  exit 1
-fi
-ohs_trans=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent.ohs" both) || { echo "$ohs_trans"; exit 1; }
-grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
-  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$ohs_trans" &&
-  grep -q 'useTransparent = ECon' <<<"$ohs_trans" || {
-  echo "$ohs_trans"; echo "FAIL transparent .ohs CheckedEnv check"; exit 1;
-}
-echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
-# The type of the assumed row badRow does not kind-check. The row fails, and
-# usesBad, which uses it, fails. The other rows check.
-if ill_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/ill-kinded.ohs" plain); then
-  echo "$ill_out"; echo "FAIL dhcore-check accepted an assumed row whose type does not kind-check"; exit 1;
-fi
-grep -q '^2 checked, 2 failed, 0 outside the subset' <<<"$ill_out" &&
-  grep -q '^FAIL badRow: ' <<<"$ill_out" &&
-  grep -q '^OK   zeroRow ' <<<"$ill_out" &&
-  grep -q '^FAIL usesBad: .*badRow' <<<"$ill_out" &&
-  grep -q '^OK   oneRow ' <<<"$ill_out" || {
-  echo "$ill_out"; echo "FAIL ill-kinded .ohs: only badRow and usesBad may fail"; exit 1;
-}
-echo "PASS an assumed row whose type does not kind-check fails alone with the rows that use it"
-# A transparent group (layout L1): the group row g ~ EFix ..., then
-# evenN ~ proj_0 g and oddN ~ proj_1 g. evenTwo and stepTwo need reductions
-# of evenN; the chain of stepTwo folds back to the slot evenN. evenOneBad uses
-# the same chain for evenN 1, which reduces to False, so the kernel must reject it.
-if group_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent-group.ohs" plain); then
-  echo "$group_out"; echo "FAIL dhcore-check accepted evenOneBad"; exit 1;
-fi
-grep -q '^5 checked, 1 failed, 0 outside the subset' <<<"$group_out" &&
-  grep -q '^OK   evenN+oddN ' <<<"$group_out" &&
-  grep -q '^OK   evenTwo ' <<<"$group_out" &&
-  grep -q '^OK   stepTwo ' <<<"$group_out" &&
-  grep -q '^FAIL evenOneBad: ' <<<"$group_out" || {
-  echo "$group_out"; echo "FAIL transparent-group.ohs: only evenOneBad may fail"; exit 1;
-}
-echo "PASS a transparent group: reductions through the group row check, and a false one fails"
-
-echo "=== multi-module .ohs linking ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" -main-is TestOhsLink "$ROOT/importer/TestOhsLink.hs" -o "$build_dir/test-ohs-link"
-if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/test-ohs-link" | grep -Eq 'libHSghc-[0-9]'; then
-  echo "FAIL test-ohs-link: unexpectedly linked libHSghc"
-  exit 1
-fi
-mkdir -p "$build_dir/ohs-link"
-"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/ohs-link/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkUp.hs" "$build_dir/ohs-link/DepLinkUp.ohs"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  "$("$GHC" --print-libdir)" "$build_dir/ohs-link/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkDown.hs" "$build_dir/ohs-link/DepLinkDown.ohs"
-ohs_link_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$ohs_link_down"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$ohs_link_down" &&
-  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$ohs_link_down" &&
-  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$ohs_link_down" || {
-  echo "$ohs_link_down"; echo "FAIL multi-module .ohs DepLinkDown.hs"; exit 1;
-}
-if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-link/DepLinkDown.ohs" >"$build_dir/ohs-link/missing-dep.log" 2>&1; then
-  cat "$build_dir/ohs-link/missing-dep.log"
-  echo "FAIL dhcore-check accepted DepLinkDown.ohs without --dep DepLinkUp.ohs"
-  exit 1
-fi
-"$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
-echo "PASS multi-module .ohs linking (GHC-free)"
-
-# Named .ohs per-item ABI stability and 3-module chain.
-# Reuses DepLinkUp.ohs and DepLinkDown.ohs from the block above.
-echo "=== named .ohs ABI stability (reordering, opaque edits, SlotVal vs SlotEq, 3-module chain) ==="
-mkdir -p "$build_dir/ohs-pin/src-abi" "$build_dir/ohs-pin/src-trans" "$build_dir/ohs-pin/src-val" "$build_dir/ohs-pin/src-swap1" "$build_dir/ohs-pin/src-swap2"
-ohs_libdir=$("$GHC" --print-libdir)
 # expect_ohs_reject LOG PATTERN COMMAND...: COMMAND must fail and print PATTERN.
 expect_ohs_reject() {
   local log=$1 pattern=$2
@@ -1012,281 +126,1181 @@ expect_ohs_reject() {
   fi
   grep -q "$pattern" "$log" || { cat "$log"; echo "FAIL expected '$pattern': $*"; exit 1; }
 }
-# 1. A checked copy of DepLinkUp preserves all named tables and ABI hashes.
-"$build_dir/dhcore-check" --no-eval --write-checked "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
-  "$build_dir/ohs-link/DepLinkUp.ohs" >/dev/null
-pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$pin_checked"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$pin_checked" || {
-  echo "$pin_checked"; echo "FAIL DepLinkDown.ohs with a checked upstream"; exit 1;
-}
-# 2. Reordering/swapping two upstream bindings of the same type succeeds without re-exporting downstream.
-cat >"$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module AbiSwapUp (Nat (..), a, b) where
-data Nat = Z | S Nat
-a :: Nat
-a = Z
-b :: Nat
-b = S Z
-EOF
-cat >"$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module AbiSwapUp (Nat (..), a, b) where
-data Nat = Z | S Nat
-b :: Nat
-b = S Z
-a :: Nat
-a = Z
-EOF
-cat >"$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module AbiSwapDown (c) where
-import AbiSwapUp (Nat (..), b)
-c :: Nat
-c = S b
-EOF
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
-  "$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp1.ohs"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/AbiSwapUp1.ohs" -I "$build_dir/ohs-pin/src-swap1" \
-  "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
-  "$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" "$build_dir/ohs-pin/AbiSwapDown.ohs"
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap2-out" 0 \
-  "$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp2.ohs"
-swap_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/AbiSwapUp2.ohs" \
-  "$build_dir/ohs-pin/AbiSwapDown.ohs" plain) || { echo "$swap_out"; exit 1; }
-grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$swap_out" &&
-  grep -Eq 'c = ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero Zero \[\] \[\] \[\] \[\] \[\]\]\]' <<<"$swap_out" || {
-  echo "$swap_out"; echo "FAIL AbiSwapDown.c must still evaluate to S (S Z) after swapping AbiSwapUp.a and AbiSwapUp.b"; exit 1;
-}
-# 3. Adding an unrelated datatype + binding and editing an opaque (OhsVerified) body in DepLinkUp
-#    succeeds without re-exporting DepLinkDown.ohs.
-sed -e 's/^    plusZeroR,$/    plusZeroR, Extra (..), extraVal,/' \
-    -e 's/^idNat n = n$/idNat Z = Z\nidNat (S n) = S n/' \
-  "$ROOT/importer/examples/DepLinkUp.hs" >"$build_dir/ohs-pin/src-abi/DepLinkUp.hs"
-cat >>"$build_dir/ohs-pin/src-abi/DepLinkUp.hs" <<'EOF'
 
-data Extra = ExtraA | ExtraB
+# ---------------------------------------------------------------------------
+# Phase 1: Kernel builds, unit tests, and compile-time checks
+# ---------------------------------------------------------------------------
+t_start=$SECONDS
+t_p1_start=$SECONDS
 
-extraVal :: Extra
-extraVal = ExtraA
-EOF
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/abi-out" 0 \
-  "$build_dir/ohs-pin/src-abi/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.abi.ohs"
-abi_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.abi.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$abi_down"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$abi_down" &&
-  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$abi_down" &&
-  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$abi_down" || {
-  echo "$abi_down"; echo "FAIL DepLinkDown.ohs must stay ABI-compatible across unrelated additions and opaque body edit"; exit 1;
+run_kernel_level() {
+  local lvl=$1 jobs=$2
+  local extra=()
+  if [[ "$lvl" == "O0" ]]; then
+    # Share one -O0 -dynamic-too build across Main, CompileTime, importers, and negative controls.
+    extra=(-dynamic-too)
+  fi
+  DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
+    "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$build_dir/main-$lvl"
+  "$build_dir/main-$lvl"
 }
-# 4. Editing transparent DepLinkUp.plus fails SlotEq consumer (DepLinkDown) with ABI hash mismatch,
-#    but succeeds for a SlotVal-only consumer (DepValOnly) without re-exporting!
-cat >"$build_dir/ohs-pin/src-val/DepValOnly.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module DepValOnly (addOne, addOneZero) where
-import DepLinkUp (Nat (..), plus)
-addOne :: Nat -> Nat
-addOne n = plus (S Z) n
-addOneZero :: Nat
-addOneZero = addOne Z
-EOF
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$ROOT/importer/examples" \
-  "$ohs_libdir" "$build_dir/ohs-pin/val-out" 0 \
-  "$build_dir/ohs-pin/src-val/DepValOnly.hs" "$build_dir/ohs-pin/DepValOnly.ohs"
-cat >"$build_dir/ohs-pin/src-trans/DepLinkUp.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE GADTs #-}
-{-# LANGUAGE RankNTypes #-}
-{-# LANGUAGE TypeApplications #-}
-{-# LANGUAGE TypeOperators #-}
-module DepLinkUp (
-    Nat (..),
-    Vec (..),
-    Tag (..),
-    plus (..),
-    idNat,
-    headV,
-    tailV,
-    replicateV,
-    appendV,
-    tag,
-    retag,
-    plusZeroR,
-) where
-import Data.Kind (Type)
-import Data.Type.Equality ((:~:) (..))
-data Nat = Z | S Nat
-plus :: Nat -> Nat -> Nat
-plus Z m = m
-plus (S Z) m = S m
-plus (S (S n)) m = S (S (plus n m))
-idNat :: Nat -> Nat
-idNat n = n
-data Vec (a :: Type) (n :: Nat) where
-    VNil :: Vec a Z
-    VCons :: a -> Vec a n -> Vec a (S n)
-headV :: Vec a (S n) -> a
-headV (VCons x _) = x
-tailV :: Vec a (S n) -> Vec a n
-tailV (VCons _ xs) = xs
-replicateV :: forall a. foreach (n :: Nat) -> a -> Vec a n
-replicateV Z _ = VNil
-replicateV (S m) x = VCons x (replicateV m x)
-appendV :: Vec a n -> Vec a m -> Vec a (plus n m)
-appendV VNil ys = ys
-appendV (VCons x VNil) ys = VCons x ys
-appendV (VCons x (VCons y xs)) ys = VCons x (VCons y (appendV xs ys))
-data Tag (n :: Nat) = MkTag Bool
-tag :: foreach (n :: Nat) -> Tag n
-tag Z = MkTag True
-tag (S _) = MkTag False
-retag :: forall (n :: Nat). Tag n -> Bool
-retag (MkTag b) = b
-plusZeroR :: foreach (n :: Nat) -> plus n Z :~: n
-plusZeroR Z = Refl
-plusZeroR (S Z) = Refl
-plusZeroR (S (S m)) = case plusZeroR m of
-    Refl -> Refl
-EOF
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/trans-out" 0 \
-  "$build_dir/ohs-pin/src-trans/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.trans.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-down.log" 'ABI hash mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.ohs"
-valonly_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
-  "$build_dir/ohs-pin/DepValOnly.ohs" both) || { echo "$valonly_out"; exit 1; }
-grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$valonly_out" || {
-  echo "$valonly_out"; echo "FAIL DepValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent body edit"; exit 1;
-}
-# 5. The 3-module chain DepLinkUp -> DepLinkDown -> DepLinkTop.
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/DepLinkTop.ohs"
-pin_top=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" both) || { echo "$pin_top"; exit 1; }
-grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$pin_top" &&
-  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$pin_top" &&
-  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$pin_top" || {
-  echo "$pin_top"; echo "FAIL 3-module chain DepLinkTop.hs"; exit 1;
-}
-expect_ohs_reject "$build_dir/ohs-pin/missing-up.log" 'missing imported .ohs dependency: DepLinkUp' \
-  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-top.log" 'ABI hash mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
-  --dep "$build_dir/ohs-link/DepLinkDown.ohs" "$build_dir/ohs-pin/DepLinkTop.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'ABI hash mismatch' \
-  "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
-echo "PASS named .ohs ABI stability: swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, checked upstream, 3-module chain"
 
-echo "=== stale --dep artifacts and upstream unfoldings (upstream source newer than its .ohs) ==="
-# A copy of DepLinkUp adds the function double after the export of
-# DepLinkUp.ohs. So DepLinkUp.ohs has no row for an Id that DepLinkUp
-# exports, and the export of a downstream module must stop.
-mkdir -p "$build_dir/ohs-guard/src" "$build_dir/ohs-guard/src-b"
-sed 's/^    plusZeroR,$/    plusZeroR, double (..),/' "$ROOT/importer/examples/DepLinkUp.hs" \
-  >"$build_dir/ohs-guard/src/DepLinkUp.hs"
-cat >>"$build_dir/ohs-guard/src/DepLinkUp.hs" <<'EOF'
-
-double :: Nat -> Nat
-double Z = Z
-double (S n) = S (S (double n))
-EOF
-grep -q 'double (..),$' "$build_dir/ohs-guard/src/DepLinkUp.hs" || {
-  echo "FAIL could not add double to the copy of DepLinkUp"; exit 1;
+run_compile_time() {
+  local jobs=$1
+  # The closed evaluator runs the kernel while GHC compiles this module. It
+  # reuses _build/O0's -dynamic-too objects without rebuilding the kernel.
+  DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 \
+    "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs"
+  echo "PASS CompileTime.hs"
 }
-if stale_out=$("$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
-  "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale-stale.ohs" 2>&1); then
-  echo "$stale_out"; echo "FAIL dhcore-export accepted a --dep artifact without a row for double"; exit 1;
+
+if [[ "$has_O0" -eq 1 && "$has_O2" -eq 1 && "${#levels[@]}" -eq 2 ]]; then
+  o0_jobs=${DHCORE_O0_JOBS:-4}
+  o2_jobs=${DHCORE_O2_JOBS:-6}
+  (
+    run_kernel_level O0 "$o0_jobs" >"$WORK/p1-O0.log" 2>&1
+    run_compile_time "$o0_jobs" >"$WORK/p1-ct.log" 2>&1
+  ) &
+  pid_o0=$!
+  (
+    run_kernel_level O2 "$o2_jobs" >"$WORK/p1-O2.log" 2>&1
+  ) &
+  pid_o2=$!
+  rc_o0=0
+  rc_o2=0
+  wait "$pid_o0" || rc_o0=$?
+  wait "$pid_o2" || rc_o2=$?
+  echo "=== -O0 ==="
+  [[ -f "$WORK/p1-O0.log" ]] && cat "$WORK/p1-O0.log"
+  echo "=== -O2 ==="
+  [[ -f "$WORK/p1-O2.log" ]] && cat "$WORK/p1-O2.log"
+  echo "=== compile-time checks ==="
+  [[ -f "$WORK/p1-ct.log" ]] && cat "$WORK/p1-ct.log"
+  if [[ "$rc_o0" -ne 0 || "$rc_o2" -ne 0 ]]; then
+    exit 1
+  fi
+else
+  for lvl in "${levels[@]}"; do
+    echo "=== -$lvl ==="
+    run_kernel_level "$lvl" "${DHCORE_JOBS:-8}"
+  done
+  echo "=== compile-time checks ==="
+  run_compile_time "${DHCORE_JOBS:-8}"
 fi
-grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_out" || {
-  echo "$stale_out"; echo "FAIL dhcore-export must name double as an exported Id without a row"; exit 1;
-}
-echo "PASS stale --dep artifacts: an exported Id without a row stops the export"
-# A second copy gives double another type. Its artifact has a row for
-# double, but no slot matches the type in the first copy. The export must
-# not copy the .hi unfolding of double.
-sed 's/^double :: Nat -> Nat$/double :: Nat -> Bool/; s/^double Z = Z$/double Z = True/; s/^double (S n) = S (S (double n))$/double (S n) = double n/' \
-  "$build_dir/ohs-guard/src/DepLinkUp.hs" >"$build_dir/ohs-guard/src-b/DepLinkUp.hs"
-grep -q '^double :: Nat -> Bool$' "$build_dir/ohs-guard/src-b/DepLinkUp.hs" || {
-  echo "FAIL could not change the type of double in the second copy of DepLinkUp"; exit 1;
-}
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-guard/b-out" 0 \
-  "$build_dir/ohs-guard/src-b/DepLinkUp.hs" "$build_dir/ohs-guard/DepLinkUp-b.ohs"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" -I "$build_dir/ohs-guard/src" \
-  "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale.ohs"
-guard_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" \
-  "$build_dir/ohs-guard/DepLinkStale.ohs" both) || { echo "$guard_out"; exit 1; }
-grep -q '^0 checked, 0 failed, 3 outside the subset' <<<"$guard_out" &&
-  [ "$(grep -c '^SKIP .*: free or imported variable: double$' <<<"$guard_out")" -eq 3 ] || {
-  echo "$guard_out"; echo "FAIL DepLinkStale.ohs: a use of double must not copy its .hi unfolding"; exit 1;
-}
-echo "PASS upstream unfoldings: each use of double, whose row in DepLinkUp-b.ohs has another type, is outside the subset"
+t_p1=$((SECONDS - t_p1_start))
 
-echo "=== dhcore-import-dep --dep ==="
-# dhcore-import-dep binds the rows of DepLinkUp.ohs as dhcore-export does, and
-# checks DepLinkDown in one run. dhcore-check accepts the .ohs that it writes.
-import_down=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --emit-ohs "$build_dir/ohs-link/DepLinkDown.import.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-link/import-out" 0 "$ROOT/importer/examples/DepLinkDown.hs" both) || {
-  echo "$import_down"; exit 1;
-}
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$import_down" &&
-  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$import_down" &&
-  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$import_down" || {
-  echo "$import_down"; echo "FAIL dhcore-import-dep --dep DepLinkUp.ohs on DepLinkDown.hs"; exit 1;
-}
-recheck_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.import.ohs" plain) || { echo "$recheck_down"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$recheck_down" || {
-  echo "$recheck_down"; echo "FAIL dhcore-check --dep on the .ohs of dhcore-import-dep"; exit 1;
-}
-if stale_import=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
-  "$ohs_libdir" "$build_dir/ohs-guard/import-out" 0 "$ROOT/importer/examples/DepLinkStale.hs" 2>&1); then
-  echo "$stale_import"; echo "FAIL dhcore-import-dep accepted a --dep artifact without a row for double"; exit 1;
+# ---------------------------------------------------------------------------
+# Tool build step: link host tools against -O2 in full mode (when O2 was built)
+# and against -O0 -dynamic-too in fast/O0 mode.
+# ---------------------------------------------------------------------------
+t_tools_start=$SECONDS
+if [[ "$has_O2" -eq 1 ]]; then
+  tool_tag="O2"
+  tool_opts=(-O2 -rtsopts)
+else
+  tool_tag="O0"
+  tool_opts=(-O0 -dynamic-too)
 fi
-grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_import" || {
-  echo "$stale_import"; echo "FAIL dhcore-import-dep must name double as an exported Id without a row"; exit 1;
-}
-echo "PASS dhcore-import-dep --dep: DepLinkDown checks against DepLinkUp.ohs, its .ohs checks, and a stale artifact stops it"
+export DHCORE_TOOL_TAG="$tool_tag"
+export DHCORE_TOOL_OPTS="${tool_opts[*]}"
+export DHCORE_SKIP_BUILD=1
 
-echo "=== a --dep group whose member types mention an upstream transparent row ==="
-# The member types of pingV and pongV mention plus, a transparent row of
-# DepLinkUp.ohs. The member types of pingH and pongH mention plus through the
-# copy of the local function halfPlus. The declaration of each group needs a
-# parameter for the slot of plus, because the member types are not closed.
-# The group pingE+pongE is outside the subset. Its members are assumed rows,
-# each with its open type at its own row, and afterE checks.
-mkdir -p "$build_dir/ohs-group"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-group/o0-out" 0 \
-  "$ROOT/importer/examples/DepLinkGroup.hs" "$build_dir/ohs-group/DepLinkGroup.ohs"
-group_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  "$build_dir/ohs-group/DepLinkGroup.ohs" both) || { echo "$group_out"; exit 1; }
-grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
-  grep -q '^7 changed bindings rejected, 0 accepted' <<<"$group_out" &&
-  grep -q '^OK   afterE ' <<<"$group_out" || {
-  echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
-}
-echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
+echo "=== building host tools ($tool_tag) ==="
+# shellcheck source=scripts/import-dep.sh
+source "$ROOT/scripts/import-dep.sh"
+build_dep_importer
 
-echo "=== a transparent group across modules (L1) and ABI stability ==="
-# The group evenN+oddN of DepLinkEven is a transparent group (layout L1):
-# the group row g ~ EFix ..., then evenN ~ proj_0 g and oddN ~ proj_1 g, each
-# with two entries. evenFour reduces the group in its own module.
-# DepLinkEvenDown reduces it through the upstream slots and reduces its own
-# group evenAgain+oddAgain, which calls evenN. Both modules run at -O0 and -O2.
-# raw-ohs then verifies SlotEq imports and builds two downstream controls over
-# the real upstream artifact: evenN 2 ~ True checks, and evenN 1 ~ True fails.
-# Finally, editing the group body in DepLinkEven invalidates the SlotEq consumer
-# (DepLinkEvenDown) with ABI hash mismatch while keeping a SlotVal-only consumer
-# (DepEvenValOnly) valid without re-exporting.
-for opt in 0 2; do
+# Host tools are untrusted wrappers around the kernel modules already compiled
+# and Core/STG-linted in Phase 1; skip redundant Core/STG lint on importer/*.hs.
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -i"$ROOT/importer" "$ROOT/importer/Main.hs" -o "$build_dir/dhcore-import"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepCheck.hs" -o "$build_dir/dhcore-check"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepExport.hs" -o "$build_dir/dhcore-export"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" -main-is RawOhs "$ROOT/importer/RawOhs.hs" -o "$build_dir/raw-ohs"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" -main-is TestOhsLink "$ROOT/importer/TestOhsLink.hs" -o "$build_dir/test-ohs-link"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepComb.hs" -o "$build_dir/dhcore-comb"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/TestComb.hs" -o "$build_dir/test-comb"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepSurfaceEmit.hs" -o "$build_dir/dhcore-surface"
+
+# Verify all five standalone host executables never link libHSghc.
+if command -v ldd >/dev/null 2>&1; then
+  for bin in dhcore-check test-ohs-link dhcore-comb test-comb dhcore-surface; do
+    if ldd "$build_dir/$bin" | grep -Eq 'libHSghc-[0-9]'; then
+      echo "FAIL $bin: unexpectedly linked libHSghc"
+      exit 1
+    fi
+  done
+fi
+
+# Compile external MicroHs eval.c once up front so both comb-check and surface-dhs can use it.
+mkdir -p "$build_dir/comb-check"
+if [[ -n "${MICROHS_EVAL_C:-}" && -f "${MICROHS_EVAL_C}" ]] && command -v cc >/dev/null 2>&1; then
+  mhs_rts=$(dirname "${MICROHS_EVAL_C}")
+  cc -O3 -I"$mhs_rts" -I"$mhs_rts/unix" "$mhs_rts/eval.c" "$mhs_rts/comb.c" "$mhs_rts/main.c" -lm \
+    -o "$build_dir/comb-check/mhseval"
+fi
+t_tools=$((SECONDS - t_tools_start))
+
+# ---------------------------------------------------------------------------
+# Independent check functions (each uses a strictly disjoint output directory)
+# ---------------------------------------------------------------------------
+
+check_plain_demo() {
+  if [[ "$fast_mode" -eq 1 ]]; then
+    "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0
+  else
+    "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0 1 2
+  fi
+}
+
+check_plain_outside() {
+  # Bindings outside the subset: a group with a call outside the subset stays
+  # outside the subset, with its members.
+  echo "=== Outside.hs at -O0 ==="
+  local outside
+  outside=$("$ROOT/scripts/import.sh" "$ROOT/importer/examples/Outside.hs" 0)
+  if grep -q "^SKIP pong+ping" <<<"$outside" &&
+    grep -q "^4 checked, 0 failed, 8 outside the subset" <<<"$outside"; then
+    echo "PASS Outside.hs"
+  else
+    echo "FAIL Outside.hs"
+    echo "$outside"
+    exit 1
+  fi
+}
+
+check_assumptions() {
+  local assumptions_default opaque_default assumptions opaque
+  assumptions_default=$("$build_dir/dhcore-import-dep" --no-eval "$ohs_libdir" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions_default"; exit 1; }
+  opaque_default=$(sed -n 's/^OK   caller :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$assumptions_default")
+  if [[ "$opaque_default" =~ ^opaque@[0-9]+$ ]] &&
+     grep -Eq "^OK   throughCaller :: .* \[assumes: $opaque_default\]$" <<<"$assumptions_default" &&
+     grep -q '^OK   independent :: ' <<<"$assumptions_default" &&
+     ! grep -q '^OK   independent :: .*\[assumes:' <<<"$assumptions_default" &&
+     ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$assumptions_default" &&
+     ! grep -q '^GHC Safe Haskell mode:' <<<"$assumptions_default"; then
+    echo "PASS default OK-line assumptions (direct and transitive)"
+  else
+    echo "$assumptions_default"
+    exit 1
+  fi
+
+  assumptions=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$ohs_libdir" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions"; exit 1; }
+  opaque=$(sed -n 's/^LOCAL ASSUMPTIONS caller: //p' <<<"$assumptions")
+  if [[ "$opaque" =~ ^opaque@[0-9]+$ ]] &&
+     grep -q '^GHC Safe Haskell mode:' <<<"$assumptions" &&
+     grep -Fxq "LOCAL ASSUMPTIONS throughCaller: $opaque" <<<"$assumptions" &&
+     grep -Fxq 'LOCAL ASSUMPTIONS independent: none' <<<"$assumptions"; then
+    echo "PASS direct and transitive local assumptions (--show-assumptions)"
+  else
+    echo "$assumptions"
+    exit 1
+  fi
+}
+
+check_dep_tag() {
+  local deptag
+  # shellcheck disable=SC2046
+  deptag=$(run_dep_example "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || { echo "$deptag"; exit 1; }
+  echo "$deptag"
+  if grep -q "^10 checked, 0 failed, 0 outside the subset" <<<"$deptag"; then
+    echo "PASS DepTag.hs"
+  else
+    echo "FAIL DepTag.hs: expected 10 bindings in the subset at -O0"
+    exit 1
+  fi
+}
+
+check_dep_lazy() {
+  local deplazy
+  deplazy=$(run_dep_example "$ROOT/importer/examples/DepLazy.hs" 0) || { echo "$deplazy"; exit 1; }
+  echo "$deplazy"
+  if grep -q "^OK   useF " <<<"$deplazy" &&
+    grep -q "^OK   congF " <<<"$deplazy" &&
+    grep -q "^OK   congF2 " <<<"$deplazy" &&
+    grep -q "^OK   congF2b " <<<"$deplazy" &&
+    grep -q "^14 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
+    echo "PASS DepLazy.hs"
+  else
+    echo "FAIL DepLazy.hs: expected 14 bindings in the subset at -O0, including useF and congF*"
+    exit 1
+  fi
+}
+
+check_dep_vec() {
+  local depvec
+  # shellcheck disable=SC2046
+  depvec=$(run_dep_example "$ROOT/importer/examples/DepVec.hs" $(ex_opts 0 1)) || { echo "$depvec"; exit 1; }
+  echo "$depvec"
+  if grep -q "^6 checked, 0 failed, 0 outside the subset" <<<"$depvec" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$depvec"; }; then
+    echo "PASS DepVec.hs"
+  else
+    echo "FAIL DepVec.hs: expected 6 bindings at -O0 and 7 at -O1 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_plus() {
+  local depplus
+  # shellcheck disable=SC2046
+  depplus=$(run_dep_example "$ROOT/importer/examples/DepPlus.hs" $(ex_opts 0 1)) || { echo "$depplus"; exit 1; }
+  echo "$depplus"
+  if grep -q "^OK   append " <<<"$depplus" &&
+    grep -q "^OK   useCall " <<<"$depplus" &&
+    grep -q "^OK   nest " <<<"$depplus" &&
+    grep -q "^OK   both " <<<"$depplus" &&
+    grep -q "^OK   tagSucc " <<<"$depplus" &&
+    grep -q "^OK   tagSuccOne " <<<"$depplus" &&
+    grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depplus" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depplus"; }; then
+    echo "PASS DepPlus.hs"
+  else
+    echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 17 at -O1 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_newtype() {
+  local depnewtype
+  # shellcheck disable=SC2046
+  depnewtype=$(run_dep_example "$ROOT/importer/examples/DepNewtype.hs" $(ex_opts 0 1 2)) || { echo "$depnewtype"; exit 1; }
+  echo "$depnewtype"
+  if grep -q "^OK   unAge " <<<"$depnewtype" &&
+    grep -q "^OK   succViaApply " <<<"$depnewtype" &&
+    grep -q "^OK   consViaApply " <<<"$depnewtype" &&
+    grep -q "^OK   endoAge " <<<"$depnewtype" &&
+    grep -q "^OK   coerceVec " <<<"$depnewtype" &&
+    grep -q "^OK   coerceTag " <<<"$depnewtype" &&
+    grep -q "^OK   coerceTagW2 " <<<"$depnewtype" &&
+    grep -q "^OK   coerceWrapPoly " <<<"$depnewtype" &&
+    grep -q "^OK   coerceDepFn " <<<"$depnewtype" &&
+    grep -q "^OK   applyRec " <<<"$depnewtype" &&
+    grep -q "^52 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^51 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; }; then
+    echo "PASS DepNewtype.hs"
+  else
+    echo "FAIL DepNewtype.hs: expected 52 bindings at -O0 and 51 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_tele() {
+  local deptele depteleomit
+  deptele=$(run_dep_example "$ROOT/importer/examples/DepTele.hs" 0) || { echo "$deptele"; exit 1; }
+  echo "$deptele"
+  depteleomit=$("$build_dir/dhcore-import-dep" "$ohs_libdir" "$build_dir/import-dep-out/DepTele-omit-O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
+  if grep -q "^OK   isZero2 ::" <<<"$deptele" &&
+    grep -q "^OK   isZero2: the kernel rejects the changed binding" <<<"$deptele" &&
+    grep -q "^OK   onlyBRZ ::" <<<"$deptele" &&
+    grep -q "^OK   onlyBRZ: the kernel rejects the changed binding" <<<"$deptele" &&
+    grep -q "^OK   anyBR " <<<"$deptele" &&
+    grep -q "^OK   mkIxR " <<<"$deptele" &&
+    grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$deptele" &&
+    grep -q "^OK   isZero2" <<<"$depteleomit" &&
+    grep -q "^OK   onlyBRZ" <<<"$depteleomit" &&
+    grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
+    echo "PASS DepTele.hs"
+  else
+    echo "FAIL DepTele.hs: expected all 19 bindings in ordinary and omit modes"
+    exit 1
+  fi
+}
+
+check_dep_reject() {
+  local depreject
+  echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
+  depreject=$("$build_dir/dhcore-import-dep" "$ohs_libdir" "$build_dir/import-dep-out/DepReject-omit-O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
+  if grep -q "^OK   noW " <<<"$depreject" &&
+    grep -q "^SKIP badW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
+    grep -q "^1 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
+    echo "PASS DepReject.hs"
+  else
+    echo "FAIL DepReject.hs"
+    echo "$depreject"
+    exit 1
+  fi
+}
+
+check_dep_eq() {
+  local depeq
+  # shellcheck disable=SC2046
+  depeq=$(run_dep_example "$ROOT/importer/examples/DepEq.hs" $(ex_opts 0 1 2)) || { echo "$depeq"; exit 1; }
+  echo "$depeq"
+  if grep -q "^OK   plusZero " <<<"$depeq" &&
+    grep -q "^OK   checkPlusZero2 " <<<"$depeq" &&
+    grep -q "^OK   plusSucc " <<<"$depeq" &&
+    grep -q "^OK   plusAssoc " <<<"$depeq" &&
+    grep -q "^OK   notInvolutive " <<<"$depeq" &&
+    grep -q "^OK   congSucc " <<<"$depeq" &&
+    grep -q "^OK   succInjective " <<<"$depeq" &&
+    grep -q "^OK   symNat " <<<"$depeq" &&
+    grep -q "^OK   transNat " <<<"$depeq" &&
+    grep -q "^OK   useBoxedEq " <<<"$depeq" &&
+    grep -q "^OK   mkBoxedEq " <<<"$depeq" &&
+    grep -q "^OK   partialWitness " <<<"$depeq" &&
+    grep -q "^OK   partialWitness1 " <<<"$depeq" &&
+    grep -q "^OK   useTB " <<<"$depeq" &&
+    grep -q "^OK   checkUseTB " <<<"$depeq" &&
+    grep -q "^OK   impossibleTB " <<<"$depeq" &&
+    grep -q "^OK   impossibleArrCon " <<<"$depeq" &&
+    grep -q "^OK   castTypeEq " <<<"$depeq" &&
+    grep -q "^OK   symTypeEq " <<<"$depeq" &&
+    grep -q "^OK   arrCongType " <<<"$depeq" &&
+    grep -q "^OK   arrDomType " <<<"$depeq" &&
+    grep -q "^OK   arrCodType " <<<"$depeq" &&
+    grep -q "^OK   useBoxedEqType " <<<"$depeq" &&
+    grep -q "^OK   mkBoxedEqType " <<<"$depeq" &&
+    grep -q "^OK   boxedEqAtType " <<<"$depeq" &&
+    grep -q "^28 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; }; then
+    echo "PASS DepEq.hs"
+  else
+    echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_ho() {
+  local depho
+  # shellcheck disable=SC2046
+  depho=$(run_dep_example "$ROOT/importer/examples/DepHO.hs" $(ex_opts 0 1 2)) || { echo "$depho"; exit 1; }
+  echo "$depho"
+  if grep -q "^OK   applyFunBox " <<<"$depho" &&
+    grep -q "^OK   decBit " <<<"$depho" &&
+    grep -q "^OK   checkDecBitEq " <<<"$depho" &&
+    grep -q "^OK   checkDecBitNeq " <<<"$depho" &&
+    grep -q "^OK   isoRefl " <<<"$depho" &&
+    grep -q "^OK   isoSym " <<<"$depho" &&
+    grep -q "^OK   isoComp " <<<"$depho" &&
+    grep -q "^OK   usePolyBox " <<<"$depho" &&
+    grep -q "^OK   useDepFunBox " <<<"$depho" &&
+    grep -q "^OK   castHOBox " <<<"$depho" &&
+    grep -q "^OK   evalCastHOBox " <<<"$depho" &&
+    grep -q "^OK   coerceFunWrap " <<<"$depho" &&
+    grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
+    grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depho" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(24|27) checked, 0 failed, 0 outside the subset" <<<"$depho"; }; then
+    echo "PASS DepHO.hs"
+  else
+    echo "FAIL DepHO.hs: expected 19 checked at -O0 and 24 or 27 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_param_idx() {
+  local depparam
+  # shellcheck disable=SC2046
+  depparam=$(run_dep_example "$ROOT/importer/examples/DepParamIdx.hs" $(ex_opts 0 1 2)) || { echo "$depparam"; exit 1; }
+  echo "$depparam"
+  if grep -q "^OK   inSubsetM " <<<"$depparam" &&
+    grep -q "^OK   useRetM " <<<"$depparam" &&
+    grep -q "^OK   tagList " <<<"$depparam" &&
+    grep -q "^OK   tagListDefault " <<<"$depparam" &&
+    grep -q "^OK   tagNil " <<<"$depparam" &&
+    grep -q "^OK   tagCons " <<<"$depparam" &&
+    grep -q "^OK   tagConsDefault " <<<"$depparam" &&
+    grep -q "^OK   appendNilR " <<<"$depparam" &&
+    grep -q "^OK   checkAppendNilR " <<<"$depparam" &&
+    grep -q "^OK   tagMaybe " <<<"$depparam" &&
+    grep -q "^OK   tagJustZ " <<<"$depparam" &&
+    grep -q "^OK   constOpenKind " <<<"$depparam" &&
+    grep -q "^OK   idOpenList " <<<"$depparam" &&
+    grep -q "^OK   tagAge " <<<"$depparam" &&
+    grep -q "^OK   idFunKind " <<<"$depparam" &&
+    grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depparam" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depparam"; }; then
+    echo "PASS DepParamIdx.hs"
+  else
+    echo "FAIL DepParamIdx.hs: expected 16 bindings at -O0 and 18 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_tele_kind() {
+  local deptelekind
+  # shellcheck disable=SC2046
+  deptelekind=$(run_dep_example "$ROOT/importer/examples/DepTeleKind.hs" $(ex_opts 0 1 2)) || { echo "$deptelekind"; exit 1; }
+  echo "$deptelekind"
+  if grep -q "^OK   symPoly " <<<"$deptelekind" &&
+    grep -q "^OK   transPoly " <<<"$deptelekind" &&
+    grep -q "^OK   congPoly " <<<"$deptelekind" &&
+    grep -q "^OK   usePolyBoxedEq " <<<"$deptelekind" &&
+    grep -q "^OK   unIs " <<<"$deptelekind" &&
+    grep -q "^OK   useIsZ " <<<"$deptelekind" &&
+    grep -q "^OK   coerceOpenRet " <<<"$deptelekind" &&
+    grep -q "^OK   evalCoerceOpenRet " <<<"$deptelekind" &&
+    grep -q "^OK   unDepEx " <<<"$deptelekind" &&
+    grep -q "^OK   evalDepEx " <<<"$deptelekind" &&
+    grep -q "^OK   lookupVal " <<<"$deptelekind" &&
+    grep -q "^OK   evalLookup " <<<"$deptelekind" &&
+    grep -Eq "^(17|18) checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; }; then
+    echo "PASS DepTeleKind.hs"
+  else
+    echo "FAIL DepTeleKind.hs: expected 17 bindings at -O0 and 18 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_higher_kind() {
+  local dephk
+  # shellcheck disable=SC2046
+  dephk=$(run_dep_example "$ROOT/importer/examples/DepHigherKind.hs" $(ex_opts 0 1)) || { echo "$dephk"; exit 1; }
+  echo "$dephk"
+  if grep -q "^OK   useHK " <<<"$dephk" &&
+    grep -q "^OK   mapHK " <<<"$dephk" &&
+    grep -q "^OK   useNatF " <<<"$dephk" &&
+    grep -q "^OK   useDepHK " <<<"$dephk" &&
+    grep -q "^OK   headAll " <<<"$dephk" &&
+    grep -q "^OK   mapAll " <<<"$dephk" &&
+    grep -q "^OK   castNatF " <<<"$dephk" &&
+    grep -q "^OK   evalCastNatF " <<<"$dephk" &&
+    grep -q "^OK   congApp " <<<"$dephk" &&
+    grep -q "^OK   congFun " <<<"$dephk" &&
+    grep -q "^OK   impossibleHK " <<<"$dephk" &&
+    grep -q "^OK   coerceMaybeBox " <<<"$dephk" &&
+    grep -q "^OK   coercePartial " <<<"$dephk" &&
+    grep -q "^OK   evalCoercePartial " <<<"$dephk" &&
+    grep -q "^OK   coerceFlip " <<<"$dephk" &&
+    grep -q "^OK   useHKEx " <<<"$dephk" &&
+    grep -q "^OK   evalHKEx " <<<"$dephk" &&
+    grep -q "^30 checked, 0 failed, 0 outside the subset" <<<"$dephk" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(33|34) checked, 0 failed, 0 outside the subset" <<<"$dephk"; }; then
+    echo "PASS DepHigherKind.hs"
+  else
+    echo "FAIL DepHigherKind.hs: expected 30 bindings at -O0 and 33 or 34 at -O1 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_class() {
+  local depclass
+  # shellcheck disable=SC2046
+  depclass=$(run_dep_example "$ROOT/importer/examples/DepClass.hs" $(ex_opts 0 1 2)) || { echo "$depclass"; exit 1; }
+  echo "$depclass"
+  if grep -q "^OK   useFlag " <<<"$depclass" &&
+    grep -q "^OK   evalFlagBool " <<<"$depclass" &&
+    grep -q "^OK   evalFlagNat " <<<"$depclass" &&
+    grep -q "^OK   diffMaybe " <<<"$depclass" &&
+    grep -q "^OK   evalEqMaybe " <<<"$depclass" &&
+    grep -q "^OK   evalNeqMaybe " <<<"$depclass" &&
+    grep -q "^OK   eqViaOrd " <<<"$depclass" &&
+    grep -q "^OK   ltViaOrd " <<<"$depclass" &&
+    grep -q "^OK   evalLtOrd " <<<"$depclass" &&
+    grep -q "^OK   evalMyMap " <<<"$depclass" &&
+    grep -q "^OK   withDict " <<<"$depclass" &&
+    grep -q "^OK   evalDict " <<<"$depclass" &&
+    grep -q "^OK   checkEqBox " <<<"$depclass" &&
+    grep -q "^OK   evalEqBox " <<<"$depclass" &&
+    grep -q "^OK   useCG " <<<"$depclass" &&
+    grep -q "^OK   evalCG " <<<"$depclass" &&
+    grep -q "^OK   castBySame " <<<"$depclass" &&
+    grep -q "^OK   evalSame " <<<"$depclass" &&
+    grep -q "^OK   evalIsZero " <<<"$depclass" &&
+    grep -q "^OK   evalIsNotZero " <<<"$depclass" &&
+    grep -q "^46 checked, 0 failed, 0 outside the subset" <<<"$depclass" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -q "^44 checked, 0 failed, 0 outside the subset" <<<"$depclass"; }; then
+    echo "PASS DepClass.hs"
+  else
+    echo "FAIL DepClass.hs: expected 46 bindings at -O0 and 44 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_depfun_opt() {
+  local lvl=$1 depdepfun count_re
+  depdepfun=$(run_dep_example "$ROOT/importer/examples/DepDepFunCo.hs" "$lvl") || { echo "$depdepfun"; exit 1; }
+  echo "$depdepfun"
+  case "$lvl" in
+    0) count_re='^(15|16) checked, 0 failed, 0 outside the subset' ;;
+    1) count_re='^(17|19) checked, 0 failed, 0 outside the subset' ;;
+    *) count_re='^(16|19) checked, 0 failed, 0 outside the subset' ;;
+  esac
+  if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
+    grep -q "^OK   castPiPoly " <<<"$depdepfun" &&
+    grep -q "^OK   castPiStep " <<<"$depdepfun" &&
+    grep -q "^OK   castPiBox " <<<"$depdepfun" &&
+    grep -q "^OK   castPiBoxStep " <<<"$depdepfun" &&
+    grep -q "^OK   unwrapBoxKeep " <<<"$depdepfun" &&
+    grep -q "^OK   castPiStepAndNewtype " <<<"$depdepfun" &&
+    grep -q "^OK   evalCastPiDom " <<<"$depdepfun" &&
+    grep -q "^OK   evalCastPiPoly " <<<"$depdepfun" &&
+    grep -q "^OK   evalCastPiStep " <<<"$depdepfun" &&
+    grep -q "^OK   evalCastPiBoxStep " <<<"$depdepfun" &&
+    grep -q "^OK   evalCastPiStepAndNewtype " <<<"$depdepfun" &&
+    grep -Eq "$count_re" <<<"$depdepfun"; then
+    :
+  else
+    echo "FAIL DepDepFunCo.hs: expected all DepDepFunCo bindings in the subset at -O$lvl"
+    exit 1
+  fi
+}
+
+check_dep_slottm() {
+  local depslottm
+  # shellcheck disable=SC2046
+  depslottm=$(run_dep_example "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || { echo "$depslottm"; exit 1; }
+  echo "$depslottm"
+  if grep -q "^OK   pair " <<<"$depslottm" &&
+    grep -q "^OK   unpackTwo " <<<"$depslottm" &&
+    grep -q "^OK   useTmBox " <<<"$depslottm" &&
+    grep -q "^OK   castTmBox " <<<"$depslottm" &&
+    grep -q "^OK   unwrapTmWrap " <<<"$depslottm" &&
+    grep -q "^OK   useTmEx " <<<"$depslottm" &&
+    grep -q "^OK   evenTag " <<<"$depslottm" &&
+    grep -q "^OK   oddTag " <<<"$depslottm" &&
+    grep -q "^OK   evalPair " <<<"$depslottm" &&
+    grep -q "^OK   evalCastTmBox " <<<"$depslottm" &&
+    grep -q "^OK   evalTmWrap " <<<"$depslottm" &&
+    grep -q "^OK   evalTmEx " <<<"$depslottm" &&
+    grep -q "^OK   evalEvenTag " <<<"$depslottm" &&
+    grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depslottm" &&
+    { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(16 checked, 0 failed, 4|19 checked, 0 failed, 3) outside the subset" <<<"$depslottm"; }; then
+    echo "PASS DepSlotTm.hs"
+  else
+    echo "FAIL DepSlotTm.hs: expected 19 bindings at -O0 and 16 or 19 at -O1/-O2 in the subset"
+    exit 1
+  fi
+}
+
+check_dep_instco() {
+  local depinstco
+  # shellcheck disable=SC2046
+  depinstco=$(run_dep_example "$ROOT/importer/examples/DepInstCo.hs" $(ex_opts 0 1 2)) || { echo "$depinstco"; exit 1; }
+  echo "$depinstco"
+  if grep -q "^OK   castEq " <<<"$depinstco" &&
+    grep -q "^OK   castForallIdx " <<<"$depinstco" &&
+    grep -q "^OK   castForallIdxVar " <<<"$depinstco" &&
+    grep -q "^OK   useCastForallIdx " <<<"$depinstco" &&
+    grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depinstco" &&
+    grep -q "^3 changed bindings rejected, 0 accepted, 1 not changed" <<<"$depinstco"; then
+    echo "PASS DepInstCo.hs"
+  else
+    echo "FAIL DepInstCo.hs: expected all 4 bindings in the subset and 3 mutations rejected"
+    exit 1
+  fi
+}
+
+check_dep_heq() {
+  local depheq
+  # shellcheck disable=SC2046
+  depheq=$(run_dep_example "$ROOT/importer/examples/DepHEq.hs" $(ex_opts 0 1 2)) || { echo "$depheq"; exit 1; }
+  echo "$depheq"
+  if grep -q "^OK   heqRefl " <<<"$depheq" &&
+    grep -q "^OK   heqCast " <<<"$depheq" &&
+    grep -q "^OK   heqSym " <<<"$depheq" &&
+    grep -q "^OK   heqTrans " <<<"$depheq" &&
+    grep -q "^OK   heqVecRefl " <<<"$depheq" &&
+    grep -q "^OK   heqVecSym " <<<"$depheq" &&
+    grep -q "^OK   heqVecLen " <<<"$depheq" &&
+    grep -q "^OK   heqDict " <<<"$depheq" &&
+    grep -q "^OK   useHeqDict " <<<"$depheq" &&
+    grep -q "^OK   heqDictCast " <<<"$depheq" &&
+    grep -q "^OK   useHeqDictCast " <<<"$depheq" &&
+    grep -q "^OK   useMyHEq " <<<"$depheq" &&
+    grep -q "^OK   mkMyHEqVal " <<<"$depheq" &&
+    grep -q "^OK   useMyHEqVal " <<<"$depheq" &&
+    grep -q "^OK   tagHRefl " <<<"$depheq" &&
+    grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depheq" &&
+    grep -q "^10 changed bindings rejected, 0 accepted, 7 not changed" <<<"$depheq" &&
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depheq" && grep -q "^10 changed bindings rejected, 0 accepted, 6 not changed" <<<"$depheq"; }; }; then
+    echo "PASS DepHEq.hs"
+  else
+    echo "FAIL DepHEq.hs: expected all bindings in the subset at -O0/-O1/-O2 and 10 mutations rejected"
+    exit 1
+  fi
+}
+
+check_dep_exists() {
+  local lvl depexists binding
+  for lvl in $(ex_opts 0 1 2); do
+    depexists=$(run_dep_example "$ROOT/importer/examples/DepExists.hs" "$lvl") || { echo "$depexists"; exit 1; }
+    echo "$depexists"
+    for binding in transportExplicit congImplicit; do
+      if ! grep -q "^OK   $binding ::" <<<"$depexists"; then
+        echo "FAIL DepExists.hs: missing $binding at -O$lvl"
+        exit 1
+      fi
+    done
+  done
+  echo "PASS DepExists.hs"
+}
+
+check_dep_function_witness() {
+  local lvl higher binding
+  for lvl in $(ex_opts 0 1 2); do
+    higher=$(run_dep_example "$ROOT/importer/examples/DepFunctionWitness.hs" "$lvl") || { echo "$higher"; exit 1; }
+    for binding in use useField test testField; do
+      grep -q "^OK   $binding ::" <<<"$higher" || { echo "$higher"; echo "FAIL DepFunctionWitness.$binding at -O$lvl"; exit 1; }
+    done
+    for binding in use useField; do
+      grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$higher" || { echo "$higher"; exit 1; }
+    done
+    if grep -Fq 'existential unpack:' <<<"$higher"; then echo "$higher"; exit 1; fi
+  done
+}
+
+check_dep_observed_case() {
+  local lvl observed binding
+  for lvl in $(ex_opts 0 2); do
+    observed=$(run_dep_example "$ROOT/importer/examples/DepObservedCase.hs" "$lvl") || { echo "$observed"; exit 1; }
+    for binding in callback delay observed delayed; do
+      grep -q "^OK   $binding ::" <<<"$observed" || { echo "$observed"; exit 1; }
+    done
+    grep -q '^OK   callback: the kernel rejects the changed binding' <<<"$observed" || { echo "$observed"; exit 1; }
+  done
+}
+
+check_dep_exists_discard() {
+  local lvl discarded binding
+  for lvl in $(ex_opts 0 1 2); do
+    discarded=$(run_dep_example "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || { echo "$discarded"; exit 1; }
+    echo "$discarded"
+    for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit usePayload delayDemand twoDemands useWitness useAgain repackWitness witnessOnLoop; do
+      if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
+        echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
+        exit 1
+      fi
+    done
+  done
+}
+
+check_dep_exists_library() {
+  local lvl library binding mutations
+  # Data.Exists.Dependent reexports the installed GHC.Exists operations.
+  for lvl in $(ex_opts 0 1 2); do
+    library=$("$build_dir/dhcore-import-dep" -I "${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}" \
+      "$ohs_libdir" "$build_dir/import-dep-out/exists-library-$lvl" "$lvl" "$ROOT/importer/examples/DepExistsLibrary.hs" both) || { echo "$library"; exit 1; }
+    # Every binding in the closed library client has a checked RHS.
+    grep -q '^19 checked, 0 failed, 0 outside the subset' <<<"$library" || {
+      echo "$library"; echo "FAIL DepExistsLibrary at -O$lvl"; exit 1;
+    }
+    # The optimized reexport is an alias. The closed nested application then has a mutable body.
+    mutations=(withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith partialMap)
+    if [[ "$lvl" == 0 ]]; then mutations+=(reexportMap); else mutations+=(visibleNested); fi
+    for binding in "${mutations[@]}"; do
+      grep -q "^OK   $binding: the kernel rejects" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding mutation at -O$lvl"; exit 1; }
+    done
+  done
+}
+
+check_dep_exists_bool_callback() {
+  local lvl callbacks binding
+  # Both callbacks receive an observed Bool index. The nested callback uses a fresh field.
+  for lvl in $(ex_opts 0 2); do
+    callbacks=$(run_dep_example "$ROOT/importer/examples/DepExistsBoolCallback.hs" "$lvl") || { echo "$callbacks"; exit 1; }
+    for binding in afterWith afterUncurryFresh; do
+      grep -q "^OK   $binding ::" <<<"$callbacks" && grep -q "^OK   $binding: the kernel rejects" <<<"$callbacks" || {
+        echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding at -O$lvl"; exit 1;
+      }
+    done
+    for binding in arbitraryWith arbitraryMap arbitraryUncurry; do
+      grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$callbacks" || {
+        echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding has no translated type"; exit 1;
+      }
+    done
+  done
+}
+
+check_dep_exists_polymorphic() {
+  local lvl generic binding
+  # Track the original fully polymorphic signatures separately from closed clients.
+  for lvl in $(ex_opts 0 2); do
+    generic=$(run_dep_example "$ROOT/importer/examples/DepExistsPolymorphic.hs" "$lvl") || { echo "$generic"; exit 1; }
+    echo "$generic"
+    for binding in wholeWith wholeMap wholeUncurry; do
+      grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$generic" || {
+        echo "FAIL DepExistsPolymorphic.$binding has no translated type"; exit 1;
+      }
+    done
+  done
+}
+
+check_dep_exists_kind_clients() {
+  local lvl kind_clients
+  for lvl in $(ex_opts 0 2); do
+    kind_clients=$(run_dep_example "$ROOT/importer/examples/DepExistsKindClients.hs" "$lvl") || { echo "$kind_clients"; exit 1; }
+    grep -q '^7 checked, 0 failed, 0 outside the subset' <<<"$kind_clients" &&
+      grep -q '^7 changed bindings rejected, 0 accepted, 0 not changed' <<<"$kind_clients" || { echo "$kind_clients"; exit 1; }
+  done
+}
+
+check_dep_exists_local_kind() {
+  local lvl local_kind binding
+  for lvl in $(ex_opts 0 2); do
+    local_kind=$(run_dep_example "$ROOT/importer/examples/DepExistsLocalKind.hs" "$lvl") || { echo "$local_kind"; exit 1; }
+    for binding in useType useHigher; do
+      grep -q "^OK   $binding ::" <<<"$local_kind" && grep -q "^OK   $binding: the kernel rejects" <<<"$local_kind" || { echo "$local_kind"; exit 1; }
+    done
+    grep -q '^SKIP throughOpaque ' <<<"$local_kind" || { echo "$local_kind"; exit 1; }
+  done
+}
+
+check_dep_exists_index_consumer() {
+  local lvl index_case
+  for lvl in $(ex_opts 0 2); do
+    index_case=$(run_dep_example "$ROOT/importer/examples/DepExistsIndexConsumer.hs" "$lvl") || { echo "$index_case"; exit 1; }
+    grep -q '^OK   useNonempty ::' <<<"$index_case" && grep -q '^OK   useNonempty: the kernel rejects' <<<"$index_case" || {
+      echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;
+    }
+  done
+}
+
+check_nested_index_case() {
+  local lvl nested_case
+  for lvl in $(ex_opts 0 2); do
+    nested_case=$(run_dep_example "$ROOT/importer/examples/NestedIndexCase.hs" "$lvl") || { echo "$nested_case"; exit 1; }
+    grep -q '^OK   leftFlag ::' <<<"$nested_case" && grep -q '^OK   leftFlag: the kernel rejects' <<<"$nested_case" &&
+      grep -q '^OK   repeatPayload ::' <<<"$nested_case" && grep -q '^OK   repeatPayload: the kernel rejects' <<<"$nested_case" || {
+      echo "$nested_case"; echo "FAIL NestedIndexCase.leftFlag at -O$lvl"; exit 1;
+    }
+  done
+}
+
+check_index_selector() {
+  local lvl selector binding
+  for lvl in $(ex_opts 0 2); do
+    selector=$(run_dep_example "$ROOT/importer/examples/IndexSelector.hs" "$lvl") || { echo "$selector"; exit 1; }
+    for binding in directSelector composedSelector; do
+      grep -q "^OK   $binding ::" <<<"$selector" && grep -q "^OK   $binding: the kernel rejects" <<<"$selector" || {
+        echo "$selector"; echo "FAIL IndexSelector.$binding at -O$lvl"; exit 1;
+      }
+    done
+    grep -q '^OK   composedCyclic ::' <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.composedCyclic at -O$lvl"; exit 1; }
+    for binding in prepend escapingSelector opaqueSelector; do
+      grep -q "^SKIP $binding " <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.$binding crossed the scoped selector boundary"; exit 1; }
+    done
+  done
+}
+
+check_raw_checks() {
+  "$build_dir/raw-checks" "$ohs_libdir" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs" "$build_dir/raw11g-input" "$ROOT/importer/examples/DepIndexAlias.hs" "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$ROOT/importer/examples/DepGlobalTermVar.hs"
+}
+
+check_dep_primitive() {
+  local lvl primitive binding
+  for lvl in $(ex_opts 0 1 2); do
+    primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
+    echo "$primitive"
+    for binding in signed character selectSigned selectCharacter; do
+      grep -q "^OK   $binding ::" <<<"$primitive"
+      grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$primitive"
+    done
+  done
+  echo "PASS DepPrimitive.hs"
+}
+
+check_dep_primitive_index() {
+  local lvl indices
+  for lvl in $(ex_opts 0 1 2); do
+    indices=$(run_dep_example "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$lvl") || { echo "$indices"; exit 1; }
+    echo "$indices"
+    grep -q '^10 checked, 0 failed, 0 outside the subset' <<<"$indices"
+    grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$indices"
+  done
+  echo "PASS DepPrimitiveIndex.hs"
+}
+
+check_dep_word_index() {
+  local lvl words name
+  for lvl in $(ex_opts 0 1 2); do
+    words=$(run_dep_example "$ROOT/importer/examples/DepWordIndex.hs" "$lvl") || { echo "$words"; exit 1; }
+    echo "$words"
+    grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$words"
+    grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$words"
+    for name in nonzero atZero unsigned selected observed; do grep -q "^OK   $name ::" <<<"$words"; done
+  done
+  echo "PASS DepWordIndex.hs"
+}
+
+check_dep_floating() {
+  local lvl floating
+  for lvl in $(ex_opts 0 1 2); do
+    floating=$(run_dep_example "$ROOT/importer/examples/DepFloating.hs" "$lvl") || { echo "$floating"; exit 1; }
+    echo "$floating"
+    grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$floating"
+    grep -q '^2 changed bindings rejected, 0 accepted,' <<<"$floating"
+  done
+  echo "PASS DepFloating.hs"
+}
+
+check_dep_index_alias() {
+  local lvl alias_out name
+  for lvl in $(ex_opts 0 2); do
+    alias_out=$(run_dep_example "$ROOT/importer/examples/DepIndexAlias.hs" "$lvl") || { echo "$alias_out"; exit 1; }
+    echo "$alias_out"
+    grep -Eq '^(9|10) checked, 0 failed, 0 outside the subset' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs at -O$lvl"; exit 1; }
+    grep -q ' 0 accepted,' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs mutate at -O$lvl"; exit 1; }
+    for name in cmpOrdW transOrd mergeGHeap testAlias testMerge; do
+      grep -q "^OK   $name ::" <<<"$alias_out" || { echo "FAIL DepIndexAlias.$name at -O$lvl"; exit 1; }
+    done
+  done
+  echo "PASS DepIndexAlias.hs"
+}
+
+check_dep_inline_helper_axiom() {
+  local lvl helper_out name
+  for lvl in $(ex_opts 0 2); do
+    helper_out=$(run_dep_example "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$lvl") || { echo "$helper_out"; exit 1; }
+    echo "$helper_out"
+    grep -Eq '^(11|12) checked, 0 failed, 0 outside the subset' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs at -O$lvl"; exit 1; }
+    grep -q ' 0 accepted,' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs mutate at -O$lvl"; exit 1; }
+    for name in thick2Eq lookupWrapNone diffPairSelf testInlineHelper; do
+      grep -q "^OK   $name ::" <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.$name at -O$lvl"; exit 1; }
+    done
+  done
+  echo "PASS DepInlineHelperAxiom.hs"
+}
+
+check_dep_global_term_var() {
+  local lvl global_out name
+  for lvl in $(ex_opts 0 2); do
+    global_out=$(run_dep_example "$ROOT/importer/examples/DepGlobalTermVar.hs" "$lvl") || { echo "$global_out"; exit 1; }
+    echo "$global_out"
+    grep -q '^11 checked, 0 failed,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs at -O$lvl"; exit 1; }
+    grep -q ' 0 accepted,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs mutate at -O$lvl"; exit 1; }
+    for name in useBeforeVal mkGlobalTag mkHigherInc castFamStep absurdCallApart testGlobalTermVar; do
+      grep -q "^OK   $name ::" <<<"$global_out" || { echo "FAIL DepGlobalTermVar.$name at -O$lvl"; exit 1; }
+    done
+  done
+  echo "PASS DepGlobalTermVar.hs"
+}
+
+check_dep_match_flag() {
+  local spec fields file binding
+  for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
+    read -r -a fields <<<"$spec"
+    file="$ROOT/importer/examples/${fields[0]}.hs"
+    "$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$ohs_libdir" "$build_dir/match-flag-import" 0 "$file" both > "$build_dir/${fields[0]}.log"
+    for binding in "${fields[@]:1}"; do
+      grep -q "^OK   $binding ::" "$build_dir/${fields[0]}.log" || { cat "$build_dir/${fields[0]}.log"; exit 1; }
+    done
+    if [[ ${fields[0]} == DepMatchFlag ]]; then
+      grep -Eq 'chosen = .*EMatch Unmatchable' "$build_dir/DepMatchFlag.log" || { cat "$build_dir/DepMatchFlag.log"; exit 1; }
+    fi
+    echo "PASS ${fields[0]}.hs"
+  done
+}
+
+check_dep_retained_visibility() {
+  local visibility
+  # The raw fixture supplies all three Core visibility flags and a divergent cast.
+  visibility=$("$build_dir/dhcore-import-dep" "$ohs_libdir" "$build_dir/visibility-import" 0 \
+    "$ROOT/importer/examples/DepRetainedVisibility.hs" both) || { echo "$visibility"; exit 1; }
+  echo "$visibility"
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$visibility"
+  grep -q '^7 changed bindings rejected, 0 accepted,' <<<"$visibility"
+  grep -q '^OK   nominalShape ::' <<<"$visibility"
+  grep -Eq 'chosen = .*ECon' <<<"$visibility"
+  echo "PASS DepRetainedVisibility.hs"
+}
+
+check_dep_match_flag_apart() {
+  local lvl flags
+  for lvl in $(ex_opts 0 2); do
+    flags=$(run_dep_example "$ROOT/importer/examples/DepMatchFlagApart.hs" "$lvl")
+    echo "$flags"
+    grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$flags"
+    grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$flags"
+  done
+  echo "PASS DepMatchFlagApart.hs"
+}
+
+check_dep_scoped_method() {
+  local lvl methods name
+  for lvl in $(ex_opts 0 1 2); do
+    methods=$(run_dep_example "$ROOT/importer/examples/DepScopedMethod.hs" "$lvl") || { echo "$methods"; exit 1; }
+    echo "$methods"
+    grep -q ' checked, 0 failed, 0 outside the subset' <<<"$methods"
+    for name in direct curried inherited both observed; do grep -q "^OK   $name ::" <<<"$methods"; done
+  done
+  echo "PASS DepScopedMethod.hs"
+}
+
+check_dep_promoted_gadt() {
+  local lvl promoted
+  for lvl in $(ex_opts 0 1 2); do
+    promoted=$(run_dep_example "$ROOT/importer/examples/DepPromotedGadt.hs" "$lvl") || { echo "$promoted"; exit 1; }
+    grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$promoted" || { echo "$promoted"; exit 1; }
+    grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$promoted"
+  done
+  echo "PASS DepPromotedGadt.hs"
+}
+
+check_dep_retained_subcast() {
+  local lvl report
+  for lvl in $(ex_opts 0 2); do
+    report=$(run_dep_example "$ROOT/importer/examples/DepRetainedSubCast.hs" "$lvl") || { echo "$report"; exit 1; }
+    grep -q '^OK   branch ::' <<<"$report" || { echo "$report"; exit 1; }
+    grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+    grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
+  done
+  echo "PASS DepRetainedSubCast.hs"
+}
+
+check_source_coherence() {
+  local fixture lvl report
+  for fixture in SourceFunCoherence SourceForAllBody SourceForAllCompose SourceForAllDomain; do
+    for lvl in $(ex_opts 0 2); do
+      report=$(run_dep_example "$ROOT/importer/examples/$fixture.hs" "$lvl") || { echo "$report"; exit 1; }
+      grep -q '^OK   change ::' <<<"$report" || { echo "$report"; exit 1; }
+      grep -q 'checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+      grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
+    done
+  done
+  echo "PASS higher-kinded coherence and the dependent forall body"
+  report=$(run_dep_example "$ROOT/importer/examples/SourceForAllDomainApplied.hs" 0)
+  grep -q '^SKIP change ' <<<"$report" && grep -q '^0 checked, 0 failed, 1 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+}
+
+check_dep_rep_binders() {
+  local lvl fixture report n
+  # These workers receive primitive representational evidence through a boxed dictionary.
+  for lvl in $(ex_opts 0 1 2); do
+    for fixture in DepRepBinders DepRepSlots; do
+      report=$("$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$ohs_libdir" "$build_dir/import-dep-rep/O$lvl" "$lvl" "$ROOT/importer/examples/$fixture.hs" both) || { echo "$report"; exit 1; }
+      n=3
+      if [[ $fixture == DepRepBinders ]]; then n=7; fi
+      if [[ $lvl != 0 ]]; then n=$((n + 2)); fi
+      grep -q "^$n checked, 0 failed, 0 outside the subset" <<<"$report" || { echo "$report"; exit 1; }
+      grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
+    done
+  done
+  echo "PASS representational evidence in workers and constructor telescopes"
+}
+
+check_family_witnesses() {
+  local opt family binding check extra negdir
+  for opt in $(ex_opts 0 2); do
+    family=$("$build_dir/dhcore-import-dep" --no-eval "$ohs_libdir" "$build_dir/family-import-$opt" "$opt" "$ROOT/importer/examples/FamilyWitnesses.hs" both) || { echo "$family"; exit 1; }
+    echo "$family"
+    for binding in haskObject oppAtType1 oppAtType first later; do
+      grep -q "^OK   $binding ::" <<<"$family"
+    done
+    grep -q '^SKIP compatible.*earlier closed family branch has no rigid mismatch' <<<"$family"
+    grep -q '^SKIP openCompatible.*overlap' <<<"$family"
+    grep -q '^8 changed bindings rejected, 0 accepted,' <<<"$family"
+    if [[ $opt == 0 ]]; then
+      grep -q '^8 checked, 0 failed, 4 outside the subset' <<<"$family"
+    else
+      grep -q '^9 checked, 0 failed, 4 outside the subset' <<<"$family"
+    fi
+  done
+  for check in stuck conflict; do
+    extra=()
+    [[ $check == conflict ]] && extra=(-DCONFLICT)
+    negdir="$build_dir/family-negative-$check"
+    mkdir -p "$negdir"
+    if "$GHC" -package-env - -package base -O0 -fno-code --make -v0 -i"$ROOT/importer/examples" -outputdir "$negdir" "${extra[@]}" \
+        "$ROOT/importer/examples/FamilyCounterexamples.hs" >"$negdir/diagnostic" 2>&1; then
+      echo "FAIL FamilyCounterexamples.hs $check"
+      exit 1
+    fi
+    if [[ $check == conflict ]]; then
+      grep -q 'Conflicting family instance' "$negdir/diagnostic"
+    else
+      grep -q 'badVariable' "$negdir/diagnostic"
+      grep -q 'badFamily' "$negdir/diagnostic"
+    fi
+  done
+  echo "PASS saturated open and closed family equations"
+}
+
+check_strict_primitive() {
+  local lvl strict wordbox
+  # Primitive field order and the three wired boxes at the normal importer entry point.
+  for lvl in $(ex_opts 0 1 2); do
+    strict=$(run_dep_example "$ROOT/importer/examples/DepStrictPrimitive.hs" "$lvl") || { echo "$strict"; exit 1; }
+    wordbox=$(run_dep_example "$ROOT/importer/examples/DepStrictWord.hs" "$lvl") || { echo "$wordbox"; exit 1; }
+    if [[ $lvl == 0 ]]; then
+      grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$strict"
+      grep -Eq 'observe = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$strict"
+      grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
+      grep -Eq 'observedInteger = ECon .*\[TagPrim\].*ELit \(LInt' <<<"$strict"
+      grep -Eq 'observedCharacter = ECon .*\[TagPrim\].*ELit \(LChar' <<<"$strict"
+    else
+      grep -q '^11 checked, 0 failed, 3 outside the subset' <<<"$strict"
+      grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
+    fi
+    grep -Eq 'chosen = ECon .*\[TagPrim\].*ELit \(LWord' <<<"$wordbox"
+    grep -q 'changed bindings rejected, 0 accepted,' <<<"$strict"
+    grep -q 'changed bindings rejected, 0 accepted,' <<<"$wordbox"
+  done
+  echo "PASS strict primitive constructor fields"
+}
+
+check_big_magnitude() {
+  local lvl magnitude scoped signed
+  for lvl in $(ex_opts 0 2); do
+    magnitude=$(run_dep_example "$ROOT/importer/examples/BigMagnitude.hs" "$lvl") || { echo "$magnitude"; exit 1; }
+    grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$magnitude"
+    grep -q '^5 changed bindings rejected, 0 accepted,' <<<"$magnitude"
+    grep -Fq 'small = ECon Zero Zero [] [TagPrim] [] [] [ELit (LInt (Negative (B2 BZero)))]' <<<"$magnitude"
+    grep -Fq 'positive = ECon Zero (Succ Zero) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
+    grep -Fq 'negative = ECon Zero (Succ (Succ Zero)) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
+    scoped=$(run_dep_example "$ROOT/importer/examples/DepScopedMagnitude.hs" "$lvl") || { echo "$scoped"; exit 1; }
+    if [[ "$lvl" == 0 ]]; then
+      grep -q '^OK   negative ::' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    else
+      # At -O2, GHC CPR splits nullary Proxy returns into workers returning unboxed (##).
+      # Slice 11h skips unlifted datatype results until Slice 11i tracks levity.
+      grep -Fq 'SKIP $wnegative: datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      grep -Fq 'datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      grep -q '^0 checked, 0 failed, 4 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    fi
+    signed=$(run_dep_example "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$lvl") || { echo "$signed"; exit 1; }
+    grep -q '^OK   scopedNegative ::' <<<"$signed"
+    grep -q '^OK   scopedNegative: the kernel rejects the changed binding' <<<"$signed"
+    if [[ "$lvl" == 0 ]]; then
+      grep -q '^OK   scopedFromInteger ::' <<<"$signed"
+      grep -q '^OK   scopedFromInteger: the kernel rejects the changed binding' <<<"$signed"
+    fi
+  done
+  echo "PASS signed Integer constructors, magnitudes, and scoped numeric evidence"
+}
+
+check_dep_outside() {
+  local depout
+  echo "=== DepOutside.hs at -O0 ==="
+  depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)
+  if grep -q "^OK   useTypeFam ::" <<<"$depout" &&
+    grep -q "^OK   useCoercible ::" <<<"$depout" &&
+    grep -q "^OK   useCoercible: the kernel rejects the changed binding" <<<"$depout" &&
+    grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depout"; then
+    echo "PASS DepOutside.hs"
+  else
+    echo "FAIL DepOutside.hs"
+    echo "$depout"
+    exit 1
+  fi
+}
+
+check_dep_unlifted() {
+  local depunlifted
+  echo "=== DepUnliftedData.hs at -O0 ==="
+  depunlifted=$(run_dep_example "$ROOT/importer/examples/DepUnliftedData.hs" 0) || { echo "$depunlifted"; exit 1; }
+  if grep -q "^SKIP mkU: datatype result requires a lifted representation: U" <<<"$depunlifted" &&
+    grep -q "^SKIP mkUN: datatype result requires a lifted representation: UN" <<<"$depunlifted" &&
+    grep -q "^OK   okBool ::" <<<"$depunlifted" &&
+    grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depunlifted"; then
+    echo "PASS DepUnliftedData.hs"
+  else
+    echo "FAIL DepUnliftedData.hs"
+    echo "$depunlifted"
+    exit 1
+  fi
+}
+
+check_ohs_decoupled() {
+  local ohs_hk ohs_info ohs_trans ill_out group_out
+  echo "=== decoupled .ohs export and GHC-free kernel check ==="
+  mkdir -p "$build_dir/ohs-check"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-check/hk-out" 0 \
+    "$ROOT/importer/examples/DepHigherKind.hs" "$build_dir/ohs-check/DepHigherKind.ohs"
+  ohs_hk=$("$build_dir/dhcore-check" --write-checked "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
+    "$build_dir/ohs-check/DepHigherKind.ohs" both) || { echo "$ohs_hk"; exit 1; }
+  grep -q '^30 checked, 0 failed, 0 outside the subset' <<<"$ohs_hk" &&
+    grep -q '^22 changed bindings rejected, 0 accepted,' <<<"$ohs_hk" || {
+    echo "$ohs_hk"; echo "FAIL staged .ohs DepHigherKind.hs"; exit 1;
+  }
+  ohs_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-check/DepHigherKind.checked.ohs")
+  grep -q 'checked=True' <<<"$ohs_info" || { echo "$ohs_info"; echo "FAIL .ohs checked metadata"; exit 1; }
+  "$build_dir/raw-ohs" \
+    "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
+    "$build_dir/ohs-check/tampered.ohs" \
+    "$build_dir/ohs-check/transparent.ohs" \
+    "$build_dir/ohs-check/ill-kinded.ohs" \
+    "$build_dir/ohs-check/transparent-group.ohs"
+  if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/ohs-check/tampered.log" 2>&1; then
+    cat "$build_dir/ohs-check/tampered.log"
+    echo "FAIL dhcore-check accepted tampered .ohs with checked=True"
+    exit 1
+  fi
+  ohs_trans=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent.ohs" both) || { echo "$ohs_trans"; exit 1; }
+  grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
+    grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$ohs_trans" &&
+    grep -q 'useTransparent = ECon' <<<"$ohs_trans" || {
+    echo "$ohs_trans"; echo "FAIL transparent .ohs CheckedEnv check"; exit 1;
+  }
+  echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
+  # The type of the assumed row badRow does not kind-check. The row fails, and
+  # usesBad, which uses it, fails. The other rows check.
+  if ill_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/ill-kinded.ohs" plain); then
+    echo "$ill_out"; echo "FAIL dhcore-check accepted an assumed row whose type does not kind-check"; exit 1;
+  fi
+  grep -q '^2 checked, 2 failed, 0 outside the subset' <<<"$ill_out" &&
+    grep -q '^FAIL badRow: ' <<<"$ill_out" &&
+    grep -q '^OK   zeroRow ' <<<"$ill_out" &&
+    grep -q '^FAIL usesBad: .*badRow' <<<"$ill_out" &&
+    grep -q '^OK   oneRow ' <<<"$ill_out" || {
+    echo "$ill_out"; echo "FAIL ill-kinded .ohs: only badRow and usesBad may fail"; exit 1;
+  }
+  echo "PASS an assumed row whose type does not kind-check fails alone with the rows that use it"
+  # A transparent group (layout L1): the group row g ~ EFix ..., then
+  # evenN ~ proj_0 g and oddN ~ proj_1 g. evenTwo and stepTwo need reductions
+  # of evenN; the chain of stepTwo folds back to the slot evenN. evenOneBad uses
+  # the same chain for evenN 1, which reduces to False, so the kernel must reject it.
+  if group_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent-group.ohs" plain); then
+    echo "$group_out"; echo "FAIL dhcore-check accepted evenOneBad"; exit 1;
+  fi
+  grep -q '^5 checked, 1 failed, 0 outside the subset' <<<"$group_out" &&
+    grep -q '^OK   evenN+oddN ' <<<"$group_out" &&
+    grep -q '^OK   evenTwo ' <<<"$group_out" &&
+    grep -q '^OK   stepTwo ' <<<"$group_out" &&
+    grep -q '^FAIL evenOneBad: ' <<<"$group_out" || {
+    echo "$group_out"; echo "FAIL transparent-group.ohs: only evenOneBad may fail"; exit 1;
+  }
+  echo "PASS a transparent group: reductions through the group row check, and a false one fails"
+}
+
+check_ohs_link() {
+  local ohs_link_down
+  echo "=== multi-module .ohs linking ==="
+  mkdir -p "$build_dir/ohs-link"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-link/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkUp.hs" "$build_dir/ohs-link/DepLinkUp.ohs"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-link/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkDown.hs" "$build_dir/ohs-link/DepLinkDown.ohs"
+  ohs_link_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$ohs_link_down"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$ohs_link_down" &&
+    grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$ohs_link_down" &&
+    grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$ohs_link_down" || {
+    echo "$ohs_link_down"; echo "FAIL multi-module .ohs DepLinkDown.hs"; exit 1;
+  }
+  if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-link/DepLinkDown.ohs" >"$build_dir/ohs-link/missing-dep.log" 2>&1; then
+    cat "$build_dir/ohs-link/missing-dep.log"
+    echo "FAIL dhcore-check accepted DepLinkDown.ohs without --dep DepLinkUp.ohs"
+    exit 1
+  fi
+  "$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
+  echo "PASS multi-module .ohs linking (GHC-free)"
+}
+
+check_ohs_even_opt() {
+  local opt=$1
+  local even_dir even_up even_up_rows even_down even_down_rows even_good even_bad even_val_out
   even_dir="$build_dir/ohs-even/O$opt"
   mkdir -p "$even_dir"
   "$build_dir/dhcore-export" "$ohs_libdir" "$even_dir/out" "$opt" \
@@ -1309,54 +1323,50 @@ for opt in 0 2; do
     grep -q '^bindings: 7 verified, 3 transparent, 0 assumed, 0 skipped' <<<"$even_down_rows" || {
     echo "$even_down"; echo "$even_down_rows"; echo "FAIL DepLinkEvenDown.ohs (-O$opt): each reduction of a transparent group must check"; exit 1;
   }
-done
-even_dir="$build_dir/ohs-even/O0"
-"$build_dir/raw-ohs" --even-control "$even_dir/DepLinkEven.ohs" "$even_dir/DepLinkEvenDown.ohs" \
-  "$even_dir/good.ohs" "$even_dir/bad.ohs"
-even_good=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
-  "$even_dir/good.ohs" plain) || { echo "$even_good"; exit 1; }
-grep -q '^OK   evenTwoRaw ' <<<"$even_good" || { echo "$even_good"; echo "FAIL good.ohs: evenN 2 ~ True must check"; exit 1; }
-if even_bad=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
-  "$even_dir/bad.ohs" plain); then
-  echo "$even_bad"; echo "FAIL dhcore-check accepted evenN 1 ~ True"; exit 1;
-fi
-grep -q '^FAIL evenOneBad: ' <<<"$even_bad" || { echo "$even_bad"; echo "FAIL bad.ohs: only evenOneBad may fail"; exit 1; }
-# Named .ohs ABI stability for a transparent recursive group:
-mkdir -p "$even_dir/src-val" "$even_dir/src-abi"
-cat >"$even_dir/src-val/DepEvenValOnly.hs" <<'EOF'
+  if [[ "$opt" -eq 0 ]]; then
+    "$build_dir/raw-ohs" --even-control "$even_dir/DepLinkEven.ohs" "$even_dir/DepLinkEvenDown.ohs" \
+      "$even_dir/good.ohs" "$even_dir/bad.ohs"
+    even_good=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
+      "$even_dir/good.ohs" plain) || { echo "$even_good"; exit 1; }
+    grep -q '^OK   evenTwoRaw ' <<<"$even_good" || { echo "$even_good"; echo "FAIL good.ohs: evenN 2 ~ True must check"; exit 1; }
+    if even_bad=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
+      "$even_dir/bad.ohs" plain); then
+      echo "$even_bad"; echo "FAIL dhcore-check accepted evenN 1 ~ True"; exit 1;
+    fi
+    grep -q '^FAIL evenOneBad: ' <<<"$even_bad" || { echo "$even_bad"; echo "FAIL bad.ohs: only evenOneBad may fail"; exit 1; }
+    # Named .ohs ABI stability for a transparent recursive group:
+    mkdir -p "$even_dir/src-val" "$even_dir/src-abi"
+    cat >"$even_dir/src-val/DepEvenValOnly.hs" <<'EOF'
 {-# LANGUAGE DependentTypes #-}
 module DepEvenValOnly (valEvenTwo) where
 import DepLinkEven (Nat (..), evenN)
 valEvenTwo :: Bool
 valEvenTwo = evenN (S (S Z))
 EOF
-"$build_dir/dhcore-export" --dep "$even_dir/DepLinkEven.ohs" -I "$ROOT/importer/examples" \
-  "$ohs_libdir" "$even_dir/val-out" 0 \
-  "$even_dir/src-val/DepEvenValOnly.hs" "$even_dir/DepEvenValOnly.ohs"
-sed 's/^oddN Z = False$/oddN Z = True/' "$ROOT/importer/examples/DepLinkEven.hs" >"$even_dir/src-abi/DepLinkEven.hs"
-grep -q '^oddN Z = True$' "$even_dir/src-abi/DepLinkEven.hs" || {
-  echo "FAIL could not edit oddN in copy of DepLinkEven"; exit 1;
+    "$build_dir/dhcore-export" --dep "$even_dir/DepLinkEven.ohs" -I "$ROOT/importer/examples" \
+      "$ohs_libdir" "$even_dir/val-out" 0 \
+      "$even_dir/src-val/DepEvenValOnly.hs" "$even_dir/DepEvenValOnly.ohs"
+    sed 's/^oddN Z = False$/oddN Z = True/' "$ROOT/importer/examples/DepLinkEven.hs" >"$even_dir/src-abi/DepLinkEven.hs"
+    grep -q '^oddN Z = True$' "$even_dir/src-abi/DepLinkEven.hs" || {
+      echo "FAIL could not edit oddN in copy of DepLinkEven"; exit 1;
+    }
+    "$build_dir/dhcore-export" "$ohs_libdir" "$even_dir/abi-out" 0 \
+      "$even_dir/src-abi/DepLinkEven.hs" "$even_dir/DepLinkEven.abi.ohs"
+    expect_ohs_reject "$even_dir/stale-even-down.log" 'ABI hash mismatch' \
+      "$build_dir/dhcore-check" --no-eval --dep "$even_dir/DepLinkEven.abi.ohs" \
+      "$even_dir/DepLinkEvenDown.ohs"
+    even_val_out=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.abi.ohs" \
+      "$even_dir/DepEvenValOnly.ohs" both) || { echo "$even_val_out"; exit 1; }
+    grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$even_val_out" &&
+      grep -Eq 'valEvenTwo = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$even_val_out" || {
+      echo "$even_val_out"; echo "FAIL DepEvenValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent group body edit"; exit 1;
+    }
+  fi
 }
-"$build_dir/dhcore-export" "$ohs_libdir" "$even_dir/abi-out" 0 \
-  "$even_dir/src-abi/DepLinkEven.hs" "$even_dir/DepLinkEven.abi.ohs"
-expect_ohs_reject "$even_dir/stale-even-down.log" 'ABI hash mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$even_dir/DepLinkEven.abi.ohs" \
-  "$even_dir/DepLinkEvenDown.ohs"
-even_val_out=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.abi.ohs" \
-  "$even_dir/DepEvenValOnly.ohs" both) || { echo "$even_val_out"; exit 1; }
-grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$even_val_out" &&
-  grep -Eq 'valEvenTwo = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$even_val_out" || {
-  echo "$even_val_out"; echo "FAIL DepEvenValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent group body edit"; exit 1;
-}
-echo "PASS a transparent group: L1 cross-module reductions at -O0 and -O2, false reduction rejected, and SlotEq vs SlotVal ABI stability"
 
-echo "=== export withholding (11g) and -O2 CSE alias unfolding ==="
-# DepWithheldUp keeps transparent rows for source-table functions (including
-# plusW, whose D:T:plusW axiom remains in .hi and is inlined via ownUse at -O2).
-# At -O2, GHC CSE aliases plusV = plusW; both ownUseV and DepWithheldClient.reduced
-# unfold through the transparent alias. DepWithheldUn exports WithheldBodyId and
-# uninterpreted functions as non-transparent opaque rows.
-for opt in 0 2; do
+check_ohs_withheld_opt() {
+  local opt=$1
+  local wh_dir wh_up wh_client wh_un_rows wh_un wh_un_client
   wh_dir="$build_dir/ohs-withheld/O$opt"
   mkdir -p "$wh_dir/up" "$wh_dir/un"
   "$build_dir/dhcore-export" "$ohs_libdir" "$wh_dir/up" "$opt" \
@@ -1400,20 +1410,11 @@ for opt in 0 2; do
     grep -q '^OK   callHalfW ' <<<"$wh_un_client" || {
     echo "$wh_un_client"; echo "FAIL DepWithheldUnClient.ohs (-O$opt)"; exit 1;
   }
-done
-echo "PASS export withholding (11g) and -O2 CSE alias unfolding at -O0 and -O2"
+}
 
-echo "=== declarations over slots (Form A), Open Points 1 & 2a, and ABI stability ==="
-# DepFormAUp abstracts local transparent slots (plus, privInc, foo, bar) as
-# leading KTy parameters on datatypes, newtypes, and closed type families
-# (0 pinned source-table rows). DepFormAValOnly is a SlotVal-only client that
-# defines downstream Form A declarations over upstream --dep slots and uses
-# PrivBox without importing privInc (lazy EPS BUpSlot). DepFormADown reduces
-# plus (SlotEq), shifts SelTyCon indices across slot parameters, and exercises
-# RCoCon with nominal and phantom slot roles. DepFormAPin tests the Open Point
-# 2a declCoRoots fast-path pin (NeedsRedOpen), and DepFormAFamBad tests Open
-# Point 1 fail-closed rejection of dependent family parameter kinds.
-for opt in 0 2; do
+check_ohs_forma_opt() {
+  local opt=$1
+  local fa_dir fa_up fa_up_info fa_val fa_down fa_pin fa_pin_info fa_bad fa_bad_info fa_val_body fa_val_swap
   fa_dir="$build_dir/ohs-forma/O$opt"
   mkdir -p "$fa_dir/up" "$fa_dir/pin" "$fa_dir/fambad"
   "$build_dir/dhcore-export" -I "$ROOT/importer/examples" "$ohs_libdir" "$fa_dir/up" "$opt" \
@@ -1480,454 +1481,183 @@ for opt in 0 2; do
     grep -q '^bindings: 0 verified, 1 transparent, 0 assumed, 2 skipped' <<<"$fa_bad_info" || {
     echo "$fa_bad"; echo "$fa_bad_info"; echo "FAIL DepFormAFamBad.ohs (-O$opt): must fail closed without pinning plus"; exit 1;
   }
-done
-# Form A Named .ohs ABI stability:
-# 1. Editing the body of DepFormAUp.plus keeps DepFormAValOnly.ohs (SlotVal-only
-#    and downstream Form A declarations) valid without re-exporting, while
-#    invalidating DepFormADown.ohs (SlotEq consumer) with ABI hash mismatch.
-fa_dir="$build_dir/ohs-forma/O0"
-mkdir -p "$fa_dir/src-body" "$fa_dir/src-swap"
-sed 's/^plus (S n) m = S (plus n m)$/plus (S n) m = plus n (S m)/' \
-  "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-body/DepFormAUp.hs"
-grep -q '^plus (S n) m = plus n (S m)$' "$fa_dir/src-body/DepFormAUp.hs" || {
-  echo "FAIL could not edit plus body in copy of DepFormAUp"; exit 1;
+  if [[ "$opt" -eq 0 ]]; then
+    # Form A Named .ohs ABI stability:
+    mkdir -p "$fa_dir/src-body" "$fa_dir/src-swap"
+    sed 's/^plus (S n) m = S (plus n m)$/plus (S n) m = plus n (S m)/' \
+      "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-body/DepFormAUp.hs"
+    grep -q '^plus (S n) m = plus n (S m)$' "$fa_dir/src-body/DepFormAUp.hs" || {
+      echo "FAIL could not edit plus body in copy of DepFormAUp"; exit 1;
+    }
+    "$build_dir/dhcore-export" -I "$fa_dir/src-body" "$ohs_libdir" "$fa_dir/body-out" 0 \
+      "$fa_dir/src-body/DepFormAUp.hs" "$fa_dir/DepFormAUp.body.ohs"
+    fa_val_body=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
+      "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_body"; exit 1; }
+    grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_body" &&
+      grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_body" || {
+      echo "$fa_val_body"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after editing plus body"; exit 1;
+    }
+    expect_ohs_reject "$fa_dir/stale-down-body.log" 'ABI hash mismatch' \
+      "$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
+      "$fa_dir/DepFormADown.ohs"
+    awk '
+      /^foo :: Nat -> Nat$/ { in_foo=1; foo=$0 "\n"; next }
+      in_foo && /^$/ { in_foo=0; next }
+      in_foo { foo=foo $0 "\n"; next }
+      /^bar :: Nat -> Nat$/ { in_bar=1; bar=$0 "\n"; next }
+      in_bar && /^$/ { in_bar=0; printf "%s\n%s\n", bar, foo; next }
+      in_bar { bar=bar $0 "\n"; next }
+      { print }
+    ' "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-swap/DepFormAUp.hs"
+    grep -q '^bar :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" &&
+      grep -q '^foo :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" || {
+      echo "FAIL could not reorder foo and bar in copy of DepFormAUp"; exit 1;
+    }
+    "$build_dir/dhcore-export" -I "$fa_dir/src-swap" "$ohs_libdir" "$fa_dir/swap-out" 0 \
+      "$fa_dir/src-swap/DepFormAUp.hs" "$fa_dir/DepFormAUp.swap.ohs"
+    fa_val_swap=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.swap.ohs" \
+      "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_swap"; exit 1; }
+    grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_swap" &&
+      grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_swap" || {
+      echo "$fa_val_swap"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after reordering foo and bar"; exit 1;
+    }
+  fi
 }
-"$build_dir/dhcore-export" -I "$fa_dir/src-body" "$ohs_libdir" "$fa_dir/body-out" 0 \
-  "$fa_dir/src-body/DepFormAUp.hs" "$fa_dir/DepFormAUp.body.ohs"
-fa_val_body=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
-  "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_body"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_body" &&
-  grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_body" || {
-  echo "$fa_val_body"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after editing plus body"; exit 1;
-}
-expect_ohs_reject "$fa_dir/stale-down-body.log" 'ABI hash mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
-  "$fa_dir/DepFormADown.ohs"
-# 2. Reordering independent upstream slot functions foo and bar keeps BothTag's
-#    declaration ABI hash and DepFormAValOnly.ohs valid without re-exporting.
-awk '
-  /^foo :: Nat -> Nat$/ { in_foo=1; foo=$0 "\n"; next }
-  in_foo && /^$/ { in_foo=0; next }
-  in_foo { foo=foo $0 "\n"; next }
-  /^bar :: Nat -> Nat$/ { in_bar=1; bar=$0 "\n"; next }
-  in_bar && /^$/ { in_bar=0; printf "%s\n%s\n", bar, foo; next }
-  in_bar { bar=bar $0 "\n"; next }
-  { print }
-' "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-swap/DepFormAUp.hs"
-grep -q '^bar :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" &&
-  grep -q '^foo :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" || {
-  echo "FAIL could not reorder foo and bar in copy of DepFormAUp"; exit 1;
-}
-"$build_dir/dhcore-export" -I "$fa_dir/src-swap" "$ohs_libdir" "$fa_dir/swap-out" 0 \
-  "$fa_dir/src-swap/DepFormAUp.hs" "$fa_dir/DepFormAUp.swap.ohs"
-fa_val_swap=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.swap.ohs" \
-  "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_swap"; exit 1; }
-grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_swap" &&
-  grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_swap" || {
-  echo "$fa_val_swap"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after reordering foo and bar"; exit 1;
-}
-echo "PASS declarations over slots (Form A): local/cross-module, lazy EPS, Open Points 1 & 2a, and SlotVal/SlotEq/reorder ABI stability"
 
-echo "=== --dep upstream assumed bindings on OK lines ==="
-mkdir -p "$build_dir/ohs-assump"
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
-  "$ROOT/importer/examples/OpaqueDependency.hs" "$build_dir/ohs-assump/OpaqueDependency.ohs"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
-  "$ROOT/importer/examples/OpaqueDownstream.hs" "$build_dir/ohs-assump/OpaqueDownstream.ohs"
-dep_assump_check=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
-  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain) || { echo "$dep_assump_check"; exit 1; }
-up_opaque=$(sed -n 's/^OK   downDirect :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$dep_assump_check")
-if [[ "$up_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
-   grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_check" &&
-   grep -q '^OK   downClean :: ' <<<"$dep_assump_check" &&
-   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_check" &&
-   ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$dep_assump_check"; then
-  echo "PASS dhcore-check --dep OK-line upstream assumptions"
-else
-  echo "$dep_assump_check"
-  echo "FAIL dhcore-check --dep OK-line upstream assumptions"
-  exit 1
-fi
-dep_assump_import=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
-  "$ohs_libdir" "$build_dir/ohs-assump/import-out" 0 "$ROOT/importer/examples/OpaqueDownstream.hs") || { echo "$dep_assump_import"; exit 1; }
-if grep -Eq "^OK   downDirect :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
-   grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
-   grep -q '^OK   downClean :: ' <<<"$dep_assump_import" &&
-   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_import"; then
-  echo "PASS dhcore-import-dep --dep OK-line upstream assumptions"
-else
-  echo "$dep_assump_import"
-  echo "FAIL dhcore-import-dep --dep OK-line upstream assumptions"
-  exit 1
-fi
-
-echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" "$ROOT/importer/DepComb.hs" -o "$build_dir/dhcore-comb"
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" "$ROOT/importer/TestComb.hs" -o "$build_dir/test-comb"
-if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-comb" | grep -Eq 'libHSghc-[0-9]'; then
-  echo "FAIL dhcore-comb: unexpectedly linked libHSghc"
-  exit 1
-fi
-if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/test-comb" | grep -Eq 'libHSghc-[0-9]'; then
-  echo "FAIL test-comb: unexpectedly linked libHSghc"
-  exit 1
-fi
-mkdir -p "$build_dir/comb-check"
-"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/comb-check/deptag-out" 0 \
-  "$ROOT/importer/examples/DepTag.hs" "$build_dir/comb-check/DepTag.ohs"
-"$build_dir/test-comb" --ohs "$build_dir/comb-check/DepTag.ohs" deepTwo
-comb_tag_eval=$("$build_dir/dhcore-comb" --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_tag_eval"; exit 1; }
-grep -q 'status:    AGREE' <<<"$comb_tag_eval" || {
-  echo "$comb_tag_eval"; echo "FAIL dhcore-comb eval DepTag.deepTwo"; exit 1;
-}
-comb_link_eval=$("$build_dir/dhcore-comb" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --entry evalCrossModule --format eval "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_link_eval"; exit 1; }
-grep -q 'status:    AGREE' <<<"$comb_link_eval" || {
-  echo "$comb_link_eval"; echo "FAIL dhcore-comb multi-module DepLinkDown.evalCrossModule"; exit 1;
-}
-if "$build_dir/dhcore-comb" --format eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/comb-check/tampered.log" 2>&1; then
-  cat "$build_dir/comb-check/tampered.log"
-  echo "FAIL dhcore-comb accepted tampered .ohs"
-  exit 1
-fi
-comb_ver_v84=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format comb "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_v84"; exit 1; }
-grep -q '^v8\.4$' <<<"$comb_ver_v84" || {
-  echo "$comb_ver_v84"; echo "FAIL dhcore-comb --verified --format comb DepTag.deepTwo"; exit 1;
-}
-"$build_dir/dhcore-comb" --verified --entry deepTwo --format comb-print \
-  -o "$build_dir/comb-check/deepTwo.verified.comb" "$build_dir/comb-check/DepTag.ohs"
-grep -q 'IO\.print ' "$build_dir/comb-check/deepTwo.verified.comb" || {
-  cat "$build_dir/comb-check/deepTwo.verified.comb"; echo "FAIL dhcore-comb --verified --format comb-print DepTag.deepTwo"; exit 1;
-}
-comb_ver_tag=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_tag"; exit 1; }
-grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_tag" &&
-  grep -q 'status:    AGREE' <<<"$comb_ver_tag" || {
-  echo "$comb_ver_tag"; echo "FAIL dhcore-comb --verified eval DepTag.deepTwo"; exit 1;
-}
-comb_ver_false_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --entry evalCrossModule --format eval --wrap halt "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_halt"; exit 1; }
-grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_false_halt" &&
-  grep -q 'iotaWrap:  halt -> diverged as expected' <<<"$comb_ver_false_halt" &&
-  grep -q 'status:    AGREE' <<<"$comb_ver_false_halt" || {
-  echo "$comb_ver_false_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkDown.evalCrossModule"; exit 1;
-}
-comb_ver_false_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --entry evalCrossModule --format eval --wrap total "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_tot"; exit 1; }
-grep -q 'iotaWrap:  total -> K ' <<<"$comb_ver_false_tot" &&
-  grep -q 'status:    AGREE' <<<"$comb_ver_false_tot" || {
-  echo "$comb_ver_false_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkDown.evalCrossModule"; exit 1;
-}
-comb_ver_true_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap halt \
-  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_halt"; exit 1; }
-grep -q 'iotaWrap:  halt -> ι ' <<<"$comb_ver_true_halt" &&
-  grep -q 'status:    AGREE' <<<"$comb_ver_true_halt" || {
-  echo "$comb_ver_true_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkTop.topBoxHead"; exit 1;
-}
-comb_ver_true_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap total \
-  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_tot"; exit 1; }
-grep -q 'iotaWrap:  total -> ι ' <<<"$comb_ver_true_tot" &&
-  grep -q 'status:    AGREE' <<<"$comb_ver_true_tot" || {
-  echo "$comb_ver_true_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkTop.topBoxHead"; exit 1;
-}
-comb_ver_bits=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format iota --wrap halt \
-  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_bits"; exit 1; }
-grep -Eq '^[01]+$' <<<"$comb_ver_bits" || {
-  echo "$comb_ver_bits"; echo "FAIL dhcore-comb --verified --format iota --wrap halt bit-code"; exit 1;
-}
-if "$build_dir/dhcore-comb" --verified --entry caller --format comb \
-  "$build_dir/ohs-assump/OpaqueDependency.ohs" >"$build_dir/comb-check/assumed.log" 2>&1; then
-  cat "$build_dir/comb-check/assumed.log"
-  echo "FAIL dhcore-comb --verified accepted assumed .ohs environment"
-  exit 1
-fi
-grep -q 'assumption-free' "$build_dir/comb-check/assumed.log" || {
-  cat "$build_dir/comb-check/assumed.log"
-  echo "FAIL dhcore-comb --verified gave unexpected error on assumed .ohs"
-  exit 1
-}
-if [[ -n "${MICROHS_EVAL_C:-}" && -f "${MICROHS_EVAL_C}" ]] && command -v cc >/dev/null 2>&1; then
-  mhs_rts=$(dirname "${MICROHS_EVAL_C}")
-  cc -O3 -I"$mhs_rts" -I"$mhs_rts/unix" "$mhs_rts/eval.c" "$mhs_rts/comb.c" "$mhs_rts/main.c" -lm \
-    -o "$build_dir/comb-check/mhseval"
-  "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-    --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \
-    "$build_dir/ohs-link/DepLinkDown.ohs"
-  "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
-    --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format comb-print \
-    -o "$build_dir/comb-check/topBoxHead.verified.comb" "$build_dir/ohs-pin/DepLinkTop.ohs"
-  mhs_false=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/evalCrossModule.verified.comb" -RTS)
-  mhs_true=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/topBoxHead.verified.comb" -RTS)
-  mhs_tag=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/deepTwo.verified.comb" -RTS)
-  if [[ "$mhs_false" != "K" || "$mhs_true" != "A" || "$mhs_tag" != "(U A)" ]]; then
-    echo "FAIL external MicroHs eval.c mismatch: false=$mhs_false true=$mhs_true tag=$mhs_tag"
+check_ohs_assump() {
+  local dep_assump_check up_opaque dep_assump_import
+  echo "=== --dep upstream assumed bindings on OK lines ==="
+  mkdir -p "$build_dir/ohs-assump"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
+    "$ROOT/importer/examples/OpaqueDependency.hs" "$build_dir/ohs-assump/OpaqueDependency.ohs"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
+    "$ROOT/importer/examples/OpaqueDownstream.hs" "$build_dir/ohs-assump/OpaqueDownstream.ohs"
+  dep_assump_check=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+    "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain) || { echo "$dep_assump_check"; exit 1; }
+  up_opaque=$(sed -n 's/^OK   downDirect :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$dep_assump_check")
+  if [[ "$up_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
+     grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_check" &&
+     grep -q '^OK   downClean :: ' <<<"$dep_assump_check" &&
+     ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_check" &&
+     ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$dep_assump_check"; then
+    echo "PASS dhcore-check --dep OK-line upstream assumptions"
+  else
+    echo "$dep_assump_check"
+    echo "FAIL dhcore-check --dep OK-line upstream assumptions"
     exit 1
   fi
-  echo "PASS external MicroHs eval.c validation (evalCrossModule=$mhs_false, topBoxHead=$mhs_true, deepTwo=$mhs_tag)"
-fi
-echo "PASS MicroHs combinator and Iota compilation, verified --verified/--wrap pipeline, 1-rule eval, and multi-module closure"
+  dep_assump_import=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-assump/import-out" 0 "$ROOT/importer/examples/OpaqueDownstream.hs") || { echo "$dep_assump_import"; exit 1; }
+  if grep -Eq "^OK   downDirect :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
+     grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
+     grep -q '^OK   downClean :: ' <<<"$dep_assump_import" &&
+     ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_import"; then
+    echo "PASS dhcore-import-dep --dep OK-line upstream assumptions"
+  else
+    echo "$dep_assump_import"
+    echo "FAIL dhcore-import-dep --dep OK-line upstream assumptions"
+    exit 1
+  fi
+}
 
-echo "=== -I/-i search-path auto-discovery and standalone closed .ohs bundling ==="
-mkdir -p "$build_dir/ohs-bundle/src/Sub" "$build_dir/ohs-bundle/dir-slash/Sub" "$build_dir/ohs-bundle/dir-dot"
-# 1. Zero --dep flags on DepLinkTop via -I and -i in dhcore-check and dhcore-comb.
-auto_top_I=$("$build_dir/dhcore-check" -I "$build_dir/ohs-link" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_I"; exit 1; }
-grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_I" &&
-  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$auto_top_I" || {
-  echo "$auto_top_I"; echo "FAIL dhcore-check -I DepLinkTop.ohs"; exit 1;
-}
-auto_top_i=$("$build_dir/dhcore-check" --no-eval -i "$build_dir/ohs-link" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_i"; exit 1; }
-grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_i" || {
-  echo "$auto_top_i"; echo "FAIL dhcore-check -i DepLinkTop.ohs"; exit 1;
-}
-comb_auto_top=$("$build_dir/dhcore-comb" -I "$build_dir/ohs-link" \
-  --entry topEval --format eval "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_auto_top"; exit 1; }
-grep -q 'status:    AGREE' <<<"$comb_auto_top" || {
-  echo "$comb_auto_top"; echo "FAIL dhcore-comb -I DepLinkTop.ohs"; exit 1;
-}
-# 2. Transitive -I discovery from a single direct --dep in dhcore-export and dhcore-import-dep.
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
-  "$ohs_libdir" "$build_dir/ohs-bundle/exp-out" 0 \
-  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-bundle/DepLinkTop.auto.ohs"
-auto_exp_chk=$("$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
-  "$build_dir/ohs-bundle/DepLinkTop.auto.ohs" plain) || { echo "$auto_exp_chk"; exit 1; }
-grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_exp_chk" || {
-  echo "$auto_exp_chk"; echo "FAIL dhcore-export transitive -I discovery"; exit 1;
-}
-auto_imp_chk=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
-  -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
-  "$ohs_libdir" "$build_dir/ohs-bundle/imp-out" 0 \
-  "$ROOT/importer/examples/DepLinkTop.hs") || { echo "$auto_imp_chk"; exit 1; }
-grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_imp_chk" || {
-  echo "$auto_imp_chk"; echo "FAIL dhcore-import-dep transitive -I discovery"; exit 1;
-}
-# 3. Hierarchical module discovery (<Mod/Name>.ohs and <Mod.Name>.ohs) + ambiguity rejection.
-cat >"$build_dir/ohs-bundle/src/Sub/Leaf.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module Sub.Leaf (Bit (..), flipBit) where
-data Bit = B0 | B1
-flipBit :: Bit -> Bit
-flipBit B0 = B1
-flipBit B1 = B0
-EOF
-cat >"$build_dir/ohs-bundle/src/Sub/User.hs" <<'EOF'
-{-# LANGUAGE DependentTypes #-}
-module Sub.User (usedBit) where
-import Sub.Leaf (Bit (..), flipBit)
-usedBit :: Bit
-usedBit = flipBit B0
-EOF
-"$build_dir/dhcore-export" -I "$build_dir/ohs-bundle/src" \
-  "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
-  "$build_dir/ohs-bundle/src/Sub/Leaf.hs" "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs"
-cp "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" "$build_dir/ohs-bundle/dir-dot/Sub.Leaf.ohs"
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" \
-  -I "$build_dir/ohs-bundle/src" \
-  "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
-  "$build_dir/ohs-bundle/src/Sub/User.hs" "$build_dir/ohs-bundle/Sub.User.ohs"
-sub_slash=$("$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" \
-  "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_slash"; exit 1; }
-grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_slash" || {
-  echo "$sub_slash"; echo "FAIL hierarchical slashed Sub/Leaf.ohs discovery"; exit 1;
-}
-sub_dot=$("$build_dir/dhcore-check" -i "$build_dir/ohs-bundle/dir-dot" \
-  "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_dot"; exit 1; }
-grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_dot" || {
-  echo "$sub_dot"; echo "FAIL hierarchical dotted Sub.Leaf.ohs discovery"; exit 1;
-}
-expect_ohs_reject "$build_dir/ohs-bundle/ambiguous.log" 'ambiguous .ohs dependency for Sub.Leaf' \
-  "$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" -I "$build_dir/ohs-bundle/dir-dot" \
-  "$build_dir/ohs-bundle/Sub.User.ohs" plain
-# 4. Standalone closed .ohs bundling with --entry tree-shaking on DepLinkTop.
-"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
-  --bundle "$build_dir/ohs-bundle/DepLinkTop.full.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
-"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
-  --entry topEval --bundle "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
-full_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.full.ohs")
-shaken_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs")
-full_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$full_info")
-shaken_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$shaken_info")
-full_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$full_info")
-shaken_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$shaken_info")
-if [[ -z "$full_decls" || -z "$shaken_decls" || "$shaken_decls" -ge "$full_decls" || "$shaken_binds" -ge "$full_binds" ]] ||
-   ! grep -q 'checked=True' <<<"$shaken_info" ||
-   ! grep -q '(0 imports,' <<<"$shaken_info" ||
-   ! grep -q '0 global imports$' <<<"$shaken_info" ||
-   grep -q '^imports:' <<<"$shaken_info"; then
-  echo "full: $full_info"
-  echo "shaken: $shaken_info"
-  echo "FAIL DepLinkTop.bundle.ohs must be closed, checked=True, and strictly smaller than full closure"
-  exit 1
-fi
-bundle_chk=$("$build_dir/dhcore-check" "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" plain) || { echo "$bundle_chk"; exit 1; }
-grep -q ', 0 failed, 0 outside the subset' <<<"$bundle_chk" &&
-  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$bundle_chk" || {
-  echo "$bundle_chk"; echo "FAIL standalone dhcore-check DepLinkTop.bundle.ohs"; exit 1;
-}
-bundle_comb=$("$build_dir/dhcore-comb" --entry topEval --format eval "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs") || { echo "$bundle_comb"; exit 1; }
-grep -q 'status:    AGREE' <<<"$bundle_comb" || {
-  echo "$bundle_comb"; echo "FAIL standalone dhcore-comb DepLinkTop.bundle.ohs"; exit 1;
-}
-# Reject unknown --entry, mutate mode bundling, and tampered input before writing bundle.
-expect_ohs_reject "$build_dir/ohs-bundle/unknown-entry.log" 'unknown --entry' \
-  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
-  --entry noSuchBinding --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" plain
-expect_ohs_reject "$build_dir/ohs-bundle/mutate-bundle.log" 'requires kernel verification' \
-  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
-  --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
-  "$build_dir/ohs-pin/DepLinkTop.ohs" mutate
-rm -f "$build_dir/ohs-bundle/tampered-bundle.ohs"
-if "$build_dir/dhcore-check" --no-eval --bundle "$build_dir/ohs-bundle/tampered-bundle.ohs" \
-  "$build_dir/ohs-check/tampered.ohs" plain >"$build_dir/ohs-bundle/tampered-bundle.log" 2>&1; then
-  cat "$build_dir/ohs-bundle/tampered-bundle.log"
-  echo "FAIL dhcore-check --bundle accepted tampered.ohs"
-  exit 1
-fi
-if [[ -e "$build_dir/ohs-bundle/tampered-bundle.ohs" ]]; then
-  echo "FAIL dhcore-check --bundle wrote output despite verification failure"
-  exit 1
-fi
-# 5. Bundling OpaqueDownstream preserves OhsAssumed and [assumes: ...] on OK lines.
-"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
-  --entry downTransitive --entry downClean \
-  --bundle "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" \
-  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
-opaque_bundle_chk=$("$build_dir/dhcore-check" --no-eval \
-  "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" plain) || { echo "$opaque_bundle_chk"; exit 1; }
-bundle_opaque=$(sed -n 's/^OK   downTransitive :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$opaque_bundle_chk")
-if [[ "$bundle_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
-   grep -q '^OK   downClean :: ' <<<"$opaque_bundle_chk" &&
-   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$opaque_bundle_chk"; then
-  :
-else
-  echo "$opaque_bundle_chk"
-  echo "FAIL OpaqueDownstream.bundle.ohs must preserve [assumes: OpaqueDependency.opaque@...] on downTransitive only"
-  exit 1
-fi
-"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
-  --entry downClean \
-  --bundle "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs" \
-  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
-clean_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs")
-grep -q '0 assumed, 0 skipped$' <<<"$clean_info" || {
-  echo "$clean_info"; echo "FAIL OpaqueClean.bundle.ohs should tree-shake away unreachable OpaqueDependency.opaque"; exit 1;
-}
-echo "PASS -I/-i auto-discovery, hierarchical paths, standalone closed bundling, tree-shaking, and assumption soundness"
-
-echo "=== DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh ==="
-rm -rf "$build_dir/iota-emit"
-mkdir -p "$build_dir/iota-emit/hi"
-iota_dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
-iota_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
-iota_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
-"$build_dir/dhcore-export" \
-  -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$ROOT/src" \
-  "$ohs_libdir" "$build_dir/iota-emit/hi" 0 \
-  "$ROOT/src/DHCore/Check.hs" "$build_dir/iota-emit/DHCore.Check.ohs" >/dev/null
-DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
-  --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
-  --hi-dir "$build_dir/iota-emit/hi" \
-  --keep-bundle "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
-  --entry certSelfApp --mode halt --format bits --eval --expect true \
-  > "$build_dir/iota-emit/certSelfApp.iota" 2> "$build_dir/iota-emit/certSelfApp.bits.err"
-grep -q 'assumed=0' "$build_dir/iota-emit/certSelfApp.bits.err" || {
-  cat "$build_dir/iota-emit/certSelfApp.bits.err"
-  echo "FAIL emit-iota.sh certSelfApp must have assumed=0"
-  exit 1
-}
-DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --ohs "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
-  --entry certSelfApp --mode halt --format bin \
-  -o "$build_dir/iota-emit/certSelfApp.iotabin" 2> "$build_dir/iota-emit/certSelfApp.bin.err"
-perl -e '
-  use strict; use warnings; binmode STDIN; local $/;
-  my $raw = <STDIN>;
-  my ($magic, $hi, $lo) = unpack("a4NN", substr($raw, 0, 12));
-  die "bad magic" unless $magic eq "IOTA";
-  my $len = $hi * 4294967296 + $lo;
-  print substr(unpack("B*", substr($raw, 12)), 0, $len), "\n";
-' < "$build_dir/iota-emit/certSelfApp.iotabin" > "$build_dir/iota-emit/certSelfApp.unpacked.iota"
-cmp "$build_dir/iota-emit/certSelfApp.iota" "$build_dir/iota-emit/certSelfApp.unpacked.iota" || {
-  echo "FAIL emit-iota.sh --format bin round-trip mismatch"
-  exit 1
-}
-DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
-  --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
-  --hi-dir "$build_dir/iota-emit/hi" \
-  --entry certBadApp --mode total --format bin --eval --expect false \
-  -o "$build_dir/iota-emit/certBadApp.iotabin" 2> "$build_dir/iota-emit/certBadApp.err"
-grep -q 'assumed=0' "$build_dir/iota-emit/certBadApp.err" || {
-  cat "$build_dir/iota-emit/certBadApp.err"
-  echo "FAIL emit-iota.sh certBadApp must have assumed=0"
-  exit 1
-}
-expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
-  env DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
-echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
-
-echo "=== Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb -> Iota + --emit-hs differential (GHC-free) ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
-  -package array -package binary -package bytestring -package containers \
-  -i"$ROOT/importer" "$ROOT/importer/DepSurfaceEmit.hs" -o "$build_dir/dhcore-surface"
-if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-surface" | grep -Eq 'libHSghc-[0-9]'; then
-  echo "FAIL dhcore-surface: unexpectedly linked libHSghc"
-  exit 1
-fi
-rm -rf "$build_dir/surface-smoke" "$build_dir/surface-dhs"
-mkdir -p "$build_dir/surface-smoke" "$build_dir/surface-dhs/hi"
-for demo in bool-not plus-tag vec-head vec-tail newtype-age retained-cmp sysf-id; do
-  "$build_dir/dhcore-surface" --demo "$demo" -o "$build_dir/surface-smoke/$demo.ohs" >/dev/null
-  surf_chk=$("$build_dir/dhcore-check" "$build_dir/surface-smoke/$demo.ohs" both) || { echo "$surf_chk"; exit 1; }
-  grep -q '0 failed, 0 outside the subset' <<<"$surf_chk" || {
-    echo "$surf_chk"; echo "FAIL dhcore-check on surface demo $demo"; exit 1
+check_iota_emit() {
+  local iota_dep_base iota_dep_math iota_dep_trans
+  echo "=== DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh ==="
+  rm -rf "$build_dir/iota-emit"
+  mkdir -p "$build_dir/iota-emit/hi"
+  iota_dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+  iota_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+  iota_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+  "$build_dir/dhcore-export" \
+    -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$ROOT/src" \
+    "$ohs_libdir" "$build_dir/iota-emit/hi" 0 \
+    "$ROOT/src/DHCore/Check.hs" "$build_dir/iota-emit/DHCore.Check.ohs" >/dev/null
+  DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
+    --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
+    --hi-dir "$build_dir/iota-emit/hi" \
+    --keep-bundle "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
+    --entry certSelfApp --mode halt --format bits --eval --expect true \
+    > "$build_dir/iota-emit/certSelfApp.iota" 2> "$build_dir/iota-emit/certSelfApp.bits.err"
+  grep -q 'assumed=0' "$build_dir/iota-emit/certSelfApp.bits.err" || {
+    cat "$build_dir/iota-emit/certSelfApp.bits.err"
+    echo "FAIL emit-iota.sh certSelfApp must have assumed=0"
+    exit 1
   }
-  grep -q '0 accepted' <<<"$surf_chk" || {
-    echo "$surf_chk"; echo "FAIL dhcore-check mutate on surface demo $demo"; exit 1
+  DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --ohs "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
+    --entry certSelfApp --mode halt --format bin \
+    -o "$build_dir/iota-emit/certSelfApp.iotabin" 2> "$build_dir/iota-emit/certSelfApp.bin.err"
+  perl -e '
+    use strict; use warnings; binmode STDIN; local $/;
+    my $raw = <STDIN>;
+    my ($magic, $hi, $lo) = unpack("a4NN", substr($raw, 0, 12));
+    die "bad magic" unless $magic eq "IOTA";
+    my $len = $hi * 4294967296 + $lo;
+    print substr(unpack("B*", substr($raw, 12)), 0, $len), "\n";
+  ' < "$build_dir/iota-emit/certSelfApp.iotabin" > "$build_dir/iota-emit/certSelfApp.unpacked.iota"
+  cmp "$build_dir/iota-emit/certSelfApp.iota" "$build_dir/iota-emit/certSelfApp.unpacked.iota" || {
+    echo "FAIL emit-iota.sh --format bin round-trip mismatch"
+    exit 1
   }
-done
-surf_comb=$("$build_dir/dhcore-comb" --entry main --format comb "$build_dir/surface-smoke/vec-head.ohs") || { echo "$surf_comb"; exit 1; }
-grep -q '^v8\.4' <<<"$surf_comb" || { echo "$surf_comb"; echo "FAIL dhcore-comb v8.4 on surface vec-head"; exit 1; }
-DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --ohs "$build_dir/surface-smoke/vec-head.ohs" --entry main --mode halt --eval --expect true --mutate \
-  -o "$build_dir/surface-smoke/vec-head.iota" 2>"$build_dir/surface-smoke/vec-head.err"
-grep -q 'assumed=0' "$build_dir/surface-smoke/vec-head.err" || {
-  cat "$build_dir/surface-smoke/vec-head.err"; echo "FAIL surface vec-head emit-iota assumed!=0"; exit 1
+  DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
+    --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
+    --hi-dir "$build_dir/iota-emit/hi" \
+    --entry certBadApp --mode total --format bin --eval --expect false \
+    -o "$build_dir/iota-emit/certBadApp.iotabin" 2> "$build_dir/iota-emit/certBadApp.err"
+  grep -q 'assumed=0' "$build_dir/iota-emit/certBadApp.err" || {
+    cat "$build_dir/iota-emit/certBadApp.err"
+    echo "FAIL emit-iota.sh certBadApp must have assumed=0"
+    exit 1
+  }
+  expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
+    env DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
+  echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
 }
-DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-  --ohs "$build_dir/surface-smoke/plus-tag.ohs" --entry main --mode total --eval --expect false --mutate \
-  -o "$build_dir/surface-smoke/plus-tag.iota" 2>"$build_dir/surface-smoke/plus-tag.err"
-grep -q 'assumed=0' "$build_dir/surface-smoke/plus-tag.err" || {
-  cat "$build_dir/surface-smoke/plus-tag.err"; echo "FAIL surface plus-tag emit-iota assumed!=0"; exit 1
+
+check_surface_smoke() {
+  local demo surf_chk surf_comb
+  rm -rf "$build_dir/surface-smoke"
+  mkdir -p "$build_dir/surface-smoke"
+  for demo in bool-not plus-tag vec-head vec-tail newtype-age retained-cmp sysf-id; do
+    "$build_dir/dhcore-surface" --demo "$demo" -o "$build_dir/surface-smoke/$demo.ohs" >/dev/null
+    surf_chk=$("$build_dir/dhcore-check" "$build_dir/surface-smoke/$demo.ohs" both) || { echo "$surf_chk"; exit 1; }
+    grep -q '0 failed, 0 outside the subset' <<<"$surf_chk" || {
+      echo "$surf_chk"; echo "FAIL dhcore-check on surface demo $demo"; exit 1
+    }
+    grep -q '0 accepted' <<<"$surf_chk" || {
+      echo "$surf_chk"; echo "FAIL dhcore-check mutate on surface demo $demo"; exit 1
+    }
+  done
+  surf_comb=$("$build_dir/dhcore-comb" --entry main --format comb "$build_dir/surface-smoke/vec-head.ohs") || { echo "$surf_comb"; exit 1; }
+  grep -q '^v8\.4' <<<"$surf_comb" || { echo "$surf_comb"; echo "FAIL dhcore-comb v8.4 on surface vec-head"; exit 1; }
+  DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --ohs "$build_dir/surface-smoke/vec-head.ohs" --entry main --mode halt --eval --expect true --mutate \
+    -o "$build_dir/surface-smoke/vec-head.iota" 2>"$build_dir/surface-smoke/vec-head.err"
+  grep -q 'assumed=0' "$build_dir/surface-smoke/vec-head.err" || {
+    cat "$build_dir/surface-smoke/vec-head.err"; echo "FAIL surface vec-head emit-iota assumed!=0"; exit 1
+  }
+  DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --ohs "$build_dir/surface-smoke/plus-tag.ohs" --entry main --mode total --eval --expect false --mutate \
+    -o "$build_dir/surface-smoke/plus-tag.iota" 2>"$build_dir/surface-smoke/plus-tag.err"
+  grep -q 'assumed=0' "$build_dir/surface-smoke/plus-tag.err" || {
+    cat "$build_dir/surface-smoke/plus-tag.err"; echo "FAIL surface plus-tag emit-iota assumed!=0"; exit 1
+  }
 }
-# Option 2: real .dhs files through BOTH Path A (GHC-free verified -> .ohs -> dhcore-check -> dhcore-comb -> eval.c/Iota)
-# and Path B (--emit-hs -> real dependent-ghc typecheck + run + dhcore-export -> dhcore-check).
-for spec in \
-  "BoolNot:bool:true:A" \
-  "PlusTag:bool:false:K" \
-  "VecHead:bool:true:A" \
-  "VecTail:bool:true:A" \
-  "RetainedCmp:bool:true:A" \
-  "NewtypeAge:nat:SZ:" \
-  "SysFId:fun::"; do
+
+check_surface_dhs_one() {
+  local spec=$1
+  local dhs_name dhs_kind dhs_expect dhs_mhs dhs_dir dhs_file ohs_file hs_file
+  local dhs_chk got_mhs iota_mode nat_comb ghc_chk drv_hs got_ghc
   IFS=':' read -r dhs_name dhs_kind dhs_expect dhs_mhs <<<"$spec"
+  dhs_dir="$build_dir/surface-dhs/$dhs_name"
+  mkdir -p "$dhs_dir/hi"
   dhs_file="$ROOT/examples/surface/$dhs_name.dhs"
-  ohs_file="$build_dir/surface-dhs/$dhs_name.ohs"
-  hs_file="$build_dir/surface-dhs/Diff$dhs_name.hs"
+  ohs_file="$dhs_dir/$dhs_name.ohs"
+  hs_file="$dhs_dir/Diff$dhs_name.hs"
 
   # Path A: GHC-free verified kernel parser + elaborator -> .ohs -> dhcore-check both.
   "$build_dir/dhcore-surface" "$dhs_file" -o "$ohs_file" >/dev/null
@@ -1940,9 +1670,9 @@ for spec in \
   }
   if [[ "$dhs_kind" == "bool" ]]; then
     "$build_dir/dhcore-comb" --verified --entry main --format comb-print \
-      -o "$build_dir/surface-dhs/$dhs_name.verified.comb" "$ohs_file"
+      -o "$dhs_dir/$dhs_name.verified.comb" "$ohs_file"
     if [[ -x "$build_dir/comb-check/mhseval" ]]; then
-      got_mhs=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/surface-dhs/$dhs_name.verified.comb" -RTS)
+      got_mhs=$("$build_dir/comb-check/mhseval" +RTS -r"$dhs_dir/$dhs_name.verified.comb" -RTS)
       if [[ "$got_mhs" != "$dhs_mhs" ]]; then
         echo "FAIL external MicroHs eval.c on $dhs_name.dhs: got $got_mhs expected $dhs_mhs"
         exit 1
@@ -1954,9 +1684,9 @@ for spec in \
     fi
     DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
       --ohs "$ohs_file" --entry main --mode "$iota_mode" --eval --expect "$dhs_expect" \
-      -o "$build_dir/surface-dhs/$dhs_name.iota" 2>"$build_dir/surface-dhs/$dhs_name.iota.err"
-    grep -q 'assumed=0' "$build_dir/surface-dhs/$dhs_name.iota.err" || {
-      cat "$build_dir/surface-dhs/$dhs_name.iota.err"
+      -o "$dhs_dir/$dhs_name.iota" 2>"$dhs_dir/$dhs_name.iota.err"
+    grep -q 'assumed=0' "$dhs_dir/$dhs_name.iota.err" || {
+      cat "$dhs_dir/$dhs_name.iota.err"
       echo "FAIL emit-iota.sh on $dhs_name.dhs: assumed!=0"
       exit 1
     }
@@ -1970,15 +1700,15 @@ for spec in \
   # Path B: --emit-hs -> real dependent-ghc typecheck + core-lint + dhcore-export -> dhcore-check + runtime agreement.
   "$build_dir/dhcore-surface" --emit-hs "$dhs_file" --module "Diff$dhs_name" --entry surfaceMain -o "$hs_file" >/dev/null
   "$GHC" -package-env=- -c -O0 -dcore-lint -dstg-lint -Werror=incomplete-patterns -v0 \
-    -outputdir "$build_dir/surface-dhs/hi" "$hs_file"
-  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-dhs/hi" 0 \
-    "$hs_file" "$build_dir/surface-dhs/Diff$dhs_name.ghc.ohs" >/dev/null
-  ghc_chk=$("$build_dir/dhcore-check" "$build_dir/surface-dhs/Diff$dhs_name.ghc.ohs" plain) || { echo "$ghc_chk"; exit 1; }
+    -outputdir "$dhs_dir/hi" "$hs_file"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$dhs_dir/hi" 0 \
+    "$hs_file" "$dhs_dir/Diff$dhs_name.ghc.ohs" >/dev/null
+  ghc_chk=$("$build_dir/dhcore-check" "$dhs_dir/Diff$dhs_name.ghc.ohs" plain) || { echo "$ghc_chk"; exit 1; }
   grep -q '0 failed, 0 outside the subset' <<<"$ghc_chk" || {
     echo "$ghc_chk"; echo "FAIL dhcore-check on GHC-compiled Diff$dhs_name.hs"; exit 1
   }
   if [[ "$dhs_kind" == "bool" || "$dhs_kind" == "nat" ]]; then
-    drv_hs="$build_dir/surface-dhs/Run$dhs_name.hs"
+    drv_hs="$dhs_dir/Run$dhs_name.hs"
     if [[ "$dhs_kind" == "bool" ]]; then
       cat >"$drv_hs" <<EOF
 module Main (main) where
@@ -1994,55 +1724,599 @@ main :: IO ()
 main = putStrLn (case M.surfaceMain of { M.S M.Z -> "SZ"; _ -> "OTHER" })
 EOF
     fi
-    "$GHC" -package-env=- --make -O0 -v0 -i"$build_dir/surface-dhs" -outputdir "$build_dir/surface-dhs/hi" \
-      "$drv_hs" -o "$build_dir/surface-dhs/run-$dhs_name"
-    got_ghc=$("$build_dir/surface-dhs/run-$dhs_name")
+    "$GHC" -package-env=- --make -O0 -v0 -i"$dhs_dir" -outputdir "$dhs_dir/hi" \
+      "$drv_hs" -o "$dhs_dir/run-$dhs_name"
+    got_ghc=$("$dhs_dir/run-$dhs_name")
     if [[ "$got_ghc" != "$dhs_expect" ]]; then
       echo "FAIL differential GHC runtime mismatch on $dhs_name.dhs: got $got_ghc expected $dhs_expect"
       exit 1
     fi
   fi
-done
+}
 
-# Negative .dhs controls must be rejected by BOTH dhcore-surface and real dependent-ghc (--emit-hs).
-for neg_name in BadIllTyped BadBranch; do
-  neg_file="$ROOT/examples/surface/$neg_name.dhs"
-  if "$build_dir/dhcore-surface" "$neg_file" -o "$build_dir/surface-dhs/$neg_name.ohs" \
-    >"$build_dir/surface-dhs/$neg_name.surf.log" 2>&1; then
-    cat "$build_dir/surface-dhs/$neg_name.surf.log"
-    echo "FAIL dhcore-surface accepted negative control $neg_name.dhs"
+check_surface_dhs_neg() {
+  local neg_name neg_dir neg_file
+  for neg_name in BadIllTyped BadBranch; do
+    neg_dir="$build_dir/surface-dhs/neg-$neg_name"
+    mkdir -p "$neg_dir/hi"
+    neg_file="$ROOT/examples/surface/$neg_name.dhs"
+    if "$build_dir/dhcore-surface" "$neg_file" -o "$neg_dir/$neg_name.ohs" \
+      >"$neg_dir/$neg_name.surf.log" 2>&1; then
+      cat "$neg_dir/$neg_name.surf.log"
+      echo "FAIL dhcore-surface accepted negative control $neg_name.dhs"
+      exit 1
+    fi
+    "$build_dir/dhcore-surface" --emit-hs "$neg_file" --module "Diff$neg_name" --entry surfaceMain \
+      -o "$neg_dir/Diff$neg_name.hs" >/dev/null
+    if "$GHC" -package-env=- -c -O0 -Werror=incomplete-patterns -v0 -outputdir "$neg_dir/hi" \
+      "$neg_dir/Diff$neg_name.hs" >"$neg_dir/$neg_name.ghc.log" 2>&1; then
+      echo "FAIL real dependent-ghc accepted negative control $neg_name.dhs"
+      exit 1
+    fi
+  done
+}
+
+check_one_negative() {
+  local neg=$1
+  local expect out
+  expect=$(awk '/^-- EXPECT-ERROR:/{print $3; exit}' "$neg")
+  if out=$("$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$neg" 2>&1); then
+    echo "FAIL $(basename "$neg"): compiled, expected $expect"
+    rm -f "$build_dir/O0/$(basename "${neg%.hs}")."{hi,o,dyn_o,gbc}
+    exit 1
+  elif ! grep -q "$expect" <<<"$out"; then
+    echo "FAIL $(basename "$neg"): wrong diagnostic, expected $expect"
+    echo "$out"
+    exit 1
+  else
+    echo "PASS $(basename "$neg"): rejected with $expect"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Wave 2 check functions (depend on ohs-link/DepLink{Up,Down}.ohs from Wave 1)
+# ---------------------------------------------------------------------------
+
+check_ohs_pin() {
+  local pin_checked swap_out abi_down valonly_out pin_top
+  echo "=== named .ohs ABI stability (reordering, opaque edits, SlotVal vs SlotEq, 3-module chain) ==="
+  mkdir -p "$build_dir/ohs-pin/src-abi" "$build_dir/ohs-pin/src-trans" "$build_dir/ohs-pin/src-val" "$build_dir/ohs-pin/src-swap1" "$build_dir/ohs-pin/src-swap2"
+  # 1. A checked copy of DepLinkUp preserves all named tables and ABI hashes.
+  "$build_dir/dhcore-check" --no-eval --write-checked "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
+    "$build_dir/ohs-link/DepLinkUp.ohs" >/dev/null
+  pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
+    "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$pin_checked"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$pin_checked" || {
+    echo "$pin_checked"; echo "FAIL DepLinkDown.ohs with a checked upstream"; exit 1;
+  }
+  # 2. Reordering/swapping two upstream bindings of the same type succeeds without re-exporting downstream.
+  cat >"$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapUp (Nat (..), a, b) where
+data Nat = Z | S Nat
+a :: Nat
+a = Z
+b :: Nat
+b = S Z
+EOF
+  cat >"$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapUp (Nat (..), a, b) where
+data Nat = Z | S Nat
+b :: Nat
+b = S Z
+a :: Nat
+a = Z
+EOF
+  cat >"$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapDown (c) where
+import AbiSwapUp (Nat (..), b)
+c :: Nat
+c = S b
+EOF
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
+    "$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp1.ohs"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/AbiSwapUp1.ohs" -I "$build_dir/ohs-pin/src-swap1" \
+    "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
+    "$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" "$build_dir/ohs-pin/AbiSwapDown.ohs"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap2-out" 0 \
+    "$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp2.ohs"
+  swap_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/AbiSwapUp2.ohs" \
+    "$build_dir/ohs-pin/AbiSwapDown.ohs" plain) || { echo "$swap_out"; exit 1; }
+  grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$swap_out" &&
+    grep -Eq 'c = ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero Zero \[\] \[\] \[\] \[\] \[\]\]\]' <<<"$swap_out" || {
+    echo "$swap_out"; echo "FAIL AbiSwapDown.c must still evaluate to S (S Z) after swapping AbiSwapUp.a and AbiSwapUp.b"; exit 1;
+  }
+  # 3. Adding an unrelated datatype + binding and editing an opaque (OhsVerified) body in DepLinkUp
+  #    succeeds without re-exporting DepLinkDown.ohs.
+  sed -e 's/^    plusZeroR,$/    plusZeroR, Extra (..), extraVal,/' \
+      -e 's/^idNat n = n$/idNat Z = Z\nidNat (S n) = S n/' \
+    "$ROOT/importer/examples/DepLinkUp.hs" >"$build_dir/ohs-pin/src-abi/DepLinkUp.hs"
+  cat >>"$build_dir/ohs-pin/src-abi/DepLinkUp.hs" <<'EOF'
+
+data Extra = ExtraA | ExtraB
+
+extraVal :: Extra
+extraVal = ExtraA
+EOF
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/abi-out" 0 \
+    "$build_dir/ohs-pin/src-abi/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.abi.ohs"
+  abi_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.abi.ohs" \
+    "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$abi_down"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$abi_down" &&
+    grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$abi_down" &&
+    grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$abi_down" || {
+    echo "$abi_down"; echo "FAIL DepLinkDown.ohs must stay ABI-compatible across unrelated additions and opaque body edit"; exit 1;
+  }
+  # 4. Editing transparent DepLinkUp.plus fails SlotEq consumer (DepLinkDown) with ABI hash mismatch,
+  #    but succeeds for a SlotVal-only consumer (DepValOnly) without re-exporting!
+  cat >"$build_dir/ohs-pin/src-val/DepValOnly.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module DepValOnly (addOne, addOneZero) where
+import DepLinkUp (Nat (..), plus)
+addOne :: Nat -> Nat
+addOne n = plus (S Z) n
+addOneZero :: Nat
+addOneZero = addOne Z
+EOF
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$ROOT/importer/examples" \
+    "$ohs_libdir" "$build_dir/ohs-pin/val-out" 0 \
+    "$build_dir/ohs-pin/src-val/DepValOnly.hs" "$build_dir/ohs-pin/DepValOnly.ohs"
+  cat >"$build_dir/ohs-pin/src-trans/DepLinkUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeOperators #-}
+module DepLinkUp (
+    Nat (..),
+    Vec (..),
+    Tag (..),
+    plus (..),
+    idNat,
+    headV,
+    tailV,
+    replicateV,
+    appendV,
+    tag,
+    retag,
+    plusZeroR,
+) where
+import Data.Kind (Type)
+import Data.Type.Equality ((:~:) (..))
+data Nat = Z | S Nat
+plus :: Nat -> Nat -> Nat
+plus Z m = m
+plus (S Z) m = S m
+plus (S (S n)) m = S (S (plus n m))
+idNat :: Nat -> Nat
+idNat n = n
+data Vec (a :: Type) (n :: Nat) where
+    VNil :: Vec a Z
+    VCons :: a -> Vec a n -> Vec a (S n)
+headV :: Vec a (S n) -> a
+headV (VCons x _) = x
+tailV :: Vec a (S n) -> Vec a n
+tailV (VCons _ xs) = xs
+replicateV :: forall a. foreach (n :: Nat) -> a -> Vec a n
+replicateV Z _ = VNil
+replicateV (S m) x = VCons x (replicateV m x)
+appendV :: Vec a n -> Vec a m -> Vec a (plus n m)
+appendV VNil ys = ys
+appendV (VCons x VNil) ys = VCons x ys
+appendV (VCons x (VCons y xs)) ys = VCons x (VCons y (appendV xs ys))
+data Tag (n :: Nat) = MkTag Bool
+tag :: foreach (n :: Nat) -> Tag n
+tag Z = MkTag True
+tag (S _) = MkTag False
+retag :: forall (n :: Nat). Tag n -> Bool
+retag (MkTag b) = b
+plusZeroR :: foreach (n :: Nat) -> plus n Z :~: n
+plusZeroR Z = Refl
+plusZeroR (S Z) = Refl
+plusZeroR (S (S m)) = case plusZeroR m of
+    Refl -> Refl
+EOF
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/trans-out" 0 \
+    "$build_dir/ohs-pin/src-trans/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.trans.ohs"
+  expect_ohs_reject "$build_dir/ohs-pin/stale-down.log" 'ABI hash mismatch' \
+    "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
+    "$build_dir/ohs-link/DepLinkDown.ohs"
+  valonly_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
+    "$build_dir/ohs-pin/DepValOnly.ohs" both) || { echo "$valonly_out"; exit 1; }
+  grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$valonly_out" || {
+    echo "$valonly_out"; echo "FAIL DepValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent body edit"; exit 1;
+  }
+  # 5. The 3-module chain DepLinkUp -> DepLinkDown -> DepLinkTop (DepLinkTop.ohs
+  #    is exported in Wave 0 so ohs-pin, ohs-bundle, and comb-check run in parallel).
+  pin_top=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" both) || { echo "$pin_top"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$pin_top" &&
+    grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$pin_top" &&
+    grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$pin_top" || {
+    echo "$pin_top"; echo "FAIL 3-module chain DepLinkTop.hs"; exit 1;
+  }
+  expect_ohs_reject "$build_dir/ohs-pin/missing-up.log" 'missing imported .ohs dependency: DepLinkUp' \
+    "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs"
+  expect_ohs_reject "$build_dir/ohs-pin/stale-top.log" 'ABI hash mismatch' \
+    "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
+    --dep "$build_dir/ohs-link/DepLinkDown.ohs" "$build_dir/ohs-pin/DepLinkTop.ohs"
+  expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'ABI hash mismatch' \
+    "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
+  echo "PASS named .ohs ABI stability: swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, checked upstream, 3-module chain"
+}
+
+check_ohs_guard_and_import_dep() {
+  local stale_out guard_out import_down recheck_down stale_import
+  echo "=== stale --dep artifacts and upstream unfoldings (upstream source newer than its .ohs) ==="
+  mkdir -p "$build_dir/ohs-guard/src" "$build_dir/ohs-guard/src-b"
+  sed 's/^    plusZeroR,$/    plusZeroR, double (..),/' "$ROOT/importer/examples/DepLinkUp.hs" \
+    >"$build_dir/ohs-guard/src/DepLinkUp.hs"
+  cat >>"$build_dir/ohs-guard/src/DepLinkUp.hs" <<'EOF'
+
+double :: Nat -> Nat
+double Z = Z
+double (S n) = S (S (double n))
+EOF
+  grep -q 'double (..),$' "$build_dir/ohs-guard/src/DepLinkUp.hs" || {
+    echo "FAIL could not add double to the copy of DepLinkUp"; exit 1;
+  }
+  if stale_out=$("$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
+    "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale-stale.ohs" 2>&1); then
+    echo "$stale_out"; echo "FAIL dhcore-export accepted a --dep artifact without a row for double"; exit 1;
+  fi
+  grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_out" || {
+    echo "$stale_out"; echo "FAIL dhcore-export must name double as an exported Id without a row"; exit 1;
+  }
+  echo "PASS stale --dep artifacts: an exported Id without a row stops the export"
+  sed 's/^double :: Nat -> Nat$/double :: Nat -> Bool/; s/^double Z = Z$/double Z = True/; s/^double (S n) = S (S (double n))$/double (S n) = double n/' \
+    "$build_dir/ohs-guard/src/DepLinkUp.hs" >"$build_dir/ohs-guard/src-b/DepLinkUp.hs"
+  grep -q '^double :: Nat -> Bool$' "$build_dir/ohs-guard/src-b/DepLinkUp.hs" || {
+    echo "FAIL could not change the type of double in the second copy of DepLinkUp"; exit 1;
+  }
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-guard/b-out" 0 \
+    "$build_dir/ohs-guard/src-b/DepLinkUp.hs" "$build_dir/ohs-guard/DepLinkUp-b.ohs"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" -I "$build_dir/ohs-guard/src" \
+    "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale.ohs"
+  guard_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" \
+    "$build_dir/ohs-guard/DepLinkStale.ohs" both) || { echo "$guard_out"; exit 1; }
+  grep -q '^0 checked, 0 failed, 3 outside the subset' <<<"$guard_out" &&
+    [ "$(grep -c '^SKIP .*: free or imported variable: double$' <<<"$guard_out")" -eq 3 ] || {
+    echo "$guard_out"; echo "FAIL DepLinkStale.ohs: a use of double must not copy its .hi unfolding"; exit 1;
+  }
+  echo "PASS upstream unfoldings: each use of double, whose row in DepLinkUp-b.ohs has another type, is outside the subset"
+
+  echo "=== dhcore-import-dep --dep ==="
+  mkdir -p "$build_dir/ohs-import-dep"
+  import_down=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --emit-ohs "$build_dir/ohs-import-dep/DepLinkDown.import.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-import-dep/import-out" 0 "$ROOT/importer/examples/DepLinkDown.hs" both) || {
+    echo "$import_down"; exit 1;
+  }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$import_down" &&
+    grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$import_down" &&
+    grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$import_down" || {
+    echo "$import_down"; echo "FAIL dhcore-import-dep --dep DepLinkUp.ohs on DepLinkDown.hs"; exit 1;
+  }
+  recheck_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    "$build_dir/ohs-import-dep/DepLinkDown.import.ohs" plain) || { echo "$recheck_down"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$recheck_down" || {
+    echo "$recheck_down"; echo "FAIL dhcore-check --dep on the .ohs of dhcore-import-dep"; exit 1;
+  }
+  if stale_import=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
+    "$ohs_libdir" "$build_dir/ohs-guard/import-out" 0 "$ROOT/importer/examples/DepLinkStale.hs" 2>&1); then
+    echo "$stale_import"; echo "FAIL dhcore-import-dep accepted a --dep artifact without a row for double"; exit 1;
+  fi
+  grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_import" || {
+    echo "$stale_import"; echo "FAIL dhcore-import-dep must name double as an exported Id without a row"; exit 1;
+  }
+  echo "PASS dhcore-import-dep --dep: DepLinkDown checks against DepLinkUp.ohs, its .ohs checks, and a stale artifact stops it"
+}
+
+check_ohs_group() {
+  local group_out
+  echo "=== a --dep group whose member types mention an upstream transparent row ==="
+  mkdir -p "$build_dir/ohs-group"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    "$ohs_libdir" "$build_dir/ohs-group/o0-out" 0 \
+    "$ROOT/importer/examples/DepLinkGroup.hs" "$build_dir/ohs-group/DepLinkGroup.ohs"
+  group_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    "$build_dir/ohs-group/DepLinkGroup.ohs" both) || { echo "$group_out"; exit 1; }
+  grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
+    grep -q '^7 changed bindings rejected, 0 accepted' <<<"$group_out" &&
+    grep -q '^OK   afterE ' <<<"$group_out" || {
+    echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
+  }
+  echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
+}
+
+# ---------------------------------------------------------------------------
+# Wave 3 check functions (depend on Wave 1 + ohs-pin/DepLinkTop.ohs from Wave 2)
+# ---------------------------------------------------------------------------
+
+check_comb() {
+  local comb_tag_eval comb_link_eval comb_ver_v84 comb_ver_tag
+  local comb_ver_false_halt comb_ver_false_tot comb_ver_true_halt comb_ver_true_tot comb_ver_bits
+  local mhs_false mhs_true mhs_tag
+  echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
+  mkdir -p "$build_dir/comb-check"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/comb-check/deptag-out" 0 \
+    "$ROOT/importer/examples/DepTag.hs" "$build_dir/comb-check/DepTag.ohs"
+  "$build_dir/test-comb" --ohs "$build_dir/comb-check/DepTag.ohs" deepTwo
+  comb_tag_eval=$("$build_dir/dhcore-comb" --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_tag_eval"; exit 1; }
+  grep -q 'status:    AGREE' <<<"$comb_tag_eval" || {
+    echo "$comb_tag_eval"; echo "FAIL dhcore-comb eval DepTag.deepTwo"; exit 1;
+  }
+  comb_link_eval=$("$build_dir/dhcore-comb" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --entry evalCrossModule --format eval "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_link_eval"; exit 1; }
+  grep -q 'status:    AGREE' <<<"$comb_link_eval" || {
+    echo "$comb_link_eval"; echo "FAIL dhcore-comb multi-module DepLinkDown.evalCrossModule"; exit 1;
+  }
+  if "$build_dir/dhcore-comb" --format eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/comb-check/tampered.log" 2>&1; then
+    cat "$build_dir/comb-check/tampered.log"
+    echo "FAIL dhcore-comb accepted tampered .ohs"
     exit 1
   fi
-  "$build_dir/dhcore-surface" --emit-hs "$neg_file" --module "Diff$neg_name" --entry surfaceMain \
-    -o "$build_dir/surface-dhs/Diff$neg_name.hs" >/dev/null
-  if "$GHC" -package-env=- -c -O0 -Werror=incomplete-patterns -v0 -outputdir "$build_dir/surface-dhs/hi" \
-    "$build_dir/surface-dhs/Diff$neg_name.hs" >"$build_dir/surface-dhs/$neg_name.ghc.log" 2>&1; then
-    echo "FAIL real dependent-ghc accepted negative control $neg_name.dhs"
+  comb_ver_v84=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format comb "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_v84"; exit 1; }
+  grep -q '^v8\.4$' <<<"$comb_ver_v84" || {
+    echo "$comb_ver_v84"; echo "FAIL dhcore-comb --verified --format comb DepTag.deepTwo"; exit 1;
+  }
+  "$build_dir/dhcore-comb" --verified --entry deepTwo --format comb-print \
+    -o "$build_dir/comb-check/deepTwo.verified.comb" "$build_dir/comb-check/DepTag.ohs"
+  grep -q 'IO\.print ' "$build_dir/comb-check/deepTwo.verified.comb" || {
+    cat "$build_dir/comb-check/deepTwo.verified.comb"; echo "FAIL dhcore-comb --verified --format comb-print DepTag.deepTwo"; exit 1;
+  }
+  comb_ver_tag=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_tag"; exit 1; }
+  grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_tag" &&
+    grep -q 'status:    AGREE' <<<"$comb_ver_tag" || {
+    echo "$comb_ver_tag"; echo "FAIL dhcore-comb --verified eval DepTag.deepTwo"; exit 1;
+  }
+  comb_ver_false_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --entry evalCrossModule --format eval --wrap halt "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_halt"; exit 1; }
+  grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_false_halt" &&
+    grep -q 'iotaWrap:  halt -> diverged as expected' <<<"$comb_ver_false_halt" &&
+    grep -q 'status:    AGREE' <<<"$comb_ver_false_halt" || {
+    echo "$comb_ver_false_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkDown.evalCrossModule"; exit 1;
+  }
+  comb_ver_false_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --entry evalCrossModule --format eval --wrap total "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_tot"; exit 1; }
+  grep -q 'iotaWrap:  total -> K ' <<<"$comb_ver_false_tot" &&
+    grep -q 'status:    AGREE' <<<"$comb_ver_false_tot" || {
+    echo "$comb_ver_false_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkDown.evalCrossModule"; exit 1;
+  }
+  comb_ver_true_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap halt \
+    "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_halt"; exit 1; }
+  grep -q 'iotaWrap:  halt -> ι ' <<<"$comb_ver_true_halt" &&
+    grep -q 'status:    AGREE' <<<"$comb_ver_true_halt" || {
+    echo "$comb_ver_true_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkTop.topBoxHead"; exit 1;
+  }
+  comb_ver_true_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap total \
+    "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_tot"; exit 1; }
+  grep -q 'iotaWrap:  total -> ι ' <<<"$comb_ver_true_tot" &&
+    grep -q 'status:    AGREE' <<<"$comb_ver_true_tot" || {
+    echo "$comb_ver_true_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkTop.topBoxHead"; exit 1;
+  }
+  comb_ver_bits=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format iota --wrap halt \
+    "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_bits"; exit 1; }
+  grep -Eq '^[01]+$' <<<"$comb_ver_bits" || {
+    echo "$comb_ver_bits"; echo "FAIL dhcore-comb --verified --format iota --wrap halt bit-code"; exit 1;
+  }
+  if "$build_dir/dhcore-comb" --verified --entry caller --format comb \
+    "$build_dir/ohs-assump/OpaqueDependency.ohs" >"$build_dir/comb-check/assumed.log" 2>&1; then
+    cat "$build_dir/comb-check/assumed.log"
+    echo "FAIL dhcore-comb --verified accepted assumed .ohs environment"
     exit 1
   fi
-done
-echo "PASS Surface Dependent Haskell (.dhs -> .ohs -> dhcore-check -> dhcore-comb/eval.c/Iota + --emit-hs differential GHC check)"
+  grep -q 'assumption-free' "$build_dir/comb-check/assumed.log" || {
+    cat "$build_dir/comb-check/assumed.log"
+    echo "FAIL dhcore-comb --verified gave unexpected error on assumed .ohs"
+    exit 1
+  }
+  if [[ -x "$build_dir/comb-check/mhseval" ]]; then
+    "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+      --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \
+      "$build_dir/ohs-link/DepLinkDown.ohs"
+    "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+      --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format comb-print \
+      -o "$build_dir/comb-check/topBoxHead.verified.comb" "$build_dir/ohs-pin/DepLinkTop.ohs"
+    mhs_false=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/evalCrossModule.verified.comb" -RTS)
+    mhs_true=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/topBoxHead.verified.comb" -RTS)
+    mhs_tag=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/deepTwo.verified.comb" -RTS)
+    if [[ "$mhs_false" != "K" || "$mhs_true" != "A" || "$mhs_tag" != "(U A)" ]]; then
+      echo "FAIL external MicroHs eval.c mismatch: false=$mhs_false true=$mhs_true tag=$mhs_tag"
+      exit 1
+    fi
+    echo "PASS external MicroHs eval.c validation (evalCrossModule=$mhs_false, topBoxHead=$mhs_true, deepTwo=$mhs_tag)"
+  fi
+  echo "PASS MicroHs combinator and Iota compilation, verified --verified/--wrap pipeline, 1-rule eval, and multi-module closure"
+}
 
-echo "=== Lossless .ohs <-> .dhs (--from-ohs) and real bundle --emit-hs GHC checks ==="
-rm -rf "$build_dir/surface-rt"
-mkdir -p "$build_dir/surface-rt/hi" "$build_dir/surface-rt/reinf"
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
-  "$ROOT/importer/examples/DepVec.hs" "$build_dir/surface-rt/DepVec.ohs" >/dev/null
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
-  "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/surface-rt/FamilyWitnesses.ohs" >/dev/null
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
-  "$ROOT/importer/examples/DepSlotTm.hs" "$build_dir/surface-rt/DepSlotTm.ohs" >/dev/null
+check_ohs_bundle() {
+  local auto_top_I auto_top_i comb_auto_top auto_exp_chk auto_imp_chk sub_slash sub_dot
+  local full_info shaken_info full_decls shaken_decls full_binds shaken_binds
+  local bundle_chk bundle_comb opaque_bundle_chk bundle_opaque clean_info
+  echo "=== -I/-i search-path auto-discovery and standalone closed .ohs bundling ==="
+  mkdir -p "$build_dir/ohs-bundle/src/Sub" "$build_dir/ohs-bundle/dir-slash/Sub" "$build_dir/ohs-bundle/dir-dot"
+  # 1. Zero --dep flags on DepLinkTop via -I and -i in dhcore-check and dhcore-comb.
+  #    ohs-pin checks full evaluation of DepLinkTop.ohs and step 4 below checks
+  #    full evaluation of DepLinkTop.bundle.ohs; keep -I discovery --no-eval.
+  auto_top_I=$("$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_I"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_I" || {
+    echo "$auto_top_I"; echo "FAIL dhcore-check -I DepLinkTop.ohs"; exit 1;
+  }
+  auto_top_i=$("$build_dir/dhcore-check" --no-eval -i "$build_dir/ohs-link" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_i"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_i" || {
+    echo "$auto_top_i"; echo "FAIL dhcore-check -i DepLinkTop.ohs"; exit 1;
+  }
+  comb_auto_top=$("$build_dir/dhcore-comb" -I "$build_dir/ohs-link" \
+    --entry topEval --format eval "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_auto_top"; exit 1; }
+  grep -q 'status:    AGREE' <<<"$comb_auto_top" || {
+    echo "$comb_auto_top"; echo "FAIL dhcore-comb -I DepLinkTop.ohs"; exit 1;
+  }
+  # 2. Transitive -I discovery from a single direct --dep in dhcore-export and dhcore-import-dep.
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
+    "$ohs_libdir" "$build_dir/ohs-bundle/exp-out" 0 \
+    "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-bundle/DepLinkTop.auto.ohs"
+  auto_exp_chk=$("$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    "$build_dir/ohs-bundle/DepLinkTop.auto.ohs" plain) || { echo "$auto_exp_chk"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_exp_chk" || {
+    echo "$auto_exp_chk"; echo "FAIL dhcore-export transitive -I discovery"; exit 1;
+  }
+  auto_imp_chk=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
+    "$ohs_libdir" "$build_dir/ohs-bundle/imp-out" 0 \
+    "$ROOT/importer/examples/DepLinkTop.hs") || { echo "$auto_imp_chk"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_imp_chk" || {
+    echo "$auto_imp_chk"; echo "FAIL dhcore-import-dep transitive -I discovery"; exit 1;
+  }
+  # 3. Hierarchical module discovery (<Mod/Name>.ohs and <Mod.Name>.ohs) + ambiguity rejection.
+  cat >"$build_dir/ohs-bundle/src/Sub/Leaf.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module Sub.Leaf (Bit (..), flipBit) where
+data Bit = B0 | B1
+flipBit :: Bit -> Bit
+flipBit B0 = B1
+flipBit B1 = B0
+EOF
+  cat >"$build_dir/ohs-bundle/src/Sub/User.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module Sub.User (usedBit) where
+import Sub.Leaf (Bit (..), flipBit)
+usedBit :: Bit
+usedBit = flipBit B0
+EOF
+  "$build_dir/dhcore-export" -I "$build_dir/ohs-bundle/src" \
+    "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
+    "$build_dir/ohs-bundle/src/Sub/Leaf.hs" "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs"
+  cp "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" "$build_dir/ohs-bundle/dir-dot/Sub.Leaf.ohs"
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" \
+    -I "$build_dir/ohs-bundle/src" \
+    "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
+    "$build_dir/ohs-bundle/src/Sub/User.hs" "$build_dir/ohs-bundle/Sub.User.ohs"
+  sub_slash=$("$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" \
+    "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_slash"; exit 1; }
+  grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_slash" || {
+    echo "$sub_slash"; echo "FAIL hierarchical slashed Sub/Leaf.ohs discovery"; exit 1;
+  }
+  sub_dot=$("$build_dir/dhcore-check" -i "$build_dir/ohs-bundle/dir-dot" \
+    "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_dot"; exit 1; }
+  grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_dot" || {
+    echo "$sub_dot"; echo "FAIL hierarchical dotted Sub.Leaf.ohs discovery"; exit 1;
+  }
+  expect_ohs_reject "$build_dir/ohs-bundle/ambiguous.log" 'ambiguous .ohs dependency for Sub.Leaf' \
+    "$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" -I "$build_dir/ohs-bundle/dir-dot" \
+    "$build_dir/ohs-bundle/Sub.User.ohs" plain
+  # 4. Standalone closed .ohs bundling with --entry tree-shaking on DepLinkTop.
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    --bundle "$build_dir/ohs-bundle/DepLinkTop.full.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    --entry topEval --bundle "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
+  full_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.full.ohs")
+  shaken_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs")
+  full_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$full_info")
+  shaken_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$shaken_info")
+  full_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$full_info")
+  shaken_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$shaken_info")
+  if [[ -z "$full_decls" || -z "$shaken_decls" || "$shaken_decls" -ge "$full_decls" || "$shaken_binds" -ge "$full_binds" ]] ||
+     ! grep -q 'checked=True' <<<"$shaken_info" ||
+     ! grep -q '(0 imports,' <<<"$shaken_info" ||
+     ! grep -q '0 global imports$' <<<"$shaken_info" ||
+     grep -q '^imports:' <<<"$shaken_info"; then
+    echo "full: $full_info"
+    echo "shaken: $shaken_info"
+    echo "FAIL DepLinkTop.bundle.ohs must be closed, checked=True, and strictly smaller than full closure"
+    exit 1
+  fi
+  bundle_chk=$("$build_dir/dhcore-check" "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" plain) || { echo "$bundle_chk"; exit 1; }
+  grep -q ', 0 failed, 0 outside the subset' <<<"$bundle_chk" &&
+    grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$bundle_chk" || {
+    echo "$bundle_chk"; echo "FAIL standalone dhcore-check DepLinkTop.bundle.ohs"; exit 1;
+  }
+  bundle_comb=$("$build_dir/dhcore-comb" --entry topEval --format eval "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs") || { echo "$bundle_comb"; exit 1; }
+  grep -q 'status:    AGREE' <<<"$bundle_comb" || {
+    echo "$bundle_comb"; echo "FAIL standalone dhcore-comb DepLinkTop.bundle.ohs"; exit 1;
+  }
+  # Reject unknown --entry, mutate mode bundling, and tampered input before writing bundle.
+  expect_ohs_reject "$build_dir/ohs-bundle/unknown-entry.log" 'unknown --entry' \
+    "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    --entry noSuchBinding --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" plain
+  expect_ohs_reject "$build_dir/ohs-bundle/mutate-bundle.log" 'requires kernel verification' \
+    "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+    --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
+    "$build_dir/ohs-pin/DepLinkTop.ohs" mutate
+  rm -f "$build_dir/ohs-bundle/tampered-bundle.ohs"
+  if "$build_dir/dhcore-check" --no-eval --bundle "$build_dir/ohs-bundle/tampered-bundle.ohs" \
+    "$build_dir/ohs-check/tampered.ohs" plain >"$build_dir/ohs-bundle/tampered-bundle.log" 2>&1; then
+    cat "$build_dir/ohs-bundle/tampered-bundle.log"
+    echo "FAIL dhcore-check --bundle accepted tampered.ohs"
+    exit 1
+  fi
+  if [[ -e "$build_dir/ohs-bundle/tampered-bundle.ohs" ]]; then
+    echo "FAIL dhcore-check --bundle wrote output despite verification failure"
+    exit 1
+  fi
+  # 5. Bundling OpaqueDownstream preserves OhsAssumed and [assumes: ...] on OK lines.
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
+    --entry downTransitive --entry downClean \
+    --bundle "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" \
+    "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
+  opaque_bundle_chk=$("$build_dir/dhcore-check" --no-eval \
+    "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" plain) || { echo "$opaque_bundle_chk"; exit 1; }
+  bundle_opaque=$(sed -n 's/^OK   downTransitive :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$opaque_bundle_chk")
+  if [[ "$bundle_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
+     grep -q '^OK   downClean :: ' <<<"$opaque_bundle_chk" &&
+     ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$opaque_bundle_chk"; then
+    :
+  else
+    echo "$opaque_bundle_chk"
+    echo "FAIL OpaqueDownstream.bundle.ohs must preserve [assumes: OpaqueDependency.opaque@...] on downTransitive only"
+    exit 1
+  fi
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
+    --entry downClean \
+    --bundle "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs" \
+    "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
+  clean_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs")
+  grep -q '0 assumed, 0 skipped$' <<<"$clean_info" || {
+    echo "$clean_info"; echo "FAIL OpaqueClean.bundle.ohs should tree-shake away unreachable OpaqueDependency.opaque"; exit 1;
+  }
+  echo "PASS -I/-i auto-discovery, hierarchical paths, standalone closed bundling, tree-shaking, and assumption soundness"
+}
 
-for spec in \
-  "DepTag:$build_dir/comb-check/DepTag.ohs:RtDepTag:1" \
-  "DepVec:$build_dir/surface-rt/DepVec.ohs:RtDepVec:1" \
-  "FamilyWitnesses:$build_dir/surface-rt/FamilyWitnesses.ohs:RtFamilyWitnesses:1" \
-  "DepLinkTop.bundle:$build_dir/ohs-bundle/DepLinkTop.bundle.ohs:RtDepLinkTop:1" \
-  "OpaqueDownstream.bundle:$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs:RtOpaqueDownstream:1" \
-  "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0"; do
+export_surface_rt_one() {
+  local mod=$1
+  mkdir -p "$build_dir/surface-rt/hi-$mod"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi-$mod" 0 \
+    "$ROOT/importer/examples/$mod.hs" "$build_dir/surface-rt/$mod.ohs" >/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# Wave 4 check functions (depend on Wave 3 outputs)
+# ---------------------------------------------------------------------------
+
+check_surface_rt_one() {
+  local spec=$1
+  local rt_name rt_ohs rt_mod rt_reinf rt_dhs rt_out rt_chk rt_dir rt_hs
   IFS=':' read -r rt_name rt_ohs rt_mod rt_reinf <<<"$spec"
-  rt_dhs="$build_dir/surface-rt/$rt_name.dhs"
-  rt_out="$build_dir/surface-rt/$rt_name.rt.ohs"
+  rt_dir="$build_dir/surface-rt/case-$rt_mod"
+  mkdir -p "$rt_dir"
+  rt_dhs="$rt_dir/$rt_name.dhs"
+  rt_out="$rt_dir/$rt_name.rt.ohs"
   "$build_dir/dhcore-surface" --from-ohs "$rt_ohs" -o "$rt_dhs" >/dev/null
   "$build_dir/dhcore-surface" "$rt_dhs" -o "$rt_out" >/dev/null
   rt_chk=$("$build_dir/dhcore-check" --no-eval "$rt_out" plain) || { echo "$rt_chk"; exit 1; }
@@ -2058,7 +2332,7 @@ for spec in \
     }
   fi
   if [[ "$rt_reinf" == "1" ]]; then
-    rt_hs="$build_dir/surface-rt/reinf/$rt_mod.hs"
+    rt_hs="$rt_dir/$rt_mod.hs"
     "$build_dir/dhcore-surface" --emit-hs "$rt_dhs" --module "$rt_mod" -o "$rt_hs" >/dev/null
     if [[ "$rt_name" == "OpaqueDownstream.bundle" ]]; then
       grep -q '^-- ASSUMED: RtOpaqueDownstream\.' "$rt_hs" &&
@@ -2067,73 +2341,206 @@ for spec in \
       }
     fi
     "$GHC" -package-env=- -c -O0 -dcore-lint -dstg-lint -v0 \
-      -outputdir "$build_dir/surface-rt/reinf" "$rt_hs"
+      -outputdir "$rt_dir" "$rt_hs"
   fi
+}
+
+check_surface_rt_misc() {
+  local entry_rt_chk
+  # --from-ohs --entry appends main = <entry>; and round-trips to a checked .ohs with main.
+  "$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
+    --entry topEval -o "$build_dir/surface-rt/DepLinkTop.entry.dhs" >/dev/null
+  "$build_dir/dhcore-surface" "$build_dir/surface-rt/DepLinkTop.entry.dhs" \
+    -o "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" >/dev/null
+  entry_rt_chk=$("$build_dir/dhcore-check" "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" plain) || { echo "$entry_rt_chk"; exit 1; }
+  grep -q ', 0 failed, 0 outside the subset' <<<"$entry_rt_chk" &&
+    grep -Eq 'main = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$entry_rt_chk" || {
+    echo "$entry_rt_chk"; echo "FAIL --from-ohs --entry topEval round-trip"; exit 1
+  }
+  # --from-ohs rejects non-standalone .ohs files with unresolved imports.
+  expect_ohs_reject "$build_dir/surface-rt/non-standalone.log" 'requires a standalone or bundled .ohs artifact' \
+    "$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-pin/DepLinkTop.ohs" -o "$build_dir/surface-rt/should-not-exist.dhs"
+}
+
+# ---------------------------------------------------------------------------
+# Wave 0: Prerequisite .ohs artifacts (parallel, ~5-10s) so ohs-pin,
+#         ohs-bundle, comb-check, and all examples overlap in Wave 1.
+# ---------------------------------------------------------------------------
+t_w0_start=$SECONDS
+rm -rf "$build_dir/surface-dhs" "$build_dir/surface-rt"
+mkdir -p "$build_dir/surface-dhs" "$build_dir/surface-rt" "$build_dir/ohs-pin"
+
+echo "=== parallel wave 0: prerequisite .ohs artifacts ==="
+batch_init "$WORK/wave0" "$TEST_JOBS"
+batch_add "ohs-decoupled" check_ohs_decoupled
+batch_add "ohs-link" check_ohs_link
+batch_add "ohs-assump" check_ohs_assump
+batch_wait
+
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-pin/top-out" 0 \
+  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/DepLinkTop.ohs"
+t_w0=$((SECONDS - t_w0_start))
+
+# ---------------------------------------------------------------------------
+# Wave 1: All independent examples, raw probes, .ohs suites, combinator/Iota
+#         checks, surface frontend checks, and negative controls (parallel).
+# ---------------------------------------------------------------------------
+t_w1_start=$SECONDS
+echo "=== parallel wave 1: examples, .ohs suites, combinators, surface frontend, and negative controls (jobs=$TEST_JOBS) ==="
+batch_init "$WORK/wave1" "$TEST_JOBS"
+# Submit the longest-running checks first so they overlap from T=0.
+batch_add "ohs-pin" check_ohs_pin
+batch_add "DepIndexAlias" check_dep_index_alias
+batch_add "DepInlineHelperAxiom" check_dep_inline_helper_axiom
+for lvl in $(ex_opts 0 1 2); do
+  batch_add "DepDepFunCo-O$lvl" check_dep_depfun_opt "$lvl"
 done
+batch_add "ohs-bundle" check_ohs_bundle
+batch_add "ohs-forma-O0" check_ohs_forma_opt 0
+batch_add "ohs-forma-O2" check_ohs_forma_opt 2
+batch_add "ohs-even-O0" check_ohs_even_opt 0
+batch_add "ohs-even-O2" check_ohs_even_opt 2
+batch_add "ohs-withheld-O0" check_ohs_withheld_opt 0
+batch_add "ohs-withheld-O2" check_ohs_withheld_opt 2
+batch_add "ohs-guard-import-dep" check_ohs_guard_and_import_dep
+batch_add "ohs-group" check_ohs_group
+batch_add "comb-check" check_comb
+batch_add "surface-rt-export-DepVec" export_surface_rt_one DepVec
+batch_add "surface-rt-export-FamilyWitnesses" export_surface_rt_one FamilyWitnesses
+batch_add "surface-rt-export-DepSlotTm" export_surface_rt_one DepSlotTm
+batch_add "raw-checks" check_raw_checks
+batch_add "iota-emit" check_iota_emit
+batch_add "surface-smoke" check_surface_smoke
+for spec in \
+  "BoolNot:bool:true:A" \
+  "PlusTag:bool:false:K" \
+  "VecHead:bool:true:A" \
+  "VecTail:bool:true:A" \
+  "RetainedCmp:bool:true:A" \
+  "NewtypeAge:nat:SZ:" \
+  "SysFId:fun::"; do
+  IFS=':' read -r dhs_name _ _ _ <<<"$spec"
+  batch_add "surface-dhs-$dhs_name" check_surface_dhs_one "$spec"
+done
+batch_add "surface-dhs-neg" check_surface_dhs_neg
+batch_add "DepNewtype" check_dep_newtype
+batch_add "DepClass" check_dep_class
+batch_add "DepHigherKind" check_dep_higher_kind
+batch_add "DepEq" check_dep_eq
+batch_add "DepHO" check_dep_ho
+batch_add "DepParamIdx" check_dep_param_idx
+batch_add "DepTeleKind" check_dep_tele_kind
+batch_add "DepSlotTm" check_dep_slottm
+batch_add "DepHEq" check_dep_heq
+batch_add "DepExistsDiscard" check_dep_exists_discard
+batch_add "DepExistsLibrary" check_dep_exists_library
+batch_add "DepPrimitive" check_dep_primitive
+batch_add "DepPrimitiveIndex" check_dep_primitive_index
+batch_add "DepWordIndex" check_dep_word_index
+batch_add "DepStrictPrimitive" check_strict_primitive
+batch_add "BigMagnitude" check_big_magnitude
+batch_add "FamilyWitnesses" check_family_witnesses
+batch_add "DepRepBinders" check_dep_rep_binders
+batch_add "SourceCoherence" check_source_coherence
+batch_add "DepPlus" check_dep_plus
+batch_add "DepVec" check_dep_vec
+batch_add "DepTag" check_dep_tag
+batch_add "DepLazy" check_dep_lazy
+batch_add "DepTele" check_dep_tele
+batch_add "DepReject" check_dep_reject
+batch_add "DepInstCo" check_dep_instco
+batch_add "DepExists" check_dep_exists
+batch_add "DepFunctionWitness" check_dep_function_witness
+batch_add "DepObservedCase" check_dep_observed_case
+batch_add "DepExistsBoolCallback" check_dep_exists_bool_callback
+batch_add "DepExistsPolymorphic" check_dep_exists_polymorphic
+batch_add "DepExistsKindClients" check_dep_exists_kind_clients
+batch_add "DepExistsLocalKind" check_dep_exists_local_kind
+batch_add "DepExistsIndexConsumer" check_dep_exists_index_consumer
+batch_add "NestedIndexCase" check_nested_index_case
+batch_add "IndexSelector" check_index_selector
+batch_add "DepFloating" check_dep_floating
+batch_add "DepGlobalTermVar" check_dep_global_term_var
+batch_add "DepMatchFlag" check_dep_match_flag
+batch_add "DepRetainedVisibility" check_dep_retained_visibility
+batch_add "DepMatchFlagApart" check_dep_match_flag_apart
+batch_add "DepScopedMethod" check_dep_scoped_method
+batch_add "DepPromotedGadt" check_dep_promoted_gadt
+batch_add "DepRetainedSubCast" check_dep_retained_subcast
+batch_add "DepOutside" check_dep_outside
+batch_add "DepUnliftedData" check_dep_unlifted
+batch_add "plain-demo" check_plain_demo
+batch_add "plain-outside" check_plain_outside
+batch_add "assumptions" check_assumptions
+for neg in "$ROOT/test/negative"/*.hs "$ROOT/test/negative-ct"/*.hs; do
+  batch_add "neg-$(basename "$neg" .hs)" check_one_negative "$neg"
+done
+batch_wait
 
-# --from-ohs --entry appends main = <entry>; and round-trips to a checked .ohs with main.
-"$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
-  --entry topEval -o "$build_dir/surface-rt/DepLinkTop.entry.dhs" >/dev/null
-"$build_dir/dhcore-surface" "$build_dir/surface-rt/DepLinkTop.entry.dhs" \
-  -o "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" >/dev/null
-entry_rt_chk=$("$build_dir/dhcore-check" "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" plain) || { echo "$entry_rt_chk"; exit 1; }
-grep -q ', 0 failed, 0 outside the subset' <<<"$entry_rt_chk" &&
-  grep -Eq 'main = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$entry_rt_chk" || {
-  echo "$entry_rt_chk"; echo "FAIL --from-ohs --entry topEval round-trip"; exit 1
-}
+echo "PASS DepDepFunCo.hs"
+echo "PASS a transparent group: L1 cross-module reductions at -O0 and -O2, false reduction rejected, and SlotEq vs SlotVal ABI stability"
+echo "PASS export withholding (11g) and -O2 CSE alias unfolding at -O0 and -O2"
+echo "PASS declarations over slots (Form A): local/cross-module, lazy EPS, Open Points 1 & 2a, and SlotVal/SlotEq/reorder ABI stability"
+echo "PASS Surface Dependent Haskell (.dhs -> .ohs -> dhcore-check -> dhcore-comb/eval.c/Iota + --emit-hs differential GHC check)"
+t_w1=$((SECONDS - t_w1_start))
 
-# --from-ohs rejects non-standalone .ohs files with unresolved imports.
-expect_ohs_reject "$build_dir/surface-rt/non-standalone.log" 'requires a standalone or bundled .ohs artifact' \
-  "$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-pin/DepLinkTop.ohs" -o "$build_dir/surface-rt/should-not-exist.dhs"
+# ---------------------------------------------------------------------------
+# Wave 2: Lossless .ohs <-> .dhs round-trips and --emit-hs GHC re-inference
+# ---------------------------------------------------------------------------
+t_w2_start=$SECONDS
+echo "=== Lossless .ohs <-> .dhs (--from-ohs) and real bundle --emit-hs GHC checks ==="
+batch_init "$WORK/wave2" "$TEST_JOBS"
+for spec in \
+  "DepTag:$build_dir/comb-check/DepTag.ohs:RtDepTag:1" \
+  "DepVec:$build_dir/surface-rt/DepVec.ohs:RtDepVec:1" \
+  "FamilyWitnesses:$build_dir/surface-rt/FamilyWitnesses.ohs:RtFamilyWitnesses:1" \
+  "DepLinkTop.bundle:$build_dir/ohs-bundle/DepLinkTop.bundle.ohs:RtDepLinkTop:1" \
+  "OpaqueDownstream.bundle:$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs:RtOpaqueDownstream:1" \
+  "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0"; do
+  IFS=':' read -r rt_name _ _ _ <<<"$spec"
+  batch_add "surface-rt-$rt_name" check_surface_rt_one "$spec"
+done
+batch_add "surface-rt-misc" check_surface_rt_misc
+batch_wait
 echo "PASS Lossless .ohs <-> .dhs round-trips (6 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
+t_w2=$((SECONDS - t_w2_start))
 
-
-echo "=== negative controls ==="
-fail=0
-# check_negative DIR: each module of DIR must fail with its EXPECT-ERROR code.
-# Reuses _build/O0 (-O0 -dynamic-too) so already-built kernel modules are never recompiled.
-check_negative() {
-  local dir=$1
-  local neg expect out
-  for neg in "$dir"/*.hs; do
-    expect=$(awk '/^-- EXPECT-ERROR:/{print $3; exit}' "$neg")
-    if out=$("$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$neg" 2>&1); then
-      echo "FAIL $(basename "$neg"): compiled, expected $expect"
-      rm -f "$build_dir/O0/$(basename "${neg%.hs}")."{hi,o,dyn_o,gbc}
-      fail=1
-    elif ! grep -q "$expect" <<<"$out"; then
-      echo "FAIL $(basename "$neg"): wrong diagnostic, expected $expect"
-      echo "$out"
-      fail=1
-    else
-      echo "PASS $(basename "$neg"): rejected with $expect"
-    fi
-  done
-}
-check_negative "$ROOT/test/negative"
-check_negative "$ROOT/test/negative-ct"
-
-if [[ "$fast_mode" -eq 0 && -d "$build_dir/O2/DHCore" ]]; then
+# ---------------------------------------------------------------------------
+# Exact TyVarTrap .hi audit (parallelized)
+# ---------------------------------------------------------------------------
+t_tyvar=0
+if [[ "$fast_mode" -eq 0 && "$has_O2" -eq 1 && -d "$build_dir/O2/DHCore" ]]; then
+  t_tyvar_start=$SECONDS
   echo "=== exact TyVarTrap .hi audit ==="
-  hits=0
-  for hi in $(find "$build_dir/O2/DHCore" -name '*.hi' | sort); do
-    out=$("$GHC" --show-iface "$hi" | grep -E 'forall.*::[[:space:]]*\([^)]*->' || true)
-    if [[ -n "$out" ]]; then
-      echo "TYVAR $hi: $out"
-      hits=$((hits + 1))
-    fi
-  done
-  if [[ "$hits" -ne 0 ]]; then
+  tyvar_hits="$WORK/tyvar-hits.log"
+  : >"$tyvar_hits"
+  find "$build_dir/O2/DHCore" -name '*.hi' | sort |
+    xargs -P "$TEST_JOBS" -I {} bash -c '
+      out=$("$1" --show-iface "$2" | grep -E "forall.*::[[:space:]]*\([^)]*->" || true)
+      if [[ -n "$out" ]]; then
+        printf "TYVAR %s: %s\n" "$2" "$out"
+      fi
+    ' _ "$GHC" {} >"$tyvar_hits"
+  if [[ -s "$tyvar_hits" ]]; then
+    cat "$tyvar_hits"
+    hits=$(wc -l <"$tyvar_hits")
     echo "FAIL TyVarTrap: $hits interface files with arrow-kinded quantified type variables"
     exit 1
   fi
   echo "PASS TyVarTrap: 0 hits"
+  t_tyvar=$((SECONDS - t_tyvar_start))
 fi
 
-if [[ "$fail" -ne 0 ]]; then
-  exit "$fail"
-fi
-
+# ---------------------------------------------------------------------------
+# Phase 5: Real-world self-hosting milestones
+# ---------------------------------------------------------------------------
+t_selfhost=0
 if [[ "$fast_mode" -eq 0 ]]; then
+  t_sh_start=$SECONDS
   "$ROOT/scripts/import-selfhost.sh"
+  t_selfhost=$((SECONDS - t_sh_start))
 fi
+
+t_total=$((SECONDS - t_start))
+echo "=== gate timings: total=${t_total}s (phase1=${t_p1}s tools=${t_tools}s wave0=${t_w0}s wave1=${t_w1}s wave2=${t_w2}s tyvar=${t_tyvar}s selfhost=${t_selfhost}s) ==="

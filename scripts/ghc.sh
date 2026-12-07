@@ -5,6 +5,7 @@
 #
 # Environment:
 #   DHCORE_BUILD_DIR  Build output root (default: _build in the checkout).
+#   DHCORE_JOBS       Parallelism for --make when -j is omitted (default: 8).
 #   DHCORE_PACKAGE_DB  Optional Cabal package database for the sibling libraries.
 #   DHCORE_GHC        Path to the Dependent Haskell ghc (default: ghc on PATH).
 #   DEPENDENT_BASE          Path to the dependent-base src/ directory (default:
@@ -35,13 +36,17 @@ for arg in "$@"; do
   esac
 done
 if [[ "$has_make" -eq 1 && "$has_j" -eq 0 ]]; then
-  jobs_flag=("-j${DHCORE_JOBS:-4}")
+  jobs_flag=("-j${DHCORE_JOBS:-8}")
 fi
 if [[ -n ${DHCORE_PACKAGE_DB:-} ]]; then
   dependencies=(-package-db "$DHCORE_PACKAGE_DB" -package dependent-base -package dependent-math -package dependent-transformers)
 else
   dependencies=(-i"$DEPENDENT_BASE" -i"$DEPENDENT_MATH" -i"$DEPENDENT_TRANSFORMERS")
 fi
+# Use -hidir/-odir/-gbcdir instead of -outputdir: -outputdir implies -stubdir,
+# which GHC hashes into IfaceCppOptions.ifaceCppIncludes and prevents warm
+# _build caches seeded from another worktree from hitting Self-Recomp.
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
   -i "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
-  -outputdir "$build_dir/$tag" "${jobs_flag[@]}" "$@"
+  -hidir "$build_dir/$tag" -odir "$build_dir/$tag" -gbcdir "$build_dir/$tag" \
+  "${jobs_flag[@]}" "$@"
