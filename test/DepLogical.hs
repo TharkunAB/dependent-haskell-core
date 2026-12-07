@@ -29,7 +29,7 @@ import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedCompleteResult (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (derivSize)
-import DHCore.Dep.Fresh (FreshTy (..), Neq (..), fEEMatch, fTyTArr, fTyTCon, fTyTPrim, fTyTTm, fTyVar)
+import DHCore.Dep.Fresh (FreshTy (..), FreshTyView (..), Neq (..), fEEMatch, fTyTArr, fTyTCon, fTyTPrim, fTyTTm, fTyVar, freshTyView)
 import DHCore.Dep.Logical (
     CanonicalData (..),
     CanonicalMatch (..),
@@ -103,8 +103,10 @@ import GHC.Tuple (Tuple2)
 
 -- | Local smart constructor for 'FreshTy' on 'TApp'.
 fTyTApp :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x (TApp a0 a1)
-fTyTApp (FreshTy a0 p0) (FreshTy a1 p1) =
-    FreshTy (TApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4)))
+fTyTApp fr0 fr1 = case freshTyView fr0 of
+    FreshTyView a0 p0 -> case freshTyView fr1 of
+        FreshTyView a1 p1 ->
+            FreshTy (TApp a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4)))
 
 -- | Small Peano indices @0@ through @10@ for non-dependent term construction.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10 :: Nat

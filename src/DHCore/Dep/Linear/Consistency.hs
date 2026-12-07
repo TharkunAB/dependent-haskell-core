@@ -86,7 +86,7 @@ import DHCore.Dep.Desc (FreshTm4 (..))
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
-import DHCore.Dep.Fresh (FreshTy (..), neqIrrefl)
+import DHCore.Dep.Fresh (FreshTyView (..), freshTyView, neqIrrefl)
 import DHCore.Dep.Linear.CallByNeed
 import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Linear.Preserve (uScaleZeroEq)
@@ -504,7 +504,8 @@ symSubMultBreaksLinearity subManyOne =
 -}
 linLetTermVarRejected :: LetTermVarOk MOne linLetTermVarBody -> Void
 linLetTermVarRejected (LTVMany subManyOne) = notManyLeOne subManyOne
-linLetTermVarRejected (LTVUnused (TUETApp _ (FreshTy _ (FrVar4 neq)))) = neqIrrefl neq
+linLetTermVarRejected (LTVUnused (TUETApp _ fr)) = case freshTyView fr of
+    FreshTyView _ (FrVar4 neq) -> neqIrrefl neq
 
 {- | Single-use refutation: a spent linear @RLet@ frame can never be dereferenced
 or forced at any demanded 'NeedCtx'.

@@ -573,6 +573,7 @@ fieldsOfSize (FieldsOfCons rest) = 1 + fieldsOfSize rest
 
 freshTySize :: FreshTy x t -> Int
 freshTySize (FreshTy _ p) = 1 + freshTm4Size p
+freshTySize (FreshTyFlag _ _ Refl) = 1
 
 lookupSize :: Lookup xs i x -> Int
 lookupSize LHere = 1
