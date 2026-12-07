@@ -28,6 +28,7 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
+import DHCore.Dep.Hilbert.EnumeratorSyntax (TheoryTag (..))
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
@@ -108,6 +109,15 @@ import DHCoreHost.Iota (
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCoreHost.Track2 (
+    Track2Metrics (..),
+    certSig,
+    folSearchExpr,
+    folSig,
+    hilbertSelfBootstrapBadExpr,
+    hilbertSelfBootstrapExpr,
+    measureTrack2Expr,
+ )
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import System.Environment (getArgs)
@@ -736,6 +746,94 @@ testBLCAndCertificates = do
     assert "LF cert report verifies id and beta" ("= True" `isInfixOf` formatLFCertReport "id" idTerm)
     putStrLn ("PASS BLC, one-point bases (BCI=" ++ show nBCI ++ "b, BCK=" ++ show nBCK ++ "b, BCIW=" ++ show nBCIW ++ "b), Hilbert, and LF checks")
 
+{- | Track 2 verification: closed Dependent Core FOL contradiction enumerators
+(Inconsistent live halting + PA / ZF Busy Beaver bounds) and self-bootstrapping
+Hilbert certificate checker lowered to .comb, BLC, BLC-opt, and Barker Iota.
+-}
+testTrack2FOLAndSelfBootstrap :: IO ()
+testTrack2FOLAndSelfBootstrap = do
+    let mInc = measureTrack2Expr "FOL-Inconsistent" folSig (folSearchExpr ThInconsistent)
+        mPA = measureTrack2Expr "FOL-PA" folSig (folSearchExpr ThPA)
+        mZF = measureTrack2Expr "FOL-ZF" folSig (folSearchExpr ThZF)
+        mBootOk = measureTrack2Expr "Hilbert-SelfBootstrap(id)" certSig hilbertSelfBootstrapExpr
+        mBootBad = measureTrack2Expr "Hilbert-SelfBootstrap(bad)" certSig hilbertSelfBootstrapBadExpr
+        reportMetrics m = do
+            assert (t2Label m ++ " kernel accepts") (t2Accepted m)
+            assert (t2Label m ++ " pure RTerm") (t2Pure m)
+            assert (t2Label m ++ " non-empty BLC/iota/comb") (t2BLCBits m > 0 && t2BLCOptBits m > 0 && t2IotaLeaves m > 0 && t2CombNodes m > 0)
+            putStrLn
+                ( "PASS Track2 "
+                    ++ t2Label m
+                    ++ " | BLC="
+                    ++ show (t2BLCBits m)
+                    ++ "b, BLC-opt="
+                    ++ show (t2BLCOptBits m)
+                    ++ "b, iota="
+                    ++ show (t2IotaLeaves m)
+                    ++ " leaves ("
+                    ++ show (t2IotaBits m)
+                    ++ "b), iota-halt="
+                    ++ show (t2IotaHaltLeaves m)
+                    ++ " leaves ("
+                    ++ show (t2IotaHaltBits m)
+                    ++ "b), mhs="
+                    ++ show (t2CombNodes m)
+                    ++ " nodes"
+                )
+    mapM_ reportMetrics [mInc, mPA, mZF, mBootOk, mBootBad]
+    -- Live execution check on halting Track 2 programs across RTerm, Comb, BLC, BLC-opt, and Iota!
+    let checkLiveBool label sig expr expectedBool checkIotaHalt = do
+            let rt = eraseTerm expr
+                fuelBLC = 5000000
+                fuelComb = 5000000
+                fuelIota = 20000000
+            rVal <- case evalRTerm (nat 500000) rt of
+                Nothing -> do
+                    hPutStrLn stderr ("FAIL (" ++ label ++ "): evalRTerm out of fuel")
+                    exitFailure
+                Just v -> pure v
+            let expectedRVal = if expectedBool then RCon (nat 1) (nat 1) [] [] else RCon (nat 1) Zero [] []
+            assert (label ++ " evalRTerm == expectedBool") (rVal == expectedRVal)
+            cmExpr <- assertRight (label ++ " compileRTerm") (compileRTerm sig rt)
+            let cm = CombModule "main" [("main", cmExpr)]
+            (mbComb, combSteps) <- assertRight (label ++ " readCombBool") (readCombBool fuelComb cm)
+            assert (label ++ " evalComb == expectedBool") (mbComb == Just expectedBool)
+            blcRaw <- assertRight (label ++ " rtermToBLC") (rtermToBLC sig rt)
+            blcOpt <- assertRight (label ++ " rtermToBLCOpt") (rtermToBLCOpt sig rt)
+            (mbRaw, rawSteps) <- assertRight (label ++ " readBLCBool raw") (readBLCBool fuelBLC blcRaw)
+            (mbOpt, optSteps) <- assertRight (label ++ " readBLCBool opt") (readBLCBool fuelBLC blcOpt)
+            assert (label ++ " BLC raw == expectedBool") (mbRaw == Just expectedBool)
+            assert (label ++ " BLC opt == expectedBool") (mbOpt == Just expectedBool)
+            iTerm <- assertRight (label ++ " compileIota") (fromKernelIotaTerm (compileIota sig expr))
+            (mbIota, iotaSteps) <- assertRight (label ++ " readIotaBool") (readIotaBool fuelIota iTerm)
+            assert (label ++ " evalIota == expectedBool") (mbIota == Just expectedBool)
+            haltMsg <-
+                if checkIotaHalt
+                    then do
+                        iHalt <- assertRight (label ++ " compileIotaHalt") (fromKernelIotaTerm (compileIotaHalt sig expr))
+                        haltRes <- assertRight (label ++ " evalIota halt") (evalIota fuelIota iHalt)
+                        assert (label ++ " wrapIotaHalt reduces to single leaf ι") (ierHead haltRes == "ι")
+                        pure (", ι-halt->ι (" ++ show (ierSteps haltRes) ++ " steps)")
+                    else pure ""
+            putStrLn
+                ( "PASS Track2 LIVE "
+                    ++ label
+                    ++ " == "
+                    ++ show expectedBool
+                    ++ " | comb="
+                    ++ show combSteps
+                    ++ " steps, BLC-raw="
+                    ++ show rawSteps
+                    ++ ", BLC-opt="
+                    ++ show optSteps
+                    ++ ", iota="
+                    ++ show iotaSteps
+                    ++ haltMsg
+                )
+    checkLiveBool "FOL-Inconsistent (halts at Cantor index 5)" folSig (folSearchExpr ThInconsistent) True True
+    checkLiveBool "Hilbert-SelfBootstrap (6-step SK proof of a0 -> a0)" certSig hilbertSelfBootstrapExpr True True
+    checkLiveBool "Hilbert-SelfBootstrap (invalid MP negative control)" certSig hilbertSelfBootstrapBadExpr False False
+
 -- ---------------------------------------------------------------------------
 -- Optional .ohs end-to-end differential tests (--ohs FILE.ohs ENTRY)
 -- ---------------------------------------------------------------------------
@@ -886,9 +984,10 @@ main = do
         Nothing
         Nothing
 
-    -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates
+    -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates + Track 2
     testProofToIota
     testBLCAndCertificates
+    testTrack2FOLAndSelfBootstrap
 
     -- Optional .ohs artifact checks
     when (not (null ohsCases)) $

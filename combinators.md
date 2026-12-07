@@ -623,6 +623,65 @@ GHC-free `TestComb` proof-to-combinator suite (`accepts` mini Core type-checker)
 | `proof-to-blc`: `accepts ((\x:Bool. x) True)` | `648` bits (`84` steps) | **`581` bits** (`75` steps) | `7,318 ι` (`14,635` bits, `15,222` steps) | `120` steps | **`25.2×` smaller (`203×` fewer steps)** |
 | `proof-to-blc`: `accepts (True True)` | `618` bits (`34` steps) | **`547` bits** (`29` steps) | `7,078 ι` (`14,155` bits, `5,704` steps) | `48` steps | **`25.9×` smaller (`197×` fewer steps)** |
 
+### 7.8 Track 2 — Cantor pairing, verified Busy Beaver bounds (`BB_BLC` / `BB_ι`), and self-bootstrapping Hilbert checker
+
+Three additional kernel modules (`DHCore.Dep.Hilbert.CantorSyntax`,
+`DHCore.Dep.Hilbert.Cantor`, `DHCore.Dep.Hilbert.EnumeratorSyntax`,
+`DHCore.Dep.Hilbert.Enumerator`) and the GHC-free host driver
+`importer/DHCoreHost/Track2.hs` connect the verified combinator backends
+directly to Gödel incompleteness, Busy Beaver consistency thresholds, and
+self-bootstrapping proof verification:
+
+1. **Division-free Cantor pairing and recursive syntax bijections (`Cantor.hs`):**
+   - `pair m n = triNum (m + n) + m` pairs natural numbers along antidiagonals.
+   - `unpair` advances one diagonal step per `Succ` without division or square
+     roots, proving both `unpairPair` and `pairUnpair` constructively.
+   - Strict bounding inequalities (`lePairL`, `lePairR`, `leUnpairL`,
+     `leUnpairR`) justify fuel-bounded two-sided bijections into `Nat` for
+     `BetaTree`, `Form`, and `List Nat` (`decodeEncode*` and `encodeDecode*`).
+2. **Verified Hilbert First-Order Logic contradiction enumerator for `PA` and `ZF` (`Enumerator.hs`):**
+   - Mechanizes classical Hilbert First-Order Logic (`FBot`, `FEq`, `FMem`,
+     `FImp`, `FAll`; logical schemes `K`, `S`, `DNE`, `UI`, `AllImp`, `AllVac`,
+     and equality axioms; rules `PMP` and `PGen`) for three theories:
+     * `ThInconsistent`: `{0 = 0, (0 = 0) -> Bot}` (compile-time witness
+       `inconsistentHaltsAt5 :: haltsAt ThInconsistent 5 :~: True = Refl`).
+     * `ThPA`: Peano Arithmetic (6 algebraic axioms plus the full first-order
+       induction scheme `paInductionSchema`).
+     * `ThZF`: Zermelo–Fraenkel Set Theory (Extensionality, Empty Set, Pairing,
+       Union, Power Set, Infinity, and Foundation plus the full Separation and
+       Replacement schemes).
+   - Proves two-way equivalence (`haltsAtSound` and `haltsAtComplete`):
+     `DerivesFOL th FBot` holds if and only if there exists `n :: Nat` with
+     `haltsAt th n == True`.
+   - `DHCoreHost.Track2.folSearchExpr` encodes the exact Cantor-dovetailing
+     search as a closed Dependent Core `Expr` certified by
+     `DHCore.Dep.Force.accepts` and `decidePureRTerm`, then lowers it through
+     `compileBLC`, `compileBLCOpt`, `compileMhs`, `compileIota`, and
+     `compileIotaHalt`. Assuming `Con(PA)` (resp. `Con(ZF)`), the compiled
+     search term does not halt, yet `PA` (resp. `ZF`) cannot prove its
+     non-halting by Gödel's Second Incompleteness Theorem.
+3. **Self-bootstrapping flat-step Hilbert checker (`DHCoreHost.Track2.hilbertSelfBootstrapExpr`):**
+   - Encodes the flat-step Hilbert checker (`checkHilbertCert`) as a closed,
+     kernel-certified Dependent Core program applied to a 6-step `{S, K}` +
+     `HSSubst` + `HSMP` DAG proof of `a0 -> a0` (plus a mismatched-MP negative
+     control).
+   - Lowers the certified checker directly into MicroHs `.comb`, Tromp `BLC` /
+     `BLC-opt`, Barker `ι`, and `wrapIotaHalt`, and executes it live across all
+     evaluators.
+
+#### Exact Track 2 measurements (`TestComb`)
+
+Every program below passes `DHCore.Dep.Force.accepts` and `decidePureRTerm`
+before lowering:
+
+| Closed Dependent Core Program | `BLC` (raw) | `BLC-opt` | Barker `ι` (raw leaves / bits) | Barker `ι` (`wrapIotaHalt` leaves / bits) | MicroHs `.comb` | Live execution (`RTerm` / `Comb` / `BLC-opt` / `ι` / `ι-halt`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `FOL-Inconsistent` (`{0=0, 0=0 -> Bot}`) | `9,834` bits | `9,838` bits | `108,617 ι` (`217,233`b) | `108,636 ι` (`217,271`b) | `5,625` nodes | Halts at Cantor index `5` -> `True` / `ι` (`1,182` / `752` / `70,142` steps) |
+| **`FOL-PA` (`BB(PA)` upper bound)** | `11,167` bits | **`11,128` bits** | `121,067 ι` (`242,133`b) | **`121,086 ι` (`242,171`b)** | `6,283` nodes | Halts iff `PA` is inconsistent (`21.8×` smaller in `BLC-opt` than `ι`) |
+| **`FOL-ZF` (`BB(ZF)` upper bound)** | `19,147` bits | **`19,119` bits** | `187,148 ι` (`374,295`b) | **`187,167 ι` (`374,333`b)** | `9,613` nodes | Halts iff `ZF` is inconsistent (`19.6×` smaller in `BLC-opt` than `ι`) |
+| `Hilbert-SelfBootstrap` (valid 6-step `a0 -> a0`) | `2,210` bits | **`2,100` bits** | `22,515 ι` (`45,029`b) | `22,534 ι` (`45,067`b) | `867` nodes | Live `True` / `ι` (`930` / `828` / `47,885` steps; `21.4×` smaller in `BLC-opt`) |
+| `Hilbert-SelfBootstrap` (invalid MP control) | `1,787` bits | **`1,700` bits** | `19,113 ι` (`38,225`b) | `19,132 ι` (`38,263`b) | `699` nodes | Live `False` (`150` / `94` / `18,755` steps) |
+
 ---
 
 ## 8. References
@@ -694,6 +753,21 @@ GHC-free `TestComb` proof-to-combinator suite (`accepts` mini Core type-checker)
     *Randomness and Complexity, From Leibniz to Chaitin*, World Scientific,
     237–260 (2008).
     [DOI: 10.1142/9789812770837_0014](https://doi.org/10.1142/9789812770837_0014)
+* **Cantor pairing, Gödel incompleteness, and Busy Beaver unprovability thresholds:**
+  * Georg Cantor, *"Ein Beitrag zur Mannigfaltigkeitslehre"*, Journal für die
+    reine und angewandte Mathematik 84, 242–258 (1878).
+  * Kurt Gödel, *"Über formal unentscheidbare Sätze der Principia Mathematica
+    und verwandter Systeme I"*, Monatshefte für Mathematik und Physik 38,
+    173–198 (1931).
+  * Tibor Radó, *"On Non-Computable Functions"*, Bell System Technical Journal
+    41(3), 877–884 (1962).
+    [DOI: 10.1002/j.1538-7305.1962.tb00480.x](https://doi.org/10.1002/j.1538-7305.1962.tb00480.x)
+  * Adam Yedidia and Scott Aaronson, *"A Relatively Small Turing Machine Whose
+    Behavior Is Independent of Set Theory"*, Complex Systems 25(4), 297–328
+    (2016). [arXiv:1605.04343](https://arxiv.org/abs/1605.04343)
+  * Stefan O'Rear, *"metamath-turing-machines: A 748-state Turing machine
+    independent of ZFC"* (2017).
+  * Johannes Riebel, *"The Undecidability of BB(745)"* (2023).
 * **Call-by-need semantics and adequacy:**
   * John Launchbury, *"A Natural Semantics for Lazy Evaluation"*,
     POPL 1993, 144–154.
