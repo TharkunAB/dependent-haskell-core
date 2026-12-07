@@ -86,6 +86,16 @@ module DepStatic (
     depEfixVoid (..),
     depNegNewtypeVoid (..),
     depNegDataVoid (..),
+    depLinearDupRejected,
+    depLinearDropRejected,
+    depLinearBranchDropRejected,
+    depLinearAbsurdDupRejected,
+    depLinearAbsurdUntouchedOk (..),
+    depLinearLazyManyAbsurdRejected,
+    depLinearSymBreaks,
+    depLinearLetTermVarRejected,
+    depLinearForEachOk (..),
+    depLinearSingleUseNeed (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..))
@@ -172,6 +182,42 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Linear (
+    ForEachLinearExpr,
+    LEntry (..),
+    LTy (..),
+    LetTermVarOk,
+    LinCon (..),
+    LinField (..),
+    LinTestSig,
+    Mult (..),
+    SingleUseTrace,
+    SubMult,
+    UsageOk,
+    absurdDupExpr (..),
+    absurdUntouchedExpr (..),
+    absurdUntouchedLinearOk,
+    absurdWithDupNotLinear,
+    branchDropExpr (..),
+    branchDropNotLinear,
+    dBool (..),
+    dEmpty (..),
+    dNat (..),
+    dPair (..),
+    dTag (..),
+    dUnit (..),
+    dropExpr (..),
+    dropNotLinear,
+    dupExpr (..),
+    dupNotLinear,
+    forEachLinearTermVarOk,
+    lazyManyAbsurdDropExpr (..),
+    lazyManyAbsurdDropNotLinear,
+    linLetTermVarBody (..),
+    linLetTermVarRejected,
+    singleUseLinearThunk,
+    symSubMultBreaksLinearity,
+ )
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Logical (
     EFixVoidExpr,
@@ -208,13 +254,14 @@ import DHCore.Dep.Surface.Comb (
  )
 import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
 import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), coerRepl (..), cohEvidence (..), instCo (..), lowerTy (..), shiftCo (..), shiftTy (..), substArgs (..), substCo (..), substKind (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.Tuple (Tuple2)
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
@@ -1287,3 +1334,51 @@ depNegNewtypeVoid = negNewtypeInhabitsVoid
 -- | Necessity counterexample 3 checked at compile time: a negative datatype inhabits @Void@ without 'EFix' or newtypes.
 depNegDataVoid :: HasType NegDataSig [] NegDataVoidExpr (TCon Zero)
 depNegDataVoid = negDataInhabitsVoid
+
+-- | Compile-time Slice 9f refutation: duplicating a @MOne@ variable is uninhabited.
+depLinearDupRejected :: UsageOk LinTestSig [] dupExpr (LArr MOne (LCon dNat) (LCon dPair)) [] -> Void
+depLinearDupRejected = dupNotLinear
+
+-- | Compile-time Slice 9f refutation: dropping a @MOne@ variable is uninhabited.
+depLinearDropRejected :: UsageOk LinTestSig [] dropExpr (LArr MOne (LCon dNat) (LCon dUnit)) [] -> Void
+depLinearDropRejected = dropNotLinear
+
+-- | Compile-time Slice 9f refutation: branch-asymmetric drop at @MOne@ is uninhabited.
+depLinearBranchDropRejected :: UsageOk LinTestSig [] branchDropExpr (LArr MOne (LCon dBool) (LArr MOne (LCon dNat) (LCon dNat))) [] -> Void
+depLinearBranchDropRejected = branchDropNotLinear
+
+-- | Compile-time Slice 9f refutation: empty case on a duplicated linear scrutinee is uninhabited.
+depLinearAbsurdDupRejected ::
+    UsageOk
+        LinTestSig
+        [LETerm (LArr MOne (LCon dPair) (LCon dEmpty))]
+        absurdDupExpr
+        (LArr MOne (LCon dNat) (LCon dNat))
+        delta ->
+    Void
+depLinearAbsurdDupRejected = absurdWithDupNotLinear
+
+-- | Compile-time Slice 9f witness: empty case absorbs an untouched linear variable.
+depLinearAbsurdUntouchedOk ::
+    UsageOk LinTestSig [] absurdUntouchedExpr (LArr MOne (LCon dEmpty) (LArr MOne (LCon dNat) (LCon dNat))) []
+depLinearAbsurdUntouchedOk = absurdUntouchedLinearOk
+
+-- | Compile-time Slice 9f refutation: @(\_ %Many -> MkUnit) EAbsurd@ cannot absorb a linear variable.
+depLinearLazyManyAbsurdRejected :: UsageOk LinTestSig [] lazyManyAbsurdDropExpr (LArr MOne (LCon dNat) (LCon dUnit)) [] -> Void
+depLinearLazyManyAbsurdRejected = lazyManyAbsurdDropNotLinear
+
+-- | Compile-time Slice 9f necessity: symmetry on 'SubMult' would make 'dupExpr' linear.
+depLinearSymBreaks :: SubMult MMany MOne -> UsageOk LinTestSig [] dupExpr (LArr MOne (LCon dNat) (LCon dPair)) []
+depLinearSymBreaks = symSubMultBreaksLinearity
+
+-- | Compile-time Slice 9f @CORE.md@ §3.2 refutation: linear 'ELet' cannot occur as @TermVarTy@.
+depLinearLetTermVarRejected :: LetTermVarOk MOne linLetTermVarBody -> Void
+depLinearLetTermVarRejected = linLetTermVarRejected
+
+-- | Compile-time Slice 9f witness: dependent @foreach (n %1 :: Nat) -> Tag n %1 -> LPair@.
+depLinearForEachOk :: UsageOk LinTestSig [] ForEachLinearExpr (LArr MOne (LCon dNat) (LArr MOne (LCon dTag) (LCon dPair))) []
+depLinearForEachOk = forEachLinearTermVarOk
+
+-- | Compile-time Slice 9f end-to-end call-by-need single-use trace.
+depLinearSingleUseNeed :: SingleUseTrace
+depLinearSingleUseNeed = singleUseLinearThunk
