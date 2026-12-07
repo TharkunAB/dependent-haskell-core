@@ -94,15 +94,15 @@ dup (+W)        ρ  (BCIW / IJ,  ≥ 1)  ───────▶   ι  (BCIWK /
 | `iota` (default) | `bciwk`, `sk` | Barker `ι` (`BCIWK` / `{S, K}`) + MicroHs `.comb` | Lowers verified `.ohs` closures; universal 1-combinator basis and 1-rule evaluator |
 | `blc` | — | Tromp BLC (25-bit `Y_Tromp`) | Lowers verified `.ohs` closures; direct de Bruijn bit stream with proved round-trip and call-by-need `evalBLC` |
 | `blc-opt` | — | Optimized Tromp BLC | Lowers verified `.ohs` closures; proved-sound dead/linear contraction (`optLamIter`) and duplicate hoisting (`hoistDup`) |
-| `zeta` | `bci` | Linear one-point `ζ = λf. f C B I` (`= 1`) | Lowers verified `.ohs` closures; fails closed outside linear `= 1` or on `Y_Tromp` |
-| `kappa` | `bck` | Affine one-point `κ = λf. f K* B C` (`≤ 1`) | Lowers verified `.ohs` closures; fails closed outside affine `≤ 1` or on `Y_Tromp` |
-| `rho` | `rosser`, `bciw`, `ij` | Rosser one-point `ρ = λf. f J I I` (`≥ 1`) | Lowers verified `.ohs` closures; fails closed on `K` weakening; accepts relevant `Y_Tromp` |
+| `zeta` | `bci` | Linear one-point `ζ = λf. f C B I` (`= 1`) | Lowers verified `.ohs` closures through verified `SubstructuralSyntax`; fails closed outside linear `= 1` |
+| `kappa` | `bck` | Affine one-point `κ = λf. f K* B C` (`≤ 1`) | Lowers verified `.ohs` closures through verified `SubstructuralSyntax`; fails closed outside affine `≤ 1` |
+| `rho` | `rosser`, `bciw`, `ij` | Rosser one-point `ρ = λf. f J I I` (`≥ 1`) | Lowers verified `.ohs` closures through verified `SubstructuralSyntax`; fails closed on `K` weakening; accepts relevant `Y_Tromp` |
 | `lf` | — | Flat DAG Edinburgh LF certificate + `reflectLFDagHasType` | Exports checked `.ohs` derivations, verifies bijective-base-2 round-trip, `checkLFDag`, and live reflection into `HasType` (fails closed outside the non-`CoStep` fragment) |
 | `auto-tier` | `resource` | Strongest substructural resource discipline | Selects the strongest valid tier (`ζ` → `κ` → `ρ` → `ι` / `BLC-opt`) |
 | `auto-size` | `smallest` | Smallest encoded bitstream | Compares actual encoded bit lengths across `blc-opt`, `blc-raw`, `iota`, `zeta`, `kappa`, `rho` and selects the smallest |
 | `auto` | — | Combined resource-tier and bit-size report | Reports both orthogonal axes (`selected-tier` and `selected-size`) plus per-binding tier classification |
 | `hilbert` | — | Propositional flat-step Hilbert / CD certificate | Verifies kernel propositional Hilbert/CD certificates (`Cert.hs`); Dependent Core proofs use `--cert=lf` |
-| `system-t` | — | Gödel System T (`S, K, Z, Succ, Rec`, no `Y`) | Classifies `.ohs` entries and runs the verified kernel System T evaluator; full `LogicalHasType -> SystemT` lowering is planned ([PLAN.md](PLAN.md) Slice 12a) |
+| `system-t` | — | Gödel System T (`S, K, Z, Succ, Rec`, no `Y`) | Recognizes and compiles checked `.ohs` derivations via verified `SystemTCompile` (Layer 1 `logical (EFix-free)` and Layer 2 `primrec (Nat TRec)`), reporting `evalSysT`, `sysTNormalizes`, and Barker `ι` bit size; fails closed outside the fragment |
 
 See [combinators.md](combinators.md) for normal-form proofs, exact bit-size comparisons (`BLC-opt` is `11×` to `41×` smaller than Barker `ι` on measured programs), self-bootstrapping `checkLFDag.blc` / `.iota` / `.comb` execution (`importer/examples/DepLFDagBoot.hs`, Section 7.8), packed binary bitstreams (`--format bin` for `.iota`, `.rho`, `.kappa`, `.zeta`, `.blc`), and the full bibliography.
 

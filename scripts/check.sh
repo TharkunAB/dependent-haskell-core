@@ -2076,6 +2076,8 @@ check_comb() {
   local comb_tag_eval comb_link_eval comb_ver_v84 comb_ver_tag
   local comb_ver_false_halt comb_ver_false_tot comb_ver_true_halt comb_ver_true_tot comb_ver_bits
   local comb_lf_tag comb_lf_deep comb_auto_tier comb_auto_size
+  local comb_syst_iszero comb_syst_tagtwo comb_syst_twiceone comb_syst_deep comb_syst_deeptwo
+  local comb_zeta_id comb_kappa_id comb_rho_id
   local mhs_false mhs_true mhs_tag
   echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
   mkdir -p "$build_dir/comb-check"
@@ -2182,6 +2184,72 @@ check_comb() {
     echo "FAIL dhcore-comb --cert=lf --format bin unexpectedly succeeded"
     exit 1
   fi
+  comb_syst_iszero=$("$build_dir/dhcore-comb" --cert=system-t --entry isZero "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_syst_iszero"; exit 1; }
+  grep -q 'DHCore\.Dep\.Hilbert\.SystemTCompile' <<<"$comb_syst_iszero" &&
+    grep -q 'mode:      logical (EFix-free)' <<<"$comb_syst_iszero" &&
+    grep -q 'evalSysT:  function (typed SN via HasSysT)' <<<"$comb_syst_iszero" || {
+    echo "$comb_syst_iszero"; echo "FAIL dhcore-comb --cert=system-t DepTag.isZero"; exit 1
+  }
+  comb_syst_tagtwo=$("$build_dir/dhcore-comb" --cert=system-t --entry tagTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_syst_tagtwo"; exit 1; }
+  grep -q 'mode:      logical (EFix-free)' <<<"$comb_syst_tagtwo" &&
+    grep -q 'evalSysT:  0 (evalSysT == sysTNormalizes HaltsNat' <<<"$comb_syst_tagtwo" &&
+    grep -q 'embedSystemTtoIota' <<<"$comb_syst_tagtwo" || {
+    echo "$comb_syst_tagtwo"; echo "FAIL dhcore-comb --cert=system-t DepTag.tagTwo"; exit 1
+  }
+  comb_syst_twiceone=$("$build_dir/dhcore-comb" --cert=system-t --entry twiceOne "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_syst_twiceone"; exit 1; }
+  grep -q 'mode:      logical (EFix-free)' <<<"$comb_syst_twiceone" &&
+    grep -q 'evalSysT:  0 (evalSysT == sysTNormalizes HaltsNat' <<<"$comb_syst_twiceone" || {
+    echo "$comb_syst_twiceone"; echo "FAIL dhcore-comb --cert=system-t DepTag.twiceOne"; exit 1
+  }
+  comb_syst_deep=$("$build_dir/dhcore-comb" --cert=system-t --entry deep "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_syst_deep"; exit 1; }
+  grep -q 'mode:      primrec (Nat TRec)' <<<"$comb_syst_deep" &&
+    grep -q 'evalSysT:  function (typed SN via HasSysT)' <<<"$comb_syst_deep" || {
+    echo "$comb_syst_deep"; echo "FAIL dhcore-comb --cert=system-t DepTag.deep"; exit 1
+  }
+  comb_syst_deeptwo=$("$build_dir/dhcore-comb" --cert=system-t --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_syst_deeptwo"; exit 1; }
+  grep -q 'mode:      primrec (Nat TRec)' <<<"$comb_syst_deeptwo" &&
+    grep -q 'evalSysT:  1 (evalSysT == sysTNormalizes HaltsNat' <<<"$comb_syst_deeptwo" &&
+    grep -q 'embedSystemTtoIota' <<<"$comb_syst_deeptwo" || {
+    echo "$comb_syst_deeptwo"; echo "FAIL dhcore-comb --cert=system-t DepTag.deepTwo"; exit 1
+  }
+  if "$build_dir/dhcore-comb" --cert=system-t --entry appendV "$build_dir/ohs-link/DepLinkUp.ohs" >"$build_dir/comb-check/syst-appendv.log" 2>&1; then
+    cat "$build_dir/comb-check/syst-appendv.log"
+    echo "FAIL dhcore-comb --cert=system-t accepted out-of-fragment DepLinkUp.appendV"
+    exit 1
+  fi
+  if "$build_dir/dhcore-comb" --cert=system-t --entry caller "$build_dir/ohs-assump/OpaqueDependency.ohs" >"$build_dir/comb-check/syst-assumed.log" 2>&1; then
+    cat "$build_dir/comb-check/syst-assumed.log"
+    echo "FAIL dhcore-comb --cert=system-t accepted assumed OpaqueDependency.ohs"
+    exit 1
+  fi
+  grep -q 'assumption-free' "$build_dir/comb-check/syst-assumed.log" || {
+    cat "$build_dir/comb-check/syst-assumed.log"
+    echo "FAIL dhcore-comb --cert=system-t gave unexpected error on assumed .ohs"
+    exit 1
+  }
+  if "$build_dir/dhcore-comb" --cert=system-t --format bin --entry tag "$build_dir/comb-check/DepTag.ohs" >"$build_dir/comb-check/syst-bin.log" 2>&1; then
+    cat "$build_dir/comb-check/syst-bin.log"
+    echo "FAIL dhcore-comb --cert=system-t --format bin unexpectedly succeeded"
+    exit 1
+  fi
+  comb_zeta_id=$("$build_dir/dhcore-comb" --cert=zeta --entry idNat "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_zeta_id"; exit 1; }
+  comb_kappa_id=$("$build_dir/dhcore-comb" --cert=kappa --entry idNat "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_kappa_id"; exit 1; }
+  comb_rho_id=$("$build_dir/dhcore-comb" --cert=rho --entry idNat "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_rho_id"; exit 1; }
+  grep -Eq '^[01]+$' <<<"$comb_zeta_id" &&
+    grep -Eq '^[01]+$' <<<"$comb_kappa_id" &&
+    grep -Eq '^[01]+$' <<<"$comb_rho_id" || {
+    echo "FAIL dhcore-comb --cert=zeta|kappa|rho DepLinkUp.idNat"; exit 1
+  }
+  if "$build_dir/dhcore-comb" --cert=zeta --entry deepTwo "$build_dir/comb-check/DepTag.ohs" >"$build_dir/comb-check/zeta-deep.log" 2>&1; then
+    cat "$build_dir/comb-check/zeta-deep.log"
+    echo "FAIL dhcore-comb --cert=zeta accepted recursive DepTag.deepTwo"
+    exit 1
+  fi
+  if "$build_dir/dhcore-comb" --cert=kappa --entry deepTwo "$build_dir/comb-check/DepTag.ohs" >"$build_dir/comb-check/kappa-deep.log" 2>&1; then
+    cat "$build_dir/comb-check/kappa-deep.log"
+    echo "FAIL dhcore-comb --cert=kappa accepted recursive DepTag.deepTwo"
+    exit 1
+  fi
   if [[ -x "$build_dir/comb-check/mhseval" ]]; then
     "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
       --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \
@@ -2264,6 +2332,11 @@ check_lfdag_boot() {
   grep -q 'selected-size: blc-opt' <<<"$boot_bits_auto" || {
     echo "$boot_bits_auto"; echo "FAIL checkLFDagBits --cert=auto must select blc-opt by size"; exit 1;
   }
+  if "$build_dir/dhcore-comb" --cert=system-t --entry checkLFDag "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" >"$build_dir/lfdag-boot/syst-checklfdag.log" 2>&1; then
+    cat "$build_dir/lfdag-boot/syst-checklfdag.log"
+    echo "FAIL dhcore-comb --cert=system-t accepted general recursive checkLFDag.bundle.ohs"
+    exit 1
+  fi
   boot_flags=(--only-boot)
   if [[ "$fast_mode" -eq 1 ]]; then
     boot_flags+=(--fast-boot)
