@@ -145,6 +145,9 @@ module DepStatic (
     depLogicalLinearNeedCompose,
     depSizedLinearNeedCompose,
     depSystemDELinearNeedCompose,
+    depSysTNormalizesRec (..),
+    depCompileSystemTType (..),
+    depCompileSystemTExtType (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidKCo (..))
@@ -235,9 +238,22 @@ import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
 import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import DHCore.Dep.Hilbert.BetaSyntax (BasisComb (..), BasisKind (..), CombName (..), basisCombTree (..), basisLeaf (..), combPTerm (..), expandBetaTree (..))
+import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
 import DHCore.Dep.Hilbert.Bracket (HasNDSK)
 import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, iotaIotaUntypable, kappaCRed, rhoWRed, zetaBRed)
 import DHCore.Dep.Hilbert.Syntax (Form (..))
+import DHCore.Dep.Hilbert.SystemT (HaltsNat, HasSysT (..))
+import DHCore.Dep.Hilbert.SystemTCompile (
+    CompiledIotaResult,
+    CompiledSysT,
+    SystemTExtFragment,
+    SystemTFragment,
+    compileSystemT,
+    compileSystemTExt,
+    compileSystemTExtToIota,
+    compileSystemTToIota,
+    sysTNormalizes,
+ )
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Linear (
     EraseUsageResult (..),
@@ -2011,3 +2027,37 @@ depSystemDELinearNeedCompose _ e _ deD nu0 =
             case needUsagePreserveStar (eraseToRTerm e) nu0 steps of
                 NeedStepResult d1 nu1 sub1 ->
                     MkLinearNeedNorm ans d1 steps isAns nu1 sub1
+
+-- | Compile-time fuel-free Tait operational strong normalization for a closed System T 'TRec' term.
+depSysTNormalizesRec ::
+    HaltsNat (BS.TApp (BS.TApp (BS.TApp BS.TRec BS.TZ) (BS.TApp BS.TK BS.TSucc)) (BS.TApp BS.TSucc BS.TZ))
+depSysTNormalizesRec =
+    sysTNormalizes
+        (BS.TApp (BS.TApp (BS.TApp BS.TRec BS.TZ) (BS.TApp BS.TK BS.TSucc)) (BS.TApp BS.TSucc BS.TZ))
+        ( HTApp
+            (Is BS.TNat)
+            ( HTApp
+                (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat)))
+                (HTApp (Is BS.TNat) (HTRec (Is BS.TNat)) HTZ)
+                (HTApp (Is (BS.TArr BS.TNat BS.TNat)) (HTK (Is (BS.TArr BS.TNat BS.TNat)) (Is BS.TNat)) HTSucc)
+            )
+            (HTApp (Is BS.TNat) HTSucc HTZ)
+        )
+
+-- | Compile-time type check of Layer-1 'compileSystemT' and 'compileSystemTToIota'.
+depCompileSystemTType ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalHasType sig [] L0 e ty ->
+    SystemTFragment sig [] e ty ->
+    Tuple2 (CompiledSysT sig e ty) (Maybe (CompiledIotaResult sig e ty))
+depCompileSystemTType sig e ty dl frag =
+    (compileSystemT sig e ty dl frag, compileSystemTToIota sig e ty dl frag)
+
+-- | Compile-time type check of Layer-2 'compileSystemTExt' and 'compileSystemTExtToIota'.
+depCompileSystemTExtType ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    HasType sig [] e ty ->
+    SystemTExtFragment sig [] e ty ->
+    Tuple2 (CompiledSysT sig e ty) (Maybe (CompiledIotaResult sig e ty))
+depCompileSystemTExtType sig e ty dh frag =
+    (compileSystemTExt sig e ty dh frag, compileSystemTExtToIota sig e ty dh frag)
