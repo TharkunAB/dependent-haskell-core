@@ -27,6 +27,9 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     -- * Open System T combinators and derived typing rules
     HasTOpen (..),
     hasTOpenType,
+    inspectVal,
+    dropZeroTOTyped,
+    substTODropZero,
     tIOpenTyped,
     absTOTyped,
     closeTOTyped,
@@ -34,6 +37,9 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     natToTOpenTyped,
     zeroOfTOTyped,
     recStepTOTyped,
+    appZOptTyped,
+    drop2ZTyped,
+    recStepOptTyped,
     tKConstOpen,
     tSKKOpen,
     tSArgZOpen,
@@ -67,6 +73,7 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     EnvTRel (..),
     lookupEnvTRel,
     tRelAbsTO,
+    tRelAppZOpt,
     fundTRelOpen,
     tRelCloseTO,
 
@@ -163,14 +170,30 @@ import DHCore.Dep.Hilbert.SystemTCompileSyntax (
     TIOpen,
     TOpen (..),
     absTO (..),
+    absTOApp (..),
+    absTOAppPick (..),
+    absTOAppVar (..),
+    absTOPick (..),
     absTOVar (..),
+    appZOpt (..),
+    appZOptApp (..),
     closeR (..),
     closeRAt (..),
     closeTO (..),
     descToTTy (..),
+    drop2ZPick1 (..),
+    drop2ZPick2 (..),
+    drop2ZTO (..),
+    dropZeroTO (..),
+    dropZeroTOApp (..),
+    dropZeroTOAppJust (..),
+    dropZeroTOVar (..),
     natToRCon (..),
     natToTOpen (..),
     nthTTerm (..),
+    recStepOptPick1 (..),
+    recStepOptPick2 (..),
+    recStepOptTO (..),
     recStepTO (..),
     shiftRTermN (..),
     substTO (..),
@@ -334,6 +357,53 @@ tSArgZOpen a c hf =
         )
         (tKConstOpen (Is a) HTOZ)
 
+-- | Inspect a retained value while preserving its type-level equality.
+inspectVal :: forall a. foreach (x :: a) -> Inspect x
+inspectVal x = Reveal x Refl
+
+-- | Type preservation for 'dropZeroTO' when de Bruijn variable @Zero@ is unused.
+dropZeroTOTyped ::
+    forall g a b.
+    foreach (o :: TOpen) (o' :: TOpen) ->
+    dropZeroTO o :~: Just o' ->
+    HasTOpen (a : g) o b ->
+    HasTOpen g o' b
+dropZeroTOTyped (TOVar Zero) _ eq _ = case eq of {}
+dropZeroTOTyped (TOVar (Succ _)) _ Refl (HTOVar ib (LThere l)) = HTOVar ib l
+dropZeroTOTyped TOS _ Refl (HTOS ix iy iz) = HTOS ix iy iz
+dropZeroTOTyped TOK _ Refl (HTOK ix iy) = HTOK ix iy
+dropZeroTOTyped TOZ _ Refl HTOZ = HTOZ
+dropZeroTOTyped TOSucc _ Refl HTOSucc = HTOSucc
+dropZeroTOTyped TORec _ Refl (HTORec ix) = HTORec ix
+dropZeroTOTyped (TOApp f e) _ eq (HTOApp ic ib hf he) =
+    case inspectVal (dropZeroTO f) of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just f') Refl ->
+            case inspectVal (dropZeroTO e) of
+                Reveal Nothing Refl -> case eq of {}
+                Reveal (Just e') Refl -> case eq of
+                    Refl -> HTOApp ic ib (dropZeroTOTyped f f' Refl hf) (dropZeroTOTyped e e' Refl he)
+
+-- | Build an @S af ae@ typing derivation for 'absTOTyped'.
+mkSTyped ::
+    Is (a :: TTy) ->
+    Is (c :: TTy) ->
+    Is (b :: TTy) ->
+    HasTOpen g af (TArr a (TArr c b)) ->
+    HasTOpen g ae (TArr a c) ->
+    HasTOpen g (TOApp (TOApp TOS af) ae) (TArr a b)
+mkSTyped ia@(Is a) ic@(Is c) ib@(Is b) haf hae =
+    HTOApp
+        (Is (TArr a c))
+        (Is (TArr a b))
+        ( HTOApp
+            (Is (TArr a (TArr c b)))
+            (Is (TArr (TArr a c) (TArr a b)))
+            (HTOS ia ic ib)
+            haf
+        )
+        hae
+
 -- | Typed bracket abstraction eliminating variable @Zero@ from an open System T term.
 absTOTyped ::
     forall g a b.
@@ -348,17 +418,25 @@ absTOTyped TOK ia (HTOK ix iy) = tKConstOpen ia (HTOK ix iy)
 absTOTyped TOZ ia HTOZ = tKConstOpen ia HTOZ
 absTOTyped TOSucc ia HTOSucc = tKConstOpen ia HTOSucc
 absTOTyped TORec ia (HTORec ix) = tKConstOpen ia (HTORec ix)
-absTOTyped (TOApp f e) ia@(Is a) (HTOApp ic@(Is c) ib@(Is b) hf he) =
-    HTOApp
-        (Is (TArr a c))
-        (Is (TArr a b))
-        ( HTOApp
-            (Is (TArr a (TArr c b)))
-            (Is (TArr (TArr a c) (TArr a b)))
-            (HTOS ia ic ib)
-            (absTOTyped f ia hf)
-        )
-        (absTOTyped e ia he)
+absTOTyped (TOApp f e) ia (HTOApp ic ib hf he) =
+    case inspectVal (dropZeroTO (TOApp f e)) of
+        Reveal (Just o') Refl ->
+            tKConstOpen ia (dropZeroTOTyped (TOApp f e) o' Refl (HTOApp ic ib hf he))
+        Reveal Nothing Refl ->
+            let sCase = mkSTyped ia ic ib (absTOTyped f ia hf) (absTOTyped e ia he)
+             in case e of
+                    TOVar n -> case n of
+                        Zero -> case inspectVal (dropZeroTO f) of
+                            Reveal (Just f') Refl -> case he of
+                                HTOVar _ LHere -> dropZeroTOTyped f f' Refl hf
+                            Reveal Nothing Refl -> sCase
+                        Succ _ -> sCase
+                    TOS -> sCase
+                    TOK -> sCase
+                    TOZ -> sCase
+                    TOSucc -> sCase
+                    TORec -> sCase
+                    TOApp _ _ -> sCase
 
 -- | Convert a closed 'HasTOpen' derivation into a closed 'HasSysT' derivation.
 closeTOTyped :: HasTOpen [] o ty -> HasSysT (closeTO o) ty
@@ -434,6 +512,69 @@ recStepTOTyped tRes hH =
             (Is (TArr TNat tRR))
             (HTOApp (Is (TArr TNat (TArr tRN tRR))) (Is (TArr (TArr TNat tRN) (TArr TNat tRR))) (HTOS (Is TNat) (Is tRN) (Is tRR)) h5)
             (HTOK (Is TNat) (Is tRes))
+
+-- | Typing derivation for 'appZOpt' collapsing @(K body) Z@ directly to @body@.
+appZOptTyped ::
+    forall g b.
+    foreach (o :: TOpen) ->
+    Is (b :: TTy) ->
+    HasTOpen g o (TArr TNat b) ->
+    HasTOpen g (appZOpt o) b
+appZOptTyped (TOApp f e) ib h@(HTOApp _ _ hf he) = case f of
+    TOK -> case hf of
+        HTOK _ _ -> he
+    TOVar _ -> HTOApp (Is TNat) ib h HTOZ
+    TOS -> HTOApp (Is TNat) ib h HTOZ
+    TOZ -> HTOApp (Is TNat) ib h HTOZ
+    TOSucc -> HTOApp (Is TNat) ib h HTOZ
+    TORec -> HTOApp (Is TNat) ib h HTOZ
+    TOApp _ _ -> HTOApp (Is TNat) ib h HTOZ
+appZOptTyped (TOVar _) ib h = HTOApp (Is TNat) ib h HTOZ
+appZOptTyped TOS ib h = HTOApp (Is TNat) ib h HTOZ
+appZOptTyped TOK ib h = HTOApp (Is TNat) ib h HTOZ
+appZOptTyped TOZ ib h = HTOApp (Is TNat) ib h HTOZ
+appZOptTyped TOSucc ib h = HTOApp (Is TNat) ib h HTOZ
+appZOptTyped TORec ib h = HTOApp (Is TNat) ib h HTOZ
+
+-- | Typing derivation for 'drop2ZTO' closing two dummy leading 'TNat' variables.
+drop2ZTyped ::
+    forall g b.
+    foreach (oZ :: TOpen) ->
+    Is (b :: TTy) ->
+    HasTOpen (TNat : TNat : g) oZ b ->
+    HasTOpen g (drop2ZTO oZ) b
+drop2ZTyped oZ ib@(Is b) hZ =
+    let fallback =
+            HTOApp
+                (Is TNat)
+                ib
+                (HTOApp (Is TNat) (Is (TArr TNat b)) (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ)) HTOZ)
+                HTOZ
+     in case inspectVal (dropZeroTO oZ) of
+            Reveal Nothing Refl -> fallback
+            Reveal (Just o1) Refl -> case inspectVal (dropZeroTO o1) of
+                Reveal Nothing Refl -> fallback
+                Reveal (Just o2) Refl ->
+                    dropZeroTOTyped o1 o2 Refl (dropZeroTOTyped oZ o1 Refl hZ)
+
+-- | Typing derivation for 'recStepOptTO' compiling a primitive-recursion step body.
+recStepOptTyped ::
+    forall g tRes.
+    foreach (oStep :: TOpen) ->
+    Is (tRes :: TTy) ->
+    HasTOpen (TNat : TNat : tRes : g) oStep tRes ->
+    HasTOpen g (recStepOptTO oStep) (TArr TNat (TArr tRes tRes))
+recStepOptTyped oStep itRes@(Is tRes) hStep =
+    let fallback =
+            recStepTOTyped
+                tRes
+                (absTOTyped (absTO (absTO oStep)) itRes (absTOTyped (absTO oStep) (Is TNat) (absTOTyped oStep (Is TNat) hStep)))
+     in case inspectVal (dropZeroTO oStep) of
+            Reveal Nothing Refl -> fallback
+            Reveal (Just o1) Refl -> case inspectVal (dropZeroTO o1) of
+                Reveal Nothing Refl -> fallback
+                Reveal (Just o2) Refl ->
+                    tKConstOpen (Is TNat) (absTOTyped o2 itRes (dropZeroTOTyped o1 o2 Refl (dropZeroTOTyped oStep o1 Refl hStep)))
 
 --------------------------------------------------------------------------------
 -- Section 2: Weak-head determinism and numeral uniqueness
@@ -720,6 +861,61 @@ lookupEnvTRel (_ : u1s) (_ : u2s) (Succ x) ty (LThere l) (EnvTRelCons _ rest) =
     lookupEnvTRel u1s u2s x ty l rest
 lookupEnvTRel [] _ _ _ l EnvTRelNil = case l of {}
 
+-- | Closing an open term after 'dropZeroTO' drops the unused head substitution entry.
+substTODropZero ::
+    foreach (o :: TOpen) (o' :: TOpen) (x :: TTerm) (us :: List TTerm) ->
+    dropZeroTO o :~: Just o' ->
+    substTO (x : us) o :~: substTO us o'
+substTODropZero (TOVar Zero) _ _ _ eq = case eq of {}
+substTODropZero (TOVar (Succ _)) _ _ _ Refl = Refl
+substTODropZero TOS _ _ _ Refl = Refl
+substTODropZero TOK _ _ _ Refl = Refl
+substTODropZero TOZ _ _ _ Refl = Refl
+substTODropZero TOSucc _ _ _ Refl = Refl
+substTODropZero TORec _ _ _ Refl = Refl
+substTODropZero (TOApp f e) _ x us eq =
+    case inspectVal (dropZeroTO f) of
+        Reveal Nothing Refl -> case eq of {}
+        Reveal (Just f') Refl ->
+            case inspectVal (dropZeroTO e) of
+                Reveal Nothing Refl -> case eq of {}
+                Reveal (Just e') Refl -> case eq of
+                    Refl -> case substTODropZero f f' x us Refl of
+                        Refl -> case substTODropZero e e' x us Refl of
+                            Refl -> Refl
+
+-- | Internal fundamental theorem of 'TRel' without requiring a retained context list.
+fundTRelOpen' ::
+    forall g.
+    foreach (o :: TOpen) (ty :: TTy) (us1 :: List TTerm) (us2 :: List TTerm) ->
+    HasTOpen g o ty ->
+    EnvTRel g us1 us2 ->
+    TRel ty (substTO us1 o) (substTO us2 o)
+fundTRelOpen' (TOVar x) ty us1 us2 (HTOVar _ l) env = lookupEnvTRel us1 us2 x ty l env
+fundTRelOpen' TOS _ _ _ (HTOS (Is a) (Is b) (Is c)) _ = tRelS a b c
+fundTRelOpen' TOK _ _ _ (HTOK (Is a) (Is b)) _ = tRelK a b
+fundTRelOpen' TOZ _ _ _ HTOZ _ = tRelZ
+fundTRelOpen' TOSucc _ _ _ HTOSucc _ = tRelSucc
+fundTRelOpen' TORec _ _ _ (HTORec (Is a)) _ = tRelRec a
+fundTRelOpen' (TOApp f e) b us1 us2 (HTOApp (Is a) _ hf he) env =
+    fundTRelOpen' f (TArr a b) us1 us2 hf env (substTO us1 e) (substTO us2 e) (fundTRelOpen' e a us1 us2 he env)
+
+-- | Fundamental theorem of 'TRel' for open System T combinators.
+fundTRelOpen ::
+    foreach (g :: List TTy) (o :: TOpen) (ty :: TTy) (us1 :: List TTerm) (us2 :: List TTerm) ->
+    HasTOpen g o ty ->
+    EnvTRel g us1 us2 ->
+    TRel ty (substTO us1 o) (substTO us2 o)
+fundTRelOpen _ = fundTRelOpen'
+
+-- | Prepend one 'TWStepS' step on the left of a 'TRel' witness.
+mkSRel ::
+    foreach (b :: TTy) (af :: TTerm) (ae :: TTerm) (x1 :: TTerm) (f2 :: TTerm) (e2 :: TTerm) ->
+    TRel b (TApp (TApp af x1) (TApp ae x1)) (TApp f2 e2) ->
+    TRel b (TApp (TApp (TApp TS af) ae) x1) (TApp f2 e2)
+mkSRel b af ae x1 f2 e2 =
+    tRelStepL b (TApp (TApp (TApp TS af) ae) x1) (TApp (TApp af x1) (TApp ae x1)) (TApp f2 e2) TWStepS
+
 -- | Verified soundness of typed bracket abstraction 'absTO' under 'TRel'.
 tRelAbsTO ::
     forall g a b.
@@ -773,42 +969,97 @@ tRelAbsTO TORec _ _ x1 _ _ (HTORec (Is x)) _ _ =
         TRec
         TWStepK
         (tRelRec x)
-tRelAbsTO (TOApp f e) us1 us2 x1 x2 ia (HTOApp _ (Is b) hf he) env rx =
-    tRelStepL
-        b
-        (TApp (TApp (TApp TS (substTO us1 (absTO f))) (substTO us1 (absTO e))) x1)
-        (TApp (TApp (substTO us1 (absTO f)) x1) (TApp (substTO us1 (absTO e)) x1))
-        (TApp (substTO (x2 : us2) f) (substTO (x2 : us2) e))
-        TWStepS
-        ( tRelAbsTO
-            f
-            us1
-            us2
-            x1
-            x2
-            ia
-            hf
-            env
-            rx
-            (TApp (substTO us1 (absTO e)) x1)
-            (substTO (x2 : us2) e)
-            (tRelAbsTO e us1 us2 x1 x2 ia he env rx)
-        )
+tRelAbsTO (TOApp f e) us1 us2 x1 x2 ia (HTOApp ic (Is b) hf he) env rx =
+    case inspectVal (dropZeroTO (TOApp f e)) of
+        Reveal (Just o') Refl ->
+            case substTODropZero (TOApp f e) o' x2 us2 Refl of
+                Refl ->
+                    tRelStepL
+                        b
+                        (TApp (TApp TK (substTO us1 o')) x1)
+                        (substTO us1 o')
+                        (substTO us2 o')
+                        TWStepK
+                        (fundTRelOpen' o' b us1 us2 (dropZeroTOTyped (TOApp f e) o' Refl (HTOApp ic (Is b) hf he)) env)
+        Reveal Nothing Refl ->
+            let sCase =
+                    mkSRel
+                        b
+                        (substTO us1 (absTO f))
+                        (substTO us1 (absTO e))
+                        x1
+                        (substTO (x2 : us2) f)
+                        (substTO (x2 : us2) e)
+                        ( tRelAbsTO
+                            f
+                            us1
+                            us2
+                            x1
+                            x2
+                            ia
+                            hf
+                            env
+                            rx
+                            (TApp (substTO us1 (absTO e)) x1)
+                            (substTO (x2 : us2) e)
+                            (tRelAbsTO e us1 us2 x1 x2 ia he env rx)
+                        )
+             in case e of
+                    TOVar n -> case n of
+                        Zero -> case inspectVal (dropZeroTO f) of
+                            Reveal (Just f') Refl -> case he of
+                                HTOVar _ LHere -> case substTODropZero f f' x2 us2 Refl of
+                                    Refl -> case ia of
+                                        Is a ->
+                                            fundTRelOpen'
+                                                f'
+                                                (TArr a b)
+                                                us1
+                                                us2
+                                                (dropZeroTOTyped f f' Refl hf)
+                                                env
+                                                x1
+                                                x2
+                                                rx
+                            Reveal Nothing Refl -> sCase
+                        Succ _ -> sCase
+                    TOS -> sCase
+                    TOK -> sCase
+                    TOZ -> sCase
+                    TOSucc -> sCase
+                    TORec -> sCase
+                    TOApp _ _ -> sCase
 
--- | Fundamental theorem of 'TRel' for open System T combinators.
-fundTRelOpen ::
-    foreach (g :: List TTy) (o :: TOpen) (ty :: TTy) (us1 :: List TTerm) (us2 :: List TTerm) ->
-    HasTOpen g o ty ->
+-- | Soundness of 'appZOpt' under 'TRel'.
+tRelAppZOpt ::
+    forall g b.
+    foreach (o :: TOpen) (us1 :: List TTerm) (us2 :: List TTerm) ->
+    Is (b :: TTy) ->
+    HasTOpen g o (TArr TNat b) ->
     EnvTRel g us1 us2 ->
-    TRel ty (substTO us1 o) (substTO us2 o)
-fundTRelOpen _ (TOVar x) ty us1 us2 (HTOVar _ l) env = lookupEnvTRel us1 us2 x ty l env
-fundTRelOpen _ TOS _ _ _ (HTOS (Is a) (Is b) (Is c)) _ = tRelS a b c
-fundTRelOpen _ TOK _ _ _ (HTOK (Is a) (Is b)) _ = tRelK a b
-fundTRelOpen _ TOZ _ _ _ HTOZ _ = tRelZ
-fundTRelOpen _ TOSucc _ _ _ HTOSucc _ = tRelSucc
-fundTRelOpen _ TORec _ _ _ (HTORec (Is a)) _ = tRelRec a
-fundTRelOpen g (TOApp f e) b us1 us2 (HTOApp (Is a) _ hf he) env =
-    fundTRelOpen g f (TArr a b) us1 us2 hf env (substTO us1 e) (substTO us2 e) (fundTRelOpen g e a us1 us2 he env)
+    TRel b (substTO us1 (appZOpt o)) (TApp (substTO us2 o) TZ)
+tRelAppZOpt (TOApp f e) us1 us2 (Is b) h@(HTOApp _ _ hf he) env = case f of
+    TOK -> case hf of
+        HTOK _ _ ->
+            tRelStepR
+                b
+                (substTO us1 e)
+                (TApp (TApp TK (substTO us2 e)) TZ)
+                (substTO us2 e)
+                TWStepK
+                (fundTRelOpen' e b us1 us2 he env)
+    TOVar x -> fundTRelOpen' (TOApp (TOVar x) e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+    TOS -> fundTRelOpen' (TOApp TOS e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+    TOZ -> fundTRelOpen' (TOApp TOZ e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+    TOSucc -> fundTRelOpen' (TOApp TOSucc e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+    TORec -> fundTRelOpen' (TOApp TORec e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+    TOApp f1 f2 -> fundTRelOpen' (TOApp (TOApp f1 f2) e) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt (TOVar x) us1 us2 (Is b) h env = fundTRelOpen' (TOVar x) (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt TOS us1 us2 (Is b) h env = fundTRelOpen' TOS (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt TOK us1 us2 (Is b) h env = fundTRelOpen' TOK (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt TOZ us1 us2 (Is b) h env = fundTRelOpen' TOZ (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt TOSucc us1 us2 (Is b) h env = fundTRelOpen' TOSucc (TArr TNat b) us1 us2 h env TZ TZ tRelZ
+tRelAppZOpt TORec us1 us2 (Is b) h env = fundTRelOpen' TORec (TArr TNat b) us1 us2 h env TZ TZ tRelZ
 
 -- | Closed open combinators are self-related in 'TRel' after 'closeTO'.
 tRelCloseTO :: foreach (o :: TOpen) (ty :: TTy) -> HasTOpen [] o ty -> TRel ty (closeTO o) (closeTO o)

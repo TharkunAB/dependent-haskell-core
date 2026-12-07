@@ -1803,6 +1803,44 @@ transferRecAdapter tg descRes us oStep um uRec rTarget hStep envT trM trRec adBo
                 )
             )
 
+-- | Optimized wrapper around 'transferRecAdapter' matching 'recStepOptTO'.
+transferRecAdapterOpt ::
+    foreach (tg :: List TTy) (descRes :: SysTTyDesc) (us :: List TTerm) (oStep :: TOpen) (um :: TTerm) (uRec :: TTerm) (rTarget :: RTerm) ->
+    HasTOpen (TNat : TNat : descToTTy descRes : tg) oStep (descToTTy descRes) ->
+    EnvTRel tg us us ->
+    TRel TNat um um ->
+    TRel (descToTTy descRes) uRec uRec ->
+    RAdeq descRes (substTO (um : TApp TSucc um : uRec : us) oStep) rTarget ->
+    RAdeq
+        descRes
+        (TApp (TApp (substTO us (recStepOptTO oStep)) um) uRec)
+        rTarget
+transferRecAdapterOpt tg descRes us oStep um uRec rTarget hStep envT trM trRec adBody =
+    let fallback = transferRecAdapter tg descRes us oStep um uRec rTarget hStep envT trM trRec adBody
+     in case inspectVal (dropZeroTO oStep) of
+            Reveal Nothing Refl -> fallback
+            Reveal (Just o1) Refl -> case inspectVal (dropZeroTO o1) of
+                Reveal Nothing Refl -> fallback
+                Reveal (Just o2) Refl ->
+                    case substTODropZero oStep o1 um (TApp TSucc um : uRec : us) Refl of
+                        Refl -> case substTODropZero o1 o2 (TApp TSucc um) (uRec : us) Refl of
+                            Refl ->
+                                let h2 = dropZeroTOTyped o1 o2 Refl (dropZeroTOTyped oStep o1 Refl hStep)
+                                 in rAdeqTStepBwd
+                                        descRes
+                                        (TApp (TApp (TApp TK (substTO us (absTO o2))) um) uRec)
+                                        (TApp (substTO us (absTO o2)) uRec)
+                                        rTarget
+                                        (TWStepAppL TWStepK)
+                                        ( tRelTransfer
+                                            descRes
+                                            (TApp (substTO us (absTO o2)) uRec)
+                                            (substTO (uRec : us) o2)
+                                            rTarget
+                                            (tRelAbsTO o2 us us uRec uRec (Is (descToTTy descRes)) h2 envT trRec)
+                                            adBody
+                                        )
+
 -- | Helper chaining 2 'tRelAbsTO' + 'tRelTransfer' steps for the base case of primitive recursion.
 transferPrimRecBase ::
     forall tg.
@@ -1829,6 +1867,25 @@ transferPrimRecBase descBase us oZ rTarget hZ envT adBody =
             (tRelAbsTO (absTO oZ) us us TZ TZ (Is TNat) h1 envT tRelZ TZ TZ tRelZ)
             ad1
 
+-- | Optimized wrapper around 'transferPrimRecBase' matching 'drop2ZTO'.
+transferPrimRecBaseOpt ::
+    forall tg.
+    foreach (descBase :: SysTTyDesc) (us :: List TTerm) (oZ :: TOpen) (rTarget :: RTerm) ->
+    HasTOpen (TNat : TNat : tg) oZ (descToTTy descBase) ->
+    EnvTRel tg us us ->
+    RAdeq descBase (substTO (TZ : TZ : us) oZ) rTarget ->
+    RAdeq descBase (substTO us (drop2ZTO oZ)) rTarget
+transferPrimRecBaseOpt descBase us oZ rTarget hZ envT adBody =
+    let fallback = transferPrimRecBase descBase us oZ rTarget hZ envT adBody
+     in case inspectVal (dropZeroTO oZ) of
+            Reveal Nothing Refl -> fallback
+            Reveal (Just o1) Refl -> case inspectVal (dropZeroTO o1) of
+                Reveal Nothing Refl -> fallback
+                Reveal (Just o2) Refl ->
+                    case substTODropZero oZ o1 TZ (TZ : us) Refl of
+                        Refl -> case substTODropZero o1 o2 TZ us Refl of
+                            Refl -> adBody
+
 -- | Shared adequacy loop for ordinary primitive recursion ('STF_PrimRecNat' and 'STF_PrimRecNatLamR').
 primRecNatLoop ::
     foreach (modes :: List VarMode) (d :: Nat) (descRes :: SysTTyDesc) (us :: List TTerm) (rs :: List RTerm) (oZ :: TOpen) (oStep :: TOpen) (altZ :: Expr) (stepBody :: Expr) (k :: Nat) (uN :: TTerm) (rN :: RTerm) ->
@@ -1847,7 +1904,7 @@ primRecNatLoop ::
     RIsNumeral d rN k ->
     RAdeq
         descRes
-        (TApp (TApp (TApp TRec (TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ)) (substTO us (recStepTO (absTO (absTO (absTO oStep)))))) uN)
+        (TApp (TApp (TApp TRec (substTO us (drop2ZTO oZ))) (substTO us (recStepOptTO oStep))) uN)
         (RApp (closeR rs (RFix (RLam (RCase (RVar Zero) [eraseTerm altZ, RLam (eraseTerm stepBody)])))) rN)
 primRecNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep adZ adStep env numU rNum =
     case (numU, rNum) of
@@ -1856,11 +1913,11 @@ primRecNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep adZ
                 bodyR = RLam bodyC
                 rFix = closeR rs (RFix bodyR)
                 envT = envOkToTRel env
-                uBase = TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ
-                uStep = substTO us (recStepTO (absTO (absTO (absTO oStep))))
+                uBase = substTO us (drop2ZTO oZ)
+                uStep = substTO us (recStepOptTO oStep)
                 rTarget = closeR (rN : rFix : rs) (eraseTerm altZ)
                 adBase =
-                    transferPrimRecBase
+                    transferPrimRecBaseOpt
                         descRes
                         us
                         oZ
@@ -1899,19 +1956,16 @@ primRecNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep adZ
                             bodyR = RLam bodyC
                             rFix = closeR rs (RFix bodyR)
                             envT = envOkToTRel env
-                            uBase = TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ
-                            uStep = substTO us (recStepTO (absTO (absTO (absTO oStep))))
+                            uBase = substTO us (drop2ZTO oZ)
+                            uStep = substTO us (recStepOptTO oStep)
                             uRec = TApp (TApp (TApp TRec uBase) uStep) uM
                             trM = MkEqNat (Is k') numM numM
                             trArg = tRelSucc uM uM trM
                             tRes = descToTTy descRes
-                            hZClosed = HTOApp (Is TNat) (Is tRes) (HTOApp (Is TNat) (Is (TArr TNat tRes)) (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ)) HTOZ) HTOZ
-                            hStepFn =
-                                recStepTOTyped
-                                    tRes
-                                    (absTOTyped (absTO (absTO oStep)) (Is tRes) (absTOTyped (absTO oStep) (Is TNat) (absTOTyped oStep (Is TNat) hStep)))
-                            trBase = fundTRelOpen (varModesToTTys modes) (TOApp (TOApp (absTO (absTO oZ)) TOZ) TOZ) tRes us us hZClosed envT
-                            trStepFn = fundTRelOpen (varModesToTTys modes) (recStepTO (absTO (absTO (absTO oStep)))) (TArr TNat (TArr tRes tRes)) us us hStepFn envT
+                            hZClosed = drop2ZTyped oZ (Is tRes) hZ
+                            hStepFn = recStepOptTyped oStep (Is tRes) hStep
+                            trBase = fundTRelOpen (varModesToTTys modes) (drop2ZTO oZ) tRes us us hZClosed envT
+                            trStepFn = fundTRelOpen (varModesToTTys modes) (recStepOptTO oStep) (TArr TNat (TArr tRes tRes)) us us hStepFn envT
                             trRec = tRelRec tRes uBase uBase trBase uStep uStep trStepFn uM uM trM
                             ih = primRecNatLoop modes d descRes us rs oZ oStep altZ stepBody k' uM rM hZ hStep adZ adStep env numM rNumM
                             rTarget = closeR (rM : rN : rFix : rs) (eraseTerm stepBody)
@@ -1928,7 +1982,7 @@ primRecNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep adZ
                                         ih
                                         env
                                     )
-                            adAdapted = transferRecAdapter (varModesToTTys modes) descRes us oStep uM uRec rTarget hStep envT trM trRec adBody
+                            adAdapted = transferRecAdapterOpt (varModesToTTys modes) descRes us oStep uM uRec rTarget hStep envT trM trRec adBody
                             rPath :: RStepsTo (RApp rFix rN) (closeR (rM : rN : rFix : rs) (eraseTerm stepBody))
                             rPath =
                                 case closeRFix Zero rs bodyR of
@@ -1976,7 +2030,7 @@ primRecRNatLoop ::
     RIsNumeral d rN k ->
     RAdeq
         descRes
-        (TApp (TApp (TApp TRec (TApp (TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ) TZ)) (substTO us (recStepTO (absTO (absTO (absTO (TOApp oStep TOZ))))))) uN)
+        (TApp (TApp (TApp TRec (substTO us (appZOpt (drop2ZTO oZ)))) (substTO us (recStepOptTO (appZOpt oStep)))) uN)
         (RApp (closeR rs (RFix (RLam (RCaseR (RVar Zero) [eraseTerm altZ, RLam (eraseTerm stepBody)])))) rN)
 primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep adZ adStep env numU rNum =
     case (numU, rNum) of
@@ -1985,12 +2039,15 @@ primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep ad
                 bodyR = RLam bodyC
                 rFix = closeR rs (RFix bodyR)
                 envT = envOkToTRel env
-                uBase = TApp (TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ) TZ
-                uStep = substTO us (recStepTO (absTO (absTO (absTO (TOApp oStep TOZ)))))
+                tRes = descToTTy descRes
+                oZClosed = drop2ZTO oZ
+                hZClosed = drop2ZTyped oZ (Is (TArr TNat tRes)) hZ
+                uBase = substTO us (appZOpt oZClosed)
+                uStep = substTO us (recStepOptTO (appZOpt oStep))
                 rAltZ = closeR (rN : rFix : rs) (eraseTerm altZ)
-                adBase :: RAdeq descRes uBase (RCoApp rAltZ)
-                adBase =
-                    transferPrimRecBase
+                adBase0 :: RAdeq (TDCoArr descRes) (substTO us oZClosed) rAltZ
+                adBase0 =
+                    transferPrimRecBaseOpt
                         (TDCoArr descRes)
                         us
                         oZ
@@ -1998,6 +2055,15 @@ primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep ad
                         hZ
                         envT
                         (adZ (TZ : TZ : us) (rN : rFix : rs) (EnvOkNormal tRelZ (MkNatAdeq (Is Zero) (NumZero TWStepsRefl) (RNumZero stR)) (EnvOkForbidden tRelZ env)))
+                adBase :: RAdeq descRes uBase (RCoApp rAltZ)
+                adBase =
+                    tRelTransfer
+                        descRes
+                        uBase
+                        (TApp (substTO us oZClosed) TZ)
+                        (RCoApp rAltZ)
+                        (tRelAppZOpt oZClosed us us (Is tRes) hZClosed envT)
+                        adBase0
                 rPath :: RStepsTo (RApp rFix rN) (RCoApp (closeR (rN : rFix : rs) (eraseTerm altZ)))
                 rPath =
                     case closeRFix Zero rs bodyR of
@@ -2029,42 +2095,26 @@ primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep ad
                             bodyR = RLam bodyC
                             rFix = closeR rs (RFix bodyR)
                             envT = envOkToTRel env
-                            uBase = TApp (TApp (TApp (substTO us (absTO (absTO oZ))) TZ) TZ) TZ
-                            oStepZ = TOApp oStep TOZ
-                            hStepZ = HTOApp (Is TNat) (Is (descToTTy descRes)) hStep HTOZ
-                            uStep = substTO us (recStepTO (absTO (absTO (absTO oStepZ))))
+                            tRes = descToTTy descRes
+                            oBase = appZOpt (drop2ZTO oZ)
+                            oStepZ = appZOpt oStep
+                            hZClosed = appZOptTyped (drop2ZTO oZ) (Is tRes) (drop2ZTyped oZ (Is (TArr TNat tRes)) hZ)
+                            hStepZ = appZOptTyped oStep (Is tRes) hStep
+                            hStepFn = recStepOptTyped oStepZ (Is tRes) hStepZ
+                            uBase = substTO us oBase
+                            uStep = substTO us (recStepOptTO oStepZ)
                             uRec = TApp (TApp (TApp TRec uBase) uStep) uM
                             trM = MkEqNat (Is k') numM numM
                             trArg = tRelSucc uM uM trM
-                            tRes = descToTTy descRes
-                            hZClosed =
-                                HTOApp
-                                    (Is TNat)
-                                    (Is tRes)
-                                    ( HTOApp
-                                        (Is TNat)
-                                        (Is (TArr TNat tRes))
-                                        ( HTOApp
-                                            (Is TNat)
-                                            (Is (TArr TNat (TArr TNat tRes)))
-                                            (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ))
-                                            HTOZ
-                                        )
-                                        HTOZ
-                                    )
-                                    HTOZ
-                            hStepFn =
-                                recStepTOTyped
-                                    tRes
-                                    (absTOTyped (absTO (absTO oStepZ)) (Is tRes) (absTOTyped (absTO oStepZ) (Is TNat) (absTOTyped oStepZ (Is TNat) hStepZ)))
-                            trBase = fundTRelOpen (varModesToTTys modes) (TOApp (TOApp (TOApp (absTO (absTO oZ)) TOZ) TOZ) TOZ) tRes us us hZClosed envT
-                            trStepFn = fundTRelOpen (varModesToTTys modes) (recStepTO (absTO (absTO (absTO oStepZ)))) (TArr TNat (TArr tRes tRes)) us us hStepFn envT
+                            trBase = fundTRelOpen (varModesToTTys modes) oBase tRes us us hZClosed envT
+                            trStepFn = fundTRelOpen (varModesToTTys modes) (recStepOptTO oStepZ) (TArr TNat (TArr tRes tRes)) us us hStepFn envT
                             trRec = tRelRec tRes uBase uBase trBase uStep uStep trStepFn uM uM trM
                             ih = primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k' uM rM hZ hStep adZ adStep env numM rNumM
                             rTarget = RCoApp (closeR (rM : rN : rFix : rs) (eraseTerm stepBody))
-                            adBody =
+                            usStep = uM : TApp TSucc uM : uRec : us
+                            adBody0 =
                                 adStep
-                                    (uM : TApp TSucc uM : uRec : us)
+                                    usStep
                                     (rM : rN : rFix : rs)
                                     ( EnvOkRecFrame
                                         trM
@@ -2075,7 +2125,15 @@ primRecRNatLoop modes d descRes us rs oZ oStep altZ stepBody k uN rN hZ hStep ad
                                         ih
                                         env
                                     )
-                            adAdapted = transferRecAdapter (varModesToTTys modes) descRes us oStepZ uM uRec rTarget hStepZ envT trM trRec adBody
+                            adBody =
+                                tRelTransfer
+                                    descRes
+                                    (substTO usStep oStepZ)
+                                    (TApp (substTO usStep oStep) TZ)
+                                    rTarget
+                                    (tRelAppZOpt oStep usStep usStep (Is tRes) hStep (EnvTRelCons trM (EnvTRelCons trArg (EnvTRelCons trRec envT))))
+                                    adBody0
+                            adAdapted = transferRecAdapterOpt (varModesToTTys modes) descRes us oStepZ uM uRec rTarget hStepZ envT trM trRec adBody
                             rPath :: RStepsTo (RApp rFix rN) (RCoApp (closeR (rM : rN : rFix : rs) (eraseTerm stepBody)))
                             rPath =
                                 case closeRFix Zero rs bodyR of
@@ -2770,18 +2828,10 @@ compileOpen modes e frag = case frag of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
                         let tRes = descToTTy descRes
-                            oBase = TOApp (TOApp (absTO (absTO oZ)) TOZ) TOZ
-                            oStepFn = recStepTO (absTO (absTO (absTO oStep)))
-                            hBase =
-                                HTOApp
-                                    (Is TNat)
-                                    (Is tRes)
-                                    (HTOApp (Is TNat) (Is (TArr TNat tRes)) (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ)) HTOZ)
-                                    HTOZ
-                            hStepFn =
-                                recStepTOTyped
-                                    tRes
-                                    (absTOTyped (absTO (absTO oStep)) (Is tRes) (absTOTyped (absTO oStep) (Is TNat) (absTOTyped oStep (Is TNat) hStep)))
+                            oBase = drop2ZTO oZ
+                            oStepFn = recStepOptTO oStep
+                            hBase = drop2ZTyped oZ (Is tRes) hZ
+                            hStepFn = recStepOptTyped oStep (Is tRes) hStep
                             hFix =
                                 HTOApp
                                     (Is (TArr TNat (TArr tRes tRes)))
@@ -2807,18 +2857,10 @@ compileOpen modes e frag = case frag of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
                         let tRes = descToTTy descRes
-                            oBase = TOApp (TOApp (absTO (absTO oZ)) TOZ) TOZ
-                            oStepFn = recStepTO (absTO (absTO (absTO oStep)))
-                            hBase =
-                                HTOApp
-                                    (Is TNat)
-                                    (Is tRes)
-                                    (HTOApp (Is TNat) (Is (TArr TNat tRes)) (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ)) HTOZ)
-                                    HTOZ
-                            hStepFn =
-                                recStepTOTyped
-                                    tRes
-                                    (absTOTyped (absTO (absTO oStep)) (Is tRes) (absTOTyped (absTO oStep) (Is TNat) (absTOTyped oStep (Is TNat) hStep)))
+                            oBase = drop2ZTO oZ
+                            oStepFn = recStepOptTO oStep
+                            hBase = drop2ZTyped oZ (Is tRes) hZ
+                            hStepFn = recStepOptTyped oStep (Is tRes) hStep
                             hFix =
                                 HTOApp
                                     (Is (TArr TNat (TArr tRes tRes)))
@@ -2844,25 +2886,12 @@ compileOpen modes e frag = case frag of
                 MkCompiledOpen oZ hZ adZ -> case compileOpen (VMNormal (TDNat d) : VMNormal (TDNat d) : VMRecResult descRes : modes) stepBody dStep of
                     MkCompiledOpen oStep hStep adStep ->
                         let tRes = descToTTy descRes
-                            oBase = TOApp (TOApp (TOApp (absTO (absTO oZ)) TOZ) TOZ) TOZ
-                            oStepZ = TOApp oStep TOZ
-                            hStepZ = HTOApp (Is TNat) (Is tRes) hStep HTOZ
-                            oStepFn = recStepTO (absTO (absTO (absTO oStepZ)))
-                            hBase =
-                                HTOApp
-                                    (Is TNat)
-                                    (Is tRes)
-                                    ( HTOApp
-                                        (Is TNat)
-                                        (Is (TArr TNat tRes))
-                                        (HTOApp (Is TNat) (Is (TArr TNat (TArr TNat tRes))) (absTOTyped (absTO oZ) (Is TNat) (absTOTyped oZ (Is TNat) hZ)) HTOZ)
-                                        HTOZ
-                                    )
-                                    HTOZ
-                            hStepFn =
-                                recStepTOTyped
-                                    tRes
-                                    (absTOTyped (absTO (absTO oStepZ)) (Is tRes) (absTOTyped (absTO oStepZ) (Is TNat) (absTOTyped oStepZ (Is TNat) hStepZ)))
+                            oBase = appZOpt (drop2ZTO oZ)
+                            oStepZ = appZOpt oStep
+                            hStepZ = appZOptTyped oStep (Is tRes) hStep
+                            oStepFn = recStepOptTO oStepZ
+                            hBase = appZOptTyped (drop2ZTO oZ) (Is tRes) (drop2ZTyped oZ (Is (TArr TNat tRes)) hZ)
+                            hStepFn = recStepOptTyped oStepZ (Is tRes) hStepZ
                             hFix =
                                 HTOApp
                                     (Is (TArr TNat (TArr tRes tRes)))
