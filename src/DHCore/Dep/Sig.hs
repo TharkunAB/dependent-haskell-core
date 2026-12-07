@@ -31,6 +31,12 @@ module DHCore.Dep.Sig (
     Sig,
     Found (..),
     lookupAt (..),
+    Shift (..),
+    NatTable (..),
+    lookupNTWith (..),
+    lookupNT (..),
+    mapNT (..),
+    buildFoundTable (..),
     Lookup (..),
     lookupUnique,
     LE (..),
@@ -67,6 +73,47 @@ lookupAt :: forall a. foreach (xs :: List a) (i :: Nat) -> Maybe (Found xs i)
 lookupAt [] _ = Nothing
 lookupAt (x : _) Zero = Just (Found x LHere)
 lookupAt (_ : xs) (Succ i) = lookupAt xs i >>=? \(Found x p) -> Just (Found x (LThere p))
+
+{- Note [Shared precomputed lookup tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Repeated 'lookupAt' calls on a fixed signature rebuild unary 'LThere' chains
+at every type-constructor, family, constructor, and case check. A 'NatTable'
+materializes each 'Found' proof once so every lookup shares the same 'Lookup'
+chain in memory.
+-}
+
+-- | Shift a 'Nat'-indexed family by one position.
+type Shift :: (Nat -> Type) -> Nat -> Type
+newtype Shift p n = MkShift (p (Succ n))
+
+-- | Precomputed table of 'Nat'-indexed values with shared entries.
+type NatTable :: (Nat -> Type) -> Type
+data NatTable p where
+    NTNil :: NatTable p
+    NTCons :: p Zero -> NatTable (Shift p) -> NatTable p
+
+-- | Look up an entry in a precomputed 'NatTable' using continuation passing.
+lookupNTWith :: forall p r. NatTable p -> foreach (i :: Nat) -> r -> (p i -> r) -> r
+lookupNTWith NTNil _ z _ = z
+lookupNTWith (NTCons x _) Zero _ k = k x
+lookupNTWith (NTCons _ rest) (Succ i) z k = lookupNTWith rest i z (\(MkShift y) -> k y)
+
+-- | Look up an entry in a precomputed 'NatTable'.
+lookupNT :: forall p. NatTable p -> foreach (i :: Nat) -> Maybe (p i)
+lookupNT tbl i = lookupNTWith tbl i Nothing Just
+
+-- | Map a natural transformation over every entry of a 'NatTable'.
+mapNT :: forall p q. (forall (n :: Nat). p n -> q n) -> NatTable p -> NatTable q
+mapNT _ NTNil = NTNil
+mapNT f (NTCons x rest) = NTCons (f x) (mapNT (\(MkShift y) -> MkShift (f y)) rest)
+
+-- | Precompute a shared table of 'Found' proofs for every position of a list.
+buildFoundTable :: forall a. foreach (xs :: List a) -> NatTable (Found xs)
+buildFoundTable [] = NTNil
+buildFoundTable (x : xs) =
+    NTCons
+        (Found x LHere)
+        (mapNT (\(Found y p) -> MkShift (Found y (LThere p))) (buildFoundTable xs))
 
 -- | Witness that a kind returns 'KType' (is 'KType', 'KFun', or 'KCoFun', never 'KTy').
 type TypeRetKind :: Kind -> Type
