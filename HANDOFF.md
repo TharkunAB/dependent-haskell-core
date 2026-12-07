@@ -1,28 +1,25 @@
-# Handoff (2026-12-06)
+# Handoff (2026-12-07)
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `420c266` (**Full `.hs <-> .ohs <-> .dhs`
-triangle (`5a86b46..420c266`: lossless `.ohs v5` Core coverage in
-`Surface/{AST,Parse,Resolve,Elaborate,Semantics}.hs`, GHC-free
-`--from-ohs` renderer `SurfaceDhs.hs`, extended `--emit-hs` with
-`-XTypeAbstractions` and informative `-- ASSUMED:` stubs, `README.md`
-"Formats and pipelines" triangle, 6 real GHC modules/bundles lossless
-`.ohs -> .dhs -> .rt.ohs -> dhcore-check` and 5 real modules/bundles
-`--emit-hs -> dependent-ghc`!)** + Surface Option 2 `.dhs` verified
-frontend (`1959d4b..9c057dd`) + Align Cleanups 2 & 3 (`fe1fad3..d5a688f`)
-+ `ohsVersion = 5` (`e2dec18`) + Slice `9b-1` COMPLETE (`a5c4245`) +
-Cleanup 1 + Desc Stages 1–3 (`-9,561` net LOC, ZERO code generators
-left!) + Part (b) Combinators Milestones 5b + 5c & live MicroHs `eval.c`
-validation + Appendix C `11d` Batches 1–3 & thesis gaps `C.83`/`C.30`;
-totality `#13981` **`8,722/8,722` across `159` modules with `0/0/0`**
-(`5,455/5,455` source-named); full gate `#13982` on promoted Landing 4b
-compiler `05ffb3e10e` (`hiVersion 86`) with live `MICROHS_EVAL_C`:
-**`882/882`** at `-O0`/`-O2`, `PASS CompileTime.hs`, `0 TyVarTrap`,
-`PASS external MicroHs eval.c validation`, `PASS Surface Dependent
-Haskell` lossless bundle round-trips + `--emit-hs` GHC re-inference,
-**`PASS selfhost: 90 runs (65 distinct modules), 2,142 checked (0
-failed), 1,731 mutated rejected`**).
+`origin/main` includes `5ff69ed` (**Slice `9b` item 2: `KCoFun`, Option B
+`TCApp Ty Co`, homogeneous `CoCApp`, `CoCoArr` / `Co_PiCo` with
+`AlmostDevoid` + `EraseCoerFree`, `cappKindWf` regularity, `.ohs` v6 +
+lossless `.ohs v6 <-> .dhs` Surface support**) + Slice `9f` Linear Core
+elevation (`c88589f`) + Full `.hs <-> .ohs <-> .dhs` triangle
+(`5a86b46..420c266`) + Surface Option 2 `.dhs` verified frontend
+(`1959d4b..9c057dd`) + Align Cleanups 2 & 3 (`fe1fad3..d5a688f`) + Slice
+`9b-1` COMPLETE (`a5c4245`) + Desc Stages 1–3 (`-9,561` net LOC, zero code
+generators) + Part (b) Combinators & live MicroHs `eval.c` validation +
+Appendix C `11d` Batches 1–3. Verified on promoted Landing 5 compiler
+`433f7a2164` (`hiVersion 87`): totality `#14024` **`8,978/8,978` across
+`161` kernel modules with `0/0/0`** (`5,573/5,573` source-named); full gate
+`#14025` with live `MICROHS_EVAL_C`: **`905/905`** at `-O0`/`-O2`,
+`PASS CompileTime.hs`, `PASS TestOhsLink` (v1/3/4/5 rejected, v6 roundtrip),
+`PASS external MicroHs eval.c validation`, `PASS Surface Dependent Haskell`,
+`0 TyVarTrap`, **`PASS selfhost: 90 runs (65 distinct modules), 2,154
+checked (0 failed), 1,739 mutated rejected`** (`DHCore.Dep.Context` `-O0`:
+`52`).
 
 Work on the local branches, in their planned order:
 
@@ -78,11 +75,35 @@ Work on the local branches, in their planned order:
     `importer/examples/DepHEq.hs` `17/0` at `-O0`, `16/0` at `-O1`/`-O2`,
     `10` mutations rejected; clears `"heterogeneous equation in a
     constructor: HRefl"` in `Data.Vec.Dependent.Properties`).
-  - In progress: Slice `9b` item 2 (`KCoFun`, Option B `TCApp Ty Co`
-    replacing `TCo`, homogeneous `CoCApp`, `CoCoArr` / `Co_PiCo` with
-    `AlmostDevoid` and `AllAlmostDevoid`, `cappKindWf` regularity,
-    `ohsVersion 5 -> 6`), followed by items 3 to 4 and Slices 11c and
-    11d regularity follow-ups.
+  - **Item 2 (`5ff69ed`, `.ohs` v6):** added `KCoFun`, Option B `TCApp Ty Co`
+    replacing `TCo`, `cappKindWf`/`cappKindWfLocal` regularity (`C.43`),
+    homogeneous `CoCApp`, `CoCoArr` (`Co_PiCo`) with `AlmostDevoid` +
+    `EraseCoerFree`, generalized `Complete` to `AllAlmostDevoid`/`AllAlmostDevoidR`,
+    bumped `.ohs` to `ohsVersion = 6`, and updated lossless `.ohs v6 <-> .dhs`
+    (`Surface/*`, `SurfaceDhs`, `SurfaceHs`).
+  - Next: Slice `9b` item 3 (approved: heterogeneous nominal equality
+    binders, compact 7-constructor `KCo` + `CoKindDom`, unified `CoAllD`/
+    `RCoAllD` with matchability coercion retiring the 3 ad-hoc `CoAll*`
+    constructors, Option A deferring irreducible `KCoKind` cleanly to Slice
+    `11c`), followed by item 4 (`Co_Lam`/`Co_CLam`/`Co_Fix`/`Co_Let`) and
+    Slices `11c`/`11d` regularity follow-ups.
+- **Slice 9f — Linear Core & graded multiplicities** (branch `team/linear`):
+  Phase 2a standalone `src/DHCore/Dep/Linear/*` (`Mult`, `Usage`, `Preserve`,
+  `CallByNeed`, `ScopedSelector`, `Consistency`, `Linear`) in progress;
+  Phase 1 (`Mult` in `Syntax`/`OHS`/`Surface`/`DepImport` + `DepLinear.hs` +
+  `dependent-linear`) follows Slice `9b` item 3.
+- **Orthogonal logical & sized branches:**
+  - Slice `10a-1` (`team/logical-10a1-main`, `DHCore.Dep.Logical.*` + reader
+    glossary & citations): totality `#14020` passed (`165` modules,
+    `9,709/9,709` `0/0/0`); full gate `#14043` running for integration onto
+    `main` (with ~15-line adaptation to `5ff69ed`'s `KCoFun`/`TCApp`/`CoCApp`/
+    `CoCoArr`).
+  - Slice `10a-2` (`team/logical-10a2`, top-level `DHCore.Dep.Sized.*`
+    modeling Agda / Abel et al. sized types): building `#14061` (branch push
+    only until GHC's `sized-types` branch merges).
+- **Gate & build speedups** (branch `team/ohs`): linking `check.sh full`
+  tools against `-O2`, parallelizing `check.sh` Phases 2–4 and
+  `import-selfhost.sh`, and adding warm `_build` seeding (`scripts/seed-build.sh`).
 - **Appendix C (`11d`) independent proofs** (branch `team/meta`).
   - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
     `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
