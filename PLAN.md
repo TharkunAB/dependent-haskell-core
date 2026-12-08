@@ -2122,21 +2122,24 @@ Rules for the whole slice:
 
 ### Slice 13a: small theorems (no design change)
 
-1. **Finite models** (new `DHCore.Dep.Hilbert.FiniteModels`). A finite
-   model shows that a formula has no closed derivation: every axiom is
-   designated, modus ponens keeps designation, and the formula is not
-   designated. Acceptance, each `... -> Void` for the closed calculus
-   (`g = []`):
-   * `noBCIDerivK`, `noBCIDerivW` (Z/2: `a → b` is `a xor b`, designated
-     `{0}`);
-   * `noBCKDerivW` (Łukasiewicz, 3 values: `min(1, 1 − a + b)`,
-     designated `{1}`);
-   * `noBCIWDerivK` (Sugihara RM3 on `{−1, 0, 1}`: `a ≤ b ? max(−a, b) :
-     min(−a, b)`, designated `{0, 1}`);
-   * `noPeirceSK` (Gödel, 3 values: `a ≤ b ? 1 : b`, designated `{1}`).
+1. **Models that separate the tiers** (new
+   `DHCore.Dep.Hilbert.FiniteModels`). A model shows that a formula has no
+   closed derivation: every axiom holds, modus ponens keeps truth, and the
+   formula fails. The axiom constructors bind their formulas erased, so
+   truth tables do not work: a table proof must inspect the value of an
+   erased formula. The models are resource semantics instead. A formula
+   denotes a type indexed by a stage (a retained `Nat`), through a closed
+   type family; an implication combines stages with `plus` or `max`. The
+   axiom proofs then inspect only stages. Acceptance, each `... -> Void`
+   for the closed calculus (`g = []`):
+   * `noBCIDerivK`, `noBCIDerivW` (`plus`, exact atoms);
+   * `noBCKDerivW` (`plus`, monotone closure);
+   * `noBCIWDerivK` (`max`, exact atoms);
+   * `noPeirceSK` (`max`, monotone closure: the Kripke chain).
 
    The four tiers are `HilbertBCI`, `HilbertBCK`, `HilbertBCIW` and
-   `HilbertSK` in `DHCore.Dep.Hilbert.Bracket`.
+   `HilbertSK` in `DHCore.Dep.Hilbert.Bracket`. References: Urquhart
+   (semilattice semantics), Došen (monoid models), Kripke (1965).
 2. **`K ≢ S`** (new `DHCore.Dep.Comb.Nontrivial`):
    `combNoStep :: CombStep (CComb op) y -> Void` and
    `combKNotConvS :: CombConv (CComb CK) (CComb CS) -> Void`, from
