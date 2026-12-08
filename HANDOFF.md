@@ -2,11 +2,11 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` is at `a90d56f` (21 merges past `5ff69ed`):
+`origin/main` is at `2b85207` (22 merges past `5ff69ed`):
 
 - **Core & Slices landed on `main`:**
   - **Slice `9b` complete (`2ef0779`, `924bcfa`):** `KCo`, unified `CoAllD`/`RCoAllD`, `CoLam`/`CoCLam`/`CoFix`/`CoLet`/`CoAbsurd`, and `.ohs` v8 (`Surface/*` lossless `.ohs v8 <-> .dhs`).
-  - **Slice `9f` Phase 2a (`47d4fd9`):** standalone `DHCore.Dep.Linear.*` (`Mult`, `Usage`, `Preserve`, `CallByNeed`, `ScopedSelector`, `Consistency`).
+  - **Slice `9f` Phases 1, 2a, and 2b (`47d4fd9`, `48ad72d`, `2b85207`):** standalone `DHCore.Dep.Linear.*` (`Mult`, `Usage`, `Preserve`, `CallByNeed`, `ScopedSelector`, `Consistency`), graded multiplicities across Dependent Core (`TMultiplicity`/`TMult*`/`EMult*`, non-symmetric `SubMultCo`/`ESubMult`, `LetIndexOk`, `DHCore.Dep.Linear.Bridge`, `.ohs` v9, lossless `.dhs` multiplicities, `DepImport` multiplicity + directed `SubMultProv` translation), `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` layered over `HasType`), `--check-linear`, `mutateLinear`, `importer/examples/DepLinear.hs` (45/45 at `-O0`/`-O1`/`-O2`), real `dependent-linear` verification (`114/0` at `-O0`, `87/0` at `-O2`, fail-closed `coerceSubMult`), lazy binder-shift proof transport in `Desc.hs`/`Indexed/Desc.hs`/`Syntax/DescLaws.hs`, and `hiVersion 88` `DepImport.hs` `trRetVis` compatibility.
   - **Slices `10a-1`, `10a-2`, and `10b` (`e0bd73f`, `99ff9d7`):** `DHCore.Dep.Logical.*`, `DHCore.Dep.Sized.*`, and `DHCore.Dep.SystemDE.*`, plus cross-subsystem call-by-need composition proofs with `DHCore.Dep.Linear`.
   - **Performance & tooling (`3b37c3d`, `a42c51e`, `c1f2e94`, `3ed760d`, `ecc70d5`, `9441f01`, `9296a9f`):** `-O2` gate parallelization and warm `_build` seeding, 4-rule general cast fusion, importer and kernel fast paths (`FreshTyFlag`, direct `Eq`, `NatTable`, `evalFast`), live `../dependent-libraries` default with zero `DEPENDENT_*` overrides, and `Opt_EraseTotalProofs` disabled during zero-trust Core extraction.
   - **Combinators, PCC, and proof-carrying certificates (`3e649ee`, `e027c2d`, `d319072`, `0403426`, `503ee30`, `c5f1527`, `39689e7`, `a90d56f`):**
@@ -17,24 +17,22 @@
     - Self-bootstrapping unmodified `checkLFDag` compiled to `.blc` (`1,992 B` verified / `858 B` host), `.iota` (rendered to valid H-tree SVG), and `.comb`, executed live in `evalBLC` and external MicroHs `eval.c` on Hilbert, Core `id`, and real `DepTag.isZero` (`90 ms` valid, `70 ms` tamper).
 - **Branch-only research snapshot:** `origin/team/hilbert-cert` (`68c5e0b`, Track 2 Busy Beaver) stays branch-only.
 
-Active branches and next work, in planned merge order:
+Active branches and next work, in planned merge order (holding rebases/gates for upcoming `hiVersion 89` promotion):
 
-1. **Slice `9f` Phase 1 + 2b + `hiVersion 88` sync (`team/linear-phase1`, exclusive `Syntax.hs` editor):**
-   Adds `Mult` (`TMultiplicity`/`TMult*`/`EMult*`/`SubMultCo`/`SubMultHas`), `.ohs` v9, lossless `.dhs` multiplicities, `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` layered over `HasType`), `--check-linear`, `mutateLinear`, `importer/examples/DepLinear.hs` (45/45 at `-O0`/`-O1`/`-O2`), real `dependent-linear` receipts (`114/0` at `-O0`, `87/0` at `-O2`, fail-closed `coerceSubMult`), plus the 3-line `hiVersion 88` `DepImport.hs` `trRetVis` update.
-2. **Proof-carrying superoptimization (`team/pcc-superopt`, Priority #5):**
-   Strictly additive `DHCore.Dep.Superopt.{Syntax,Core,Lower}` + `Superopt` + orthogonal `dhcore-comb --superopt` flag (GADT dead-branch pruning, contextual/phantom-rebox/case-of-case specialization, termination-guarded proof erasure with explicit in-kernel `keepBottomDiverges`/`efixReflDiverges` counterexamples, typed `ECaseR -> RCase` stripping, monotonic `hoistCommonL`, and `--superopt --cert=lf` reflection). Totality green (`215` modules `17,102/17,102` `0/0/0`), verified `checkLFDag.blc` `1,992 B -> 1,205 B` (`-39.5%`), waiting to rebase once onto `team/linear-phase1`.
-3. **Upstream `dependent-libraries` `U1`–`U7` adoption (`team/adopt-u1-u7`):**
-   `dependent-base 0.1.4.0` and `dependent-math 0.4.0.0` (`dependent-libraries@068536b`) are live. Sequentially adopting `U1`/`U2a`/`U3` (`Arith`, `Lookup`), `U6`/`U7` (`SystemDE/Par`, `Sized`, `Confluence`, `Linear/Mult`), and `U5` (`Data.Codec.PrefixBit.Dependent` across BLC/Iota/Substructural/LFDag), followed by Phase-2 `U2a`/`U4` (`Context` `NatTable` `CtxCache`, `Dep/Desc`, `Indexed/Desc`) after `team/linear-phase1` lands.
-4. **Queued next (after `team/linear-phase1` lands):**
+1. **Proof-carrying superoptimization (`team/pcc-superopt`, Priority #5):**
+   Strictly additive `DHCore.Dep.Superopt.{Syntax,Core,Lower}` + `Superopt` + orthogonal `dhcore-comb --superopt` flag (GADT dead-branch pruning, contextual/phantom-rebox/case-of-case specialization, termination-guarded proof erasure with explicit in-kernel `keepBottomDiverges`/`efixReflDiverges` counterexamples, typed `ECaseR -> RCase` stripping, monotonic `hoistCommonL`, and `--superopt --cert=lf` reflection). Totality green (`215` modules `17,102/17,102` `0/0/0`), verified `checkLFDag.blc` `1,992 B -> 1,205 B` (`-39.5%`), parked clean for `hiVersion 89` rebase + gate.
+2. **Upstream `dependent-libraries` `U1`–`U7` adoption (`team/adopt-u1-u7`):**
+   Phase 1 (`004a8b2..e4d60f1`, 26 disjoint files: `U1`/`U3`/`U4` in `Arith`/`Type`/`Comb`/`Hilbert`/`Desc1`, `U6`/`U7` in `SystemDE`/`Sized`/`Linear/Mult`, `U5` `Data.Codec.PrefixBit.Dependent` across BLC/Iota/Cert/LFDag) verified green on `hiVersion 88` (`16,859/16,859` `0/0/0`, `1,078/1,078` `-O0`/`-O2`, `0 TyVarTrap`, `checkLFDagBits` `155/0` `0 assumed`), parked clean for `hiVersion 89` rebase + Phase-2 (`Context` `NatTable` `CtxCache`, `Dep/Desc` & `Indexed/Desc` `U4`, `Sized` `ExtOrd -> NatInf`).
+3. **Queued next:**
    - **Priority #4:** Certify `Substructural` classification against `DHCore.Dep.Linear` plus tiered `ζ / κ / ρ / ι` supercombinator batch decomposition with `Linear` boundary-ownership (`Mult = One`) certificates.
    - **Slice `9c`:** Form A `patternArgs` type families (next exclusive `Syntax.hs` baton).
    - **Simplification & perf cleanups:** Split `importer/DHCore/DepImport.hs` + `wave1` scheduling (`R1`), resolve 10 public facade export collisions (`R4`), and deduplicate `Sized/NbE` & `SystemDE/Typing` (`R6`).
 
 ## Current checkpoint
 
-- **Compiler:** Live promoted compiler is `bc432e45a7` (GHC `10.1.20261206`, `hiVersion 88`, adding `-XSizedTypes`, `-XLogicalTypes`, and the `CoreToStg:467` `SubCo`/`etaInfoApp` fix; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions). Note: `a90d56f` requires the 3-line `DepFunTyFlag` `trRetVis` update in `importer/DHCore/DepImport.hs` (carried by `team/linear-phase1`) to build `dhcore-import-dep` under `hiVersion 88`.
-- **Sibling libraries:** `../dependent-libraries` at `068536b` (`dependent-base-0.1.4.0`, `dependent-math-0.4.0.0`, `dependent-containers-0.5.0.1`, `dependent-transformers-0.3.0.1`, `dependent-mtl-0.3.0.1`; `0` references to retired `LookupHere`/`LookupThere`).
-- **Kernel & gate counts on `a90d56f`:** `211` kernel modules, `16,870/16,870` total (`100.00%`, `0` unknown, `0` partial, `0` assumed; `10,405/10,405` source-named); `1,078/1,078` kernel tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`); `2,402 PASS / 0 FAIL` full gate; `2,330/0` live self-host (`1,899` mutated rejected); `0 TyVarTrap`; `0 libHSghc` on all 5 standalone host binaries. All tooling in `scripts/` runs in pure Haskell via `runhaskell -package-env=-` using GHC boot packages only (`0` code generators).
+- **Compiler:** Live promoted compiler is `7610bef4fe` (`.hi`-free atop `bc432e45a7`, GHC `10.1.20261206`, `hiVersion 88` — `-XSizedTypes`, `-XLogicalTypes`, `CoreToStg:467` fix, and 14 Tier-A `LIMITATIONS.md` fixes; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions).
+- **Sibling libraries:** `../dependent-libraries` at `068536b` (`dependent-base-0.1.4.0`, `dependent-math-0.4.0.0`, `dependent-containers-0.5.0.1`, `dependent-transformers-0.3.0.1`, `dependent-mtl-0.3.0.1`).
+- **Kernel & gate counts on `2b85207`:** `213` kernel modules, `17,570/17,570` total (`100.00%`, `0` unknown, `0` partial, `0` assumed; `10,760/10,760` source-named); `1,102/1,102` kernel tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`); `417s` full gate PASS (`DepLinear.hs` 45/45 + `--check-linear`, `DepIndexAlias` `7.73s` `-O0`, `TestOhsLink` v9, live MicroHs `eval.c` + self-bootstrapping `checkLFDag`); `2,476/0` live self-host (`2,012` mutated rejected); `0 TyVarTrap`; `0 libHSghc` on all standalone host binaries. All tooling in `scripts/` runs in pure Haskell via `runhaskell -package-env=-` using GHC boot packages only (`0` code generators).
 
 The full gate (`scripts/check.sh full`) passes cleanly:
 779/779 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
