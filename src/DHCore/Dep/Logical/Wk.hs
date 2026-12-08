@@ -27,11 +27,53 @@ module DHCore.Dep.Logical.Wk (
     wkArgsAt (..),
     wkEntryAt (..),
 
+    -- * Laws of the action
+    wkShiftVar,
+    wkCompVar,
+    wkShiftKind,
+    wkCompKind,
+    wkShiftTy,
+    wkCompTy,
+    wkShiftTys,
+    wkCompTys,
+    wkShiftCo,
+    wkCompCo,
+    wkShiftRCo,
+    wkCompRCo,
+    wkShiftRArgs,
+    wkCompRArgs,
+    wkShiftE,
+    wkCompE,
+    wkShiftEs,
+    wkCompEs,
+    wkShiftArgs,
+    wkCompArgs,
+    wkShiftEntry,
+    wkCompEntry,
+
     -- * Typed weakenings
     WkOk (..),
     wkOkWk (..),
+    wkOkTarget (..),
+    compWkOk,
+    WkChain (..),
+    wkChainLift (..),
+    wkOkChain (..),
 ) where
 
+import DHCore.Arith (LE (..), leRefl, leSuccR, shiftVarShiftVarE)
+import DHCore.Dep.Context (Insert (..), shiftShiftEntry)
+import DHCore.Dep.Lemmas (
+    shiftShiftCo,
+    shiftShiftE,
+    shiftShiftEs,
+    shiftShiftK,
+    shiftShiftRArgs,
+    shiftShiftRCo,
+    shiftShiftTy,
+    shiftShiftTys,
+ )
+import DHCore.Dep.Params (shiftShiftArgs)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (
     Arg,
@@ -55,6 +97,7 @@ import DHCore.Dep.Typing (Entry, shiftEntry (..))
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Weakenings as one type]
@@ -70,7 +113,7 @@ The template is logrel-mltt (Abel, Öhman and Vezzosi, "Decidability of
 conversion for type theory in type theory", POPL 2018):
 
   * 'Wk' and 'compWk' are @Wk@ and @_•_@ in Definition/Untyped.agda.
-  * 'WkOk' is @_∷_⊆_@, and the planned 'compWkOk' is @_•ₜ_@, in
+  * 'WkOk' is @_∷_⊆_@, and 'compWkOk' is @_•ₜ_@, in
     Definition/Typed/Weakening.agda.
   * The Kripke clause is the @[F]@/@[G]@ fields of @_⊩¹B⟨_⟩_@ and the
     function clause of @_⊩¹Π_∷_/_@ in Definition/LogicalRelation.agda.
@@ -117,7 +160,7 @@ reduces to @t@, and @wkTyAt (WkLift WkId) c t@ reduces to @t@ too.
 (logrel-mltt proves @wk-id@ and @wk-lift-id@ for this.) The composition law
 follows from the shift exchange law 'shiftShiftTy' through one helper:
 
-  wkShiftTy :: forall (i :: Nat) (c :: Nat). LE i c ->
+  wkShiftTy :: forall (i :: Nat). foreach (c :: Nat) -> LE i c ->
       foreach (w :: Wk) (t :: Ty) ->
       wkTyAt w (Succ c) (shiftTy i t) :~: shiftTy i (wkTyAt w c t)
   wkCompTy :: foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Ty) ->
@@ -136,7 +179,8 @@ Hand check of 'wkShiftTy', by induction on @w@:
     side, @shiftTy i (wkTyAt w (Succ c) t)@.
 
 The lemma must hold for each @i <= c@ and not only for @i = c@, because
-the 'WkLift' case raises @c@ and keeps @i@.
+the 'WkLift' case raises @c@ and keeps @i@. The cutoff @c@ is retained,
+because the 'WkStep' case gives @wkTyAt w c t@ to 'shiftShiftTy'.
 
 Hand check of 'wkCompTy', by induction on @w1@, at each cutoff @c@:
 
@@ -167,7 +211,6 @@ composition law needs no substitution law.
 
 Decision 2: two typed relations, a public one and a chain for the folds
 ----------------------------------------------------------------------
-'WkOk' is defined below. 'WkChain' and the structure lemmas are planned.
 The public relation is logrel-mltt @_∷_⊆_@ with its three
 constructors:
 
@@ -190,7 +233,7 @@ The second relation is a chain of 'Insert's at a cutoff:
   type WkChain :: Nat -> Wk -> List Entry -> List Entry -> Type
   data WkChain c w g' g where
       WkChainId :: WkChain c WkId g g
-      WkChainStep :: foreach (g1 :: List Entry) ->
+      WkChainStep :: forall c g' g w en. foreach (g1 :: List Entry) ->
           WkChain c w g1 g -> Insert c en g1 g' -> WkChain c (WkStep w) g' g
       WkChainLift :: WkChain (Succ c) w g' g -> WkChain c (WkLift w) g' g
 
@@ -216,7 +259,7 @@ through 'WkChainLift', which raises the cutoff of @w1@ and keeps the
 which is a 'WkChain' at cutoff one. A conversion ('wkOkChain') joins the
 two relations.
 
-Planned structure lemmas:
+Structure lemmas:
 
   wkChainLift :: foreach (c :: Nat) (w :: Wk) (en :: Entry) ->
       WkChain c w g' g ->
@@ -238,7 +281,8 @@ Hand checks:
     induction hypothesis at @Succ c@, because
     @wkEntryAt (WkLift w) c en@ is @wkEntryAt w (Succ c) en@.
   * 'wkOkChain', case 'WkOkStep': @WkChainStep g'' (wkOkChain wo) InsZ@,
-    where @g''@ is the target of the inner relation (computed from @g@).
+    where @g''@ is the target of the inner relation. 'wkOkTarget' computes
+    it from @g@.
     Case 'WkOkLift': @WkChainLift (wkChainLift Zero w en (wkOkChain wo))@,
     with @en@ the head of @g@.
   * 'compWkOk' follows the five clauses of 'compWk'. The cases
@@ -262,13 +306,14 @@ For a judgment @J@ with a single-insert lemma
 
 The public form is @jWkOk w g x wo d = jWkChain Zero w x (wkOkChain w g wo) d@.
 
-Planned signatures. Each one has @foreach (sig :: Sig) (c :: Nat)
-(w :: Wk)@ and the retained syntax of the judgment, then
-@WkChain c w g' g ->@. Each one has a public form at cutoff 'Zero' along
-'WkOk'.
+The folds are in "DHCore.Dep.Logical.WkTyping". Each one has
+@foreach (sig :: Sig) (c :: Nat) (w :: Wk)@ and the retained syntax of the
+judgment, then @WkChain c w g' g ->@. Each one has a public form at cutoff
+'Zero' along 'WkOk' (suffix @WkOk@ for @WkChain@).
 
   * lookupWkChain: @LookupEntry g x e -> LookupEntry g' (wkVarAt w c x)
-    (wkEntryAt w c e)@, after 'lookupWk' ("DHCore.Dep.Context").
+    (wkEntryAt w c e)@, after 'lookupWk' ("DHCore.Dep.Context"). It has no
+    retained argument, because 'lookupWk' retains only its context.
   * wfKindWkChain: @WfKind sig g k -> WfKind sig g' (wkKindAt w c k)@,
     after 'wfKindWk'.
   * kindWkChain: @HasKind sig g t k -> HasKind sig g' (wkTyAt w c t)
@@ -287,28 +332,24 @@ Planned signatures. Each one has @foreach (sig :: Sig) (c :: Nat)
   * logicalRuntimeWkChain: @LogicalRuntimeType sig g lvl t ->
     LogicalRuntimeType sig g' lvl (wkTyAt w c t)@, after
     'logicalRuntimeWk'.
-  * logicalTyWkChain: @LogicalHasType sig g lvl e a ->
+  * logicalHasTypeWkChain: @LogicalHasType sig g lvl e a ->
     LogicalHasType sig g' lvl (wkEAt w c e) (wkTyAt w c a)@.
   * logicalLitBranchesWkChain: @LogicalLitBranches sig g lvl ks es t ->
     LogicalLitBranches sig g' lvl ks (wkEsAt w c es) (wkTyAt w c t)@.
-  * logicalSlotsOkWkChain: @LogicalSlotsOk sig g slots xs kos es env ->
-    LogicalSlotsOk sig g' slots (wkTysAt w c xs) (wkRArgsAt w c kos)
-    (wkEsAt w c es) (wkArgsAt w c env)@.
-  * logicalAltsWkChain: @LogicalAltsOk sig g q alts cs ts r ->
+  * logicalSlotsOkWkChain: @LogicalSlotsOk sig g slots xs kos es
+    (tyArgs env) -> LogicalSlotsOk sig g' slots (wkTysAt w c xs)
+    (wkRArgsAt w c kos) (wkEsAt w c es) (tyArgs (wkTysAt w c env))@.
+  * logicalAltsOkWkChain: @LogicalAltsOk sig g q alts cs ts r ->
     LogicalAltsOk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs
     (wkTysAt w c ts) (wkTyAt w c r)@.
-  * logicalAltsRWkChain: @LogicalAltsROk sig g q alts cs ts i d j r ->
+  * logicalAltsROkWkChain: @LogicalAltsROk sig g q alts cs ts i d j r ->
     LogicalAltsROk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs
     (wkTysAt w c ts) (wkTyAt w c i) d j (wkTyAt w c r)@.
 
-The last five fold single-insert lemmas that do not exist yet:
-@logicalTyWk@, @logicalLitBranchesWk@, @logicalSlotsOkWkEnv@,
-@logicalAltsWk@ and @logicalAltsRWk@. They are mutually recursive, and
-they follow 'tyWk', 'litBranchesWk', 'slotsOkWkEnv', 'altsWk' and
-'altsRWk' in "DHCore.Dep.Weaken", restricted to the logical constructors.
-They go in a new module, with the folds. The four kind-level lemmas
-('logicalWfIdxWk', 'logicalKArgsWk', 'logicalKindWk', 'logicalRuntimeWk')
-are in "DHCore.Dep.Logical.NbE" and are not exported yet.
+The last five fold the single-insert lemmas of
+"DHCore.Dep.Logical.Weaken": 'logicalHasTypeWk', 'logicalLitBranchesWk',
+'logicalSlotsOkWk', 'logicalAltsOkWk' and 'logicalAltsROkWk'. The four
+kind-level lemmas are in "DHCore.Dep.Logical.NbE".
 
 What Slice 13b-3 needs from this module
 ---------------------------------------
@@ -426,3 +467,328 @@ wkOkWk :: WkOk w g' g -> Is w
 wkOkWk WkOkId = Is WkId
 wkOkWk (WkOkStep _ wo) = case wkOkWk wo of Is w -> Is (WkStep w)
 wkOkWk (WkOkLift wo) = case wkOkWk wo of Is w -> Is (WkLift w)
+
+-- ---------------------------------------------------------------------------
+-- Laws of the action
+-- ---------------------------------------------------------------------------
+
+-- | 'wkVarAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftVar ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Nat) ->
+    wkVarAt w (Succ c) (shiftVar i t) :~: shiftVar i (wkVarAt w c t)
+wkShiftVar _ _ WkId _ = Refl
+wkShiftVar c le (WkStep w) t = case wkShiftVar c le w t of
+    Refl -> shiftVarShiftVarE le (wkVarAt w c t)
+wkShiftVar c le (WkLift w) t = wkShiftVar (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkVarAt'. See Note [Weakenings as one type].
+wkCompVar ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Nat) ->
+    wkVarAt (compWk w1 w2) c t :~: wkVarAt w1 c (wkVarAt w2 c t)
+wkCompVar WkId _ _ _ = Refl
+wkCompVar (WkStep w1) w2 c t = case wkCompVar w1 w2 c t of Refl -> Refl
+wkCompVar (WkLift _) WkId _ _ = Refl
+wkCompVar (WkLift w1) (WkStep w2) c t = case wkCompVar w1 w2 c t of
+    Refl -> case wkShiftVar c (leRefl c) w1 (wkVarAt w2 c t) of Refl -> Refl
+wkCompVar (WkLift w1) (WkLift w2) c t = wkCompVar w1 w2 (Succ c) t
+
+-- | 'wkKindAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftKind ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Kind) ->
+    wkKindAt w (Succ c) (shiftKind i t) :~: shiftKind i (wkKindAt w c t)
+wkShiftKind _ _ WkId _ = Refl
+wkShiftKind c le (WkStep w) t = case wkShiftKind c le w t of
+    Refl -> shiftShiftK le (wkKindAt w c t)
+wkShiftKind c le (WkLift w) t = wkShiftKind (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkKindAt'. See Note [Weakenings as one type].
+wkCompKind ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Kind) ->
+    wkKindAt (compWk w1 w2) c t :~: wkKindAt w1 c (wkKindAt w2 c t)
+wkCompKind WkId _ _ _ = Refl
+wkCompKind (WkStep w1) w2 c t = case wkCompKind w1 w2 c t of Refl -> Refl
+wkCompKind (WkLift _) WkId _ _ = Refl
+wkCompKind (WkLift w1) (WkStep w2) c t = case wkCompKind w1 w2 c t of
+    Refl -> case wkShiftKind c (leRefl c) w1 (wkKindAt w2 c t) of Refl -> Refl
+wkCompKind (WkLift w1) (WkLift w2) c t = wkCompKind w1 w2 (Succ c) t
+
+-- | 'wkTyAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftTy ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Ty) ->
+    wkTyAt w (Succ c) (shiftTy i t) :~: shiftTy i (wkTyAt w c t)
+wkShiftTy _ _ WkId _ = Refl
+wkShiftTy c le (WkStep w) t = case wkShiftTy c le w t of
+    Refl -> shiftShiftTy le (wkTyAt w c t)
+wkShiftTy c le (WkLift w) t = wkShiftTy (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkTyAt'. See Note [Weakenings as one type].
+wkCompTy ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Ty) ->
+    wkTyAt (compWk w1 w2) c t :~: wkTyAt w1 c (wkTyAt w2 c t)
+wkCompTy WkId _ _ _ = Refl
+wkCompTy (WkStep w1) w2 c t = case wkCompTy w1 w2 c t of Refl -> Refl
+wkCompTy (WkLift _) WkId _ _ = Refl
+wkCompTy (WkLift w1) (WkStep w2) c t = case wkCompTy w1 w2 c t of
+    Refl -> case wkShiftTy c (leRefl c) w1 (wkTyAt w2 c t) of Refl -> Refl
+wkCompTy (WkLift w1) (WkLift w2) c t = wkCompTy w1 w2 (Succ c) t
+
+-- | 'wkTysAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftTys ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: List Ty) ->
+    wkTysAt w (Succ c) (shiftTys i t) :~: shiftTys i (wkTysAt w c t)
+wkShiftTys _ _ WkId _ = Refl
+wkShiftTys c le (WkStep w) t = case wkShiftTys c le w t of
+    Refl -> shiftShiftTys le (wkTysAt w c t)
+wkShiftTys c le (WkLift w) t = wkShiftTys (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkTysAt'. See Note [Weakenings as one type].
+wkCompTys ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: List Ty) ->
+    wkTysAt (compWk w1 w2) c t :~: wkTysAt w1 c (wkTysAt w2 c t)
+wkCompTys WkId _ _ _ = Refl
+wkCompTys (WkStep w1) w2 c t = case wkCompTys w1 w2 c t of Refl -> Refl
+wkCompTys (WkLift _) WkId _ _ = Refl
+wkCompTys (WkLift w1) (WkStep w2) c t = case wkCompTys w1 w2 c t of
+    Refl -> case wkShiftTys c (leRefl c) w1 (wkTysAt w2 c t) of Refl -> Refl
+wkCompTys (WkLift w1) (WkLift w2) c t = wkCompTys w1 w2 (Succ c) t
+
+-- | 'wkCoAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftCo ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Co) ->
+    wkCoAt w (Succ c) (shiftCo i t) :~: shiftCo i (wkCoAt w c t)
+wkShiftCo _ _ WkId _ = Refl
+wkShiftCo c le (WkStep w) t = case wkShiftCo c le w t of
+    Refl -> shiftShiftCo le (wkCoAt w c t)
+wkShiftCo c le (WkLift w) t = wkShiftCo (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkCoAt'. See Note [Weakenings as one type].
+wkCompCo ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Co) ->
+    wkCoAt (compWk w1 w2) c t :~: wkCoAt w1 c (wkCoAt w2 c t)
+wkCompCo WkId _ _ _ = Refl
+wkCompCo (WkStep w1) w2 c t = case wkCompCo w1 w2 c t of Refl -> Refl
+wkCompCo (WkLift _) WkId _ _ = Refl
+wkCompCo (WkLift w1) (WkStep w2) c t = case wkCompCo w1 w2 c t of
+    Refl -> case wkShiftCo c (leRefl c) w1 (wkCoAt w2 c t) of Refl -> Refl
+wkCompCo (WkLift w1) (WkLift w2) c t = wkCompCo w1 w2 (Succ c) t
+
+-- | 'wkRCoAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftRCo ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: RCo) ->
+    wkRCoAt w (Succ c) (shiftRCo i t) :~: shiftRCo i (wkRCoAt w c t)
+wkShiftRCo _ _ WkId _ = Refl
+wkShiftRCo c le (WkStep w) t = case wkShiftRCo c le w t of
+    Refl -> shiftShiftRCo le (wkRCoAt w c t)
+wkShiftRCo c le (WkLift w) t = wkShiftRCo (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkRCoAt'. See Note [Weakenings as one type].
+wkCompRCo ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: RCo) ->
+    wkRCoAt (compWk w1 w2) c t :~: wkRCoAt w1 c (wkRCoAt w2 c t)
+wkCompRCo WkId _ _ _ = Refl
+wkCompRCo (WkStep w1) w2 c t = case wkCompRCo w1 w2 c t of Refl -> Refl
+wkCompRCo (WkLift _) WkId _ _ = Refl
+wkCompRCo (WkLift w1) (WkStep w2) c t = case wkCompRCo w1 w2 c t of
+    Refl -> case wkShiftRCo c (leRefl c) w1 (wkRCoAt w2 c t) of Refl -> Refl
+wkCompRCo (WkLift w1) (WkLift w2) c t = wkCompRCo w1 w2 (Succ c) t
+
+-- | 'wkRArgsAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftRArgs ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: List RArg) ->
+    wkRArgsAt w (Succ c) (shiftRArgs i t) :~: shiftRArgs i (wkRArgsAt w c t)
+wkShiftRArgs _ _ WkId _ = Refl
+wkShiftRArgs c le (WkStep w) t = case wkShiftRArgs c le w t of
+    Refl -> shiftShiftRArgs le (wkRArgsAt w c t)
+wkShiftRArgs c le (WkLift w) t = wkShiftRArgs (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkRArgsAt'. See Note [Weakenings as one type].
+wkCompRArgs ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: List RArg) ->
+    wkRArgsAt (compWk w1 w2) c t :~: wkRArgsAt w1 c (wkRArgsAt w2 c t)
+wkCompRArgs WkId _ _ _ = Refl
+wkCompRArgs (WkStep w1) w2 c t = case wkCompRArgs w1 w2 c t of Refl -> Refl
+wkCompRArgs (WkLift _) WkId _ _ = Refl
+wkCompRArgs (WkLift w1) (WkStep w2) c t = case wkCompRArgs w1 w2 c t of
+    Refl -> case wkShiftRArgs c (leRefl c) w1 (wkRArgsAt w2 c t) of Refl -> Refl
+wkCompRArgs (WkLift w1) (WkLift w2) c t = wkCompRArgs w1 w2 (Succ c) t
+
+-- | 'wkEAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftE ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Expr) ->
+    wkEAt w (Succ c) (shiftE i t) :~: shiftE i (wkEAt w c t)
+wkShiftE _ _ WkId _ = Refl
+wkShiftE c le (WkStep w) t = case wkShiftE c le w t of
+    Refl -> shiftShiftE le (wkEAt w c t)
+wkShiftE c le (WkLift w) t = wkShiftE (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkEAt'. See Note [Weakenings as one type].
+wkCompE ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Expr) ->
+    wkEAt (compWk w1 w2) c t :~: wkEAt w1 c (wkEAt w2 c t)
+wkCompE WkId _ _ _ = Refl
+wkCompE (WkStep w1) w2 c t = case wkCompE w1 w2 c t of Refl -> Refl
+wkCompE (WkLift _) WkId _ _ = Refl
+wkCompE (WkLift w1) (WkStep w2) c t = case wkCompE w1 w2 c t of
+    Refl -> case wkShiftE c (leRefl c) w1 (wkEAt w2 c t) of Refl -> Refl
+wkCompE (WkLift w1) (WkLift w2) c t = wkCompE w1 w2 (Succ c) t
+
+-- | 'wkEsAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftEs ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: List Expr) ->
+    wkEsAt w (Succ c) (shiftEs i t) :~: shiftEs i (wkEsAt w c t)
+wkShiftEs _ _ WkId _ = Refl
+wkShiftEs c le (WkStep w) t = case wkShiftEs c le w t of
+    Refl -> shiftShiftEs le (wkEsAt w c t)
+wkShiftEs c le (WkLift w) t = wkShiftEs (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkEsAt'. See Note [Weakenings as one type].
+wkCompEs ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: List Expr) ->
+    wkEsAt (compWk w1 w2) c t :~: wkEsAt w1 c (wkEsAt w2 c t)
+wkCompEs WkId _ _ _ = Refl
+wkCompEs (WkStep w1) w2 c t = case wkCompEs w1 w2 c t of Refl -> Refl
+wkCompEs (WkLift _) WkId _ _ = Refl
+wkCompEs (WkLift w1) (WkStep w2) c t = case wkCompEs w1 w2 c t of
+    Refl -> case wkShiftEs c (leRefl c) w1 (wkEsAt w2 c t) of Refl -> Refl
+wkCompEs (WkLift w1) (WkLift w2) c t = wkCompEs w1 w2 (Succ c) t
+
+-- | 'wkArgsAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftArgs ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: List Arg) ->
+    wkArgsAt w (Succ c) (shiftArgs i t) :~: shiftArgs i (wkArgsAt w c t)
+wkShiftArgs _ _ WkId _ = Refl
+wkShiftArgs c le (WkStep w) t = case wkShiftArgs c le w t of
+    Refl -> shiftShiftArgs le (wkArgsAt w c t)
+wkShiftArgs c le (WkLift w) t = wkShiftArgs (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkArgsAt'. See Note [Weakenings as one type].
+wkCompArgs ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: List Arg) ->
+    wkArgsAt (compWk w1 w2) c t :~: wkArgsAt w1 c (wkArgsAt w2 c t)
+wkCompArgs WkId _ _ _ = Refl
+wkCompArgs (WkStep w1) w2 c t = case wkCompArgs w1 w2 c t of Refl -> Refl
+wkCompArgs (WkLift _) WkId _ _ = Refl
+wkCompArgs (WkLift w1) (WkStep w2) c t = case wkCompArgs w1 w2 c t of
+    Refl -> case wkShiftArgs c (leRefl c) w1 (wkArgsAt w2 c t) of Refl -> Refl
+wkCompArgs (WkLift w1) (WkLift w2) c t = wkCompArgs w1 w2 (Succ c) t
+
+-- | 'wkEntryAt' below a shift at @i <= c@. See Note [Weakenings as one type].
+wkShiftEntry ::
+    forall (i :: Nat).
+    foreach (c :: Nat) ->
+    LE i c ->
+    foreach (w :: Wk) (t :: Entry) ->
+    wkEntryAt w (Succ c) (shiftEntry i t) :~: shiftEntry i (wkEntryAt w c t)
+wkShiftEntry _ _ WkId _ = Refl
+wkShiftEntry c le (WkStep w) t = case wkShiftEntry c le w t of
+    Refl -> shiftShiftEntry le (wkEntryAt w c t)
+wkShiftEntry c le (WkLift w) t = wkShiftEntry (Succ c) (leSuccR le) w t
+
+-- | The composition law of 'wkEntryAt'. See Note [Weakenings as one type].
+wkCompEntry ::
+    foreach (w1 :: Wk) (w2 :: Wk) (c :: Nat) (t :: Entry) ->
+    wkEntryAt (compWk w1 w2) c t :~: wkEntryAt w1 c (wkEntryAt w2 c t)
+wkCompEntry WkId _ _ _ = Refl
+wkCompEntry (WkStep w1) w2 c t = case wkCompEntry w1 w2 c t of Refl -> Refl
+wkCompEntry (WkLift _) WkId _ _ = Refl
+wkCompEntry (WkLift w1) (WkStep w2) c t = case wkCompEntry w1 w2 c t of
+    Refl -> case wkShiftEntry c (leRefl c) w1 (wkEntryAt w2 c t) of Refl -> Refl
+wkCompEntry (WkLift w1) (WkLift w2) c t = wkCompEntry w1 w2 (Succ c) t
+
+-- ---------------------------------------------------------------------------
+-- Structure of typed weakenings
+-- ---------------------------------------------------------------------------
+
+{- | The target context of a 'WkOk' derivation, computed from the source
+context.
+-}
+wkOkTarget :: foreach (g :: List Entry) -> WkOk w g' g -> Is g'
+wkOkTarget g WkOkId = Is g
+wkOkTarget g (WkOkStep en wo) = case wkOkTarget g wo of Is g' -> Is (en : g')
+wkOkTarget (en : g) (WkOkLift wo) = case wkOkWk wo of
+    Is w -> case wkOkTarget g wo of Is g' -> Is (wkEntryAt w Zero en : g')
+
+{- | Composition of typed weakenings, logrel-mltt @_•ₜ_@. See Note
+[Weakenings as one type], decision 2.
+-}
+compWkOk ::
+    forall {g2} {g1}.
+    foreach (w1 :: Wk) (w2 :: Wk) (g :: List Entry) ->
+    WkOk w1 g2 g1 ->
+    WkOk w2 g1 g ->
+    WkOk (compWk w1 w2) g2 g
+compWkOk WkId _ _ WkOkId wo2 = wo2
+compWkOk (WkStep w1) w2 g (WkOkStep en wo1) wo2 = WkOkStep en (compWkOk w1 w2 g wo1 wo2)
+compWkOk (WkLift _) WkId _ wo1 WkOkId = wo1
+compWkOk (WkLift w1) (WkStep w2) g (WkOkLift wo1) (WkOkStep en wo2) =
+    WkOkStep (wkEntryAt w1 Zero en) (compWkOk w1 w2 g wo1 wo2)
+compWkOk (WkLift w1) (WkLift w2) (en : g) (WkOkLift wo1) (WkOkLift wo2) =
+    case wkCompEntry w1 w2 Zero en of
+        Refl -> WkOkLift (compWkOk w1 w2 g wo1 wo2)
+
+{- | A weakening as a chain of 'Insert's at a cutoff: @WkChain c w g' g@
+means that @g'@ is @g@ with @w@ applied below the top @c@ entries. See
+Note [Weakenings as one type], decision 2.
+-}
+type WkChain :: Nat -> Wk -> List Entry -> List Entry -> Type
+data WkChain c w g' g where
+    WkChainId :: WkChain c WkId g g
+    WkChainStep ::
+        forall c g' g w en.
+        foreach (g1 :: List Entry) ->
+        WkChain c w g1 g ->
+        Insert c en g1 g' ->
+        WkChain c (WkStep w) g' g
+    WkChainLift :: WkChain (Succ c) w g' g -> WkChain c (WkLift w) g' g
+
+-- | Keep one more entry above a chain.
+wkChainLift ::
+    forall {g'} {g}.
+    foreach (c :: Nat) (w :: Wk) (en :: Entry) ->
+    WkChain c w g' g ->
+    WkChain (Succ c) w (wkEntryAt w c en : g') (en : g)
+wkChainLift _ WkId _ WkChainId = WkChainId
+wkChainLift c (WkStep w) en (WkChainStep g1 wo ins) =
+    WkChainStep (wkEntryAt w c en : g1) (wkChainLift c w en wo) (InsS ins)
+wkChainLift c (WkLift w) en (WkChainLift wo) = WkChainLift (wkChainLift (Succ c) w en wo)
+
+-- | A typed weakening as a chain at cutoff 'Zero'.
+wkOkChain ::
+    forall {g'}.
+    foreach (w :: Wk) (g :: List Entry) ->
+    WkOk w g' g ->
+    WkChain Zero w g' g
+wkOkChain WkId _ WkOkId = WkChainId
+wkOkChain (WkStep w) g (WkOkStep _ wo) = case wkOkTarget g wo of
+    Is g1 -> WkChainStep g1 (wkOkChain w g wo) InsZ
+wkOkChain (WkLift w) (en : g) (WkOkLift wo) = WkChainLift (wkChainLift Zero w en (wkOkChain w g wo))
