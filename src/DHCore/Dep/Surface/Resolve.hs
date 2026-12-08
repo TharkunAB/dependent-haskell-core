@@ -133,6 +133,7 @@ import DHCore.Dep.Syntax (
     shiftTy (..),
     shiftTyN (..),
     shiftTys (..),
+    sizeOrdPred (..),
     substE (..),
     substParamsD (..),
     substParamsKindD (..),
@@ -439,6 +440,8 @@ slotFieldPis q (SEq _ : slots) env =
     slotFieldPis (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env)
 slotFieldPis q (SEqR _ : slots) env =
     slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero env)
+slotFieldPis q (SSizeOrd _ _ _ _ : slots) env =
+    slotFieldPis q slots env
 slotFieldPis q (SPrimField _ : slots) env =
     slotFieldPis q slots env
 slotFieldPis q (SField fieldPi _ : slots) env =
@@ -468,6 +471,12 @@ wrapCaseAltBody q (SEqR (MkEqn l rt) : slots) env r body =
         rt' = substParamsD Zero env rt
         env' = shiftArgs Zero env
      in ECoLamR l' rt' (wrapCaseAltBody (shiftTy Zero q) slots env' (shiftTy Zero r) body)
+wrapCaseAltBody q (SSizeOrd rel s l rt : slots) env r body =
+    let l' = substParamsD Zero env l
+        rt' = substParamsD Zero env rt
+        p' = sizeOrdPred rel s l' rt'
+        env' = shiftArgs Zero env
+     in ESizeOrdLam p' (wrapCaseAltBody (shiftTy Zero q) slots env' (shiftTy Zero r) body)
 wrapCaseAltBody q (SPrimField p : slots) env r body =
     let env' = shiftArgs Zero env
         argTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)
@@ -588,6 +597,8 @@ applyEvidencePure :: Expr -> RArg -> Expr
 applyEvidencePure f (RANom co) = ECoApp f co
 applyEvidencePure f (RARep rco) = ECoAppR f rco
 applyEvidencePure f (RAPhant _ _) = f
+applyEvidencePure f (RASizeOrd ev) = ESizeOrdApp f ev
+applyEvidencePure f (RASizeSub ev) = ESizeSubApp f ev
 
 applyOrdPure :: List SlotTag -> Expr -> List Ty -> List RArg -> List Expr -> Expr
 applyOrdPure [] f _ _ _ = f

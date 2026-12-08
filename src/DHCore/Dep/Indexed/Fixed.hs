@@ -21,6 +21,8 @@ module DHCore.Dep.Indexed.Fixed (
     fixedBoundCo,
     fixedBoundRCo,
     fixedBoundRArg,
+    fixedBoundSizeOrd,
+    fixedBoundSizeSub,
     fixedBoundE,
     fixedBoundTys,
     fixedBoundCos,
@@ -32,6 +34,8 @@ module DHCore.Dep.Indexed.Fixed (
     fixedCo,
     fixedRCo,
     fixedRArg,
+    fixedSizeOrd,
+    fixedSizeSub,
     fixedE,
     fixedTys,
     fixedCos,
@@ -43,6 +47,8 @@ module DHCore.Dep.Indexed.Fixed (
     recoverCo,
     recoverRCo,
     recoverRArg,
+    recoverSizeOrd,
+    recoverSizeSub,
     recoverE,
     recoverTys,
     recoverCos,
@@ -73,6 +79,8 @@ import DHCore.Dep.Indexed.View (
     forgetToSDescRArg,
     forgetToSDescRArgs,
     forgetToSDescRCo,
+    forgetToSDescSizeOrd,
+    forgetToSDescSizeSub,
     forgetToSDescTy,
     forgetToSDescTys,
     liftImageCo,
@@ -84,6 +92,8 @@ import DHCore.Dep.Indexed.View (
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
+    liftImageSizeOrd,
+    liftImageSizeSub,
     liftImageTy,
     liftImageTys,
     toSDescCo (..),
@@ -95,6 +105,8 @@ import DHCore.Dep.Indexed.View (
     toSDescRArg (..),
     toSDescRArgs (..),
     toSDescRCo (..),
+    toSDescSizeOrd (..),
+    toSDescSizeSub (..),
     toSDescTy (..),
     toSDescTys (..),
  )
@@ -118,6 +130,10 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArgsInj,
     toDescRCo (..),
     toDescRCoInj,
+    toDescSizeOrd (..),
+    toDescSizeOrdInj,
+    toDescSizeSub (..),
+    toDescSizeSubInj,
     toDescTy (..),
     toDescTyInj,
     toDescTys (..),
@@ -133,6 +149,8 @@ import DHCore.Dep.Syntax.DescLaws (
     toShiftRArg,
     toShiftRArgs,
     toShiftRCo,
+    toShiftSizeOrd,
+    toShiftSizeSub,
     toShiftTy,
     toShiftTys,
  )
@@ -199,6 +217,22 @@ fixedBoundRArg d n le v =
             Refl -> case forgetToSDescRArg v of
                 Refl -> sfixedBoundTm4 d n le (toSDescRArg v)
 
+-- | A 'R.SizeOrdEv' scoped in @Bounds d n@ with @LE d n@ is fixed by weakening at @n@.
+fixedBoundSizeOrd :: foreach (d :: Nat) (n :: Nat) -> LE d n -> foreach (v :: SizeOrdEv (Bounds d n)) -> R.shiftSizeOrd n (forgetSizeOrd v) :~: forgetSizeOrd v
+fixedBoundSizeOrd d n le v =
+    toDescSizeOrdInj (R.shiftSizeOrd n (forgetSizeOrd v)) (forgetSizeOrd v) $
+        case toShiftSizeOrd n (forgetSizeOrd v) of
+            Refl -> case forgetToSDescSizeOrd v of
+                Refl -> sfixedBoundTm4 d n le (toSDescSizeOrd v)
+
+-- | A 'R.SizeSubEv' scoped in @Bounds d n@ with @LE d n@ is fixed by weakening at @n@.
+fixedBoundSizeSub :: foreach (d :: Nat) (n :: Nat) -> LE d n -> foreach (v :: SizeSubEv (Bounds d n)) -> R.shiftSizeSub n (forgetSizeSub v) :~: forgetSizeSub v
+fixedBoundSizeSub d n le v =
+    toDescSizeSubInj (R.shiftSizeSub n (forgetSizeSub v)) (forgetSizeSub v) $
+        case toShiftSizeSub n (forgetSizeSub v) of
+            Refl -> case forgetToSDescSizeSub v of
+                Refl -> sfixedBoundTm4 d n le (toSDescSizeSub v)
+
 -- | A 'R.Expr' scoped in @Bounds d n@ with @LE d n@ is fixed by weakening at @n@.
 fixedBoundE :: foreach (d :: Nat) (n :: Nat) -> LE d n -> foreach (v :: Expr (Bounds d n)) -> R.shiftE n (forgetE v) :~: forgetE v
 fixedBoundE d n le v =
@@ -263,6 +297,14 @@ fixedRCo n = fixedBoundRCo n n (leRefl n)
 fixedRArg :: foreach (n :: Nat) (v :: RArg (Bounds n n)) -> R.shiftRArg n (forgetRArg v) :~: forgetRArg v
 fixedRArg n = fixedBoundRArg n n (leRefl n)
 
+-- | A bounded 'R.SizeOrdEv' is fixed by weakening at its boundary.
+fixedSizeOrd :: foreach (n :: Nat) (v :: SizeOrdEv (Bounds n n)) -> R.shiftSizeOrd n (forgetSizeOrd v) :~: forgetSizeOrd v
+fixedSizeOrd n = fixedBoundSizeOrd n n (leRefl n)
+
+-- | A bounded 'R.SizeSubEv' is fixed by weakening at its boundary.
+fixedSizeSub :: foreach (n :: Nat) (v :: SizeSubEv (Bounds n n)) -> R.shiftSizeSub n (forgetSizeSub v) :~: forgetSizeSub v
+fixedSizeSub n = fixedBoundSizeSub n n (leRefl n)
+
 -- | A bounded 'R.Expr' is fixed by weakening at its boundary.
 fixedE :: foreach (n :: Nat) (v :: Expr (Bounds n n)) -> R.shiftE n (forgetE v) :~: forgetE v
 fixedE n = fixedBoundE n n (leRefl n)
@@ -306,6 +348,14 @@ recoverRCo n x eq = liftImageRCo x (srecoverTm4 n (toDescRCo x) (case eq of Refl
 -- | Reconstruct the finite image of a fixed 'R.RArg'.
 recoverRArg :: foreach (n :: Nat) (x :: R.RArg) -> R.shiftRArg n x :~: x -> ImageRArg (Bounds n n) x
 recoverRArg n x eq = liftImageRArg x (srecoverTm4 n (toDescRArg x) (case eq of Refl -> case toShiftRArg n x of Refl -> Refl))
+
+-- | Reconstruct the finite image of a fixed 'R.SizeOrdEv'.
+recoverSizeOrd :: foreach (n :: Nat) (x :: R.SizeOrdEv) -> R.shiftSizeOrd n x :~: x -> ImageSizeOrd (Bounds n n) x
+recoverSizeOrd n x eq = liftImageSizeOrd x (srecoverTm4 n (toDescSizeOrd x) (case eq of Refl -> case toShiftSizeOrd n x of Refl -> Refl))
+
+-- | Reconstruct the finite image of a fixed 'R.SizeSubEv'.
+recoverSizeSub :: foreach (n :: Nat) (x :: R.SizeSubEv) -> R.shiftSizeSub n x :~: x -> ImageSizeSub (Bounds n n) x
+recoverSizeSub n x eq = liftImageSizeSub x (srecoverTm4 n (toDescSizeSub x) (case eq of Refl -> case toShiftSizeSub n x of Refl -> Refl))
 
 -- | Reconstruct the finite image of a fixed 'R.Expr'.
 recoverE :: foreach (n :: Nat) (x :: R.Expr) -> R.shiftE n x :~: x -> ImageE (Bounds n n) x

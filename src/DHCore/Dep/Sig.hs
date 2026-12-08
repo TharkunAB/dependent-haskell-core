@@ -16,6 +16,14 @@ module DHCore.Dep.Sig (
     Slot (..),
     Con (..),
     Decl (..),
+    AlgDecl (..),
+    AlgEq (..),
+    LookupAlg (..),
+    lookupAlgInd (..),
+    lookupAlgCo (..),
+    lookupAlgUnique (..),
+    lookupAlgParams (..),
+    lookupAlgRigid (..),
     declParams (..),
     rigidDecl (..),
     familyRules (..),
@@ -192,38 +200,88 @@ data Slot
       SField Ty Ty
     | -- | A strict field of a fixed primitive type. See Note [Strict primitive constructor fields].
       SPrimField PrimTy
+    | -- | A zero-bit size ordering constraint slot @(l <# r)@ or @(l <=# r)@.
+      SSizeOrd SizeOrdRel SizeSort Ty Ty
     deriving (Eq, Show)
 
 -- | A constructor: its telescope. See Note [Constructor telescopes].
 data Con = MkCon (List Slot)
     deriving (Eq, Show)
 
--- | A type declaration: an algebraic datatype or a newtype.
+-- | A type declaration: an algebraic datatype, a coinductive datatype, a newtype, or a family.
 data Decl
-    = -- | An algebraic datatype: the kinds of the parameters, and the constructors.
+    = -- | An inductive algebraic datatype: the kinds of the parameters, and the constructors.
       MkDecl (List Kind) (List Con)
+    | -- | A coinductive algebraic datatype: the kinds of the parameters, and the constructors.
+      MkCoDecl (List Kind) (List Con)
     | -- | A newtype: the kinds of the parameters, and the representation type.
       MkNewDecl (List Kind) Ty
     | -- | A saturated lifted family with its complete declaration-order rule list.
       MkFamilyDecl (List Kind) FamilyMode (List FamilyRule)
     deriving (Eq, Show)
 
+-- | Witness that a declaration is an algebraic datatype ('MkDecl' or 'MkCoDecl') with parameters and constructors.
+type AlgDecl :: Decl -> List Kind -> List Con -> Type
+data AlgDecl decl ks cs where
+    AlgInd :: AlgDecl (MkDecl ks cs) ks cs
+    AlgCo :: AlgDecl (MkCoDecl ks cs) ks cs
+
+-- | A signature lookup yielding an inductive or coinductive algebraic declaration.
+type LookupAlg :: Sig -> Nat -> List Kind -> List Con -> Type
+data LookupAlg sig d ks cs where
+    LookupAlg :: Lookup sig d decl -> AlgDecl decl ks cs -> LookupAlg sig d ks cs
+
+-- | Lift an inductive datatype lookup into 'LookupAlg'.
+lookupAlgInd :: Lookup sig d (MkDecl ks cs) -> LookupAlg sig d ks cs
+lookupAlgInd l = LookupAlg l AlgInd
+
+-- | Lift a coinductive datatype lookup into 'LookupAlg'.
+lookupAlgCo :: Lookup sig d (MkCoDecl ks cs) -> LookupAlg sig d ks cs
+lookupAlgCo l = LookupAlg l AlgCo
+
+-- | Equality of parameter and constructor lists from two algebraic lookups.
+type AlgEq :: List Kind -> List Con -> List Kind -> List Con -> Type
+data AlgEq ks1 cs1 ks2 cs2 where
+    AlgEq :: ks1 :~: ks2 -> cs1 :~: cs2 -> AlgEq ks1 cs1 ks2 cs2
+
+-- | Two algebraic lookups at the same index agree on parameters and constructors.
+lookupAlgUnique :: LookupAlg sig d ks1 cs1 -> LookupAlg sig d ks2 cs2 -> AlgEq ks1 cs1 ks2 cs2
+lookupAlgUnique (LookupAlg l1 a1) (LookupAlg l2 a2) = case lookupUnique l1 l2 of
+    Refl -> case a1 of
+        AlgInd -> case a2 of
+            AlgInd -> AlgEq Refl Refl
+        AlgCo -> case a2 of
+            AlgCo -> AlgEq Refl Refl
+
+-- | Parameter kinds of an algebraic declaration match its 'declParams'.
+lookupAlgParams :: AlgDecl decl ks cs -> declParams decl :~: ks
+lookupAlgParams AlgInd = Refl
+lookupAlgParams AlgCo = Refl
+
+-- | An algebraic declaration is rigid.
+lookupAlgRigid :: AlgDecl decl ks cs -> rigidDecl decl :~: True
+lookupAlgRigid AlgInd = Refl
+lookupAlgRigid AlgCo = Refl
+
 -- | The parameter kinds of a declaration.
 declParams :: Decl -> List Kind
 declParams (MkDecl ks _) = ks
+declParams (MkCoDecl ks _) = ks
 declParams (MkNewDecl ks _) = ks
 declParams (MkFamilyDecl ks _ _) = ks
 
--- | A bare constructor application can only refer to an algebraic datatype or newtype.
+-- | A bare constructor application can only refer to an algebraic datatype, coinductive datatype, or newtype.
 rigidDecl :: Decl -> Bool
 rigidDecl (MkDecl _ _) = True
+rigidDecl (MkCoDecl _ _) = True
 rigidDecl (MkNewDecl _ _) = True
 rigidDecl (MkFamilyDecl _ _ _) = False
 
--- | The nominal family table. Algebraic and newtype entries have no family equations.
+-- | The nominal family table. Algebraic, coinductive, and newtype entries have no family equations.
 familyRules :: Sig -> Nat -> List FamilyRule
 familyRules [] _ = []
 familyRules (MkDecl _ _ : _) Zero = []
+familyRules (MkCoDecl _ _ : _) Zero = []
 familyRules (MkNewDecl _ _ : _) Zero = []
 familyRules (MkFamilyDecl _ _ rules : _) Zero = rules
 familyRules (_ : ds) (Succ i) = familyRules ds i
@@ -249,6 +307,7 @@ slotOrder (SEx (KCoFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
+slotOrder (SSizeOrd _ _ _ _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ _ : slots) = TagTm : slotOrder slots
 
 {- | The entries of a telescope consed onto the front of a reversed environment
@@ -264,8 +323,12 @@ envTysFrom env (SEq _ : slots) xs (RANom ko : kos) es = envTysFrom (ArgCo ko : e
 envTysFrom env (SEq _ : _) _ [] _ = env
 envTysFrom env (SEq _ : _) _ (RARep _ : _) _ = env
 envTysFrom env (SEq _ : _) _ (RAPhant _ _ : _) _ = env
+envTysFrom env (SEq _ : _) _ (RASizeOrd _ : _) _ = env
+envTysFrom env (SEq _ : _) _ (RASizeSub _ : _) _ = env
 envTysFrom env (SEqR _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
 envTysFrom env (SEqR _ : _) _ [] _ = env
+envTysFrom env (SSizeOrd _ _ _ _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
+envTysFrom env (SSizeOrd _ _ _ _ : _) _ [] _ = env
 envTysFrom env (SPrimField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
 envTysFrom env (SPrimField _ : _) _ _ [] = env
 envTysFrom env (SField _ _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
@@ -303,8 +366,14 @@ instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs (RANom ko : kos) es = instSlot
 instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
 instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RARep _ : _) _ = Nothing
 instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ = Nothing
+instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RASizeOrd _ : _) _ = Nothing
+instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RASizeSub _ : _) _ = Nothing
 instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs (_ : kos) es = instSlotAt slots k env xs kos es
 instSlotAt (SEqR _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
+instSlotAt (SSizeOrd _ _ l _ : _) Zero env _ _ _ = Just (substParamsD Zero env l)
+instSlotAt (SSizeOrd _ _ _ r : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
+instSlotAt (SSizeOrd _ _ _ _ : slots) (Succ (Succ k)) env xs (_ : kos) es = instSlotAt slots k env xs kos es
+instSlotAt (SSizeOrd _ _ _ _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
 instSlotAt (SPrimField _ : _) Zero _ _ _ _ = Nothing
 instSlotAt (SPrimField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
 instSlotAt (SPrimField _ : _) (Succ _) _ _ _ [] = Nothing
@@ -366,6 +435,18 @@ caseFieldMultOtherOk (TVar _) = MPMul
 caseFieldMultOtherOk TMatchability = MPMul
 caseFieldMultOtherOk TMultiplicity = MPMul
 caseFieldMultOtherOk (TMultMul _ _) = MPMul
+caseFieldMultOtherOk TSize = MPMul
+caseFieldMultOtherOk TExtSize = MPMul
+caseFieldMultOtherOk TSize0 = MPMul
+caseFieldMultOtherOk (TSizeUp _) = MPMul
+caseFieldMultOtherOk (TSizeMax _ _) = MPMul
+caseFieldMultOtherOk (TSizeFin _) = MPMul
+caseFieldMultOtherOk TSizeInfty = MPMul
+caseFieldMultOtherOk (TSizeLt _ _ _) = MPMul
+caseFieldMultOtherOk (TSizeLe _ _ _) = MPMul
+caseFieldMultOtherOk (TSizeSub _ _) = MPMul
+caseFieldMultOtherOk (TDelayed _ _ _) = MPMul
+caseFieldMultOtherOk (TSizeArr _ _) = MPMul
 caseFieldMultOtherOk (TArr _ _ _ _ _) = MPMul
 caseFieldMultOtherOk (TAll _ _ _ _) = MPMul
 caseFieldMultOtherOk (TExists _ _ _) = MPMul
@@ -390,6 +471,18 @@ caseFieldMultOk (TVar _) q = caseFieldMultOtherOk q
 caseFieldMultOk TMatchability q = caseFieldMultOtherOk q
 caseFieldMultOk TMultiplicity q = caseFieldMultOtherOk q
 caseFieldMultOk (TMultMul _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk TSize q = caseFieldMultOtherOk q
+caseFieldMultOk TExtSize q = caseFieldMultOtherOk q
+caseFieldMultOk TSize0 q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeUp _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeMax _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeFin _) q = caseFieldMultOtherOk q
+caseFieldMultOk TSizeInfty q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeLt _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeLe _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeSub _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TDelayed _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TSizeArr _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TArr _ _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TAll _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TExists _ _ _) q = caseFieldMultOtherOk q
@@ -437,6 +530,7 @@ shiftSlotPis c (SEx _ : slots) pis = shiftSlotPis (Succ c) slots pis
 shiftSlotPis c (SEq _ : slots) pis = shiftSlotPis (Succ c) slots pis
 shiftSlotPis c (SEqR _ : slots) pis = shiftSlotPis (Succ c) slots pis
 shiftSlotPis c (SPrimField _ : slots) pis = shiftSlotPis c slots pis
+shiftSlotPis c (SSizeOrd _ _ _ _ : slots) pis = shiftSlotPis c slots pis
 shiftSlotPis c (SField _ _ : slots) (altPi : pis) = shiftTy c altPi : shiftSlotPis (Succ c) slots pis
 shiftSlotPis _ (SField _ _ : _) [] = []
 
@@ -447,6 +541,7 @@ substSlotPis c s (SEx _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) 
 substSlotPis c s (SEq _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
 substSlotPis c s (SEqR _ : slots) pis = substSlotPis (Succ c) (shiftRepl Zero s) slots pis
 substSlotPis c s (SPrimField _ : slots) pis = substSlotPis c s slots pis
+substSlotPis c s (SSizeOrd _ _ _ _ : slots) pis = substSlotPis c s slots pis
 substSlotPis c s (SField _ _ : slots) (altPi : pis) = substTy c s altPi : substSlotPis (Succ c) (shiftRepl Zero s) slots pis
 substSlotPis _ _ (SField _ _ : _) [] = []
 
@@ -534,6 +629,8 @@ galtTy (SEq (MkEqn l rt) : slots) pis env r =
 galtTy (SEqR (MkEqn l rt) : slots) pis env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SPrimField p : slots) pis env r = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
+galtTy (SSizeOrd rel s l rt : slots) pis env r =
+    TSizeArr (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env rt)) (galtTy slots pis env r)
 galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
@@ -541,5 +638,6 @@ galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substP
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules
 familyRulesAt (MkFamilyDecl _ _ _ : _) LHere = Refl
 familyRulesAt (MkDecl _ _ : rest) (LThere l) = familyRulesAt rest l
+familyRulesAt (MkCoDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkNewDecl _ _ : rest) (LThere l) = familyRulesAt rest l
 familyRulesAt (MkFamilyDecl _ _ _ : rest) (LThere l) = familyRulesAt rest l

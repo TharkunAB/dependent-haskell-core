@@ -57,6 +57,7 @@ import DHCore.Dep.Sig (
     MultProd (..),
     Sig,
     Slot (..),
+    lookupAlgInd,
  )
 import DHCore.Dep.Syntax (
     Expr (..),
@@ -371,7 +372,7 @@ negDataInhabitsVoid =
                     ( TyCase
                         KMultMany
                         (TyVar EHere)
-                        (LThere LHere)
+                        (lookupAlgInd (LThere LHere))
                         KArgsNil
                         (LiftedResult kBadToVoid)
                         (AltsCons (SlotMultsField MPManyL SlotMultsNil) dIdBadToVoid AltsNil)
@@ -381,4 +382,4 @@ negDataInhabitsVoid =
                 (fTyTCon Zero)
      in TyApp
             dOmega
-            (TyCon (LThere LHere) LHere KArgsNil (SlotsField dOmega SlotsNil))
+            (TyCon (lookupAlgInd (LThere LHere)) LHere KArgsNil (SlotsField dOmega SlotsNil))

@@ -30,6 +30,8 @@ data CoArgChecks sig g args where
     NoCoArgChecks :: CoArgChecks sig g []
     CheckNom :: Is c -> (foreach (l :: Ty) (r :: Ty) -> Maybe (CoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RANom c : cs)
     CheckRep :: (foreach (l :: Ty) (r :: Ty) -> Maybe (RCoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RARep c : cs)
+    CheckSizeOrd :: (foreach (p :: Ty) -> Maybe (SizeOrdHas sig g ev p)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RASizeOrd ev : cs)
+    CheckSizeSub :: CoArgChecks sig g (RASizeSub sc : cs)
     PhantomArg :: CoArgChecks sig g (RAPhant l r : cs)
 
 -- | Consume the check for the argument required by each constructor slot.
@@ -48,6 +50,8 @@ checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
     bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
 checkSlots (SPrimField p : slots) xs kos (CheckTerm _ atType es) env =
     bindMaybeDep2 (atType (TPrim p)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsPrim d ds))
+checkSlots (SSizeOrd rel s l r : slots) xs (CheckSizeOrd atPred kos) es env =
+    bindMaybeDep2 (atPred (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env r))) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsSizeOrd d ds))
 checkSlots (SField _ f : slots) xs kos (CheckTerm (Is e) atType es) env =
     bindMaybeDep2 (atType (substParamsD Zero env f)) (checkSlots slots xs kos es (ArgTy (reflect e) : env)) (\d ds -> Just (SlotsField d ds))
 checkSlots _ _ _ _ _ = Nothing

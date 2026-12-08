@@ -167,6 +167,12 @@ sinstantiateTm4 _ p ts (DVar VRCo x) = case atDepth p x of
         Refl -> case unitAt of
             UnitAt t Refl -> case forgetToSDescTy t of
                 Refl -> SImage4 (SDCon SRCoSub (SAOne (SDCon SCoRefl (SAOne (toSDescTy t) : [])) : [])) Refl
+sinstantiateTm4 _ p _ (DVar VSizeOrd x) = case atDepth p x of
+    Within (Is i) Refl Refl -> SImage4 (SDVarSizeOrd i) Refl
+    Outside Refl -> SImage4 (SDCon (SSOrdReflLe R.SortSize) (SAOne (SDCon STSize0 []) : [])) Refl
+sinstantiateTm4 _ p _ (DVar VSizeSub x) = case atDepth p x of
+    Within (Is i) Refl Refl -> SImage4 (SDVarSizeSub i) Refl
+    Outside Refl -> SImage4 (SDCon SSubRefl (SAOne (SDCon STSize []) : [])) Refl
 sinstantiateTm4 d p ts (DCon tag args) = case sinstantiateArgs4 d p ts args of
     SArgsImage4 sargs Refl -> SImage4 (SDCon tag sargs) Refl
 

@@ -31,6 +31,7 @@ data Candidate = Candidate (List Kind) Ty
 candidates :: Sig -> List Candidate
 candidates [] = []
 candidates (MkDecl _ _ : sig) = candidates sig
+candidates (MkCoDecl _ _ : sig) = candidates sig
 candidates (MkNewDecl ks t : sig) = Candidate ks t : candidates sig
 candidates (MkFamilyDecl _ _ rules : sig) = candidatesIn rules (candidates sig)
 

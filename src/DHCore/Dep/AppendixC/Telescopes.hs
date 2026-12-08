@@ -270,6 +270,7 @@ wfKindsAtDecl :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfKinds sig [] 
 wfKindsAtDecl WfDeclsNil l = case l of {}
 wfKindsAtDecl (WfDeclsCons wk _ _) LHere = wk
 wfKindsAtDecl (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtDecl wd l
+wfKindsAtDecl (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtDecl wd l
 wfKindsAtDecl (WfDeclsNew _ wd) (LThere l) = wfKindsAtDecl wd l
 wfKindsAtDecl (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtDecl wd l
 
@@ -278,6 +279,7 @@ wfKindsAtNew :: WfDecls sig ds -> Lookup ds d (MkNewDecl ks rep) -> WfKinds sig 
 wfKindsAtNew WfDeclsNil l = case l of {}
 wfKindsAtNew (WfDeclsNew (WfNew wk _ _) _) LHere = wk
 wfKindsAtNew (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtNew wd l
+wfKindsAtNew (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtNew wd l
 wfKindsAtNew (WfDeclsNew _ wd) (LThere l) = wfKindsAtNew wd l
 wfKindsAtNew (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtNew wd l
 
@@ -286,6 +288,7 @@ wfKindsAtFamily :: WfDecls sig ds -> Lookup ds f (MkFamilyDecl ks mode rules) ->
 wfKindsAtFamily WfDeclsNil l = case l of {}
 wfKindsAtFamily (WfDeclsFamily wk _ _ _) LHere = wk
 wfKindsAtFamily (WfDeclsCons _ _ wd) (LThere l) = wfKindsAtFamily wd l
+wfKindsAtFamily (WfDeclsCoCons _ _ wd) (LThere l) = wfKindsAtFamily wd l
 wfKindsAtFamily (WfDeclsNew _ wd) (LThere l) = wfKindsAtFamily wd l
 wfKindsAtFamily (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAtFamily wd l
 

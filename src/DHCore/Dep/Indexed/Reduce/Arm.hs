@@ -57,6 +57,8 @@ applyArm tags f xs ks es = case tags of
                 RANom k -> applyArm ord (ECoApp f k) xs cs es
                 RARep k -> applyArm ord (ECoAppR f k) xs cs es
                 RAPhant t _ -> applyArm ord (ECoAppR f (RCoRefl t)) xs cs es
+                RASizeOrd ev -> applyArm ord (ESizeOrdApp f ev) xs cs es
+                RASizeSub sc -> applyArm ord (ESizeSubApp f sc) xs cs es
         TagTm -> case es of
             [] -> ImageE (Is f) Refl
             x : rest -> applyArm ord (EApp f x) xs ks rest

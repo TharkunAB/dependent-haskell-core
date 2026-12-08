@@ -66,6 +66,18 @@ data Ty s where
     TMultOne :: Ty (Bounds d n)
     TMultMany :: Ty (Bounds d n)
     TMultMul :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSize :: Ty (Bounds d n)
+    TExtSize :: Ty (Bounds d n)
+    TSize0 :: Ty (Bounds d n)
+    TSizeUp :: Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeMax :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeFin :: Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeInfty :: Ty (Bounds d n)
+    TSizeLt :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeLe :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeSub :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TDelayed :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
+    TSizeArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     THidden :: Expr (Bounds d n) -> Ty (Bounds d n)
     TArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TAll :: R.TermMode -> Ty (Bounds d n) -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
@@ -109,6 +121,24 @@ data Co s where
     CoMultMul :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoSelMult :: Co (Bounds d n) -> Co (Bounds d n)
     CoSelMultR :: RCo (Bounds d n) -> Co (Bounds d n)
+    CoSizeUp :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeUpDom :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeMax :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeFin :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeFinDom :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeLt :: R.SizeSort -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeLe :: R.SizeSort -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeOrdL :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeOrdR :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeSub :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeSubL :: Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeSubR :: Co (Bounds d n) -> Co (Bounds d n)
+    CoDelayed :: R.SizeSort -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoDelayedSize :: RCo (Bounds d n) -> Co (Bounds d n)
+    CoDelayedFn :: RCo (Bounds d n) -> Co (Bounds d n)
+    CoSizeArr :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoSizeArrDom :: RCo (Bounds d n) -> Co (Bounds d n)
+    CoSizeArrCod :: Co (Bounds d n) -> Co (Bounds d n)
     CoArr :: R.TermMode -> Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoAll :: R.TermMode -> Ty (Bounds d n) -> Kind (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoAllD :: R.TermMode -> Co (Bounds d n) -> KCo (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
@@ -176,6 +206,8 @@ data RCo s where
     RCoRCoArrR :: RCo (Bounds d n) -> RCo (Bounds d n)
     RCoRCoInst :: RCo (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoSizeArr :: Co (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoSizeArrCod :: RCo (Bounds d n) -> RCo (Bounds d n)
 
 -- | The scope-indexed form of 'R.RArg'.
 type RArg :: Scope -> Type
@@ -183,6 +215,8 @@ data RArg s where
     RANom :: Co (Bounds d n) -> RArg (Bounds d n)
     RARep :: RCo (Bounds d n) -> RArg (Bounds d n)
     RAPhant :: Ty (Bounds d n) -> Ty (Bounds d n) -> RArg (Bounds d n)
+    RASizeOrd :: SizeOrdEv (Bounds d n) -> RArg (Bounds d n)
+    RASizeSub :: SizeSubEv (Bounds d n) -> RArg (Bounds d n)
 
 -- | The scope-indexed form of 'R.SubMultCo'.
 type SubMultCo :: Scope -> Type
@@ -194,6 +228,49 @@ data SubMultCo s where
     SMCoPi :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds (Succ d) (Succ n)) -> SubMultCo (Bounds d n)
     SMCoTrans :: SubMultCo (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n)
 
+-- | The scope-indexed form of 'R.SizeOrdEv'.
+type SizeOrdEv :: Scope -> Type
+data SizeOrdEv s where
+    SOrdVar :: Fin d -> SizeOrdEv (Bounds d n)
+    SOrdCast :: SizeOrdEv (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdReflLe :: R.SizeSort -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdZeroLe :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdUpLt :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdTransLe :: R.SizeSort -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdTransLt :: R.SizeSort -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdTransLtLe :: R.SizeSort -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdTransLeLt :: R.SizeSort -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdLtToLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdUpMonoLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdUpMonoLt :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdLtUp :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdUpLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdMaxL :: Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdMaxR :: Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdMaxLubLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdMaxLubLt :: R.SizeSort -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdFinInf :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdLeInf :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdExtZeroLe :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdFinMonoLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdFinUnpackLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdFinLt :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdFinUnpackLt :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdExtLtToLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdExtUpLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdExtLtToUpLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+    SOrdExtMaxLubLe :: SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeOrdEv (Bounds d n)
+
+-- | The scope-indexed form of 'R.SizeSubEv'.
+type SizeSubEv :: Scope -> Type
+data SizeSubEv s where
+    SSubVar :: Fin d -> SizeSubEv (Bounds d n)
+    SubCast :: SizeSubEv (Bounds d n) -> Co (Bounds d n) -> SizeSubEv (Bounds d n)
+    SubRefl :: Ty (Bounds d n) -> SizeSubEv (Bounds d n)
+    SubTrans :: SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n)
+    SubFun :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n) -> SizeSubEv (Bounds d n)
+    SubDelay :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> SizeSubEv (Bounds (Succ (Succ d)) (Succ (Succ n))) -> SizeSubEv (Bounds d n)
+
 -- | The scope-indexed form of 'R.Expr'.
 type Expr :: Scope -> Type
 data Expr s where
@@ -202,6 +279,11 @@ data Expr s where
     EMultOne :: Expr (Bounds d n)
     EMultMany :: Expr (Bounds d n)
     EMultMul :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    ESize0 :: Expr (Bounds d n)
+    ESizeUp :: Expr (Bounds d n) -> Expr (Bounds d n)
+    ESizeMax :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    ESizeFin :: Expr (Bounds d n) -> Expr (Bounds d n)
+    ESizeInfty :: Expr (Bounds d n)
     ELam :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ELamR :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EApp :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
@@ -222,6 +304,13 @@ data Expr s where
     ECast :: Expr (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
     ECastR :: Expr (Bounds d n) -> RCo (Bounds d n) -> Expr (Bounds d n)
     ESubMult :: Expr (Bounds d n) -> SubMultCo (Bounds d n) -> Expr (Bounds d n)
+    ESizeOrdLam :: Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
+    ESizeSubLam :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
+    ESizeOrdApp :: Expr (Bounds d n) -> SizeOrdEv (Bounds d n) -> Expr (Bounds d n)
+    ESizeSubApp :: Expr (Bounds d n) -> SizeSubEv (Bounds d n) -> Expr (Bounds d n)
+    EDelay :: R.SizeSort -> Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EForce :: Ty (Bounds d n) -> SizeOrdEv (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    ECoerceSize :: Expr (Bounds d n) -> SizeSubEv (Bounds d n) -> Expr (Bounds d n)
     ECon :: Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
     ECaseLit :: Expr (Bounds d n) -> Ty (Bounds d n) -> List R.PrimLit -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
@@ -249,6 +338,18 @@ forgetTy TMultiplicity = R.TMultiplicity
 forgetTy TMultOne = R.TMultOne
 forgetTy TMultMany = R.TMultMany
 forgetTy (TMultMul x0 x1) = R.TMultMul (forgetTy x0) (forgetTy x1)
+forgetTy TSize = R.TSize
+forgetTy TExtSize = R.TExtSize
+forgetTy TSize0 = R.TSize0
+forgetTy (TSizeUp x0) = R.TSizeUp (forgetTy x0)
+forgetTy (TSizeMax x0 x1) = R.TSizeMax (forgetTy x0) (forgetTy x1)
+forgetTy (TSizeFin x0) = R.TSizeFin (forgetTy x0)
+forgetTy TSizeInfty = R.TSizeInfty
+forgetTy (TSizeLt s x0 x1) = R.TSizeLt s (forgetTy x0) (forgetTy x1)
+forgetTy (TSizeLe s x0 x1) = R.TSizeLe s (forgetTy x0) (forgetTy x1)
+forgetTy (TSizeSub x0 x1) = R.TSizeSub (forgetTy x0) (forgetTy x1)
+forgetTy (TDelayed s x0 x1) = R.TDelayed s (forgetTy x0) (forgetTy x1)
+forgetTy (TSizeArr x0 x1) = R.TSizeArr (forgetTy x0) (forgetTy x1)
 forgetTy (THidden x0) = R.THidden (forgetE x0)
 forgetTy (TArr tm x0 x1 x2 x3) = R.TArr tm (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3)
 forgetTy (TAll tm x0 x1 x2) = R.TAll tm (forgetTy x0) (forgetK x1) (forgetTy x2)
@@ -291,6 +392,24 @@ forgetCo (CoKindDom x0) = R.CoKindDom (forgetKCo x0)
 forgetCo (CoMultMul x0 x1) = R.CoMultMul (forgetCo x0) (forgetCo x1)
 forgetCo (CoSelMult x0) = R.CoSelMult (forgetCo x0)
 forgetCo (CoSelMultR x0) = R.CoSelMultR (forgetRCo x0)
+forgetCo (CoSizeUp x0) = R.CoSizeUp (forgetCo x0)
+forgetCo (CoSizeUpDom x0) = R.CoSizeUpDom (forgetCo x0)
+forgetCo (CoSizeMax x0 x1) = R.CoSizeMax (forgetCo x0) (forgetCo x1)
+forgetCo (CoSizeFin x0) = R.CoSizeFin (forgetCo x0)
+forgetCo (CoSizeFinDom x0) = R.CoSizeFinDom (forgetCo x0)
+forgetCo (CoSizeLt s x0 x1) = R.CoSizeLt s (forgetCo x0) (forgetCo x1)
+forgetCo (CoSizeLe s x0 x1) = R.CoSizeLe s (forgetCo x0) (forgetCo x1)
+forgetCo (CoSizeOrdL x0) = R.CoSizeOrdL (forgetCo x0)
+forgetCo (CoSizeOrdR x0) = R.CoSizeOrdR (forgetCo x0)
+forgetCo (CoSizeSub x0 x1) = R.CoSizeSub (forgetCo x0) (forgetCo x1)
+forgetCo (CoSizeSubL x0) = R.CoSizeSubL (forgetCo x0)
+forgetCo (CoSizeSubR x0) = R.CoSizeSubR (forgetCo x0)
+forgetCo (CoDelayed s x0 x1) = R.CoDelayed s (forgetCo x0) (forgetCo x1)
+forgetCo (CoDelayedSize x0) = R.CoDelayedSize (forgetRCo x0)
+forgetCo (CoDelayedFn x0) = R.CoDelayedFn (forgetRCo x0)
+forgetCo (CoSizeArr x0 x1) = R.CoSizeArr (forgetCo x0) (forgetCo x1)
+forgetCo (CoSizeArrDom x0) = R.CoSizeArrDom (forgetRCo x0)
+forgetCo (CoSizeArrCod x0) = R.CoSizeArrCod (forgetCo x0)
 forgetCo (CoArr tm x0 x1 x2 x3) = R.CoArr tm (forgetTy x0) (forgetCo x1) (forgetCo x2) (forgetCo x3)
 forgetCo (CoAll tm x0 x1 x2) = R.CoAll tm (forgetTy x0) (forgetK x1) (forgetCo x2)
 forgetCo (CoAllD tm x0 x1 x2) = R.CoAllD tm (forgetCo x0) (forgetKCo x1) (forgetCo x2)
@@ -356,12 +475,16 @@ forgetRCo (RCoRCoArrL x0) = R.RCoRCoArrL (forgetRCo x0)
 forgetRCo (RCoRCoArrR x0) = R.RCoRCoArrR (forgetRCo x0)
 forgetRCo (RCoRCoInst x0 x1) = R.RCoRCoInst (forgetRCo x0) (forgetRCo x1)
 forgetRCo (RCoField x0 x1 x2 x3 x4 x5) = R.RCoField x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetRCo x5)
+forgetRCo (RCoSizeArr x0 x1) = R.RCoSizeArr (forgetCo x0) (forgetRCo x1)
+forgetRCo (RCoSizeArrCod x0) = R.RCoSizeArrCod (forgetRCo x0)
 
 -- | Forget the finite bounds of RArg.
 forgetRArg :: forall {s :: Scope}. RArg s -> R.RArg
 forgetRArg (RANom x0) = R.RANom (forgetCo x0)
 forgetRArg (RARep x0) = R.RARep (forgetRCo x0)
 forgetRArg (RAPhant x0 x1) = R.RAPhant (forgetTy x0) (forgetTy x1)
+forgetRArg (RASizeOrd x0) = R.RASizeOrd (forgetSizeOrd x0)
+forgetRArg (RASizeSub x0) = R.RASizeSub (forgetSizeSub x0)
 
 -- | Forget the finite bounds of SubMultCo.
 forgetSubMultCo :: forall {s :: Scope}. SubMultCo s -> R.SubMultCo
@@ -372,6 +495,47 @@ forgetSubMultCo (SMCoAll tm x0 x1 x2) = R.SMCoAll tm (forgetTy x0) (forgetK x1) 
 forgetSubMultCo (SMCoPi tm x0 x1 x2 x3) = R.SMCoPi tm x0 (forgetTy x1) (forgetTy x2) (forgetSubMultCo x3)
 forgetSubMultCo (SMCoTrans x0 x1) = R.SMCoTrans (forgetSubMultCo x0) (forgetSubMultCo x1)
 
+-- | Forget the finite bounds of SizeOrdEv.
+forgetSizeOrd :: forall {s :: Scope}. SizeOrdEv s -> R.SizeOrdEv
+forgetSizeOrd (SOrdVar i) = R.SOrdVar (finToNat i)
+forgetSizeOrd (SOrdCast x0 x1 x2) = R.SOrdCast (forgetSizeOrd x0) (forgetCo x1) (forgetCo x2)
+forgetSizeOrd (SOrdReflLe s x0) = R.SOrdReflLe s (forgetTy x0)
+forgetSizeOrd (SOrdZeroLe x0) = R.SOrdZeroLe (forgetTy x0)
+forgetSizeOrd (SOrdUpLt x0) = R.SOrdUpLt (forgetTy x0)
+forgetSizeOrd (SOrdTransLe s x0 x1) = R.SOrdTransLe s (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdTransLt s x0 x1) = R.SOrdTransLt s (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdTransLtLe s x0 x1) = R.SOrdTransLtLe s (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdTransLeLt s x0 x1) = R.SOrdTransLeLt s (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdLtToLe x0) = R.SOrdLtToLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdUpMonoLe x0) = R.SOrdUpMonoLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdUpMonoLt x0) = R.SOrdUpMonoLt (forgetSizeOrd x0)
+forgetSizeOrd (SOrdLtUp x0) = R.SOrdLtUp (forgetSizeOrd x0)
+forgetSizeOrd (SOrdUpLe x0) = R.SOrdUpLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdMaxL x0 x1) = R.SOrdMaxL (forgetTy x0) (forgetTy x1)
+forgetSizeOrd (SOrdMaxR x0 x1) = R.SOrdMaxR (forgetTy x0) (forgetTy x1)
+forgetSizeOrd (SOrdMaxLubLe x0 x1) = R.SOrdMaxLubLe (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdMaxLubLt s x0 x1) = R.SOrdMaxLubLt s (forgetSizeOrd x0) (forgetSizeOrd x1)
+forgetSizeOrd (SOrdFinInf x0) = R.SOrdFinInf (forgetTy x0)
+forgetSizeOrd (SOrdLeInf x0) = R.SOrdLeInf (forgetTy x0)
+forgetSizeOrd (SOrdExtZeroLe x0) = R.SOrdExtZeroLe (forgetTy x0)
+forgetSizeOrd (SOrdFinMonoLe x0) = R.SOrdFinMonoLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdFinUnpackLe x0) = R.SOrdFinUnpackLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdFinLt x0) = R.SOrdFinLt (forgetSizeOrd x0)
+forgetSizeOrd (SOrdFinUnpackLt x0) = R.SOrdFinUnpackLt (forgetSizeOrd x0)
+forgetSizeOrd (SOrdExtLtToLe x0) = R.SOrdExtLtToLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdExtUpLe x0) = R.SOrdExtUpLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdExtLtToUpLe x0) = R.SOrdExtLtToUpLe (forgetSizeOrd x0)
+forgetSizeOrd (SOrdExtMaxLubLe x0 x1) = R.SOrdExtMaxLubLe (forgetSizeOrd x0) (forgetSizeOrd x1)
+
+-- | Forget the finite bounds of SizeSubEv.
+forgetSizeSub :: forall {s :: Scope}. SizeSubEv s -> R.SizeSubEv
+forgetSizeSub (SSubVar i) = R.SSubVar (finToNat i)
+forgetSizeSub (SubCast x0 x1) = R.SubCast (forgetSizeSub x0) (forgetCo x1)
+forgetSizeSub (SubRefl x0) = R.SubRefl (forgetTy x0)
+forgetSizeSub (SubTrans x0 x1) = R.SubTrans (forgetSizeSub x0) (forgetSizeSub x1)
+forgetSizeSub (SubFun tm x0 x1 x2 x3) = R.SubFun tm (forgetTy x0) (forgetTy x1) (forgetSizeSub x2) (forgetSizeSub x3)
+forgetSizeSub (SubDelay s x0 x1 x2 x3 x4 x5) = R.SubDelay s (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3) (forgetSizeOrd x4) (forgetSizeSub x5)
+
 -- | Forget the finite bounds of E.
 forgetE :: forall {s :: Scope}. Expr s -> R.Expr
 forgetE (EVar i) = R.EVar (finToNat i)
@@ -379,6 +543,11 @@ forgetE (EMatch x0) = R.EMatch x0
 forgetE EMultOne = R.EMultOne
 forgetE EMultMany = R.EMultMany
 forgetE (EMultMul x0 x1) = R.EMultMul (forgetE x0) (forgetE x1)
+forgetE ESize0 = R.ESize0
+forgetE (ESizeUp x0) = R.ESizeUp (forgetE x0)
+forgetE (ESizeMax x0 x1) = R.ESizeMax (forgetE x0) (forgetE x1)
+forgetE (ESizeFin x0) = R.ESizeFin (forgetE x0)
+forgetE ESizeInfty = R.ESizeInfty
 forgetE (ELam tm x0 x1 x2) = R.ELam tm (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (ELamR tm x0 x1 x2 x3) = R.ELamR tm x0 (forgetTy x1) (forgetTy x2) (forgetE x3)
 forgetE (EApp x0 x1) = R.EApp (forgetE x0) (forgetE x1)
@@ -399,6 +568,13 @@ forgetE (ECoAppR x0 x1) = R.ECoAppR (forgetE x0) (forgetRCo x1)
 forgetE (ECast x0 x1) = R.ECast (forgetE x0) (forgetCo x1)
 forgetE (ECastR x0 x1) = R.ECastR (forgetE x0) (forgetRCo x1)
 forgetE (ESubMult x0 x1) = R.ESubMult (forgetE x0) (forgetSubMultCo x1)
+forgetE (ESizeOrdLam x0 x1) = R.ESizeOrdLam (forgetTy x0) (forgetE x1)
+forgetE (ESizeSubLam x0 x1 x2) = R.ESizeSubLam (forgetTy x0) (forgetTy x1) (forgetE x2)
+forgetE (ESizeOrdApp x0 x1) = R.ESizeOrdApp (forgetE x0) (forgetSizeOrd x1)
+forgetE (ESizeSubApp x0 x1) = R.ESizeSubApp (forgetE x0) (forgetSizeSub x1)
+forgetE (EDelay s x0 x1 x2) = R.EDelay s (forgetTy x0) (forgetTy x1) (forgetE x2)
+forgetE (EForce x0 x1 x2) = R.EForce (forgetTy x0) (forgetSizeOrd x1) (forgetE x2)
+forgetE (ECoerceSize x0 x1) = R.ECoerceSize (forgetE x0) (forgetSizeSub x1)
 forgetE (ECon x0 x1 x2 x3 x4 x5 x6) = R.ECon x0 x1 (forgetTys x2) x3 (forgetTys x4) (forgetRArgs x5) (forgetEs x6)
 forgetE (ECaseLit x0 x1 x2 x3 x4) = R.ECaseLit (forgetE x0) (forgetTy x1) x2 (forgetEs x3) (forgetE x4)
 forgetE (ECase x0 x1 x2 x3) = R.ECase (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)
@@ -464,6 +640,16 @@ data ImageRArg s raw where
 type ImageSubMultCo :: Scope -> R.SubMultCo -> Type
 data ImageSubMultCo s raw where
     ImageSubMultCo :: Is (v :: SubMultCo s) -> forgetSubMultCo v :~: raw -> ImageSubMultCo s raw
+
+-- | A scoped value that forgets to the given raw SizeOrdEv.
+type ImageSizeOrd :: Scope -> R.SizeOrdEv -> Type
+data ImageSizeOrd s raw where
+    ImageSizeOrd :: Is (v :: SizeOrdEv s) -> forgetSizeOrd v :~: raw -> ImageSizeOrd s raw
+
+-- | A scoped value that forgets to the given raw SizeSubEv.
+type ImageSizeSub :: Scope -> R.SizeSubEv -> Type
+data ImageSizeSub s raw where
+    ImageSizeSub :: Is (v :: SizeSubEv s) -> forgetSizeSub v :~: raw -> ImageSizeSub s raw
 
 -- | A scoped value that forgets to the given raw E.
 type ImageE :: Scope -> R.Expr -> Type

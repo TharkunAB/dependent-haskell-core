@@ -31,6 +31,11 @@ module DHCore.Dep.Syntax (
     RetVis (..),
     TermMode (..),
     termModeTag (..),
+    SizeSort (..),
+    sizeSortTag (..),
+    sizeSortKind (..),
+    SizeOrdRel (..),
+    sizeOrdPred (..),
     existsFlagTag (..),
     Ty (..),
     unitBody (..),
@@ -45,6 +50,9 @@ module DHCore.Dep.Syntax (
     RCo (..),
     SubMultCo (..),
     isAtomSubMult (..),
+    SizeOrdEv (..),
+    SizeSubEv (..),
+    isAtomSizeSub (..),
     RArg (..),
     SlotTag (..),
     tagsTmTys (..),
@@ -53,12 +61,17 @@ module DHCore.Dep.Syntax (
     replTy (..),
     replCo (..),
     replRCo (..),
+    replSizeOrd (..),
+    replSizeSub (..),
     replE (..),
     shiftRepl (..),
     substRepl (..),
     cohRepl (..),
     cohEvidence (..),
     repRepl (..),
+    sizeOrdRepl (..),
+    sizeSubRepl (..),
+    instSizeSubDelay (..),
     shiftEvidenceN (..),
     typeRepl (..),
     termRepl (..),
@@ -110,6 +123,12 @@ module DHCore.Dep.Syntax (
     substRArgs (..),
     shiftSubMultCo (..),
     substSubMultCo (..),
+    shiftSizeOrd (..),
+    substSizeOrdVar (..),
+    substSizeOrd (..),
+    shiftSizeSub (..),
+    substSizeSubVar (..),
+    substSizeSub (..),
     shiftE (..),
     shiftEs (..),
     substEVar (..),
@@ -139,6 +158,10 @@ module DHCore.Dep.Syntax (
     rcoVarBelowFlag (..),
     coVarBelow (..),
     rcoVarBelow (..),
+    sizeOrdVarBelowFlag (..),
+    sizeOrdVarBelow (..),
+    sizeSubVarBelowFlag (..),
+    sizeSubVarBelow (..),
     shiftReplN (..),
     shiftTyN (..),
     shiftTysN (..),
@@ -156,6 +179,8 @@ module DHCore.Dep.Syntax (
     substParamsRArgD (..),
     substParamsRArgsD (..),
     substParamsSubMultCoD (..),
+    substParamsSizeOrdD (..),
+    substParamsSizeSubD (..),
     substParamsArgD (..),
     substParamsArgsD (..),
     substParamsED (..),
@@ -173,6 +198,8 @@ module DHCore.Dep.Syntax (
     iterSubstRArg (..),
     iterSubstRArgs (..),
     iterSubstSubMultCo (..),
+    iterSubstSizeOrd (..),
+    iterSubstSizeSub (..),
     iterSubstE (..),
     iterSubstEs (..),
     revAppendTys (..),
@@ -374,6 +401,32 @@ termModeTag :: TermMode -> Nat
 termModeTag ModeP = Zero
 termModeTag ModeL = Succ Zero
 
+-- | Whether a size index ranges over bounded 'Size' or extended 'ExtSize'.
+data SizeSort = SortSize | SortExtSize
+    deriving (Eq, Show)
+
+{- | Distinguish the two size sorts in coercion erasure.
+Keep this call in optimized Core so GHC can check the equations for 'DHCore.Dep.Erase.eraseTy'.
+-}
+{-# NOINLINE sizeSortTag #-}
+sizeSortTag :: SizeSort -> Nat
+sizeSortTag SortSize = Zero
+sizeSortTag SortExtSize = Succ Zero
+
+-- | The kind corresponding to a 'SizeSort'.
+sizeSortKind :: SizeSort -> Kind
+sizeSortKind SortSize = KTy TSize
+sizeSortKind SortExtSize = KTy TExtSize
+
+-- | Strict (@<#@) or non-strict (@<=#@) size ordering relation.
+data SizeOrdRel = SizeLt | SizeLe
+    deriving (Eq, Show)
+
+-- | Build the size ordering predicate type for a relation and sort.
+sizeOrdPred :: SizeOrdRel -> SizeSort -> Ty -> Ty -> Ty
+sizeOrdPred SizeLt s l r = TSizeLt s l r
+sizeOrdPred SizeLe s l r = TSizeLe s l r
+
 -- | The source mode of an erased existential. GHC compares it in type equality.
 data ExistsFlag = ExplicitExists | ImplicitExists
     deriving (Eq, Show)
@@ -435,6 +488,30 @@ data Ty
       TMultMany
     | -- | Multiplicity product @MultMul p q :: Multiplicity@.
       TMultMul Ty Ty
+    | -- | Abstract bounded size sort @Size :: Type@.
+      TSize
+    | -- | Abstract extended size sort @ExtSize :: Type@.
+      TExtSize
+    | -- | Zero size @Size0 :: Size@.
+      TSize0
+    | -- | Strict successor size @SizeUp i :: Size@ (injective).
+      TSizeUp Ty
+    | -- | Non-injective size maximum @SizeMax i j :: Size@.
+      TSizeMax Ty Ty
+    | -- | Finite embedding @Fin i :: ExtSize@ (injective).
+      TSizeFin Ty
+    | -- | Limit ordinal @Infty :: ExtSize@.
+      TSizeInfty
+    | -- | Strict size ordering constraint @(i <# j) :: CONSTRAINT ZeroBitRep@ with bounded @Size@ LHS.
+      TSizeLt SizeSort Ty Ty
+    | -- | Non-strict size ordering constraint @(i <=# j) :: CONSTRAINT ZeroBitRep@.
+      TSizeLe SizeSort Ty Ty
+    | -- | Directed size subtyping constraint @SizeSub# a b :: CONSTRAINT ZeroBitRep@.
+      TSizeSub Ty Ty
+    | -- | Coinductive delayed computation @Delayed i f :: Type@.
+      TDelayed SizeSort Ty Ty
+    | -- | Zero-bit size constraint arrow @p => b@ (non-dependent).
+      TSizeArr Ty Ty
     | -- | An ordinary function type: termination mode, matchability, multiplicity, domain, codomain.
       TArr TermMode Ty Ty Ty Ty
     | -- | An erased universal type (@forall@): termination mode, matchability, kind, body. The body binds index 0.
@@ -511,6 +588,18 @@ tConSpineAcc TMultiplicity _ = NoConSpine
 tConSpineAcc TMultOne _ = NoConSpine
 tConSpineAcc TMultMany _ = NoConSpine
 tConSpineAcc (TMultMul _ _) _ = NoConSpine
+tConSpineAcc TSize _ = NoConSpine
+tConSpineAcc TExtSize _ = NoConSpine
+tConSpineAcc TSize0 _ = NoConSpine
+tConSpineAcc (TSizeUp _) _ = NoConSpine
+tConSpineAcc (TSizeMax _ _) _ = NoConSpine
+tConSpineAcc (TSizeFin _) _ = NoConSpine
+tConSpineAcc TSizeInfty _ = NoConSpine
+tConSpineAcc (TSizeLt _ _ _) _ = NoConSpine
+tConSpineAcc (TSizeLe _ _ _) _ = NoConSpine
+tConSpineAcc (TSizeSub _ _) _ = NoConSpine
+tConSpineAcc (TDelayed _ _ _) _ = NoConSpine
+tConSpineAcc (TSizeArr _ _) _ = NoConSpine
 tConSpineAcc (TVar _) _ = NoConSpine
 tConSpineAcc (TArr _ _ _ _ _) _ = NoConSpine
 tConSpineAcc (TAll _ _ _ _) _ = NoConSpine
@@ -585,6 +674,42 @@ data Co
       CoSelMult Co
     | -- | Nominal multiplicity projection of a representational function coercion (GHC @SelCo (SelFun SelMult)@).
       CoSelMultR RCo
+    | -- | Nominal congruence of 'TSizeUp'.
+      CoSizeUp Co
+    | -- | Injective decomposition of 'TSizeUp'.
+      CoSizeUpDom Co
+    | -- | Nominal congruence of non-injective 'TSizeMax' (no decomposition).
+      CoSizeMax Co Co
+    | -- | Nominal congruence of 'TSizeFin'.
+      CoSizeFin Co
+    | -- | Injective decomposition of 'TSizeFin'.
+      CoSizeFinDom Co
+    | -- | Nominal congruence of 'TSizeLt'.
+      CoSizeLt SizeSort Co Co
+    | -- | Nominal congruence of 'TSizeLe'.
+      CoSizeLe SizeSort Co Co
+    | -- | Nominal left decomposition of 'TSizeLt' or 'TSizeLe'.
+      CoSizeOrdL Co
+    | -- | Nominal right decomposition of 'TSizeLt' or 'TSizeLe'.
+      CoSizeOrdR Co
+    | -- | Nominal congruence of 'TSizeSub'.
+      CoSizeSub Co Co
+    | -- | Nominal left decomposition of 'TSizeSub'.
+      CoSizeSubL Co
+    | -- | Nominal right decomposition of 'TSizeSub'.
+      CoSizeSubR Co
+    | -- | Nominal congruence of 'TDelayed'.
+      CoDelayed SizeSort Co Co
+    | -- | Nominal size-index decomposition of a representational 'TDelayed' coercion.
+      CoDelayedSize RCo
+    | -- | Nominal body-function decomposition of a representational 'TDelayed' coercion.
+      CoDelayedFn RCo
+    | -- | Nominal congruence of 'TSizeArr'.
+      CoSizeArr Co Co
+    | -- | Nominal predicate-domain decomposition of a representational 'TSizeArr' coercion.
+      CoSizeArrDom RCo
+    | -- | Nominal codomain decomposition of 'TSizeArr'.
+      CoSizeArrCod Co
     | -- | Nominal congruence of an ordinary arrow: termination mode, matchability, multiplicity, domain, codomain.
       CoArr TermMode Ty Co Co Co
     | -- | Nominal congruence under a universal quantifier (fixed mode, kind and flag).
@@ -719,6 +844,10 @@ data RCo
     | RCoRCoInst RCo RCo
     | -- | Representational field coercion extracted from pushing a representational coercion into a constructor.
       RCoField Nat Nat (List Ty) (List RArg) (List Expr) RCo
+    | -- | Representational congruence of 'TSizeArr' (nominal predicate, representational codomain).
+      RCoSizeArr Co RCo
+    | -- | Representational codomain decomposition of 'TSizeArr'.
+      RCoSizeArrCod RCo
     deriving (Eq, Show)
 
 {- | Directed, non-symmetric sub-multiplicity witness for GHC's
@@ -750,7 +879,63 @@ isAtomSubMult (SMCoAll _ _ _ _) = True
 isAtomSubMult (SMCoPi _ _ _ _ _) = True
 isAtomSubMult (SMCoTrans _ _) = False
 
--- | One argument of 'RCoCon', tagged by its role.
+{- | Zero-bit directed size ordering evidence (GHC's 27 wired-in @size*#@
+ordering combinators, with no symmetry rule).
+-}
+data SizeOrdEv
+    = SOrdVar Nat
+    | SOrdCast SizeOrdEv Co Co
+    | SOrdReflLe SizeSort Ty
+    | SOrdZeroLe Ty
+    | SOrdUpLt Ty
+    | SOrdTransLe SizeSort SizeOrdEv SizeOrdEv
+    | SOrdTransLt SizeSort SizeOrdEv SizeOrdEv
+    | SOrdTransLtLe SizeSort SizeOrdEv SizeOrdEv
+    | SOrdTransLeLt SizeSort SizeOrdEv SizeOrdEv
+    | SOrdLtToLe SizeOrdEv
+    | SOrdUpMonoLe SizeOrdEv
+    | SOrdUpMonoLt SizeOrdEv
+    | SOrdLtUp SizeOrdEv
+    | SOrdUpLe SizeOrdEv
+    | SOrdMaxL Ty Ty
+    | SOrdMaxR Ty Ty
+    | SOrdMaxLubLe SizeOrdEv SizeOrdEv
+    | SOrdMaxLubLt SizeSort SizeOrdEv SizeOrdEv
+    | SOrdFinInf Ty
+    | SOrdLeInf Ty
+    | SOrdExtZeroLe Ty
+    | SOrdFinMonoLe SizeOrdEv
+    | SOrdFinUnpackLe SizeOrdEv
+    | SOrdFinLt SizeOrdEv
+    | SOrdFinUnpackLt SizeOrdEv
+    | SOrdExtLtToLe SizeOrdEv
+    | SOrdExtUpLe SizeOrdEv
+    | SOrdExtLtToUpLe SizeOrdEv
+    | SOrdExtMaxLubLe SizeOrdEv SizeOrdEv
+    deriving (Eq, Show)
+
+{- | Zero-bit directed size subtyping evidence (@SizeSub# a b@).
+Has no symmetry rule.
+-}
+data SizeSubEv
+    = SSubVar Nat
+    | SubCast SizeSubEv Co
+    | SubRefl Ty
+    | SubTrans SizeSubEv SizeSubEv
+    | SubFun TermMode Ty Ty SizeSubEv SizeSubEv
+    | SubDelay SizeSort Ty Ty Ty Ty SizeOrdEv SizeSubEv
+    deriving (Eq, Show)
+
+-- | True when a 'SizeSubEv' is a single-head atomic subtyping witness (a value wrapper under 'ECoerceSize').
+isAtomSizeSub :: SizeSubEv -> Bool
+isAtomSizeSub (SSubVar _) = False
+isAtomSizeSub (SubCast _ _) = False
+isAtomSizeSub (SubRefl _) = False
+isAtomSizeSub (SubTrans _ _) = False
+isAtomSizeSub (SubFun _ _ _ _ _) = True
+isAtomSizeSub (SubDelay _ _ _ _ _ _ _) = True
+
+-- | One argument of 'RCoCon' or constructor evidence slot, tagged by its sort.
 data RArg
     = -- | Nominal parameter: a nominal coercion.
       RANom Co
@@ -758,6 +943,10 @@ data RArg
       RARep RCo
     | -- | Phantom parameter: any two types.
       RAPhant Ty Ty
+    | -- | Zero-bit size ordering evidence.
+      RASizeOrd SizeOrdEv
+    | -- | Zero-bit size subtyping evidence.
+      RASizeSub SizeSubEv
     deriving (Eq, Show)
 
 {- | The kind of one argument of a constructor, in telescope order: an
@@ -791,6 +980,16 @@ data Expr
       EMultMany
     | -- | Multiplicity product expression (@p * q@).
       EMultMul Expr Expr
+    | -- | Zero size expression (@0 :: Size@).
+      ESize0
+    | -- | Successor size expression (@SizeUp i :: Size@).
+      ESizeUp Expr
+    | -- | Maximum size expression (@SizeMax i j :: Size@).
+      ESizeMax Expr Expr
+    | -- | Finite extended size expression (@Fin i :: ExtSize@).
+      ESizeFin Expr
+    | -- | Infinite extended size expression (@Infty :: ExtSize@).
+      ESizeInfty
     | -- | An ordinary lambda: termination mode, multiplicity, domain type, body. The variable cannot occur in types.
       ELam TermMode Ty Ty Expr
     | -- | A retained lambda (@foreach@): termination mode, visibility, multiplicity, domain type, body.
@@ -824,6 +1023,20 @@ data Expr
       ECastR Expr RCo
     | -- | Directed, non-symmetric sub-multiplicity cast.
       ESubMult Expr SubMultCo
+    | -- | Zero-bit size ordering constraint lambda.
+      ESizeOrdLam Ty Expr
+    | -- | Zero-bit size subtyping constraint lambda.
+      ESizeSubLam Ty Ty Expr
+    | -- | Zero-bit size ordering constraint application.
+      ESizeOrdApp Expr SizeOrdEv
+    | -- | Zero-bit size subtyping constraint application.
+      ESizeSubApp Expr SizeSubEv
+    | -- | Coinductive delay introduction (@delay# @s @i @f g@).
+      EDelay SizeSort Ty Ty Expr
+    | -- | Coinductive delay elimination (@force# @j ev d@).
+      EForce Ty SizeOrdEv Expr
+    | -- | Directed, non-symmetric size subtyping cast (@coerceSize# ev e@).
+      ECoerceSize Expr SizeSubEv
     | {- | A saturated constructor: datatype, constructor, type arguments
       (types and index terms), the tags of the telescope in order,
       existential types, a coercion for each equation, and fields. The
@@ -881,12 +1094,32 @@ replCo :: Repl -> Co
 replCo (Repl _ (RANom k) _) = k
 replCo (Repl _ (RARep _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 replCo (Repl _ (RAPhant _ _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+replCo (Repl _ (RASizeOrd _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+replCo (Repl _ (RASizeSub _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 
 -- | Only the representational projection can recover a representational witness.
 replRCo :: Repl -> RCo
 replRCo (Repl _ (RANom k) _) = RCoSub k
 replRCo (Repl _ (RARep r) _) = r
 replRCo (Repl _ (RAPhant _ _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+replRCo (Repl _ (RASizeOrd _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+replRCo (Repl _ (RASizeSub _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+
+-- | Read size ordering evidence from a replacement.
+replSizeOrd :: Repl -> SizeOrdEv
+replSizeOrd (Repl _ (RASizeOrd ev) _) = ev
+replSizeOrd (Repl _ (RANom _) _) = SOrdReflLe SortSize TSize0
+replSizeOrd (Repl _ (RARep _) _) = SOrdReflLe SortSize TSize0
+replSizeOrd (Repl _ (RAPhant _ _) _) = SOrdReflLe SortSize TSize0
+replSizeOrd (Repl _ (RASizeSub _) _) = SOrdReflLe SortSize TSize0
+
+-- | Read size subtyping evidence from a replacement.
+replSizeSub :: Repl -> SizeSubEv
+replSizeSub (Repl _ (RASizeSub ev) _) = ev
+replSizeSub (Repl _ (RANom _) _) = SubRefl TSize
+replSizeSub (Repl _ (RARep _) _) = SubRefl TSize
+replSizeSub (Repl _ (RAPhant _ _) _) = SubRefl TSize
+replSizeSub (Repl _ (RASizeOrd _) _) = SubRefl TSize
 
 -- | The replacement for expression positions.
 replE :: Repl -> Expr
@@ -921,6 +1154,18 @@ cohEvidence k e = Repl (reflect e) k e
 -- | The three replacements for one representational coercion binder.
 repRepl :: RCo -> Repl
 repRepl r = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep r) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+
+-- | The replacements for one size ordering evidence binder.
+sizeOrdRepl :: SizeOrdEv -> Repl
+sizeOrdRepl ev = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RASizeOrd ev) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+
+-- | The replacements for one size subtyping evidence binder.
+sizeSubRepl :: SizeSubEv -> Repl
+sizeSubRepl ev = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RASizeSub ev) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+
+-- | Instantiate the pointwise body of 'SubDelay' at size @j@ and ordering evidence @ev@.
+instSizeSubDelay :: SizeSubEv -> Ty -> SizeOrdEv -> SizeSubEv
+instSizeSubDelay pw j ev = substSizeSub Zero (sizeOrdRepl ev) (substSizeSub (Succ Zero) (shiftRepl Zero (typeRepl j)) pw)
 
 -- | Weaken the evidence for each binder crossed by a parameter substitution.
 shiftEvidenceN :: Nat -> RArg -> RArg
@@ -971,6 +1216,18 @@ shiftTy _ TMultiplicity = TMultiplicity
 shiftTy _ TMultOne = TMultOne
 shiftTy _ TMultMany = TMultMany
 shiftTy c (TMultMul p q) = TMultMul (shiftTy c p) (shiftTy c q)
+shiftTy _ TSize = TSize
+shiftTy _ TExtSize = TExtSize
+shiftTy _ TSize0 = TSize0
+shiftTy c (TSizeUp i) = TSizeUp (shiftTy c i)
+shiftTy c (TSizeMax i j) = TSizeMax (shiftTy c i) (shiftTy c j)
+shiftTy c (TSizeFin i) = TSizeFin (shiftTy c i)
+shiftTy _ TSizeInfty = TSizeInfty
+shiftTy c (TSizeLt s i j) = TSizeLt s (shiftTy c i) (shiftTy c j)
+shiftTy c (TSizeLe s i j) = TSizeLe s (shiftTy c i) (shiftTy c j)
+shiftTy c (TSizeSub a b) = TSizeSub (shiftTy c a) (shiftTy c b)
+shiftTy c (TDelayed s i f) = TDelayed s (shiftTy c i) (shiftTy c f)
+shiftTy c (TSizeArr p b) = TSizeArr (shiftTy c p) (shiftTy c b)
 shiftTy c (TVar x) = TVar (shiftVar c x)
 shiftTy c (TArr tm mf pi a b) = TArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c a) (shiftTy c b)
 shiftTy c (TAll tm mf k b) = TAll tm (shiftTy c mf) (shiftKind c k) (shiftTy (Succ c) b)
@@ -1008,6 +1265,18 @@ substTy _ _ TMultiplicity = TMultiplicity
 substTy _ _ TMultOne = TMultOne
 substTy _ _ TMultMany = TMultMany
 substTy c s (TMultMul p q) = TMultMul (substTy c s p) (substTy c s q)
+substTy _ _ TSize = TSize
+substTy _ _ TExtSize = TExtSize
+substTy _ _ TSize0 = TSize0
+substTy c s (TSizeUp i) = TSizeUp (substTy c s i)
+substTy c s (TSizeMax i j) = TSizeMax (substTy c s i) (substTy c s j)
+substTy c s (TSizeFin i) = TSizeFin (substTy c s i)
+substTy _ _ TSizeInfty = TSizeInfty
+substTy c s (TSizeLt sz i j) = TSizeLt sz (substTy c s i) (substTy c s j)
+substTy c s (TSizeLe sz i j) = TSizeLe sz (substTy c s i) (substTy c s j)
+substTy c s (TSizeSub a b) = TSizeSub (substTy c s a) (substTy c s b)
+substTy c s (TDelayed sz i f) = TDelayed sz (substTy c s i) (substTy c s f)
+substTy c s (TSizeArr p b) = TSizeArr (substTy c s p) (substTy c s b)
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr tm mf pi a b) = TArr tm (substTy c s mf) (substTy c s pi) (substTy c s a) (substTy c s b)
 substTy c s (TAll tm mf k b) = TAll tm (substTy c s mf) (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
@@ -1196,6 +1465,24 @@ shiftCo c (CoKindDom kco) = CoKindDom (shiftKCo c kco)
 shiftCo c (CoMultMul c1 c2) = CoMultMul (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoSelMult co) = CoSelMult (shiftCo c co)
 shiftCo c (CoSelMultR rco) = CoSelMultR (shiftRCo c rco)
+shiftCo c (CoSizeUp co) = CoSizeUp (shiftCo c co)
+shiftCo c (CoSizeUpDom co) = CoSizeUpDom (shiftCo c co)
+shiftCo c (CoSizeMax c1 c2) = CoSizeMax (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoSizeFin co) = CoSizeFin (shiftCo c co)
+shiftCo c (CoSizeFinDom co) = CoSizeFinDom (shiftCo c co)
+shiftCo c (CoSizeLt s c1 c2) = CoSizeLt s (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoSizeLe s c1 c2) = CoSizeLe s (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoSizeOrdL co) = CoSizeOrdL (shiftCo c co)
+shiftCo c (CoSizeOrdR co) = CoSizeOrdR (shiftCo c co)
+shiftCo c (CoSizeSub c1 c2) = CoSizeSub (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoSizeSubL co) = CoSizeSubL (shiftCo c co)
+shiftCo c (CoSizeSubR co) = CoSizeSubR (shiftCo c co)
+shiftCo c (CoDelayed s c1 c2) = CoDelayed s (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoDelayedSize rco) = CoDelayedSize (shiftRCo c rco)
+shiftCo c (CoDelayedFn rco) = CoDelayedFn (shiftRCo c rco)
+shiftCo c (CoSizeArr c1 c2) = CoSizeArr (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoSizeArrDom rco) = CoSizeArrDom (shiftRCo c rco)
+shiftCo c (CoSizeArrCod co) = CoSizeArrCod (shiftCo c co)
 shiftCo c (CoArr tm mf cpi c1 c2) = CoArr tm (shiftTy c mf) (shiftCo c cpi) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAll tm mf k co) = CoAll tm (shiftTy c mf) (shiftKind c k) (shiftCo (Succ c) co)
 shiftCo c (CoAllD tm cm kco cb) = CoAllD tm (shiftCo c cm) (shiftKCo c kco) (shiftCo (Succ c) cb)
@@ -1255,6 +1542,24 @@ substCo c s (CoKindDom kco) = CoKindDom (substKCo c s kco)
 substCo c s (CoMultMul c1 c2) = CoMultMul (substCo c s c1) (substCo c s c2)
 substCo c s (CoSelMult co) = CoSelMult (substCo c s co)
 substCo c s (CoSelMultR rco) = CoSelMultR (substRCo c s rco)
+substCo c s (CoSizeUp co) = CoSizeUp (substCo c s co)
+substCo c s (CoSizeUpDom co) = CoSizeUpDom (substCo c s co)
+substCo c s (CoSizeMax c1 c2) = CoSizeMax (substCo c s c1) (substCo c s c2)
+substCo c s (CoSizeFin co) = CoSizeFin (substCo c s co)
+substCo c s (CoSizeFinDom co) = CoSizeFinDom (substCo c s co)
+substCo c s (CoSizeLt sz c1 c2) = CoSizeLt sz (substCo c s c1) (substCo c s c2)
+substCo c s (CoSizeLe sz c1 c2) = CoSizeLe sz (substCo c s c1) (substCo c s c2)
+substCo c s (CoSizeOrdL co) = CoSizeOrdL (substCo c s co)
+substCo c s (CoSizeOrdR co) = CoSizeOrdR (substCo c s co)
+substCo c s (CoSizeSub c1 c2) = CoSizeSub (substCo c s c1) (substCo c s c2)
+substCo c s (CoSizeSubL co) = CoSizeSubL (substCo c s co)
+substCo c s (CoSizeSubR co) = CoSizeSubR (substCo c s co)
+substCo c s (CoDelayed sz c1 c2) = CoDelayed sz (substCo c s c1) (substCo c s c2)
+substCo c s (CoDelayedSize rco) = CoDelayedSize (substRCo c s rco)
+substCo c s (CoDelayedFn rco) = CoDelayedFn (substRCo c s rco)
+substCo c s (CoSizeArr c1 c2) = CoSizeArr (substCo c s c1) (substCo c s c2)
+substCo c s (CoSizeArrDom rco) = CoSizeArrDom (substRCo c s rco)
+substCo c s (CoSizeArrCod co) = CoSizeArrCod (substCo c s co)
 substCo c s (CoArr tm mf cpi c1 c2) = CoArr tm (substTy c s mf) (substCo c s cpi) (substCo c s c1) (substCo c s c2)
 substCo c s (CoAll tm mf k co) = CoAll tm (substTy c s mf) (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoAllD tm cm kco cb) = CoAllD tm (substCo c s cm) (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
@@ -1335,12 +1640,16 @@ shiftRCo c (RCoFunInst r e) = RCoFunInst (shiftRCo c r) (shiftE c e)
 shiftRCo c (RCoCoInst r co) = RCoCoInst (shiftRCo c r) (shiftCo c co)
 shiftRCo c (RCoRCoInst r co) = RCoRCoInst (shiftRCo c r) (shiftRCo c co)
 shiftRCo c (RCoField j k xs kos es r) = RCoField j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftRCo c r)
+shiftRCo c (RCoSizeArr co r) = RCoSizeArr (shiftCo c co) (shiftRCo c r)
+shiftRCo c (RCoSizeArrCod r) = RCoSizeArrCod (shiftRCo c r)
 
 -- | 'shiftRCo' for one argument of 'RCoCon'.
 shiftRArg :: Nat -> RArg -> RArg
 shiftRArg c (RANom co) = RANom (shiftCo c co)
 shiftRArg c (RARep r) = RARep (shiftRCo c r)
 shiftRArg c (RAPhant t1 t2) = RAPhant (shiftTy c t1) (shiftTy c t2)
+shiftRArg c (RASizeOrd ev) = RASizeOrd (shiftSizeOrd c ev)
+shiftRArg c (RASizeSub ev) = RASizeSub (shiftSizeSub c ev)
 
 -- | 'shiftRArg' on each argument of a list.
 shiftRArgs :: Nat -> List RArg -> List RArg
@@ -1384,12 +1693,16 @@ substRCo c s (RCoFunInst r e) = RCoFunInst (substRCo c s r) (substE c s e)
 substRCo c s (RCoCoInst r co) = RCoCoInst (substRCo c s r) (substCo c s co)
 substRCo c s (RCoRCoInst r co) = RCoRCoInst (substRCo c s r) (substRCo c s co)
 substRCo c s (RCoField j k xs kos es r) = RCoField j k (substTys c s xs) (substRArgs c s kos) (substEs c s es) (substRCo c s r)
+substRCo c s (RCoSizeArr co r) = RCoSizeArr (substCo c s co) (substRCo c s r)
+substRCo c s (RCoSizeArrCod r) = RCoSizeArrCod (substRCo c s r)
 
 -- | 'substRCo' for one argument of 'RCoCon'.
 substRArg :: Nat -> Repl -> RArg -> RArg
 substRArg c s (RANom co) = RANom (substCo c s co)
 substRArg c s (RARep r) = RARep (substRCo c s r)
 substRArg c s (RAPhant t1 t2) = RAPhant (substTy c s t1) (substTy c s t2)
+substRArg c s (RASizeOrd ev) = RASizeOrd (substSizeOrd c s ev)
+substRArg c s (RASizeSub ev) = RASizeSub (substSizeSub c s ev)
 
 -- | 'substRArg' on each argument of a list.
 substRArgs :: Nat -> Repl -> List RArg -> List RArg
@@ -1414,12 +1727,118 @@ substSubMultCo c s (SMCoAll tm mf k sc) = SMCoAll tm (substTy c s mf) (substKind
 substSubMultCo c s (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substTy c s pi) (substTy c s a) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
 substSubMultCo c s (SMCoTrans c1 c2) = SMCoTrans (substSubMultCo c s c1) (substSubMultCo c s c2)
 
+-- | Make a gap for a new variable at position @c@ in a 'SizeOrdEv'.
+shiftSizeOrd :: Nat -> SizeOrdEv -> SizeOrdEv
+shiftSizeOrd c (SOrdVar x) = SOrdVar (shiftVar c x)
+shiftSizeOrd c (SOrdCast ev c1 c2) = SOrdCast (shiftSizeOrd c ev) (shiftCo c c1) (shiftCo c c2)
+shiftSizeOrd c (SOrdReflLe s i) = SOrdReflLe s (shiftTy c i)
+shiftSizeOrd c (SOrdZeroLe i) = SOrdZeroLe (shiftTy c i)
+shiftSizeOrd c (SOrdUpLt i) = SOrdUpLt (shiftTy c i)
+shiftSizeOrd c (SOrdTransLe s e1 e2) = SOrdTransLe s (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdTransLt s e1 e2) = SOrdTransLt s (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdTransLtLe s e1 e2) = SOrdTransLtLe s (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdTransLeLt s e1 e2) = SOrdTransLeLt s (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdLtToLe e) = SOrdLtToLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdUpMonoLe e) = SOrdUpMonoLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdUpMonoLt e) = SOrdUpMonoLt (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdLtUp e) = SOrdLtUp (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdUpLe e) = SOrdUpLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdMaxL i j) = SOrdMaxL (shiftTy c i) (shiftTy c j)
+shiftSizeOrd c (SOrdMaxR i j) = SOrdMaxR (shiftTy c i) (shiftTy c j)
+shiftSizeOrd c (SOrdMaxLubLe e1 e2) = SOrdMaxLubLe (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdMaxLubLt s e1 e2) = SOrdMaxLubLt s (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+shiftSizeOrd c (SOrdFinInf i) = SOrdFinInf (shiftTy c i)
+shiftSizeOrd c (SOrdLeInf s) = SOrdLeInf (shiftTy c s)
+shiftSizeOrd c (SOrdExtZeroLe s) = SOrdExtZeroLe (shiftTy c s)
+shiftSizeOrd c (SOrdFinMonoLe e) = SOrdFinMonoLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdFinUnpackLe e) = SOrdFinUnpackLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdFinLt e) = SOrdFinLt (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdFinUnpackLt e) = SOrdFinUnpackLt (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdExtLtToLe e) = SOrdExtLtToLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdExtUpLe e) = SOrdExtUpLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdExtLtToUpLe e) = SOrdExtLtToUpLe (shiftSizeOrd c e)
+shiftSizeOrd c (SOrdExtMaxLubLe e1 e2) = SOrdExtMaxLubLe (shiftSizeOrd c e1) (shiftSizeOrd c e2)
+
+-- | Select the size ordering replacement when the variable matches the cutoff.
+substSizeOrdVar :: Repl -> Maybe Nat -> SizeOrdEv
+substSizeOrdVar _ (Just y) = SOrdVar y
+substSizeOrdVar s Nothing = replSizeOrd s
+
+-- | 'substTy' for a 'SizeOrdEv'.
+substSizeOrd :: Nat -> Repl -> SizeOrdEv -> SizeOrdEv
+substSizeOrd c s (SOrdVar x) = substSizeOrdVar s (thick c x)
+substSizeOrd c s (SOrdCast ev c1 c2) = SOrdCast (substSizeOrd c s ev) (substCo c s c1) (substCo c s c2)
+substSizeOrd c s (SOrdReflLe sz i) = SOrdReflLe sz (substTy c s i)
+substSizeOrd c s (SOrdZeroLe i) = SOrdZeroLe (substTy c s i)
+substSizeOrd c s (SOrdUpLt i) = SOrdUpLt (substTy c s i)
+substSizeOrd c s (SOrdTransLe sz e1 e2) = SOrdTransLe sz (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdTransLt sz e1 e2) = SOrdTransLt sz (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdTransLtLe sz e1 e2) = SOrdTransLtLe sz (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdTransLeLt sz e1 e2) = SOrdTransLeLt sz (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdLtToLe e) = SOrdLtToLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdUpMonoLe e) = SOrdUpMonoLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdUpMonoLt e) = SOrdUpMonoLt (substSizeOrd c s e)
+substSizeOrd c s (SOrdLtUp e) = SOrdLtUp (substSizeOrd c s e)
+substSizeOrd c s (SOrdUpLe e) = SOrdUpLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdMaxL i j) = SOrdMaxL (substTy c s i) (substTy c s j)
+substSizeOrd c s (SOrdMaxR i j) = SOrdMaxR (substTy c s i) (substTy c s j)
+substSizeOrd c s (SOrdMaxLubLe e1 e2) = SOrdMaxLubLe (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdMaxLubLt sz e1 e2) = SOrdMaxLubLt sz (substSizeOrd c s e1) (substSizeOrd c s e2)
+substSizeOrd c s (SOrdFinInf i) = SOrdFinInf (substTy c s i)
+substSizeOrd c s (SOrdLeInf i) = SOrdLeInf (substTy c s i)
+substSizeOrd c s (SOrdExtZeroLe i) = SOrdExtZeroLe (substTy c s i)
+substSizeOrd c s (SOrdFinMonoLe e) = SOrdFinMonoLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdFinUnpackLe e) = SOrdFinUnpackLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdFinLt e) = SOrdFinLt (substSizeOrd c s e)
+substSizeOrd c s (SOrdFinUnpackLt e) = SOrdFinUnpackLt (substSizeOrd c s e)
+substSizeOrd c s (SOrdExtLtToLe e) = SOrdExtLtToLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdExtUpLe e) = SOrdExtUpLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdExtLtToUpLe e) = SOrdExtLtToUpLe (substSizeOrd c s e)
+substSizeOrd c s (SOrdExtMaxLubLe e1 e2) = SOrdExtMaxLubLe (substSizeOrd c s e1) (substSizeOrd c s e2)
+
+-- | Make a gap for a new variable at position @c@ in a 'SizeSubEv'.
+shiftSizeSub :: Nat -> SizeSubEv -> SizeSubEv
+shiftSizeSub c (SSubVar x) = SSubVar (shiftVar c x)
+shiftSizeSub c (SubCast ev co) = SubCast (shiftSizeSub c ev) (shiftCo c co)
+shiftSizeSub c (SubRefl t) = SubRefl (shiftTy c t)
+shiftSizeSub c (SubTrans s1 s2) = SubTrans (shiftSizeSub c s1) (shiftSizeSub c s2)
+shiftSizeSub c (SubFun tm mf mp sd sc) = SubFun tm (shiftTy c mf) (shiftTy c mp) (shiftSizeSub c sd) (shiftSizeSub c sc)
+shiftSizeSub c (SubDelay sz i j f g le pw) =
+    SubDelay sz (shiftTy c i) (shiftTy c j) (shiftTy c f) (shiftTy c g) (shiftSizeOrd c le) (shiftSizeSub (Succ (Succ c)) pw)
+
+-- | Select the size subtyping replacement when the variable matches the cutoff.
+substSizeSubVar :: Repl -> Maybe Nat -> SizeSubEv
+substSizeSubVar _ (Just y) = SSubVar y
+substSizeSubVar s Nothing = replSizeSub s
+
+-- | 'substTy' for a 'SizeSubEv'.
+substSizeSub :: Nat -> Repl -> SizeSubEv -> SizeSubEv
+substSizeSub c s (SSubVar x) = substSizeSubVar s (thick c x)
+substSizeSub c s (SubCast ev co) = SubCast (substSizeSub c s ev) (substCo c s co)
+substSizeSub c s (SubRefl t) = SubRefl (substTy c s t)
+substSizeSub c s (SubTrans s1 s2) = SubTrans (substSizeSub c s s1) (substSizeSub c s s2)
+substSizeSub c s (SubFun tm mf mp sd sc) = SubFun tm (substTy c s mf) (substTy c s mp) (substSizeSub c s sd) (substSizeSub c s sc)
+substSizeSub c s (SubDelay sz i j f g le pw) =
+    SubDelay
+        sz
+        (substTy c s i)
+        (substTy c s j)
+        (substTy c s f)
+        (substTy c s g)
+        (substSizeOrd c s le)
+        (substSizeSub (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) pw)
+
 -- | Make a gap for a new variable at position @c@ in an expression.
 shiftE :: Nat -> Expr -> Expr
 shiftE _ (EMatch m) = EMatch m
 shiftE _ EMultOne = EMultOne
 shiftE _ EMultMany = EMultMany
 shiftE c (EMultMul p q) = EMultMul (shiftE c p) (shiftE c q)
+shiftE _ ESize0 = ESize0
+shiftE c (ESizeUp i) = ESizeUp (shiftE c i)
+shiftE c (ESizeMax i j) = ESizeMax (shiftE c i) (shiftE c j)
+shiftE c (ESizeFin i) = ESizeFin (shiftE c i)
+shiftE _ ESizeInfty = ESizeInfty
 shiftE c (EVar x) = EVar (shiftVar c x)
 shiftE c (ELam tm pi a b) = ELam tm (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (ELamR tm vis pi a b) = ELamR tm vis (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
@@ -1442,6 +1861,13 @@ shiftE c (ECoAppR e k) = ECoAppR (shiftE c e) (shiftRCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
 shiftE c (ECastR e r) = ECastR (shiftE c e) (shiftRCo c r)
 shiftE c (ESubMult e sc) = ESubMult (shiftE c e) (shiftSubMultCo c sc)
+shiftE c (ESizeOrdLam p b) = ESizeOrdLam (shiftTy c p) (shiftE (Succ c) b)
+shiftE c (ESizeSubLam a b body) = ESizeSubLam (shiftTy c a) (shiftTy c b) (shiftE (Succ c) body)
+shiftE c (ESizeOrdApp f ev) = ESizeOrdApp (shiftE c f) (shiftSizeOrd c ev)
+shiftE c (ESizeSubApp f ev) = ESizeSubApp (shiftE c f) (shiftSizeSub c ev)
+shiftE c (EDelay s i f g) = EDelay s (shiftTy c i) (shiftTy c f) (shiftE c g)
+shiftE c (EForce j ev d) = EForce (shiftTy c j) (shiftSizeOrd c ev) (shiftE c d)
+shiftE c (ECoerceSize e sub) = ECoerceSize (shiftE c e) (shiftSizeSub c sub)
 shiftE c (ECon d i ts ord xs kos es) = ECon d i (shiftTys c ts) ord (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es)
 shiftE c (ECaseMatch e r m u) = ECaseMatch (shiftE c e) (shiftTy c r) (shiftE c m) (shiftE c u)
 shiftE c (ECaseLit e r keys alts def) = ECaseLit (shiftE c e) (shiftTy c r) keys (shiftEs (Succ c) alts) (shiftE (Succ c) def)
@@ -1469,6 +1895,11 @@ substE _ _ (EMatch m) = EMatch m
 substE _ _ EMultOne = EMultOne
 substE _ _ EMultMany = EMultMany
 substE c s (EMultMul p q) = EMultMul (substE c s p) (substE c s q)
+substE _ _ ESize0 = ESize0
+substE c s (ESizeUp i) = ESizeUp (substE c s i)
+substE c s (ESizeMax i j) = ESizeMax (substE c s i) (substE c s j)
+substE c s (ESizeFin i) = ESizeFin (substE c s i)
+substE _ _ ESizeInfty = ESizeInfty
 substE c s (EVar x) = substEVar s (thick c x)
 substE c s (ELam tm pi a b) =
     ELam tm (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
@@ -1502,6 +1933,13 @@ substE c s (ECoAppR e k) = ECoAppR (substE c s e) (substRCo c s k)
 substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
 substE c s (ECastR e r) = ECastR (substE c s e) (substRCo c s r)
 substE c s (ESubMult e sc) = ESubMult (substE c s e) (substSubMultCo c s sc)
+substE c s (ESizeOrdLam p b) = ESizeOrdLam (substTy c s p) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ESizeSubLam a b body) = ESizeSubLam (substTy c s a) (substTy c s b) (substE (Succ c) (shiftRepl Zero s) body)
+substE c s (ESizeOrdApp f ev) = ESizeOrdApp (substE c s f) (substSizeOrd c s ev)
+substE c s (ESizeSubApp f ev) = ESizeSubApp (substE c s f) (substSizeSub c s ev)
+substE c s (EDelay sz i f g) = EDelay sz (substTy c s i) (substTy c s f) (substE c s g)
+substE c s (EForce j ev d) = EForce (substTy c s j) (substSizeOrd c s ev) (substE c s d)
+substE c s (ECoerceSize e sub) = ECoerceSize (substE c s e) (substSizeSub c s sub)
 substE c s (ECon d i ts ord xs kos es) = ECon d i (substTys c s ts) ord (substTys c s xs) (substRArgs c s kos) (substEs c s es)
 substE c s (ECaseMatch e r m u) = ECaseMatch (substE c s e) (substTy c s r) (substE c s m) (substE c s u)
 substE c s (ECaseLit e r keys alts def) = ECaseLit (substE c s e) (substTy c s r) keys (substEs (Succ c) (shiftRepl Zero s) alts) (substE (Succ c) (shiftRepl Zero s) def)
@@ -1543,6 +1981,11 @@ reflect (EMatch m) = TTm (EMatch m)
 reflect EMultOne = TMultOne
 reflect EMultMany = TMultMany
 reflect (EMultMul p q) = TMultMul (reflect p) (reflect q)
+reflect ESize0 = TSize0
+reflect (ESizeUp i) = TSizeUp (reflect i)
+reflect (ESizeMax i j) = TSizeMax (reflect i) (reflect j)
+reflect (ESizeFin i) = TSizeFin (reflect i)
+reflect ESizeInfty = TSizeInfty
 reflect (EVar x) = TVar x
 reflect (ECon d i ts ord xs kos es) = reflectCon d i ts ord xs kos es
 reflect (ELam tm pi a b) = TTm (ELam tm pi a b)
@@ -1565,6 +2008,13 @@ reflect (ECoAppR e co) = TTm (ECoAppR e co)
 reflect (ECast e co) = TTm (ECast e co)
 reflect (ECastR e rco) = TTm (ECastR e rco)
 reflect (ESubMult e sc) = TTm (ESubMult e sc)
+reflect (ESizeOrdLam p b) = TTm (ESizeOrdLam p b)
+reflect (ESizeSubLam a b body) = TTm (ESizeSubLam a b body)
+reflect (ESizeOrdApp f ev) = TTm (ESizeOrdApp f ev)
+reflect (ESizeSubApp f ev) = TTm (ESizeSubApp f ev)
+reflect (EDelay s i f g) = TTm (EDelay s i f g)
+reflect (EForce j ev d) = TTm (EForce j ev d)
+reflect (ECoerceSize e sub) = TTm (ECoerceSize e sub)
 reflect (ECaseMatch e r m u) = TTm (ECaseMatch e r m u)
 reflect (ECaseLit e r keys alts def) = TTm (ECaseLit e r keys alts def)
 reflect (ECase q e r alts) = TTm (ECase q e r alts)
@@ -1614,6 +2064,18 @@ unreflect TMultiplicity = ETy TMultiplicity
 unreflect TMultOne = EMultOne
 unreflect TMultMany = EMultMany
 unreflect (TMultMul p q) = EMultMul (unreflect p) (unreflect q)
+unreflect TSize = ETy TSize
+unreflect TExtSize = ETy TExtSize
+unreflect TSize0 = ESize0
+unreflect (TSizeUp i) = ESizeUp (unreflect i)
+unreflect (TSizeMax i j) = ESizeMax (unreflect i) (unreflect j)
+unreflect (TSizeFin i) = ESizeFin (unreflect i)
+unreflect TSizeInfty = ESizeInfty
+unreflect (TSizeLt s i j) = ETy (TSizeLt s i j)
+unreflect (TSizeLe s i j) = ETy (TSizeLe s i j)
+unreflect (TSizeSub a b) = ETy (TSizeSub a b)
+unreflect (TDelayed s i f) = ETy (TDelayed s i f)
+unreflect (TSizeArr p b) = ETy (TSizeArr p b)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
 unreflect (TTm e) = e
@@ -1743,6 +2205,24 @@ coercion of its entry in @ts@, as a 'RCoSub'.
 rcoVarBelow :: Nat -> List Arg -> Nat -> RCo
 rcoVarBelow d ts x = rcoVarBelowFlag (ltNat x d) ts x
 
+-- | Dispatch helper for 'sizeOrdVarBelow'.
+sizeOrdVarBelowFlag :: Bool -> Nat -> SizeOrdEv
+sizeOrdVarBelowFlag True x = SOrdVar x
+sizeOrdVarBelowFlag False _ = SOrdReflLe SortSize TSize0
+
+-- | A size ordering variable under @d@ local binders stays bound below @d@.
+sizeOrdVarBelow :: Nat -> Nat -> SizeOrdEv
+sizeOrdVarBelow d x = sizeOrdVarBelowFlag (ltNat x d) x
+
+-- | Dispatch helper for 'sizeSubVarBelow'.
+sizeSubVarBelowFlag :: Bool -> Nat -> SizeSubEv
+sizeSubVarBelowFlag True x = SSubVar x
+sizeSubVarBelowFlag False _ = SubRefl TSize
+
+-- | A size subtyping variable under @d@ local binders stays bound below @d@.
+sizeSubVarBelow :: Nat -> Nat -> SizeSubEv
+sizeSubVarBelow d x = sizeSubVarBelowFlag (ltNat x d) x
+
 -- | Shift a replacement @n@ times at cutoff @Zero@.
 shiftReplN :: Nat -> Repl -> Repl
 shiftReplN Zero s = s
@@ -1799,6 +2279,18 @@ substParamsD _ _ TMultiplicity = TMultiplicity
 substParamsD _ _ TMultOne = TMultOne
 substParamsD _ _ TMultMany = TMultMany
 substParamsD d ts (TMultMul p q) = TMultMul (substParamsD d ts p) (substParamsD d ts q)
+substParamsD _ _ TSize = TSize
+substParamsD _ _ TExtSize = TExtSize
+substParamsD _ _ TSize0 = TSize0
+substParamsD d ts (TSizeUp i) = TSizeUp (substParamsD d ts i)
+substParamsD d ts (TSizeMax i j) = TSizeMax (substParamsD d ts i) (substParamsD d ts j)
+substParamsD d ts (TSizeFin i) = TSizeFin (substParamsD d ts i)
+substParamsD _ _ TSizeInfty = TSizeInfty
+substParamsD d ts (TSizeLt s i j) = TSizeLt s (substParamsD d ts i) (substParamsD d ts j)
+substParamsD d ts (TSizeLe s i j) = TSizeLe s (substParamsD d ts i) (substParamsD d ts j)
+substParamsD d ts (TSizeSub a b) = TSizeSub (substParamsD d ts a) (substParamsD d ts b)
+substParamsD d ts (TDelayed s i f) = TDelayed s (substParamsD d ts i) (substParamsD d ts f)
+substParamsD d ts (TSizeArr p b) = TSizeArr (substParamsD d ts p) (substParamsD d ts b)
 substParamsD _ ts (TVar x) = argTy (argAt ts x)
 substParamsD d ts (TArr tm mf pi a b) = TArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts a) (substParamsD d ts b)
 substParamsD d ts (TAll tm mf k b) = TAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
@@ -1850,6 +2342,24 @@ substParamsCoD d ts (CoKindDom kco) = CoKindDom (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoMultMul c1 c2) = CoMultMul (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoSelMult co) = CoSelMult (substParamsCoD d ts co)
 substParamsCoD d ts (CoSelMultR rco) = CoSelMultR (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoSizeUp co) = CoSizeUp (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeUpDom co) = CoSizeUpDom (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeMax c1 c2) = CoSizeMax (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoSizeFin co) = CoSizeFin (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeFinDom co) = CoSizeFinDom (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeLt s c1 c2) = CoSizeLt s (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoSizeLe s c1 c2) = CoSizeLe s (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoSizeOrdL co) = CoSizeOrdL (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeOrdR co) = CoSizeOrdR (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeSub c1 c2) = CoSizeSub (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoSizeSubL co) = CoSizeSubL (substParamsCoD d ts co)
+substParamsCoD d ts (CoSizeSubR co) = CoSizeSubR (substParamsCoD d ts co)
+substParamsCoD d ts (CoDelayed s c1 c2) = CoDelayed s (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoDelayedSize rco) = CoDelayedSize (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoDelayedFn rco) = CoDelayedFn (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoSizeArr c1 c2) = CoSizeArr (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoSizeArrDom rco) = CoSizeArrDom (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoSizeArrCod co) = CoSizeArrCod (substParamsCoD d ts co)
 substParamsCoD d ts (CoArr tm mf cpi c1 c2) = CoArr tm (substParamsD d ts mf) (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoAll tm mf k co) = CoAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
 substParamsCoD d ts (CoAllD tm cm kco cb) = CoAllD tm (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
@@ -1923,12 +2433,16 @@ substParamsRCoD d ts (RCoCoInst r co) = RCoCoInst (substParamsRCoD d ts r) (subs
 substParamsRCoD d ts (RCoRCoInst r co) = RCoRCoInst (substParamsRCoD d ts r) (substParamsRCoD d ts co)
 substParamsRCoD d ts (RCoField j k xs kos es r) =
     RCoField j k (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoSizeArr co r) = RCoSizeArr (substParamsCoD d ts co) (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoSizeArrCod r) = RCoSizeArrCod (substParamsRCoD d ts r)
 
 -- | 'substParamsD' on one argument of 'RCoCon'.
 substParamsRArgD :: Nat -> List Arg -> RArg -> RArg
 substParamsRArgD d ts (RANom co) = RANom (substParamsCoD d ts co)
 substParamsRArgD d ts (RARep r) = RARep (substParamsRCoD d ts r)
 substParamsRArgD d ts (RAPhant t1 t2) = RAPhant (substParamsD d ts t1) (substParamsD d ts t2)
+substParamsRArgD d ts (RASizeOrd ev) = RASizeOrd (substParamsSizeOrdD d ts ev)
+substParamsRArgD d ts (RASizeSub ev) = RASizeSub (substParamsSizeSubD d ts ev)
 
 -- | 'substParamsRArgD' on each argument of a list.
 substParamsRArgsD :: Nat -> List Arg -> List RArg -> List RArg
@@ -1944,12 +2458,67 @@ substParamsSubMultCoD d ts (SMCoAll tm mf k sc) = SMCoAll tm (substParamsD d ts 
 substParamsSubMultCoD d ts (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
 substParamsSubMultCoD d ts (SMCoTrans c1 c2) = SMCoTrans (substParamsSubMultCoD d ts c1) (substParamsSubMultCoD d ts c2)
 
+-- | 'substParamsD' on a 'SizeOrdEv'.
+substParamsSizeOrdD :: Nat -> List Arg -> SizeOrdEv -> SizeOrdEv
+substParamsSizeOrdD d _ (SOrdVar x) = sizeOrdVarBelow d x
+substParamsSizeOrdD d ts (SOrdCast ev c1 c2) = SOrdCast (substParamsSizeOrdD d ts ev) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsSizeOrdD d ts (SOrdReflLe s i) = SOrdReflLe s (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdZeroLe i) = SOrdZeroLe (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdUpLt i) = SOrdUpLt (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdTransLe s e1 e2) = SOrdTransLe s (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdTransLt s e1 e2) = SOrdTransLt s (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdTransLtLe s e1 e2) = SOrdTransLtLe s (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdTransLeLt s e1 e2) = SOrdTransLeLt s (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdLtToLe e) = SOrdLtToLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdUpMonoLe e) = SOrdUpMonoLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdUpMonoLt e) = SOrdUpMonoLt (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdLtUp e) = SOrdLtUp (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdUpLe e) = SOrdUpLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdMaxL i j) = SOrdMaxL (substParamsD d ts i) (substParamsD d ts j)
+substParamsSizeOrdD d ts (SOrdMaxR i j) = SOrdMaxR (substParamsD d ts i) (substParamsD d ts j)
+substParamsSizeOrdD d ts (SOrdMaxLubLe e1 e2) = SOrdMaxLubLe (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdMaxLubLt s e1 e2) = SOrdMaxLubLt s (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+substParamsSizeOrdD d ts (SOrdFinInf i) = SOrdFinInf (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdLeInf i) = SOrdLeInf (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdExtZeroLe i) = SOrdExtZeroLe (substParamsD d ts i)
+substParamsSizeOrdD d ts (SOrdFinMonoLe e) = SOrdFinMonoLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdFinUnpackLe e) = SOrdFinUnpackLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdFinLt e) = SOrdFinLt (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdFinUnpackLt e) = SOrdFinUnpackLt (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdExtLtToLe e) = SOrdExtLtToLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdExtUpLe e) = SOrdExtUpLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdExtLtToUpLe e) = SOrdExtLtToUpLe (substParamsSizeOrdD d ts e)
+substParamsSizeOrdD d ts (SOrdExtMaxLubLe e1 e2) = SOrdExtMaxLubLe (substParamsSizeOrdD d ts e1) (substParamsSizeOrdD d ts e2)
+
+-- | 'substParamsD' on a 'SizeSubEv'.
+substParamsSizeSubD :: Nat -> List Arg -> SizeSubEv -> SizeSubEv
+substParamsSizeSubD d _ (SSubVar x) = sizeSubVarBelow d x
+substParamsSizeSubD d ts (SubCast ev co) = SubCast (substParamsSizeSubD d ts ev) (substParamsCoD d ts co)
+substParamsSizeSubD d ts (SubRefl t) = SubRefl (substParamsD d ts t)
+substParamsSizeSubD d ts (SubTrans s1 s2) = SubTrans (substParamsSizeSubD d ts s1) (substParamsSizeSubD d ts s2)
+substParamsSizeSubD d ts (SubFun tm mf mp sd sc) =
+    SubFun tm (substParamsD d ts mf) (substParamsD d ts mp) (substParamsSizeSubD d ts sd) (substParamsSizeSubD d ts sc)
+substParamsSizeSubD d ts (SubDelay sz i j f g le pw) =
+    SubDelay
+        sz
+        (substParamsD d ts i)
+        (substParamsD d ts j)
+        (substParamsD d ts f)
+        (substParamsD d ts g)
+        (substParamsSizeOrdD d ts le)
+        (substParamsSizeSubD (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero (ArgTy (TVar Zero) : shiftArgs Zero ts)) pw)
+
 -- | 'substParamsD' on an expression.
 substParamsED :: Nat -> List Arg -> Expr -> Expr
 substParamsED _ _ (EMatch m) = EMatch m
 substParamsED _ _ EMultOne = EMultOne
 substParamsED _ _ EMultMany = EMultMany
 substParamsED d ts (EMultMul p q) = EMultMul (substParamsED d ts p) (substParamsED d ts q)
+substParamsED _ _ ESize0 = ESize0
+substParamsED d ts (ESizeUp i) = ESizeUp (substParamsED d ts i)
+substParamsED d ts (ESizeMax i j) = ESizeMax (substParamsED d ts i) (substParamsED d ts j)
+substParamsED d ts (ESizeFin i) = ESizeFin (substParamsED d ts i)
+substParamsED _ _ ESizeInfty = ESizeInfty
 substParamsED _ ts (EVar x) = unreflect (argTy (argAt ts x))
 substParamsED d ts (ELam tm pi a e) = ELam tm (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ELamR tm vis pi a e) = ELamR tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
@@ -1990,6 +2559,13 @@ substParamsED d ts (ECoAppR f k) = ECoAppR (substParamsED d ts f) (substParamsRC
 substParamsED d ts (ECast e k) = ECast (substParamsED d ts e) (substParamsCoD d ts k)
 substParamsED d ts (ECastR e r) = ECastR (substParamsED d ts e) (substParamsRCoD d ts r)
 substParamsED d ts (ESubMult e sc) = ESubMult (substParamsED d ts e) (substParamsSubMultCoD d ts sc)
+substParamsED d ts (ESizeOrdLam p b) = ESizeOrdLam (substParamsD d ts p) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
+substParamsED d ts (ESizeSubLam a b body) = ESizeSubLam (substParamsD d ts a) (substParamsD d ts b) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) body)
+substParamsED d ts (ESizeOrdApp f ev) = ESizeOrdApp (substParamsED d ts f) (substParamsSizeOrdD d ts ev)
+substParamsED d ts (ESizeSubApp f ev) = ESizeSubApp (substParamsED d ts f) (substParamsSizeSubD d ts ev)
+substParamsED d ts (EDelay s i f g) = EDelay s (substParamsD d ts i) (substParamsD d ts f) (substParamsED d ts g)
+substParamsED d ts (EForce j ev d0) = EForce (substParamsD d ts j) (substParamsSizeOrdD d ts ev) (substParamsED d ts d0)
+substParamsED d ts (ECoerceSize e sub) = ECoerceSize (substParamsED d ts e) (substParamsSizeSubD d ts sub)
 substParamsED d ts (ECon d0 i us ord xs kos es) =
     ECon d0 i (substParamsListD d ts us) ord (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es)
 substParamsED d ts (ECaseMatch e r m u) = ECaseMatch (substParamsED d ts e) (substParamsD d ts r) (substParamsED d ts m) (substParamsED d ts u)
@@ -2082,6 +2658,16 @@ iterSubstRArgs c (u : us) as = substRArgs c (shiftReplN c (argRepl u)) (iterSubs
 iterSubstSubMultCo :: Nat -> List Arg -> SubMultCo -> SubMultCo
 iterSubstSubMultCo _ [] sc = sc
 iterSubstSubMultCo c (u : us) sc = substSubMultCo c (shiftReplN c (argRepl u)) (iterSubstSubMultCo (Succ c) us sc)
+
+-- | Iterated single-variable substitution on a 'SizeOrdEv' from cutoff @c@.
+iterSubstSizeOrd :: Nat -> List Arg -> SizeOrdEv -> SizeOrdEv
+iterSubstSizeOrd _ [] ev = ev
+iterSubstSizeOrd c (u : us) ev = substSizeOrd c (shiftReplN c (argRepl u)) (iterSubstSizeOrd (Succ c) us ev)
+
+-- | Iterated single-variable substitution on a 'SizeSubEv' from cutoff @c@.
+iterSubstSizeSub :: Nat -> List Arg -> SizeSubEv -> SizeSubEv
+iterSubstSizeSub _ [] ev = ev
+iterSubstSizeSub c (u : us) ev = substSizeSub c (shiftReplN c (argRepl u)) (iterSubstSizeSub (Succ c) us ev)
 
 -- | Iterated single-variable substitution on an expression from cutoff @c@.
 iterSubstE :: Nat -> List Arg -> Expr -> Expr

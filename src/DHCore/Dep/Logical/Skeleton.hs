@@ -259,6 +259,7 @@ import DHCore.Dep.Sig (
     Slot (..),
     composeRole (..),
     declParams (..),
+    lookupAlgInd (..),
     lookupUnique,
     revAppendRoles (..),
     revRoles (..),
@@ -541,6 +542,7 @@ skelUDeclNew (Succ fuel') sig rt d args ks rep =
 skelUDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List SkelTy -> Maybe Decl -> SkelTy
 skelUDeclCase _ _ _ _ _ Nothing = SKMatch
 skelUDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = SKMatch
+skelUDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = SKMatch
 skelUDeclCase _ rt _ d args (Just (MkDecl ks _)) = SKCon d (keepParamList ks (rolesOf rt d) args)
 skelUDeclCase sig rt fuel d args (Just (MkNewDecl ks rep)) = skelUDeclNew fuel sig rt d args ks rep
 
@@ -698,6 +700,7 @@ openSkelUDeclNew (Succ fuel') sig rt d args ks rep =
 openSkelUDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List OpenSkel -> Maybe Decl -> OpenSkel
 openSkelUDeclCase _ _ _ _ _ Nothing = OSMatch
 openSkelUDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = OSMatch
+openSkelUDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = OSMatch
 openSkelUDeclCase _ rt _ d args (Just (MkDecl ks _)) = OSCon d (keepParamList ks (rolesOf rt d) args)
 openSkelUDeclCase sig rt fuel d args (Just (MkNewDecl ks rep)) = openSkelUDeclNew fuel sig rt d args ks rep
 
@@ -784,6 +787,18 @@ mentionsDeclTy _ TMultiplicity = False
 mentionsDeclTy _ TMultOne = False
 mentionsDeclTy _ TMultMany = False
 mentionsDeclTy _ (TMultMul _ _) = False
+mentionsDeclTy _ TSize = False
+mentionsDeclTy _ TExtSize = False
+mentionsDeclTy _ TSize0 = False
+mentionsDeclTy _ (TSizeUp _) = False
+mentionsDeclTy _ (TSizeMax _ _) = False
+mentionsDeclTy _ (TSizeFin _) = False
+mentionsDeclTy _ TSizeInfty = False
+mentionsDeclTy _ (TSizeLt _ _ _) = False
+mentionsDeclTy _ (TSizeLe _ _ _) = False
+mentionsDeclTy _ (TSizeSub _ _) = False
+mentionsDeclTy _ (TDelayed _ _ _) = False
+mentionsDeclTy _ (TSizeArr _ _) = False
 mentionsDeclTy _ (TPrim _) = False
 mentionsDeclTy d (TArr _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TPi _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
@@ -903,6 +918,7 @@ compileSlots _ _ _ _ bases [] = MkSlotsCompileRes bases []
 compileSlots sig rt d env bases (SEx _ : slots) = compileSlots sig rt d (OSMatch : env) bases slots
 compileSlots sig rt d env bases (SEq _ : slots) = compileSlots sig rt d (OSMatch : env) bases slots
 compileSlots sig rt d env bases (SEqR _ : slots) = compileSlots sig rt d env bases slots
+compileSlots sig rt d env bases (SSizeOrd _ _ _ _ : slots) = compileSlots sig rt d env bases slots
 compileSlots sig rt d env bases (SPrimField p : slots) =
     consSlotCode
         (PCBase (lenOpenSkels bases))
@@ -1034,6 +1050,7 @@ uHeightDeclNew (Succ fuel') sig rt d argHeights ks rep =
 uHeightDeclCase :: Sig -> RoleTable -> Nat -> Nat -> List Nat -> Maybe Decl -> Nat
 uHeightDeclCase _ _ _ _ _ Nothing = Zero
 uHeightDeclCase _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) = Zero
+uHeightDeclCase _ _ _ _ _ (Just (MkCoDecl _ _)) = Zero
 uHeightDeclCase _ rt _ d argHeights (Just (MkDecl ks _)) = maxListNat (keepParamList ks (rolesOf rt d) argHeights)
 uHeightDeclCase sig rt fuel d argHeights (Just (MkNewDecl ks rep)) = uHeightDeclNew fuel sig rt d argHeights ks rep
 
@@ -1243,6 +1260,11 @@ data TermEraseHead u where
     TEHMultOne :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero [])
     TEHMultMany :: TermEraseHead (UNode (Succ (Succ (Succ Zero))) Zero [])
     TEHMultMul :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) Zero [UNom p, UNom q])
+    TEHSize0 :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) Zero [])
+    TEHSizeUp :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) Zero [UNom i])
+    TEHSizeMax :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))) Zero [UNom i, UNom j])
+    TEHSizeFin :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))) Zero [UNom i])
+    TEHSizeInfty :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))) Zero [])
     TEHAbsurd :: TermEraseHead (UNode (Succ (Succ (Succ (Succ (Succ Zero))))) Zero [])
 
 -- | Every expression satisfying 'noTopETy' erases to a 'TermEraseHead'.
@@ -1251,11 +1273,23 @@ termEraseHead (ETy _) eq = case eq of {}
 termEraseHead (ECast e _) eq = termEraseHead e eq
 termEraseHead (ECastR e _) eq = termEraseHead e eq
 termEraseHead (ESubMult e _) eq = termEraseHead e eq
+termEraseHead (ECoerceSize e _) eq = termEraseHead e eq
+termEraseHead (EDelay _ _ _ g) eq = termEraseHead g eq
 termEraseHead (EVar x) _ = TEHVar (Is x)
 termEraseHead (EMatch _) _ = TEHCon
 termEraseHead EMultOne _ = TEHMultOne
 termEraseHead EMultMany _ = TEHMultMany
 termEraseHead (EMultMul _ _) _ = TEHMultMul
+termEraseHead ESize0 _ = TEHSize0
+termEraseHead (ESizeUp _) _ = TEHSizeUp
+termEraseHead (ESizeMax _ _) _ = TEHSizeMax
+termEraseHead (ESizeFin _) _ = TEHSizeFin
+termEraseHead ESizeInfty _ = TEHSizeInfty
+termEraseHead (ESizeOrdLam _ _) _ = TEHLam
+termEraseHead (ESizeSubLam _ _ _) _ = TEHLam
+termEraseHead (ESizeOrdApp _ _) _ = TEHApp
+termEraseHead (ESizeSubApp _ _) _ = TEHApp
+termEraseHead (EForce _ _ _) _ = TEHApp
 termEraseHead (ELam _ _ _ _) _ = TEHLam
 termEraseHead (ELamR _ _ _ _ _) _ = TEHLam
 termEraseHead (EApp _ _) _ = TEHApp
@@ -1289,6 +1323,7 @@ wfNewAt WfDeclsNil l = case l of {}
 wfNewAt (WfDeclsNew wn _) LHere = wn
 wfNewAt (WfDeclsNew _ wd) (LThere l) = wfNewAt wd l
 wfNewAt (WfDeclsCons _ _ wd) (LThere l) = wfNewAt wd l
+wfNewAt (WfDeclsCoCons _ _ wd) (LThere l) = wfNewAt wd l
 wfNewAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfNewAt wd l
 
 -- | Look up a 'WfCon' list from 'WfSig' for an algebraic datatype.
@@ -1296,6 +1331,7 @@ wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
 wfDeclAt WfDeclsNil l = case l of {}
 wfDeclAt (WfDeclsCons _ wc _) LHere = wc
 wfDeclAt (WfDeclsCons _ _ wd) (LThere l) = wfDeclAt wd l
+wfDeclAt (WfDeclsCoCons _ _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfDeclAt wd l
 
@@ -1378,6 +1414,11 @@ skelUFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt of
     TEHMultOne -> Refl
     TEHMultMany -> Refl
     TEHMultMul -> Refl
+    TEHSize0 -> Refl
+    TEHSizeUp -> Refl
+    TEHSizeMax -> Refl
+    TEHSizeFin -> Refl
+    TEHSizeInfty -> Refl
     TEHAbsurd -> Refl
 
 -- | Shifting preserves 'DeclBoundTy'.
@@ -1453,6 +1494,11 @@ skelUSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead e
     TEHMultOne -> Refl
     TEHMultMany -> Refl
     TEHMultMul -> Refl
+    TEHSize0 -> Refl
+    TEHSizeUp -> Refl
+    TEHSizeMax -> Refl
+    TEHSizeFin -> Refl
+    TEHSizeInfty -> Refl
     TEHAbsurd -> Refl
 
 -- | Helper for 'skelUFuelIndep' at a declaration head @d@.
@@ -1486,6 +1532,7 @@ skelUDeclFuelIndep sig rt ls d args f1 f2 lt1 lt2 = case lookupDeclAtWitness sig
                             (invLTSucc' lt2)
                             drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Fuel independence of 'uHeightWith' on erased declaration-bounded types.
 uHeightFuelIndep ::
@@ -1540,6 +1587,11 @@ uHeightFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt o
     TEHMultOne -> Refl
     TEHMultMany -> Refl
     TEHMultMul -> Refl
+    TEHSize0 -> Refl
+    TEHSizeUp -> Refl
+    TEHSizeMax -> Refl
+    TEHSizeFin -> Refl
+    TEHSizeInfty -> Refl
     TEHAbsurd -> Refl
 
 -- | Helper for 'uHeightFuelIndep' along a 'TApp' spine.
@@ -1584,6 +1636,11 @@ uHeightSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead
     TEHMultOne -> Refl
     TEHMultMany -> Refl
     TEHMultMul -> Refl
+    TEHSize0 -> Refl
+    TEHSizeUp -> Refl
+    TEHSizeMax -> Refl
+    TEHSizeFin -> Refl
+    TEHSizeInfty -> Refl
     TEHAbsurd -> Refl
 
 -- | Helper for 'uHeightFuelIndep' at a declaration head @d@.
@@ -1618,6 +1675,7 @@ uHeightDeclFuelIndep sig rt ls d args f1 f2 lt1 lt2 = case lookupDeclAtWitness s
                             drep of
                             Refl -> Refl
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 --------------------------------------------------------------------------------
 -- Contexts without KType variables & ValidU
@@ -2156,6 +2214,7 @@ logicalKindToValidU sig rt rsig _ ntv (LKConApp (Is d) (Is ts) ld lka) =
                     Refl ->
                         VUNew (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
             Is (MkFamilyDecl _ _ _) -> case (Refl :: False :~: True) of {}
+            Is (MkCoDecl _ _) -> case (Refl :: False :~: True) of {}
 
 -- | Shifting an 'L0' type in a 'NoTypeVarCtx' preserves 'skel0'.
 skelShift ::
@@ -3318,6 +3377,18 @@ extractRoleSpineAcc u acc eqSp rge rty nom ld rk ka = case rty of
     RTMultOne -> case eqSp of {}
     RTMultMany -> case eqSp of {}
     RTMultMul _ _ -> case eqSp of {}
+    RTSize -> case eqSp of {}
+    RTExtSize -> case eqSp of {}
+    RTSize0 -> case eqSp of {}
+    RTSizeUp _ -> case eqSp of {}
+    RTSizeMax _ _ -> case eqSp of {}
+    RTSizeFin _ -> case eqSp of {}
+    RTSizeInfty -> case eqSp of {}
+    RTSizeLt _ _ -> case eqSp of {}
+    RTSizeLe _ _ -> case eqSp of {}
+    RTSizeSub _ _ -> case eqSp of {}
+    RTDelayed _ _ -> case eqSp of {}
+    RTSizeArr _ _ -> case eqSp of {}
     RTArr _ _ _ _ -> case eqSp of {}
     RTAll _ _ _ -> case eqSp of {}
     RTExists _ _ -> case eqSp of {}
@@ -3368,6 +3439,18 @@ unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TMultOne -> case le of {}
     TMultMany -> case le of {}
     TMultMul _ _ -> case le of {}
+    TSize -> case le of {}
+    TExtSize -> case le of {}
+    TSize0 -> case le of {}
+    TSizeUp _ -> case le of {}
+    TSizeMax _ _ -> case le of {}
+    TSizeFin _ -> case le of {}
+    TSizeInfty -> case le of {}
+    TSizeLt _ _ _ -> case le of {}
+    TSizeLe _ _ _ -> case le of {}
+    TSizeSub _ _ -> case le of {}
+    TDelayed _ _ _ -> case le of {}
+    TSizeArr _ _ -> case le of {}
     TPrim _ -> case le of {}
     TArr _ _ _ _ _ -> case le of {}
     TPi _ _ _ _ _ -> case le of {}
@@ -4030,7 +4113,7 @@ joinRepValidU sig rt ws ls rsig b1 b2 u1 u2 (VUCoArrR (Is body1) vb1) (VUCoArrR 
                                             case joinRepValidU sig rt ws ls rsig b1 b2 body1 body2 vb1 vb2 le1 le2 (bindJoinRep jrb) of
                                                 Refl -> Refl
 joinRepValidU sig rt ws ls rsig b1 b2 _ _ (VUDecl (Is d1) (Is as1) ld1 vargs1) (VUDecl (Is d2) (Is as2) ld2 vargs2) le1 le2 jr =
-    case nodeJoinRepData sig rt d1 d2 as1 as2 ld1 ld2 jr of
+    case nodeJoinRepData sig rt d1 d2 as1 as2 (lookupAlgInd ld1) (lookupAlgInd ld2) jr of
         NodeJoinRepDataOver eqF1 _ ->
             case lookupVal sig ld1 of
                 Is (MkDecl ks1 _) ->
@@ -4048,20 +4131,20 @@ joinRepValidU sig rt ws ls rsig b1 b2 _ _ (VUDecl (Is d1) (Is as1) ld1 vargs1) (
                                             Refl ->
                                                 case joinRepValidUArgs sig rt ws ls rsig b1 b2 ks (rolesOf rt d1) as1 as2 vargs1 vargs2 le1 le2 jra of
                                                     Refl -> Refl
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) VUMatch _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) VUMult _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUPrim _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUArr _ _ _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUBox _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUCoArr _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUCoArrR _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs ld1 jr
-joinRepValidU sig rt _ _ _ _ _ u1 _ VUMatch (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ VUMult (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ (VUPrim _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ (VUArr _ _ _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ (VUBox _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ (VUCoArr _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
-joinRepValidU sig rt _ _ _ _ _ u1 _ (VUCoArrR _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs ld2 (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) VUMatch _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) VUMult _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUPrim _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUArr _ _ _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUBox _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUCoArr _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ _ u2 (VUDecl (Is d1) (Is as1) ld1 _) (VUCoArrR _ _) _ _ jr = case unNodeArgs u2 Refl of Is bs -> nodeJoinRepDataSucc sig rt d1 as1 bs (lookupAlgInd ld1) jr
+joinRepValidU sig rt _ _ _ _ _ u1 _ VUMatch (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ VUMult (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ (VUPrim _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ (VUArr _ _ _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ (VUBox _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ (VUCoArr _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
+joinRepValidU sig rt _ _ _ _ _ u1 _ (VUCoArrR _ _) (VUDecl (Is d2) (Is as2) ld2 _) _ _ jr = case unNodeArgs u1 Refl of Is bs -> nodeJoinRepDataSucc sig rt d2 as2 bs (lookupAlgInd ld2) (joinRepSym jr)
 joinRepValidU sig rt _ _ _ _ _ u1 u2 VUMatch VUMult _ _ jr = case unNodeArgs u1 Refl of Is as1 -> case unNodeArgs u2 Refl of Is as2 -> case nodeJoinRepSucc sig rt as1 as2 jr of {}
 joinRepValidU sig rt _ _ _ _ _ u1 u2 VUMatch (VUPrim _) _ _ jr = case unNodeArgs u1 Refl of Is as1 -> case unNodeArgs u2 Refl of Is as2 -> case nodeJoinRepSucc sig rt as1 as2 jr of {}
 joinRepValidU sig rt _ _ _ _ _ u1 u2 VUMatch (VUArr _ _ _ _) _ _ jr = case unNodeArgs u1 Refl of Is as1 -> case unNodeArgs u2 Refl of Is as2 -> case nodeJoinRepSucc sig rt as1 as2 jr of {}
@@ -4336,6 +4419,11 @@ skelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termEraseHead
     TEHMultOne -> DBSKMatch
     TEHMultMany -> DBSKMatch
     TEHMultMul -> DBSKMatch
+    TEHSize0 -> DBSKMatch
+    TEHSizeUp -> DBSKMatch
+    TEHSizeMax -> DBSKMatch
+    TEHSizeFin -> DBSKMatch
+    TEHSizeInfty -> DBSKMatch
     TEHAbsurd -> DBSKMatch
 
 -- | Spine helper for 'skelUWithBounded'.
@@ -4395,6 +4483,11 @@ skelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termEraseHead
     TEHMultOne -> DBSKMatch
     TEHMultMany -> DBSKMatch
     TEHMultMul -> DBSKMatch
+    TEHSize0 -> DBSKMatch
+    TEHSizeUp -> DBSKMatch
+    TEHSizeMax -> DBSKMatch
+    TEHSizeFin -> DBSKMatch
+    TEHSizeInfty -> DBSKMatch
     TEHAbsurd -> DBSKMatch
 
 -- | Declaration-head helper for 'skelUWithBounded'.
@@ -4428,6 +4521,7 @@ skelUDeclBounded sig rt ls fuel d bOut args ltF ltO dargs = case lookupDeclAtWit
                         (revAppendBoundedSkel (maskParamList SKMatch ks (rolesOf rt d) args) [] (maskParamBoundedSkel ks (rolesOf rt d) args dargs) DBSKNil)
                         drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Convert @LTNat m n@ to @LE m n@.
 ltToLe :: LTNat m n -> LE m n
@@ -4924,6 +5018,11 @@ openSkelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termErase
     TEHMultOne -> DBOSMatch
     TEHMultMany -> DBOSMatch
     TEHMultMul -> DBOSMatch
+    TEHSize0 -> DBOSMatch
+    TEHSizeUp -> DBOSMatch
+    TEHSizeMax -> DBOSMatch
+    TEHSizeFin -> DBOSMatch
+    TEHSizeInfty -> DBOSMatch
     TEHAbsurd -> DBOSMatch
 
 -- | Spine helper for 'openSkelUWithBounded'.
@@ -4983,6 +5082,11 @@ openSkelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termErase
     TEHMultOne -> DBOSMatch
     TEHMultMany -> DBOSMatch
     TEHMultMul -> DBOSMatch
+    TEHSize0 -> DBOSMatch
+    TEHSizeUp -> DBOSMatch
+    TEHSizeMax -> DBOSMatch
+    TEHSizeFin -> DBOSMatch
+    TEHSizeInfty -> DBOSMatch
     TEHAbsurd -> DBOSMatch
 
 -- | Declaration-head helper for 'openSkelUWithBounded'.
@@ -5016,6 +5120,7 @@ openSkelUDeclBounded sig rt ls fuel d bOut args ltF ltO dargs = case lookupDeclA
                         (revAppendBoundedOpen (maskParamList OSMatch ks (rolesOf rt d) args) [] (maskParamBoundedOpen ks (rolesOf rt d) args dargs) DBOSNil)
                         drep
         Is (MkFamilyDecl _ _ _) -> case strictPosDeclAt d ls ld of {}
+        Is (MkCoDecl _ _) -> case strictPosDeclAt d ls ld of {}
 
 -- | Looking up an appended element at @lenOpenSkels xs@ succeeds.
 lookupAppendHere ::
@@ -5645,6 +5750,7 @@ instOpenSkelDeclCommuteCase ::
         :~: skelUDeclApp sig rt f d (instOpenSkels args dargs)
 instOpenSkelDeclCommuteCase _ _ _ _ _ _ Nothing Refl = Refl
 instOpenSkelDeclCommuteCase _ _ _ _ _ _ (Just (MkFamilyDecl _ _ _)) Refl = Refl
+instOpenSkelDeclCommuteCase _ _ _ _ _ _ (Just (MkCoDecl _ _)) Refl = Refl
 instOpenSkelDeclCommuteCase _ rt _ args d dargs (Just (MkDecl ks _)) Refl =
     case instOpenKeepParam args ks (rolesOf rt d) dargs of Refl -> Refl
 instOpenSkelDeclCommuteCase _ _ Zero _ _ _ (Just (MkNewDecl _ _)) Refl = Refl

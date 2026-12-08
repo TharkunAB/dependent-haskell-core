@@ -1003,6 +1003,18 @@ viewFieldMult (TCast _ _) _ = FMVUnsup Refl
 viewFieldMult (TCApp _ _) _ = FMVUnsup Refl
 viewFieldMult (TPro _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TTm _) _ = FMVUnsup Refl
+viewFieldMult TSize _ = FMVUnsup Refl
+viewFieldMult TExtSize _ = FMVUnsup Refl
+viewFieldMult TSize0 _ = FMVUnsup Refl
+viewFieldMult (TSizeUp _) _ = FMVUnsup Refl
+viewFieldMult (TSizeMax _ _) _ = FMVUnsup Refl
+viewFieldMult (TSizeFin _) _ = FMVUnsup Refl
+viewFieldMult TSizeInfty _ = FMVUnsup Refl
+viewFieldMult (TSizeLt _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TSizeLe _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TSizeSub _ _) _ = FMVUnsup Refl
+viewFieldMult (TDelayed _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TSizeArr _ _) _ = FMVUnsup Refl
 
 -- | Case split on whether 'ifMultMany' returns @ok@ or 'UnsupObj'.
 data MultManyView (mp :: Ty) (ok :: LFObj) where
@@ -1031,6 +1043,18 @@ viewMultMany (TCast _ _) _ = MMVUnsup Refl
 viewMultMany (TCApp _ _) _ = MMVUnsup Refl
 viewMultMany (TPro _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TTm _) _ = MMVUnsup Refl
+viewMultMany TSize _ = MMVUnsup Refl
+viewMultMany TExtSize _ = MMVUnsup Refl
+viewMultMany TSize0 _ = MMVUnsup Refl
+viewMultMany (TSizeUp _) _ = MMVUnsup Refl
+viewMultMany (TSizeMax _ _) _ = MMVUnsup Refl
+viewMultMany (TSizeFin _) _ = MMVUnsup Refl
+viewMultMany TSizeInfty _ = MMVUnsup Refl
+viewMultMany (TSizeLt _ _ _) _ = MMVUnsup Refl
+viewMultMany (TSizeLe _ _ _) _ = MMVUnsup Refl
+viewMultMany (TSizeSub _ _) _ = MMVUnsup Refl
+viewMultMany (TDelayed _ _ _) _ = MMVUnsup Refl
+viewMultMany (TSizeArr _ _) _ = MMVUnsup Refl
 
 -- | Case split on whether 'ifCoReflMultMany' returns @ok@ or 'UnsupObj'.
 data CoReflMultManyView (cpi :: Co) (ok :: LFObj) where
@@ -1086,6 +1110,24 @@ viewCoReflMultMany (CoCoLam _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoFix _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoLet _ _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoAbsurd _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeUp _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeUpDom _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeMax _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeFin _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeFinDom _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeLt _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeLe _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeOrdL _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeOrdR _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeSub _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeSubL _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeSubR _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoDelayed _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoDelayedSize _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoDelayedFn _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeArr _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeArrDom _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoSizeArrCod _) _ = CRMMVUnsup Refl
 
 -- | Left-inverse theorems (1 line per unsupported ctor, linear per supported ctor).
 decodeEncodeKindOnly :: foreach (k :: Kind) (k' :: Kind) -> decodeKind (encodeKind k) :~: Just k' -> k :~: k'
@@ -1297,6 +1339,18 @@ decodeEncodeTyOnly (THidden _) _ eq = case eq of {}
 decodeEncodeTyOnly (TPrim _) _ eq = case eq of {}
 decodeEncodeTyOnly (TCast _ _) _ eq = case eq of {}
 decodeEncodeTyOnly (TCApp _ _) _ eq = case eq of {}
+decodeEncodeTyOnly TSize _ eq = case eq of {}
+decodeEncodeTyOnly TExtSize _ eq = case eq of {}
+decodeEncodeTyOnly TSize0 _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeUp _) _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeMax _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeFin _) _ eq = case eq of {}
+decodeEncodeTyOnly TSizeInfty _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeLt _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeLe _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeSub _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TDelayed _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TSizeArr _ _) _ eq = case eq of {}
 
 decodeEncodeTysOnly :: foreach (ts :: List Ty) (ts' :: List Ty) -> decodeTys (encodeTys ts) :~: Just ts' -> ts :~: ts'
 decodeEncodeTysOnly [] _ eq = justInj eq
@@ -1480,6 +1534,24 @@ decodeEncodeCoOnly (CoCoLam _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoFix _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoLet _ _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoAbsurd _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeUp _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeUpDom _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeMax _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeFin _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeFinDom _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeLt _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeLe _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeOrdL _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeOrdR _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeSub _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeSubL _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeSubR _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoDelayed _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoDelayedSize _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoDelayedFn _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeArr _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeArrDom _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoSizeArrCod _) _ eq = case eq of {}
 
 decodeEncodeCosOnly :: foreach (cs :: List Co) (cs' :: List Co) -> decodeCos (encodeCos cs) :~: Just cs' -> cs :~: cs'
 decodeEncodeCosOnly [] _ eq = justInj eq
@@ -1615,6 +1687,8 @@ decodeEncodeRCoOnly (RCoRCoArrL _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoRCoArrR _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoRCoInst _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoField _ _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoSizeArr _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoSizeArrCod _) _ eq = case eq of {}
 
 decodeEncodeRArgOnly :: foreach (a :: RArg) (a' :: RArg) -> decodeRArg (encodeRArg a) :~: Just a' -> a :~: a'
 decodeEncodeRArgOnly (RANom c) _ eq =
@@ -1647,6 +1721,8 @@ decodeEncodeRArgOnly (RAPhant t1 t2) _ eq =
                                     case decodeEncodeTyOnly t1 u1 eq1 of
                                         Refl ->
                                             case decodeEncodeTyOnly t2 u2 eq2 of Refl -> Refl
+decodeEncodeRArgOnly (RASizeOrd _) _ eq = case eq of {}
+decodeEncodeRArgOnly (RASizeSub _) _ eq = case eq of {}
 
 decodeEncodeRArgsOnly :: foreach (as :: List RArg) (as' :: List RArg) -> decodeRArgs (encodeRArgs as) :~: Just as' -> as :~: as'
 decodeEncodeRArgsOnly [] _ eq = justInj eq
@@ -2034,6 +2110,18 @@ decodeEncodeExprOnly (EObservedCase _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EObservedField _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ECaseLit _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ELit _) _ eq = case eq of {}
+decodeEncodeExprOnly ESize0 _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeUp _) _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeMax _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeFin _) _ eq = case eq of {}
+decodeEncodeExprOnly ESizeInfty _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeOrdLam _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeSubLam _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeOrdApp _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ESizeSubApp _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EDelay _ _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EForce _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ECoerceSize _ _) _ eq = case eq of {}
 
 decodeEncodeExprsOnly :: foreach (es :: List Expr) (es' :: List Expr) -> decodeExprs (encodeExprs es) :~: Just es' -> es :~: es'
 decodeEncodeExprsOnly [] _ eq = justInj eq
@@ -2170,6 +2258,8 @@ decodeEncodeEntryOnly (ETypeR a) _ eq =
                 case justInj eq of
                     Refl ->
                         case decodeEncodeTyOnly a a1 eq1 of Refl -> Refl
+decodeEncodeEntryOnly (ESizeOrd _) _ eq = case eq of {}
+decodeEncodeEntryOnly (ESizeSub _ _) _ eq = case eq of {}
 
 decodeEncodeCtxOnly :: foreach (g :: List Entry) (g' :: List Entry) -> decodeCtx (encodeCtx g) :~: Just g' -> g :~: g'
 decodeEncodeCtxOnly [] _ eq = justInj eq
@@ -2245,6 +2335,7 @@ decodeEncodeSlotOnly (SField mp f) _ eq =
                             Refl ->
                                 case decodeEncodeTyOnly f f1 eq1 of Refl -> Refl
 decodeEncodeSlotOnly (SPrimField _) _ eq = case eq of {}
+decodeEncodeSlotOnly (SSizeOrd _ _ _ _) _ eq = case eq of {}
 
 decodeEncodeSlotsOnly :: foreach (ss :: List Slot) (ss' :: List Slot) -> decodeSlots (encodeSlots ss) :~: Just ss' -> ss :~: ss'
 decodeEncodeSlotsOnly [] _ eq = justInj eq
@@ -2320,6 +2411,7 @@ decodeEncodeDeclOnly (MkNewDecl ks rep) _ eq =
                                         Refl ->
                                             case decodeEncodeTyOnly rep rep1 eq2 of Refl -> Refl
 decodeEncodeDeclOnly (MkFamilyDecl _ _ _) _ eq = case eq of {}
+decodeEncodeDeclOnly (MkCoDecl _ _) _ eq = case eq of {}
 
 --------------------------------------------------------------------------------
 -- O(K) linear injectivity theorems (3 lines each)

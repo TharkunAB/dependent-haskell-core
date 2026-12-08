@@ -10,7 +10,7 @@ module DHCore.Dep.Check.FieldKinds (FieldKind (..), fieldKind, rightFieldKind, P
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (instantiateKind)
-import DHCore.Dep.Context (kindOfD, wfConAt, wfDeclAt)
+import DHCore.Dep.Context (kindOfD, wfAlgAt, wfConAt)
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Meta (unreflectTyping)
@@ -83,6 +83,10 @@ slotSchema (SEqR (MkEqn l r) : slots) sa (WfSlotsEqR kl kr _ _ rest) = case sa o
     SAEqRRep -> selectType r kr
     SAEqThereRep s -> slotSchema slots s rest
 slotSchema (SPrimField _ : slots) (SAPrimThere s) (WfSlotsPrim rest) = slotSchema slots s rest
+slotSchema (SSizeOrd _ _ l r : slots) sa (WfSlotsSizeOrd kl kr _ _ rest) = case sa of
+    SASizeOrdL -> selectType l kl
+    SASizeOrdR -> selectType r kr
+    SASizeOrdThere s -> slotSchema slots s rest
 slotSchema (SField _ f : slots) sa (WfSlotsField _ _ kf _ rest) = case sa of
     SAFieldHere -> selectType f kf
     SAFieldThere s -> termBinder f kf (slotSchema slots s rest)
@@ -132,6 +136,10 @@ prefix sig g (SEqR _ : slots) env xs (RARep _ : kos) es sa (SlotsEqR _ rest) at 
     SAEqRRep -> EndInputs
     SAEqThereRep s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ (Succ i)) r (SAEqThereRep p))
 prefix sig g (SPrimField _ : slots) env xs kos (_ : es) (SAPrimThere s) (SlotsPrim _ rest) at = prefix sig g slots env xs kos es s rest (\i r p -> at (Succ i) r (SAPrimThere p))
+prefix sig g (SSizeOrd _ _ _ _ : slots) env xs (RASizeOrd _ : kos) es sa (SlotsSizeOrd _ rest) at = case sa of
+    SASizeOrdL -> EndInputs
+    SASizeOrdR -> EndInputs
+    SASizeOrdThere s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ (Succ i)) r (SASizeOrdThere p))
 prefix sig g (SField _ f : slots) env xs kos (e : es) sa (SlotsField de rest) at = case sa of
     SAFieldHere -> EndInputs
     SAFieldThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldHere) (prefix sig g slots (ArgTy (reflect e) : env) xs kos es s rest (\i r p -> at (Succ i) r (SAFieldThere p)))
@@ -258,12 +266,23 @@ applyPrefix sig g (TPi _ _ _ dom b) want (KPi _ _ _ kb) (TermInput e a de _ rest
         applyPrefix sig g (instTm b e) want (openTerm sig g dom b e kb de) rest
 applyPrefix _ _ _ _ _ _ = Nothing
 
-paramKinds :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfKinds sig [] ks
-paramKinds WfDeclsNil l = case l of {}
-paramKinds (WfDeclsCons wk _ _) LHere = wk
-paramKinds (WfDeclsCons _ _ tailDecls) (LThere l) = paramKinds tailDecls l
-paramKinds (WfDeclsNew _ tailDecls) (LThere l) = paramKinds tailDecls l
-paramKinds (WfDeclsFamily _ _ _ tailDecls) (LThere l) = paramKinds tailDecls l
+paramKinds :: WfDecls sig ds -> LookupAlg ds d ks cs -> WfKinds sig [] ks
+paramKinds wd (LookupAlg LHere alg) = case alg of
+    AlgInd -> case wd of
+        WfDeclsCons wk _ _ -> wk
+    AlgCo -> case wd of
+        WfDeclsCoCons wk _ _ -> wk
+paramKinds wd (LookupAlg (LThere l) alg) = case wd of
+    WfDeclsCons _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
+    WfDeclsCoCons _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
+    WfDeclsNew _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
+    WfDeclsFamily _ _ _ tailDecls -> paramKinds tailDecls (LookupAlg l alg)
+
+algParts :: foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is2 ks cs
+algParts sig (LookupAlg ld alg) = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of MkDecl ks cs -> Is2 ks cs
+        AlgCo -> case decl of MkCoDecl ks cs -> Is2 ks cs
 
 {- | Specialize the declared telescope using checked type arguments and the original source prefix.
 The final equality checks that these witnesses give the requested endpoint.
@@ -271,25 +290,25 @@ The final equality checks that these witnesses give the requested endpoint.
 fieldKind ::
     foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) ->
     WfSig sig ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
     KArgs sig g ts ks [] ->
     SlotsOk sig g slots xs kos es env ->
     Maybe (FieldKind sig g want)
-fieldKind sig g ts env xs kos es want ws ld lc sa ka checked = case lookupVal sig ld of
-    Is (MkDecl ks cs) -> case lookupVal cs lc of
-        Is (MkCon slots) -> case wfConAt (wfDeclAt ws ld) lc of
+fieldKind sig g ts env xs kos es want ws ld lc sa ka checked = case algParts sig ld of
+    Is2 ks cs -> case lookupVal cs lc of
+        Is (MkCon slots) -> case wfConAt (wfAlgAt ws ld) lc of
             WfCon telescope -> case slotSchema slots sa telescope of
                 Schema generic proof ->
                     instantiateKind sig g ks ts generic (paramKinds ws ld) proof ka >>=? \hk ->
                         applyPrefix sig g (substParams (revTys ts) generic) want hk (prefix sig g slots env xs kos es sa checked (\_ _ _ -> Nothing))
 
 -- | Specialize the same declaration at both parameter environments before pushing its prefix.
-rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) -> WfSig sig -> Lookup sig d (MkDecl ks cs) -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOk sig g slots xs kos es (tyArgs (revTys as)) -> Project sig g slots -> Maybe (FieldKind sig g want)
-rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case lookupVal sig ld of
-    Is (MkDecl ks cs) -> case lookupVal cs lc of
-        Is (MkCon slots) -> case wfConAt (wfDeclAt ws ld) lc of
+rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) -> WfSig sig -> LookupAlg sig d ks cs -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOk sig g slots xs kos es (tyArgs (revTys as)) -> Project sig g slots -> Maybe (FieldKind sig g want)
+rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case algParts sig ld of
+    Is2 ks cs -> case lookupVal cs lc of
+        Is (MkCon slots) -> case wfConAt (wfAlgAt ws ld) lc of
             WfCon telescope -> case slotSchema slots sa telescope of
                 Schema generic proof ->
                     let wk = paramKinds ws ld
@@ -303,7 +322,7 @@ rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case lo
                                     )
 
 -- | Project an earlier slot at its required role from a representational coercion.
-repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
+repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> LookupAlg sig d ps cs -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
 repProjection slots j c as bs xs ks es dc le re ld lc sl ok n roleTag sa =
     let ord = slotOrder slots
      in case Is (instSlotAt slots n (tyArgs (revTys as)) xs ks es) of

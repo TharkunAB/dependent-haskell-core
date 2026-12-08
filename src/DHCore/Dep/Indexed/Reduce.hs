@@ -51,6 +51,11 @@ reduce d n sig (EApp f x) = case f of
     ECastR v co -> case v of
         ELam tm mp a b -> Just (Reduced (ECastR (EApp (ELam tm mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRApp)
         ELamR tm vis mp a b -> Just (Reduced (ECastR (EApp (ELamR tm vis mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRAppR)
+        ECoerceSize inner sc -> case sc of
+            SubFun _ _ _ _ _ -> case value sig inner of
+                Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppCS vv))
+                Nothing -> appLeft d n sig f x
+            _ -> appLeft d n sig f x
         ESubMult inner sc -> case sc of
             SMCoOne _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMOne vv))
@@ -62,6 +67,11 @@ reduce d n sig (EApp f x) = case f of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMPi vv))
                 Nothing -> appLeft d n sig f x
             _ -> appLeft d n sig f x
+        _ -> appLeft d n sig f x
+    ECoerceSize v sc -> case sc of
+        SubFun _ _ _ s1 s2 -> case value sig v of
+            Just vv -> Just (Reduced (ECoerceSize (EApp v (ECoerceSize x s1)) s2) (SCoerceSizeAppFun vv))
+            Nothing -> appLeft d n sig f x
         _ -> appLeft d n sig f x
     _ -> appLeft d n sig f x
 reduce d n sig (ETApp f t) = case f of
@@ -85,6 +95,31 @@ reduce d n sig (ECoAppR f k) = case f of
         ECoLamR a b body -> Just (Reduced (ECastR (ECoAppR (ECoLamR a b body) (RCoTrans (RCoRCoArrL co) (RCoTrans k (RCoSym (RCoRCoArrR co))))) (RCoRCoInst co k)) SPushRCoAppR)
         _ -> repLeft d n sig f k
     _ -> repLeft d n sig f k
+reduce d n sig (ESizeOrdApp f ev) = case f of
+    ESizeOrdLam{} -> reduceBinder (ESizeOrdApp f ev)
+    _ -> sizeOrdLeft d n sig f ev
+reduce d n sig (ESizeSubApp f sc) = case f of
+    ESizeSubLam{} -> reduceBinder (ESizeSubApp f sc)
+    _ -> sizeSubLeft d n sig f sc
+reduce d n sig (EForce j ev e) = case e of
+    EDelay{} -> reduceBinder (EForce j ev e)
+    ECoerceSize v sc -> case sc of
+        SubDelay s _ _ _ _ le pw -> case value sig v of
+            Just vv -> Just (instantiateSizeSubDelay (EForce j (SOrdTransLtLe s ev le) v) j ev pw (SForceSubDelay vv))
+            Nothing -> forceLeft d n sig j ev e
+        _ -> forceLeft d n sig j ev e
+    _ -> forceLeft d n sig j ev e
+reduce d n sig (ECoerceSize v sc) = case sc of
+    SubRefl _ -> Just (Reduced v SCoerceSizeRefl)
+    SubTrans s1 s2 -> Just (Reduced (ECoerceSize (ECoerceSize v s1) s2) SCoerceSizeTrans)
+    SubCast sc0 co -> Just (Reduced (ECast (ECoerceSize (ECast v (CoSym (CoSizeSubL co))) sc0) (CoSizeSubR co)) SCoerceSizeCast)
+    SubFun _ _ _ _ _ -> do
+        Reduced target st <- reduce d n sig v
+        pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
+    SubDelay _ _ _ _ _ _ _ -> do
+        Reduced target st <- reduce d n sig v
+        pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
+    SSubVar _ -> Nothing
 reduce d n sig (ECon tag j ts ord xs ks es) = do
     F.Field fs st <- F.scan (observe d n sig) ord es
     pure (Reduced (ECon tag j ts ord xs ks fs) (SConField st))
@@ -130,12 +165,28 @@ reduce d n sig (ECast v co) = case v of
     EMultOne -> Just (Reduced (ECastR EMultOne (RCoSub co)) SCastMultOne)
     EMultMany -> Just (Reduced (ECastR EMultMany (RCoSub co)) SCastMultMany)
     EMultMul p q -> Just (Reduced (ECastR (EMultMul p q) (RCoSub co)) SCastMultMul)
+    ESize0 -> Just (Reduced (ECastR ESize0 (RCoSub co)) SCastSize0)
+    ESizeUp i -> Just (Reduced (ECastR (ESizeUp i) (RCoSub co)) SCastSizeUp)
+    ESizeMax i j -> Just (Reduced (ECastR (ESizeMax i j) (RCoSub co)) SCastSizeMax)
+    ESizeFin i -> Just (Reduced (ECastR (ESizeFin i) (RCoSub co)) SCastSizeFin)
+    ESizeInfty -> Just (Reduced (ECastR ESizeInfty (RCoSub co)) SCastSizeInfty)
     ELit l -> Just (Reduced (ECastR (ELit l) (RCoSub co)) SCastLit)
     ELam tm mp a b -> Just (Reduced (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
     ELamR tm vis mp a b -> Just (Reduced (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))
     ETLam tm k b -> Just (Reduced (ECastR (ETLam tm k b) (RCoSub co)) (SCastLam LVTLam))
     ECoLam t u b -> Just (Reduced (ECastR (ECoLam t u b) (RCoSub co)) (SCastLam LVCoLam))
     ECoLamR t u b -> Just (Reduced (ECastR (ECoLamR t u b) (RCoSub co)) (SCastLam LVCoLamR))
+    ESizeOrdLam p b -> Just (Reduced (ECastR (ESizeOrdLam p b) (RCoSub co)) (SCastLam LVSizeOrdLam))
+    ESizeSubLam a b e -> Just (Reduced (ECastR (ESizeSubLam a b e) (RCoSub co)) (SCastLam LVSizeSubLam))
+    EDelay s i f b -> Just (Reduced (ECastR (EDelay s i f b) (RCoSub co)) SCastDelay)
+    ECoerceSize inner sc -> case sc of
+        SubFun _ _ _ _ _ -> case value sig inner of
+            Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCoerceSize Refl val))
+            Nothing -> castCong d n sig v co
+        SubDelay _ _ _ _ _ _ _ -> case value sig inner of
+            Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastCoerceSize Refl val))
+            Nothing -> castCong d n sig v co
+        _ -> castCong d n sig v co
     EPack t w b -> case value sig b of
         Just val -> Just (Reduced (ECastR (EPack t w b) (RCoSub co)) (SCastPack val))
         Nothing -> castCong d n sig v co
@@ -229,6 +280,19 @@ instantiateSubMult ::
 instantiateSubMult inner r sc Refl st = case O.forgetSubstSubMultCo FZ FZ Refl r sc of
     Refl -> Reduced (ESubMult inner (O.substSubMultCo FZ FZ r sc)) st
 
+-- | Instantiate a 'SubDelay' pointwise witness at a size and ordering proof.
+instantiateSizeSubDelay ::
+    forall {d :: Nat} {n :: Nat} sig g e.
+    foreach (inner :: Expr (Bounds d n)) (j :: Ty (Bounds d n)) (ev :: SizeOrdEv (Bounds d n)) (pw :: SizeSubEv (Bounds (Succ (Succ d)) (Succ (Succ n)))) ->
+    Step sig g e (R.ECoerceSize (forgetE inner) (R.instSizeSubDelay (forgetSizeSub pw) (forgetTy j) (forgetSizeOrd ev))) ->
+    Reduced sig g (Bounds d n) e
+instantiateSizeSubDelay inner j ev pw st = case typeAt j of
+    At tj Refl -> case O.forgetUnderBinder tj of
+        Refl -> case O.forgetSubstSizeSub (FS FZ) (FS FZ) Refl (O.underBinder tj) pw of
+            Refl -> case evidenceAt (RASizeOrd ev) of
+                At rev Refl -> case O.forgetSubstSizeSub FZ FZ Refl rev (O.substSizeSub (FS FZ) (FS FZ) (O.underBinder tj) pw) of
+                    Refl -> Reduced (ECoerceSize inner (O.substSizeSub FZ FZ rev (O.substSizeSub (FS FZ) (FS FZ) (O.underBinder tj) pw))) st
+
 -- | Retained cases apply only to constructors without existential or evidence arguments.
 noExistentials :: forall {s}. foreach (xs :: List (Ty s)) -> Maybe (forgetTys xs :~: [])
 noExistentials [] = Just Refl
@@ -258,6 +322,18 @@ repLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Boun
 repLeft d n sig f k = do
     Reduced target st <- reduce d n sig f
     pure (Reduced (ECoAppR target k) (SCoAppLR st))
+sizeOrdLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (ev :: SizeOrdEv (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ESizeOrdApp (forgetE f) (forgetSizeOrd ev)))
+sizeOrdLeft d n sig f ev = do
+    Reduced target st <- reduce d n sig f
+    pure (Reduced (ESizeOrdApp target ev) (SSizeOrdAppL st))
+sizeSubLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (sc :: SizeSubEv (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ESizeSubApp (forgetE f) (forgetSizeSub sc)))
+sizeSubLeft d n sig f sc = do
+    Reduced target st <- reduce d n sig f
+    pure (Reduced (ESizeSubApp target sc) (SSizeSubAppL st))
+forceLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (j :: Ty (Bounds d n)) (ev :: SizeOrdEv (Bounds d n)) (e :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.EForce (forgetTy j) (forgetSizeOrd ev) (forgetE e)))
+forceLeft d n sig j ev e = do
+    Reduced target st <- reduce d n sig e
+    pure (Reduced (EForce j ev target) (SForceCong st))
 castCong :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: Co (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECast (forgetE v) (forgetCo co)))
 castCong d n sig v co = do
     eq <- isCastNot (forgetE v)

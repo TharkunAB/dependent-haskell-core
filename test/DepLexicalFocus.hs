@@ -155,7 +155,7 @@ scopeW =
         ( TyCase
             KMultMany
             ( TyCon
-                LHere
+                (lookupAlgInd LHere)
                 LHere
                 KArgsNil
                 ( SlotsPrim
@@ -163,7 +163,7 @@ scopeW =
                     (SlotsPrim (TyApp (TyVar EHere) TyMatch) SlotsNil)
                 )
             )
-            LHere
+            (lookupAlgInd LHere)
             KArgsNil
             (LiftedResult KMatchability)
             ( AltsCons
@@ -249,7 +249,7 @@ scopeB =
             ( TyLet
                 KMultMany
                 kBit
-                (TyCon LHere LHere KArgsNil SlotsNil)
+                (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
                 (TyPack (KExists WfKType kBit) KMatchability (TyVar EHere))
                 (fTyTExists ExplicitExists fKKType (fTyTCon Zero))
                 LetIndexMany
@@ -259,14 +259,14 @@ scopeB =
                 dScrut
                 (KTm dScrut Refl)
                 CRefl
-                LHere
+                (lookupAlgInd LHere)
                 KArgsNil
                 KMatchability
                 ( AltsRCons
                     FieldsOfNil
                     FieldMultsNil
-                    (TyCoLam (KTm dScrut Refl) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch)
-                    (AltsRCons FieldsOfNil FieldMultsNil (TyCoLam (KTm dScrut Refl) (KPro LHere KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
+                    (TyCoLam (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch)
+                    (AltsRCons FieldsOfNil FieldMultsNil (TyCoLam (KTm dScrut Refl) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) FieldsOfNil KFieldsNil) KMatchability TyMatch) AltsRNil)
                 )
             )
 

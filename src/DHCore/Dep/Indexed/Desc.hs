@@ -60,10 +60,14 @@ module DHCore.Dep.Indexed.Desc (
     sreplaceCo4 (..),
     sreplaceRCo4 (..),
     sreplaceE4 (..),
+    sreplaceSizeOrd4 (..),
+    sreplaceSizeSub4 (..),
     forgetSReplaceTy4,
     forgetSReplaceCo4,
     forgetSReplaceRCo4,
     forgetSReplaceE4,
+    forgetSReplaceSizeOrd4,
+    forgetSReplaceSizeSub4,
     ssubstTm4 (..),
     ssubstTms4 (..),
     ssubstArg4 (..),
@@ -141,6 +145,8 @@ data STm4 tag s where
     SDVarCo :: Fin d -> STm4 tag (Bounds d n)
     SDVarRCo :: Fin d -> STm4 tag (Bounds d n)
     SDVarE :: Fin n -> STm4 tag (Bounds d n)
+    SDVarSizeOrd :: Fin d -> STm4 tag (Bounds d n)
+    SDVarSizeSub :: Fin d -> STm4 tag (Bounds d n)
     SDCon :: tag -> List (SArg4 tag (Bounds d n)) -> STm4 tag (Bounds d n)
 
 -- | One scope-indexed constructor field.
@@ -150,9 +156,9 @@ data SArg4 tag s where
     SAMany :: List (STm4 tag s) -> SArg4 tag s
     SAUnder :: SArg4 tag (Bounds (Succ d) (Succ n)) -> SArg4 tag (Bounds d n)
 
--- | A scope-indexed simultaneous four-sort replacement.
+-- | A scope-indexed simultaneous six-sort replacement.
 type SRepl4 :: Type -> Scope -> Type
-data SRepl4 tag s = SRepl4 (STm4 tag s) (STm4 tag s) (STm4 tag s) (STm4 tag s)
+data SRepl4 tag s = SRepl4 (STm4 tag s) (STm4 tag s) (STm4 tag s) (STm4 tag s) (STm4 tag s) (STm4 tag s)
 
 -- | Forget finite bounds on a generic term.
 forgetTm4 :: forall {tag} {s :: Scope}. STm4 tag s -> Tm4 tag
@@ -160,6 +166,8 @@ forgetTm4 (SDVarTy i) = DVar VTy (finToNat i)
 forgetTm4 (SDVarCo i) = DVar VCo (finToNat i)
 forgetTm4 (SDVarRCo i) = DVar VRCo (finToNat i)
 forgetTm4 (SDVarE i) = DVar VEx (finToNat i)
+forgetTm4 (SDVarSizeOrd i) = DVar VSizeOrd (finToNat i)
+forgetTm4 (SDVarSizeSub i) = DVar VSizeSub (finToNat i)
 forgetTm4 (SDCon tag args) = DCon tag (forgetArgs4 args)
 
 -- | Forget finite bounds on a generic term list.
@@ -180,7 +188,7 @@ forgetArgs4 (a : as) = forgetArg4 a : forgetArgs4 as
 
 -- | Forget finite bounds on a generic replacement.
 forgetRepl4 :: forall {tag} {s :: Scope}. SRepl4 tag s -> Repl4 tag
-forgetRepl4 (SRepl4 t co rco e) = Repl4 (forgetTm4 t) (forgetTm4 co) (forgetTm4 rco) (forgetTm4 e)
+forgetRepl4 (SRepl4 t co rco e so ss) = Repl4 (forgetTm4 t) (forgetTm4 co) (forgetTm4 rco) (forgetTm4 e) (forgetTm4 so) (forgetTm4 ss)
 
 -- | A scoped generic term that forgets to the given raw generic term.
 type SImage4 :: forall {tag}. Scope -> Tm4 tag -> Type
@@ -208,6 +216,8 @@ elaborateTm4 _ n (DVar VTy x) = position n x >>=? \(Position i) -> Just (SImage4
 elaborateTm4 d _ (DVar VCo x) = position d x >>=? \(Position i) -> Just (SImage4 (SDVarCo i) Refl)
 elaborateTm4 d _ (DVar VRCo x) = position d x >>=? \(Position i) -> Just (SImage4 (SDVarRCo i) Refl)
 elaborateTm4 _ n (DVar VEx x) = position n x >>=? \(Position i) -> Just (SImage4 (SDVarE i) Refl)
+elaborateTm4 d _ (DVar VSizeOrd x) = position d x >>=? \(Position i) -> Just (SImage4 (SDVarSizeOrd i) Refl)
+elaborateTm4 d _ (DVar VSizeSub x) = position d x >>=? \(Position i) -> Just (SImage4 (SDVarSizeSub i) Refl)
 elaborateTm4 d n (DCon tag args) =
     elaborateArgs4 d n args >>=? \(SArgsImage4 sargs Refl) -> Just (SImage4 (SDCon tag sargs) Refl)
 
@@ -263,6 +273,8 @@ sfixedBoundTm4 _ n _ (SDVarTy i) = case fixedIndex n i of Refl -> Refl
 sfixedBoundTm4 d n le (SDVarCo i) = case fixedBoundIndex d n le i of Refl -> Refl
 sfixedBoundTm4 d n le (SDVarRCo i) = case fixedBoundIndex d n le i of Refl -> Refl
 sfixedBoundTm4 _ n _ (SDVarE i) = case fixedIndex n i of Refl -> Refl
+sfixedBoundTm4 d n le (SDVarSizeOrd i) = case fixedBoundIndex d n le i of Refl -> Refl
+sfixedBoundTm4 d n le (SDVarSizeSub i) = case fixedBoundIndex d n le i of Refl -> Refl
 sfixedBoundTm4 d n le (SDCon _ args) = case sfixedBoundArgs4 d n le args of Refl -> Refl
 
 -- | 'sfixedBoundTm4' on a generic term list.
@@ -289,6 +301,8 @@ srecoverTm4 n (DVar VTy x) Refl = case recoverIndex n x Refl of Position i -> SI
 srecoverTm4 n (DVar VCo x) Refl = case recoverIndex n x Refl of Position i -> SImage4 (SDVarCo i) Refl
 srecoverTm4 n (DVar VRCo x) Refl = case recoverIndex n x Refl of Position i -> SImage4 (SDVarRCo i) Refl
 srecoverTm4 n (DVar VEx x) Refl = case recoverIndex n x Refl of Position i -> SImage4 (SDVarE i) Refl
+srecoverTm4 n (DVar VSizeOrd x) Refl = case recoverIndex n x Refl of Position i -> SImage4 (SDVarSizeOrd i) Refl
+srecoverTm4 n (DVar VSizeSub x) Refl = case recoverIndex n x Refl of Position i -> SImage4 (SDVarSizeSub i) Refl
 srecoverTm4 n (DCon tag args) Refl = case srecoverArgs4 n args Refl of
     SArgsImage4 sargs Refl -> SImage4 (SDCon tag sargs) Refl
 
@@ -335,6 +349,8 @@ sshiftTm4 _ t (SDVarTy x) = SDVarTy (shiftFinAt t x)
 sshiftTm4 c _ (SDVarCo x) = SDVarCo (shiftFinAt c x)
 sshiftTm4 c _ (SDVarRCo x) = SDVarRCo (shiftFinAt c x)
 sshiftTm4 _ t (SDVarE x) = SDVarE (shiftFinAt t x)
+sshiftTm4 c _ (SDVarSizeOrd x) = SDVarSizeOrd (shiftFinAt c x)
+sshiftTm4 c _ (SDVarSizeSub x) = SDVarSizeSub (shiftFinAt c x)
 sshiftTm4 c t (SDCon tag args) = SDCon tag (sshiftArgs4 c t args)
 
 -- | Shift a bounded generic term list.
@@ -364,6 +380,8 @@ forgetSShiftTm4 _ t Refl (SDVarTy x) = case finToNatShift t x of Refl -> Refl
 forgetSShiftTm4 c _ Refl (SDVarCo x) = case finToNatShift c x of Refl -> Refl
 forgetSShiftTm4 c _ Refl (SDVarRCo x) = case finToNatShift c x of Refl -> Refl
 forgetSShiftTm4 _ t Refl (SDVarE x) = case finToNatShift t x of Refl -> Refl
+forgetSShiftTm4 c _ Refl (SDVarSizeOrd x) = case finToNatShift c x of Refl -> Refl
+forgetSShiftTm4 c _ Refl (SDVarSizeSub x) = case finToNatShift c x of Refl -> Refl
 forgetSShiftTm4 c t Refl (SDCon _ args) = case forgetSShiftArgs4 c t Refl args of Refl -> Refl
 
 -- | 'forgetSShiftTm4' on a generic term list.
@@ -401,38 +419,51 @@ forgetSShiftArgs4 c t Refl (a : as) = case forgetSShiftArg4 c t Refl a of
 
 -- | Move a generic replacement under one local binder.
 sunderBinder4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> SRepl4 tag (Bounds (Succ d) (Succ n))
-sunderBinder4 (SRepl4 a co rco e) = SRepl4 (sshiftTm4 FZ FZ a) (sshiftTm4 FZ FZ co) (sshiftTm4 FZ FZ rco) (sshiftTm4 FZ FZ e)
+sunderBinder4 (SRepl4 a co rco e so ss) =
+    SRepl4 (sshiftTm4 FZ FZ a) (sshiftTm4 FZ FZ co) (sshiftTm4 FZ FZ rco) (sshiftTm4 FZ FZ e) (sshiftTm4 FZ FZ so) (sshiftTm4 FZ FZ ss)
 
 -- | 'sunderBinder4' commutes with forgetting bounds.
 forgetSUnderBinder4 ::
     forall {tag} {d :: Nat} {n :: Nat}.
     foreach (s :: SRepl4 tag (Bounds d n)) ->
     forgetRepl4 (sunderBinder4 s) :~: shiftRepl4 Zero (forgetRepl4 s)
-forgetSUnderBinder4 (SRepl4 a co rco e) =
+forgetSUnderBinder4 (SRepl4 a co rco e so ss) =
     case forgetSShiftTm4 FZ FZ Refl a of
         Refl -> case forgetSShiftTm4 FZ FZ Refl co of
             Refl -> case forgetSShiftTm4 FZ FZ Refl rco of
-                Refl -> case forgetSShiftTm4 FZ FZ Refl e of Refl -> Refl
+                Refl -> case forgetSShiftTm4 FZ FZ Refl e of
+                    Refl -> case forgetSShiftTm4 FZ FZ Refl so of
+                        Refl -> case forgetSShiftTm4 FZ FZ Refl ss of Refl -> Refl
 
 -- | Replace a removed type variable, or keep its thickened finite position.
 sreplaceTy4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin n) -> STm4 tag (Bounds d n)
 sreplaceTy4 _ (Just i) = SDVarTy i
-sreplaceTy4 (SRepl4 a _ _ _) Nothing = a
+sreplaceTy4 (SRepl4 a _ _ _ _ _) Nothing = a
 
 -- | Replace a removed nominal coercion variable, or keep its thickened finite position.
 sreplaceCo4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin d) -> STm4 tag (Bounds d n)
 sreplaceCo4 _ (Just i) = SDVarCo i
-sreplaceCo4 (SRepl4 _ co _ _) Nothing = co
+sreplaceCo4 (SRepl4 _ co _ _ _ _) Nothing = co
 
 -- | Replace a removed representational coercion variable, or keep its thickened finite position.
 sreplaceRCo4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin d) -> STm4 tag (Bounds d n)
 sreplaceRCo4 _ (Just i) = SDVarRCo i
-sreplaceRCo4 (SRepl4 _ _ rco _) Nothing = rco
+sreplaceRCo4 (SRepl4 _ _ rco _ _ _) Nothing = rco
 
 -- | Replace a removed expression variable, or keep its thickened finite position.
 sreplaceE4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin n) -> STm4 tag (Bounds d n)
 sreplaceE4 _ (Just i) = SDVarE i
-sreplaceE4 (SRepl4 _ _ _ e) Nothing = e
+sreplaceE4 (SRepl4 _ _ _ e _ _) Nothing = e
+
+-- | Replace a removed size-ordering evidence variable, or keep its thickened finite position.
+sreplaceSizeOrd4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin d) -> STm4 tag (Bounds d n)
+sreplaceSizeOrd4 _ (Just i) = SDVarSizeOrd i
+sreplaceSizeOrd4 (SRepl4 _ _ _ _ so _) Nothing = so
+
+-- | Replace a removed size-subtyping evidence variable, or keep its thickened finite position.
+sreplaceSizeSub4 :: forall {tag} {d :: Nat} {n :: Nat}. SRepl4 tag (Bounds d n) -> Maybe (Fin d) -> STm4 tag (Bounds d n)
+sreplaceSizeSub4 _ (Just i) = SDVarSizeSub i
+sreplaceSizeSub4 (SRepl4 _ _ _ _ _ ss) Nothing = ss
 
 -- | 'sreplaceTy4' agrees with 'substVar4' at 'VTy'.
 forgetSReplaceTy4 ::
@@ -440,7 +471,7 @@ forgetSReplaceTy4 ::
     foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin n)) ->
     forgetTm4 (sreplaceTy4 s p) :~: substVar4 VTy (forgetRepl4 s) (forgetPosition p)
 forgetSReplaceTy4 _ (Just _) = Refl
-forgetSReplaceTy4 (SRepl4 _ _ _ _) Nothing = Refl
+forgetSReplaceTy4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
 
 -- | 'sreplaceCo4' agrees with 'substVar4' at 'VCo'.
 forgetSReplaceCo4 ::
@@ -448,7 +479,7 @@ forgetSReplaceCo4 ::
     foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin d)) ->
     forgetTm4 (sreplaceCo4 s p) :~: substVar4 VCo (forgetRepl4 s) (forgetPosition p)
 forgetSReplaceCo4 _ (Just _) = Refl
-forgetSReplaceCo4 (SRepl4 _ _ _ _) Nothing = Refl
+forgetSReplaceCo4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
 
 -- | 'sreplaceRCo4' agrees with 'substVar4' at 'VRCo'.
 forgetSReplaceRCo4 ::
@@ -456,7 +487,7 @@ forgetSReplaceRCo4 ::
     foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin d)) ->
     forgetTm4 (sreplaceRCo4 s p) :~: substVar4 VRCo (forgetRepl4 s) (forgetPosition p)
 forgetSReplaceRCo4 _ (Just _) = Refl
-forgetSReplaceRCo4 (SRepl4 _ _ _ _) Nothing = Refl
+forgetSReplaceRCo4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
 
 -- | 'sreplaceE4' agrees with 'substVar4' at 'VEx'.
 forgetSReplaceE4 ::
@@ -464,7 +495,23 @@ forgetSReplaceE4 ::
     foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin n)) ->
     forgetTm4 (sreplaceE4 s p) :~: substVar4 VEx (forgetRepl4 s) (forgetPosition p)
 forgetSReplaceE4 _ (Just _) = Refl
-forgetSReplaceE4 (SRepl4 _ _ _ _) Nothing = Refl
+forgetSReplaceE4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
+
+-- | 'sreplaceSizeOrd4' agrees with 'substVar4' at 'VSizeOrd'.
+forgetSReplaceSizeOrd4 ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin d)) ->
+    forgetTm4 (sreplaceSizeOrd4 s p) :~: substVar4 VSizeOrd (forgetRepl4 s) (forgetPosition p)
+forgetSReplaceSizeOrd4 _ (Just _) = Refl
+forgetSReplaceSizeOrd4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
+
+-- | 'sreplaceSizeSub4' agrees with 'substVar4' at 'VSizeSub'.
+forgetSReplaceSizeSub4 ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (p :: Maybe (Fin d)) ->
+    forgetTm4 (sreplaceSizeSub4 s p) :~: substVar4 VSizeSub (forgetRepl4 s) (forgetPosition p)
+forgetSReplaceSizeSub4 _ (Just _) = Refl
+forgetSReplaceSizeSub4 (SRepl4 _ _ _ _ _ _) Nothing = Refl
 
 -- | 'sreplaceTy4' agrees with 'substVar4' at 'VTy', forcing the replacement proof only on a hit.
 forgetSReplaceTy4With ::
@@ -473,7 +520,7 @@ forgetSReplaceTy4With ::
     forgetRepl4 s :~: r ->
     forgetTm4 (sreplaceTy4 s p) :~: substVar4 VTy r (forgetPosition p)
 forgetSReplaceTy4With _ _ (Just _) _ = Refl
-forgetSReplaceTy4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+forgetSReplaceTy4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
 
 -- | 'sreplaceCo4' agrees with 'substVar4' at 'VCo', forcing the replacement proof only on a hit.
 forgetSReplaceCo4With ::
@@ -482,7 +529,7 @@ forgetSReplaceCo4With ::
     forgetRepl4 s :~: r ->
     forgetTm4 (sreplaceCo4 s p) :~: substVar4 VCo r (forgetPosition p)
 forgetSReplaceCo4With _ _ (Just _) _ = Refl
-forgetSReplaceCo4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+forgetSReplaceCo4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
 
 -- | 'sreplaceRCo4' agrees with 'substVar4' at 'VRCo', forcing the replacement proof only on a hit.
 forgetSReplaceRCo4With ::
@@ -491,7 +538,7 @@ forgetSReplaceRCo4With ::
     forgetRepl4 s :~: r ->
     forgetTm4 (sreplaceRCo4 s p) :~: substVar4 VRCo r (forgetPosition p)
 forgetSReplaceRCo4With _ _ (Just _) _ = Refl
-forgetSReplaceRCo4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+forgetSReplaceRCo4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
 
 -- | 'sreplaceE4' agrees with 'substVar4' at 'VEx', forcing the replacement proof only on a hit.
 forgetSReplaceE4With ::
@@ -500,7 +547,25 @@ forgetSReplaceE4With ::
     forgetRepl4 s :~: r ->
     forgetTm4 (sreplaceE4 s p) :~: substVar4 VEx r (forgetPosition p)
 forgetSReplaceE4With _ _ (Just _) _ = Refl
-forgetSReplaceE4With (SRepl4 _ _ _ _) _ Nothing Refl = Refl
+forgetSReplaceE4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
+
+-- | 'sreplaceSizeOrd4' agrees with 'substVar4' at 'VSizeOrd', forcing the replacement proof only on a hit.
+forgetSReplaceSizeOrd4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin d)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceSizeOrd4 s p) :~: substVar4 VSizeOrd r (forgetPosition p)
+forgetSReplaceSizeOrd4With _ _ (Just _) _ = Refl
+forgetSReplaceSizeOrd4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
+
+-- | 'sreplaceSizeSub4' agrees with 'substVar4' at 'VSizeSub', forcing the replacement proof only on a hit.
+forgetSReplaceSizeSub4With ::
+    forall {tag} {d :: Nat} {n :: Nat}.
+    foreach (s :: SRepl4 tag (Bounds d n)) (r :: Repl4 tag) (p :: Maybe (Fin d)) ->
+    forgetRepl4 s :~: r ->
+    forgetTm4 (sreplaceSizeSub4 s p) :~: substVar4 VSizeSub r (forgetPosition p)
+forgetSReplaceSizeSub4With _ _ (Just _) _ = Refl
+forgetSReplaceSizeSub4With (SRepl4 _ _ _ _ _ _) _ Nothing Refl = Refl
 
 -- | Shift a deferred replacement-equality proof under one local binder.
 forgetSUnderBinder4With ::
@@ -516,6 +581,8 @@ ssubstTm4 _ t s (SDVarTy x) = sreplaceTy4 s (thickFin t x)
 ssubstTm4 c _ s (SDVarCo x) = sreplaceCo4 s (thickFin c x)
 ssubstTm4 c _ s (SDVarRCo x) = sreplaceRCo4 s (thickFin c x)
 ssubstTm4 _ t s (SDVarE x) = sreplaceE4 s (thickFin t x)
+ssubstTm4 c _ s (SDVarSizeOrd x) = sreplaceSizeOrd4 s (thickFin c x)
+ssubstTm4 c _ s (SDVarSizeSub x) = sreplaceSizeSub4 s (thickFin c x)
 ssubstTm4 c t s (SDCon tag args) = SDCon tag (ssubstArgs4 c t s args)
 
 -- | 'ssubstTm4' on a generic term list.
@@ -551,6 +618,10 @@ forgetSSubstTm4With c _ Refl s r eqS (SDVarRCo x) = case forgetThick c x of
     Refl -> forgetSReplaceRCo4With s r (thickFin c x) eqS
 forgetSSubstTm4With _ t Refl s r eqS (SDVarE x) = case forgetThick t x of
     Refl -> forgetSReplaceE4With s r (thickFin t x) eqS
+forgetSSubstTm4With c _ Refl s r eqS (SDVarSizeOrd x) = case forgetThick c x of
+    Refl -> forgetSReplaceSizeOrd4With s r (thickFin c x) eqS
+forgetSSubstTm4With c _ Refl s r eqS (SDVarSizeSub x) = case forgetThick c x of
+    Refl -> forgetSReplaceSizeSub4With s r (thickFin c x) eqS
 forgetSSubstTm4With c t Refl s r eqS (SDCon _ args) = case forgetSSubstArgs4With c t Refl s r eqS args of Refl -> Refl
 
 -- | 'forgetSSubstTm4With' on a generic term list.
@@ -641,6 +712,8 @@ ssizeTm4 (SDVarTy i) = 1 + positionSize i
 ssizeTm4 (SDVarCo i) = 1 + positionSize i
 ssizeTm4 (SDVarRCo i) = 1 + positionSize i
 ssizeTm4 (SDVarE i) = 1 + positionSize i
+ssizeTm4 (SDVarSizeOrd i) = 1 + positionSize i
+ssizeTm4 (SDVarSizeSub i) = 1 + positionSize i
 ssizeTm4 (SDCon _ args) = 1 + ssizeArgs4 args
 
 -- | Force every term in a scoped generic term list.

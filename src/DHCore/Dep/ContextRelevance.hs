@@ -34,6 +34,8 @@ relevantEntry g (ETypeR _) (RelevantEntry ka) = RelevantEntry (runtimeScope g ka
 relevantEntry g (ECoer _ _) (NomEntry ka kb) = NomEntry (relWkKind g ka) (relWkKind g kb)
 relevantEntry g (ECoerR _ _) (RepEntry ka kb) = RepEntry (relWkKind g ka) (relWkKind g kb)
 relevantEntry _ (ECoerR (TPrim _) (TPrim _)) (RepPrimEntry eq) = RepPrimEntry eq
+relevantEntry g (ESizeOrd _) (SizeOrdEntry isp kp) = SizeOrdEntry isp (relWkKind g kp)
+relevantEntry g (ESizeSub _ _) (SizeSubEntry ka kb) = SizeSubEntry (relWkKind g ka) (relWkKind g kb)
 
 -- | Admit relevant index variables in a checked context.
 relWfCtx :: foreach (g :: List Entry) -> WfCtx sig g -> WfCtx sig (relCtx g)

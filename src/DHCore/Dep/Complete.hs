@@ -101,6 +101,25 @@ module DHCore.Dep.Complete (
     allModeDisjointRep (..),
     piModeDisjointNom (..),
     piModeDisjointRep (..),
+    sizeSortTagInj (..),
+    RigidNodeHead (..),
+    tagEq (..),
+    rOpenRigidDisjoint (..),
+    rClosedRigidDisjoint (..),
+    rOpenDataNotRigid (..),
+    rClosedDataNotRigid (..),
+    rOpenDelayedSortEq (..),
+    rClosedDelayedSortEq (..),
+    rOpenSizeArrLtSortEq (..),
+    rClosedSizeArrLtSortEq (..),
+    rOpenSizeArrLeSortEq (..),
+    rClosedSizeArrLeSortEq (..),
+    rOpenSizeArrLtNotLe (..),
+    rClosedSizeArrLtNotLe (..),
+    rOpenSizeArrLtNotSub (..),
+    rClosedSizeArrLtNotSub (..),
+    rOpenSizeArrLeNotSub (..),
+    rClosedSizeArrLeNotSub (..),
 ) where
 
 import DHCore.Dep.AlmostDevoid (
@@ -119,6 +138,7 @@ import DHCore.Dep.Context (
     AllAlmostDevoidR,
     AllParts (..),
     CoArrParts (..),
+    DelayedParts (..),
     Is (..),
     Is2 (..),
     NoCoer (..),
@@ -126,6 +146,8 @@ import DHCore.Dep.Context (
     RCoArrParts (..),
     RolesDeclAt (..),
     RolesNewAt (..),
+    SizeArrParts (..),
+    algKinds,
     allBody,
     allParts,
     applyTyArgsAppend,
@@ -133,6 +155,7 @@ import DHCore.Dep.Context (
     coEnds,
     coEndsArgs,
     coerMask (..),
+    delayedParts,
     devoidLookup,
     devoidLookupR,
     isConSpineVal,
@@ -145,8 +168,9 @@ import DHCore.Dep.Context (
     rcoArgsEnds,
     rcoArrParts,
     rcoEnds,
-    rolesDeclAt,
+    rolesAlgAt,
     rolesNewAt,
+    sizeArrParts,
     slotVal,
     tConSpineConApp,
     tConSpineSound,
@@ -221,6 +245,9 @@ slotAtRole (SAEqThereRep sa) = slotAtRole sa
 slotAtRole SAFieldHere = Is RRep
 slotAtRole (SAFieldThere sa) = slotAtRole sa
 slotAtRole (SAPrimThere sa) = slotAtRole sa
+slotAtRole SASizeOrdL = Is RNom
+slotAtRole SASizeOrdR = Is RNom
+slotAtRole (SASizeOrdThere sa) = slotAtRole sa
 
 -- | Every slot role demand in 'SlotAt' is at least representational.
 slotAtGeRep :: SlotAt slots k f r -> RoleGe r RRep
@@ -239,6 +266,9 @@ slotAtGeRep (SAEqThereRep sa) = slotAtGeRep sa
 slotAtGeRep SAFieldHere = RGRep
 slotAtGeRep (SAFieldThere sa) = slotAtGeRep sa
 slotAtGeRep (SAPrimThere sa) = slotAtGeRep sa
+slotAtGeRep SASizeOrdL = RGNom
+slotAtGeRep SASizeOrdR = RGNom
+slotAtGeRep (SASizeOrdThere sa) = slotAtGeRep sa
 
 -- | 'KArgs' and 'RoleKinds' witness matching arity for 'sameLenU'.
 kargsRoleKindsSameLen ::
@@ -544,6 +574,108 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RNom sl ja rty = case rty of
                         (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 q RNom sl ja rq))) ANil2)
                     )
                 )
+    RTSize -> JRNom joinNomRefl
+    RTExtSize -> JRNom joinNomRefl
+    RTSize0 -> JRNom joinNomRefl
+    RTSizeUp ri -> case f of
+        TSizeUp i ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i))]
+                    [UNom (substParamsU bs2 (eraseTy i))]
+                    (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri))) ANil2)
+                )
+    RTSizeMax ri rj -> case f of
+        TSizeMax i j ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeFin ri -> case f of
+        TSizeFin i ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i))]
+                    [UNom (substParamsU bs2 (eraseTy i))]
+                    (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri))) ANil2)
+                )
+    RTSizeInfty -> JRNom joinNomRefl
+    RTSizeLt ri rj -> case f of
+        TSizeLt s i j ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeLe ri rj -> case f of
+        TSizeLe s i j ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeSub ra rb -> case f of
+        TSizeSub a b ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy a)), UNom (substParamsU bs1 (eraseTy b))]
+                    [UNom (substParamsU bs2 (eraseTy a)), UNom (substParamsU bs2 (eraseTy b))]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 a RNom sl ja ra)))
+                        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 b RNom sl ja rb))) ANil2)
+                    )
+                )
+    RTDelayed ri rf -> case f of
+        TDelayed s i fn ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy fn))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy fn))]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 fn RNom sl ja rf))) ANil2)
+                    )
+                )
+    RTSizeArr rp rb -> case f of
+        TSizeArr p b ->
+            JRNom
+                ( joinNomNode
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy p)), substParamsU bs1 (eraseTy b)]
+                    [UNom (substParamsU bs2 (eraseTy p)), substParamsU bs2 (eraseTy b)]
+                    ( ACons2
+                        (joinNomNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 p RNom sl ja rp)))
+                        (ACons2 (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 b RNom sl ja rb)) ANil2)
+                    )
+                )
     RTArr rm rpi ra rb -> case f of
         TArr tm m mp a b -> case paramsWeakenU bs1 (eraseTy b) of
             Refl -> case paramsWeakenU bs2 (eraseTy b) of
@@ -760,6 +892,124 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RRep sl ja rty = case rty of
                     ( ACons2
                         (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 p RNom sl ja rp)))
                         (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 q RNom sl ja rq))) ANil2)
+                    )
+                )
+    RTSize -> JRRep joinRepRefl
+    RTExtSize -> JRRep joinRepRefl
+    RTSize0 -> JRRep joinRepRefl
+    RTSizeUp ri -> case f of
+        TSizeUp i ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i))]
+                    [UNom (substParamsU bs2 (eraseTy i))]
+                    (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri))) ANil2)
+                )
+    RTSizeMax ri rj -> case f of
+        TSizeMax i j ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeFin ri -> case f of
+        TSizeFin i ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy i))]
+                    [UNom (substParamsU bs2 (eraseTy i))]
+                    (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri))) ANil2)
+                )
+    RTSizeInfty -> JRRep joinRepRefl
+    RTSizeLt ri rj -> case f of
+        TSizeLt s i j ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeLe ri rj -> case f of
+        TSizeLe s i j ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy j))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy j))]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))) ANil2)
+                    )
+                )
+    RTSizeSub ra rb -> case f of
+        TSizeSub a b ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy a)), UNom (substParamsU bs1 (eraseTy b))]
+                    [UNom (substParamsU bs2 (eraseTy a)), UNom (substParamsU bs2 (eraseTy b))]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 a RNom sl ja ra)))
+                        (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 b RNom sl ja rb))) ANil2)
+                    )
+                )
+    RTDelayed ri rf -> case f of
+        TDelayed s i fn ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+                    (sizeSortTag s)
+                    [UNom (substParamsU bs1 (eraseTy i)), UNom (substParamsU bs1 (eraseTy fn))]
+                    [UNom (substParamsU bs2 (eraseTy i)), UNom (substParamsU bs2 (eraseTy fn))]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 i RNom sl ja ri)))
+                        (ACons2 (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 fn RNom sl ja rf))) ANil2)
+                    )
+                )
+    RTSizeArr rp rb -> case f of
+        TSizeArr p b ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+                    Zero
+                    [UNom (substParamsU bs1 (eraseTy p)), substParamsU bs1 (eraseTy b)]
+                    [UNom (substParamsU bs2 (eraseTy p)), substParamsU bs2 (eraseTy b)]
+                    ( ACons2
+                        (joinRepNom (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 p RNom sl ja rp)))
+                        (ACons2 (unJRRep (joinRoleSubstParamsU sig rt rs bs1 bs2 b RRep sl ja rb)) ANil2)
                     )
                 )
     RTArr rm rpi ra rb -> case f of
@@ -1265,6 +1515,75 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EMultMul p q) sl ja (REMultMul rp rq) =
             (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 q sl ja rq)) ANil2)
         )
 joinRoleSubstParamsEU _ _ _ _ _ (EAbsurd _ _) _ _ REAbsurd = joinNomRefl
+joinRoleSubstParamsEU _ _ _ _ _ ESize0 _ _ RESize0 = joinNomRefl
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeUp i) sl ja (RESizeUp ri) =
+    joinNomNode
+        (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+        Zero
+        [UNom (substParamsU bs1 (eraseE i))]
+        [UNom (substParamsU bs2 (eraseE i))]
+        (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 i sl ja ri)) ANil2)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeMax i j) sl ja (RESizeMax ri rj) =
+    joinNomNode
+        (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))
+        Zero
+        [UNom (substParamsU bs1 (eraseE i)), UNom (substParamsU bs1 (eraseE j))]
+        [UNom (substParamsU bs2 (eraseE i)), UNom (substParamsU bs2 (eraseE j))]
+        ( ACons2
+            (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 i sl ja ri))
+            (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 j sl ja rj)) ANil2)
+        )
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeFin i) sl ja (RESizeFin ri) =
+    joinNomNode
+        (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+        Zero
+        [UNom (substParamsU bs1 (eraseE i))]
+        [UNom (substParamsU bs2 (eraseE i))]
+        (ACons2 (joinNomNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 i sl ja ri)) ANil2)
+joinRoleSubstParamsEU _ _ _ _ _ ESizeInfty _ _ RESizeInfty = joinNomRefl
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeOrdLam _ b) sl ja (RESizeOrdLam rb) = case sameLenUShift Zero rs bs1 of
+    Refl ->
+        let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
+         in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeSubLam _ _ b) sl ja (RESizeSubLam rb) = case sameLenUShift Zero rs bs1 of
+    Refl ->
+        let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
+         in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeOrdApp f _) sl ja (RESizeOrdApp rf) =
+    joinNomApp
+        (substParamsU bs1 (eraseE f))
+        (substParamsU bs2 (eraseE f))
+        (nthU [] Zero)
+        (nthU [] Zero)
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
+        joinNomRefl
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESizeSubApp f _) sl ja (RESizeSubApp rf) =
+    joinNomApp
+        (substParamsU bs1 (eraseE f))
+        (substParamsU bs2 (eraseE f))
+        (nthU [] Zero)
+        (nthU [] Zero)
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
+        joinNomRefl
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EDelay _ _ _ g) sl ja (REDelay rg) =
+    joinRoleSubstParamsEU sig rt rs bs1 bs2 g sl ja rg
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EForce j _ d) sl ja (REForce rj rd) =
+    joinNomApp
+        (UApp (substParamsU bs1 (eraseE d)) (substParamsU bs1 (eraseTy j)))
+        (UApp (substParamsU bs2 (eraseE d)) (substParamsU bs2 (eraseTy j)))
+        (nthU [] Zero)
+        (nthU [] Zero)
+        ( joinNomApp
+            (substParamsU bs1 (eraseE d))
+            (substParamsU bs2 (eraseE d))
+            (substParamsU bs1 (eraseTy j))
+            (substParamsU bs2 (eraseTy j))
+            (joinRoleSubstParamsEU sig rt rs bs1 bs2 d sl ja rd)
+            (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 j RNom sl ja rj))
+        )
+        joinNomRefl
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECoerceSize e _) sl ja (RECoerceSize re) =
+    joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
 
 -- | 'joinRoleSubstParamsEU' on a list of expressions.
 joinRoleSubstParamsEsU ::
@@ -1413,6 +1732,8 @@ erasePushXsR (SField _ _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsFie
     erasePushXsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest
 erasePushXsR (SPrimField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsPrim _ rest) =
     erasePushXsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest
+erasePushXsR (SSizeOrd _ _ _ _ : slots) j rco xs m xs0 (_ : kos) es kos0 es0 (SlotsSizeOrd _ rest) =
+    erasePushXsR slots j rco xs (Succ (Succ m)) xs0 kos es kos0 es0 rest
 
 -- | Representational push preserves erased field expressions for a well-typed constructor telescope.
 erasePushEsR ::
@@ -1441,6 +1762,8 @@ erasePushEsR (SField _ _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsFie
 erasePushEsR (SPrimField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsPrim _ rest) =
     case erasePushEsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest of
         Refl -> Refl
+erasePushEsR (SSizeOrd _ _ _ _ : slots) j rco xs m xs0 (_ : kos) es kos0 es0 (SlotsSizeOrd _ rest) =
+    erasePushEsR slots j rco xs (Succ (Succ m)) xs0 kos es kos0 es0 rest
 
 -- | Role-sound completeness along 'RoleSlots', 'SlotAt', and 'instSlotAt'.
 completeSlotRoleEnv ::
@@ -1516,13 +1839,25 @@ completeSlotRoleEnv sig rt rs (SEq (MkEqn _ _) : slots) env1 env2 xs1 xs2 (RANom
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ [] _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RARep _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RAPhant _ _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RASizeOrd _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RASizeSub _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) [] _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RARep _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
 completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RAPhant _ _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RASizeOrd _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RASizeSub _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
 completeSlotRoleEnv sig rt rs (SEqR (MkEqn _ _) : slots) env1 env2 xs1 xs2 (_ : kos1) (_ : kos2) es1 es2 sl (RSEqR _ _ rest) (SAEqThereRep sa) ja eqXs eqEs eq1 eq2 =
     completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
 completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ [] _ _ _ _ (RSEqR _ _ _) (SAEqThereRep _) _ _ _ eq1 _ = case eq1 of {}
 completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ (_ : _) [] _ _ _ (RSEqR _ _ _) (SAEqThereRep _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SSizeOrd _ _ l _ : _) env1 env2 _ _ _ _ _ _ sl (RSSizeOrd rl _ _) SASizeOrdL ja _ _ Refl Refl =
+    joinRoleSubstParams sig rt rs env1 env2 l RNom sl ja rl
+completeSlotRoleEnv sig rt rs (SSizeOrd _ _ _ rt0 : _) env1 env2 _ _ _ _ _ _ sl (RSSizeOrd _ rr _) SASizeOrdR ja _ _ Refl Refl =
+    joinRoleSubstParams sig rt rs env1 env2 rt0 RNom sl ja rr
+completeSlotRoleEnv sig rt rs (SSizeOrd _ _ _ _ : slots) env1 env2 xs1 xs2 (_ : kos1) (_ : kos2) es1 es2 sl (RSSizeOrd _ _ rest) (SASizeOrdThere sa) ja eqXs eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ [] _ _ _ _ (RSSizeOrd _ _ _) (SASizeOrdThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ (_ : _) [] _ _ _ (RSSizeOrd _ _ _) (SASizeOrdThere _) _ _ _ _ eq2 = case eq2 of {}
 completeSlotRoleEnv sig rt rs (SField _ f : _) env1 env2 _ _ _ _ _ _ sl (RSField _ rf _) SAFieldHere ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
 completeSlotRoleEnv sig rt rs (SField _ _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) sl (RSField _ _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
@@ -1943,6 +2278,168 @@ completeNDevoid sig rt g (CoLet _ ca ce cb) ws lr (DCLet _ ade adb) (CLet _ da _
                                         (joinNomLam (completeNDevoid sig rt (ETerm a1 : g) cb ws lr adb db))
                                         (completeNDevoid sig rt g ce ws lr ade de)
 completeNDevoid _ _ _ (CoAbsurd _ _ _) _ _ _ (CAbsurd _ _ _ _ _ _ _) = joinNomRefl
+completeNDevoid sig rt g (CoSizeUp co) ws lr (DCSizeUp ad) (CSizeUp d) = case coEnds sig g co d of
+    Is2 i1 i2 ->
+        joinNomNode
+            (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+            Zero
+            [UNom (eraseTy i1)]
+            [UNom (eraseTy i2)]
+            (ACons2 (joinNomNom (completeNDevoid sig rt g co ws lr ad d)) ANil2)
+completeNDevoid sig rt g (CoSizeUpDom co) ws lr (DCSizeUpDom ad) (CSizeUpDom d) = case coEnds sig g co d of
+    Is2 (TSizeUp i1) (TSizeUp i2) ->
+        case nodeJoinNom [UNom (eraseTy i1)] [UNom (eraseTy i2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
+completeNDevoid sig rt g (CoSizeMax c1 c2) ws lr (DCSizeMax ad1 ad2) (CSizeMax d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))
+                Zero
+                [UNom (eraseTy i1), UNom (eraseTy j1)]
+                [UNom (eraseTy i2), UNom (eraseTy j2)]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
+                )
+completeNDevoid sig rt g (CoSizeFin co) ws lr (DCSizeFin ad) (CSizeFin d) = case coEnds sig g co d of
+    Is2 i1 i2 ->
+        joinNomNode
+            (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+            Zero
+            [UNom (eraseTy i1)]
+            [UNom (eraseTy i2)]
+            (ACons2 (joinNomNom (completeNDevoid sig rt g co ws lr ad d)) ANil2)
+completeNDevoid sig rt g (CoSizeFinDom co) ws lr (DCSizeFinDom ad) (CSizeFinDom d) = case coEnds sig g co d of
+    Is2 (TSizeFin i1) (TSizeFin i2) ->
+        case nodeJoinNom [UNom (eraseTy i1)] [UNom (eraseTy i2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
+completeNDevoid sig rt g (CoSizeLt s c1 c2) ws lr (DCSizeLt ad1 ad2) (CSizeLt d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))
+                (sizeSortTag s)
+                [UNom (eraseTy i1), UNom (eraseTy j1)]
+                [UNom (eraseTy i2), UNom (eraseTy j2)]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
+                )
+completeNDevoid sig rt g (CoSizeLe s c1 c2) ws lr (DCSizeLe ad1 ad2) (CSizeLe d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))
+                (sizeSortTag s)
+                [UNom (eraseTy i1), UNom (eraseTy j1)]
+                [UNom (eraseTy i2), UNom (eraseTy j2)]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
+                )
+completeNDevoid sig rt g (CoSizeOrdL co) ws lr (DCSizeOrdL ad) (CSizeOrdLtL d) = case coEnds sig g co d of
+    Is2 (TSizeLt _ i1 j1) (TSizeLt _ i2 j2) ->
+        case nodeJoinNom [UNom (eraseTy i1), UNom (eraseTy j1)] [UNom (eraseTy i2), UNom (eraseTy j2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
+completeNDevoid sig rt g (CoSizeOrdL co) ws lr (DCSizeOrdL ad) (CSizeOrdLeL d) = case coEnds sig g co d of
+    Is2 (TSizeLe _ i1 j1) (TSizeLe _ i2 j2) ->
+        case nodeJoinNom [UNom (eraseTy i1), UNom (eraseTy j1)] [UNom (eraseTy i2), UNom (eraseTy j2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 ji _) -> nomJoinNom ji
+completeNDevoid sig rt g (CoSizeOrdR co) ws lr (DCSizeOrdR ad) (CSizeOrdLtR d) = case coEnds sig g co d of
+    Is2 (TSizeLt _ i1 j1) (TSizeLt _ i2 j2) ->
+        case nodeJoinNom [UNom (eraseTy i1), UNom (eraseTy j1)] [UNom (eraseTy i2), UNom (eraseTy j2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 _ (ACons2 jj _)) -> nomJoinNom jj
+completeNDevoid sig rt g (CoSizeOrdR co) ws lr (DCSizeOrdR ad) (CSizeOrdLeR d) = case coEnds sig g co d of
+    Is2 (TSizeLe _ i1 j1) (TSizeLe _ i2 j2) ->
+        case nodeJoinNom [UNom (eraseTy i1), UNom (eraseTy j1)] [UNom (eraseTy i2), UNom (eraseTy j2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 _ (ACons2 jj _)) -> nomJoinNom jj
+completeNDevoid sig rt g (CoSizeSub c1 c2) ws lr (DCSizeSub ad1 ad2) (CSizeSub d1 d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+                Zero
+                [UNom (eraseTy a1), UNom (eraseTy b1)]
+                [UNom (eraseTy a2), UNom (eraseTy b2)]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
+                )
+completeNDevoid sig rt g (CoSizeSubL co) ws lr (DCSizeSubL ad) (CSizeSubL d) = case coEnds sig g co d of
+    Is2 (TSizeSub a1 b1) (TSizeSub a2 b2) ->
+        case nodeJoinNom [UNom (eraseTy a1), UNom (eraseTy b1)] [UNom (eraseTy a2), UNom (eraseTy b2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 ja _) -> nomJoinNom ja
+completeNDevoid sig rt g (CoSizeSubR co) ws lr (DCSizeSubR ad) (CSizeSubR d) = case coEnds sig g co d of
+    Is2 (TSizeSub a1 b1) (TSizeSub a2 b2) ->
+        case nodeJoinNom [UNom (eraseTy a1), UNom (eraseTy b1)] [UNom (eraseTy a2), UNom (eraseTy b2)] (completeNDevoid sig rt g co ws lr ad d) of
+            NodeJoinNom (ACons2 _ (ACons2 jb _)) -> nomJoinNom jb
+completeNDevoid sig rt g (CoDelayed s c1 c2) ws lr (DCDelayed ad1 ad2) (CDelayed d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 f1 f2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+                (sizeSortTag s)
+                [UNom (eraseTy i1), UNom (eraseTy f1)]
+                [UNom (eraseTy i2), UNom (eraseTy f2)]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (joinNomNom (completeNDevoid sig rt g c2 ws lr ad2 d2)) ANil2)
+                )
+completeNDevoid sig rt g (CoDelayedSize rco) ws lr (DCDelayedSize ad) (CDelayedSize d) = case rcoEnds sig g rco d of
+    Is2 u1 u2 -> case delayedParts (Is u1) of
+        DelayedParts _ i1 f1 -> case delayedParts (Is u2) of
+            DelayedParts _ i2 f2 ->
+                case nodeJoinRepSucc
+                    sig
+                    rt
+                    [UNom (eraseTy i1), UNom (eraseTy f1)]
+                    [UNom (eraseTy i2), UNom (eraseTy f2)]
+                    (completeRDevoid sig rt g rco ws lr ad d) of
+                    NodeJoinRepSucc (ACons2 ji _) -> nomJoinFromRep ji
+completeNDevoid sig rt g (CoDelayedFn rco) ws lr (DCDelayedFn ad) (CDelayedFn d) = case rcoEnds sig g rco d of
+    Is2 u1 u2 -> case delayedParts (Is u1) of
+        DelayedParts _ i1 f1 -> case delayedParts (Is u2) of
+            DelayedParts _ i2 f2 ->
+                case nodeJoinRepSucc
+                    sig
+                    rt
+                    [UNom (eraseTy i1), UNom (eraseTy f1)]
+                    [UNom (eraseTy i2), UNom (eraseTy f2)]
+                    (completeRDevoid sig rt g rco ws lr ad d) of
+                    NodeJoinRepSucc (ACons2 _ (ACons2 jf _)) -> nomJoinFromRep jf
+completeNDevoid sig rt g (CoSizeArr c1 c2) ws lr (DCSizeArr ad1 ad2) (CSizeArr d1 d2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 ->
+            joinNomNode
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
+                Zero
+                [UNom (eraseTy p1), eraseTy b1]
+                [UNom (eraseTy p2), eraseTy b2]
+                ( ACons2
+                    (joinNomNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (completeNDevoid sig rt g c2 ws lr ad2 d2) ANil2)
+                )
+completeNDevoid sig rt g (CoSizeArrDom rco) ws lr (DCSizeArrDom ad) (CSizeArrDom d) = case rcoEnds sig g rco d of
+    Is2 u1 u2 -> case sizeArrParts (Is u1) of
+        SizeArrParts p1 b1 -> case sizeArrParts (Is u2) of
+            SizeArrParts p2 b2 ->
+                case nodeJoinRepSucc
+                    sig
+                    rt
+                    [UNom (eraseTy p1), eraseTy b1]
+                    [UNom (eraseTy p2), eraseTy b2]
+                    (completeRDevoid sig rt g rco ws lr ad d) of
+                    NodeJoinRepSucc (ACons2 jp _) -> nomJoinFromRep jp
+completeNDevoid sig rt g (CoSizeArrCod co) ws lr (DCSizeArrCod ad) (CSizeArrCod d) = case coEnds sig g co d of
+    Is2 u1 u2 -> case sizeArrParts (Is u1) of
+        SizeArrParts p1 b1 -> case sizeArrParts (Is u2) of
+            SizeArrParts p2 b2 ->
+                case nodeJoinNom
+                    [UNom (eraseTy p1), eraseTy b1]
+                    [UNom (eraseTy p2), eraseTy b2]
+                    (completeNDevoid sig rt g co ws lr ad d) of
+                    NodeJoinNom (ACons2 _ (ACons2 jb _)) -> jb
 
 -- | Completeness for kind coercions almost devoid of every coercion variable in @g@.
 completeKCoDevoid ::
@@ -2063,7 +2560,7 @@ completeFieldNomDevoid ::
     RCoHas sig g rco u1 u2 ->
     tConSpine u1 :~: IsConSpine d ts1 ->
     tConSpine u2 :~: IsConSpine d ts2 ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f RNom ->
@@ -2085,11 +2582,11 @@ completeFieldNomDevoid sig rt g j xs kos es rco ws lr@(MkLeastRoles rsig _) ad d
                 Refl -> case tConSpineSound u2 eqSp2 of
                     Refl -> case eraseTConApp d' ts1 of
                         Refl -> case eraseTConApp d' ts2 of
-                            Refl -> case lookupVal sig ld of
-                                Is (MkDecl ks' _) -> case slotVal sig ld lc sa of
+                            Refl -> case algKinds sig ld of
+                                Is ks' -> case slotVal sig ld lc sa of
                                     Is2 slots _ -> case eraseRevTys ts1 of
                                         Refl -> case eraseRevTys ts2 of
-                                            Refl -> case rolesDeclAt rsig ld of
+                                            Refl -> case rolesAlgAt rsig ld of
                                                 RolesDeclAt lrs rks rcons -> case rolesOfLookup rt lrs of
                                                     Refl ->
                                                         let slU = sameLenKindsToU ks' ts1 rks slK
@@ -2141,7 +2638,7 @@ completeFieldRepDevoid ::
     RCoHas sig g rco u1 u2 ->
     tConSpine u1 :~: IsConSpine d ts1 ->
     tConSpine u2 :~: IsConSpine d ts2 ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f r ->
@@ -2163,11 +2660,11 @@ completeFieldRepDevoid sig rt g j k xs kos es rco ws lr@(MkLeastRoles rsig _) ad
                 Refl -> case tConSpineSound u2 eqSp2 of
                     Refl -> case eraseTConApp d' ts1 of
                         Refl -> case eraseTConApp d' ts2 of
-                            Refl -> case lookupVal sig ld of
-                                Is (MkDecl ks' _) -> case slotVal sig ld lc sa of
+                            Refl -> case algKinds sig ld of
+                                Is ks' -> case slotVal sig ld lc sa of
                                     Is2 slots _ -> case eraseRevTys ts1 of
                                         Refl -> case eraseRevTys ts2 of
-                                            Refl -> case rolesDeclAt rsig ld of
+                                            Refl -> case rolesAlgAt rsig ld of
                                                 RolesDeclAt lrs rks rcons -> case rolesOfLookup rt lrs of
                                                     Refl ->
                                                         let slU = sameLenKindsToU ks' ts1 rks slK
@@ -2531,6 +3028,31 @@ completeRDevoid sig rt g (RCoRCoInst rco co) ws lr (DRCRCoInst ad _) (RCCoInstR 
                                 Refl -> joinRepSubst sig rt Zero (nthU [] Zero) (eraseTy b1) (eraseTy b2) (bindJoinRep jb)
 completeRDevoid sig rt g (RCoField j k xs kos es rco) ws lr (DRCField _ ad) (RCField d eq1 eq2 ld lc slK sa slotsOk eqL eqR) =
     completeFieldRepDevoid sig rt g j k xs kos es rco ws lr ad d eq1 eq2 ld lc slK sa slotsOk eqL eqR
+completeRDevoid sig rt g (RCoSizeArr c1 r2) ws lr (DRCSizeArr ad1 ad2) (RCSizeArr d1 d2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case rcoEnds sig g r2 d2 of
+        Is2 b1 b2 ->
+            joinRepNodeSucc
+                sig
+                rt
+                (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+                Zero
+                [UNom (eraseTy p1), eraseTy b1]
+                [UNom (eraseTy p2), eraseTy b2]
+                ( ACons2
+                    (joinRepNom (completeNDevoid sig rt g c1 ws lr ad1 d1))
+                    (ACons2 (completeRDevoid sig rt g r2 ws lr ad2 d2) ANil2)
+                )
+completeRDevoid sig rt g (RCoSizeArrCod rco) ws lr (DRCSizeArrCod ad) (RCSizeArrCod d) = case rcoEnds sig g rco d of
+    Is2 u1 u2 -> case sizeArrParts (Is u1) of
+        SizeArrParts p1 b1 -> case sizeArrParts (Is u2) of
+            SizeArrParts p2 b2 ->
+                case nodeJoinRepSucc
+                    sig
+                    rt
+                    [UNom (eraseTy p1), eraseTy b1]
+                    [UNom (eraseTy p2), eraseTy b2]
+                    (completeRDevoid sig rt g rco ws lr ad d) of
+                    NodeJoinRepSucc (ACons2 _ (ACons2 jb _)) -> jb
 
 -- | Completeness for representational coercions in any context with no coercion variables.
 completeR ::
@@ -2612,6 +3134,18 @@ tConSpineAccCast (TCoArrR _ _ _) _ _ eq = case eq of {}
 tConSpineAccCast (TCon _) _ _ eq = case eq of {}
 tConSpineAccCast (TPro _ _ _ _) _ _ eq = case eq of {}
 tConSpineAccCast (TTm _) _ _ eq = case eq of {}
+tConSpineAccCast TSize _ _ eq = case eq of {}
+tConSpineAccCast TExtSize _ _ eq = case eq of {}
+tConSpineAccCast TSize0 _ _ eq = case eq of {}
+tConSpineAccCast (TSizeUp _) _ _ eq = case eq of {}
+tConSpineAccCast (TSizeMax _ _) _ _ eq = case eq of {}
+tConSpineAccCast (TSizeFin _) _ _ eq = case eq of {}
+tConSpineAccCast TSizeInfty _ _ eq = case eq of {}
+tConSpineAccCast (TSizeLt _ _ _) _ _ eq = case eq of {}
+tConSpineAccCast (TSizeLe _ _ _) _ _ eq = case eq of {}
+tConSpineAccCast (TSizeSub _ _) _ _ eq = case eq of {}
+tConSpineAccCast (TDelayed _ _ _) _ _ eq = case eq of {}
+tConSpineAccCast (TSizeArr _ _) _ _ eq = case eq of {}
 
 -- | Closed spine classification for any type of arrow kind 'KFun'.
 type ClosedFunSpine :: Ty -> Type
@@ -2697,6 +3231,12 @@ openConWith sig rt g ws lr nc co d ts1 dco kt2 = case coEnds sig g co dco of
                 TCoArr x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy x1), UNom (eraseTy x2), UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
             KCoArrR _ _ _ -> case u2 of
                 TCoArrR x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseTy x1, eraseTy x2, UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
+            KSize -> conAppNotNodeSuccNom d (eraseTys ts1) [] (completeN sig rt g co ws lr nc dco)
+            KExtSize -> conAppNotNodeSuccNom d (eraseTys ts1) [] (completeN sig rt g co ws lr nc dco)
+            KDelayed _ _ -> case u2 of
+                TDelayed _ i f -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy i), UNom (eraseTy f)] (completeN sig rt g co ws lr nc dco)
+            KSizeArr _ _ -> case u2 of
+                TSizeArr p b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy p), eraseTy b] (completeN sig rt g co ws lr nc dco)
             KHidden _ _ -> JoinConCast Refl
             KFamily _ _ -> JoinConCast Refl
             KCApp _ _ _ -> JoinConCast Refl
@@ -2762,6 +3302,14 @@ data NatTag h nt where
     NTMultOne :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
     NTMultMany :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (Succ (Succ (Succ Zero)))
     NTMultMul :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
+    NTSize :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))
+    NTExtSize :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))
+    NTSize0 :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))
+    NTSizeUp :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+    NTSizeFin :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+    NTSizeInfty :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))
+    NTSizeSub :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+    NTSizeArr :: NatTag (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
 
 -- | 'NatTag' is injective in the first index.
 natTagInj :: NatTag h1 nt -> NatTag h2 nt -> h1 :~: h2
@@ -2776,6 +3324,56 @@ natTagInj NTMultiplicity NTMultiplicity = Refl
 natTagInj NTMultOne NTMultOne = Refl
 natTagInj NTMultMany NTMultMany = Refl
 natTagInj NTMultMul NTMultMul = Refl
+natTagInj NTSize NTSize = Refl
+natTagInj NTExtSize NTExtSize = Refl
+natTagInj NTSize0 NTSize0 = Refl
+natTagInj NTSizeUp NTSizeUp = Refl
+natTagInj NTSizeFin NTSizeFin = Refl
+natTagInj NTSizeInfty NTSizeInfty = Refl
+natTagInj NTSizeSub NTSizeSub = Refl
+natTagInj NTSizeArr NTSizeArr = Refl
+
+-- | Correspondence between sort-indexed 'TyHead' tags and their erased 'UNode' tag and sub-tag.
+type NatTagSub :: Nat -> Nat -> Nat -> Type
+data NatTagSub h nt sub where
+    NTSizeLtFin :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))) Zero
+    NTSizeLtExt :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))) (Succ Zero)
+    NTSizeLeFin :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))) Zero
+    NTSizeLeExt :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))) (Succ Zero)
+    NTDelayedFin :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))) Zero
+    NTDelayedExt :: NatTagSub (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))) (Succ Zero)
+
+-- | 'NatTagSub' is injective in the first index.
+natTagSubInj :: NatTagSub h1 nt sub -> NatTagSub h2 nt sub -> h1 :~: h2
+natTagSubInj NTSizeLtFin NTSizeLtFin = Refl
+natTagSubInj NTSizeLtExt NTSizeLtExt = Refl
+natTagSubInj NTSizeLeFin NTSizeLeFin = Refl
+natTagSubInj NTSizeLeExt NTSizeLeExt = Refl
+natTagSubInj NTDelayedFin NTDelayedFin = Refl
+natTagSubInj NTDelayedExt NTDelayedExt = Refl
+
+-- | Plain 'NatTag' and sort-indexed 'NatTagSub' use disjoint outer node tags.
+natTagNotSub :: NatTag h1 nt -> NatTagSub h2 nt sub -> a
+natTagNotSub nt sub = case nt of
+    NTPrim -> case sub of {}
+    NTAll -> case sub of {}
+    NTCoArr -> case sub of {}
+    NTCoArrR -> case sub of {}
+    NTCon -> case sub of {}
+    NTMatchability -> case sub of {}
+    NTExists -> case sub of {}
+    NTMultiplicity -> case sub of {}
+    NTMultOne -> case sub of {}
+    NTMultMany -> case sub of {}
+    NTMultMul -> case sub of {}
+    NTSize -> case sub of {}
+    NTExtSize -> case sub of {}
+    NTSize0 -> case sub of {}
+    NTSizeUp -> case sub of {}
+    NTSizeFin -> case sub of {}
+    NTSizeInfty -> case sub of {}
+    NTSizeSub -> case sub of {}
+    NTSizeArr -> case sub of {}
 
 -- | Function classes used by the nominal apartness judgment.
 type FunTag :: Nat -> VisibilityClass -> Type
@@ -2795,6 +3393,7 @@ type HeadForm :: Nat -> U -> Type
 data HeadForm h u where
     HFFun :: Is v -> FunTag h v -> Is as -> HeadForm h (UNode (Succ Zero) d (UVisibility v : as))
     HFNode :: NatTag h nt -> Is as -> HeadForm h (UNode nt d as)
+    HFNodeSub :: NatTagSub h nt sub -> Is as -> HeadForm h (UNode nt sub as)
     HFPro :: Is as -> HeadForm (Succ (Succ (Succ (Succ (Succ Zero))))) (UCon d i as)
     HFApp :: Is f -> Is a -> HeadForm (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (UTyApp f a)
 
@@ -2805,6 +3404,20 @@ headForm TMultiplicity THMultiplicity = HFNode NTMultiplicity (Is [])
 headForm TMultOne THMultOne = HFNode NTMultOne (Is [])
 headForm TMultMany THMultMany = HFNode NTMultMany (Is [])
 headForm (TMultMul p q) THMultMul = HFNode NTMultMul (Is [UNom (eraseTy p), UNom (eraseTy q)])
+headForm TSize THSize = HFNode NTSize (Is [])
+headForm TExtSize THExtSize = HFNode NTExtSize (Is [])
+headForm TSize0 THSize0 = HFNode NTSize0 (Is [])
+headForm (TSizeUp i) THSizeUp = HFNode NTSizeUp (Is [UNom (eraseTy i)])
+headForm (TSizeFin i) THSizeFin = HFNode NTSizeFin (Is [UNom (eraseTy i)])
+headForm TSizeInfty THSizeInfty = HFNode NTSizeInfty (Is [])
+headForm (TSizeLt SortSize i j) THSizeLtFin = HFNodeSub NTSizeLtFin (Is [UNom (eraseTy i), UNom (eraseTy j)])
+headForm (TSizeLt SortExtSize i j) THSizeLtExt = HFNodeSub NTSizeLtExt (Is [UNom (eraseTy i), UNom (eraseTy j)])
+headForm (TSizeLe SortSize i j) THSizeLeFin = HFNodeSub NTSizeLeFin (Is [UNom (eraseTy i), UNom (eraseTy j)])
+headForm (TSizeLe SortExtSize i j) THSizeLeExt = HFNodeSub NTSizeLeExt (Is [UNom (eraseTy i), UNom (eraseTy j)])
+headForm (TSizeSub a b) THSizeSub = HFNode NTSizeSub (Is [UNom (eraseTy a), UNom (eraseTy b)])
+headForm (TDelayed SortSize i f) THDelayedFin = HFNodeSub NTDelayedFin (Is [UNom (eraseTy i), UNom (eraseTy f)])
+headForm (TDelayed SortExtSize i f) THDelayedExt = HFNodeSub NTDelayedExt (Is [UNom (eraseTy i), UNom (eraseTy f)])
+headForm (TSizeArr p b) THSizeArr = HFNode NTSizeArr (Is [UNom (eraseTy p), eraseTy b])
 headForm (TArr _ m mp a b) THArr = HFFun (Is VisibleClass) VisibleFun (Is [UNom (eraseTy m), UNom (eraseTy mp), eraseTy a, UBind (shiftU Zero (eraseTy b))])
 headForm (TAll _ m k b) THAll = HFNode NTAll (Is [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)])
 headForm (TPrim _) THPrim = HFNode NTPrim (Is [])
@@ -2834,6 +3447,8 @@ apartHeadAbsurd t1 t2 h1 h2 neq j = case headForm t1 h1 of
                 Refl -> case funTagInj ft1 ft2 of Refl -> neqIrrefl neq
         HFNode nt2 (Is as2) -> case nodeJoinNom (UVisibility v1 : as1) as2 j of
             NodeJoinNom _ -> case nt2 of {}
+        HFNodeSub nt2 (Is as2) -> case nodeJoinNom (UVisibility v1 : as1) as2 j of
+            NodeJoinNom _ -> case nt2 of {}
         HFPro (Is as2) -> nodeNotConNom (UVisibility v1 : as1) as2 j
         HFApp _ _ -> tyAppNotNodeNom (UVisibility v1 : as1) (joinNomSym j)
     HFNode nt1 (Is as1) -> case headForm t2 h2 of
@@ -2842,16 +3457,30 @@ apartHeadAbsurd t1 t2 h1 h2 neq j = case headForm t1 h1 of
         HFNode nt2 (Is as2) -> case nodeJoinNom as1 as2 j of
             NodeJoinNom _ -> case natTagInj nt1 nt2 of
                 Refl -> neqIrrefl neq
+        HFNodeSub nt2 (Is as2) -> case nodeJoinNom as1 as2 j of
+            NodeJoinNom _ -> natTagNotSub nt1 nt2
+        HFPro (Is as2) -> nodeNotConNom as1 as2 j
+        HFApp _ _ -> tyAppNotNodeNom as1 (joinNomSym j)
+    HFNodeSub nt1 (Is as1) -> case headForm t2 h2 of
+        HFFun (Is v) _ (Is as2) -> case nodeJoinNom as1 (UVisibility v : as2) j of
+            NodeJoinNom _ -> case nt1 of {}
+        HFNode nt2 (Is as2) -> case nodeJoinNom as1 as2 j of
+            NodeJoinNom _ -> natTagNotSub nt2 nt1
+        HFNodeSub nt2 (Is as2) -> case nodeJoinNom as1 as2 j of
+            NodeJoinNom _ -> case natTagSubInj nt1 nt2 of
+                Refl -> neqIrrefl neq
         HFPro (Is as2) -> nodeNotConNom as1 as2 j
         HFApp _ _ -> tyAppNotNodeNom as1 (joinNomSym j)
     HFPro (Is as1) -> case headForm t2 h2 of
         HFFun (Is v) _ (Is as2) -> nodeNotConNom (UVisibility v : as2) as1 (joinNomSym j)
         HFNode _ (Is as2) -> nodeNotConNom as2 as1 (joinNomSym j)
+        HFNodeSub _ (Is as2) -> nodeNotConNom as2 as1 (joinNomSym j)
         HFPro _ -> neqIrrefl neq
         HFApp _ _ -> tyAppNotConNom as1 (joinNomSym j)
     HFApp _ _ -> case headForm t2 h2 of
         HFFun (Is v) _ (Is as2) -> tyAppNotNodeNom (UVisibility v : as2) j
         HFNode _ (Is as2) -> tyAppNotNodeNom as2 j
+        HFNodeSub _ (Is as2) -> tyAppNotNodeNom as2 j
         HFPro (Is as2) -> tyAppNotConNom as2 j
         HFApp _ _ -> neqIrrefl neq
 
@@ -3127,8 +3756,8 @@ rOpenDataEq ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d1 (MkDecl ks1 cs1) ->
-    Lookup sig d2 (MkDecl ks2 cs2) ->
+    LookupAlg sig d1 ks1 cs1 ->
+    LookupAlg sig d2 ks2 cs2 ->
     RCoHas sig g rco (tConApp d1 ts1) (tConApp d2 ts2) ->
     d1 :~: d2
 rOpenDataEq sig rt g rco d1 ts1 d2 ts2 ws lr nc l1 l2 c = case eraseTConApp d1 ts1 of
@@ -3152,8 +3781,8 @@ rClosedDataEq ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d1 :: Nat) (ts1 :: List Ty) (d2 :: Nat) (ts2 :: List Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d1 (MkDecl ks1 cs1) ->
-    Lookup sig d2 (MkDecl ks2 cs2) ->
+    LookupAlg sig d1 ks1 cs1 ->
+    LookupAlg sig d2 ks2 cs2 ->
     RCoHas sig [] rco (tConApp d1 ts1) (tConApp d2 ts2) ->
     d1 :~: d2
 rClosedDataEq sig rt rco d1 ts1 d2 ts2 ws lr = rOpenDataEq sig rt [] rco d1 ts1 d2 ts2 ws lr NCNil
@@ -3168,6 +3797,10 @@ data NonMatchHead t where
     NMCoArrR :: NonMatchHead (TCoArrR a b c)
     NMExists :: NonMatchHead (TExists f k b)
     NMMult :: NonMatchHead TMultiplicity
+    NMSize :: NonMatchHead TSize
+    NMExtSize :: NonMatchHead TExtSize
+    NMDelayed :: NonMatchHead (TDelayed s i f)
+    NMSizeArr :: NonMatchHead (TSizeArr p b)
 
 -- | A coercion-free representational coercion cannot change matchability to one of these heads.
 rOpenMatchNotHead ::
@@ -3194,6 +3827,14 @@ rOpenMatchNotHead sig rt g rco ws lr nc d h = case rcoEnds sig g rco d of
             TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
         NMMult -> case t of
             TMultiplicity -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NMSize -> case t of
+            TSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NMExtSize -> case t of
+            TExtSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NMDelayed -> case t of
+            TDelayed _ i f -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy i), UNom (eraseTy f)] (completeR sig rt g rco ws lr nc d) of {}
+        NMSizeArr -> case t of
+            TSizeArr p b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy p), eraseTy b] (completeR sig rt g rco ws lr nc d) of {}
 
 -- | A closed representational coercion cannot change matchability to one of these heads.
 rClosedMatchNotHead ::
@@ -3211,7 +3852,7 @@ rOpenDataNotMatch ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) TMatchability ->
     a
 rOpenDataNotMatch sig rt g rco d ts ws lr nc l co = case rcoEnds sig g rco co of
@@ -3223,7 +3864,7 @@ rClosedDataNotMatch ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) TMatchability ->
     a
 rClosedDataNotMatch sig rt rco d ts ws lr = rOpenDataNotMatch sig rt [] rco d ts ws lr NCNil
@@ -3239,6 +3880,10 @@ data NonMultHead t where
     NMuCoArr :: NonMultHead (TCoArr a b c)
     NMuCoArrR :: NonMultHead (TCoArrR a b c)
     NMuExists :: NonMultHead (TExists f k b)
+    NMuSize :: NonMultHead TSize
+    NMuExtSize :: NonMultHead TExtSize
+    NMuDelayed :: NonMultHead (TDelayed s i f)
+    NMuSizeArr :: NonMultHead (TSizeArr p b)
 
 -- | A coercion-free representational coercion cannot change multiplicity to one of these heads.
 rOpenMultNotHead ::
@@ -3267,6 +3912,14 @@ rOpenMultNotHead sig rt g rco ws lr nc d h = case rcoEnds sig g rco d of
             TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
         NMuExists -> case t of
             TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+        NMuSize -> case t of
+            TSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NMuExtSize -> case t of
+            TExtSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NMuDelayed -> case t of
+            TDelayed _ i f -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy i), UNom (eraseTy f)] (completeR sig rt g rco ws lr nc d) of {}
+        NMuSizeArr -> case t of
+            TSizeArr p b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy p), eraseTy b] (completeR sig rt g rco ws lr nc d) of {}
 
 -- | A closed representational coercion cannot change multiplicity to one of these heads.
 rClosedMultNotHead ::
@@ -3284,7 +3937,7 @@ rOpenDataNotMult ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) TMultiplicity ->
     a
 rOpenDataNotMult sig rt g rco d ts ws lr nc l co = case rcoEnds sig g rco co of
@@ -3296,7 +3949,7 @@ rClosedDataNotMult ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) TMultiplicity ->
     a
 rClosedDataNotMult sig rt rco d ts ws lr = rOpenDataNotMult sig rt [] rco d ts ws lr NCNil
@@ -3314,6 +3967,10 @@ data NonPrimHead t where
     NPCoArr :: NonPrimHead (TCoArr a b c)
     NPCoArrR :: NonPrimHead (TCoArrR a b c)
     NPExists :: NonPrimHead (TExists f k b)
+    NPSize :: NonPrimHead TSize
+    NPExtSize :: NonPrimHead TExtSize
+    NPDelayed :: NonPrimHead (TDelayed s i f)
+    NPSizeArr :: NonPrimHead (TSizeArr p b)
 
 -- | A coercion-free representational equality preserves the primitive type tag.
 rOpenPrimEq ::
@@ -3364,7 +4021,8 @@ repAt Zero = IntRep
 repAt (Succ Zero) = WordRep
 repAt (Succ (Succ Zero)) = FloatRep
 repAt (Succ (Succ (Succ Zero))) = DoubleRep
-repAt _ = BoxedUnliftedRep
+repAt (Succ (Succ (Succ (Succ Zero)))) = BoxedUnliftedRep
+repAt _ = ZeroBitRep
 
 -- | The erasure tag identifies its source.
 repAtTag :: foreach (p :: UnliftedRep) -> repAt (repTag p) :~: p
@@ -3373,6 +4031,7 @@ repAtTag WordRep = Refl
 repAtTag FloatRep = Refl
 repAtTag DoubleRep = Refl
 repAtTag BoxedUnliftedRep = Refl
+repAtTag ZeroBitRep = Refl
 
 -- | Equal erasure tags give equal primitive metadata.
 repTagInj :: foreach (p :: UnliftedRep) (q :: UnliftedRep) -> repTag p :~: repTag q -> p :~: q
@@ -3405,6 +4064,14 @@ rOpenPrimNotHead sig rt g rco ws lr nc d h = case rcoEnds sig g rco d of
             TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
         NPExists -> case t of
             TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+        NPSize -> case t of
+            TSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NPExtSize -> case t of
+            TExtSize -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NPDelayed -> case t of
+            TDelayed _ i f -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy i), UNom (eraseTy f)] (completeR sig rt g rco ws lr nc d) of {}
+        NPSizeArr -> case t of
+            TSizeArr p b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy p), eraseTy b] (completeR sig rt g rco ws lr nc d) of {}
 
 -- | Closed specialization of 'rOpenPrimNotHead'.
 rClosedPrimNotHead ::
@@ -3422,7 +4089,7 @@ rOpenDataNotPrim ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TPrim p) ->
     a
 rOpenDataNotPrim sig rt g rco d ts ws lr nc l co = case rcoEnds sig g rco co of
@@ -3434,7 +4101,7 @@ rClosedDataNotPrim ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TPrim p) ->
     a
 rClosedDataNotPrim sig rt rco d ts ws lr = rOpenDataNotPrim sig rt [] rco d ts ws lr NCNil
@@ -3445,7 +4112,7 @@ rOpenDataNotVarApp ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (applyTyArgs (TVar x) us) ->
     r
 rOpenDataNotVarApp sig rt g rco d ts x us ws lr nc ld c = case eraseTConApp d ts of
@@ -3458,7 +4125,7 @@ rOpenDataNotArr ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TArr tm m1 mp1 a b) ->
     r
 rOpenDataNotArr sig rt g rco d ts a b ws lr nc ld c = case rcoEnds sig g rco c of
@@ -3478,7 +4145,7 @@ rClosedDataNotArr ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TArr tm m1 mp1 a b) ->
     r
 rClosedDataNotArr sig rt rco d ts a b ws lr = rOpenDataNotArr sig rt [] rco d ts a b ws lr NCNil
@@ -3489,7 +4156,7 @@ rOpenDataNotAll ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TAll tm m1 k b) ->
     r
 rOpenDataNotAll sig rt g rco d ts k b ws lr nc ld c = case rcoEnds sig g rco c of
@@ -3509,7 +4176,7 @@ rClosedDataNotAll ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TAll tm m1 k b) ->
     r
 rClosedDataNotAll sig rt rco d ts k b ws lr = rOpenDataNotAll sig rt [] rco d ts k b ws lr NCNil
@@ -3520,7 +4187,7 @@ rOpenDataNotExists ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TExists flag k b) ->
     r
 rOpenDataNotExists sig rt g rco d ts k b ws lr nc ld c = case eraseTConApp d ts of
@@ -3539,7 +4206,7 @@ rClosedDataNotExists ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TExists flag k b) ->
     r
 rClosedDataNotExists sig rt rco d ts k b ws lr = rOpenDataNotExists sig rt [] rco d ts k b ws lr NCNil
@@ -3550,7 +4217,7 @@ rOpenDataNotPi ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TPi tm vis mp a b) ->
     r
 rOpenDataNotPi sig rt g rco d ts a b ws lr nc ld c = case rcoEnds sig g rco c of
@@ -3570,7 +4237,7 @@ rClosedDataNotPi ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TPi tm vis mp a b) ->
     r
 rClosedDataNotPi sig rt rco d ts a b ws lr = rOpenDataNotPi sig rt [] rco d ts a b ws lr NCNil
@@ -3581,7 +4248,7 @@ rOpenDataNotCoArr ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TCoArr t1 t2 b) ->
     r
 rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr nc ld c = case eraseTConApp d ts of
@@ -3600,7 +4267,7 @@ rClosedDataNotCoArr ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TCoArr t1 t2 b) ->
     r
 rClosedDataNotCoArr sig rt rco d ts t1 t2 b ws lr = rOpenDataNotCoArr sig rt [] rco d ts t1 t2 b ws lr NCNil
@@ -3610,7 +4277,7 @@ rOpenDataNotCoArrR ::
     WfSig sig ->
     LeastRoles sig rt ->
     NoCoer g ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig g rco (tConApp d ts) (TCoArrR t1 t2 b) ->
     r
 rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr nc ld c = case eraseTConApp d ts of
@@ -3628,7 +4295,7 @@ rClosedDataNotCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     RCoHas sig [] rco (tConApp d ts) (TCoArrR t1 t2 b) ->
     r
 rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr = rOpenDataNotCoArrR sig rt [] rco d ts t1 t2 b ws lr NCNil
@@ -4060,3 +4727,300 @@ piModeDisjointRep sig rt g rco ws lr nc d neq = case rcoEnds sig g rco d of
             (funFields (retClass v2) (UCon Zero (Succ Zero) []) (eraseTy p2) (eraseTy a2) (eraseTy b2))
             (completeR sig rt g rco ws lr nc d) of
             NodeJoinRepSucc _ -> neqIrrefl neq
+
+-- | Equal size-sort erasure tags denote equal 'SizeSort' values.
+sizeSortTagInj :: foreach (s1 :: SizeSort) (s2 :: SizeSort) -> sizeSortTag s1 :~: sizeSortTag s2 -> s1 :~: s2
+sizeSortTagInj SortSize SortSize Refl = Refl
+sizeSortTagInj SortExtSize SortExtSize Refl = Refl
+sizeSortTagInj SortSize SortExtSize eq = case eq of {}
+sizeSortTagInj SortExtSize SortSize eq = case eq of {}
+
+-- | Boolean equality on 'Nat' node tags for rigid head disjointness proofs.
+tagEq :: Nat -> Nat -> Bool
+tagEq Zero Zero = True
+tagEq (Succ a) (Succ b) = tagEq a b
+tagEq Zero (Succ _) = False
+tagEq (Succ _) Zero = False
+
+-- | Reflexivity of 'tagEq'.
+tagEqRefl :: foreach (n :: Nat) -> tagEq n n :~: True
+tagEqRefl Zero = Refl
+tagEqRefl (Succ n) = tagEqRefl n
+
+-- | Rigid non-data value type heads indexed by their erased @UNode (Succ tag)@ outer tag.
+type RigidNodeHead :: Ty -> Nat -> Type
+data RigidNodeHead t tag where
+    RNHArr :: RigidNodeHead (TArr tm mf mp a b) Zero
+    RNHPi :: RigidNodeHead (TPi tm vis mp a b) Zero
+    RNHAll :: RigidNodeHead (TAll tm mf k b) (Succ Zero)
+    RNHCoArr :: RigidNodeHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
+    RNHExists :: RigidNodeHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+    RNHPrim :: RigidNodeHead (TPrim p) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+    RNHMatch :: RigidNodeHead TMatchability (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+    RNHCoArrR :: RigidNodeHead (TCoArrR t1 t2 b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
+    RNHMult :: RigidNodeHead TMultiplicity (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))
+    RNHSize :: RigidNodeHead TSize (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
+    RNHExtSize :: RigidNodeHead TExtSize (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))
+    RNHDelayed :: RigidNodeHead (TDelayed s i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+    RNHSizeArr :: RigidNodeHead (TSizeArr p b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+
+-- | Erased node witness for a 'RigidNodeHead'.
+type RigidNodeShape :: Nat -> U -> Type
+data RigidNodeShape tag u where
+    RigidNodeShape :: Is tag -> Is as -> RigidNodeShape tag (UNode (Succ tag) d as)
+
+-- | Recover the erased node shape of a rigid non-data value type head.
+rigidNodeShape :: foreach (t :: Ty) -> RigidNodeHead t tag -> RigidNodeShape tag (eraseTy t)
+rigidNodeShape (TArr _ m mp a b) RNHArr = RigidNodeShape (Is Zero) (Is (funFields VisibleClass (eraseTy m) (eraseTy mp) (eraseTy a) (shiftU Zero (eraseTy b))))
+rigidNodeShape (TPi _ vis mp a b) RNHPi = RigidNodeShape (Is Zero) (Is (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy mp) (eraseTy a) (eraseTy b)))
+rigidNodeShape (TAll _ m k b) RNHAll = RigidNodeShape (Is (Succ Zero)) (Is [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)])
+rigidNodeShape (TCoArr t1 t2 b) RNHCoArr = RigidNodeShape (Is (Succ (Succ (Succ Zero)))) (Is [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)])
+rigidNodeShape (TExists _ k b) RNHExists = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (Is [eraseKind k, UBind (eraseTy b)])
+rigidNodeShape (TPrim _) RNHPrim = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (Is [])
+rigidNodeShape TMatchability RNHMatch = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (Is [])
+rigidNodeShape (TCoArrR t1 t2 b) RNHCoArrR = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (Is [eraseTy t1, eraseTy t2, UBind (eraseTy b)])
+rigidNodeShape TMultiplicity RNHMult = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (Is [])
+rigidNodeShape TSize RNHSize = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (Is [])
+rigidNodeShape TExtSize RNHExtSize = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) (Is [])
+rigidNodeShape (TDelayed _ i f) RNHDelayed = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))) (Is [UNom (eraseTy i), UNom (eraseTy f)])
+rigidNodeShape (TSizeArr p b) RNHSizeArr = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))) (Is [UNom (eraseTy p), eraseTy b])
+
+-- | Coercion-free representational coercions cannot relate rigid non-data heads with distinct outer tags.
+rOpenRigidDisjoint ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco t1 t2 ->
+    RigidNodeHead t1 tag1 ->
+    RigidNodeHead t2 tag2 ->
+    tagEq tag1 tag2 :~: False ->
+    a
+rOpenRigidDisjoint sig rt g rco ws lr nc d h1 h2 eqFalse = case rcoEnds sig g rco d of
+    Is2 t1 t2 -> case rigidNodeShape t1 h1 of
+        RigidNodeShape (Is tag1) (Is as1) -> case rigidNodeShape t2 h2 of
+            RigidNodeShape _ (Is as2) -> case nodeJoinRepSucc sig rt as1 as2 (completeR sig rt g rco ws lr nc d) of
+                NodeJoinRepSucc _ -> case tagEqRefl tag1 of
+                    Refl -> case eqFalse of {}
+
+-- | Closed specialization of 'rOpenRigidDisjoint'.
+rClosedRigidDisjoint ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco t1 t2 ->
+    RigidNodeHead t1 tag1 ->
+    RigidNodeHead t2 tag2 ->
+    tagEq tag1 tag2 :~: False ->
+    a
+rClosedRigidDisjoint sig rt rco ws lr = rOpenRigidDisjoint sig rt [] rco ws lr NCNil
+
+-- | An algebraic datatype or codatatype is not representationally equal to any rigid non-data head.
+rOpenDataNotRigid ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig g rco (tConApp d ts) t ->
+    RigidNodeHead t tag ->
+    a
+rOpenDataNotRigid sig rt g rco d ts ws lr nc ld c h = case rcoEnds sig g rco c of
+    Is2 _ t -> case eraseTConApp d ts of
+        Refl -> case rigidNodeShape t h of
+            RigidNodeShape _ (Is as) -> nodeJoinRepDataSucc sig rt d (eraseTys ts) as ld (completeR sig rt g rco ws lr nc c)
+
+-- | Closed specialization of 'rOpenDataNotRigid'.
+rClosedDataNotRigid ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    LookupAlg sig d ks cs ->
+    RCoHas sig [] rco (tConApp d ts) t ->
+    RigidNodeHead t tag ->
+    a
+rClosedDataNotRigid sig rt rco d ts ws lr = rOpenDataNotRigid sig rt [] rco d ts ws lr NCNil
+
+-- | A coercion-free representational equality between 'TDelayed' types equates their size sorts.
+rOpenDelayedSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) ->
+    s1 :~: s2
+rOpenDelayedSortEq sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy i1), UNom (eraseTy f1)]
+            [UNom (eraseTy i2), UNom (eraseTy f2)]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc _ -> sizeSortTagInj s1 s2 Refl
+
+-- | Closed specialization of 'rOpenDelayedSortEq'.
+rClosedDelayedSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) ->
+    s1 :~: s2
+rClosedDelayedSortEq sig rt rco ws lr = rOpenDelayedSortEq sig rt [] rco ws lr NCNil
+
+-- | A coercion-free representational equality between strict-order 'TSizeArr' types equates their size sorts.
+rOpenSizeArrLtSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLt s2 i2 j2) r2) ->
+    s1 :~: s2
+rOpenSizeArrLtSortEq sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLt s2 i2 j2) r2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy (TSizeLt s1 i1 j1)), eraseTy r1]
+            [UNom (eraseTy (TSizeLt s2 i2 j2)), eraseTy r2]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc (ACons2 jp _) ->
+                case nodeJoinNom
+                    [UNom (eraseTy i1), UNom (eraseTy j1)]
+                    [UNom (eraseTy i2), UNom (eraseTy j2)]
+                    (nomJoinFromRep jp) of
+                    NodeJoinNom _ -> sizeSortTagInj s1 s2 Refl
+
+-- | Closed specialization of 'rOpenSizeArrLtSortEq'.
+rClosedSizeArrLtSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLt s2 i2 j2) r2) ->
+    s1 :~: s2
+rClosedSizeArrLtSortEq sig rt rco ws lr = rOpenSizeArrLtSortEq sig rt [] rco ws lr NCNil
+
+-- | A coercion-free representational equality between weak-order 'TSizeArr' types equates their size sorts.
+rOpenSizeArrLeSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    s1 :~: s2
+rOpenSizeArrLeSortEq sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy (TSizeLe s1 i1 j1)), eraseTy r1]
+            [UNom (eraseTy (TSizeLe s2 i2 j2)), eraseTy r2]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc (ACons2 jp _) ->
+                case nodeJoinNom
+                    [UNom (eraseTy i1), UNom (eraseTy j1)]
+                    [UNom (eraseTy i2), UNom (eraseTy j2)]
+                    (nomJoinFromRep jp) of
+                    NodeJoinNom _ -> sizeSortTagInj s1 s2 Refl
+
+-- | Closed specialization of 'rOpenSizeArrLeSortEq'.
+rClosedSizeArrLeSortEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    s1 :~: s2
+rClosedSizeArrLeSortEq sig rt rco ws lr = rOpenSizeArrLeSortEq sig rt [] rco ws lr NCNil
+
+-- | Strict and weak size-order predicates cannot be related across 'TSizeArr'.
+rOpenSizeArrLtNotLe ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    a
+rOpenSizeArrLtNotLe sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy (TSizeLt s1 i1 j1)), eraseTy r1]
+            [UNom (eraseTy (TSizeLe s2 i2 j2)), eraseTy r2]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc (ACons2 jp _) ->
+                case nodeJoinNom
+                    [UNom (eraseTy i1), UNom (eraseTy j1)]
+                    [UNom (eraseTy i2), UNom (eraseTy j2)]
+                    (nomJoinFromRep jp) of
+
+-- | Closed specialization of 'rOpenSizeArrLtNotLe'.
+rClosedSizeArrLtNotLe ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeLe s2 i2 j2) r2) ->
+    a
+rClosedSizeArrLtNotLe sig rt rco ws lr = rOpenSizeArrLtNotLe sig rt [] rco ws lr NCNil
+
+-- | Strict size-order and subtyping predicates cannot be related across 'TSizeArr'.
+rOpenSizeArrLtNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rOpenSizeArrLtNotSub sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy (TSizeLt s1 i1 j1)), eraseTy r1]
+            [UNom (eraseTy (TSizeSub a1 b1)), eraseTy r2]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc (ACons2 jp _) ->
+                case nodeJoinNom
+                    [UNom (eraseTy i1), UNom (eraseTy j1)]
+                    [UNom (eraseTy a1), UNom (eraseTy b1)]
+                    (nomJoinFromRep jp) of
+
+-- | Closed specialization of 'rOpenSizeArrLtNotSub'.
+rClosedSizeArrLtNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TSizeArr (TSizeLt s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rClosedSizeArrLtNotSub sig rt rco ws lr = rOpenSizeArrLtNotSub sig rt [] rco ws lr NCNil
+
+-- | Weak size-order and subtyping predicates cannot be related across 'TSizeArr'.
+rOpenSizeArrLeNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rOpenSizeArrLeNotSub sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            [UNom (eraseTy (TSizeLe s1 i1 j1)), eraseTy r1]
+            [UNom (eraseTy (TSizeSub a1 b1)), eraseTy r2]
+            (completeR sig rt g rco ws lr nc d) of
+            NodeJoinRepSucc (ACons2 jp _) ->
+                case nodeJoinNom
+                    [UNom (eraseTy i1), UNom (eraseTy j1)]
+                    [UNom (eraseTy a1), UNom (eraseTy b1)]
+                    (nomJoinFromRep jp) of
+
+-- | Closed specialization of 'rOpenSizeArrLeNotSub'.
+rClosedSizeArrLeNotSub ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TSizeArr (TSizeLe s1 i1 j1) r1) (TSizeArr (TSizeSub a1 b1) r2) ->
+    a
+rClosedSizeArrLeNotSub sig rt rco ws lr = rOpenSizeArrLeNotSub sig rt [] rco ws lr NCNil

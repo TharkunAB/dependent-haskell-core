@@ -936,6 +936,7 @@ slotManyMults [] = []
 slotManyMults (SEx _ : ss) = slotManyMults ss
 slotManyMults (SEq _ : ss) = slotManyMults ss
 slotManyMults (SEqR _ : ss) = slotManyMults ss
+slotManyMults (SSizeOrd _ _ _ _ : ss) = slotManyMults ss
 slotManyMults (SPrimField _ : ss) = slotManyMults ss
 slotManyMults (SField _ _ : ss) = TMultMany : slotManyMults ss
 
@@ -945,6 +946,7 @@ slotFieldMults [] = []
 slotFieldMults (SEx _ : ss) = slotFieldMults ss
 slotFieldMults (SEq _ : ss) = slotFieldMults ss
 slotFieldMults (SEqR _ : ss) = slotFieldMults ss
+slotFieldMults (SSizeOrd _ _ _ _ : ss) = slotFieldMults ss
 slotFieldMults (SPrimField _ : ss) = slotFieldMults ss
 slotFieldMults (SField mp _ : ss) = mp : slotFieldMults ss
 

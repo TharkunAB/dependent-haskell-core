@@ -2,7 +2,7 @@
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE NoListTuplePuns #-}
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns -fmax-pmcheck-models=60 #-}
 
 {- | Direct named operational semantics for Surface Dependent Haskell and
 simulation through resolution into the verified kernel.
@@ -471,6 +471,7 @@ slotTagOfSlot (SEx (KFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEx (KCoFun _ _ _)) = TagTyArr
 slotTagOfSlot (SEq _) = TagCo
 slotTagOfSlot (SEqR _) = TagCo
+slotTagOfSlot (SSizeOrd _ _ _ _) = TagCo
 slotTagOfSlot (SField _ _) = TagTm
 slotTagOfSlot (SPrimField _) = TagPrim
 
@@ -485,6 +486,7 @@ wrapRuntimeAltBody [] body = body
 wrapRuntimeAltBody (SEx _ : slots) body = RBox (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SEq _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SEqR _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
+wrapRuntimeAltBody (SSizeOrd _ _ _ _ : slots) body = RCoLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SPrimField _ : slots) body = RLam (wrapRuntimeAltBody slots body)
 wrapRuntimeAltBody (SField _ _ : slots) body = RLam (wrapRuntimeAltBody slots body)
 
@@ -665,6 +667,7 @@ runtimeResolveCaseDecl :: SigEnv -> NameScope -> RTerm -> Maybe Decl -> Maybe Ty
 runtimeResolveCaseDecl _ _ _ Nothing _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkNewDecl _ _)) _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkFamilyDecl _ _ _)) _ _ = Nothing
+runtimeResolveCaseDecl _ _ _ (Just (MkCoDecl _ _)) _ _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkDecl _ _)) Nothing _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclNew _)) _ = Nothing
 runtimeResolveCaseDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclFam _)) _ = Nothing
@@ -687,6 +690,7 @@ runtimeResolveCaseRDecl :: SigEnv -> NameScope -> RTerm -> Maybe Decl -> Maybe T
 runtimeResolveCaseRDecl _ _ _ Nothing _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkNewDecl _ _)) _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkFamilyDecl _ _ _)) _ _ = Nothing
+runtimeResolveCaseRDecl _ _ _ (Just (MkCoDecl _ _)) _ _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkDecl _ _)) Nothing _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclNew _)) _ = Nothing
 runtimeResolveCaseRDecl _ _ _ (Just (MkDecl _ _)) (Just (MkTypeMeta _ _ DeclFam _)) _ = Nothing
@@ -914,6 +918,9 @@ eraseWrapCaseAltBody q (SEq (MkEqn _ _) : slots) env r body =
     case eraseWrapCaseAltBody (shiftTy Zero q) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
 eraseWrapCaseAltBody q (SEqR (MkEqn _ _) : slots) env r body =
+    case eraseWrapCaseAltBody (shiftTy Zero q) slots (shiftArgs Zero env) (shiftTy Zero r) body of
+        Refl -> Refl
+eraseWrapCaseAltBody q (SSizeOrd _ _ _ _ : slots) env r body =
     case eraseWrapCaseAltBody (shiftTy Zero q) slots (shiftArgs Zero env) (shiftTy Zero r) body of
         Refl -> Refl
 eraseWrapCaseAltBody q (SPrimField _ : slots) env r body =
@@ -1833,6 +1840,8 @@ wrapAltClosed (SEq _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed (SEqR _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
+wrapAltClosed (SSizeOrd _ _ _ _ : slots) sc (b : bs) bodySc bodyR eq cb =
+    CRCoLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed (SPrimField _ : slots) sc (b : bs) bodySc bodyR eq cb =
     CRLam (wrapAltClosed slots (Just b : sc) bs bodySc bodyR eq cb)
 wrapAltClosed (SField _ _ : slots) sc (b : bs) bodySc bodyR eq cb =
@@ -2032,6 +2041,7 @@ runtimeResolveClosed sigEnv sc (SECase _ sscrut sscrutTy _ salts) _ eq =
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -2056,6 +2066,7 @@ runtimeResolveClosed sigEnv sc (SECaseR _ sscrut sscrutTy _ salts) _ eq =
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -2403,6 +2414,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECase _ sscrut sscrutTy _ salts) _ eq
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -2424,6 +2436,7 @@ runtimeResolveWeakenRight sigEnv sc1 sc2 (SECaseR _ sscrut sscrutTy _ salts) _ e
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -2853,6 +2866,10 @@ substWrapAltBody (SEqR _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
             Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
+substWrapAltBody (SSizeOrd _ _ _ _ : slots) c argR bodyR closedArg =
+    case closedRShift Zero argR closedArg of
+        Refl -> case addNatSuccR (lenSlots slots) c of
+            Refl -> case substWrapAltBody slots (Succ c) argR bodyR closedArg of Refl -> Refl
 substWrapAltBody (SPrimField _ : slots) c argR bodyR closedArg =
     case closedRShift Zero argR closedArg of
         Refl -> case addNatSuccR (lenSlots slots) c of
@@ -3263,6 +3280,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECase _ sscrut sscrutTy _ salts) 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -3285,6 +3303,7 @@ runtimeResolveShadowSubst sigEnv p mx s argR (SECaseR _ sscrut sscrutTy _ salts)
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -3739,6 +3758,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECase _ sscrut sscrutTy _ salts) _ n
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -3761,6 +3781,7 @@ runtimeResolveSubst sigEnv p x s arg argR (SECaseR _ sscrut sscrutTy _ salts) _ 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -4147,6 +4168,7 @@ vanillaNoPrim (SField _ _ : slots) _ eq = case extractVanillaFields slots of
 vanillaNoPrim (SEx _ : _) _ eq = case eq of {}
 vanillaNoPrim (SEq _ : _) _ eq = case eq of {}
 vanillaNoPrim (SEqR _ : _) _ eq = case eq of {}
+vanillaNoPrim (SSizeOrd _ _ _ _ : _) _ eq = case eq of {}
 vanillaNoPrim (SPrimField _ : _) _ eq = case eq of {}
 
 findConSpecLookup ::
@@ -4325,6 +4347,10 @@ applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgCo _ : args) es body body
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SEqR _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
     applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
+applyAltSlotsSim sigEnv (SSizeOrd _ _ _ _ : slots) (b : bs) (SArgRCo _ : args) es body bodyR (NPTErased _ np) eqArgs eqExt eqBody =
+    applyAltCoSlotSim sigEnv slots b bs args es body bodyR np eqArgs eqExt eqBody
 applyAltSlotsSim sigEnv (SField _ _ : slots) (b : bs) (SArgTm arg : args) _ body bodyR (NPTTm np) eqArgs eqExt eqBody =
     case inspect (runtimeResolve sigEnv []) arg of
         Reveal Nothing Refl -> case eqArgs of {}
@@ -4365,6 +4391,9 @@ applyAltSlotsSim _ (SEq _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case 
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SEqR _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SSizeOrd _ _ _ _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SSizeOrd _ _ _ _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
+applyAltSlotsSim _ (SSizeOrd _ _ _ _ : _) (_ : _) (SArgTm _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) [] _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgTy _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
 applyAltSlotsSim _ (SField _ _ : _) (_ : _) (SArgCo _ : _) _ _ _ _ eqArgs _ _ = case eqArgs of {}
@@ -4507,6 +4536,7 @@ applyAltRFieldsSim _ (SField _ _ : slots) [] _ _ _ _ _ _ eqVan _ _ _ = case extr
 applyAltRFieldsSim _ (SEx _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SEq _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SEqR _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
+applyAltRFieldsSim _ (SSizeOrd _ _ _ _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ (SPrimField _ : _) _ _ _ _ _ _ _ eqVan _ _ _ = case eqVan of {}
 applyAltRFieldsSim _ [] [] (_ : _) _ _ _ _ _ _ _ eqExt _ = case eqExt of {}
 applyAltRFieldsSim _ [] [] [] (_ : _) _ _ _ _ _ eqArgs _ _ = case eqArgs of {}
@@ -4634,6 +4664,7 @@ surfaceStepToRSteps sigEnv (SECase _ (SECon cname _ args) scrutTy _ salts) _ _ e
                         Reveal Nothing Refl -> case eqDecl of {}
                         Reveal (Just (MkNewDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eqDecl of {}
+                        Reveal (Just (MkCoDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkDecl _ cs)) Refl -> case eqDecl of
                             Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                                 Reveal Nothing Refl -> case eqType of {}
@@ -4676,6 +4707,7 @@ surfaceStepToRSteps sigEnv (SECaseR _ (SECon cname _ args) scrutTy _ salts) _ _ 
                         Reveal Nothing Refl -> case eqDecl of {}
                         Reveal (Just (MkNewDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eqDecl of {}
+                        Reveal (Just (MkCoDecl _ _)) Refl -> case eqDecl of {}
                         Reveal (Just (MkDecl _ cs)) Refl -> case eqDecl of
                             Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                                 Reveal Nothing Refl -> case eqType of {}
@@ -4748,6 +4780,7 @@ surfaceStepToRSteps sigEnv (SECase _ e scrutTy _ salts) (SECase _ e' _ _ _) _ eq
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}
@@ -4769,6 +4802,7 @@ surfaceStepToRSteps sigEnv (SECaseR _ e scrutTy _ salts) (SECaseR _ e' _ _ _) _ 
                 Reveal Nothing Refl -> case eq of {}
                 Reveal (Just (MkNewDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkFamilyDecl _ _ _)) Refl -> case eq of {}
+                Reveal (Just (MkCoDecl _ _)) Refl -> case eq of {}
                 Reveal (Just (MkDecl _ cs)) Refl -> case inspect (lookupTypeByIdx d) (rawTypes (sigEnvRaw sigEnv)) of
                     Reveal Nothing Refl -> case eq of {}
                     Reveal (Just (MkTypeMeta _ _ DeclNew _)) Refl -> case eq of {}

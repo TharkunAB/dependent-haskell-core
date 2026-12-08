@@ -104,6 +104,7 @@ familyRulesAt ws LHere = case ws of
     WfDeclsFamily _ _ wr _ -> wr
 familyRulesAt ws (LThere l) = case ws of
     WfDeclsCons _ _ ws' -> familyRulesAt ws' l
+    WfDeclsCoCons _ _ ws' -> familyRulesAt ws' l
     WfDeclsNew _ ws' -> familyRulesAt ws' l
     WfDeclsFamily _ _ _ ws' -> familyRulesAt ws' l
 
@@ -146,6 +147,7 @@ newAt ws LHere = case ws of
 newAt ws (LThere l) = case ws of
     WfDeclsNew _ ws' -> newAt ws' l
     WfDeclsCons _ _ ws' -> newAt ws' l
+    WfDeclsCoCons _ _ ws' -> newAt ws' l
     WfDeclsFamily _ _ _ ws' -> newAt ws' l
 
 -- | Instantiate a checked newtype representation at the actual parameters.

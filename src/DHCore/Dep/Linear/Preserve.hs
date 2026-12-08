@@ -85,11 +85,13 @@ import DHCore.Dep.Linear.Mult hiding (lookupVal)
 import DHCore.Dep.Linear.Usage
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (
+    AlgDecl (..),
     Con (..),
     Decl (..),
     Is (..),
     LE (..),
     Lookup (..),
+    LookupAlg (..),
     Sig,
     Slot (..),
     lookupUnique,
@@ -568,6 +570,8 @@ usageShift c ent (UCoLam d sub) = UCoLam (usageShift (Succ c) ent d) sub
 usageShift c ent (UCoLamR d sub) = UCoLamR (usageShift (Succ c) ent d) sub
 usageShift c ent (UCoApp d) = UCoApp (usageShift c ent d)
 usageShift c ent (UCoAppR d) = UCoAppR (usageShift c ent d)
+usageShift c ent (USizeOrdApp d) = USizeOrdApp (usageShift c ent d)
+usageShift c ent (USizeSubApp d) = USizeSubApp (usageShift c ent d)
 usageShift c ent (UCast d) = UCast (usageShift c ent d)
 usageShift c ent (UCastR d) = UCastR (usageShift c ent d)
 usageShift c ent (USubMult s d) = USubMult (subLTyShift c s) (usageShift c ent d)
@@ -913,6 +917,10 @@ usageSubstIrrel c s lc (UCoApp d) = case usageSubstIrrel c s lc d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCoApp de') sub
 usageSubstIrrel c s lc (UCoAppR d) = case usageSubstIrrel c s lc d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCoAppR de') sub
+usageSubstIrrel c s lc (USizeOrdApp d) = case usageSubstIrrel c s lc d of
+    UsageSubstResult d' de' sub -> UsageSubstResult d' (USizeOrdApp de') sub
+usageSubstIrrel c s lc (USizeSubApp d) = case usageSubstIrrel c s lc d of
+    UsageSubstResult d' de' sub -> UsageSubstResult d' (USizeSubApp de') sub
 usageSubstIrrel c s lc (UCast d) = case usageSubstIrrel c s lc d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCast de') sub
 usageSubstIrrel c s lc (UCastR d) = case usageSubstIrrel c s lc d of
@@ -1415,6 +1423,10 @@ usageSubstTerm c s lc dv (UCoApp d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCoApp de') sub
 usageSubstTerm c s lc dv (UCoAppR d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCoAppR de') sub
+usageSubstTerm c s lc dv (USizeOrdApp d) = case usageSubstTerm c s lc dv d of
+    UsageSubstResult d' de' sub -> UsageSubstResult d' (USizeOrdApp de') sub
+usageSubstTerm c s lc dv (USizeSubApp d) = case usageSubstTerm c s lc dv d of
+    UsageSubstResult d' de' sub -> UsageSubstResult d' (USizeSubApp de') sub
 usageSubstTerm c s lc dv (UCast d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UCast de') sub
 usageSubstTerm c s lc dv (UCastR d) = case usageSubstTerm c s lc dv d of
@@ -1713,6 +1725,8 @@ applyEvidenceUsage ::
 applyEvidenceUsage (RANom _) d = UCoApp d
 applyEvidenceUsage (RARep _) d = UCoAppR d
 applyEvidenceUsage (RAPhant _ _) d = UCoAppR d
+applyEvidenceUsage (RASizeOrd _) d = USizeOrdApp d
+applyEvidenceUsage (RASizeSub _) d = USizeSubApp d
 
 -- | Three-way shuffle: @a + (b + c) == (c + a) + b@.
 addCtxRearrange3 ::
@@ -2063,6 +2077,9 @@ kpushEsUsage slots c xs kos es dfs = case slots of
         SEqR _ -> case dfs of
             FUsCo dr -> case kos of
                 _ : kos' -> FUsCo (kpushEsUsage slots' (CoCod (CoCod c)) xs kos' es dr)
+        SSizeOrd _ _ _ _ -> case dfs of
+            FUsCo dr -> case kos of
+                _ : kos' -> FUsCo (kpushEsUsage slots' (CoSizeArrCod c) xs kos' es dr)
         SPrimField _ -> case dfs of
             FUsPrim (Is m) de dr -> case es of
                 _ : es' -> FUsPrim (Is m) de (kpushEsUsage slots' c xs kos es' dr)
@@ -2366,16 +2383,24 @@ usageStep sig e st d = case st of
         UCast (UCast de) -> case sameLenR (usageOkLen de) of Is delta -> UsageStepResult delta (UCast de) (subCtxRefl delta)
     SCastNomR -> case d of
         UCast (UCastR de) -> case sameLenR (usageOkLen de) of Is delta -> UsageStepResult delta (UCastR de) (subCtxRefl delta)
-    SPush lsigD lcsJ _ _ _ -> case e of
+    SPush (LookupAlg lsigD alg) lcsJ _ _ _ -> case e of
         ECast inner co -> case inner of
             ECon _ _ _ _ xs kos es -> case d of
-                UCast (UCon ld li dfs) -> case lookupVal sig lsigD of
-                    Is (MkDecl ks cs) -> case lookupVal cs lcsJ of
-                        Is (MkCon slots) ->
-                            let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
-                                dfs' = kpushEsUsage slots c0 xs kos es dfs
-                             in case sameLenR (fieldsUsageOkLen dfs') of
-                                    Is delta -> UsageStepResult delta (UCon ld li dfs') (subCtxRefl delta)
+                UCast (UCon ld li dfs) -> case alg of
+                    AlgInd -> case lookupVal sig lsigD of
+                        Is (MkDecl ks cs) -> case lookupVal cs lcsJ of
+                            Is (MkCon slots) ->
+                                let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                    dfs' = kpushEsUsage slots c0 xs kos es dfs
+                                 in case sameLenR (fieldsUsageOkLen dfs') of
+                                        Is delta -> UsageStepResult delta (UCon ld li dfs') (subCtxRefl delta)
+                    AlgCo -> case lookupVal sig lsigD of
+                        Is (MkCoDecl ks cs) -> case lookupVal cs lcsJ of
+                            Is (MkCon slots) ->
+                                let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                    dfs' = kpushEsUsage slots c0 xs kos es dfs
+                                 in case sameLenR (fieldsUsageOkLen dfs') of
+                                        Is delta -> UsageStepResult delta (UCon ld li dfs') (subCtxRefl delta)
     SCastRCong _ st' -> case e of
         ECastR e0 _ -> case d of
             UCastR de -> case usageStep sig e0 st' de of
@@ -2400,6 +2425,8 @@ usageStep sig e st d = case st of
     SPushRAppSM _ _ -> case d of
         UApp (Is pm) (UCastR df) da -> case sameLenR (usageOkLen (UApp (Is pm) df da)) of
             Is delta -> UsageStepResult delta (UCastR (UApp (Is pm) df (UCastR da))) (subCtxRefl delta)
+    SPushRAppCS _ -> case d of
+        UApp _ (UCastR df) _ -> case df of {}
     SPushRTApp _ -> case d of
         UTApp (UCastR df) -> case sameLenR (usageOkLen df) of Is delta -> UsageStepResult delta (UCastR (UTApp df)) (subCtxRefl delta)
     SPushRTAppK _ -> case d of
@@ -2525,6 +2552,48 @@ usageStep sig e st d = case st of
             UFix de -> case (usageOkLen de, usageOkBF de) of
                 (SLCons _ d0 _, BFCCons _ b0 bfe) -> case usageSubstTerm Zero (termRepl (EFix a e0)) LHere d de of
                     UsageSubstResult d' d'Der sub -> UsageStepResult d' d'Der (subCtxTrans sub (subCtxFixAbsorbBF d0 b0 bfe))
+    SSizeOrdBeta -> case d of
+        USizeOrdApp df -> case df of {}
+    SSizeOrdAppL st' -> case e of
+        ESizeOrdApp f _ -> case d of
+            USizeOrdApp df -> case usageStep sig f st' df of
+                UsageStepResult d' df' sub -> UsageStepResult d' (USizeOrdApp df') sub
+    SSizeSubBeta -> case d of
+        USizeSubApp df -> case df of {}
+    SSizeSubAppL st' -> case e of
+        ESizeSubApp f _ -> case d of
+            USizeSubApp df -> case usageStep sig f st' df of
+                UsageStepResult d' df' sub -> UsageStepResult d' (USizeSubApp df') sub
+    SForceBeta -> case d of {}
+    SForceSubDelay _ -> case d of {}
+    SForceCong _ -> case d of {}
+    SCoerceSizeRefl -> case d of {}
+    SCoerceSizeTrans -> case d of {}
+    SCoerceSizeAppFun _ -> case d of
+        UApp _ df _ -> case df of {}
+    SCoerceSizeCast -> case d of {}
+    SCoerceSizeCong _ _ -> case d of {}
+    SCastSize0 -> case d of
+        UCast de -> case de of {}
+    SCastSizeUp -> case d of
+        UCast de -> case de of {}
+    SCastSizeMax -> case d of
+        UCast de -> case de of {}
+    SCastSizeFin -> case d of
+        UCast de -> case de of {}
+    SCastSizeInfty -> case d of
+        UCast de -> case de of {}
+    SCastDelay -> case d of
+        UCast de -> case de of {}
+    SCastCoerceSize _ _ -> case d of
+        UCast de -> case de of {}
+    SPushRSizeOrdAppLt _ -> case d of
+        USizeOrdApp (UCastR df) -> case df of {}
+    SPushRSizeOrdAppLe _ -> case d of
+        USizeOrdApp (UCastR df) -> case df of {}
+    SPushRSizeSubApp _ -> case d of
+        USizeSubApp (UCastR df) -> case df of {}
+    SPushRForce _ _ -> case d of {}
 
 -- | Multi-step call-by-name usage preservation ('StepsTo').
 usageSteps ::

@@ -113,6 +113,7 @@ import DHCore.Dep.EraseThm.Runtime (
     substRTerm (..),
     substRTerms (..),
  )
+import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
 import DHCore.Dep.EraseThm.Step (
     AtIrrel (..),
     RStep (..),
@@ -127,7 +128,7 @@ import DHCore.Dep.EraseThm.Step (
     stepTarget,
  )
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Sig, lookupUnique, lookupVal, slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), LookupAlg (..), Sig, lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.Step (Step (..), StepsTo, pushedParts)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..), disjointFields)
 import DHCore.Dep.Syntax (
@@ -1139,10 +1140,14 @@ eraseObservedArmsLocal w s (e : es) (AltsCons _ d ds) = case eraseOpenPack w s e
 
 lookupDeclConCount ::
     foreach (sig :: Sig) (d :: Nat) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     conCount sig (Succ d) :~: conListLen cs
-lookupDeclConCount (MkDecl _ _ : _) Zero LHere = Refl
-lookupDeclConCount (decl : ds) (Succ d) (LThere hit) = lookupDeclConCount ds d hit
+lookupDeclConCount [] _ (LookupAlg hit _) = case hit of {}
+lookupDeclConCount (MkDecl _ _ : _) Zero (LookupAlg LHere AlgInd) = Refl
+lookupDeclConCount (MkCoDecl _ _ : _) Zero (LookupAlg LHere AlgCo) = Refl
+lookupDeclConCount (MkNewDecl _ _ : _) Zero (LookupAlg LHere alg) = case alg of {}
+lookupDeclConCount (MkFamilyDecl _ _ _ : _) Zero (LookupAlg LHere alg) = case alg of {}
+lookupDeclConCount (_ : ds) (Succ d) (LookupAlg (LThere hit) alg) = lookupDeclConCount ds d (LookupAlg hit alg)
 
 altsOkLen ::
     foreach (alts :: List Expr) (cs :: List Con) ->
@@ -1261,14 +1266,20 @@ typedStepToAritySafe sig e d pe st = case st of
             ECase _ scrut _ alts -> case scrut of
                 ECon d1 _ ts1 _ _ _ _ -> case pe of
                     PRTCase (PRTCon pslots) _ -> case d of
-                        TyCase _ (TyCon ld1 _ _ _) ld2 ka2 _ altsOk ->
-                            case tConAppHeadEqKArgs d1 ts1 ld2 ka2 Refl of
-                                Refl -> case lookupUnique ld1 ld2 of
-                                    Refl -> case lookupVal sig ld1 of
-                                        Is (MkDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
-                                            Refl -> case rs of
-                                                RSCase _ hit -> OptOne (ASCase hit (altsOkLen alts cs1 altsOk))
-                                                RSCaseScrut stBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) stBad of {}
+                        TyCase _ (TyCon ld1@(LookupAlg ld1' alg1) _ _ _) ld2@(LookupAlg ld2' _) ka2 _ altsOk ->
+                            case tConAppHeadEqKArgs d1 ts1 ld2' ka2 Refl of
+                                Refl -> case lookupAlgUnique ld1 ld2 of
+                                    AlgEq Refl Refl -> case alg1 of
+                                        AlgInd -> case lookupVal sig ld1' of
+                                            Is (MkDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
+                                                Refl -> case rs of
+                                                    RSCase _ hit -> OptOne (ASCase hit (altsOkLen alts cs1 altsOk))
+                                                    RSCaseScrut stBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) stBad of {}
+                                        AlgCo -> case lookupVal sig ld1' of
+                                            Is (MkCoDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
+                                                Refl -> case rs of
+                                                    RSCase _ hit -> OptOne (ASCase hit (altsOkLen alts cs1 altsOk))
+                                                    RSCaseScrut stBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) stBad of {}
     SCaseRScrut st' -> case e of
         ECaseR _ _ e0 _ _ _ -> case pe of
             PRTCaseR pe0 _ -> case d of
@@ -1280,13 +1291,18 @@ typedStepToAritySafe sig e d pe st = case st of
             ECaseR _ _ scrut _ _ alts -> case scrut of
                 ECon d1 _ ts1 _ _ _ _ -> case pe of
                     PRTCaseR _ _ -> case d of
-                        TyCaseR _ (TyCon ld1 _ _ _) _ _ ld2 ka2 _ altsROk ->
-                            case tConAppHeadEqKArgs d1 ts1 ld2 ka2 Refl of
-                                Refl -> case lookupUnique ld1 ld2 of
-                                    Refl -> case lookupVal sig ld1 of
-                                        Is (MkDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
-                                            Refl -> case rs of
-                                                RSCaseR _ hit -> OptOne (ASCaseR hit (altsROkLen alts cs1 altsROk))
+                        TyCaseR _ (TyCon ld1@(LookupAlg ld1' alg1) _ _ _) _ _ ld2@(LookupAlg ld2' _) ka2 _ altsROk ->
+                            case tConAppHeadEqKArgs d1 ts1 ld2' ka2 Refl of
+                                Refl -> case lookupAlgUnique ld1 ld2 of
+                                    AlgEq Refl Refl -> case alg1 of
+                                        AlgInd -> case lookupVal sig ld1' of
+                                            Is (MkDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
+                                                Refl -> case rs of
+                                                    RSCaseR _ hit -> OptOne (ASCaseR hit (altsROkLen alts cs1 altsROk))
+                                        AlgCo -> case lookupVal sig ld1' of
+                                            Is (MkCoDecl _ cs1) -> case lookupDeclConCount sig d1 ld1 of
+                                                Refl -> case rs of
+                                                    RSCaseR _ hit -> OptOne (ASCaseR hit (altsROkLen alts cs1 altsROk))
     SBeta -> case er of
         OptZero -> OptZero
         OptOne RSBeta -> OptOne ASBeta
@@ -1307,6 +1323,55 @@ typedStepToAritySafe sig e d pe st = case st of
         OptZero -> OptZero
         OptOne RSCoBeta -> OptOne ASCoBeta
         OptOne (RSCoAppCong stBad) -> case rValueNoStep RVCoLam stBad of {}
+    SSizeOrdBeta -> case er of
+        OptZero -> OptZero
+        OptOne RSCoBeta -> OptOne ASCoBeta
+        OptOne (RSCoAppCong stBad) -> case rValueNoStep RVCoLam stBad of {}
+    SSizeSubBeta -> case er of
+        OptZero -> OptZero
+        OptOne RSCoBeta -> OptOne ASCoBeta
+        OptOne (RSCoAppCong stBad) -> case rValueNoStep RVCoLam stBad of {}
+    SSizeOrdAppL st' -> case e of
+        ESizeOrdApp f _ -> case pe of
+            PRTCoApp pf -> case d of
+                TySizeOrdApp df _ -> case typedStepToAritySafe sig f df pf st' of
+                    OptZero -> OptZero
+                    OptOne s -> OptOne (ASCoAppCong s)
+    SSizeSubAppL st' -> case e of
+        ESizeSubApp f _ -> case pe of
+            PRTCoApp pf -> case d of
+                TySizeSubApp df _ -> case typedStepToAritySafe sig f df pf st' of
+                    OptZero -> OptZero
+                    OptOne s -> OptOne (ASCoAppCong s)
+    SForceCong st' -> case e of
+        EForce _ _ f -> case pe of
+            PRTCoApp (PRTUnbox (PRTUnbox pf)) -> case d of
+                TyForce df _ _ -> case typedStepToAritySafe sig f df pf st' of
+                    OptZero -> OptZero
+                    OptOne s -> OptOne (ASCoAppCong (ASUnboxCong (ASUnboxCong s)))
+    SForceBeta -> case e of
+        EForce _ _ (EDelay _ _ _ body) -> case substShiftRTerm Zero RAbsurd (eraseTerm body) of
+            Refl -> OptOne (ASCoAppCong (ASUnboxCong ASUnbox))
+    SForceSubDelay _ -> OptZero
+    SPushRAppCS _ -> OptZero
+    SCoerceSizeRefl -> OptZero
+    SCoerceSizeTrans -> OptZero
+    SCoerceSizeCast -> OptZero
+    SCoerceSizeAppFun _ -> OptZero
+    SCoerceSizeCong _ st' -> case e of
+        ECoerceSize e0 _ -> case d of
+            TyCoerceSize de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
+    SCastSize0 -> OptZero
+    SCastSizeUp -> OptZero
+    SCastSizeMax -> OptZero
+    SCastSizeFin -> OptZero
+    SCastSizeInfty -> OptZero
+    SCastDelay -> OptZero
+    SCastCoerceSize _ _ -> OptZero
+    SPushRSizeOrdAppLt _ -> OptZero
+    SPushRSizeOrdAppLe _ -> OptZero
+    SPushRSizeSubApp _ -> OptZero
+    SPushRForce _ _ -> OptZero
     SLet -> case er of
         OptZero -> OptZero
         OptOne RSLet -> OptOne ASLet

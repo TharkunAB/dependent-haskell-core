@@ -92,7 +92,7 @@ import DHCore.Dep.Linear.Usage (
  )
 import DHCore.Dep.Prim (PrimLit, PrimTy, litType)
 import DHCore.Dep.Retained (mkRetFun)
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..), galtTy, slotOrder)
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), Sig, Slot (..), galtTy, slotOrder)
 import DHCore.Dep.Syntax (
     Arg (..),
     Expr (..),
@@ -222,6 +222,9 @@ data TypedSlotsUsageOk sig g slots xs kos es env delta where
     TSUEqR ::
         TypedSlotsUsageOk sig g slots xs kos es env delta ->
         TypedSlotsUsageOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env delta
+    TSUSizeOrd ::
+        TypedSlotsUsageOk sig g slots xs kos es env delta ->
+        TypedSlotsUsageOk sig g (SSizeOrd rel s l rt : slots) xs (RASizeOrd ev : kos) es env delta
     TSUPrim ::
         TypedUsageOk sig g e (TPrim p) deltaE ->
         TypedSlotsUsageOk sig g slots xs kos es env deltaRest ->
@@ -377,7 +380,7 @@ data TypedUsageOk sig g e a delta where
         TypedUsageOk sig g e t1 delta ->
         TypedUsageOk sig g (ESubMult e sc) t2 delta
     TUOCon ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         Lookup cs i (MkCon slots) ->
         TypedSlotsUsageOk sig g slots xs kos es (tyArgs (revTys ts)) delta ->
         TypedUsageOk sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts) delta
@@ -395,14 +398,14 @@ data TypedUsageOk sig g e a delta where
     TUOCase ::
         Is qm ->
         MultOfTy (lenCtx g) q qm ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         TypedUsageOk sig g scrut (tConApp d ts) ds ->
         TypedAltsUsageOk sig g q alts cs ts r da ->
         TypedUsageOk sig g (ECase q scrut r alts) r (addCtx (scaleCtx qm ds) da)
     TUOCaseR ::
         Is qm ->
         MultOfTy (lenCtx g) q qm ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         TypedUsageOk sig g scrut (tConApp d ts) ds ->
         TypedAltsRUsageOk sig g q alts cs ts idx d Zero r da ->
         TypedUsageOk sig g (ECaseR q idx scrut co r alts) r (addCtx (scaleCtx qm ds) da)
@@ -437,13 +440,13 @@ data TypedUsageOk sig g e a delta where
         SubUsage d1 UZero ->
         TypedUsageOk sig g (EUnpackPack mp (TExists flag k schema) w payload body) r (addCtx db (scaleCtx q dp))
     TUOUnpackCase ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         TypedUsageOk sig g pkg (TExists f k (tConApp d ts)) dp ->
         TypedAltsUsageOk sig (EType k : g) TMultMany arms cs ts (shiftTy Zero r) (d0 : da) ->
         SubUsage d0 UZero ->
         TypedUsageOk sig g (EUnpackCase (TExists f k (tConApp d ts)) pkg r arms) r (addCtx (scaleCtx MMany dp) da)
     TUOUnpackNested ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         TypedUsageOk sig g pkg (TExists f k1 (TExists h k2 (tConApp d ts))) dp ->
         TypedAltsUsageOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
         SubUsage d0 UZero ->
@@ -459,7 +462,7 @@ data TypedUsageOk sig g e a delta where
     TUOObservedCase ::
         Is d0 ->
         Is ts ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         TypedUsageOk sig g orig (TExists f k (tConApp d ts)) dorig ->
         TypedUsageOk sig g cur (TExists f k (tConApp d ts)) dp ->
         TypedAltsUsageOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (d0 : d1 : da) ->
@@ -482,6 +485,7 @@ typedSlotsUsageLen (TSUNil (Is g)) = zeroCtxLen g
 typedSlotsUsageLen (TSUEx dr) = typedSlotsUsageLen dr
 typedSlotsUsageLen (TSUEq dr) = typedSlotsUsageLen dr
 typedSlotsUsageLen (TSUEqR dr) = typedSlotsUsageLen dr
+typedSlotsUsageLen (TSUSizeOrd dr) = typedSlotsUsageLen dr
 typedSlotsUsageLen (TSUPrim de dr) = addCtxLen (scaleCtxLen MMany (typedUsageLen de)) (typedSlotsUsageLen dr)
 typedSlotsUsageLen (TSUField (Is m) _ de dr) = addCtxLen (scaleCtxLen m (typedUsageLen de)) (typedSlotsUsageLen dr)
 
@@ -491,6 +495,7 @@ typedSlotsUsageBF (TSUNil (Is g)) = zeroCtxBF g
 typedSlotsUsageBF (TSUEx dr) = typedSlotsUsageBF dr
 typedSlotsUsageBF (TSUEq dr) = typedSlotsUsageBF dr
 typedSlotsUsageBF (TSUEqR dr) = typedSlotsUsageBF dr
+typedSlotsUsageBF (TSUSizeOrd dr) = typedSlotsUsageBF dr
 typedSlotsUsageBF (TSUPrim de dr) =
     addCtxBF
         (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen de))) (typedSlotsUsageLen dr))
@@ -950,6 +955,10 @@ checkTypedSlots sig g (SEqR (MkEqn _ _) : slots) xs (RARep _ : kos) es env (Slot
     case checkTypedSlots sig g slots xs kos es env rest of
         Just (CheckedTypedSlots d dr) -> Just (CheckedTypedSlots d (TSUEqR dr))
         Nothing -> Nothing
+checkTypedSlots sig g (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env (SlotsSizeOrd _ rest) =
+    case checkTypedSlots sig g slots xs kos es env rest of
+        Just (CheckedTypedSlots d dr) -> Just (CheckedTypedSlots d (TSUSizeOrd dr))
+        Nothing -> Nothing
 checkTypedSlots sig g (SPrimField _ : slots) xs kos (e : es) env (SlotsPrim de rest) =
     case checkTypedUsageRes sig g e de of
         Just ur -> case toConcreteUsage g e ur of
@@ -1200,12 +1209,19 @@ checkTypedUsageRes sig g e d = case e of
                 Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOSubMult dsc uE))
                 Nothing -> Nothing
     ECon dc _ ts _ xs kos es -> case d of
-        TyCon ld li _ slotsOk -> case lookupVal sig ld of
-            Is (MkDecl _ cs) -> case lookupVal cs li of
-                Is (MkCon slots) -> case checkTypedSlots sig g slots xs kos es (tyArgs (revTys ts)) slotsOk of
-                    Just (CheckedTypedSlots delta uSlots) ->
-                        Just (URConcrete (Is (tConApp dc ts)) delta (TUOCon ld li uSlots))
-                    Nothing -> Nothing
+        TyCon ld@(LookupAlg ld' alg) li _ slotsOk -> case alg of
+            AlgInd -> case lookupVal sig ld' of
+                Is (MkDecl _ cs) -> case lookupVal cs li of
+                    Is (MkCon slots) -> case checkTypedSlots sig g slots xs kos es (tyArgs (revTys ts)) slotsOk of
+                        Just (CheckedTypedSlots delta uSlots) ->
+                            Just (URConcrete (Is (tConApp dc ts)) delta (TUOCon ld li uSlots))
+                        Nothing -> Nothing
+            AlgCo -> case lookupVal sig ld' of
+                Is (MkCoDecl _ cs) -> case lookupVal cs li of
+                    Is (MkCon slots) -> case checkTypedSlots sig g slots xs kos es (tyArgs (revTys ts)) slotsOk of
+                        Just (CheckedTypedSlots delta uSlots) ->
+                            Just (URConcrete (Is (tConApp dc ts)) delta (TUOCon ld li uSlots))
+                        Nothing -> Nothing
     ECaseMatch scrut r m u -> case d of
         TyCaseMatch dS _ dM dU -> case checkTypedUsageRes sig g scrut dS of
             Just rs -> case toConcreteUsage g scrut rs of
@@ -1378,6 +1394,18 @@ checkTypedUsageRes sig g e d = case e of
                 Nothing -> Nothing
     EAbsurd r _ -> case d of
         TyAbsurd c ap _ -> Just (URAbsurd (Is r) (ABAbsurd c ap))
+    ESize0 -> Nothing
+    ESizeUp _ -> Nothing
+    ESizeMax _ _ -> Nothing
+    ESizeFin _ -> Nothing
+    ESizeInfty -> Nothing
+    ESizeOrdLam _ _ -> Nothing
+    ESizeSubLam _ _ _ -> Nothing
+    ESizeOrdApp _ _ -> Nothing
+    ESizeSubApp _ _ -> Nothing
+    EDelay _ _ _ _ -> Nothing
+    EForce _ _ _ -> Nothing
+    ECoerceSize _ _ -> Nothing
     ETy _ -> case d of {}
 
 -- | Check graded usage over a verified 'HasType' derivation in context @g@.

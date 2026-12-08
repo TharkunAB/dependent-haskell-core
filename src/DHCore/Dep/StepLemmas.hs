@@ -118,6 +118,8 @@ module DHCore.Dep.StepLemmas (
     substNestedPackArms (..),
     shiftObservedArms (..),
     substObservedArms (..),
+    shiftInstSizeSubDelay (..),
+    substInstSizeSubDelay (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -168,6 +170,15 @@ substReflect _ _ _ EMultMany = Refl
 substReflect c k0 e0 (EMultMul p q) = case substReflect c k0 e0 p of
     Refl -> case substReflect c k0 e0 q of
         Refl -> Refl
+substReflect _ _ _ ESize0 = Refl
+substReflect c k0 e0 (ESizeUp i) = case substReflect c k0 e0 i of
+    Refl -> Refl
+substReflect c k0 e0 (ESizeMax i j) = case substReflect c k0 e0 i of
+    Refl -> case substReflect c k0 e0 j of
+        Refl -> Refl
+substReflect c k0 e0 (ESizeFin i) = case substReflect c k0 e0 i of
+    Refl -> Refl
+substReflect _ _ _ ESizeInfty = Refl
 substReflect c k0 e0 (EVar x) = reflectVar k0 e0 (thick c x)
 substReflect c k0 e0 (ECon d i ts ord xs kos es) = substReflectCon c k0 e0 d i ts ord xs kos es
 substReflect _ _ _ (ELam _ _ _ _) = Refl
@@ -191,6 +202,13 @@ substReflect _ _ _ (EUnpackPack _ _ _ _ _) = Refl
 substReflect _ _ _ (ECast _ _) = Refl
 substReflect _ _ _ (ECastR _ _) = Refl
 substReflect _ _ _ (ESubMult _ _) = Refl
+substReflect _ _ _ (ESizeOrdLam _ _) = Refl
+substReflect _ _ _ (ESizeSubLam _ _ _) = Refl
+substReflect _ _ _ (ESizeOrdApp _ _) = Refl
+substReflect _ _ _ (ESizeSubApp _ _) = Refl
+substReflect _ _ _ (EDelay _ _ _ _) = Refl
+substReflect _ _ _ (EForce _ _ _) = Refl
+substReflect _ _ _ (ECoerceSize _ _) = Refl
 substReflect _ _ _ (ECaseMatch _ _ _ _) = Refl
 substReflect _ _ _ (ECaseLit _ _ _ _ _) = Refl
 substReflect _ _ _ (ECase _ _ _ _) = Refl
@@ -322,6 +340,18 @@ shiftTConSpineAcc _ TMultiplicity _ eq = case eq of {}
 shiftTConSpineAcc _ TMultOne _ eq = case eq of {}
 shiftTConSpineAcc _ TMultMany _ eq = case eq of {}
 shiftTConSpineAcc _ (TMultMul _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ TSize _ eq = case eq of {}
+shiftTConSpineAcc _ TExtSize _ eq = case eq of {}
+shiftTConSpineAcc _ TSize0 _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeUp _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeMax _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeFin _) _ eq = case eq of {}
+shiftTConSpineAcc _ TSizeInfty _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeLt _ _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeLe _ _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeSub _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TDelayed _ _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TSizeArr _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TPrim _) _ eq = case eq of {}
 shiftTConSpineAcc _ (THidden _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TFam _ _) _ eq = case eq of {}
@@ -349,6 +379,18 @@ substTConSpineAcc _ _ TMultiplicity _ eq = case eq of {}
 substTConSpineAcc _ _ TMultOne _ eq = case eq of {}
 substTConSpineAcc _ _ TMultMany _ eq = case eq of {}
 substTConSpineAcc _ _ (TMultMul _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ TSize _ eq = case eq of {}
+substTConSpineAcc _ _ TExtSize _ eq = case eq of {}
+substTConSpineAcc _ _ TSize0 _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeUp _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeMax _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeFin _) _ eq = case eq of {}
+substTConSpineAcc _ _ TSizeInfty _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeLt _ _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeLe _ _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeSub _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TDelayed _ _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TSizeArr _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TPrim _) _ eq = case eq of {}
 substTConSpineAcc _ _ (THidden _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TFam _ _) _ eq = case eq of {}
@@ -394,6 +436,18 @@ shiftTConSpineCastAcc _ TMultiplicity _ eq = case eq of {}
 shiftTConSpineCastAcc _ TMultOne _ eq = case eq of {}
 shiftTConSpineCastAcc _ TMultMany _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TMultMul _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ TSize _ eq = case eq of {}
+shiftTConSpineCastAcc _ TExtSize _ eq = case eq of {}
+shiftTConSpineCastAcc _ TSize0 _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeUp _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeMax _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeFin _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ TSizeInfty _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeLt _ _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeLe _ _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeSub _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TDelayed _ _ _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TSizeArr _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TPrim _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TExists _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TArr _ _ _ _ _) _ eq = case eq of {}
@@ -421,6 +475,18 @@ substTConSpineCastAcc _ _ TMultiplicity _ eq = case eq of {}
 substTConSpineCastAcc _ _ TMultOne _ eq = case eq of {}
 substTConSpineCastAcc _ _ TMultMany _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TMultMul _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ TSize _ eq = case eq of {}
+substTConSpineCastAcc _ _ TExtSize _ eq = case eq of {}
+substTConSpineCastAcc _ _ TSize0 _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeUp _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeMax _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeFin _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ TSizeInfty _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeLt _ _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeLe _ _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeSub _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TDelayed _ _ _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TSizeArr _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TPrim _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TExists _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TArr _ _ _ _ _) _ eq = case eq of {}
@@ -466,6 +532,10 @@ shiftApplyOrd c (TagCo : ord) f xs (RARep k : kos) es = case shiftApplyOrd c ord
     Refl -> Refl
 shiftApplyOrd c (TagCo : ord) f xs (RAPhant t _ : kos) es = case shiftApplyOrd c ord (ECoAppR f (RCoRefl t)) xs kos es of
     Refl -> Refl
+shiftApplyOrd c (TagCo : ord) f xs (RASizeOrd ev : kos) es = case shiftApplyOrd c ord (ESizeOrdApp f ev) xs kos es of
+    Refl -> Refl
+shiftApplyOrd c (TagCo : ord) f xs (RASizeSub ev : kos) es = case shiftApplyOrd c ord (ESizeSubApp f ev) xs kos es of
+    Refl -> Refl
 shiftApplyOrd _ (TagCo : _) _ _ [] _ = Refl
 shiftApplyOrd c (TagPrim : ord) f xs kos (e : es) = case shiftApplyOrd c ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es of
     Refl -> case shiftShiftE (LEZero :: LE Zero c) e of Refl -> Refl
@@ -495,6 +565,10 @@ substApplyOrd c s (TagCo : ord) f xs (RARep k : kos) es = case substApplyOrd c s
     Refl -> Refl
 substApplyOrd c s (TagCo : ord) f xs (RAPhant t _ : kos) es = case substApplyOrd c s ord (ECoAppR f (RCoRefl t)) xs kos es of
     Refl -> Refl
+substApplyOrd c s (TagCo : ord) f xs (RASizeOrd ev : kos) es = case substApplyOrd c s ord (ESizeOrdApp f ev) xs kos es of
+    Refl -> Refl
+substApplyOrd c s (TagCo : ord) f xs (RASizeSub ev : kos) es = case substApplyOrd c s ord (ESizeSubApp f ev) xs kos es of
+    Refl -> Refl
 substApplyOrd _ _ (TagCo : _) _ _ [] _ = Refl
 substApplyOrd c s (TagPrim : ord) f xs kos (e : es) = case substApplyOrd c s ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es of
     Refl -> case shiftSubstE Zero c LEZero s e of Refl -> Refl
@@ -522,36 +596,64 @@ shiftKPushCoNom :: foreach (c :: Nat) (acc :: Co) (ko :: RArg) -> shiftRArg c (k
 shiftKPushCoNom _ _ (RANom _) = Refl
 shiftKPushCoNom _ _ (RARep _) = Refl
 shiftKPushCoNom _ _ (RAPhant _ _) = Refl
+shiftKPushCoNom _ _ (RASizeOrd _) = Refl
+shiftKPushCoNom _ _ (RASizeSub _) = Refl
 
 -- | A substitution moves into 'kpushCoNom'.
 substKPushCoNom :: foreach (c :: Nat) (s :: Repl) (acc :: Co) (ko :: RArg) -> substRArg c s (kpushCoNom acc ko) :~: kpushCoNom (substCo c s acc) (substRArg c s ko)
 substKPushCoNom _ _ _ (RANom _) = Refl
 substKPushCoNom _ _ _ (RARep _) = Refl
 substKPushCoNom _ _ _ (RAPhant _ _) = Refl
+substKPushCoNom _ _ _ (RASizeOrd _) = Refl
+substKPushCoNom _ _ _ (RASizeSub _) = Refl
 
 -- | A shift moves into 'kpushCoRep'.
 shiftKPushCoRep :: foreach (c :: Nat) (acc :: Co) (ko :: RArg) -> shiftRArg c (kpushCoRep acc ko) :~: kpushCoRep (shiftCo c acc) (shiftRArg c ko)
 shiftKPushCoRep _ _ (RANom _) = Refl
 shiftKPushCoRep _ _ (RARep _) = Refl
 shiftKPushCoRep _ _ (RAPhant _ _) = Refl
+shiftKPushCoRep _ _ (RASizeOrd _) = Refl
+shiftKPushCoRep _ _ (RASizeSub _) = Refl
 
 -- | A substitution moves into 'kpushCoRep'.
 substKPushCoRep :: foreach (c :: Nat) (s :: Repl) (acc :: Co) (ko :: RArg) -> substRArg c s (kpushCoRep acc ko) :~: kpushCoRep (substCo c s acc) (substRArg c s ko)
 substKPushCoRep _ _ _ (RANom _) = Refl
 substKPushCoRep _ _ _ (RARep _) = Refl
 substKPushCoRep _ _ _ (RAPhant _ _) = Refl
+substKPushCoRep _ _ _ (RASizeOrd _) = Refl
+substKPushCoRep _ _ _ (RASizeSub _) = Refl
+
+-- | A shift moves into 'kpushCoSizeOrd'.
+shiftKPushCoSizeOrd :: foreach (c :: Nat) (acc :: Co) (ko :: RArg) -> shiftRArg c (kpushCoSizeOrd acc ko) :~: kpushCoSizeOrd (shiftCo c acc) (shiftRArg c ko)
+shiftKPushCoSizeOrd _ _ (RANom _) = Refl
+shiftKPushCoSizeOrd _ _ (RARep _) = Refl
+shiftKPushCoSizeOrd _ _ (RAPhant _ _) = Refl
+shiftKPushCoSizeOrd _ _ (RASizeOrd _) = Refl
+shiftKPushCoSizeOrd _ _ (RASizeSub _) = Refl
+
+-- | A substitution moves into 'kpushCoSizeOrd'.
+substKPushCoSizeOrd :: foreach (c :: Nat) (s :: Repl) (acc :: Co) (ko :: RArg) -> substRArg c s (kpushCoSizeOrd acc ko) :~: kpushCoSizeOrd (substCo c s acc) (substRArg c s ko)
+substKPushCoSizeOrd _ _ _ (RANom _) = Refl
+substKPushCoSizeOrd _ _ _ (RARep _) = Refl
+substKPushCoSizeOrd _ _ _ (RAPhant _ _) = Refl
+substKPushCoSizeOrd _ _ _ (RASizeOrd _) = Refl
+substKPushCoSizeOrd _ _ _ (RASizeSub _) = Refl
 
 -- | A shift moves into 'kpushNextEq'.
 shiftKPushNextEq :: foreach (c :: Nat) (acc :: Co) (ko :: RArg) -> shiftCo c (kpushNextEq acc ko) :~: kpushNextEq (shiftCo c acc) (shiftRArg c ko)
 shiftKPushNextEq _ _ (RANom _) = Refl
 shiftKPushNextEq _ _ (RARep _) = Refl
 shiftKPushNextEq _ _ (RAPhant _ _) = Refl
+shiftKPushNextEq _ _ (RASizeOrd _) = Refl
+shiftKPushNextEq _ _ (RASizeSub _) = Refl
 
 -- | A substitution moves into 'kpushNextEq'.
 substKPushNextEq :: foreach (c :: Nat) (s :: Repl) (acc :: Co) (ko :: RArg) -> substCo c s (kpushNextEq acc ko) :~: kpushNextEq (substCo c s acc) (substRArg c s ko)
 substKPushNextEq _ _ _ (RANom _) = Refl
 substKPushNextEq _ _ _ (RARep _) = Refl
 substKPushNextEq _ _ _ (RAPhant _ _) = Refl
+substKPushNextEq _ _ _ (RASizeOrd _) = Refl
+substKPushNextEq _ _ _ (RASizeSub _) = Refl
 
 -- | A shift moves into 'kpushXs'.
 shiftKPushXs ::
@@ -576,6 +678,8 @@ shiftKPushXs c (SEqR _ : slots) acc xs (_ : kos) es = shiftKPushXs c slots (CoCo
 shiftKPushXs _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushXs c (SPrimField _ : slots) acc xs kos (_ : es) = shiftKPushXs c slots acc xs kos es
 shiftKPushXs _ (SPrimField _ : _) _ _ _ [] = Refl
+shiftKPushXs c (SSizeOrd _ _ _ _ : slots) acc xs (_ : kos) es = shiftKPushXs c slots (CoSizeArrCod acc) xs kos es
+shiftKPushXs _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 shiftKPushXs c (SField _ _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> shiftKPushXs c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
 shiftKPushXs _ (SField _ _ : _) _ _ _ [] = Refl
@@ -608,6 +712,8 @@ substKPushXs c k0 e0 ur (SEqR _ : slots) acc xs (_ : kos) es = substKPushXs c k0
 substKPushXs _ _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushXs c k0 e0 ur (SPrimField _ : slots) acc xs kos (_ : es) = substKPushXs c k0 e0 ur slots acc xs kos es
 substKPushXs _ _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
+substKPushXs c k0 e0 ur (SSizeOrd _ _ _ _ : slots) acc xs (_ : kos) es = substKPushXs c k0 e0 ur slots (CoSizeArrCod acc) xs kos es
+substKPushXs _ _ _ _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 substKPushXs c k0 e0 ur (SField _ _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> substKPushXs c k0 e0 ur slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
 substKPushXs _ _ _ _ (SField _ _ : _) _ _ _ [] = Refl
@@ -636,6 +742,9 @@ shiftKPushKos c (SEqR _ : slots) acc xs (ko : kos) es = case shiftKPushCoRep c a
 shiftKPushKos _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushKos c (SPrimField _ : slots) acc xs kos (_ : es) = shiftKPushKos c slots acc xs kos es
 shiftKPushKos _ (SPrimField _ : _) _ _ _ [] = Refl
+shiftKPushKos c (SSizeOrd _ _ _ _ : slots) acc xs (ko : kos) es = case shiftKPushCoSizeOrd c acc ko of
+    Refl -> case shiftKPushKos c slots (CoSizeArrCod acc) xs kos es of Refl -> Refl
+shiftKPushKos _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 shiftKPushKos c (SField _ _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> shiftKPushKos c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
 shiftKPushKos _ (SField _ _ : _) _ _ _ [] = Refl
@@ -665,6 +774,9 @@ substKPushKos c k0 e0 (SEqR _ : slots) acc xs (ko : kos) es = case substKPushCoR
 substKPushKos _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushKos c k0 e0 (SPrimField _ : slots) acc xs kos (_ : es) = substKPushKos c k0 e0 slots acc xs kos es
 substKPushKos _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
+substKPushKos c k0 e0 (SSizeOrd _ _ _ _ : slots) acc xs (ko : kos) es = case substKPushCoSizeOrd c (cohEvidence k0 e0) acc ko of
+    Refl -> case substKPushKos c k0 e0 slots (CoSizeArrCod acc) xs kos es of Refl -> Refl
+substKPushKos _ _ _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 substKPushKos c k0 e0 (SField _ _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> substKPushKos c k0 e0 slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
 substKPushKos _ _ _ (SField _ _ : _) _ _ _ [] = Refl
@@ -691,6 +803,8 @@ shiftKPushEs c (SEqR _ : slots) acc xs (_ : kos) es = shiftKPushEs c slots (CoCo
 shiftKPushEs _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushEs c (SPrimField _ : slots) acc xs kos (_ : es) = case shiftKPushEs c slots acc xs kos es of Refl -> Refl
 shiftKPushEs _ (SPrimField _ : _) _ _ _ [] = Refl
+shiftKPushEs c (SSizeOrd _ _ _ _ : slots) acc xs (_ : kos) es = shiftKPushEs c slots (CoSizeArrCod acc) xs kos es
+shiftKPushEs _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 shiftKPushEs c (SField _ _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> case shiftKPushEs c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es of Refl -> Refl
 shiftKPushEs _ (SField _ _ : _) _ _ _ [] = Refl
@@ -718,6 +832,8 @@ substKPushEs c k0 e0 (SEqR _ : slots) acc xs (_ : kos) es = substKPushEs c k0 e0
 substKPushEs _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushEs c k0 e0 (SPrimField _ : slots) acc xs kos (_ : es) = case substKPushEs c k0 e0 slots acc xs kos es of Refl -> Refl
 substKPushEs _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
+substKPushEs c k0 e0 (SSizeOrd _ _ _ _ : slots) acc xs (_ : kos) es = substKPushEs c k0 e0 slots (CoSizeArrCod acc) xs kos es
+substKPushEs _ _ _ (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 substKPushEs c k0 e0 (SField _ _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> case substKPushEs c k0 e0 slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es of Refl -> Refl
 substKPushEs _ _ _ (SField _ _ : _) _ _ _ [] = Refl
@@ -837,6 +953,10 @@ shiftPushKosOrdR c (TagCo : ord) j rco xs k (RARep _ : kos) es kos0 es0 = case s
     Refl -> Refl
 shiftPushKosOrdR c (TagCo : ord) j rco xs k (RAPhant _ _ : kos) es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
+shiftPushKosOrdR c (TagCo : ord) j rco xs k (RASizeOrd _ : kos) es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushKosOrdR c (TagCo : ord) j rco xs k (RASizeSub _ : kos) es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
 shiftPushKosOrdR c (TagCo : ord) j rco xs k [] es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
 shiftPushKosOrdR c (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos es kos0 es0 of
@@ -864,6 +984,10 @@ substPushKosOrdR c s (TagCo : ord) j rco xs k (RANom _ : kos) es kos0 es0 = case
 substPushKosOrdR c s (TagCo : ord) j rco xs k (RARep _ : kos) es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
 substPushKosOrdR c s (TagCo : ord) j rco xs k (RAPhant _ _ : kos) es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagCo : ord) j rco xs k (RASizeOrd _ : kos) es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagCo : ord) j rco xs k (RASizeSub _ : kos) es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
 substPushKosOrdR c s (TagCo : ord) j rco xs k [] es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
@@ -893,8 +1017,10 @@ applyOrdSlotOrder (SEx (KCoFun _ _ _) : slots) f (x : xs) kos es = applyOrdSlotO
 applyOrdSlotOrder (SEx (KCoFun _ _ _) : _) _ [] _ _ = Refl
 applyOrdSlotOrder (SEq _ : slots) f xs (k : kos) es = applyOrdSlotOrder slots (applyEvidence f k) xs kos es
 applyOrdSlotOrder (SEqR _ : slots) f xs (k : kos) es = applyOrdSlotOrder slots (applyEvidence f k) xs kos es
+applyOrdSlotOrder (SSizeOrd _ _ _ _ : slots) f xs (k : kos) es = applyOrdSlotOrder slots (applyEvidence f k) xs kos es
 applyOrdSlotOrder (SEq _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SEqR _ : _) _ _ [] _ = Refl
+applyOrdSlotOrder (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SField _ _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f e) xs kos es
 applyOrdSlotOrder (SPrimField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 applyOrdSlotOrder (SField _ _ : _) _ _ _ [] = Refl
@@ -931,6 +1057,7 @@ pushXsOrdRSlotOrder (SEx (KCoFun _ _ _) : slots) j rco (_ : xs) k xs0 kos0 es0 =
 pushXsOrdRSlotOrder (SEx (KCoFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdRSlotOrder (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdRSlotOrder (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ (Succ k)) xs0 kos0 es0
+pushXsOrdRSlotOrder (SSizeOrd _ _ _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdRSlotOrder (SField _ _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdRSlotOrder (SPrimField _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0
 
@@ -948,9 +1075,13 @@ pushKosOrdRSlotOrder (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pus
     Refl -> Refl
 pushKosOrdRSlotOrder (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
+pushKosOrdRSlotOrder (SSizeOrd _ _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
 pushKosOrdRSlotOrder (SEq _ : slots) j rco xs k [] es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
 pushKosOrdRSlotOrder (SEqR _ : slots) j rco xs k [] es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SSizeOrd _ _ _ _ : slots) j rco xs k [] es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
 pushKosOrdRSlotOrder (SField _ _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
@@ -975,9 +1106,13 @@ pushEsOrdRSlotOrder (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = case push
     Refl -> Refl
 pushEsOrdRSlotOrder (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
+pushEsOrdRSlotOrder (SSizeOrd _ _ _ _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
 pushEsOrdRSlotOrder (SEq _ : slots) j rco xs k [] es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
 pushEsOrdRSlotOrder (SEqR _ : slots) j rco xs k [] es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SSizeOrd _ _ _ _ : slots) j rco xs k [] es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
 pushEsOrdRSlotOrder (SField _ _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
@@ -1461,9 +1596,18 @@ shiftInstSlotAtEnv c (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs (RANom ko 
 shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
 shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RARep _ : _) _ eq = case eq of {}
 shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RASizeOrd _ : _) _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RASizeSub _ : _) _ eq = case eq of {}
 shiftInstSlotAtEnv c (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
     shiftInstSlotAtEnv c slots k env xs kos es eq
 shiftInstSlotAtEnv _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv c (SSizeOrd _ _ l _ : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env l of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SSizeOrd _ _ _ r : _) (Succ Zero) env _ _ _ Refl = case shiftParamsDTy Zero c env r of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SSizeOrd _ _ _ _ : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
+    shiftInstSlotAtEnv c slots k env xs kos es eq
+shiftInstSlotAtEnv _ (SSizeOrd _ _ _ _ : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
 shiftInstSlotAtEnv c (SField _ f : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
 shiftInstSlotAtEnv c (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
@@ -1520,9 +1664,18 @@ substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs (
 substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
 substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RARep _ : _) _ eq = case eq of {}
 substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RASizeOrd _ : _) _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RASizeSub _ : _) _ eq = case eq of {}
 substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
     substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
 substInstSlotAtEnv _ _ _ _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SSizeOrd _ _ l _ : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SSizeOrd _ _ _ r : _) (Succ Zero) env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SSizeOrd _ _ _ _ : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
+    substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SSizeOrd _ _ _ _ : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
 substInstSlotAtEnv c k0 e0 ur (SField _ f : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
 substInstSlotAtEnv c k0 e0 ur (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
@@ -1550,6 +1703,8 @@ lamShift _ LVLamR = LVLamR
 lamShift _ LVTLam = LVTLam
 lamShift _ LVCoLam = LVCoLam
 lamShift _ LVCoLamR = LVCoLamR
+lamShift _ LVSizeOrdLam = LVSizeOrdLam
+lamShift _ LVSizeSubLam = LVSizeSubLam
 
 -- | A substitution keeps a lambda value.
 lamSubst :: foreach (c :: Nat) (s :: Repl) -> LamValue v -> LamValue (substE c s v)
@@ -1558,6 +1713,8 @@ lamSubst _ _ LVLamR = LVLamR
 lamSubst _ _ LVTLam = LVTLam
 lamSubst _ _ LVCoLam = LVCoLam
 lamSubst _ _ LVCoLamR = LVCoLamR
+lamSubst _ _ LVSizeOrdLam = LVSizeOrdLam
+lamSubst _ _ LVSizeSubLam = LVSizeSubLam
 
 -- | A shift keeps a function sub-multiplicity coercion.
 funSubMultShift :: foreach (c :: Nat) -> FunSubMult sc -> FunSubMult (shiftSubMultCo c sc)
@@ -1592,6 +1749,8 @@ shiftSlotMultsOk c q (SEqR (MkEqn _ _) : slots) env (SlotMultsEqR rest) =
             Refl -> SlotMultsEqR (shiftSlotMultsOk (Succ c) (shiftTy Zero q) slots (shiftArgs Zero env) rest)
 shiftSlotMultsOk c q (SPrimField _ : slots) env (SlotMultsPrim rest) =
     SlotMultsPrim (shiftSlotMultsOk c q slots env rest)
+shiftSlotMultsOk c q (SSizeOrd _ _ _ _ : slots) env (SlotMultsSizeOrd rest) =
+    SlotMultsSizeOrd (shiftSlotMultsOk c q slots env rest)
 shiftSlotMultsOk c q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
     case shiftParamsDTy Zero c env fieldPi of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) q of
@@ -1660,6 +1819,8 @@ substSlotMultsOk c k0 e0 ur q (SEqR (MkEqn _ _) : slots) env (SlotMultsEqR rest)
                         )
 substSlotMultsOk c k0 e0 ur q (SPrimField _ : slots) env (SlotMultsPrim rest) =
     SlotMultsPrim (substSlotMultsOk c k0 e0 ur q slots env rest)
+substSlotMultsOk c k0 e0 ur q (SSizeOrd _ _ _ _ : slots) env (SlotMultsSizeOrd rest) =
+    SlotMultsSizeOrd (substSlotMultsOk c k0 e0 ur q slots env rest)
 substSlotMultsOk c k0 e0 ur q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
     case substParamsDUTy Zero c k0 e0 ur env fieldPi of
         Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) q of
@@ -1858,3 +2019,35 @@ substObservedArms c k0 e0 w p arms ur =
                             Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
                                 Refl -> case substUnreflect c k0 e0 w ur of
                                     Refl -> Refl
+
+-- | Shifting commutes with instantiating a 'SubDelay' pointwise witness.
+shiftInstSizeSubDelay ::
+    foreach (c :: Nat) (pw :: SizeSubEv) (j :: Ty) (ev :: SizeOrdEv) ->
+    shiftSizeSub c (instSizeSubDelay pw j ev)
+        :~: instSizeSubDelay (shiftSizeSub (Succ (Succ c)) pw) (shiftTy c j) (shiftSizeOrd c ev)
+shiftInstSizeSubDelay c pw j ev =
+    case shiftInstSizeSub Zero c LEZero (sizeOrdRepl ev) (substSizeSub (Succ Zero) (shiftRepl Zero (typeRepl j)) pw) of
+        Refl -> case shiftInstSizeSub (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl j)) pw of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl j) of
+                Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect j) of
+                    Refl -> case shiftUnreflect c j of
+                        Refl -> Refl
+
+-- | Coherent substitution commutes with instantiating a 'SubDelay' pointwise witness.
+substInstSizeSubDelay ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (pw :: SizeSubEv) (j :: Ty) (ev :: SizeOrdEv) ->
+    unreflect (reflect e0) :~: e0 ->
+    substSizeSub c (cohEvidence k0 e0) (instSizeSubDelay pw j ev)
+        :~: instSizeSubDelay
+                (substSizeSub (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) pw)
+                (substTy c (cohEvidence k0 e0) j)
+                (substSizeOrd c (cohEvidence k0 e0) ev)
+substInstSizeSubDelay c k0 e0 pw j ev ur =
+    let s = cohEvidence k0 e0
+     in case substSubstSizeSub Zero c LEZero s (sizeOrdRepl ev) (substSizeSub (Succ Zero) (shiftRepl Zero (typeRepl j)) pw) of
+            Refl -> case substSubstSizeSub (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) (shiftRepl Zero (typeRepl j)) pw of
+                Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                    Refl -> case shiftSubstRepl Zero c LEZero s (typeRepl j) of
+                        Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect j) of
+                            Refl -> case substUnreflect c k0 e0 j ur of
+                                Refl -> Refl

@@ -22,6 +22,6 @@ wrong ::
         (TCon (Succ Zero))
 wrong =
     TyCast
-        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (RCSym (RCNew (LThere LHere) KArgsNil))
         (KCon (LThere LHere))

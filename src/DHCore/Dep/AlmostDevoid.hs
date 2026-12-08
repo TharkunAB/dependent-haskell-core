@@ -221,6 +221,24 @@ data DevoidCo m co where
     DCFix :: DevoidCo m ca -> DevoidCo (False : m) cb -> DevoidCo m (CoFix ca cb)
     DCLet :: DevoidCo m ca -> DevoidCo m ce -> DevoidCo (False : m) cb -> DevoidCo m (CoLet mp ca ce cb)
     DCAbsurd :: DevoidCo m r -> DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoAbsurd r c1 c2)
+    DCSizeUp :: DevoidCo m co -> DevoidCo m (CoSizeUp co)
+    DCSizeUpDom :: DevoidCo m co -> DevoidCo m (CoSizeUpDom co)
+    DCSizeMax :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeMax c1 c2)
+    DCSizeFin :: DevoidCo m co -> DevoidCo m (CoSizeFin co)
+    DCSizeFinDom :: DevoidCo m co -> DevoidCo m (CoSizeFinDom co)
+    DCSizeLt :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeLt s c1 c2)
+    DCSizeLe :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeLe s c1 c2)
+    DCSizeOrdL :: DevoidCo m co -> DevoidCo m (CoSizeOrdL co)
+    DCSizeOrdR :: DevoidCo m co -> DevoidCo m (CoSizeOrdR co)
+    DCSizeSub :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeSub c1 c2)
+    DCSizeSubL :: DevoidCo m co -> DevoidCo m (CoSizeSubL co)
+    DCSizeSubR :: DevoidCo m co -> DevoidCo m (CoSizeSubR co)
+    DCDelayed :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoDelayed s c1 c2)
+    DCDelayedSize :: DevoidRCo m rco -> DevoidCo m (CoDelayedSize rco)
+    DCDelayedFn :: DevoidRCo m rco -> DevoidCo m (CoDelayedFn rco)
+    DCSizeArr :: DevoidCo m c1 -> DevoidCo m c2 -> DevoidCo m (CoSizeArr c1 c2)
+    DCSizeArrDom :: DevoidRCo m rco -> DevoidCo m (CoSizeArrDom rco)
+    DCSizeArrCod :: DevoidCo m co -> DevoidCo m (CoSizeArrCod co)
 
 -- | 'DevoidCo' on each coercion of a list.
 type DevoidCos :: List Bool -> List Co -> Type
@@ -272,6 +290,8 @@ data DevoidRCo m rco where
     DRCRCoArrR :: DevoidRCo m rco -> DevoidRCo m (RCoRCoArrR rco)
     DRCRCoInst :: DevoidRCo m rco -> DevoidRCo m r2 -> DevoidRCo m (RCoRCoInst rco r2)
     DRCField :: DevoidRArgs m kos -> DevoidRCo m rco -> DevoidRCo m (RCoField j k xs kos es rco)
+    DRCSizeArr :: DevoidCo m c1 -> DevoidRCo m r2 -> DevoidRCo m (RCoSizeArr c1 r2)
+    DRCSizeArrCod :: DevoidRCo m rco -> DevoidRCo m (RCoSizeArrCod rco)
 
 -- | 'DevoidCo' / 'DevoidRCo' on one role-tagged argument.
 type DevoidRArg :: List Bool -> RArg -> Type
@@ -279,6 +299,8 @@ data DevoidRArg m rarg where
     DRANom :: DevoidCo m co -> DevoidRArg m (RANom co)
     DRARep :: DevoidRCo m rco -> DevoidRArg m (RARep rco)
     DRAPhant :: DevoidRArg m (RAPhant t1 t2)
+    DRASizeOrd :: DevoidRArg m (RASizeOrd ev)
+    DRASizeSub :: DevoidRArg m (RASizeSub ev)
 
 -- | 'DevoidRArg' on each argument of a list.
 type DevoidRArgs :: List Bool -> List RArg -> Type
@@ -360,6 +382,24 @@ devoidAllFalse m (CoCoLam e1 e2 cb) af = DCCoLam (devoidAllFalse m e1 af) (devoi
 devoidAllFalse m (CoFix ca cb) af = DCFix (devoidAllFalse m ca af) (devoidAllFalse (False : m) cb (AFCons af))
 devoidAllFalse m (CoLet _ ca ce cb) af = DCLet (devoidAllFalse m ca af) (devoidAllFalse m ce af) (devoidAllFalse (False : m) cb (AFCons af))
 devoidAllFalse m (CoAbsurd r c1 c2) af = DCAbsurd (devoidAllFalse m r af) (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeUp co) af = DCSizeUp (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeUpDom co) af = DCSizeUpDom (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeMax c1 c2) af = DCSizeMax (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeFin co) af = DCSizeFin (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeFinDom co) af = DCSizeFinDom (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeLt _ c1 c2) af = DCSizeLt (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeLe _ c1 c2) af = DCSizeLe (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeOrdL co) af = DCSizeOrdL (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeOrdR co) af = DCSizeOrdR (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeSub c1 c2) af = DCSizeSub (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeSubL co) af = DCSizeSubL (devoidAllFalse m co af)
+devoidAllFalse m (CoSizeSubR co) af = DCSizeSubR (devoidAllFalse m co af)
+devoidAllFalse m (CoDelayed _ c1 c2) af = DCDelayed (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoDelayedSize rco) af = DCDelayedSize (devoidRAllFalse m rco af)
+devoidAllFalse m (CoDelayedFn rco) af = DCDelayedFn (devoidRAllFalse m rco af)
+devoidAllFalse m (CoSizeArr c1 c2) af = DCSizeArr (devoidAllFalse m c1 af) (devoidAllFalse m c2 af)
+devoidAllFalse m (CoSizeArrDom rco) af = DCSizeArrDom (devoidRAllFalse m rco af)
+devoidAllFalse m (CoSizeArrCod co) af = DCSizeArrCod (devoidAllFalse m co af)
 
 -- | Every coercion list is devoid of an all-false mask.
 devoidCosAllFalse :: foreach (m :: List Bool) (cs :: List Co) -> AllFalseMask m -> DevoidCos m cs
@@ -411,12 +451,16 @@ devoidRAllFalse m (RCoRCoArrL rco) af = DRCRCoArrL (devoidRAllFalse m rco af)
 devoidRAllFalse m (RCoRCoArrR rco) af = DRCRCoArrR (devoidRAllFalse m rco af)
 devoidRAllFalse m (RCoRCoInst rco r2) af = DRCRCoInst (devoidRAllFalse m rco af) (devoidRAllFalse m r2 af)
 devoidRAllFalse m (RCoField _ _ _ kos _ rco) af = DRCField (devoidRArgsAllFalse m kos af) (devoidRAllFalse m rco af)
+devoidRAllFalse m (RCoSizeArr c1 r2) af = DRCSizeArr (devoidAllFalse m c1 af) (devoidRAllFalse m r2 af)
+devoidRAllFalse m (RCoSizeArrCod rco) af = DRCSizeArrCod (devoidRAllFalse m rco af)
 
 -- | Every role-tagged argument is devoid of an all-false mask.
 devoidRArgAllFalse :: foreach (m :: List Bool) (rarg :: RArg) -> AllFalseMask m -> DevoidRArg m rarg
 devoidRArgAllFalse m (RANom co) af = DRANom (devoidAllFalse m co af)
 devoidRArgAllFalse m (RARep rco) af = DRARep (devoidRAllFalse m rco af)
 devoidRArgAllFalse _ (RAPhant _ _) _ = DRAPhant
+devoidRArgAllFalse _ (RASizeOrd _) _ = DRASizeOrd
+devoidRArgAllFalse _ (RASizeSub _) _ = DRASizeSub
 
 -- | Every role-tagged argument list is devoid of an all-false mask.
 devoidRArgsAllFalse :: foreach (m :: List Bool) (rargs :: List RArg) -> AllFalseMask m -> DevoidRArgs m rargs
@@ -532,6 +576,24 @@ devoidUnion m1 m2 (CoCoLam e1 e2 cb) (DCCoLam a1 b1 c1) (DCCoLam a2 b2 c2) = DCC
 devoidUnion m1 m2 (CoFix ca cb) (DCFix a1 b1) (DCFix a2 b2) = DCFix (devoidUnion m1 m2 ca a1 a2) (devoidUnion (False : m1) (False : m2) cb b1 b2)
 devoidUnion m1 m2 (CoLet _ ca ce cb) (DCLet a1 e1 b1) (DCLet a2 e2 b2) = DCLet (devoidUnion m1 m2 ca a1 a2) (devoidUnion m1 m2 ce e1 e2) (devoidUnion (False : m1) (False : m2) cb b1 b2)
 devoidUnion m1 m2 (CoAbsurd r c1 c2) (DCAbsurd r1 a1 b1) (DCAbsurd r2 a2 b2) = DCAbsurd (devoidUnion m1 m2 r r1 r2) (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeUp co) (DCSizeUp d1) (DCSizeUp d2) = DCSizeUp (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeUpDom co) (DCSizeUpDom d1) (DCSizeUpDom d2) = DCSizeUpDom (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeMax c1 c2) (DCSizeMax a1 b1) (DCSizeMax a2 b2) = DCSizeMax (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeFin co) (DCSizeFin d1) (DCSizeFin d2) = DCSizeFin (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeFinDom co) (DCSizeFinDom d1) (DCSizeFinDom d2) = DCSizeFinDom (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeLt _ c1 c2) (DCSizeLt a1 b1) (DCSizeLt a2 b2) = DCSizeLt (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeLe _ c1 c2) (DCSizeLe a1 b1) (DCSizeLe a2 b2) = DCSizeLe (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeOrdL co) (DCSizeOrdL d1) (DCSizeOrdL d2) = DCSizeOrdL (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeOrdR co) (DCSizeOrdR d1) (DCSizeOrdR d2) = DCSizeOrdR (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeSub c1 c2) (DCSizeSub a1 b1) (DCSizeSub a2 b2) = DCSizeSub (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeSubL co) (DCSizeSubL d1) (DCSizeSubL d2) = DCSizeSubL (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoSizeSubR co) (DCSizeSubR d1) (DCSizeSubR d2) = DCSizeSubR (devoidUnion m1 m2 co d1 d2)
+devoidUnion m1 m2 (CoDelayed _ c1 c2) (DCDelayed a1 b1) (DCDelayed a2 b2) = DCDelayed (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoDelayedSize rco) (DCDelayedSize d1) (DCDelayedSize d2) = DCDelayedSize (devoidRUnion m1 m2 rco d1 d2)
+devoidUnion m1 m2 (CoDelayedFn rco) (DCDelayedFn d1) (DCDelayedFn d2) = DCDelayedFn (devoidRUnion m1 m2 rco d1 d2)
+devoidUnion m1 m2 (CoSizeArr c1 c2) (DCSizeArr a1 b1) (DCSizeArr a2 b2) = DCSizeArr (devoidUnion m1 m2 c1 a1 a2) (devoidUnion m1 m2 c2 b1 b2)
+devoidUnion m1 m2 (CoSizeArrDom rco) (DCSizeArrDom d1) (DCSizeArrDom d2) = DCSizeArrDom (devoidRUnion m1 m2 rco d1 d2)
+devoidUnion m1 m2 (CoSizeArrCod co) (DCSizeArrCod d1) (DCSizeArrCod d2) = DCSizeArrCod (devoidUnion m1 m2 co d1 d2)
 
 -- | Combine two almost-devoid proofs on a coercion list.
 devoidCosUnion ::
@@ -604,6 +666,10 @@ devoidRUnion m1 m2 (RCoRCoInst rco r2) (DRCRCoInst d1a d1b) (DRCRCoInst d2a d2b)
     DRCRCoInst (devoidRUnion m1 m2 rco d1a d2a) (devoidRUnion m1 m2 r2 d1b d2b)
 devoidRUnion m1 m2 (RCoField _ _ _ kos _ rco) (DRCField k1 r1) (DRCField k2 r2) =
     DRCField (devoidRArgsUnion m1 m2 kos k1 k2) (devoidRUnion m1 m2 rco r1 r2)
+devoidRUnion m1 m2 (RCoSizeArr c1 r2) (DRCSizeArr a1 b1) (DRCSizeArr a2 b2) =
+    DRCSizeArr (devoidUnion m1 m2 c1 a1 a2) (devoidRUnion m1 m2 r2 b1 b2)
+devoidRUnion m1 m2 (RCoSizeArrCod rco) (DRCSizeArrCod d1) (DRCSizeArrCod d2) =
+    DRCSizeArrCod (devoidRUnion m1 m2 rco d1 d2)
 
 -- | Combine two almost-devoid proofs on a role-tagged argument.
 devoidRArgUnion ::
@@ -614,6 +680,8 @@ devoidRArgUnion ::
 devoidRArgUnion m1 m2 (RANom co) (DRANom d1) (DRANom d2) = DRANom (devoidUnion m1 m2 co d1 d2)
 devoidRArgUnion m1 m2 (RARep rco) (DRARep d1) (DRARep d2) = DRARep (devoidRUnion m1 m2 rco d1 d2)
 devoidRArgUnion _ _ (RAPhant _ _) DRAPhant DRAPhant = DRAPhant
+devoidRArgUnion _ _ (RASizeOrd _) DRASizeOrd DRASizeOrd = DRASizeOrd
+devoidRArgUnion _ _ (RASizeSub _) DRASizeSub DRASizeSub = DRASizeSub
 
 -- | Combine two almost-devoid proofs on a role-tagged argument list.
 devoidRArgsUnion ::
@@ -704,6 +772,24 @@ devoidShift c m (CoCoLam e1 e2 cb) (DCCoLam d1 d2 db) = DCCoLam (devoidShift c m
 devoidShift c m (CoFix ca cb) (DCFix da db) = DCFix (devoidShift c m ca da) (devoidShift (Succ c) (False : m) cb db)
 devoidShift c m (CoLet _ ca ce cb) (DCLet da de db) = DCLet (devoidShift c m ca da) (devoidShift c m ce de) (devoidShift (Succ c) (False : m) cb db)
 devoidShift c m (CoAbsurd r c1 c2) (DCAbsurd dr d1 d2) = DCAbsurd (devoidShift c m r dr) (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeUp co) (DCSizeUp d) = DCSizeUp (devoidShift c m co d)
+devoidShift c m (CoSizeUpDom co) (DCSizeUpDom d) = DCSizeUpDom (devoidShift c m co d)
+devoidShift c m (CoSizeMax c1 c2) (DCSizeMax d1 d2) = DCSizeMax (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeFin co) (DCSizeFin d) = DCSizeFin (devoidShift c m co d)
+devoidShift c m (CoSizeFinDom co) (DCSizeFinDom d) = DCSizeFinDom (devoidShift c m co d)
+devoidShift c m (CoSizeLt _ c1 c2) (DCSizeLt d1 d2) = DCSizeLt (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeLe _ c1 c2) (DCSizeLe d1 d2) = DCSizeLe (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeOrdL co) (DCSizeOrdL d) = DCSizeOrdL (devoidShift c m co d)
+devoidShift c m (CoSizeOrdR co) (DCSizeOrdR d) = DCSizeOrdR (devoidShift c m co d)
+devoidShift c m (CoSizeSub c1 c2) (DCSizeSub d1 d2) = DCSizeSub (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeSubL co) (DCSizeSubL d) = DCSizeSubL (devoidShift c m co d)
+devoidShift c m (CoSizeSubR co) (DCSizeSubR d) = DCSizeSubR (devoidShift c m co d)
+devoidShift c m (CoDelayed _ c1 c2) (DCDelayed d1 d2) = DCDelayed (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoDelayedSize rco) (DCDelayedSize d) = DCDelayedSize (devoidRShift c m rco d)
+devoidShift c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRShift c m rco d)
+devoidShift c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidShift c m c1 d1) (devoidShift c m c2 d2)
+devoidShift c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRShift c m rco d)
+devoidShift c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidShift c m co d)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMask'.
 devoidCosShift ::
@@ -765,6 +851,10 @@ devoidRShift c m (RCoRCoArrR rco) (DRCRCoArrR d) = DRCRCoArrR (devoidRShift c m 
 devoidRShift c m (RCoRCoInst rco r2) (DRCRCoInst d1 d2) = DRCRCoInst (devoidRShift c m rco d1) (devoidRShift c m r2 d2)
 devoidRShift c m (RCoField _ _ _ kos _ rco) (DRCField dkos drco) =
     DRCField (devoidRArgsShift c m kos dkos) (devoidRShift c m rco drco)
+devoidRShift c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
+    DRCSizeArr (devoidShift c m c1 d1) (devoidRShift c m r2 d2)
+devoidRShift c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
+    DRCSizeArrCod (devoidRShift c m rco d)
 
 -- | Shifting preserves 'DevoidRArg' with 'insertMask'.
 devoidRArgShift ::
@@ -774,6 +864,8 @@ devoidRArgShift ::
 devoidRArgShift c m (RANom co) (DRANom d) = DRANom (devoidShift c m co d)
 devoidRArgShift c m (RARep rco) (DRARep d) = DRARep (devoidRShift c m rco d)
 devoidRArgShift _ _ (RAPhant _ _) DRAPhant = DRAPhant
+devoidRArgShift _ _ (RASizeOrd _) DRASizeOrd = DRASizeOrd
+devoidRArgShift _ _ (RASizeSub _) DRASizeSub = DRASizeSub
 
 -- | Shifting preserves 'DevoidRArgs' with 'insertMask'.
 devoidRArgsShift ::
@@ -848,6 +940,24 @@ devoidShiftWith b c m (CoCoLam e1 e2 cb) (DCCoLam d1 d2 db) = DCCoLam (devoidShi
 devoidShiftWith b c m (CoFix ca cb) (DCFix da db) = DCFix (devoidShiftWith b c m ca da) (devoidShiftWith b (Succ c) (False : m) cb db)
 devoidShiftWith b c m (CoLet _ ca ce cb) (DCLet da de db) = DCLet (devoidShiftWith b c m ca da) (devoidShiftWith b c m ce de) (devoidShiftWith b (Succ c) (False : m) cb db)
 devoidShiftWith b c m (CoAbsurd r c1 c2) (DCAbsurd dr d1 d2) = DCAbsurd (devoidShiftWith b c m r dr) (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeUp co) (DCSizeUp d) = DCSizeUp (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeUpDom co) (DCSizeUpDom d) = DCSizeUpDom (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeMax c1 c2) (DCSizeMax d1 d2) = DCSizeMax (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeFin co) (DCSizeFin d) = DCSizeFin (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeFinDom co) (DCSizeFinDom d) = DCSizeFinDom (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeLt _ c1 c2) (DCSizeLt d1 d2) = DCSizeLt (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeLe _ c1 c2) (DCSizeLe d1 d2) = DCSizeLe (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeOrdL co) (DCSizeOrdL d) = DCSizeOrdL (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeOrdR co) (DCSizeOrdR d) = DCSizeOrdR (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeSub c1 c2) (DCSizeSub d1 d2) = DCSizeSub (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeSubL co) (DCSizeSubL d) = DCSizeSubL (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoSizeSubR co) (DCSizeSubR d) = DCSizeSubR (devoidShiftWith b c m co d)
+devoidShiftWith b c m (CoDelayed _ c1 c2) (DCDelayed d1 d2) = DCDelayed (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoDelayedSize rco) (DCDelayedSize d) = DCDelayedSize (devoidRShiftWith b c m rco d)
+devoidShiftWith b c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRShiftWith b c m rco d)
+devoidShiftWith b c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidShiftWith b c m c1 d1) (devoidShiftWith b c m c2 d2)
+devoidShiftWith b c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRShiftWith b c m rco d)
+devoidShiftWith b c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidShiftWith b c m co d)
 
 -- | Shifting preserves 'DevoidCos' with 'insertMaskWith'.
 devoidCosShiftWith ::
@@ -910,6 +1020,10 @@ devoidRShiftWith b c m (RCoRCoArrR rco) (DRCRCoArrR d) = DRCRCoArrR (devoidRShif
 devoidRShiftWith b c m (RCoRCoInst rco r2) (DRCRCoInst d1 d2) = DRCRCoInst (devoidRShiftWith b c m rco d1) (devoidRShiftWith b c m r2 d2)
 devoidRShiftWith b c m (RCoField _ _ _ kos _ rco) (DRCField dkos drco) =
     DRCField (devoidRArgsShiftWith b c m kos dkos) (devoidRShiftWith b c m rco drco)
+devoidRShiftWith b c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
+    DRCSizeArr (devoidShiftWith b c m c1 d1) (devoidRShiftWith b c m r2 d2)
+devoidRShiftWith b c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
+    DRCSizeArrCod (devoidRShiftWith b c m rco d)
 
 -- | Shifting preserves 'DevoidRArg' with 'insertMaskWith'.
 devoidRArgShiftWith ::
@@ -919,6 +1033,8 @@ devoidRArgShiftWith ::
 devoidRArgShiftWith b c m (RANom co) (DRANom d) = DRANom (devoidShiftWith b c m co d)
 devoidRArgShiftWith b c m (RARep rco) (DRARep d) = DRARep (devoidRShiftWith b c m rco d)
 devoidRArgShiftWith _ _ _ (RAPhant _ _) DRAPhant = DRAPhant
+devoidRArgShiftWith _ _ _ (RASizeOrd _) DRASizeOrd = DRASizeOrd
+devoidRArgShiftWith _ _ _ (RASizeSub _) DRASizeSub = DRASizeSub
 
 -- | Shifting preserves 'DevoidRArgs' with 'insertMaskWith'.
 devoidRArgsShiftWith ::
@@ -994,6 +1110,24 @@ devoidUnshift c m (CoCoLam e1 e2 cb) (DCCoLam d1 d2 db) = DCCoLam (devoidUnshift
 devoidUnshift c m (CoFix ca cb) (DCFix da db) = DCFix (devoidUnshift c m ca da) (devoidUnshift (Succ c) (False : m) cb db)
 devoidUnshift c m (CoLet _ ca ce cb) (DCLet da de db) = DCLet (devoidUnshift c m ca da) (devoidUnshift c m ce de) (devoidUnshift (Succ c) (False : m) cb db)
 devoidUnshift c m (CoAbsurd r c1 c2) (DCAbsurd dr d1 d2) = DCAbsurd (devoidUnshift c m r dr) (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeUp co) (DCSizeUp d) = DCSizeUp (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeUpDom co) (DCSizeUpDom d) = DCSizeUpDom (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeMax c1 c2) (DCSizeMax d1 d2) = DCSizeMax (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeFin co) (DCSizeFin d) = DCSizeFin (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeFinDom co) (DCSizeFinDom d) = DCSizeFinDom (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeLt _ c1 c2) (DCSizeLt d1 d2) = DCSizeLt (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeLe _ c1 c2) (DCSizeLe d1 d2) = DCSizeLe (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeOrdL co) (DCSizeOrdL d) = DCSizeOrdL (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeOrdR co) (DCSizeOrdR d) = DCSizeOrdR (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeSub c1 c2) (DCSizeSub d1 d2) = DCSizeSub (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeSubL co) (DCSizeSubL d) = DCSizeSubL (devoidUnshift c m co d)
+devoidUnshift c m (CoSizeSubR co) (DCSizeSubR d) = DCSizeSubR (devoidUnshift c m co d)
+devoidUnshift c m (CoDelayed _ c1 c2) (DCDelayed d1 d2) = DCDelayed (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoDelayedSize rco) (DCDelayedSize d) = DCDelayedSize (devoidRUnshift c m rco d)
+devoidUnshift c m (CoDelayedFn rco) (DCDelayedFn d) = DCDelayedFn (devoidRUnshift c m rco d)
+devoidUnshift c m (CoSizeArr c1 c2) (DCSizeArr d1 d2) = DCSizeArr (devoidUnshift c m c1 d1) (devoidUnshift c m c2 d2)
+devoidUnshift c m (CoSizeArrDom rco) (DCSizeArrDom d) = DCSizeArrDom (devoidRUnshift c m rco d)
+devoidUnshift c m (CoSizeArrCod co) (DCSizeArrCod d) = DCSizeArrCod (devoidUnshift c m co d)
 
 -- | Strengthening reverses 'devoidCosShift'.
 devoidCosUnshift ::
@@ -1056,6 +1190,10 @@ devoidRUnshift c m (RCoRCoArrR rco) (DRCRCoArrR d) = DRCRCoArrR (devoidRUnshift 
 devoidRUnshift c m (RCoRCoInst rco r2) (DRCRCoInst d1 d2) = DRCRCoInst (devoidRUnshift c m rco d1) (devoidRUnshift c m r2 d2)
 devoidRUnshift c m (RCoField _ _ _ kos _ rco) (DRCField dkos drco) =
     DRCField (devoidRArgsUnshift c m kos dkos) (devoidRUnshift c m rco drco)
+devoidRUnshift c m (RCoSizeArr c1 r2) (DRCSizeArr d1 d2) =
+    DRCSizeArr (devoidUnshift c m c1 d1) (devoidRUnshift c m r2 d2)
+devoidRUnshift c m (RCoSizeArrCod rco) (DRCSizeArrCod d) =
+    DRCSizeArrCod (devoidRUnshift c m rco d)
 
 -- | Strengthening reverses 'devoidRArgShift'.
 devoidRArgUnshift ::
@@ -1065,6 +1203,8 @@ devoidRArgUnshift ::
 devoidRArgUnshift c m (RANom co) (DRANom d) = DRANom (devoidUnshift c m co d)
 devoidRArgUnshift c m (RARep rco) (DRARep d) = DRARep (devoidRUnshift c m rco d)
 devoidRArgUnshift _ _ (RAPhant _ _) DRAPhant = DRAPhant
+devoidRArgUnshift _ _ (RASizeOrd _) DRASizeOrd = DRASizeOrd
+devoidRArgUnshift _ _ (RASizeSub _) DRASizeSub = DRASizeSub
 
 -- | Strengthening reverses 'devoidRArgsShift'.
 devoidRArgsUnshift ::
@@ -1080,12 +1220,16 @@ replCoShift :: foreach (c :: Nat) (s :: Repl) -> replCo (shiftRepl c s) :~: shif
 replCoShift _ (Repl _ (RANom _) _) = Refl
 replCoShift _ (Repl _ (RARep _) _) = Refl
 replCoShift _ (Repl _ (RAPhant _ _) _) = Refl
+replCoShift _ (Repl _ (RASizeOrd _) _) = Refl
+replCoShift _ (Repl _ (RASizeSub _) _) = Refl
 
 -- | 'replRCo' commutes with 'shiftRepl'.
 replRCoShift :: foreach (c :: Nat) (s :: Repl) -> replRCo (shiftRepl c s) :~: shiftRCo c (replRCo s)
 replRCoShift _ (Repl _ (RANom _) _) = Refl
 replRCoShift _ (Repl _ (RARep _) _) = Refl
 replRCoShift _ (Repl _ (RAPhant _ _) _) = Refl
+replRCoShift _ (Repl _ (RASizeOrd _) _) = Refl
+replRCoShift _ (Repl _ (RASizeSub _) _) = Refl
 
 -- | Lookup in a 'deleteMask'-shrunk mask agrees with the pre-thickening lookup.
 lookupDeleteMaskThick ::
@@ -1343,6 +1487,30 @@ devoidSubst c m s (CoLet _ ca ce cb) adCo adRCo (DCLet da de db) = case replCoSh
                 )
 devoidSubst c m s (CoAbsurd r c1 c2) adCo adRCo (DCAbsurd dr d1 d2) =
     DCAbsurd (devoidSubst c m s r adCo adRCo dr) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeUp co) adCo adRCo (DCSizeUp d) = DCSizeUp (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeUpDom co) adCo adRCo (DCSizeUpDom d) = DCSizeUpDom (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeMax c1 c2) adCo adRCo (DCSizeMax d1 d2) =
+    DCSizeMax (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeFin co) adCo adRCo (DCSizeFin d) = DCSizeFin (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeFinDom co) adCo adRCo (DCSizeFinDom d) = DCSizeFinDom (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeLt _ c1 c2) adCo adRCo (DCSizeLt d1 d2) =
+    DCSizeLt (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeLe _ c1 c2) adCo adRCo (DCSizeLe d1 d2) =
+    DCSizeLe (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeOrdL co) adCo adRCo (DCSizeOrdL d) = DCSizeOrdL (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeOrdR co) adCo adRCo (DCSizeOrdR d) = DCSizeOrdR (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeSub c1 c2) adCo adRCo (DCSizeSub d1 d2) =
+    DCSizeSub (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeSubL co) adCo adRCo (DCSizeSubL d) = DCSizeSubL (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoSizeSubR co) adCo adRCo (DCSizeSubR d) = DCSizeSubR (devoidSubst c m s co adCo adRCo d)
+devoidSubst c m s (CoDelayed _ c1 c2) adCo adRCo (DCDelayed d1 d2) =
+    DCDelayed (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoDelayedSize rco) adCo adRCo (DCDelayedSize d) = DCDelayedSize (devoidRSubst c m s rco adCo adRCo d)
+devoidSubst c m s (CoDelayedFn rco) adCo adRCo (DCDelayedFn d) = DCDelayedFn (devoidRSubst c m s rco adCo adRCo d)
+devoidSubst c m s (CoSizeArr c1 c2) adCo adRCo (DCSizeArr d1 d2) =
+    DCSizeArr (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
+devoidSubst c m s (CoSizeArrDom rco) adCo adRCo (DCSizeArrDom d) = DCSizeArrDom (devoidRSubst c m s rco adCo adRCo d)
+devoidSubst c m s (CoSizeArrCod co) adCo adRCo (DCSizeArrCod d) = DCSizeArrCod (devoidSubst c m s co adCo adRCo d)
 
 -- | Substitution preserves 'DevoidCos'.
 devoidCosSubst ::
@@ -1494,6 +1662,10 @@ devoidRSubst c m s (RCoRCoInst rco r2) adCo adRCo (DRCRCoInst d1 d2) =
     DRCRCoInst (devoidRSubst c m s rco adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
 devoidRSubst c m s (RCoField _ _ _ kos _ rco) adCo adRCo (DRCField dkos drco) =
     DRCField (devoidRArgsSubst c m s kos adCo adRCo dkos) (devoidRSubst c m s rco adCo adRCo drco)
+devoidRSubst c m s (RCoSizeArr c1 r2) adCo adRCo (DRCSizeArr d1 d2) =
+    DRCSizeArr (devoidSubst c m s c1 adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
+devoidRSubst c m s (RCoSizeArrCod rco) adCo adRCo (DRCSizeArrCod d) =
+    DRCSizeArrCod (devoidRSubst c m s rco adCo adRCo d)
 
 -- | Substitution preserves 'DevoidRArg'.
 devoidRArgSubst ::
@@ -1505,6 +1677,8 @@ devoidRArgSubst ::
 devoidRArgSubst c m s (RANom co) adCo adRCo (DRANom d) = DRANom (devoidSubst c m s co adCo adRCo d)
 devoidRArgSubst c m s (RARep rco) adCo adRCo (DRARep d) = DRARep (devoidRSubst c m s rco adCo adRCo d)
 devoidRArgSubst _ _ _ (RAPhant _ _) _ _ DRAPhant = DRAPhant
+devoidRArgSubst _ _ _ (RASizeOrd _) _ _ DRASizeOrd = DRASizeOrd
+devoidRArgSubst _ _ _ (RASizeSub _) _ _ DRASizeSub = DRASizeSub
 
 -- | Substitution preserves 'DevoidRArgs'.
 devoidRArgsSubst ::
@@ -1582,6 +1756,24 @@ devoidDec m (CoCoLam e1 e2 cb) = devoidDec m e1 >>=? \d1 -> devoidDec m e2 >>=? 
 devoidDec m (CoFix ca cb) = devoidDec m ca >>=? \da -> devoidDec (False : m) cb >>=? \db -> Just (DCFix da db)
 devoidDec m (CoLet _ ca ce cb) = devoidDec m ca >>=? \da -> devoidDec m ce >>=? \de -> devoidDec (False : m) cb >>=? \db -> Just (DCLet da de db)
 devoidDec m (CoAbsurd r c1 c2) = devoidDec m r >>=? \dr -> devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCAbsurd dr d1 d2)
+devoidDec m (CoSizeUp co) = devoidDec m co >>=? \d -> Just (DCSizeUp d)
+devoidDec m (CoSizeUpDom co) = devoidDec m co >>=? \d -> Just (DCSizeUpDom d)
+devoidDec m (CoSizeMax c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeMax d1 d2)
+devoidDec m (CoSizeFin co) = devoidDec m co >>=? \d -> Just (DCSizeFin d)
+devoidDec m (CoSizeFinDom co) = devoidDec m co >>=? \d -> Just (DCSizeFinDom d)
+devoidDec m (CoSizeLt _ c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeLt d1 d2)
+devoidDec m (CoSizeLe _ c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeLe d1 d2)
+devoidDec m (CoSizeOrdL co) = devoidDec m co >>=? \d -> Just (DCSizeOrdL d)
+devoidDec m (CoSizeOrdR co) = devoidDec m co >>=? \d -> Just (DCSizeOrdR d)
+devoidDec m (CoSizeSub c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeSub d1 d2)
+devoidDec m (CoSizeSubL co) = devoidDec m co >>=? \d -> Just (DCSizeSubL d)
+devoidDec m (CoSizeSubR co) = devoidDec m co >>=? \d -> Just (DCSizeSubR d)
+devoidDec m (CoDelayed _ c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCDelayed d1 d2)
+devoidDec m (CoDelayedSize rco) = devoidRDec m rco >>=? \d -> Just (DCDelayedSize d)
+devoidDec m (CoDelayedFn rco) = devoidRDec m rco >>=? \d -> Just (DCDelayedFn d)
+devoidDec m (CoSizeArr c1 c2) = devoidDec m c1 >>=? \d1 -> devoidDec m c2 >>=? \d2 -> Just (DCSizeArr d1 d2)
+devoidDec m (CoSizeArrDom rco) = devoidRDec m rco >>=? \d -> Just (DCSizeArrDom d)
+devoidDec m (CoSizeArrCod co) = devoidDec m co >>=? \d -> Just (DCSizeArrCod d)
 
 -- | Decide 'DevoidCos' on a list of nominal coercions.
 devoidCosDec :: foreach (m :: List Bool) (cs :: List Co) -> Maybe (DevoidCos m cs)
@@ -1633,12 +1825,16 @@ devoidRDec m (RCoRCoArrL rco) = devoidRDec m rco >>=? \d -> Just (DRCRCoArrL d)
 devoidRDec m (RCoRCoArrR rco) = devoidRDec m rco >>=? \d -> Just (DRCRCoArrR d)
 devoidRDec m (RCoRCoInst rco r2) = devoidRDec m rco >>=? \d1 -> devoidRDec m r2 >>=? \d2 -> Just (DRCRCoInst d1 d2)
 devoidRDec m (RCoField _ _ _ kos _ rco) = devoidRArgsDec m kos >>=? \dkos -> devoidRDec m rco >>=? \drco -> Just (DRCField dkos drco)
+devoidRDec m (RCoSizeArr c1 r2) = devoidDec m c1 >>=? \d1 -> devoidRDec m r2 >>=? \d2 -> Just (DRCSizeArr d1 d2)
+devoidRDec m (RCoSizeArrCod rco) = devoidRDec m rco >>=? \d -> Just (DRCSizeArrCod d)
 
 -- | Decide 'DevoidRArg' on a role-tagged argument.
 devoidRArgDec :: foreach (m :: List Bool) (rarg :: RArg) -> Maybe (DevoidRArg m rarg)
 devoidRArgDec m (RANom co) = devoidDec m co >>=? \d -> Just (DRANom d)
 devoidRArgDec m (RARep rco) = devoidRDec m rco >>=? \d -> Just (DRARep d)
 devoidRArgDec _ (RAPhant _ _) = Just DRAPhant
+devoidRArgDec _ (RASizeOrd _) = Just DRASizeOrd
+devoidRArgDec _ (RASizeSub _) = Just DRASizeSub
 
 -- | Decide 'DevoidRArgs' on a role-tagged argument list.
 devoidRArgsDec :: foreach (m :: List Bool) (rargs :: List RArg) -> Maybe (DevoidRArgs m rargs)

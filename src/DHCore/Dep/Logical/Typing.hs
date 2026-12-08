@@ -21,6 +21,7 @@ module DHCore.Dep.Logical.Typing (
     LogicalWfCtx (..),
 
     -- * Stratified logical kinding
+    logicalDecl (..),
     LogicalWfIdxKind (..),
     LogicalKind (..),
     LogicalKArgs (..),
@@ -64,6 +65,7 @@ import DHCore.Dep.Sig (
     Slot (..),
     declParams (..),
     galtTy (..),
+    lookupAlgInd (..),
     lookupVal (..),
     rigidDecl (..),
     slotOrder (..),
@@ -232,6 +234,13 @@ data LogicalWfIdxKind sig g k where
     LWIKPrim :: LogicalWfIdxKind sig g (KTy (TPrim p))
     LWIKTy :: LogicalKind sig g L0 a KType -> LogicalWfIdxKind sig g (KTy a)
 
+-- | True for inductive datatypes and newtypes allowed in the Slice 10a logical fragment.
+logicalDecl :: Decl -> Bool
+logicalDecl (MkDecl _ _) = True
+logicalDecl (MkNewDecl _ _) = True
+logicalDecl (MkCoDecl _ _) = False
+logicalDecl (MkFamilyDecl _ _ _) = False
+
 -- | Stratified logical kinding judgment. See Note [Universe stratification and Godel's incompleteness boundary].
 type LogicalKind :: Sig -> List Entry -> Level -> Ty -> Kind -> Type
 data LogicalKind sig g lvl t k where
@@ -276,7 +285,7 @@ data LogicalKind sig g lvl t k where
         LogicalKind sig (ECoerR t1 t2 : g) lvl b KType ->
         LogicalKind sig g lvl (TCoArrR t1 t2 b) KType
     LKConApp ::
-        (rigidDecl decl ~ True) =>
+        (logicalDecl decl ~ True) =>
         Is d ->
         Is ts ->
         Lookup sig d decl ->
@@ -574,6 +583,13 @@ logicalKArgsToKArgs sig (LKArgsType kt rest) =
 logicalKArgsToKArgs sig (LKArgsIdx ki rest) =
     KArgsCons ki (logicalKArgsToKArgs sig rest)
 
+-- | Every 'logicalDecl' declaration is rigid.
+logicalDeclRigid :: foreach (decl :: Decl) -> logicalDecl decl :~: True -> rigidDecl decl :~: True
+logicalDeclRigid (MkDecl _ _) Refl = Refl
+logicalDeclRigid (MkNewDecl _ _) Refl = Refl
+logicalDeclRigid (MkCoDecl _ _) eq = case eq of {}
+logicalDeclRigid (MkFamilyDecl _ _ _) eq = case eq of {}
+
 -- | Embed stratified logical kinding into kernel 'HasKind'.
 logicalToHasKind ::
     foreach (sig :: Sig) ->
@@ -591,7 +607,8 @@ logicalToHasKind sig (LKAllType km kb) = KAll km WfKType (logicalToHasKind sig k
 logicalToHasKind sig (LKCoArr k1 k2 kb) = KCoArr k1 k2 (logicalToHasKind sig kb)
 logicalToHasKind sig (LKCoArrR k1 k2 kb) = KCoArrR k1 k2 (logicalToHasKind sig kb)
 logicalToHasKind sig (LKConApp (Is d) (Is ts) ld lka) = case lookupVal sig ld of
-    Is decl -> kArgsToKind d ts (declParams decl) Refl ld (logicalKArgsToKArgs sig lka)
+    Is decl -> case logicalDeclRigid decl Refl of
+        Refl -> kArgsToKind d ts (declParams decl) Refl ld (logicalKArgsToKArgs sig lka)
 logicalToHasKind sig (LK0To1 k) = logicalToHasKind sig k
 
 -- | Embed a logical runtime result witness into kernel 'RuntimeType'.
@@ -673,15 +690,15 @@ logicalToHasType sig (LTyCast de dco kt) = TyCast (logicalToHasType sig de) dco 
 logicalToHasType sig (LTyCastRPrim de drco) = TyCastRPrim (logicalToHasType sig de) drco
 logicalToHasType sig (LTyCastR de drco kt) = TyCastR (logicalToHasType sig de) drco (logicalToHasKind sig kt)
 logicalToHasType sig (LTyCon ld lc lka lsok) =
-    TyCon ld lc (logicalKArgsToKArgs sig lka) (logicalToSlotsOk sig lsok)
+    TyCon (lookupAlgInd ld) lc (logicalKArgsToKArgs sig lka) (logicalToSlotsOk sig lsok)
 logicalToHasType sig (LTyCaseMatch de lr dm du) =
     TyCaseMatch (logicalToHasType sig de) (logicalToRuntimeType sig lr) (logicalToHasType sig dm) (logicalToHasType sig du)
 logicalToHasType sig (LTyCaseLit de lr vk lbs def) =
     TyCaseLit (logicalToHasType sig de) (logicalToRuntimeType sig lr) vk (logicalToLitBranches sig lbs) (logicalToHasType sig def)
 logicalToHasType sig (LTyCase kq de ld lka lr lalts) =
-    TyCase kq (logicalToHasType sig de) ld (logicalKArgsToKArgs sig lka) (logicalToRuntimeType sig lr) (logicalToAltsOk sig lalts)
+    TyCase kq (logicalToHasType sig de) (lookupAlgInd ld) (logicalKArgsToKArgs sig lka) (logicalToRuntimeType sig lr) (logicalToAltsOk sig lalts)
 logicalToHasType sig (LTyCaseR kq de ki dco ld lka kr lalts) =
-    TyCaseR kq (logicalToHasType sig de) ki dco ld (logicalKArgsToKArgs sig lka) (logicalToHasKind sig kr) (logicalToAltsROk sig lalts)
+    TyCaseR kq (logicalToHasType sig de) ki dco (lookupAlgInd ld) (logicalKArgsToKArgs sig lka) (logicalToHasKind sig kr) (logicalToAltsROk sig lalts)
 logicalToHasType sig (LTyLet kmp ka de db fr li) =
     TyLet kmp (logicalToHasKind sig ka) (logicalToHasType sig de) (logicalToHasType sig db) fr li
 logicalToHasType sig (LTyAbsurd dco ap kr) = TyAbsurd dco ap (logicalToHasKind sig kr)

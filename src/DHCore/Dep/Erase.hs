@@ -62,6 +62,8 @@ module DHCore.Dep.Erase (
     eraseInstTyE (..),
     eraseInstTmE (..),
     eraseInstCoE (..),
+    eraseInstSizeOrdE (..),
+    eraseInstSizeSubE (..),
     eraseAdjustLamBody (..),
     eraseAdjustTLamBody (..),
     eraseAdjustFixBody (..),
@@ -175,6 +177,7 @@ repTag WordRep = Succ Zero
 repTag FloatRep = Succ (Succ Zero)
 repTag DoubleRep = Succ (Succ (Succ Zero))
 repTag BoxedUnliftedRep = Succ (Succ (Succ (Succ Zero)))
+repTag ZeroBitRep = Succ (Succ (Succ (Succ (Succ Zero))))
 
 -- | The erasure of a kind. 'KTy' wraps its type in 'UNom' so representational reduction stays nominal inside kinds.
 eraseKind :: Kind -> U
@@ -220,6 +223,18 @@ eraseTy TMultiplicity = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (S
 eraseTy TMultOne = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero []
 eraseTy TMultMany = UNode (Succ (Succ (Succ Zero))) Zero []
 eraseTy (TMultMul p q) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) Zero [UNom (eraseTy p), UNom (eraseTy q)]
+eraseTy TSize = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) Zero []
+eraseTy TExtSize = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))) Zero []
+eraseTy TSize0 = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) Zero []
+eraseTy (TSizeUp i) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) Zero [UNom (eraseTy i)]
+eraseTy (TSizeMax i j) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))) Zero [UNom (eraseTy i), UNom (eraseTy j)]
+eraseTy (TSizeFin i) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))) Zero [UNom (eraseTy i)]
+eraseTy TSizeInfty = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))) Zero []
+eraseTy (TSizeLt s i j) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))) (sizeSortTag s) [UNom (eraseTy i), UNom (eraseTy j)]
+eraseTy (TSizeLe s i j) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))) (sizeSortTag s) [UNom (eraseTy i), UNom (eraseTy j)]
+eraseTy (TSizeSub a b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))) Zero [UNom (eraseTy a), UNom (eraseTy b)]
+eraseTy (TDelayed s i f) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))) (sizeSortTag s) [UNom (eraseTy i), UNom (eraseTy f)]
+eraseTy (TSizeArr p b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))) Zero [UNom (eraseTy p), eraseTy b]
 eraseTy (TVar x) = UVar x
 eraseTy (TArr tm m pi a b) = UNode (Succ Zero) (termModeTag tm) [UVisibility VisibleClass, UNom (eraseTy m), UNom (eraseTy pi), eraseTy a, UBind (shiftU Zero (eraseTy b))]
 eraseTy (TAll tm m k b) = UNode (Succ (Succ Zero)) (termModeTag tm) [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)]
@@ -263,6 +278,11 @@ eraseE (EMatch flag) = UCon Zero (matchFlagTag flag) []
 eraseE EMultOne = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero []
 eraseE EMultMany = UNode (Succ (Succ (Succ Zero))) Zero []
 eraseE (EMultMul p q) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) Zero [UNom (eraseE p), UNom (eraseE q)]
+eraseE ESize0 = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))) Zero []
+eraseE (ESizeUp i) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))) Zero [UNom (eraseE i)]
+eraseE (ESizeMax i j) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))) Zero [UNom (eraseE i), UNom (eraseE j)]
+eraseE (ESizeFin i) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))) Zero [UNom (eraseE i)]
+eraseE ESizeInfty = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))) Zero []
 eraseE (EVar x) = UVar x
 eraseE (ELam _ _ _ b) = ULam (eraseE b)
 eraseE (ELamR _ _ _ _ b) = ULam (eraseE b)
@@ -318,6 +338,43 @@ eraseE (ELet _ _ a b) = UApp (ULam (eraseE b)) (eraseE a)
 eraseE (EFix _ e) = UFix (eraseE e)
 eraseE (ETy t) = eraseTy t
 eraseE (EAbsurd _ _) = UNode (Succ (Succ (Succ (Succ (Succ Zero))))) Zero []
+eraseE (ESizeOrdLam _ b) = ULam (eraseE b)
+eraseE (ESizeSubLam _ _ b) = ULam (eraseE b)
+eraseE (ESizeOrdApp f _) =
+    UApp
+        (eraseE f)
+        ( UNode
+            (Succ (Succ Zero))
+            Zero
+            [ UNom (UCon Zero (Succ Zero) [])
+            , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+            ]
+        )
+eraseE (ESizeSubApp f _) =
+    UApp
+        (eraseE f)
+        ( UNode
+            (Succ (Succ Zero))
+            Zero
+            [ UNom (UCon Zero (Succ Zero) [])
+            , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+            ]
+        )
+eraseE (EDelay _ _ _ g) = eraseE g
+eraseE (EForce j _ d) =
+    UApp
+        (UApp (eraseE d) (eraseTy j))
+        ( UNode
+            (Succ (Succ Zero))
+            Zero
+            [ UNom (UCon Zero (Succ Zero) [])
+            , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UNom (UNode (Succ (Succ (Succ Zero))) Zero []), UVar Zero, UBind (UVar (Succ Zero))])
+            ]
+        )
+eraseE (ECoerceSize e _) = eraseE e
 
 -- | 'eraseE' on each expression of a list.
 eraseEs :: List Expr -> List U
@@ -332,6 +389,12 @@ eraseReflect EMultMany = Refl
 eraseReflect (EMultMul p q) = case eraseReflect p of
     Refl -> case eraseReflect q of
         Refl -> Refl
+eraseReflect ESize0 = Refl
+eraseReflect (ESizeUp i) = case eraseReflect i of Refl -> Refl
+eraseReflect (ESizeMax i j) = case eraseReflect i of
+    Refl -> case eraseReflect j of Refl -> Refl
+eraseReflect (ESizeFin i) = case eraseReflect i of Refl -> Refl
+eraseReflect ESizeInfty = Refl
 eraseReflect (EVar _) = Refl
 eraseReflect (ECon d i ts ord xs kos es) = eraseReflectCon d i ts ord xs kos es
 eraseReflect (ELam _ _ _ _) = Refl
@@ -363,6 +426,13 @@ eraseReflect (ELet _ _ _ _) = Refl
 eraseReflect (EFix _ _) = Refl
 eraseReflect (ETy _) = Refl
 eraseReflect (EAbsurd _ _) = Refl
+eraseReflect (ESizeOrdLam _ _) = Refl
+eraseReflect (ESizeSubLam _ _ _) = Refl
+eraseReflect (ESizeOrdApp _ _) = Refl
+eraseReflect (ESizeSubApp _ _) = Refl
+eraseReflect (EDelay _ _ _ _) = Refl
+eraseReflect (EForce _ _ _) = Refl
+eraseReflect (ECoerceSize _ _) = Refl
 
 -- | 'eraseReflect' on a list of expressions whose tags are all 'TagTm'.
 allTagTmConArgs ::
@@ -449,6 +519,19 @@ eraseUnreflect (TCon _) = Refl
 eraseUnreflect (TApp _ _) = Refl
 eraseUnreflect (TCast _ _) = Refl
 eraseUnreflect (TCApp _ _) = Refl
+eraseUnreflect TSize = Refl
+eraseUnreflect TExtSize = Refl
+eraseUnreflect TSize0 = Refl
+eraseUnreflect (TSizeUp i) = case eraseUnreflect i of Refl -> Refl
+eraseUnreflect (TSizeMax i j) = case eraseUnreflect i of
+    Refl -> case eraseUnreflect j of Refl -> Refl
+eraseUnreflect (TSizeFin i) = case eraseUnreflect i of Refl -> Refl
+eraseUnreflect TSizeInfty = Refl
+eraseUnreflect (TSizeLt _ _ _) = Refl
+eraseUnreflect (TSizeLe _ _ _) = Refl
+eraseUnreflect (TSizeSub _ _) = Refl
+eraseUnreflect (TDelayed _ _ _) = Refl
+eraseUnreflect (TSizeArr _ _) = Refl
 
 -- | 'eraseUnreflect' on each type of a list.
 eraseUnreflects :: foreach (ts :: List Ty) -> eraseEs (unreflects ts) :~: eraseTys ts
@@ -490,6 +573,24 @@ eraseShiftTy _ TMultMany = Refl
 eraseShiftTy c (TMultMul p q) = case eraseShiftTy c p of
     Refl -> case eraseShiftTy c q of
         Refl -> Refl
+eraseShiftTy _ TSize = Refl
+eraseShiftTy _ TExtSize = Refl
+eraseShiftTy _ TSize0 = Refl
+eraseShiftTy c (TSizeUp i) = case eraseShiftTy c i of Refl -> Refl
+eraseShiftTy c (TSizeMax i j) = case eraseShiftTy c i of
+    Refl -> case eraseShiftTy c j of Refl -> Refl
+eraseShiftTy c (TSizeFin i) = case eraseShiftTy c i of Refl -> Refl
+eraseShiftTy _ TSizeInfty = Refl
+eraseShiftTy c (TSizeLt _ i j) = case eraseShiftTy c i of
+    Refl -> case eraseShiftTy c j of Refl -> Refl
+eraseShiftTy c (TSizeLe _ i j) = case eraseShiftTy c i of
+    Refl -> case eraseShiftTy c j of Refl -> Refl
+eraseShiftTy c (TSizeSub a b) = case eraseShiftTy c a of
+    Refl -> case eraseShiftTy c b of Refl -> Refl
+eraseShiftTy c (TDelayed _ i f) = case eraseShiftTy c i of
+    Refl -> case eraseShiftTy c f of Refl -> Refl
+eraseShiftTy c (TSizeArr p b) = case eraseShiftTy c p of
+    Refl -> case eraseShiftTy c b of Refl -> Refl
 eraseShiftTy _ (TVar _) = Refl
 eraseShiftTy c (TArr _ m pi a b) = case eraseShiftTy c m of
     Refl -> case eraseShiftTy c pi of
@@ -545,6 +646,12 @@ eraseShiftE _ EMultMany = Refl
 eraseShiftE c (EMultMul p q) = case eraseShiftE c p of
     Refl -> case eraseShiftE c q of
         Refl -> Refl
+eraseShiftE _ ESize0 = Refl
+eraseShiftE c (ESizeUp i) = case eraseShiftE c i of Refl -> Refl
+eraseShiftE c (ESizeMax i j) = case eraseShiftE c i of
+    Refl -> case eraseShiftE c j of Refl -> Refl
+eraseShiftE c (ESizeFin i) = case eraseShiftE c i of Refl -> Refl
+eraseShiftE _ ESizeInfty = Refl
 eraseShiftE _ (EVar _) = Refl
 eraseShiftE c (ELam _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
@@ -622,6 +729,14 @@ eraseShiftE c (EFix _ e) = case eraseShiftE (Succ c) e of
     Refl -> Refl
 eraseShiftE c (ETy t) = eraseShiftTy c t
 eraseShiftE _ (EAbsurd _ _) = Refl
+eraseShiftE c (ESizeOrdLam _ b) = case eraseShiftE (Succ c) b of Refl -> Refl
+eraseShiftE c (ESizeSubLam _ _ b) = case eraseShiftE (Succ c) b of Refl -> Refl
+eraseShiftE c (ESizeOrdApp f _) = case eraseShiftE c f of Refl -> Refl
+eraseShiftE c (ESizeSubApp f _) = case eraseShiftE c f of Refl -> Refl
+eraseShiftE c (EDelay _ _ _ g) = eraseShiftE c g
+eraseShiftE c (EForce j _ d) = case eraseShiftE c d of
+    Refl -> case eraseShiftTy c j of Refl -> Refl
+eraseShiftE c (ECoerceSize e _) = eraseShiftE c e
 
 -- | A shift moves into the erasures of the arguments of a constructor.
 shiftConArgsUOrd ::
@@ -691,6 +806,24 @@ eraseSubstTy _ _ _ TMultMany = Refl
 eraseSubstTy c k0 e0 (TMultMul p q) = case eraseSubstTy c k0 e0 p of
     Refl -> case eraseSubstTy c k0 e0 q of
         Refl -> Refl
+eraseSubstTy _ _ _ TSize = Refl
+eraseSubstTy _ _ _ TExtSize = Refl
+eraseSubstTy _ _ _ TSize0 = Refl
+eraseSubstTy c k0 e0 (TSizeUp i) = case eraseSubstTy c k0 e0 i of Refl -> Refl
+eraseSubstTy c k0 e0 (TSizeMax i j) = case eraseSubstTy c k0 e0 i of
+    Refl -> case eraseSubstTy c k0 e0 j of Refl -> Refl
+eraseSubstTy c k0 e0 (TSizeFin i) = case eraseSubstTy c k0 e0 i of Refl -> Refl
+eraseSubstTy _ _ _ TSizeInfty = Refl
+eraseSubstTy c k0 e0 (TSizeLt _ i j) = case eraseSubstTy c k0 e0 i of
+    Refl -> case eraseSubstTy c k0 e0 j of Refl -> Refl
+eraseSubstTy c k0 e0 (TSizeLe _ i j) = case eraseSubstTy c k0 e0 i of
+    Refl -> case eraseSubstTy c k0 e0 j of Refl -> Refl
+eraseSubstTy c k0 e0 (TSizeSub a b) = case eraseSubstTy c k0 e0 a of
+    Refl -> case eraseSubstTy c k0 e0 b of Refl -> Refl
+eraseSubstTy c k0 e0 (TDelayed _ i f) = case eraseSubstTy c k0 e0 i of
+    Refl -> case eraseSubstTy c k0 e0 f of Refl -> Refl
+eraseSubstTy c k0 e0 (TSizeArr p b) = case eraseSubstTy c k0 e0 p of
+    Refl -> case eraseSubstTy c k0 e0 b of Refl -> Refl
 eraseSubstTy c k0 e0 (TVar x) = eraseVarTy k0 e0 (thick c x)
 eraseSubstTy c k0 e0 (TArr _ m pi a b) = case eraseSubstTy c k0 e0 m of
     Refl -> case eraseSubstTy c k0 e0 pi of
@@ -767,6 +900,12 @@ eraseSubstE _ _ _ EMultMany = Refl
 eraseSubstE c k0 e0 (EMultMul p q) = case eraseSubstE c k0 e0 p of
     Refl -> case eraseSubstE c k0 e0 q of
         Refl -> Refl
+eraseSubstE _ _ _ ESize0 = Refl
+eraseSubstE c k0 e0 (ESizeUp i) = case eraseSubstE c k0 e0 i of Refl -> Refl
+eraseSubstE c k0 e0 (ESizeMax i j) = case eraseSubstE c k0 e0 i of
+    Refl -> case eraseSubstE c k0 e0 j of Refl -> Refl
+eraseSubstE c k0 e0 (ESizeFin i) = case eraseSubstE c k0 e0 i of Refl -> Refl
+eraseSubstE _ _ _ ESizeInfty = Refl
 eraseSubstE c k0 e0 (EVar x) = eraseVarE k0 e0 (thick c x)
 eraseSubstE c k0 e0 (ELam _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
@@ -873,6 +1012,14 @@ eraseSubstE c k0 e0 (EFix _ e) = case underE c k0 e0 e of
     Refl -> Refl
 eraseSubstE c k0 e0 (ETy t) = eraseSubstTy c k0 e0 t
 eraseSubstE _ _ _ (EAbsurd _ _) = Refl
+eraseSubstE c k0 e0 (ESizeOrdLam _ b) = case underE c k0 e0 b of Refl -> Refl
+eraseSubstE c k0 e0 (ESizeSubLam _ _ b) = case underE c k0 e0 b of Refl -> Refl
+eraseSubstE c k0 e0 (ESizeOrdApp f _) = case eraseSubstE c k0 e0 f of Refl -> Refl
+eraseSubstE c k0 e0 (ESizeSubApp f _) = case eraseSubstE c k0 e0 f of Refl -> Refl
+eraseSubstE c k0 e0 (EDelay _ _ _ g) = eraseSubstE c k0 e0 g
+eraseSubstE c k0 e0 (EForce j _ d) = case eraseSubstE c k0 e0 d of
+    Refl -> case eraseSubstTy c k0 e0 j of Refl -> Refl
+eraseSubstE c k0 e0 (ECoerceSize e _) = eraseSubstE c k0 e0 e
 
 -- | 'eraseSubstE' under one binder.
 underE ::
@@ -981,6 +1128,24 @@ eraseSubstParamsD _ _ TMultMany = Refl
 eraseSubstParamsD d ts (TMultMul p q) = case eraseSubstParamsD d ts p of
     Refl -> case eraseSubstParamsD d ts q of
         Refl -> Refl
+eraseSubstParamsD _ _ TSize = Refl
+eraseSubstParamsD _ _ TExtSize = Refl
+eraseSubstParamsD _ _ TSize0 = Refl
+eraseSubstParamsD d ts (TSizeUp i) = case eraseSubstParamsD d ts i of Refl -> Refl
+eraseSubstParamsD d ts (TSizeMax i j) = case eraseSubstParamsD d ts i of
+    Refl -> case eraseSubstParamsD d ts j of Refl -> Refl
+eraseSubstParamsD d ts (TSizeFin i) = case eraseSubstParamsD d ts i of Refl -> Refl
+eraseSubstParamsD _ _ TSizeInfty = Refl
+eraseSubstParamsD d ts (TSizeLt _ i j) = case eraseSubstParamsD d ts i of
+    Refl -> case eraseSubstParamsD d ts j of Refl -> Refl
+eraseSubstParamsD d ts (TSizeLe _ i j) = case eraseSubstParamsD d ts i of
+    Refl -> case eraseSubstParamsD d ts j of Refl -> Refl
+eraseSubstParamsD d ts (TSizeSub a b) = case eraseSubstParamsD d ts a of
+    Refl -> case eraseSubstParamsD d ts b of Refl -> Refl
+eraseSubstParamsD d ts (TDelayed _ i f) = case eraseSubstParamsD d ts i of
+    Refl -> case eraseSubstParamsD d ts f of Refl -> Refl
+eraseSubstParamsD d ts (TSizeArr p b) = case eraseSubstParamsD d ts p of
+    Refl -> case eraseSubstParamsD d ts b of Refl -> Refl
 eraseSubstParamsD _ ts (TVar p) = eraseArgAt ts p
 eraseSubstParamsD d ts (TArr _ m pi a b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsD d ts pi of
@@ -1045,6 +1210,12 @@ eraseSubstParamsED _ _ EMultMany = Refl
 eraseSubstParamsED d ts (EMultMul p q) = case eraseSubstParamsED d ts p of
     Refl -> case eraseSubstParamsED d ts q of
         Refl -> Refl
+eraseSubstParamsED _ _ ESize0 = Refl
+eraseSubstParamsED d ts (ESizeUp i) = case eraseSubstParamsED d ts i of Refl -> Refl
+eraseSubstParamsED d ts (ESizeMax i j) = case eraseSubstParamsED d ts i of
+    Refl -> case eraseSubstParamsED d ts j of Refl -> Refl
+eraseSubstParamsED d ts (ESizeFin i) = case eraseSubstParamsED d ts i of Refl -> Refl
+eraseSubstParamsED _ _ ESizeInfty = Refl
 eraseSubstParamsED _ ts (EVar p) = case eraseUnreflect (argTy (argAt ts p)) of
     Refl -> eraseArgAt ts p
 eraseSubstParamsED d ts (ELam _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
@@ -1155,6 +1326,16 @@ eraseSubstParamsED d ts (EFix _ e) = case eraseSubstParamsED (Succ d) (ArgTy (TV
         Refl -> Refl
 eraseSubstParamsED d ts (ETy t) = eraseSubstParamsD d ts t
 eraseSubstParamsED _ _ (EAbsurd _ _) = Refl
+eraseSubstParamsED d ts (ESizeOrdLam _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of Refl -> Refl
+eraseSubstParamsED d ts (ESizeSubLam _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of Refl -> Refl
+eraseSubstParamsED d ts (ESizeOrdApp f _) = case eraseSubstParamsED d ts f of Refl -> Refl
+eraseSubstParamsED d ts (ESizeSubApp f _) = case eraseSubstParamsED d ts f of Refl -> Refl
+eraseSubstParamsED d ts (EDelay _ _ _ g) = eraseSubstParamsED d ts g
+eraseSubstParamsED d ts (EForce j _ d0) = case eraseSubstParamsED d ts d0 of
+    Refl -> case eraseSubstParamsD d ts j of Refl -> Refl
+eraseSubstParamsED d ts (ECoerceSize e _) = eraseSubstParamsED d ts e
 
 -- | A direct payload case substitutes the witness in its alternatives.
 eraseDemandArms ::
@@ -1535,6 +1716,18 @@ eraseInstCoE ::
     eraseE (instCoE b co) :~: substU Zero uBullet (eraseE b)
 eraseInstCoE b co = eraseSubstE Zero (RANom co) (ETy unitBody) b
 
+-- | Erasure of size-ordering substitution into an expression matches 'substU' with bullet.
+eraseInstSizeOrdE ::
+    foreach (b :: Expr) (ev :: SizeOrdEv) ->
+    eraseE (substE Zero (sizeOrdRepl ev) b) :~: substU Zero uBullet (eraseE b)
+eraseInstSizeOrdE b ev = eraseSubstE Zero (RASizeOrd ev) (ETy unitBody) b
+
+-- | Erasure of size-subtyping substitution into an expression matches 'substU' with bullet.
+eraseInstSizeSubE ::
+    foreach (b :: Expr) (sc :: SizeSubEv) ->
+    eraseE (substE Zero (sizeSubRepl sc) b) :~: substU Zero uBullet (eraseE b)
+eraseInstSizeSubE b sc = eraseSubstE Zero (RASizeSub sc) (ETy unitBody) b
+
 -- | Erasure commutes with curried type application to a list of arguments.
 eraseApplyTyArgs ::
     foreach (f :: Ty) (ts :: List Ty) ->
@@ -1567,6 +1760,8 @@ eraseApplyOrd (TagTyArr : _) _ [] _ _ = Refl
 eraseApplyOrd (TagCo : ord) f xs (RANom k : kos) es = eraseApplyOrd ord (ECoApp f k) xs kos es
 eraseApplyOrd (TagCo : ord) f xs (RARep k : kos) es = eraseApplyOrd ord (ECoAppR f k) xs kos es
 eraseApplyOrd (TagCo : ord) f xs (RAPhant t _ : kos) es = eraseApplyOrd ord (ECoAppR f (RCoRefl t)) xs kos es
+eraseApplyOrd (TagCo : ord) f xs (RASizeOrd ev : kos) es = eraseApplyOrd ord (ESizeOrdApp f ev) xs kos es
+eraseApplyOrd (TagCo : ord) f xs (RASizeSub sc : kos) es = eraseApplyOrd ord (ESizeSubApp f sc) xs kos es
 eraseApplyOrd (TagCo : _) _ _ [] _ = Refl
 eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
 eraseApplyOrd (TagPrim : ord) f xs kos (e : es) = case eraseShiftE Zero e of Refl -> eraseApplyOrd ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es

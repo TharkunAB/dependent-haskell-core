@@ -26,8 +26,8 @@ import Data.Type.Equality ((:~:) (Refl))
 data PrimTy = PInt | PChar | PWord | PFloat | PDouble | PByteArray
     deriving (Eq, Show)
 
--- | The machine representations of the supported primitive types.
-data UnliftedRep = IntRep | WordRep | FloatRep | DoubleRep | BoxedUnliftedRep
+-- | The machine representations of the supported primitive types and zero-bit evidence.
+data UnliftedRep = IntRep | WordRep | FloatRep | DoubleRep | BoxedUnliftedRep | ZeroBitRep
     deriving (Eq, Show)
 
 -- | The runtime representation of each primitive type.
@@ -92,6 +92,7 @@ eqUnliftedRep WordRep WordRep = Just Refl
 eqUnliftedRep FloatRep FloatRep = Just Refl
 eqUnliftedRep DoubleRep DoubleRep = Just Refl
 eqUnliftedRep BoxedUnliftedRep BoxedUnliftedRep = Just Refl
+eqUnliftedRep ZeroBitRep ZeroBitRep = Just Refl
 eqUnliftedRep _ _ = Nothing
 
 -- | Decide equality of binary magnitudes.

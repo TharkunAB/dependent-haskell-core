@@ -13,6 +13,8 @@ module DHCore.Dep.Syntax.Desc (
     eqRetVis (..),
     eqExistsFlag (..),
     eqTermMode (..),
+    eqSizeSort (..),
+    eqSizeOrdRel (..),
     eqTag (..),
     eqTags (..),
 
@@ -31,6 +33,8 @@ module DHCore.Dep.Syntax.Desc (
     toDescRArg (..),
     toDescRArgs (..),
     toDescSubMultCo (..),
+    toDescSizeOrd (..),
+    toDescSizeSub (..),
     toDescE (..),
     toDescEs (..),
     toDescRepl (..),
@@ -44,6 +48,8 @@ module DHCore.Dep.Syntax.Desc (
     fromDescRArg (..),
     fromDescRArgs (..),
     fromDescSubMultCo (..),
+    fromDescSizeOrd (..),
+    fromDescSizeSub (..),
     fromDescE (..),
     fromDescEs (..),
 
@@ -68,6 +74,10 @@ module DHCore.Dep.Syntax.Desc (
     toDescRArgsInj,
     fromToSubMultCo,
     toDescSubMultCoInj,
+    fromToSizeOrd,
+    toDescSizeOrdInj,
+    fromToSizeSub,
+    toDescSizeSubInj,
     fromToE,
     toDescEInj,
     fromToEs,
@@ -121,6 +131,18 @@ eqTermMode ModeP ModeP = Just Refl
 eqTermMode ModeL ModeL = Just Refl
 eqTermMode _ _ = Nothing
 
+-- | Syntactic equality of size sorts.
+eqSizeSort :: foreach (a :: SizeSort) (b :: SizeSort) -> Maybe (a :~: b)
+eqSizeSort SortSize SortSize = Just Refl
+eqSizeSort SortExtSize SortExtSize = Just Refl
+eqSizeSort _ _ = Nothing
+
+-- | Syntactic equality of size ordering relations.
+eqSizeOrdRel :: foreach (a :: SizeOrdRel) (b :: SizeOrdRel) -> Maybe (a :~: b)
+eqSizeOrdRel SizeLt SizeLt = Just Refl
+eqSizeOrdRel SizeLe SizeLe = Just Refl
+eqSizeOrdRel _ _ = Nothing
+
 -- | Syntactic equality of slot tags.
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
 eqTag TagTy TagTy = Just Refl
@@ -153,6 +175,18 @@ data SynTag
     | STMultOne
     | STMultMany
     | STMultMul
+    | STSize
+    | STExtSize
+    | STSize0
+    | STSizeUp
+    | STSizeMax
+    | STSizeFin
+    | STSizeInfty
+    | STSizeLt SizeSort
+    | STSizeLe SizeSort
+    | STSizeSub
+    | STDelayed SizeSort
+    | STSizeArr
     | STHidden
     | STArr TermMode
     | STAll TermMode
@@ -191,6 +225,24 @@ data SynTag
     | SCoMultMul
     | SCoSelMult
     | SCoSelMultR
+    | SCoSizeUp
+    | SCoSizeUpDom
+    | SCoSizeMax
+    | SCoSizeFin
+    | SCoSizeFinDom
+    | SCoSizeLt SizeSort
+    | SCoSizeLe SizeSort
+    | SCoSizeOrdL
+    | SCoSizeOrdR
+    | SCoSizeSub
+    | SCoSizeSubL
+    | SCoSizeSubR
+    | SCoDelayed SizeSort
+    | SCoDelayedSize
+    | SCoDelayedFn
+    | SCoSizeArr
+    | SCoSizeArrDom
+    | SCoSizeArrCod
     | SCoArr TermMode
     | SCoAll TermMode
     | SCoAllD TermMode
@@ -249,19 +301,61 @@ data SynTag
     | SRCoRCoArrR
     | SRCoRCoInst
     | SRCoField Nat Nat
+    | SRCoSizeArr
+    | SRCoSizeArrCod
     | SRANom
     | SRARep
     | SRAPhant
+    | SRASizeOrd
+    | SRASizeSub
     | SSMCoRefl
     | SSMCoOne TermMode
     | SSMCoArr TermMode
     | SSMCoAll TermMode
     | SSMCoPi TermMode RetVis
     | SSMCoTrans
+    | SSOrdCast
+    | SSOrdReflLe SizeSort
+    | SSOrdZeroLe
+    | SSOrdUpLt
+    | SSOrdTransLe SizeSort
+    | SSOrdTransLt SizeSort
+    | SSOrdTransLtLe SizeSort
+    | SSOrdTransLeLt SizeSort
+    | SSOrdLtToLe
+    | SSOrdUpMonoLe
+    | SSOrdUpMonoLt
+    | SSOrdLtUp
+    | SSOrdUpLe
+    | SSOrdMaxL
+    | SSOrdMaxR
+    | SSOrdMaxLubLe
+    | SSOrdMaxLubLt SizeSort
+    | SSOrdFinInf
+    | SSOrdLeInf
+    | SSOrdExtZeroLe
+    | SSOrdFinMonoLe
+    | SSOrdFinUnpackLe
+    | SSOrdFinLt
+    | SSOrdFinUnpackLt
+    | SSOrdExtLtToLe
+    | SSOrdExtUpLe
+    | SSOrdExtLtToUpLe
+    | SSOrdExtMaxLubLe
+    | SSubCast
+    | SSubRefl
+    | SSubTrans
+    | SSubFun TermMode
+    | SSubDelay SizeSort
     | SEMatch MatchFlag
     | SEMultOne
     | SEMultMany
     | SEMultMul
+    | SESize0
+    | SESizeUp
+    | SESizeMax
+    | SESizeFin
+    | SESizeInfty
     | SELam TermMode
     | SELamR TermMode RetVis
     | SEApp
@@ -282,6 +376,13 @@ data SynTag
     | SECast
     | SECastR
     | SESubMult
+    | SESizeOrdLam
+    | SESizeSubLam
+    | SESizeOrdApp
+    | SESizeSubApp
+    | SEDelay SizeSort
+    | SEForce
+    | SECoerceSize
     | SECon Nat Nat (List SlotTag)
     | SECaseLit (List PrimLit)
     | SECase
@@ -308,6 +409,27 @@ eqSynTag STMultiplicity STMultiplicity = Just Refl
 eqSynTag STMultOne STMultOne = Just Refl
 eqSynTag STMultMany STMultMany = Just Refl
 eqSynTag STMultMul STMultMul = Just Refl
+eqSynTag STSize STSize = Just Refl
+eqSynTag STExtSize STExtSize = Just Refl
+eqSynTag STSize0 STSize0 = Just Refl
+eqSynTag STSizeUp STSizeUp = Just Refl
+eqSynTag STSizeMax STSizeMax = Just Refl
+eqSynTag STSizeFin STSizeFin = Just Refl
+eqSynTag STSizeInfty STSizeInfty = Just Refl
+eqSynTag (STSizeLt s0) (STSizeLt s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (STSizeLe s0) (STSizeLe s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag STSizeSub STSizeSub = Just Refl
+eqSynTag (STDelayed s0) (STDelayed s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag STSizeArr STSizeArr = Just Refl
 eqSynTag STHidden STHidden = Just Refl
 eqSynTag (STArr m0) (STArr n0) =
     case eqTermMode m0 n0 of
@@ -399,6 +521,33 @@ eqSynTag SCoKindDom SCoKindDom = Just Refl
 eqSynTag SCoMultMul SCoMultMul = Just Refl
 eqSynTag SCoSelMult SCoSelMult = Just Refl
 eqSynTag SCoSelMultR SCoSelMultR = Just Refl
+eqSynTag SCoSizeUp SCoSizeUp = Just Refl
+eqSynTag SCoSizeUpDom SCoSizeUpDom = Just Refl
+eqSynTag SCoSizeMax SCoSizeMax = Just Refl
+eqSynTag SCoSizeFin SCoSizeFin = Just Refl
+eqSynTag SCoSizeFinDom SCoSizeFinDom = Just Refl
+eqSynTag (SCoSizeLt s0) (SCoSizeLt s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SCoSizeLe s0) (SCoSizeLe s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoSizeOrdL SCoSizeOrdL = Just Refl
+eqSynTag SCoSizeOrdR SCoSizeOrdR = Just Refl
+eqSynTag SCoSizeSub SCoSizeSub = Just Refl
+eqSynTag SCoSizeSubL SCoSizeSubL = Just Refl
+eqSynTag SCoSizeSubR SCoSizeSubR = Just Refl
+eqSynTag (SCoDelayed s0) (SCoDelayed s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SCoDelayedSize SCoDelayedSize = Just Refl
+eqSynTag SCoDelayedFn SCoDelayedFn = Just Refl
+eqSynTag SCoSizeArr SCoSizeArr = Just Refl
+eqSynTag SCoSizeArrDom SCoSizeArrDom = Just Refl
+eqSynTag SCoSizeArrCod SCoSizeArrCod = Just Refl
 eqSynTag (SCoArr m0) (SCoArr n0) =
     case eqTermMode m0 n0 of
         Just Refl -> Just Refl
@@ -541,6 +690,10 @@ eqSynTag (SRCoField x0 x1) (SRCoField y0 y1) =
 eqSynTag SRANom SRANom = Just Refl
 eqSynTag SRARep SRARep = Just Refl
 eqSynTag SRAPhant SRAPhant = Just Refl
+eqSynTag SRASizeOrd SRASizeOrd = Just Refl
+eqSynTag SRASizeSub SRASizeSub = Just Refl
+eqSynTag SRCoSizeArr SRCoSizeArr = Just Refl
+eqSynTag SRCoSizeArrCod SRCoSizeArrCod = Just Refl
 eqSynTag SSMCoRefl SSMCoRefl = Just Refl
 eqSynTag (SSMCoOne m0) (SSMCoOne n0) =
     case eqTermMode m0 n0 of
@@ -562,6 +715,63 @@ eqSynTag (SSMCoPi m0 x0) (SSMCoPi n0 y0) =
                 Nothing -> Nothing
         Nothing -> Nothing
 eqSynTag SSMCoTrans SSMCoTrans = Just Refl
+eqSynTag SSOrdCast SSOrdCast = Just Refl
+eqSynTag (SSOrdReflLe s0) (SSOrdReflLe s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SSOrdZeroLe SSOrdZeroLe = Just Refl
+eqSynTag SSOrdUpLt SSOrdUpLt = Just Refl
+eqSynTag (SSOrdTransLe s0) (SSOrdTransLe s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SSOrdTransLt s0) (SSOrdTransLt s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SSOrdTransLtLe s0) (SSOrdTransLtLe s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SSOrdTransLeLt s0) (SSOrdTransLeLt s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SSOrdLtToLe SSOrdLtToLe = Just Refl
+eqSynTag SSOrdUpMonoLe SSOrdUpMonoLe = Just Refl
+eqSynTag SSOrdUpMonoLt SSOrdUpMonoLt = Just Refl
+eqSynTag SSOrdLtUp SSOrdLtUp = Just Refl
+eqSynTag SSOrdUpLe SSOrdUpLe = Just Refl
+eqSynTag SSOrdMaxL SSOrdMaxL = Just Refl
+eqSynTag SSOrdMaxR SSOrdMaxR = Just Refl
+eqSynTag SSOrdMaxLubLe SSOrdMaxLubLe = Just Refl
+eqSynTag (SSOrdMaxLubLt s0) (SSOrdMaxLubLt s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SSOrdFinInf SSOrdFinInf = Just Refl
+eqSynTag SSOrdLeInf SSOrdLeInf = Just Refl
+eqSynTag SSOrdExtZeroLe SSOrdExtZeroLe = Just Refl
+eqSynTag SSOrdFinMonoLe SSOrdFinMonoLe = Just Refl
+eqSynTag SSOrdFinUnpackLe SSOrdFinUnpackLe = Just Refl
+eqSynTag SSOrdFinLt SSOrdFinLt = Just Refl
+eqSynTag SSOrdFinUnpackLt SSOrdFinUnpackLt = Just Refl
+eqSynTag SSOrdExtLtToLe SSOrdExtLtToLe = Just Refl
+eqSynTag SSOrdExtUpLe SSOrdExtUpLe = Just Refl
+eqSynTag SSOrdExtLtToUpLe SSOrdExtLtToUpLe = Just Refl
+eqSynTag SSOrdExtMaxLubLe SSOrdExtMaxLubLe = Just Refl
+eqSynTag SSubCast SSubCast = Just Refl
+eqSynTag SSubRefl SSubRefl = Just Refl
+eqSynTag SSubTrans SSubTrans = Just Refl
+eqSynTag (SSubFun m0) (SSubFun m1) =
+    case eqTermMode m0 m1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag (SSubDelay s0) (SSubDelay s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
 eqSynTag (SEMatch x0) (SEMatch y0) =
     case eqMatchFlag x0 y0 of
         Just Refl -> Just Refl
@@ -569,6 +779,11 @@ eqSynTag (SEMatch x0) (SEMatch y0) =
 eqSynTag SEMultOne SEMultOne = Just Refl
 eqSynTag SEMultMany SEMultMany = Just Refl
 eqSynTag SEMultMul SEMultMul = Just Refl
+eqSynTag SESize0 SESize0 = Just Refl
+eqSynTag SESizeUp SESizeUp = Just Refl
+eqSynTag SESizeMax SESizeMax = Just Refl
+eqSynTag SESizeFin SESizeFin = Just Refl
+eqSynTag SESizeInfty SESizeInfty = Just Refl
 eqSynTag (SELam m0) (SELam n0) =
     case eqTermMode m0 n0 of
         Just Refl -> Just Refl
@@ -601,6 +816,16 @@ eqSynTag SECoAppR SECoAppR = Just Refl
 eqSynTag SECast SECast = Just Refl
 eqSynTag SECastR SECastR = Just Refl
 eqSynTag SESubMult SESubMult = Just Refl
+eqSynTag SESizeOrdLam SESizeOrdLam = Just Refl
+eqSynTag SESizeSubLam SESizeSubLam = Just Refl
+eqSynTag SESizeOrdApp SESizeOrdApp = Just Refl
+eqSynTag SESizeSubApp SESizeSubApp = Just Refl
+eqSynTag (SEDelay s0) (SEDelay s1) =
+    case eqSizeSort s0 s1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+eqSynTag SEForce SEForce = Just Refl
+eqSynTag SECoerceSize SECoerceSize = Just Refl
 eqSynTag (SECon x0 x1 x2) (SECon y0 y1 y2) =
     case eqNatMaybe x0 y0 of
         Just Refl -> case eqNatMaybe x1 y1 of
@@ -642,6 +867,18 @@ toDescTy TMultiplicity = DCon STMultiplicity []
 toDescTy TMultOne = DCon STMultOne []
 toDescTy TMultMany = DCon STMultMany []
 toDescTy (TMultMul a0 a1) = DCon STMultMul [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy TSize = DCon STSize []
+toDescTy TExtSize = DCon STExtSize []
+toDescTy TSize0 = DCon STSize0 []
+toDescTy (TSizeUp a0) = DCon STSizeUp [AOne (toDescTy a0)]
+toDescTy (TSizeMax a0 a1) = DCon STSizeMax [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TSizeFin a0) = DCon STSizeFin [AOne (toDescTy a0)]
+toDescTy TSizeInfty = DCon STSizeInfty []
+toDescTy (TSizeLt s a0 a1) = DCon (STSizeLt s) [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TSizeLe s a0 a1) = DCon (STSizeLe s) [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TSizeSub a0 a1) = DCon STSizeSub [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TDelayed s a0 a1) = DCon (STDelayed s) [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescTy (TSizeArr a0 a1) = DCon STSizeArr [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (THidden a0) = DCon STHidden [AOne (toDescE a0)]
 toDescTy (TArr tm a0 a1 a2 a3) = DCon (STArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3)]
 toDescTy (TAll tm a0 a1 a2) = DCon (STAll tm) [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescTy a2))]
@@ -684,6 +921,24 @@ toDescCo (CoKindDom a0) = DCon SCoKindDom [AOne (toDescKCo a0)]
 toDescCo (CoMultMul a0 a1) = DCon SCoMultMul [AOne (toDescCo a0), AOne (toDescCo a1)]
 toDescCo (CoSelMult a0) = DCon SCoSelMult [AOne (toDescCo a0)]
 toDescCo (CoSelMultR a0) = DCon SCoSelMultR [AOne (toDescRCo a0)]
+toDescCo (CoSizeUp a0) = DCon SCoSizeUp [AOne (toDescCo a0)]
+toDescCo (CoSizeUpDom a0) = DCon SCoSizeUpDom [AOne (toDescCo a0)]
+toDescCo (CoSizeMax a0 a1) = DCon SCoSizeMax [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoSizeFin a0) = DCon SCoSizeFin [AOne (toDescCo a0)]
+toDescCo (CoSizeFinDom a0) = DCon SCoSizeFinDom [AOne (toDescCo a0)]
+toDescCo (CoSizeLt s a0 a1) = DCon (SCoSizeLt s) [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoSizeLe s a0 a1) = DCon (SCoSizeLe s) [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoSizeOrdL a0) = DCon SCoSizeOrdL [AOne (toDescCo a0)]
+toDescCo (CoSizeOrdR a0) = DCon SCoSizeOrdR [AOne (toDescCo a0)]
+toDescCo (CoSizeSub a0 a1) = DCon SCoSizeSub [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoSizeSubL a0) = DCon SCoSizeSubL [AOne (toDescCo a0)]
+toDescCo (CoSizeSubR a0) = DCon SCoSizeSubR [AOne (toDescCo a0)]
+toDescCo (CoDelayed s a0 a1) = DCon (SCoDelayed s) [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoDelayedSize a0) = DCon SCoDelayedSize [AOne (toDescRCo a0)]
+toDescCo (CoDelayedFn a0) = DCon SCoDelayedFn [AOne (toDescRCo a0)]
+toDescCo (CoSizeArr a0 a1) = DCon SCoSizeArr [AOne (toDescCo a0), AOne (toDescCo a1)]
+toDescCo (CoSizeArrDom a0) = DCon SCoSizeArrDom [AOne (toDescRCo a0)]
+toDescCo (CoSizeArrCod a0) = DCon SCoSizeArrCod [AOne (toDescCo a0)]
 toDescCo (CoArr tm a0 a1 a2 a3) = DCon (SCoArr tm) [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescCo a2), AOne (toDescCo a3)]
 toDescCo (CoAll tm a0 a1 a2) = DCon (SCoAll tm) [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescCo a2))]
 toDescCo (CoAllD tm a0 a1 a2) = DCon (SCoAllD tm) [AOne (toDescCo a0), AOne (toDescKCo a1), AUnder (AOne (toDescCo a2))]
@@ -749,12 +1004,16 @@ toDescRCo (RCoRCoArrL a0) = DCon SRCoRCoArrL [AOne (toDescRCo a0)]
 toDescRCo (RCoRCoArrR a0) = DCon SRCoRCoArrR [AOne (toDescRCo a0)]
 toDescRCo (RCoRCoInst a0 a1) = DCon SRCoRCoInst [AOne (toDescRCo a0), AOne (toDescRCo a1)]
 toDescRCo (RCoField a0 a1 a2 a3 a4 a5) = DCon (SRCoField a0 a1) [AMany (toDescTys a2), AMany (toDescRArgs a3), AMany (toDescEs a4), AOne (toDescRCo a5)]
+toDescRCo (RCoSizeArr a0 a1) = DCon SRCoSizeArr [AOne (toDescCo a0), AOne (toDescRCo a1)]
+toDescRCo (RCoSizeArrCod a0) = DCon SRCoSizeArrCod [AOne (toDescRCo a0)]
 
 -- | Embed 'RArg' into 'Tm4'.
 toDescRArg :: RArg -> Tm4 SynTag
 toDescRArg (RANom a0) = DCon SRANom [AOne (toDescCo a0)]
 toDescRArg (RARep a0) = DCon SRARep [AOne (toDescRCo a0)]
 toDescRArg (RAPhant a0 a1) = DCon SRAPhant [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescRArg (RASizeOrd a0) = DCon SRASizeOrd [AOne (toDescSizeOrd a0)]
+toDescRArg (RASizeSub a0) = DCon SRASizeSub [AOne (toDescSizeSub a0)]
 
 -- | Embed 'SubMultCo' into 'Tm4'.
 toDescSubMultCo :: SubMultCo -> Tm4 SynTag
@@ -765,6 +1024,48 @@ toDescSubMultCo (SMCoAll tm a0 a1 a2) = DCon (SSMCoAll tm) [AOne (toDescTy a0), 
 toDescSubMultCo (SMCoPi tm a0 a1 a2 a3) = DCon (SSMCoPi tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescSubMultCo a3))]
 toDescSubMultCo (SMCoTrans a0 a1) = DCon SSMCoTrans [AOne (toDescSubMultCo a0), AOne (toDescSubMultCo a1)]
 
+-- | Embed 'SizeOrdEv' into 'Tm4'.
+toDescSizeOrd :: SizeOrdEv -> Tm4 SynTag
+toDescSizeOrd (SOrdVar x) = DVar VSizeOrd x
+toDescSizeOrd (SOrdCast a0 a1 a2) = DCon SSOrdCast [AOne (toDescSizeOrd a0), AOne (toDescCo a1), AOne (toDescCo a2)]
+toDescSizeOrd (SOrdReflLe s a0) = DCon (SSOrdReflLe s) [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdZeroLe a0) = DCon SSOrdZeroLe [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdUpLt a0) = DCon SSOrdUpLt [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdTransLe s a0 a1) = DCon (SSOrdTransLe s) [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdTransLt s a0 a1) = DCon (SSOrdTransLt s) [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdTransLtLe s a0 a1) = DCon (SSOrdTransLtLe s) [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdTransLeLt s a0 a1) = DCon (SSOrdTransLeLt s) [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdLtToLe a0) = DCon SSOrdLtToLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdUpMonoLe a0) = DCon SSOrdUpMonoLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdUpMonoLt a0) = DCon SSOrdUpMonoLt [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdLtUp a0) = DCon SSOrdLtUp [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdUpLe a0) = DCon SSOrdUpLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdMaxL a0 a1) = DCon SSOrdMaxL [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescSizeOrd (SOrdMaxR a0 a1) = DCon SSOrdMaxR [AOne (toDescTy a0), AOne (toDescTy a1)]
+toDescSizeOrd (SOrdMaxLubLe a0 a1) = DCon SSOrdMaxLubLe [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdMaxLubLt s a0 a1) = DCon (SSOrdMaxLubLt s) [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+toDescSizeOrd (SOrdFinInf a0) = DCon SSOrdFinInf [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdLeInf a0) = DCon SSOrdLeInf [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdExtZeroLe a0) = DCon SSOrdExtZeroLe [AOne (toDescTy a0)]
+toDescSizeOrd (SOrdFinMonoLe a0) = DCon SSOrdFinMonoLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdFinUnpackLe a0) = DCon SSOrdFinUnpackLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdFinLt a0) = DCon SSOrdFinLt [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdFinUnpackLt a0) = DCon SSOrdFinUnpackLt [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdExtLtToLe a0) = DCon SSOrdExtLtToLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdExtUpLe a0) = DCon SSOrdExtUpLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdExtLtToUpLe a0) = DCon SSOrdExtLtToUpLe [AOne (toDescSizeOrd a0)]
+toDescSizeOrd (SOrdExtMaxLubLe a0 a1) = DCon SSOrdExtMaxLubLe [AOne (toDescSizeOrd a0), AOne (toDescSizeOrd a1)]
+
+-- | Embed 'SizeSubEv' into 'Tm4'.
+toDescSizeSub :: SizeSubEv -> Tm4 SynTag
+toDescSizeSub (SSubVar x) = DVar VSizeSub x
+toDescSizeSub (SubCast a0 a1) = DCon SSubCast [AOne (toDescSizeSub a0), AOne (toDescCo a1)]
+toDescSizeSub (SubRefl a0) = DCon SSubRefl [AOne (toDescTy a0)]
+toDescSizeSub (SubTrans a0 a1) = DCon SSubTrans [AOne (toDescSizeSub a0), AOne (toDescSizeSub a1)]
+toDescSizeSub (SubFun tm a0 a1 a2 a3) = DCon (SSubFun tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescSizeSub a2), AOne (toDescSizeSub a3)]
+toDescSizeSub (SubDelay s a0 a1 a2 a3 a4 a5) =
+    DCon (SSubDelay s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3), AOne (toDescSizeOrd a4), AUnder (AUnder (AOne (toDescSizeSub a5)))]
+
 -- | Embed 'Expr' into 'Tm4'.
 toDescE :: Expr -> Tm4 SynTag
 toDescE (EVar x) = DVar VEx x
@@ -772,6 +1073,11 @@ toDescE (EMatch a0) = DCon (SEMatch a0) []
 toDescE EMultOne = DCon SEMultOne []
 toDescE EMultMany = DCon SEMultMany []
 toDescE (EMultMul a0 a1) = DCon SEMultMul [AOne (toDescE a0), AOne (toDescE a1)]
+toDescE ESize0 = DCon SESize0 []
+toDescE (ESizeUp a0) = DCon SESizeUp [AOne (toDescE a0)]
+toDescE (ESizeMax a0 a1) = DCon SESizeMax [AOne (toDescE a0), AOne (toDescE a1)]
+toDescE (ESizeFin a0) = DCon SESizeFin [AOne (toDescE a0)]
+toDescE ESizeInfty = DCon SESizeInfty []
 toDescE (ELam tm a0 a1 a2) = DCon (SELam tm) [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescE a2))]
 toDescE (ELamR tm a0 a1 a2 a3) = DCon (SELamR tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescE a3))]
 toDescE (EApp a0 a1) = DCon SEApp [AOne (toDescE a0), AOne (toDescE a1)]
@@ -792,6 +1098,13 @@ toDescE (ECoAppR a0 a1) = DCon SECoAppR [AOne (toDescE a0), AOne (toDescRCo a1)]
 toDescE (ECast a0 a1) = DCon SECast [AOne (toDescE a0), AOne (toDescCo a1)]
 toDescE (ECastR a0 a1) = DCon SECastR [AOne (toDescE a0), AOne (toDescRCo a1)]
 toDescE (ESubMult a0 a1) = DCon SESubMult [AOne (toDescE a0), AOne (toDescSubMultCo a1)]
+toDescE (ESizeOrdLam a0 a1) = DCon SESizeOrdLam [AOne (toDescTy a0), AUnder (AOne (toDescE a1))]
+toDescE (ESizeSubLam a0 a1 a2) = DCon SESizeSubLam [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescE a2))]
+toDescE (ESizeOrdApp a0 a1) = DCon SESizeOrdApp [AOne (toDescE a0), AOne (toDescSizeOrd a1)]
+toDescE (ESizeSubApp a0 a1) = DCon SESizeSubApp [AOne (toDescE a0), AOne (toDescSizeSub a1)]
+toDescE (EDelay s a0 a1 a2) = DCon (SEDelay s) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescE a2)]
+toDescE (EForce a0 a1 a2) = DCon SEForce [AOne (toDescTy a0), AOne (toDescSizeOrd a1), AOne (toDescE a2)]
+toDescE (ECoerceSize a0 a1) = DCon SECoerceSize [AOne (toDescE a0), AOne (toDescSizeSub a1)]
 toDescE (ECon a0 a1 a2 a3 a4 a5 a6) = DCon (SECon a0 a1 a3) [AMany (toDescTys a2), AMany (toDescTys a4), AMany (toDescRArgs a5), AMany (toDescEs a6)]
 toDescE (ECaseLit a0 a1 a2 a3 a4) = DCon (SECaseLit a2) [AOne (toDescE a0), AOne (toDescTy a1), AUnder (AMany (toDescEs a3)), AUnder (AOne (toDescE a4))]
 toDescE (ECase a0 a1 a2 a3) = DCon SECase [AOne (toDescTy a0), AOne (toDescE a1), AOne (toDescTy a2), AMany (toDescEs a3)]
@@ -825,19 +1138,40 @@ toDescEs (x : xs) = toDescE x : toDescEs xs
 
 -- | Embed 'Repl' into 'Repl4'.
 toDescRepl :: Repl -> Repl4 SynTag
-toDescRepl (Repl t (RANom k) e) = Repl4 (toDescTy t) (toDescCo k) (toDescRCo (RCoSub k)) (toDescE e)
+toDescRepl (Repl t (RANom k) e) =
+    Repl4 (toDescTy t) (toDescCo k) (toDescRCo (RCoSub k)) (toDescE e) (toDescSizeOrd (SOrdReflLe SortSize TSize0)) (toDescSizeSub (SubRefl TSize))
 toDescRepl (Repl t (RARep r) e) =
     Repl4
         (toDescTy t)
         (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
         (toDescRCo r)
         (toDescE e)
+        (toDescSizeOrd (SOrdReflLe SortSize TSize0))
+        (toDescSizeSub (SubRefl TSize))
 toDescRepl (Repl t (RAPhant _ _) e) =
     Repl4
         (toDescTy t)
         (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
         (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
         (toDescE e)
+        (toDescSizeOrd (SOrdReflLe SortSize TSize0))
+        (toDescSizeSub (SubRefl TSize))
+toDescRepl (Repl t (RASizeOrd ev) e) =
+    Repl4
+        (toDescTy t)
+        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+        (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+        (toDescE e)
+        (toDescSizeOrd ev)
+        (toDescSizeSub (SubRefl TSize))
+toDescRepl (Repl t (RASizeSub ev) e) =
+    Repl4
+        (toDescTy t)
+        (toDescCo (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+        (toDescRCo (RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))))
+        (toDescE e)
+        (toDescSizeOrd (SOrdReflLe SortSize TSize0))
+        (toDescSizeSub ev)
 
 -- | Left inverse of 'toDescK'.
 fromDescK :: Tm4 SynTag -> Kind
@@ -856,6 +1190,18 @@ fromDescTy (DCon STMultiplicity []) = TMultiplicity
 fromDescTy (DCon STMultOne []) = TMultOne
 fromDescTy (DCon STMultMany []) = TMultMany
 fromDescTy (DCon STMultMul [AOne a0, AOne a1]) = TMultMul (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon STSize []) = TSize
+fromDescTy (DCon STExtSize []) = TExtSize
+fromDescTy (DCon STSize0 []) = TSize0
+fromDescTy (DCon STSizeUp [AOne a0]) = TSizeUp (fromDescTy a0)
+fromDescTy (DCon STSizeMax [AOne a0, AOne a1]) = TSizeMax (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon STSizeFin [AOne a0]) = TSizeFin (fromDescTy a0)
+fromDescTy (DCon STSizeInfty []) = TSizeInfty
+fromDescTy (DCon (STSizeLt s) [AOne a0, AOne a1]) = TSizeLt s (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon (STSizeLe s) [AOne a0, AOne a1]) = TSizeLe s (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon STSizeSub [AOne a0, AOne a1]) = TSizeSub (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon (STDelayed s) [AOne a0, AOne a1]) = TDelayed s (fromDescTy a0) (fromDescTy a1)
+fromDescTy (DCon STSizeArr [AOne a0, AOne a1]) = TSizeArr (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon STHidden [AOne a0]) = THidden (fromDescE a0)
 fromDescTy (DCon (STArr tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = TArr tm (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
 fromDescTy (DCon (STAll tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = TAll tm (fromDescTy a0) (fromDescK a1) (fromDescTy a2)
@@ -899,6 +1245,24 @@ fromDescCo (DCon SCoKindDom [AOne a0]) = CoKindDom (fromDescKCo a0)
 fromDescCo (DCon SCoMultMul [AOne a0, AOne a1]) = CoMultMul (fromDescCo a0) (fromDescCo a1)
 fromDescCo (DCon SCoSelMult [AOne a0]) = CoSelMult (fromDescCo a0)
 fromDescCo (DCon SCoSelMultR [AOne a0]) = CoSelMultR (fromDescRCo a0)
+fromDescCo (DCon SCoSizeUp [AOne a0]) = CoSizeUp (fromDescCo a0)
+fromDescCo (DCon SCoSizeUpDom [AOne a0]) = CoSizeUpDom (fromDescCo a0)
+fromDescCo (DCon SCoSizeMax [AOne a0, AOne a1]) = CoSizeMax (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoSizeFin [AOne a0]) = CoSizeFin (fromDescCo a0)
+fromDescCo (DCon SCoSizeFinDom [AOne a0]) = CoSizeFinDom (fromDescCo a0)
+fromDescCo (DCon (SCoSizeLt s) [AOne a0, AOne a1]) = CoSizeLt s (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon (SCoSizeLe s) [AOne a0, AOne a1]) = CoSizeLe s (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoSizeOrdL [AOne a0]) = CoSizeOrdL (fromDescCo a0)
+fromDescCo (DCon SCoSizeOrdR [AOne a0]) = CoSizeOrdR (fromDescCo a0)
+fromDescCo (DCon SCoSizeSub [AOne a0, AOne a1]) = CoSizeSub (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoSizeSubL [AOne a0]) = CoSizeSubL (fromDescCo a0)
+fromDescCo (DCon SCoSizeSubR [AOne a0]) = CoSizeSubR (fromDescCo a0)
+fromDescCo (DCon (SCoDelayed s) [AOne a0, AOne a1]) = CoDelayed s (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoDelayedSize [AOne a0]) = CoDelayedSize (fromDescRCo a0)
+fromDescCo (DCon SCoDelayedFn [AOne a0]) = CoDelayedFn (fromDescRCo a0)
+fromDescCo (DCon SCoSizeArr [AOne a0, AOne a1]) = CoSizeArr (fromDescCo a0) (fromDescCo a1)
+fromDescCo (DCon SCoSizeArrDom [AOne a0]) = CoSizeArrDom (fromDescRCo a0)
+fromDescCo (DCon SCoSizeArrCod [AOne a0]) = CoSizeArrCod (fromDescCo a0)
 fromDescCo (DCon (SCoArr tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = CoArr tm (fromDescTy a0) (fromDescCo a1) (fromDescCo a2) (fromDescCo a3)
 fromDescCo (DCon (SCoAll tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = CoAll tm (fromDescTy a0) (fromDescK a1) (fromDescCo a2)
 fromDescCo (DCon (SCoAllD tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = CoAllD tm (fromDescCo a0) (fromDescKCo a1) (fromDescCo a2)
@@ -966,6 +1330,8 @@ fromDescRCo (DCon SRCoRCoArrL [AOne a0]) = RCoRCoArrL (fromDescRCo a0)
 fromDescRCo (DCon SRCoRCoArrR [AOne a0]) = RCoRCoArrR (fromDescRCo a0)
 fromDescRCo (DCon SRCoRCoInst [AOne a0, AOne a1]) = RCoRCoInst (fromDescRCo a0) (fromDescRCo a1)
 fromDescRCo (DCon (SRCoField a0 a1) [AMany a2, AMany a3, AMany a4, AOne a5]) = RCoField a0 a1 (fromDescTys a2) (fromDescRArgs a3) (fromDescEs a4) (fromDescRCo a5)
+fromDescRCo (DCon SRCoSizeArr [AOne a0, AOne a1]) = RCoSizeArr (fromDescCo a0) (fromDescRCo a1)
+fromDescRCo (DCon SRCoSizeArrCod [AOne a0]) = RCoSizeArrCod (fromDescRCo a0)
 fromDescRCo _ = RCoRefl TMatchability
 
 -- | Left inverse of 'toDescRArg'.
@@ -973,6 +1339,8 @@ fromDescRArg :: Tm4 SynTag -> RArg
 fromDescRArg (DCon SRANom [AOne a0]) = RANom (fromDescCo a0)
 fromDescRArg (DCon SRARep [AOne a0]) = RARep (fromDescRCo a0)
 fromDescRArg (DCon SRAPhant [AOne a0, AOne a1]) = RAPhant (fromDescTy a0) (fromDescTy a1)
+fromDescRArg (DCon SRASizeOrd [AOne a0]) = RASizeOrd (fromDescSizeOrd a0)
+fromDescRArg (DCon SRASizeSub [AOne a0]) = RASizeSub (fromDescSizeSub a0)
 fromDescRArg _ = RAPhant TMatchability TMatchability
 
 -- | Left inverse of 'toDescSubMultCo'.
@@ -985,6 +1353,50 @@ fromDescSubMultCo (DCon (SSMCoPi tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = 
 fromDescSubMultCo (DCon SSMCoTrans [AOne a0, AOne a1]) = SMCoTrans (fromDescSubMultCo a0) (fromDescSubMultCo a1)
 fromDescSubMultCo _ = SMCoRefl TMatchability
 
+-- | Left inverse of 'toDescSizeOrd'.
+fromDescSizeOrd :: Tm4 SynTag -> SizeOrdEv
+fromDescSizeOrd (DVar VSizeOrd x) = SOrdVar x
+fromDescSizeOrd (DCon SSOrdCast [AOne a0, AOne a1, AOne a2]) = SOrdCast (fromDescSizeOrd a0) (fromDescCo a1) (fromDescCo a2)
+fromDescSizeOrd (DCon (SSOrdReflLe s) [AOne a0]) = SOrdReflLe s (fromDescTy a0)
+fromDescSizeOrd (DCon SSOrdZeroLe [AOne a0]) = SOrdZeroLe (fromDescTy a0)
+fromDescSizeOrd (DCon SSOrdUpLt [AOne a0]) = SOrdUpLt (fromDescTy a0)
+fromDescSizeOrd (DCon (SSOrdTransLe s) [AOne a0, AOne a1]) = SOrdTransLe s (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon (SSOrdTransLt s) [AOne a0, AOne a1]) = SOrdTransLt s (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon (SSOrdTransLtLe s) [AOne a0, AOne a1]) = SOrdTransLtLe s (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon (SSOrdTransLeLt s) [AOne a0, AOne a1]) = SOrdTransLeLt s (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon SSOrdLtToLe [AOne a0]) = SOrdLtToLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdUpMonoLe [AOne a0]) = SOrdUpMonoLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdUpMonoLt [AOne a0]) = SOrdUpMonoLt (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdLtUp [AOne a0]) = SOrdLtUp (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdUpLe [AOne a0]) = SOrdUpLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdMaxL [AOne a0, AOne a1]) = SOrdMaxL (fromDescTy a0) (fromDescTy a1)
+fromDescSizeOrd (DCon SSOrdMaxR [AOne a0, AOne a1]) = SOrdMaxR (fromDescTy a0) (fromDescTy a1)
+fromDescSizeOrd (DCon SSOrdMaxLubLe [AOne a0, AOne a1]) = SOrdMaxLubLe (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon (SSOrdMaxLubLt s) [AOne a0, AOne a1]) = SOrdMaxLubLt s (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd (DCon SSOrdFinInf [AOne a0]) = SOrdFinInf (fromDescTy a0)
+fromDescSizeOrd (DCon SSOrdLeInf [AOne a0]) = SOrdLeInf (fromDescTy a0)
+fromDescSizeOrd (DCon SSOrdExtZeroLe [AOne a0]) = SOrdExtZeroLe (fromDescTy a0)
+fromDescSizeOrd (DCon SSOrdFinMonoLe [AOne a0]) = SOrdFinMonoLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdFinUnpackLe [AOne a0]) = SOrdFinUnpackLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdFinLt [AOne a0]) = SOrdFinLt (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdFinUnpackLt [AOne a0]) = SOrdFinUnpackLt (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdExtLtToLe [AOne a0]) = SOrdExtLtToLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdExtUpLe [AOne a0]) = SOrdExtUpLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdExtLtToUpLe [AOne a0]) = SOrdExtLtToUpLe (fromDescSizeOrd a0)
+fromDescSizeOrd (DCon SSOrdExtMaxLubLe [AOne a0, AOne a1]) = SOrdExtMaxLubLe (fromDescSizeOrd a0) (fromDescSizeOrd a1)
+fromDescSizeOrd _ = SOrdReflLe SortSize TSize0
+
+-- | Left inverse of 'toDescSizeSub'.
+fromDescSizeSub :: Tm4 SynTag -> SizeSubEv
+fromDescSizeSub (DVar VSizeSub x) = SSubVar x
+fromDescSizeSub (DCon SSubCast [AOne a0, AOne a1]) = SubCast (fromDescSizeSub a0) (fromDescCo a1)
+fromDescSizeSub (DCon SSubRefl [AOne a0]) = SubRefl (fromDescTy a0)
+fromDescSizeSub (DCon SSubTrans [AOne a0, AOne a1]) = SubTrans (fromDescSizeSub a0) (fromDescSizeSub a1)
+fromDescSizeSub (DCon (SSubFun tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = SubFun tm (fromDescTy a0) (fromDescTy a1) (fromDescSizeSub a2) (fromDescSizeSub a3)
+fromDescSizeSub (DCon (SSubDelay s) [AOne a0, AOne a1, AOne a2, AOne a3, AOne a4, AUnder (AUnder (AOne a5))]) =
+    SubDelay s (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3) (fromDescSizeOrd a4) (fromDescSizeSub a5)
+fromDescSizeSub _ = SubRefl TSize
+
 -- | Left inverse of 'toDescE'.
 fromDescE :: Tm4 SynTag -> Expr
 fromDescE (DVar VEx x) = EVar x
@@ -992,6 +1404,11 @@ fromDescE (DCon (SEMatch a0) []) = EMatch a0
 fromDescE (DCon SEMultOne []) = EMultOne
 fromDescE (DCon SEMultMany []) = EMultMany
 fromDescE (DCon SEMultMul [AOne a0, AOne a1]) = EMultMul (fromDescE a0) (fromDescE a1)
+fromDescE (DCon SESize0 []) = ESize0
+fromDescE (DCon SESizeUp [AOne a0]) = ESizeUp (fromDescE a0)
+fromDescE (DCon SESizeMax [AOne a0, AOne a1]) = ESizeMax (fromDescE a0) (fromDescE a1)
+fromDescE (DCon SESizeFin [AOne a0]) = ESizeFin (fromDescE a0)
+fromDescE (DCon SESizeInfty []) = ESizeInfty
 fromDescE (DCon (SELam tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = ELam tm (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
 fromDescE (DCon (SELamR tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = ELamR tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescE a3)
 fromDescE (DCon SEApp [AOne a0, AOne a1]) = EApp (fromDescE a0) (fromDescE a1)
@@ -1012,6 +1429,13 @@ fromDescE (DCon SECoAppR [AOne a0, AOne a1]) = ECoAppR (fromDescE a0) (fromDescR
 fromDescE (DCon SECast [AOne a0, AOne a1]) = ECast (fromDescE a0) (fromDescCo a1)
 fromDescE (DCon SECastR [AOne a0, AOne a1]) = ECastR (fromDescE a0) (fromDescRCo a1)
 fromDescE (DCon SESubMult [AOne a0, AOne a1]) = ESubMult (fromDescE a0) (fromDescSubMultCo a1)
+fromDescE (DCon SESizeOrdLam [AOne a0, AUnder (AOne a1)]) = ESizeOrdLam (fromDescTy a0) (fromDescE a1)
+fromDescE (DCon SESizeSubLam [AOne a0, AOne a1, AUnder (AOne a2)]) = ESizeSubLam (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
+fromDescE (DCon SESizeOrdApp [AOne a0, AOne a1]) = ESizeOrdApp (fromDescE a0) (fromDescSizeOrd a1)
+fromDescE (DCon SESizeSubApp [AOne a0, AOne a1]) = ESizeSubApp (fromDescE a0) (fromDescSizeSub a1)
+fromDescE (DCon (SEDelay s) [AOne a0, AOne a1, AOne a2]) = EDelay s (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
+fromDescE (DCon SEForce [AOne a0, AOne a1, AOne a2]) = EForce (fromDescTy a0) (fromDescSizeOrd a1) (fromDescE a2)
+fromDescE (DCon SECoerceSize [AOne a0, AOne a1]) = ECoerceSize (fromDescE a0) (fromDescSizeSub a1)
 fromDescE (DCon (SECon a0 a1 a3) [AMany a2, AMany a4, AMany a5, AMany a6]) = ECon a0 a1 (fromDescTys a2) a3 (fromDescTys a4) (fromDescRArgs a5) (fromDescEs a6)
 fromDescE (DCon (SECaseLit a2) [AOne a0, AOne a1, AUnder (AMany a3), AUnder (AOne a4)]) = ECaseLit (fromDescE a0) (fromDescTy a1) a2 (fromDescEs a3) (fromDescE a4)
 fromDescE (DCon SECase [AOne a0, AOne a1, AOne a2, AMany a3]) = ECase (fromDescTy a0) (fromDescE a1) (fromDescTy a2) (fromDescEs a3)
@@ -1066,6 +1490,18 @@ fromToTy TMultiplicity = Refl
 fromToTy TMultOne = Refl
 fromToTy TMultMany = Refl
 fromToTy (TMultMul a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy TSize = Refl
+fromToTy TExtSize = Refl
+fromToTy TSize0 = Refl
+fromToTy (TSizeUp a0) = case fromToTy a0 of Refl -> Refl
+fromToTy (TSizeMax a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TSizeFin a0) = case fromToTy a0 of Refl -> Refl
+fromToTy TSizeInfty = Refl
+fromToTy (TSizeLt _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TSizeLe _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TSizeSub a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TDelayed _ a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToTy (TSizeArr a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (THidden a0) = case fromToE a0 of Refl -> Refl
 fromToTy (TArr _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
 fromToTy (TAll _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToTy a2 of Refl -> Refl
@@ -1114,6 +1550,24 @@ fromToCo (CoKindDom a0) = case fromToKCo a0 of Refl -> Refl
 fromToCo (CoMultMul a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToCo (CoSelMult a0) = case fromToCo a0 of Refl -> Refl
 fromToCo (CoSelMultR a0) = case fromToRCo a0 of Refl -> Refl
+fromToCo (CoSizeUp a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeUpDom a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeMax a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoSizeFin a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeFinDom a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeLt _ a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoSizeLe _ a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoSizeOrdL a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeOrdR a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeSub a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoSizeSubL a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoSizeSubR a0) = case fromToCo a0 of Refl -> Refl
+fromToCo (CoDelayed _ a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoDelayedSize a0) = case fromToRCo a0 of Refl -> Refl
+fromToCo (CoDelayedFn a0) = case fromToRCo a0 of Refl -> Refl
+fromToCo (CoSizeArr a0 a1) = case fromToCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToCo (CoSizeArrDom a0) = case fromToRCo a0 of Refl -> Refl
+fromToCo (CoSizeArrCod a0) = case fromToCo a0 of Refl -> Refl
 fromToCo (CoArr _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> case fromToCo a3 of Refl -> Refl
 fromToCo (CoAll _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToCo a2 of Refl -> Refl
 fromToCo (CoAllD _ a0 a1 a2) = case fromToCo a0 of Refl -> case fromToKCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
@@ -1191,6 +1645,8 @@ fromToRCo (RCoRCoArrL a0) = case fromToRCo a0 of Refl -> Refl
 fromToRCo (RCoRCoArrR a0) = case fromToRCo a0 of Refl -> Refl
 fromToRCo (RCoRCoInst a0 a1) = case fromToRCo a0 of Refl -> case fromToRCo a1 of Refl -> Refl
 fromToRCo (RCoField _ _ a2 a3 a4 a5) = case fromToTys a2 of Refl -> case fromToRArgs a3 of Refl -> case fromToEs a4 of Refl -> case fromToRCo a5 of Refl -> Refl
+fromToRCo (RCoSizeArr a0 a1) = case fromToCo a0 of Refl -> case fromToRCo a1 of Refl -> Refl
+fromToRCo (RCoSizeArrCod a0) = case fromToRCo a0 of Refl -> Refl
 
 -- | Injectivity of 'toDescRCo'.
 toDescRCoInj :: foreach (a :: RCo) (b :: RCo) -> toDescRCo a :~: toDescRCo b -> a :~: b
@@ -1203,6 +1659,8 @@ fromToRArg :: foreach (t :: RArg) -> fromDescRArg (toDescRArg t) :~: t
 fromToRArg (RANom a0) = case fromToCo a0 of Refl -> Refl
 fromToRArg (RARep a0) = case fromToRCo a0 of Refl -> Refl
 fromToRArg (RAPhant a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToRArg (RASizeOrd a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToRArg (RASizeSub a0) = case fromToSizeSub a0 of Refl -> Refl
 
 -- | Injectivity of 'toDescRArg'.
 toDescRArgInj :: foreach (a :: RArg) (b :: RArg) -> toDescRArg a :~: toDescRArg b -> a :~: b
@@ -1225,6 +1683,65 @@ toDescSubMultCoInj a b eq = case fromToSubMultCo a of
     Refl -> case fromToSubMultCo b of
         Refl -> case eq of Refl -> Refl
 
+-- | Left-inverse identity for 'SizeOrdEv'.
+fromToSizeOrd :: foreach (t :: SizeOrdEv) -> fromDescSizeOrd (toDescSizeOrd t) :~: t
+fromToSizeOrd (SOrdVar _) = Refl
+fromToSizeOrd (SOrdCast a0 a1 a2) = case fromToSizeOrd a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> Refl
+fromToSizeOrd (SOrdReflLe _ a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdZeroLe a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdUpLt a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdTransLe _ a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdTransLt _ a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdTransLtLe _ a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdTransLeLt _ a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdLtToLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdUpMonoLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdUpMonoLt a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdLtUp a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdUpLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdMaxL a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToSizeOrd (SOrdMaxR a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
+fromToSizeOrd (SOrdMaxLubLe a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdMaxLubLt _ a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToSizeOrd (SOrdFinInf a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdLeInf a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdExtZeroLe a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeOrd (SOrdFinMonoLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdFinUnpackLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdFinLt a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdFinUnpackLt a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdExtLtToLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdExtUpLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdExtLtToUpLe a0) = case fromToSizeOrd a0 of Refl -> Refl
+fromToSizeOrd (SOrdExtMaxLubLe a0 a1) = case fromToSizeOrd a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+
+-- | Injectivity of 'toDescSizeOrd'.
+toDescSizeOrdInj :: foreach (a :: SizeOrdEv) (b :: SizeOrdEv) -> toDescSizeOrd a :~: toDescSizeOrd b -> a :~: b
+toDescSizeOrdInj a b eq = case fromToSizeOrd a of
+    Refl -> case fromToSizeOrd b of
+        Refl -> case eq of Refl -> Refl
+
+-- | Left-inverse identity for 'SizeSubEv'.
+fromToSizeSub :: foreach (t :: SizeSubEv) -> fromDescSizeSub (toDescSizeSub t) :~: t
+fromToSizeSub (SSubVar _) = Refl
+fromToSizeSub (SubCast a0 a1) = case fromToSizeSub a0 of Refl -> case fromToCo a1 of Refl -> Refl
+fromToSizeSub (SubRefl a0) = case fromToTy a0 of Refl -> Refl
+fromToSizeSub (SubTrans a0 a1) = case fromToSizeSub a0 of Refl -> case fromToSizeSub a1 of Refl -> Refl
+fromToSizeSub (SubFun _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToSizeSub a2 of Refl -> case fromToSizeSub a3 of Refl -> Refl
+fromToSizeSub (SubDelay _ a0 a1 a2 a3 a4 a5) =
+    case fromToTy a0 of
+        Refl -> case fromToTy a1 of
+            Refl -> case fromToTy a2 of
+                Refl -> case fromToTy a3 of
+                    Refl -> case fromToSizeOrd a4 of
+                        Refl -> case fromToSizeSub a5 of Refl -> Refl
+
+-- | Injectivity of 'toDescSizeSub'.
+toDescSizeSubInj :: foreach (a :: SizeSubEv) (b :: SizeSubEv) -> toDescSizeSub a :~: toDescSizeSub b -> a :~: b
+toDescSizeSubInj a b eq = case fromToSizeSub a of
+    Refl -> case fromToSizeSub b of
+        Refl -> case eq of Refl -> Refl
+
 -- | Left-inverse identity for 'Expr'.
 fromToE :: foreach (t :: Expr) -> fromDescE (toDescE t) :~: t
 fromToE (EVar _) = Refl
@@ -1232,6 +1749,11 @@ fromToE (EMatch _) = Refl
 fromToE EMultOne = Refl
 fromToE EMultMany = Refl
 fromToE (EMultMul a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
+fromToE ESize0 = Refl
+fromToE (ESizeUp a0) = case fromToE a0 of Refl -> Refl
+fromToE (ESizeMax a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
+fromToE (ESizeFin a0) = case fromToE a0 of Refl -> Refl
+fromToE ESizeInfty = Refl
 fromToE (ELam _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (ELamR _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToE a3 of Refl -> Refl
 fromToE (EApp a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
@@ -1252,6 +1774,13 @@ fromToE (ECoAppR a0 a1) = case fromToE a0 of Refl -> case fromToRCo a1 of Refl -
 fromToE (ECast a0 a1) = case fromToE a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToE (ECastR a0 a1) = case fromToE a0 of Refl -> case fromToRCo a1 of Refl -> Refl
 fromToE (ESubMult a0 a1) = case fromToE a0 of Refl -> case fromToSubMultCo a1 of Refl -> Refl
+fromToE (ESizeOrdLam a0 a1) = case fromToTy a0 of Refl -> case fromToE a1 of Refl -> Refl
+fromToE (ESizeSubLam a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
+fromToE (ESizeOrdApp a0 a1) = case fromToE a0 of Refl -> case fromToSizeOrd a1 of Refl -> Refl
+fromToE (ESizeSubApp a0 a1) = case fromToE a0 of Refl -> case fromToSizeSub a1 of Refl -> Refl
+fromToE (EDelay _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
+fromToE (EForce a0 a1 a2) = case fromToTy a0 of Refl -> case fromToSizeOrd a1 of Refl -> case fromToE a2 of Refl -> Refl
+fromToE (ECoerceSize a0 a1) = case fromToE a0 of Refl -> case fromToSizeSub a1 of Refl -> Refl
 fromToE (ECon _ _ a2 _ a4 a5 a6) = case fromToTys a2 of Refl -> case fromToTys a4 of Refl -> case fromToRArgs a5 of Refl -> case fromToEs a6 of Refl -> Refl
 fromToE (ECaseLit a0 a1 _ a3 a4) = case fromToE a0 of Refl -> case fromToTy a1 of Refl -> case fromToEs a3 of Refl -> case fromToE a4 of Refl -> Refl
 fromToE (ECase a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToE a1 of Refl -> case fromToTy a2 of Refl -> case fromToEs a3 of Refl -> Refl
@@ -1319,6 +1848,8 @@ substParamsVar4 VTy _ ts x = toDescTy (argTy (argAt ts x))
 substParamsVar4 VCo d ts x = toDescCo (coVarBelow d ts x)
 substParamsVar4 VRCo d ts x = toDescRCo (rcoVarBelow d ts x)
 substParamsVar4 VEx _ ts x = toDescE (unreflect (argTy (argAt ts x)))
+substParamsVar4 VSizeOrd d _ x = toDescSizeOrd (sizeOrdVarBelow d x)
+substParamsVar4 VSizeSub d _ x = toDescSizeSub (sizeSubVarBelow d x)
 
 -- | Generic parameter substitution on 'Tm4'.
 substParamsTm4 :: Nat -> List Arg -> Tm4 SynTag -> Tm4 SynTag

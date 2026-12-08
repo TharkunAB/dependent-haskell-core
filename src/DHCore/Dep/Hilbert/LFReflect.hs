@@ -190,7 +190,18 @@ import DHCore.Dep.Hilbert.LFReflectMeta (reflectMetaRule, reflectSynRule)
 import DHCore.Dep.Hilbert.LFReflectSig (JudgeRule (..), judgeRuleFam (..))
 import DHCore.Dep.Hilbert.LFReflectSyntax (CoreFam (..), CoreJudgment (..), encodeDecl (..), encodeJudgment (..), encodeNat (..), famSigLookup (..))
 import DHCore.Dep.Hilbert.LFSyntax (lookupFam (..), sigObjDecls (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), MultProd (..), Sig, Slot (..), TypeRetKind (..))
+import DHCore.Dep.Sig (
+    Con (..),
+    Decl (..),
+    Eqn (..),
+    FieldsOf (..),
+    Lookup (..),
+    MultProd (..),
+    Sig,
+    Slot (..),
+    TypeRetKind (..),
+    lookupAlgInd,
+ )
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
@@ -239,6 +250,7 @@ slotMultsMany [] _ = SlotMultsNil
 slotMultsMany (SEx _ : slots) env = SlotMultsEx (slotMultsMany slots (ArgTy (TVar Zero) : shiftArgs Zero env))
 slotMultsMany (SEq (MkEqn _ _) : slots) env = SlotMultsEq (slotMultsMany slots (ArgCo (CoVar Zero) : shiftArgs Zero env))
 slotMultsMany (SEqR (MkEqn _ _) : slots) env = SlotMultsEqR (slotMultsMany slots (shiftArgs Zero env))
+slotMultsMany (SSizeOrd _ _ _ _ : slots) env = SlotMultsSizeOrd (slotMultsMany slots env)
 slotMultsMany (SPrimField _ : slots) env = SlotMultsPrim (slotMultsMany slots env)
 slotMultsMany (SField _ _ : slots) env = SlotMultsField MPManyL (slotMultsMany slots (ArgTy (TVar Zero) : shiftArgs Zero env))
 
@@ -866,7 +878,7 @@ reflectJudgeRule _ _ _ JKPro _ _ _ cur0 =
                                                                                                                                                                                 Refl ->
                                                                                                                                                                                     case p7 of
                                                                                                                                                                                         Refl ->
-                                                                                                                                                                                            finishCursor NPApp Refl cur20 (RV3 FHasKind (RVHasKind x0 (TPro x1 x2 x3 x4) (KTy x11) s0 (supTPro x1 x2 s3 s4) (supKTy s11) (KPro p0 p1 p2 p3 p6)))
+                                                                                                                                                                                            finishCursor NPApp Refl cur20 (RV3 FHasKind (RVHasKind x0 (TPro x1 x2 x3 x4) (KTy x11) s0 (supTPro x1 x2 s3 s4) (supKTy s11) (KPro (lookupAlgInd p0) p1 p2 p3 p6)))
 reflectJudgeRule _ _ _ JKTm _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2376,7 +2388,7 @@ reflectJudgeRule _ _ _ JTyCon _ _ _ cur0 =
                                                                                                                                                                                                         Refl ->
                                                                                                                                                                                                             case p7 of
                                                                                                                                                                                                                 Refl ->
-                                                                                                                                                                                                                    finishCursor NPApp Refl cur22 (RV3 FHasType (RVHasType x0 (ECon x1 x2 x3 x4 x5 x6 x7) x13 s0 (supECon x1 x2 x4 s3 s5 s6 s7) s13 (TyCon p0 p1 p2 p5)))
+                                                                                                                                                                                                                    finishCursor NPApp Refl cur22 (RV3 FHasType (RVHasType x0 (ECon x1 x2 x3 x4 x5 x6 x7) x13 s0 (supECon x1 x2 x4 s3 s5 s6 s7) s13 (TyCon (lookupAlgInd p0) p1 p2 p5)))
 reflectJudgeRule _ _ _ JTyCaseMatch _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2454,7 +2466,7 @@ reflectJudgeRule _ _ _ JTyCase _ _ _ cur0 =
                                                                                                                         PopPremOk _ _ p5 cur15 ->
                                                                                                                             case p0 of
                                                                                                                                 Refl ->
-                                                                                                                                    finishCursor NPApp Refl cur15 (RV3 FHasType (RVHasType x0 (ECase TMultMany x1 x2 x3) x2 s0 (supECase s1 s2 s3) s2 (TyCase KMultMany p1 p2 p3 (LiftedResult p4) p5)))
+                                                                                                                                    finishCursor NPApp Refl cur15 (RV3 FHasType (RVHasType x0 (ECase TMultMany x1 x2 x3) x2 s0 (supECase s1 s2 s3) s2 (TyCase KMultMany p1 (lookupAlgInd p2) p3 (LiftedResult p4) p5)))
 reflectJudgeRule _ _ _ JTyCaseR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2523,7 +2535,7 @@ reflectJudgeRule _ _ _ JTyCaseR _ _ _ cur0 =
                                                                                                                                                                                 Refl ->
                                                                                                                                                                                     case p3 of
                                                                                                                                                                                         Refl ->
-                                                                                                                                                                                            finishCursor NPApp Refl cur21 (RV3 FHasType (RVHasType x0 (ECaseR TMultMany x1 x2 x3 x4 x5) x4 s0 (supECaseR s1 s2 s3 s4 s5) s4 (TyCaseR KMultMany p1 p2 p4 p5 p6 p7 p8)))
+                                                                                                                                                                                            finishCursor NPApp Refl cur21 (RV3 FHasType (RVHasType x0 (ECaseR TMultMany x1 x2 x3 x4 x5) x4 s0 (supECaseR s1 s2 s3 s4 s5) s4 (TyCaseR KMultMany p1 p2 p4 (lookupAlgInd p5) p6 p7 p8)))
 reflectJudgeRule _ _ _ JTyLet _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res

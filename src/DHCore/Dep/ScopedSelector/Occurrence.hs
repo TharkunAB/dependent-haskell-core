@@ -8,7 +8,7 @@ module DHCore.Dep.ScopedSelector.Occurrence (Binding (..), Active (..), Edge (..
 
 import DHCore.Dep.EraseThm.Step (RTerm (RLit), eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.ScopedSelector.Demand (InField (..), Path (..))
-import DHCore.Dep.Sig (slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), slotOrder (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -35,9 +35,13 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     TypeFunction :: Edge sig g (ETApp f t) f
     CoFunction :: Edge sig g (ECoApp f k) f
     RepCoFunction :: Edge sig g (ECoAppR f k) f
+    SizeOrdFunction :: Edge sig g (ESizeOrdApp f ev) f
+    SizeSubFunction :: Edge sig g (ESizeSubApp f sc) f
+    ForceScrut :: Edge sig g (EForce j ev d) d
     NomCast :: Edge sig g (ECast e k) e
     RepCast :: Edge sig g (ECastR e k) e
     SubMultCast :: Edge sig g (ESubMult e sc) e
+    SizeSubCast :: Edge sig g (ECoerceSize e sc) e
     Payload :: Edge sig g (EPack ty w e) e
     PrivateCursor :: Edge sig g (EPrivateField ty orig cur) cur
     ObservedCursor :: Edge sig g (EObservedField ty cur end) cur
@@ -66,9 +70,13 @@ edgePath Function = InApp
 edgePath TypeFunction = InUnbox
 edgePath CoFunction = InCoApp
 edgePath RepCoFunction = InCoApp
+edgePath SizeOrdFunction = InCoApp
+edgePath SizeSubFunction = InCoApp
+edgePath ForceScrut = InCoApp . InUnbox . InUnbox
 edgePath NomCast = id
 edgePath RepCast = id
 edgePath SubMultCast = id
+edgePath SizeSubCast = id
 edgePath Payload = id
 edgePath PrivateCursor = id
 edgePath ObservedCursor = id
@@ -118,6 +126,7 @@ selectedField sig (SEx k : slots) es (SlotsEx _ rest) path = case k of
     KCoFun _ _ _ -> skipE EraseTyArr (selectedField sig slots es rest (pastE EraseTyArr path))
 selectedField sig (SEq _ : slots) es (SlotsEq _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SEqR _ : slots) es (SlotsEqR _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
+selectedField sig (SSizeOrd _ _ _ _ : slots) es (SlotsSizeOrd _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SField _ _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
 selectedField sig (SPrimField _ : slots) (e : es) (SlotsPrim d rest) path = case path of
     StrictHere p -> Found Selected (active sig e d p)
@@ -135,6 +144,18 @@ active _ (EMatch _) TyMatch (InConstructor p) = case p of {}
 active _ EMultOne TyMultOne (InConstructor p) = case p of {}
 active _ EMultMany TyMultMany (InConstructor p) = case p of {}
 active _ (EMultMul _ _) TyMultMul{} (InConstructor p) = case pastL LazyTm (pastL LazyTm p) of {}
+active _ ESize0 TySize0 (InConstructor p) = case p of {}
+active _ (ESizeUp _) TySizeUp{} (InConstructor p) = case pastL LazyTm p of {}
+active _ (ESizeMax _ _) TySizeMax{} (InConstructor p) = case pastL LazyTm (pastL LazyTm p) of {}
+active _ (ESizeFin _) TySizeFin{} (InConstructor p) = case pastL LazyTm p of {}
+active _ ESizeInfty TySizeInfty (InConstructor p) = case p of {}
+active _ (ESizeOrdLam _ _) _ p = case p of {}
+active _ (ESizeSubLam _ _ _) _ p = case p of {}
+active _ (EDelay _ _ _ _) _ p = case p of {}
+active sig (ESizeOrdApp f _) d@(TySizeOrdApp df _) (InCoApp p) = Through d SizeOrdFunction (active sig f df p)
+active sig (ESizeSubApp f _) d@(TySizeSubApp df _) (InCoApp p) = Through d SizeSubFunction (active sig f df p)
+active sig (EForce _ _ e) d@(TyForce de _ _) (InCoApp (InUnbox (InUnbox p))) = Through d ForceScrut (active sig e de p)
+active sig (ECoerceSize e _) d@(TyCoerceSize de _) p = Through d SizeSubCast (active sig e de p)
 active _ (ELit _) _ p = case p of {}
 active _ (ELam _ _ _ _) _ p = case p of {}
 active _ (ELamR _ _ _ _ _) _ p = case p of {}
@@ -167,7 +188,12 @@ active sig (ECaseMatch e _ _ _) d@(TyCaseMatch df _ _ _) (InCase p) = Through d 
 active sig (ECaseLit e _ _ _ _) d@(TyCaseLit df _ _ _ _) (InCaseLit p) = Through d LiteralScrut (active sig e df p)
 active sig (ECase _ e _ _) d@(TyCase _ df _ _ _ _) (InCase p) = Through d CaseScrut (active sig e df p)
 active sig (ECaseR _ _ e _ _ _) d@(TyCaseR _ df _ _ _ _ _ _) (InCaseR p) = Through d RetainedScrut (active sig e df p)
-active sig (ECon _ _ _ _ _ _ es) d@(TyCon ld lc _ ok) (InConstructor p) = case lookupVal sig ld of
-    Is (MkDecl _ cs) -> case lookupVal cs lc of
-        Is (MkCon slots) -> case selectedField sig slots es ok p of
-            Found f a -> Through d (PrimitiveField f) a
+active sig (ECon _ _ _ _ _ _ es) d@(TyCon (LookupAlg ld alg) lc _ ok) (InConstructor p) = case alg of
+    AlgInd -> case lookupVal sig ld of
+        Is (MkDecl _ cs) -> case lookupVal cs lc of
+            Is (MkCon slots) -> case selectedField sig slots es ok p of
+                Found f a -> Through d (PrimitiveField f) a
+    AlgCo -> case lookupVal sig ld of
+        Is (MkCoDecl _ cs) -> case lookupVal cs lc of
+            Is (MkCon slots) -> case selectedField sig slots es ok p of
+                Found f a -> Through d (PrimitiveField f) a

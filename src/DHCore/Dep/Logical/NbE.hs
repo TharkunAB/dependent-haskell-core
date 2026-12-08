@@ -232,11 +232,14 @@ import DHCore.Dep.Reflect (shiftCohEvidence, shiftReflect)
 import DHCore.Dep.Retained (RetFunView (..), lowerFresh, mkRetFun (..), retFunView, retFunction, shiftRetFun, substRetFun)
 import DHCore.Dep.Roles (LeastRoles (..), rolesOfLookup)
 import DHCore.Dep.Sig (
+    AlgDecl (..),
+    AlgEq (..),
     Con (..),
     Decl (..),
     Eqn (..),
     FieldsOf (..),
     Lookup (..),
+    LookupAlg (..),
     MultProd (..),
     Role (..),
     RoleTable,
@@ -244,6 +247,8 @@ import DHCore.Dep.Sig (
     Slot (..),
     declParams (..),
     galtTy (..),
+    lookupAlgInd,
+    lookupAlgUnique,
     rigidDecl (..),
     rolesOf (..),
     slotOrder (..),
@@ -303,6 +308,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     Repl (..),
     RetVis (..),
+    SizeOrdRel (..),
     SlotTag (..),
     TermMode (..),
     Ty (..),
@@ -704,6 +710,9 @@ readyKpushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ ok) rdy = case rdy of
 readyKpushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ ok) rdy = case rdy of
     ReadyErased EraseCo r -> ReadyErased EraseCo (readyKpushEs slots (CoCod (CoCod c)) xs kos es ok r)
     ReadyLazy lz _ -> case lz of {}
+readyKpushEs (SSizeOrd _ _ _ _ : slots) c xs (_ : kos) es (SlotsSizeOrd _ ok) rdy = case rdy of
+    ReadyErased EraseCo r -> ReadyErased EraseCo (readyKpushEs slots (CoSizeArrCod c) xs kos es ok r)
+    ReadyLazy lz _ -> case lz of {}
 readyKpushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ ok) rdy = case rdy of
     ReadyPrim r -> ReadyPrim (readyKpushEs slots c xs kos es ok r)
     ReadyErased er _ -> case er of {}
@@ -998,6 +1007,27 @@ replaceNomStep _ _ _ _ SCastMultMany (StarStep sBad _) _ = valueNoStep (VCastR C
 replaceNomStep _ _ _ _ SCastMultMul StarRefl (NCTBare ncb) = case ncb of {}
 replaceNomStep _ _ _ oc2 SCastMultMul StarRefl (NCTCast _ ncb) = castStepBare oc2 ncb
 replaceNomStep _ _ _ _ SCastMultMul (StarStep sBad _) _ = valueNoStep (VCastR CRVMultMul) sBad
+replaceNomStep _ _ _ _ SCastSize0 StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSize0 StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSize0 (StarStep sBad _) _ = valueNoStep (VCastR CRVSize0) sBad
+replaceNomStep _ _ _ _ SCastSizeUp StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeUp StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeUp (StarStep sBad _) _ = valueNoStep (VCastR CRVSizeUp) sBad
+replaceNomStep _ _ _ _ SCastSizeMax StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeMax StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeMax (StarStep sBad _) _ = valueNoStep (VCastR CRVSizeMax) sBad
+replaceNomStep _ _ _ _ SCastSizeFin StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeFin StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeFin (StarStep sBad _) _ = valueNoStep (VCastR CRVSizeFin) sBad
+replaceNomStep _ _ _ _ SCastSizeInfty StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeInfty StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastSizeInfty (StarStep sBad _) _ = valueNoStep (VCastR CRVSizeInfty) sBad
+replaceNomStep _ _ _ _ SCastDelay StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastDelay StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ SCastDelay (StarStep sBad _) _ = valueNoStep (VCastR CRVDelay) sBad
+replaceNomStep _ _ _ _ (SCastCoerceSize _ _) StarRefl (NCTBare ncb) = case ncb of {}
+replaceNomStep _ _ _ _ (SCastCoerceSize _ _) StarRefl (NCTCast _ ncb) = case ncb of {}
+replaceNomStep _ _ _ _ (SCastCoerceSize eqA vv) (StarStep sBad _) _ = valueNoStep (VCastR (CRVCoerceSize eqA vv)) sBad
 replaceNomStep _ _ _ _ SCastLit StarRefl (NCTBare ncb) = case ncb of {}
 replaceNomStep _ _ _ oc2 SCastLit StarRefl (NCTCast _ ncb) = castStepBare oc2 ncb
 replaceNomStep _ _ _ _ SCastLit (StarStep sBad _) _ = valueNoStep (VCastR CRVLit) sBad
@@ -1666,34 +1696,38 @@ castClosedPosRep sig _ _ _ _ e rco de hrco dcast (IPCoArrR r) = IPCoArrR (applyC
 data ConSlotsOk (sig :: Sig) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) where
     ConSlotsOk :: SlotsOk sig [] slots xs kos es env -> ConSlotsOk sig slots xs kos es
 
+algDeclVal :: forall d ks cs. foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is2 ks cs
+algDeclVal sig (LookupAlg ld AlgInd) = case lookupVal sig ld of Is (MkDecl ks cs) -> Is2 ks cs
+algDeclVal sig (LookupAlg ld AlgCo) = case lookupVal sig ld of Is (MkCoDecl ks cs) -> Is2 ks cs
+
 -- | Extract 'SlotsOk' for the bare constructor inside a typed nominal cast.
 castConSlotsOk ::
     HasType sig [] (ECast (ECon d j ts ord xs kos es) co) t2 ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     ConSlotsOk sig slots xs kos es
 castConSlotsOk (TyCast (TyCon ld0 lcon0 _ ok0) _ _) ld lcon =
-    case lookupUnique ld ld0 of
-        Refl -> case lookupUnique lcon lcon0 of
+    case lookupAlgUnique ld ld0 of
+        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOk ok0
 castConSlotsOk (TyCastPrim (TyCon ld0 lcon0 _ ok0) _) ld lcon =
-    case lookupUnique ld ld0 of
-        Refl -> case lookupUnique lcon lcon0 of
+    case lookupAlgUnique ld ld0 of
+        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOk ok0
 
 -- | Extract 'SlotsOk' for the bare constructor inside a typed representational cast.
 castRConSlotsOk ::
     HasType sig [] (ECastR (ECon d j ts ord xs kos es) rco) t2 ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     ConSlotsOk sig slots xs kos es
 castRConSlotsOk (TyCastR (TyCon ld0 lcon0 _ ok0) _ _) ld lcon =
-    case lookupUnique ld ld0 of
-        Refl -> case lookupUnique lcon lcon0 of
+    case lookupAlgUnique ld ld0 of
+        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOk ok0
 castRConSlotsOk (TyCastRPrim (TyCon ld0 lcon0 _ ok0) _) ld lcon =
-    case lookupUnique ld ld0 of
-        Refl -> case lookupUnique lcon lcon0 of
+    case lookupAlgUnique ld ld0 of
+        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOk ok0
 
 -- | Push a nominal cast across every field of 'kpushEs' guided by 'SlotsOk' and 'FieldsReady'.
@@ -1730,6 +1764,9 @@ castPushFieldsNom sig rt d ws acc c xs (ko : kos) es (SEq _ : slots) (SlotsEq _ 
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c xs (_ : kos) es (SEqR _ : slots) (SlotsEqR _ ok0) rdy (SlotsEqR _ rest) ifields = case rdy of
     ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoCod (CoCod c)) xs kos es slots ok0 rdy' rest ifields
+    ReadyLazy lz _ -> case lz of {}
+castPushFieldsNom sig rt d ws acc c xs (_ : kos) es (SSizeOrd _ _ _ _ : slots) (SlotsSizeOrd _ ok0) rdy (SlotsSizeOrd _ rest) ifields = case rdy of
+    ReadyErased _ rdy' -> castPushFieldsNom sig rt d ws acc (CoSizeArrCod c) xs kos es slots ok0 rdy' rest ifields
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig rt d ws acc c xs kos (_ : es) (SPrimField _ : slots) (SlotsPrim _ ok0) rdy (SlotsPrim _ rest) (IFCons ip irest) = case rdy of
     ReadyPrim rdy' -> IFCons ip (castPushFieldsNom sig rt d ws acc c xs kos es slots ok0 rdy' rest irest)
@@ -1784,6 +1821,11 @@ castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEq _ : slots) (S
 castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SEqR _ : slots) (SlotsEqR _ ok0) rdy okNext ifields = case kos of
     _ : kos' -> case okNext of
         SlotsEqR _ rest -> case rdy of
+            ReadyErased _ rdy' -> castPushFieldsRep sig rt d ws acc j rco xs0 (Succ (Succ k)) kos' es kos0 es0 slots ok0 rdy' rest ifields
+            ReadyLazy lz _ -> case lz of {}
+castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SSizeOrd _ _ _ _ : slots) (SlotsSizeOrd _ ok0) rdy okNext ifields = case kos of
+    _ : kos' -> case okNext of
+        SlotsSizeOrd _ rest -> case rdy of
             ReadyErased _ rdy' -> castPushFieldsRep sig rt d ws acc j rco xs0 (Succ (Succ k)) kos' es kos0 es0 slots ok0 rdy' rest ifields
             ReadyLazy lz _ -> case lz of {}
 castPushFieldsRep sig rt d ws acc j rco xs0 k kos es kos0 es0 (SPrimField _ : slots) (SlotsPrim _ ok0) rdy okNext ifields = case es of
@@ -1874,8 +1916,8 @@ forceConValNorm sig d ws cs e j ts ord xs kos es de (CVBare ncs rdy) = case cs o
                             (stepsTrans stepsToCast (stepsSingle stPush))
                             (VCastR (CRVCast ready' (RCSub hco) eqSp))
                     SPush ld lcon ready' _ _ ->
-                        case lookupVal sig ld of
-                            Is (MkDecl ks csCons) -> case lookupVal csCons lcon of
+                        case algDeclVal sig ld of
+                            Is2 ks csCons -> case lookupVal csCons lcon of
                                 Is (MkCon slots) -> case castConSlotsOk dcastV0 ld lcon of
                                     ConSlotsOk ok0 ->
                                         let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
@@ -1934,7 +1976,7 @@ castClosedMuNomPush ::
     WfSig sig ->
     AllCastClosed sig env ->
     foreach (e :: Expr) (co :: Co) (j :: Nat) (ts :: List Ty) (ks :: List Kind) (cs :: List Con) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (conCodes :: List PosCode) (eNext :: Expr) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     ClosedSteps sig (ECast e co) (ECast (ECon d j ts (slotOrder slots) xs kos es) co) ->
     HasType sig [] (ECast (ECon d j ts (slotOrder slots) xs kos es) co) t2 ->
@@ -1962,8 +2004,8 @@ castClosedMuNomPush sig rt d ws acc _ co j ts ks _ slots xs kos es conCodes _ ld
                     let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
                         dNext = preserve sig ws (ECast (ECon d j ts (slotOrder slots) xs kos es) co) dcastV0 stPush
                      in case dNext of
-                            TyCon ld' lcon' _ okNext -> case lookupUnique ld ld' of
-                                Refl -> case lookupUnique lcon lcon' of
+                            TyCon ld' lcon' _ okNext -> case lookupAlgUnique ld ld' of
+                                AlgEq Refl Refl -> case lookupUnique lcon lcon' of
                                     Refl -> case castConSlotsOk dcastV0 ld lcon of
                                         ConSlotsOk ok0 ->
                                             MkForcedMuData
@@ -2000,8 +2042,8 @@ castClosedMuRepPush sig rt d ws acc rco j ts ord xs kos es conCodes _ dcastR lco
                 Refl ->
                     let dNext = preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) dcastR stPush
                      in case dNext of
-                            TyCon ld lcon _ okNext -> case lookupVal sig ld of
-                                Is (MkDecl _ cs) -> case lookupVal cs lcon of
+                            TyCon ld lcon _ okNext -> case algDeclVal sig ld of
+                                Is2 _ cs -> case lookupVal cs lcon of
                                     Is (MkCon slots) -> case castRConSlotsOk dcastR ld lcon of
                                         ConSlotsOk ok0 ->
                                             MkForcedMuData
@@ -2051,8 +2093,8 @@ forceMuDataCV sig rt d ws acc cs e j ts ord xs kos es conCodes de lcode (CVBare 
                             (FCVCast (RCoSub co) (stepsTrans stepsToCast (stepsSingle stPush)) (CRVCast ready' (RCSub hco) eqSp) ready')
                             ifields
                     SPush ld lcon ready' hco eqPush ->
-                        case lookupVal sig ld of
-                            Is (MkDecl ks csCons) -> case lookupVal csCons lcon of
+                        case algDeclVal sig ld of
+                            Is2 ks csCons -> case lookupVal csCons lcon of
                                 Is (MkCon slots) ->
                                     castClosedMuNomPush sig rt d ws acc e co j ts ks csCons slots xs kos es conCodes eNext ld lcon stepsToCast dcastV0 lcode ready' ifields stPush hco eqPush Refl
     CSRep rco ->
@@ -2457,6 +2499,7 @@ skelUDeclAppBounded sig rt fuel d args dArgs = case lookupDeclView sig d of
                         (revSkels (maskParamList SKMatch ks (rolesOf rt d) args))
                         (eraseTy rep)
                         (revSkelsBounded (maskParamList SKMatch ks (rolesOf rt d) args) (maskParamListBounded ks (rolesOf rt d) args dArgs))
+            Is (MkCoDecl _ _) -> DBSKMatch
             Is (MkFamilyDecl _ _ _) -> DBSKMatch
 
 -- | Walk a 'UTyApp' spine in 'skelUSpine' preserving 'DeclBoundSkel' (lexicographic on @(fuel, fn)@).
@@ -2819,6 +2862,8 @@ hitCanon' sig (HitTerm (Is e) d) = typedCanon sig e d
 hitCanon' sig (HitRet (Is e) d) = typedCanon sig e d
 hitCanon' _ (HitRep _ _) = Refl
 hitCanon' _ (HitCoer _ _) = Refl
+hitCanon' _ (HitSizeOrd _ _) = Refl
+hitCanon' _ (HitSizeSub _ _) = Refl
 hitCanon' _ (HitTypeR (Is t) k _) = case kindedCanon t k of Refl -> Refl
 
 -- | Substitution for 'LogicalWfIdxKind'.
@@ -4445,6 +4490,7 @@ substSlotPisNil' c s (SEx _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero
 substSlotPisNil' c s (SEq _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil' c s (SEqR _ : slots) = substSlotPisNil' (Succ c) (shiftRepl Zero s) slots
 substSlotPisNil' c s (SPrimField _ : slots) = substSlotPisNil' c s slots
+substSlotPisNil' c s (SSizeOrd _ _ _ _ : slots) = substSlotPisNil' c s slots
 substSlotPisNil' _ _ (SField _ _ : _) = Refl
 
 -- | Coherent substitution commutes with 'galtTy' at an arbitrary telescope environment 'env'.
@@ -4478,6 +4524,13 @@ substGAltTyEnv' c k0 e0 ur (SEqR (MkEqn l rt') : slots) pis env r = case shiftCo
                         Refl -> case substParamsDUTy Zero c k0 e0 ur env rt' of
                             Refl -> Refl
 substGAltTyEnv' c k0 e0 ur (SPrimField _ : slots) pis env r = case substGAltTyEnv' c k0 e0 ur slots pis env r of Refl -> Refl
+substGAltTyEnv' c k0 e0 ur (SSizeOrd rel _ l rt' : slots) pis env r =
+    case substGAltTyEnv' c k0 e0 ur slots pis env r of
+        Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
+            Refl -> case substParamsDUTy Zero c k0 e0 ur env rt' of
+                Refl -> case rel of
+                    SizeLt -> Refl
+                    SizeLe -> Refl
 substGAltTyEnv' c k0 e0 ur (SField _ f : slots) (altPi : pis) env r =
     case substRetFun c (cohEvidence k0 e0) ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
         Refl -> case shiftCohEvidence Zero k0 e0 of
@@ -4517,6 +4570,8 @@ applyOrdSlotOrder (SEq _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (a
 applyOrdSlotOrder (SEq _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SEqR _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
 applyOrdSlotOrder (SEqR _ : _) _ _ [] _ = Refl
+applyOrdSlotOrder (SSizeOrd _ _ _ _ : slots) f xs (c : kos) es = applyOrdSlotOrder slots (applyEvidence f c) xs kos es
+applyOrdSlotOrder (SSizeOrd _ _ _ _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SPrimField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 applyOrdSlotOrder (SPrimField _ : _) _ _ _ [] = Refl
 applyOrdSlotOrder (SField _ _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f e) xs kos es
@@ -5009,6 +5064,8 @@ slotMultsPis q (SEq _ : slots) env (SlotMultsEq rest) =
 slotMultsPis q (SEqR _ : slots) env (SlotMultsEqR rest) =
     slotMultsPis (shiftTy Zero q) slots (shiftArgs Zero env) rest
 slotMultsPis q (SPrimField _ : slots) env (SlotMultsPrim rest) =
+    slotMultsPis q slots env rest
+slotMultsPis q (SSizeOrd _ _ _ _ : slots) env (SlotMultsSizeOrd rest) =
     slotMultsPis q slots env rest
 slotMultsPis q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
     case multProdVal q (substParamsD Zero env fieldPi) mp of
@@ -6113,8 +6170,8 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (ECon d j ts ord xs ko
                                 let lka' = closeLogicalKArgs sig rt g sl ts ks [] cs lka
                                     dCon' = closeHasType sig rt g sl (ECon d j ts ord xs kos es) (tConApp d ts) cs (logicalToHasType sig der)
                                  in case dCon' of
-                                        TyCon ld' lcon' _ ok' -> case lookupUnique ld ld' of
-                                            Refl -> case lookupUnique lcon lcon' of
+                                        TyCon ld' lcon' _ ok' -> case lookupAlgUnique (lookupAlgInd ld) ld' of
+                                            AlgEq Refl Refl -> case lookupUnique lcon lcon' of
                                                 Refl ->
                                                     case evalCompiledSlots sig rt d j ks (closeTs sl ts) slots (closeTs sl xs) (closeRArgs sl kos) (closeEs sl es) ws ls rsig ld lcon lka' ok' of
                                                         CompiledSlotsRes conCodes lcode scm ->
@@ -6213,8 +6270,8 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (ECase q e r alts) _ c
                                             BareMuData j ts2 ord xs kos es conCodes lcode st rdy ifields ->
                                                 let dCon = preserveSteps sig ws (closeE sl e) (ECon d j ts2 ord xs kos es) de' st
                                                  in case dCon of
-                                                        TyCon ld' lcon _ okCon -> case lookupUnique ld ld' of
-                                                            Refl -> case tConAppInj d ts2 (closeTs sl ts) Refl of
+                                                        TyCon ld' lcon _ okCon -> case lookupAlgUnique (lookupAlgInd ld) ld' of
+                                                            AlgEq Refl Refl -> case tConAppInj d ts2 (closeTs sl ts) Refl of
                                                                 Refl -> case lookupVal sig ld of
                                                                     Is (MkDecl _ csCons) -> case lookupVal csCons lcon of
                                                                         Is (MkCon slots) ->
@@ -6275,8 +6332,8 @@ fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (ECaseR q i e co r alt
                                                 BareMuData j ts2 ord xs kos es conCodes lcode st rdy ifields ->
                                                     let dCon = preserveSteps sig ws (closeE sl e) (ECon d j ts2 ord xs kos es) de' st
                                                      in case dCon of
-                                                            TyCon ld' lcon _ okCon -> case lookupUnique ld ld' of
-                                                                Refl -> case tConAppInj d ts2 (closeTs sl ts) Refl of
+                                                            TyCon ld' lcon _ okCon -> case lookupAlgUnique (lookupAlgInd ld) ld' of
+                                                                AlgEq Refl Refl -> case tConAppInj d ts2 (closeTs sl ts) Refl of
                                                                     Refl -> case lookupVal sig ld of
                                                                         Is (MkDecl _ csCons) -> case lookupVal csCons lcon of
                                                                             Is (MkCon slots) ->
@@ -6525,8 +6582,8 @@ logicalCanonicalData sig d ks _ ts e (MkLogicalWfSig rt ws ls lr) ld de =
             Refl -> case muDataBareAtConApp sig rt d ts e ws (allCastClosedRed0 sig rt (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys ts))) (declBases sig rt d))) (logicalToHasType sig de) r0 of
                 BareMuData j ts2 ord xs kos es _ _ st rdy _ ->
                     case preserveSteps sig ws e (ECon d j ts2 ord xs kos es) (logicalToHasType sig de) st of
-                        TyCon ld' lcon _ _ -> case lookupUnique ld ld' of
-                            Refl -> case tConAppInj d ts2 ts Refl of
+                        TyCon ld' lcon _ _ -> case lookupAlgUnique (lookupAlgInd ld) ld' of
+                            AlgEq Refl Refl -> case tConAppInj d ts2 ts Refl of
                                 Refl -> CanonicalData j xs kos es lcon st rdy
 
 -- | Canonical matchability value form for every closed logical expression of type 'TMatchability'.

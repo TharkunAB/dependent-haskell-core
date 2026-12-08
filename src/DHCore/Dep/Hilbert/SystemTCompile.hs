@@ -169,17 +169,22 @@ import DHCore.Dep.Meta (kindToKArgs)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig (
+    AlgDecl (..),
+    AlgEq (..),
     Con (..),
     Decl (..),
     Eqn (..),
     FieldsOf (..),
     Found (..),
     Lookup (..),
+    LookupAlg (..),
     RoleTable,
     Sig,
     Slot (..),
     declParams (..),
     galtTy (..),
+    lookupAlgInd,
+    lookupAlgUnique,
     lookupAt,
     lookupUnique,
     rigidDecl (..),
@@ -3233,6 +3238,7 @@ recognizeLogicalKind0At (Succ fuel) sig g t hk =
                                      in case recognizeLogicalKArgs0At fuel sig g ts ks [] kar of
                                             Nothing -> Nothing
                                             Just lkar -> Just (LKConApp (Is d) (Is ts) ld lkar)
+                        MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
         Reveal IsCastSpine _ -> Nothing
         Reveal NoConSpine _ -> Nothing
@@ -3375,6 +3381,7 @@ recognizeLogicalSlotsWithCtx sig g (SEqR _ : slots) xs (RARep _ : kos) es env ck
     case recognizeLogicalSlotsWithCtx sig g slots xs kos es env cko rest of
         Nothing -> Nothing
         Just lrest -> Just (LSlotsEqR kco lrest)
+recognizeLogicalSlotsWithCtx _ _ (SSizeOrd _ _ _ _ : _) _ _ _ _ _ (SlotsSizeOrd _ _) = Nothing
 recognizeLogicalSlotsWithCtx sig g (SPrimField p : slots) xs kos (e : es) env cko (SlotsPrim de rest) =
     case recognizeLogicalHasTypeWithCtx sig g e (TPrim p) cko de of
         Nothing -> Nothing
@@ -3534,14 +3541,15 @@ recognizeLogicalHasTypeWithCtx sig g (ECastR e _) t2 cko (TyCastR de drco kt2) =
             Just lde -> case recognizeLogicalKind0 sig g t2 kt2 of
                 Nothing -> Nothing
                 Just lkt2 -> Just (LTyCastR lde drco lkt2)
-recognizeLogicalHasTypeWithCtx sig g (ECon _ _ ts _ xs kos es) _ cko (TyCon ld lc kar sok) =
-    case lookupVal sig ld of
+recognizeLogicalHasTypeWithCtx sig g (ECon _ _ ts _ xs kos es) _ cko (TyCon ld lc kar sok) = case ld of
+    LookupAlg _ AlgCo -> Nothing
+    LookupAlg ld' AlgInd -> case lookupVal sig ld' of
         Is (MkDecl ks cs) -> case lookupVal cs lc of
             Is (MkCon slots) -> case recognizeLogicalKArgs0 sig g ts ks [] kar of
                 Nothing -> Nothing
                 Just lkar -> case recognizeLogicalSlotsWithCtx sig g slots xs kos es (tyArgs (revTys ts)) cko sok of
                     Nothing -> Nothing
-                    Just lsok -> Just (LTyCon ld lc lkar lsok)
+                    Just lsok -> Just (LTyCon ld' lc lkar lsok)
 recognizeLogicalHasTypeWithCtx sig g (ECaseMatch e r m u) _ cko (TyCaseMatch de rt dm du) =
     case recognizeLogicalHasTypeWithCtx sig g e TMatchability cko de of
         Nothing -> Nothing
@@ -3552,10 +3560,11 @@ recognizeLogicalHasTypeWithCtx sig g (ECaseMatch e r m u) _ cko (TyCaseMatch de 
                 Just ldm -> case recognizeLogicalHasTypeWithCtx sig g u r cko du of
                     Nothing -> Nothing
                     Just ldu -> Just (LTyCaseMatch lde lrt ldm ldu)
-recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld kar rt aok) =
-    case typeOfD sig g e de of
-        it@(Is eTy) -> case conPartsKArgs ld it kar of
-            Is2 _ ts -> case lookupVal sig ld of
+recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld kar rt aok) = case ld of
+    LookupAlg _ AlgCo -> Nothing
+    LookupAlg ld' AlgInd -> case typeOfD sig g e de of
+        it@(Is eTy) -> case conPartsKArgs ld' it kar of
+            Is2 _ ts -> case lookupVal sig ld' of
                 Is (MkDecl ks cs) -> case recognizeLogicalHasTypeWithCtx sig g e eTy cko de of
                     Nothing -> Nothing
                     Just lde -> case recognizeLogicalKArgs0 sig g ts ks [] kar of
@@ -3564,11 +3573,12 @@ recognizeLogicalHasTypeWithCtx sig g (ECase q e r alts) _ cko (TyCase kq de ld k
                             Nothing -> Nothing
                             Just lrt -> case recognizeLogicalAltsWithCtx sig g q alts cs ts r cko aok of
                                 Nothing -> Nothing
-                                Just laok -> Just (LTyCase kq lde ld lkar lrt laok)
-recognizeLogicalHasTypeWithCtx sig g (ECaseR q i e _ r alts) _ cko (TyCaseR kq de ki dco ld kar kr aok) =
-    case typeOfD sig g e de of
-        it@(Is eTy) -> case conPartsKArgs ld it kar of
-            Is2 d ts -> case lookupVal sig ld of
+                                Just laok -> Just (LTyCase kq lde ld' lkar lrt laok)
+recognizeLogicalHasTypeWithCtx sig g (ECaseR q i e _ r alts) _ cko (TyCaseR kq de ki dco ld kar kr aok) = case ld of
+    LookupAlg _ AlgCo -> Nothing
+    LookupAlg ld' AlgInd -> case typeOfD sig g e de of
+        it@(Is eTy) -> case conPartsKArgs ld' it kar of
+            Is2 d ts -> case lookupVal sig ld' of
                 Is (MkDecl ks cs) -> case recognizeLogicalHasTypeWithCtx sig g e eTy cko de of
                     Nothing -> Nothing
                     Just lde -> case recognizeLogicalKArgs0 sig g ts ks [] kar of
@@ -3577,7 +3587,7 @@ recognizeLogicalHasTypeWithCtx sig g (ECaseR q i e _ r alts) _ cko (TyCaseR kq d
                             Nothing -> Nothing
                             Just lkr -> case recognizeLogicalAltsRWithCtx sig g q alts cs ts i d Zero r cko aok of
                                 Nothing -> Nothing
-                                Just laok -> Just (LTyCaseR kq lde ki dco ld lkar lkr laok)
+                                Just laok -> Just (LTyCaseR kq lde ki dco ld' lkar lkr laok)
 recognizeLogicalHasTypeWithCtx sig g (ELet _ a e b) _ cko (TyLet kmp ka de db fr letIdxOk) =
     case recognizeLogicalKind0 sig g a ka of
         Nothing -> Nothing
@@ -3681,6 +3691,7 @@ checkNatDecl d ks cs = case ks of
                                         SEq _ -> Nothing
                                         SEqR _ -> Nothing
                                         SPrimField _ -> Nothing
+                                        SSizeOrd _ _ _ _ -> Nothing
                                     _ : _ -> Nothing
                                 [] -> Nothing
                         _ : _ -> Nothing
@@ -3745,6 +3756,13 @@ buildSysTSigFrom sig rt d pref (MkDecl ks cs : rest) rsig eqLen sl (WfDeclsCons 
                                 Refl ->
                                     let dsoFull = weakenDeclShapeOk sig rt pref (Just shape : sufRest) d (MkDecl ks cs) shape (leRefl d) dso
                                      in MkBuiltSigSuffix (Just shape : sufRest) (STSOkKeep (hereSuffix d sl) dsoFull okRest)
+buildSysTSigFrom sig rt d pref (MkCoDecl _ _ : rest) rsig eqLen sl (WfDeclsCoCons _ _ wdRest) =
+    case lenAppendSnoc pref Nothing of
+        Refl -> case eqLen of
+            Refl -> case buildSysTSigFrom sig rt (Succ d) (appendTbl pref [Nothing]) rest rsig Refl (stepSuffix d sl) wdRest of
+                MkBuiltSigSuffix sufRest okRest ->
+                    case appendSnocAssoc pref Nothing sufRest of
+                        Refl -> MkBuiltSigSuffix (Nothing : sufRest) (STSOkSkip okRest)
 buildSysTSigFrom sig rt d pref (MkNewDecl _ _ : rest) rsig eqLen sl (WfDeclsNew _ wdRest) =
     case lenAppendSnoc pref Nothing of
         Refl -> case eqLen of
@@ -3959,6 +3977,7 @@ allRestEmpty SlotsNil = Just Refl
 allRestEmpty (SlotsEx _ rest) = allRestEmpty rest
 allRestEmpty (SlotsEq _ rest) = allRestEmpty rest
 allRestEmpty (SlotsEqR _ rest) = allRestEmpty rest
+allRestEmpty (SlotsSizeOrd _ rest) = allRestEmpty rest
 allRestEmpty (SlotsPrim _ _) = Nothing
 allRestEmpty (SlotsField _ _) = Nothing
 
@@ -4290,8 +4309,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
             Reveal Nothing _ -> Nothing
             Reveal (Just SDNat) eqTbl ->
                 case lookupSysTSigOk sig d ok eqTbl of
-                    MkDeclOkAt _ ld' DSOkNat -> case lookupUnique ld ld' of
-                        Refl -> case i of
+                    MkDeclOkAt _ ld' DSOkNat -> case lookupAlgUnique ld (lookupAlgInd ld') of
+                        AlgEq Refl Refl -> case i of
                             Zero -> case checkNatZConArgs ts ord xs kos es of
                                 Just MkIsNatZConArgs ->
                                     case decEqSkel (SKCon d []) (skel0 sig rt ty) of
@@ -4316,8 +4335,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                                 Succ _ -> Nothing
             Reveal (Just (SDEnum k ords)) eqTbl ->
                 case lookupSysTSigOk sig d ok eqTbl of
-                    MkDeclOkAt _ ld' (DSOkEnum _ ec) -> case lookupUnique ld ld' of
-                        Refl -> case es of
+                    MkDeclOkAt _ ld' (DSOkEnum _ ec) -> case lookupAlgUnique ld (lookupAlgInd ld') of
+                        AlgEq Refl Refl -> case es of
                             [] -> case lookupEnumCon ec lc of
                                 MkEnumConInfo lt lk aes ->
                                     case decEqSkel (SKCon d []) (skel0 sig rt ty) of
@@ -4332,8 +4351,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                             _ : _ -> Nothing
             Reveal (Just (SDWrap ord' inner)) eqTbl ->
                 case lookupSysTSigOk sig d ok eqTbl of
-                    MkDeclOkAt _ ld' (DSOkWrap _ wso) -> case lookupUnique ld ld' of
-                        Refl -> case i of
+                    MkDeclOkAt _ ld' (DSOkWrap _ wso) -> case lookupAlgUnique ld (lookupAlgInd ld') of
+                        AlgEq Refl Refl -> case i of
                             Zero -> case checkOneAlt es of
                                 Just (MkIsOneAlt e1) -> case lc of
                                     LHere -> case recognizeWrapField af sig rt tbl modes g e1 ok sok of
@@ -4628,6 +4647,18 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     EMultOne -> Nothing
     EMultMany -> Nothing
     EMultMul _ _ -> Nothing
+    ESize0 -> Nothing
+    ESizeUp _ -> Nothing
+    ESizeMax _ _ -> Nothing
+    ESizeFin _ -> Nothing
+    ESizeInfty -> Nothing
+    ESizeOrdLam _ _ -> Nothing
+    ESizeSubLam _ _ _ -> Nothing
+    ESizeOrdApp _ _ -> Nothing
+    ESizeSubApp _ _ -> Nothing
+    EDelay _ _ _ _ -> Nothing
+    EForce _ _ _ -> Nothing
+    ECoerceSize _ _ -> Nothing
     EPrivateField _ _ _ -> Nothing
     EObservedCase _ _ _ _ _ -> Nothing
     EObservedField _ _ _ -> Nothing

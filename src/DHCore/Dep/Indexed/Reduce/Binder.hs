@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Reduction of binders with a finite result and its original Core step.
-module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instantiate, ReplacementAt (..), termAt, typeAt) where
+module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instantiate, ReplacementAt (..), termAt, typeAt, evidenceAt) where
 
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
@@ -84,6 +84,30 @@ reduceBinder (ECoAppR f k) = case f of
     _ -> do
         Reduced target st <- reduceBinder f
         pure (Reduced (ECoAppR target k) (SCoAppLR st))
+reduceBinder (ESizeOrdApp f ev) = case f of
+    ESizeOrdLam _ body -> case evidenceAt (RASizeOrd ev) of At value eq -> Just (instantiate value body eq SSizeOrdBeta)
+    _ -> do
+        Reduced target st <- reduceBinder f
+        pure (Reduced (ESizeOrdApp target ev) (SSizeOrdAppL st))
+reduceBinder (ESizeSubApp f sc) = case f of
+    ESizeSubLam _ _ body -> case evidenceAt (RASizeSub sc) of At value eq -> Just (instantiate value body eq SSizeSubBeta)
+    _ -> do
+        Reduced target st <- reduceBinder f
+        pure (Reduced (ESizeSubApp target sc) (SSizeSubAppL st))
+reduceBinder (EForce j ev d) = case d of
+    EDelay _ _ _ body -> Just (Reduced (ESizeOrdApp (ETApp body j) ev) SForceBeta)
+    _ -> do
+        Reduced target st <- reduceBinder d
+        pure (Reduced (EForce j ev target) (SForceCong st))
+reduceBinder (ECoerceSize e (SubRefl _)) = Just (Reduced e SCoerceSizeRefl)
+reduceBinder (ECoerceSize e (SubTrans s1 s2)) = Just (Reduced (ECoerceSize (ECoerceSize e s1) s2) SCoerceSizeTrans)
+reduceBinder (ECoerceSize e (SubCast sc co)) = Just (Reduced (ECast (ECoerceSize (ECast e (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co)) SCoerceSizeCast)
+reduceBinder (ECoerceSize e sc@(SubFun _ _ _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
+reduceBinder (ECoerceSize e sc@(SubDelay _ _ _ _ _ _ _)) = do
+    Reduced target st <- reduceBinder e
+    pure (Reduced (ECoerceSize target sc) (SCoerceSizeCong Refl st))
 reduceBinder (ELet _ _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)
 reduceBinder (EUnpackPack _ _ t x body) = Just (openBody t x body SUnpackPack)

@@ -13,6 +13,14 @@ module DHCore.Dep.Typing (
     Slot (..),
     Con (..),
     Decl (..),
+    AlgDecl (..),
+    AlgEq (..),
+    LookupAlg (..),
+    lookupAlgInd (..),
+    lookupAlgCo (..),
+    lookupAlgUnique (..),
+    lookupAlgParams (..),
+    lookupAlgRigid (..),
     declParams (..),
     rigidDecl (..),
     declKind (..),
@@ -76,6 +84,13 @@ module DHCore.Dep.Typing (
     RCoHas (..),
     RCoArgs (..),
     SubMultHas (..),
+    sizeOrdLeftKind (..),
+    IsSizeOrdPred (..),
+    isSizeOrdPredDec (..),
+    isSizeOrdPredShift (..),
+    isSizeOrdPredSubst (..),
+    SizeOrdHas (..),
+    SizeSubHas (..),
     SlotMultsOk (..),
     FieldMultsOk (..),
     HasType (..),
@@ -112,6 +127,7 @@ module DHCore.Dep.Typing (
     shiftSameKindTag (..),
     substSameKindTag (..),
     LamValue (..),
+    DelayValue (..),
     FunSubMult (..),
     funSubMultAtom (..),
     PackedWitness (..),
@@ -268,6 +284,10 @@ data Entry
       [Relevance in types].
       -}
       ETypeR Ty
+    | -- | A zero-bit size ordering evidence binder for predicate @p@.
+      ESizeOrd Ty
+    | -- | A zero-bit size subtyping evidence binder for @SizeSub# a b@.
+      ESizeSub Ty Ty
     deriving (Eq, Show)
 
 -- | Make a gap at position @c@ in the types of an entry.
@@ -278,6 +298,8 @@ shiftEntry c (ERet a) = ERet (shiftTy c a)
 shiftEntry c (ECoer t1 t2) = ECoer (shiftTy c t1) (shiftTy c t2)
 shiftEntry c (ECoerR t1 t2) = ECoerR (shiftTy c t1) (shiftTy c t2)
 shiftEntry c (ETypeR a) = ETypeR (shiftTy c a)
+shiftEntry c (ESizeOrd p) = ESizeOrd (shiftTy c p)
+shiftEntry c (ESizeSub a b) = ESizeSub (shiftTy c a) (shiftTy c b)
 
 -- | Substitute at position @c@ in the types of an entry.
 substEntry :: Nat -> Repl -> Entry -> Entry
@@ -287,6 +309,8 @@ substEntry c s (ERet a) = ERet (substTy c s a)
 substEntry c s (ECoer t1 t2) = ECoer (substTy c s t1) (substTy c s t2)
 substEntry c s (ECoerR t1 t2) = ECoerR (substTy c s t1) (substTy c s t2)
 substEntry c s (ETypeR a) = ETypeR (substTy c s a)
+substEntry c s (ESizeOrd p) = ESizeOrd (substTy c s p)
+substEntry c s (ESizeSub a b) = ESizeSub (substTy c s a) (substTy c s b)
 
 {- Note [Relevance in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -324,6 +348,8 @@ relEntry (ERet a) = ERet a
 relEntry (ECoer t1 t2) = ECoer t1 t2
 relEntry (ECoerR t1 t2) = ECoerR t1 t2
 relEntry (ETypeR a) = ETypeR a
+relEntry (ESizeOrd p) = ESizeOrd p
+relEntry (ESizeSub a b) = ESizeSub a b
 
 -- | @Rel(Γ)@: every entry in its relevant form. See Note [Relevance in types].
 relCtx :: List Entry -> List Entry
@@ -442,6 +468,33 @@ data HasKind sig g t k where
         HasKind sig g p (KTy TMultiplicity) ->
         HasKind sig g q (KTy TMultiplicity) ->
         HasKind sig g (TMultMul p q) (KTy TMultiplicity)
+    KSize :: HasKind sig g TSize KType
+    KExtSize :: HasKind sig g TExtSize KType
+    KSize0 :: HasKind sig g TSize0 (KTy TSize)
+    KSizeUp :: HasKind sig g i (KTy TSize) -> HasKind sig g (TSizeUp i) (KTy TSize)
+    KSizeMax :: HasKind sig g i (KTy TSize) -> HasKind sig g j (KTy TSize) -> HasKind sig g (TSizeMax i j) (KTy TSize)
+    KSizeFin :: HasKind sig g i (KTy TSize) -> HasKind sig g (TSizeFin i) (KTy TExtSize)
+    KSizeInfty :: HasKind sig g TSizeInfty (KTy TExtSize)
+    KSizeLt ::
+        HasKind sig g i (KTy TSize) ->
+        HasKind sig g j (sizeSortKind s) ->
+        HasKind sig g (TSizeLt s i j) (KUnboxed ZeroBitRep)
+    KSizeLe ::
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g j (sizeSortKind s) ->
+        HasKind sig g (TSizeLe s i j) (KUnboxed ZeroBitRep)
+    KSizeSub ::
+        HasKind sig g a KType ->
+        HasKind sig g b KType ->
+        HasKind sig g (TSizeSub a b) (KUnboxed ZeroBitRep)
+    KDelayed ::
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g f (KFun mf (KTy TSize) KType) ->
+        HasKind sig g (TDelayed s i f) KType
+    KSizeArr ::
+        HasKind sig g p (KUnboxed ZeroBitRep) ->
+        HasKind sig g b KType ->
+        HasKind sig g (TSizeArr p b) KType
     KArr ::
         HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g mp (KTy TMultiplicity) ->
@@ -483,7 +536,7 @@ data HasKind sig g t k where
         KCoHas sig g kco k1 k2 ->
         HasKind sig g (TCast t kco) k2
     KPro ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
         Lookup cs i (MkCon slots) ->
         FieldsOf slots mpis fts ->
@@ -774,7 +827,7 @@ data CoHas sig g co t1 t2 where
         RCoHas sig g rco u1 u2 ->
         tConSpine u1 :~: IsConSpine d ts1 ->
         tConSpine u2 :~: IsConSpine d ts2 ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f RNom ->
@@ -914,6 +967,26 @@ data CoHas sig g co t1 t2 where
             (CoAbsurd dr c1 c2)
             (TTm (EAbsurd r1 c1))
             (TTm (EAbsurd r2 c2))
+    CSizeUp :: CoHas sig g co i1 i2 -> CoHas sig g (CoSizeUp co) (TSizeUp i1) (TSizeUp i2)
+    CSizeUpDom :: CoHas sig g co (TSizeUp i1) (TSizeUp i2) -> CoHas sig g (CoSizeUpDom co) i1 i2
+    CSizeMax :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeMax c1 c2) (TSizeMax i1 j1) (TSizeMax i2 j2)
+    CSizeFin :: CoHas sig g co i1 i2 -> CoHas sig g (CoSizeFin co) (TSizeFin i1) (TSizeFin i2)
+    CSizeFinDom :: CoHas sig g co (TSizeFin i1) (TSizeFin i2) -> CoHas sig g (CoSizeFinDom co) i1 i2
+    CSizeLt :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeLt s c1 c2) (TSizeLt s i1 j1) (TSizeLt s i2 j2)
+    CSizeLe :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 j1 j2 -> CoHas sig g (CoSizeLe s c1 c2) (TSizeLe s i1 j1) (TSizeLe s i2 j2)
+    CSizeOrdLtL :: CoHas sig g co (TSizeLt s1 i1 j1) (TSizeLt s2 i2 j2) -> CoHas sig g (CoSizeOrdL co) i1 i2
+    CSizeOrdLtR :: CoHas sig g co (TSizeLt s1 i1 j1) (TSizeLt s2 i2 j2) -> CoHas sig g (CoSizeOrdR co) j1 j2
+    CSizeOrdLeL :: CoHas sig g co (TSizeLe s1 i1 j1) (TSizeLe s2 i2 j2) -> CoHas sig g (CoSizeOrdL co) i1 i2
+    CSizeOrdLeR :: CoHas sig g co (TSizeLe s1 i1 j1) (TSizeLe s2 i2 j2) -> CoHas sig g (CoSizeOrdR co) j1 j2
+    CSizeSub :: CoHas sig g c1 a1 a2 -> CoHas sig g c2 b1 b2 -> CoHas sig g (CoSizeSub c1 c2) (TSizeSub a1 b1) (TSizeSub a2 b2)
+    CSizeSubL :: CoHas sig g co (TSizeSub a1 b1) (TSizeSub a2 b2) -> CoHas sig g (CoSizeSubL co) a1 a2
+    CSizeSubR :: CoHas sig g co (TSizeSub a1 b1) (TSizeSub a2 b2) -> CoHas sig g (CoSizeSubR co) b1 b2
+    CDelayed :: CoHas sig g c1 i1 i2 -> CoHas sig g c2 f1 f2 -> CoHas sig g (CoDelayed s c1 c2) (TDelayed s i1 f1) (TDelayed s i2 f2)
+    CDelayedSize :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedSize rco) i1 i2
+    CDelayedFn :: RCoHas sig g rco (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) -> CoHas sig g (CoDelayedFn rco) f1 f2
+    CSizeArr :: CoHas sig g c1 p1 p2 -> CoHas sig g c2 b1 b2 -> CoHas sig g (CoSizeArr c1 c2) (TSizeArr p1 b1) (TSizeArr p2 b2)
+    CSizeArrDom :: RCoHas sig g rco (TSizeArr p1 b1) (TSizeArr p2 b2) -> CoHas sig g (CoSizeArrDom rco) p1 p2
+    CSizeArrCod :: CoHas sig g co (TSizeArr p1 b1) (TSizeArr p2 b2) -> CoHas sig g (CoSizeArrCod co) b1 b2
 
 {- | Witness that slot-type position @k@ of @slots@ has uninstantiated type
 @f@ and role demand @r@ ('RNom' for dependent existential kinds and equation
@@ -940,6 +1013,9 @@ data SlotAt slots k f r where
     SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
     SAEqThereRep :: SlotAt slots k f r -> SlotAt (SEqR eqn : slots) (Succ (Succ k)) f r
     SAPrimThere :: SlotAt slots k f r -> SlotAt (SPrimField p : slots) (Succ k) f r
+    SASizeOrdL :: SlotAt (SSizeOrd rel s l rt : slots) Zero l RNom
+    SASizeOrdR :: SlotAt (SSizeOrd rel s l rt : slots) (Succ Zero) rt RNom
+    SASizeOrdThere :: SlotAt slots k f r -> SlotAt (SSizeOrd rel s l rt : slots) (Succ (Succ k)) f r
     SAFieldHere :: SlotAt (SField mp f : slots) Zero f RRep
     SAFieldThere :: SlotAt slots k f r -> SlotAt (SField mp a : slots) (Succ k) f r
 
@@ -991,6 +1067,18 @@ data RoleTy rt rs t req where
     RTMultOne :: RoleTy rt rs TMultOne req
     RTMultMany :: RoleTy rt rs TMultMany req
     RTMultMul :: RoleTy rt rs p RNom -> RoleTy rt rs q RNom -> RoleTy rt rs (TMultMul p q) req
+    RTSize :: RoleTy rt rs TSize req
+    RTExtSize :: RoleTy rt rs TExtSize req
+    RTSize0 :: RoleTy rt rs TSize0 req
+    RTSizeUp :: RoleTy rt rs i RNom -> RoleTy rt rs (TSizeUp i) req
+    RTSizeMax :: RoleTy rt rs i RNom -> RoleTy rt rs j RNom -> RoleTy rt rs (TSizeMax i j) req
+    RTSizeFin :: RoleTy rt rs i RNom -> RoleTy rt rs (TSizeFin i) req
+    RTSizeInfty :: RoleTy rt rs TSizeInfty req
+    RTSizeLt :: RoleTy rt rs i RNom -> RoleTy rt rs j RNom -> RoleTy rt rs (TSizeLt s i j) req
+    RTSizeLe :: RoleTy rt rs i RNom -> RoleTy rt rs j RNom -> RoleTy rt rs (TSizeLe s i j) req
+    RTSizeSub :: RoleTy rt rs a RNom -> RoleTy rt rs b RNom -> RoleTy rt rs (TSizeSub a b) req
+    RTDelayed :: RoleTy rt rs i RNom -> RoleTy rt rs f RNom -> RoleTy rt rs (TDelayed s i f) req
+    RTSizeArr :: RoleTy rt rs p RNom -> RoleTy rt rs b req -> RoleTy rt rs (TSizeArr p b) req
     RTArr :: RoleTy rt rs mf RNom -> RoleTy rt rs mp RNom -> RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr tm mf mp a b) req
     RTAll :: RoleTy rt rs mf RNom -> RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll tm mf k b) req
     RTExists :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TExists flag k b) req
@@ -1030,6 +1118,11 @@ data RoleExpr rt rs e where
     REMultOne :: RoleExpr rt rs EMultOne
     REMultMany :: RoleExpr rt rs EMultMany
     REMultMul :: RoleExpr rt rs p -> RoleExpr rt rs q -> RoleExpr rt rs (EMultMul p q)
+    RESize0 :: RoleExpr rt rs ESize0
+    RESizeUp :: RoleExpr rt rs i -> RoleExpr rt rs (ESizeUp i)
+    RESizeMax :: RoleExpr rt rs i -> RoleExpr rt rs j -> RoleExpr rt rs (ESizeMax i j)
+    RESizeFin :: RoleExpr rt rs i -> RoleExpr rt rs (ESizeFin i)
+    RESizeInfty :: RoleExpr rt rs ESizeInfty
     RELit :: RoleExpr rt rs (ELit l)
     RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam tm mp a b)
     RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR tm vis mp a b)
@@ -1064,6 +1157,13 @@ data RoleExpr rt rs e where
     REFix :: RoleExpr rt (RNom : rs) e -> RoleExpr rt rs (EFix a e)
     RETy :: RoleTy rt rs t RNom -> RoleExpr rt rs (ETy t)
     REAbsurd :: RoleExpr rt rs (EAbsurd r co)
+    RESizeOrdLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ESizeOrdLam p b)
+    RESizeSubLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ESizeSubLam a b0 b)
+    RESizeOrdApp :: RoleExpr rt rs f -> RoleExpr rt rs (ESizeOrdApp f ev)
+    RESizeSubApp :: RoleExpr rt rs f -> RoleExpr rt rs (ESizeSubApp f sc)
+    REDelay :: RoleExpr rt rs g -> RoleExpr rt rs (EDelay s i f g)
+    REForce :: RoleTy rt rs j RNom -> RoleExpr rt rs d -> RoleExpr rt rs (EForce j ev d)
+    RECoerceSize :: RoleExpr rt rs e -> RoleExpr rt rs (ECoerceSize e sc)
 
 -- | 'RoleExpr' on each expression of a list.
 type RoleExprs :: RoleTable -> List Role -> List Expr -> Type
@@ -1117,6 +1217,11 @@ data RoleSlots rt rs slots where
         RoleSlots rt rs slots ->
         RoleSlots rt rs (SEqR (MkEqn l r) : slots)
     RSPrim :: RoleSlots rt rs slots -> RoleSlots rt rs (SPrimField p : slots)
+    RSSizeOrd ::
+        RoleTy rt rs l RNom ->
+        RoleTy rt rs r RNom ->
+        RoleSlots rt rs slots ->
+        RoleSlots rt rs (SSizeOrd rel s l r : slots)
     RSField ::
         RoleTy rt rs mp RNom ->
         RoleTy rt rs f RRep ->
@@ -1139,6 +1244,11 @@ data RolesOk sig rt ds rts where
         RoleCons rt (revRoles rs) cs ->
         RolesOk sig rt ds rts ->
         RolesOk sig rt (MkDecl ks cs : ds) (rs : rts)
+    RolesCoDecl ::
+        RoleKinds rt rs ks [] ->
+        RoleCons rt (revRoles rs) cs ->
+        RolesOk sig rt ds rts ->
+        RolesOk sig rt (MkCoDecl ks cs : ds) (rs : rts)
     RolesNew ::
         RoleKinds rt rs ks [] ->
         RoleTy rt (revRoles rs) rep RRep ->
@@ -1332,7 +1442,7 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g rco u1 u2 ->
         tConSpine u1 :~: IsConSpine d ts1 ->
         tConSpine u2 :~: IsConSpine d ts2 ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f r ->
@@ -1347,6 +1457,13 @@ data RCoHas sig g rco t1 t2 where
             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             :~: Just t2 ->
         RCoHas sig g (RCoField j k xs kos es rco) t1 t2
+    RCSizeArr ::
+        CoHas sig g c1 p1 p2 ->
+        RCoHas sig g r2 b1 b2 ->
+        RCoHas sig g (RCoSizeArr c1 r2) (TSizeArr p1 b1) (TSizeArr p2 b2)
+    RCSizeArrCod ::
+        RCoHas sig g rco (TSizeArr p1 b1) (TSizeArr p2 b2) ->
+        RCoHas sig g (RCoSizeArrCod rco) b1 b2
 
 -- | 'RCoHas' on a prefix of role-tagged arguments of 'RCoCon'.
 type RCoArgs :: Sig -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
@@ -1388,6 +1505,10 @@ data SlotsOk sig g slots xs kos es env where
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env
     SlotsPrim :: HasType sig g e (TPrim p) -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g (SPrimField p : slots) xs kos (e : es) env
+    SlotsSizeOrd ::
+        SizeOrdHas sig g ev (sizeOrdPred rel s (substParamsD Zero env l) (substParamsD Zero env rt)) ->
+        SlotsOk sig g slots xs kos es env ->
+        SlotsOk sig g (SSizeOrd rel s l rt : slots) xs (RASizeOrd ev : kos) es env
     SlotsField ::
         HasType sig g e (substParamsD Zero env f) ->
         SlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
@@ -1448,6 +1569,166 @@ data SubMultHas sig g sc t1 t2 where
         SubMultHas sig g c1 t1 t2 ->
         SubMultHas sig g c2 t2 t3 ->
         SubMultHas sig g (SMCoTrans c1 c2) t1 t3
+
+-- | Expected kind of the left-hand side of a size ordering relation.
+sizeOrdLeftKind :: SizeOrdRel -> SizeSort -> Kind
+sizeOrdLeftKind SizeLt _ = KTy TSize
+sizeOrdLeftKind SizeLe s = sizeSortKind s
+
+-- | Witness that a type is a size ordering predicate ('TSizeLt' or 'TSizeLe').
+type IsSizeOrdPred :: Ty -> Type
+data IsSizeOrdPred p where
+    ISOPLt :: IsSizeOrdPred (TSizeLt s i j)
+    ISOPLe :: IsSizeOrdPred (TSizeLe s i j)
+
+-- | Decide whether a type is a size ordering predicate.
+isSizeOrdPredDec :: foreach (p :: Ty) -> Maybe (IsSizeOrdPred p)
+isSizeOrdPredDec (TSizeLt _ _ _) = Just ISOPLt
+isSizeOrdPredDec (TSizeLe _ _ _) = Just ISOPLe
+isSizeOrdPredDec _ = Nothing
+
+-- | Shifting preserves 'IsSizeOrdPred'.
+isSizeOrdPredShift :: forall (c :: Nat) p. IsSizeOrdPred p -> IsSizeOrdPred (shiftTy c p)
+isSizeOrdPredShift ISOPLt = ISOPLt
+isSizeOrdPredShift ISOPLe = ISOPLe
+
+-- | Substitution preserves 'IsSizeOrdPred'.
+isSizeOrdPredSubst :: forall (c :: Nat) (s :: Repl) p. IsSizeOrdPred p -> IsSizeOrdPred (substTy c s p)
+isSizeOrdPredSubst ISOPLt = ISOPLt
+isSizeOrdPredSubst ISOPLe = ISOPLe
+
+{- | Directed zero-bit size ordering judgment matching GHC's 27 wired-in
+@size*#@ ordering combinators (no symmetry rule).
+-}
+type SizeOrdHas :: Sig -> List Entry -> SizeOrdEv -> Ty -> Type
+data SizeOrdHas sig g ev p where
+    SO_Var :: LookupEntry g x (ESizeOrd p) -> SizeOrdHas sig g (SOrdVar x) p
+    SO_CastLt ::
+        SizeOrdHas sig g ev (TSizeLt s i1 j1) ->
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 j1 j2 ->
+        HasKind sig g i2 (KTy TSize) ->
+        HasKind sig g j2 (sizeSortKind s) ->
+        SizeOrdHas sig g (SOrdCast ev c1 c2) (TSizeLt s i2 j2)
+    SO_CastLe ::
+        SizeOrdHas sig g ev (TSizeLe s i1 j1) ->
+        CoHas sig g c1 i1 i2 ->
+        CoHas sig g c2 j1 j2 ->
+        HasKind sig g i2 (sizeSortKind s) ->
+        HasKind sig g j2 (sizeSortKind s) ->
+        SizeOrdHas sig g (SOrdCast ev c1 c2) (TSizeLe s i2 j2)
+    SO_ReflLe :: HasKind sig g i (sizeSortKind s) -> SizeOrdHas sig g (SOrdReflLe s i) (TSizeLe s i i)
+    SO_ZeroLe :: HasKind sig g i (KTy TSize) -> SizeOrdHas sig g (SOrdZeroLe i) (TSizeLe SortSize TSize0 i)
+    SO_UpLt :: HasKind sig g i (KTy TSize) -> SizeOrdHas sig g (SOrdUpLt i) (TSizeLt SortSize i (TSizeUp i))
+    SO_TransLe ::
+        SizeOrdHas sig g e1 (TSizeLe s i j) ->
+        SizeOrdHas sig g e2 (TSizeLe s j m) ->
+        SizeOrdHas sig g (SOrdTransLe s e1 e2) (TSizeLe s i m)
+    SO_TransLt ::
+        SizeOrdHas sig g e1 (TSizeLt SortSize i j) ->
+        SizeOrdHas sig g e2 (TSizeLt s j m) ->
+        SizeOrdHas sig g (SOrdTransLt s e1 e2) (TSizeLt s i m)
+    SO_TransLtLe ::
+        SizeOrdHas sig g e1 (TSizeLt s i j) ->
+        SizeOrdHas sig g e2 (TSizeLe s j m) ->
+        SizeOrdHas sig g (SOrdTransLtLe s e1 e2) (TSizeLt s i m)
+    SO_TransLeLt ::
+        SizeOrdHas sig g e1 (TSizeLe SortSize i j) ->
+        SizeOrdHas sig g e2 (TSizeLt s j m) ->
+        SizeOrdHas sig g (SOrdTransLeLt s e1 e2) (TSizeLt s i m)
+    SO_LtToLe :: SizeOrdHas sig g e (TSizeLt SortSize i j) -> SizeOrdHas sig g (SOrdLtToLe e) (TSizeLe SortSize i j)
+    SO_UpMonoLe ::
+        SizeOrdHas sig g e (TSizeLe SortSize i j) ->
+        SizeOrdHas sig g (SOrdUpMonoLe e) (TSizeLe SortSize (TSizeUp i) (TSizeUp j))
+    SO_UpMonoLt ::
+        SizeOrdHas sig g e (TSizeLt SortSize i j) ->
+        SizeOrdHas sig g (SOrdUpMonoLt e) (TSizeLt SortSize (TSizeUp i) (TSizeUp j))
+    SO_LtUp :: SizeOrdHas sig g e (TSizeLt SortSize i (TSizeUp j)) -> SizeOrdHas sig g (SOrdLtUp e) (TSizeLe SortSize i j)
+    SO_UpLe :: SizeOrdHas sig g e (TSizeLe SortSize (TSizeUp i) j) -> SizeOrdHas sig g (SOrdUpLe e) (TSizeLt SortSize i j)
+    SO_MaxL ::
+        HasKind sig g i (KTy TSize) ->
+        HasKind sig g j (KTy TSize) ->
+        SizeOrdHas sig g (SOrdMaxL i j) (TSizeLe SortSize i (TSizeMax i j))
+    SO_MaxR ::
+        HasKind sig g i (KTy TSize) ->
+        HasKind sig g j (KTy TSize) ->
+        SizeOrdHas sig g (SOrdMaxR i j) (TSizeLe SortSize j (TSizeMax i j))
+    SO_MaxLubLe ::
+        SizeOrdHas sig g e1 (TSizeLe SortSize i m) ->
+        SizeOrdHas sig g e2 (TSizeLe SortSize j m) ->
+        SizeOrdHas sig g (SOrdMaxLubLe e1 e2) (TSizeLe SortSize (TSizeMax i j) m)
+    SO_MaxLubLt ::
+        SizeOrdHas sig g e1 (TSizeLt s i m) ->
+        SizeOrdHas sig g e2 (TSizeLt s j m) ->
+        SizeOrdHas sig g (SOrdMaxLubLt s e1 e2) (TSizeLt s (TSizeMax i j) m)
+    SO_FinInf :: HasKind sig g i (KTy TSize) -> SizeOrdHas sig g (SOrdFinInf i) (TSizeLt SortExtSize i TSizeInfty)
+    SO_LeInf :: HasKind sig g x (KTy TExtSize) -> SizeOrdHas sig g (SOrdLeInf x) (TSizeLe SortExtSize x TSizeInfty)
+    SO_ExtZeroLe :: HasKind sig g x (KTy TExtSize) -> SizeOrdHas sig g (SOrdExtZeroLe x) (TSizeLe SortExtSize (TSizeFin TSize0) x)
+    SO_FinMonoLe ::
+        SizeOrdHas sig g e (TSizeLe SortSize i j) ->
+        SizeOrdHas sig g (SOrdFinMonoLe e) (TSizeLe SortExtSize (TSizeFin i) (TSizeFin j))
+    SO_FinUnpackLe ::
+        SizeOrdHas sig g e (TSizeLe SortExtSize (TSizeFin i) (TSizeFin j)) ->
+        SizeOrdHas sig g (SOrdFinUnpackLe e) (TSizeLe SortSize i j)
+    SO_FinLt ::
+        SizeOrdHas sig g e (TSizeLt SortSize i j) ->
+        SizeOrdHas sig g (SOrdFinLt e) (TSizeLt SortExtSize i (TSizeFin j))
+    SO_FinUnpackLt ::
+        SizeOrdHas sig g e (TSizeLt SortExtSize i (TSizeFin j)) ->
+        SizeOrdHas sig g (SOrdFinUnpackLt e) (TSizeLt SortSize i j)
+    SO_ExtLtToLe ::
+        SizeOrdHas sig g e (TSizeLt SortExtSize i x) ->
+        SizeOrdHas sig g (SOrdExtLtToLe e) (TSizeLe SortExtSize (TSizeFin i) x)
+    SO_ExtUpLe ::
+        SizeOrdHas sig g e (TSizeLe SortExtSize (TSizeFin (TSizeUp i)) x) ->
+        SizeOrdHas sig g (SOrdExtUpLe e) (TSizeLt SortExtSize i x)
+    SO_ExtLtToUpLe ::
+        SizeOrdHas sig g e (TSizeLt SortExtSize i x) ->
+        SizeOrdHas sig g (SOrdExtLtToUpLe e) (TSizeLe SortExtSize (TSizeFin (TSizeUp i)) x)
+    SO_ExtMaxLubLe ::
+        SizeOrdHas sig g e1 (TSizeLe SortExtSize (TSizeFin i) x) ->
+        SizeOrdHas sig g e2 (TSizeLe SortExtSize (TSizeFin j) x) ->
+        SizeOrdHas sig g (SOrdExtMaxLubLe e1 e2) (TSizeLe SortExtSize (TSizeFin (TSizeMax i j)) x)
+
+-- | Directed zero-bit size subtyping judgment (@SizeSub# a b@, no symmetry rule).
+type SizeSubHas :: Sig -> List Entry -> SizeSubEv -> Ty -> Ty -> Type
+data SizeSubHas sig g sc a b where
+    SSubVarEv :: LookupEntry g x (ESizeSub a b) -> SizeSubHas sig g (SSubVar x) a b
+    SSubCast ::
+        SizeSubHas sig g sc a1 b1 ->
+        CoHas sig g co (TSizeSub a1 b1) (TSizeSub a2 b2) ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        HasKind sig g b2 KType ->
+        SizeSubHas sig g (SubCast sc co) a2 b2
+    SSubRefl :: HasKind sig g a KType -> SizeSubHas sig g (SubRefl a) a a
+    SSubTrans ::
+        SizeSubHas sig g s1 a b ->
+        SizeSubHas sig g s2 b c ->
+        SizeSubHas sig g (SubTrans s1 s2) a c
+    SSubFun ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        HasKind sig g b1 KType ->
+        HasKind sig g b2 KType ->
+        SizeSubHas sig g s1 a2 a1 ->
+        SizeSubHas sig g s2 b1 b2 ->
+        SizeSubHas sig g (SubFun tm mf mp s1 s2) (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
+    SSubDelay ::
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g k (sizeSortKind s) ->
+        HasKind sig g f (KFun mf1 (KTy TSize) KType) ->
+        HasKind sig g h (KFun mf2 (KTy TSize) KType) ->
+        SizeOrdHas sig g le (TSizeLe s k i) ->
+        SizeSubHas
+            sig
+            (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+            pw
+            (TApp (shiftTy Zero (shiftTy Zero f)) (TVar (Succ Zero)))
+            (TApp (shiftTy Zero (shiftTy Zero h)) (TVar (Succ Zero))) ->
+        SizeSubHas sig g (SubDelay s i k f h le pw) (TDelayed s i f) (TDelayed s k h)
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1532,6 +1813,20 @@ data TyHead t h where
     THMultOne :: TyHead TMultOne (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))
     THMultMany :: TyHead TMultMany (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))
     THMultMul :: TyHead (TMultMul p q) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))
+    THSize :: TyHead TSize (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))
+    THExtSize :: TyHead TExtSize (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))
+    THSize0 :: TyHead TSize0 (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))
+    THSizeUp :: TyHead (TSizeUp i) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))
+    THSizeFin :: TyHead (TSizeFin i) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))
+    THSizeInfty :: TyHead TSizeInfty (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))
+    THSizeLtFin :: TyHead (TSizeLt SortSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))
+    THSizeLtExt :: TyHead (TSizeLt SortExtSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))
+    THSizeLeFin :: TyHead (TSizeLe SortSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))
+    THSizeLeExt :: TyHead (TSizeLe SortExtSize i j) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))
+    THSizeSub :: TyHead (TSizeSub a b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
+    THDelayedFin :: TyHead (TDelayed SortSize i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))
+    THDelayedExt :: TyHead (TDelayed SortExtSize i f) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))))
+    THSizeArr :: TyHead (TSizeArr p b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
@@ -1571,6 +1866,11 @@ data HasType sig g e a where
     TyMultOne :: HasType sig g EMultOne TMultiplicity
     TyMultMany :: HasType sig g EMultMany TMultiplicity
     TyMultMul :: HasType sig g p TMultiplicity -> HasType sig g q TMultiplicity -> HasType sig g (EMultMul p q) TMultiplicity
+    TySize0 :: HasType sig g ESize0 TSize
+    TySizeUp :: HasType sig g i TSize -> HasType sig g (ESizeUp i) TSize
+    TySizeMax :: HasType sig g i TSize -> HasType sig g j TSize -> HasType sig g (ESizeMax i j) TSize
+    TySizeFin :: HasType sig g i TSize -> HasType sig g (ESizeFin i) TExtSize
+    TySizeInfty :: HasType sig g ESizeInfty TExtSize
     TyLit :: HasType sig g (ELit l) (TPrim (litType l))
     TyLam ::
         HasKind sig g mp (KTy TMultiplicity) ->
@@ -1627,7 +1927,7 @@ data HasType sig g e a where
         HasType sig g orig (TExists f k (tConApp d ts)) ->
         HasType sig g cur (TExists f k (tConApp d ts)) ->
         StepsTo sig g orig cur ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig (EType k : g) ts ks [] ->
         RuntimeType sig g r ->
         AltsOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
@@ -1643,7 +1943,7 @@ data HasType sig g e a where
         Is ts ->
         HasKind sig g (TExists f k1 (TExists h k2 (tConApp d ts))) KType ->
         HasType sig g pkg (TExists f k1 (TExists h k2 (tConApp d ts))) ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig (EType k2 : EType k1 : g) ts ks [] ->
         RuntimeType sig g r ->
         AltsOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) ->
@@ -1653,7 +1953,7 @@ data HasType sig g e a where
         Is ts ->
         HasKind sig g (TExists f k (tConApp d ts)) KType ->
         HasType sig g pkg (TExists f k (tConApp d ts)) ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig (EType k : g) ts ks [] ->
         RuntimeType sig g r ->
         AltsOk sig (EType k : g) TMultMany arms cs ts (shiftTy Zero r) ->
@@ -1672,7 +1972,7 @@ data HasType sig g e a where
     TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2
     TySubMult :: HasType sig g e t1 -> SubMultHas sig g sc t1 t2 -> HasType sig g (ESubMult e sc) t2
     TyCon ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         Lookup cs i (MkCon slots) ->
         KArgs sig g ts ks [] ->
         SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
@@ -1693,7 +1993,7 @@ data HasType sig g e a where
     TyCase ::
         HasKind sig g q (KTy TMultiplicity) ->
         HasType sig g e (tConApp d ts) ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
         RuntimeType sig g r ->
         AltsOk sig g q alts cs ts r ->
@@ -1703,7 +2003,7 @@ data HasType sig g e a where
         HasType sig g e (tConApp d ts) ->
         HasKind sig g i (KTy (tConApp d ts)) ->
         CoHas sig g co i (reflect e) ->
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         KArgs sig g ts ks [] ->
         HasKind sig g r KType ->
         AltsROk sig g q alts cs ts i d Zero r ->
@@ -1718,6 +2018,42 @@ data HasType sig g e a where
         HasType sig g (ELet mp a e b) (lowerTy r)
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
     TyAbsurd :: CoHas sig g co t1 t2 -> Apart t1 t2 -> HasKind sig g r KType -> HasType sig g (EAbsurd r co) r
+    TySizeOrdLam ::
+        IsSizeOrdPred p ->
+        HasKind sig g p (KUnboxed ZeroBitRep) ->
+        Is r ->
+        HasKind sig g r KType ->
+        HasType sig (ESizeOrd p : g) e (shiftTy Zero r) ->
+        HasType sig g (ESizeOrdLam p e) (TSizeArr p r)
+    TySizeSubLam ::
+        HasKind sig g a KType ->
+        HasKind sig g b KType ->
+        Is r ->
+        HasKind sig g r KType ->
+        HasType sig (ESizeSub a b : g) e (shiftTy Zero r) ->
+        HasType sig g (ESizeSubLam a b e) (TSizeArr (TSizeSub a b) r)
+    TySizeOrdApp ::
+        HasType sig g f (TSizeArr p r) ->
+        SizeOrdHas sig g ev p ->
+        HasType sig g (ESizeOrdApp f ev) r
+    TySizeSubApp ::
+        HasType sig g f (TSizeArr (TSizeSub a b) r) ->
+        SizeSubHas sig g sc a b ->
+        HasType sig g (ESizeSubApp f sc) r
+    TyDelay ::
+        HasKind sig g i (sizeSortKind s) ->
+        HasKind sig g f (KFun mf (KTy TSize) KType) ->
+        HasType sig g body (TAll tm mfa (KTy TSize) (TSizeArr (TSizeLt s (TVar Zero) (shiftTy Zero i)) (TApp (shiftTy Zero f) (TVar Zero)))) ->
+        HasType sig g (EDelay s i f body) (TDelayed s i f)
+    TyForce ::
+        HasType sig g d (TDelayed s i f) ->
+        HasKind sig g j (KTy TSize) ->
+        SizeOrdHas sig g ev (TSizeLt s j i) ->
+        HasType sig g (EForce j ev d) (TApp f j)
+    TyCoerceSize ::
+        HasType sig g e a ->
+        SizeSubHas sig g sc a b ->
+        HasType sig g (ECoerceSize e sc) b
 
 -- | Transport an expression at an erased index kind to the target index type.
 castIndex ::
@@ -1747,6 +2083,9 @@ data SlotMultsOk q slots env pis where
     SlotMultsPrim ::
         SlotMultsOk q slots env pis ->
         SlotMultsOk q (SPrimField p : slots) env pis
+    SlotMultsSizeOrd ::
+        SlotMultsOk q slots env pis ->
+        SlotMultsOk q (SSizeOrd rel s l rt : slots) env pis
     SlotMultsField ::
         MultProd q (substParamsD Zero env fieldPi) altPi ->
         SlotMultsOk (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero env) pis ->
@@ -1818,6 +2157,8 @@ entryKind (ETerm a) = KTy a
 entryKind (ERet a) = KTy a
 entryKind (ECoer _ _) = KType
 entryKind (ECoerR _ _) = KType
+entryKind (ESizeOrd _) = KType
+entryKind (ESizeSub _ _) = KType
 
 -- | The kinds of the entries of a context. See 'entryKind'.
 entryKinds :: List Entry -> List Kind
@@ -1865,6 +2206,13 @@ data WfSlots sig ps slots where
         WfSlots sig ps slots ->
         WfSlots sig ps (SEqR (MkEqn l rt) : slots)
     WfSlotsPrim :: WfSlots sig ps slots -> WfSlots sig ps (SPrimField p : slots)
+    WfSlotsSizeOrd ::
+        HasKind sig ps l (sizeOrdLeftKind rel s) ->
+        HasKind sig ps rt (sizeSortKind s) ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) rt ->
+        WfSlots sig ps slots ->
+        WfSlots sig ps (SSizeOrd rel s l rt : slots)
     WfSlotsField ::
         HasKind sig ps mp (KTy TMultiplicity) ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) mp ->
@@ -1922,6 +2270,7 @@ data WfDecls sig ds where
     WfDeclsFamily :: WfKinds sig [] ks -> consistentRules mode rules :~: True -> WfFamilyRules sig ks rules -> WfDecls sig ds -> WfDecls sig (MkFamilyDecl ks mode rules : ds)
     WfDeclsNil :: WfDecls sig []
     WfDeclsCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsCoCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkCoDecl ks cs : ds)
     WfDeclsNew :: WfNew sig ks rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks rep : ds)
 
 -- | A well-formed signature.
@@ -2019,6 +2368,14 @@ data LamValue e where
     LVTLam :: LamValue (ETLam tm k b)
     LVCoLam :: LamValue (ECoLam t1 t2 b)
     LVCoLamR :: LamValue (ECoLamR t1 t2 b)
+    LVSizeOrdLam :: LamValue (ESizeOrdLam p b)
+    LVSizeSubLam :: LamValue (ESizeSubLam a b e)
+
+-- | A value of 'TDelayed' type, either a bare delay or an atomic 'SubDelay' coercion wrapper.
+type DelayValue :: Sig -> List Entry -> Expr -> Type
+data DelayValue sig g e where
+    DVDelay :: DelayValue sig g (EDelay s i f body)
+    DVCoerceDelay :: Value sig g v -> DelayValue sig g (ECoerceSize v (SubDelay s i j f h le pw))
 
 -- | Atomic sub-multiplicity coercions whose endpoints are term functions ('TArr' or 'TPi').
 type FunSubMult :: SubMultCo -> Type
@@ -2065,9 +2422,16 @@ data CastRValue sig g v rco where
     CRVMultOne :: CastRValue sig g EMultOne rco
     CRVMultMany :: CastRValue sig g EMultMany rco
     CRVMultMul :: CastRValue sig g (EMultMul p q) rco
+    CRVSize0 :: CastRValue sig g ESize0 rco
+    CRVSizeUp :: CastRValue sig g (ESizeUp i) rco
+    CRVSizeMax :: CastRValue sig g (ESizeMax i j) rco
+    CRVSizeFin :: CastRValue sig g (ESizeFin i) rco
+    CRVSizeInfty :: CastRValue sig g ESizeInfty rco
     CRVLit :: CastRValue sig g (ELit l) rco
     CRVPack :: Value sig g v -> CastRValue sig g (EPack schema w v) rco
     CRVSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> CastRValue sig g (ESubMult v sc) rco
+    CRVDelay :: CastRValue sig g (EDelay s i f body) rco
+    CRVCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> CastRValue sig g (ECoerceSize v sc) rco
     CRVNew ::
         FieldsReady ELit ord es ->
         Neq d d' ->
@@ -2096,12 +2460,21 @@ data Value sig g e where
     VTLam :: Value sig g (ETLam tm k b)
     VCoLam :: Value sig g (ECoLam t1 t2 b)
     VCoLamR :: Value sig g (ECoLamR t1 t2 b)
+    VSizeOrdLam :: Value sig g (ESizeOrdLam p b)
+    VSizeSubLam :: Value sig g (ESizeSubLam a b e)
+    VDelay :: Value sig g (EDelay s i f body)
+    VCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> Value sig g (ECoerceSize v sc)
     VLit :: Value sig g (ELit l)
     VCon :: FieldsReady ELit ord es -> Value sig g (ECon d i ts ord xs kos es)
     VMatch :: Value sig g (EMatch m)
     VMultOne :: Value sig g EMultOne
     VMultMany :: Value sig g EMultMany
     VMultMul :: Value sig g (EMultMul p q)
+    VSize0 :: Value sig g ESize0
+    VSizeUp :: Value sig g (ESizeUp i)
+    VSizeMax :: Value sig g (ESizeMax i j)
+    VSizeFin :: Value sig g (ESizeFin i)
+    VSizeInfty :: Value sig g ESizeInfty
     VPack :: Value sig g v -> Value sig g (EPack schema w v)
     VSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> Value sig g (ESubMult v sc)
     VCastR :: CastRValue sig g v rco -> Value sig g (ECastR v rco)
@@ -2145,6 +2518,11 @@ castView (EMatch _) = NotCast Refl
 castView EMultOne = NotCast Refl
 castView EMultMany = NotCast Refl
 castView (EMultMul _ _) = NotCast Refl
+castView ESize0 = NotCast Refl
+castView (ESizeUp _) = NotCast Refl
+castView (ESizeMax _ _) = NotCast Refl
+castView (ESizeFin _) = NotCast Refl
+castView ESizeInfty = NotCast Refl
 castView (ELam _ _ _ _) = NotCast Refl
 castView (ELamR _ _ _ _ _) = NotCast Refl
 castView (EApp _ _) = NotCast Refl
@@ -2173,6 +2551,13 @@ castView (EFix _ _) = NotCast Refl
 castView (ELit _) = NotCast Refl
 castView (ETy _) = NotCast Refl
 castView (EAbsurd _ _) = NotCast Refl
+castView (ESizeOrdLam _ _) = NotCast Refl
+castView (ESizeSubLam _ _ _) = NotCast Refl
+castView (ESizeOrdApp _ _) = NotCast Refl
+castView (ESizeSubApp _ _) = NotCast Refl
+castView (EDelay _ _ _ _) = NotCast Refl
+castView (EForce _ _ _) = NotCast Refl
+castView (ECoerceSize _ _) = NotCast Refl
 
 -- | Decide that an expression does not have a cast as its outer constructor.
 isCastNot :: foreach (e :: Expr) -> Maybe (isCast e :~: False)
@@ -2188,6 +2573,11 @@ isCastShift _ (EMatch _) = Refl
 isCastShift _ EMultOne = Refl
 isCastShift _ EMultMany = Refl
 isCastShift _ (EMultMul _ _) = Refl
+isCastShift _ ESize0 = Refl
+isCastShift _ (ESizeUp _) = Refl
+isCastShift _ (ESizeMax _ _) = Refl
+isCastShift _ (ESizeFin _) = Refl
+isCastShift _ ESizeInfty = Refl
 isCastShift _ (ELam _ _ _ _) = Refl
 isCastShift _ (ELamR _ _ _ _ _) = Refl
 isCastShift _ (EApp _ _) = Refl
@@ -2218,6 +2608,13 @@ isCastShift _ (EFix _ _) = Refl
 isCastShift _ (ELit _) = Refl
 isCastShift _ (ETy _) = Refl
 isCastShift _ (EAbsurd _ _) = Refl
+isCastShift _ (ESizeOrdLam _ _) = Refl
+isCastShift _ (ESizeSubLam _ _ _) = Refl
+isCastShift _ (ESizeOrdApp _ _) = Refl
+isCastShift _ (ESizeSubApp _ _) = Refl
+isCastShift _ (EDelay _ _ _ _) = Refl
+isCastShift _ (EForce _ _ _) = Refl
+isCastShift _ (ECoerceSize _ _) = Refl
 
 -- | Substituting into a stepping non-cast expression keeps its outer constructor non-cast.
 isCastSubst ::
@@ -2232,6 +2629,11 @@ isCastSubst _ _ (EMatch _) _ _ = Refl
 isCastSubst _ _ EMultOne _ _ = Refl
 isCastSubst _ _ EMultMany _ _ = Refl
 isCastSubst _ _ (EMultMul _ _) _ _ = Refl
+isCastSubst _ _ ESize0 _ _ = Refl
+isCastSubst _ _ (ESizeUp _) _ _ = Refl
+isCastSubst _ _ (ESizeMax _ _) _ _ = Refl
+isCastSubst _ _ (ESizeFin _) _ _ = Refl
+isCastSubst _ _ ESizeInfty _ _ = Refl
 isCastSubst _ _ (ELam _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ELamR _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EApp _ _) _ _ = Refl
@@ -2260,6 +2662,13 @@ isCastSubst _ _ (EFix _ _) _ _ = Refl
 isCastSubst _ _ (ELit _) _ _ = Refl
 isCastSubst _ _ (ETy _) _ _ = Refl
 isCastSubst _ _ (EAbsurd _ _) _ _ = Refl
+isCastSubst _ _ (ESizeOrdLam _ _) _ _ = Refl
+isCastSubst _ _ (ESizeSubLam _ _ _) _ _ = Refl
+isCastSubst _ _ (ESizeOrdApp _ _) _ _ = Refl
+isCastSubst _ _ (ESizeSubApp _ _) _ _ = Refl
+isCastSubst _ _ (EDelay _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EForce _ _ _) _ _ = Refl
+isCastSubst _ _ (ECoerceSize _ _) _ _ = Refl
 
 {- | One contextual call-by-name step in context @g@ (Pico Figure 5.7).
 See Note [Reduction with expressions in types] in "DHCore.Dep.Step".
@@ -2385,12 +2794,22 @@ data Step sig g e e' where
     SCastMultOne :: Step sig g (ECast EMultOne co) (ECastR EMultOne (RCoSub co))
     SCastMultMany :: Step sig g (ECast EMultMany co) (ECastR EMultMany (RCoSub co))
     SCastMultMul :: Step sig g (ECast (EMultMul p q) co) (ECastR (EMultMul p q) (RCoSub co))
+    SCastSize0 :: Step sig g (ECast ESize0 co) (ECastR ESize0 (RCoSub co))
+    SCastSizeUp :: Step sig g (ECast (ESizeUp i) co) (ECastR (ESizeUp i) (RCoSub co))
+    SCastSizeMax :: Step sig g (ECast (ESizeMax i j) co) (ECastR (ESizeMax i j) (RCoSub co))
+    SCastSizeFin :: Step sig g (ECast (ESizeFin i) co) (ECastR (ESizeFin i) (RCoSub co))
+    SCastSizeInfty :: Step sig g (ECast ESizeInfty co) (ECastR ESizeInfty (RCoSub co))
     SCastLit :: Step sig g (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
     SCastPack :: Value sig g v -> Step sig g (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
     SCastSubMult ::
         isAtomSubMult sc :~: True ->
         Value sig g v ->
         Step sig g (ECast (ESubMult v sc) co) (ECastR (ESubMult v sc) (RCoSub co))
+    SCastDelay :: Step sig g (ECast (EDelay s i f body) co) (ECastR (EDelay s i f body) (RCoSub co))
+    SCastCoerceSize ::
+        isAtomSizeSub sc :~: True ->
+        Value sig g v ->
+        Step sig g (ECast (ECoerceSize v sc) co) (ECastR (ECoerceSize v sc) (RCoSub co))
     SCastCon ::
         FieldsReady ELit ord es ->
         CoHas sig g co u1 u2 ->
@@ -2399,7 +2818,7 @@ data Step sig g e e' where
     SCastTrans :: Step sig g (ECast (ECast e c1) c2) (ECast e (CoTrans c1 c2))
     SCastNomR :: Step sig g (ECast (ECastR e rco) co) (ECastR e (RCoTrans rco (RCoSub co)))
     SPush ::
-        Lookup sig d (MkDecl ks cs) ->
+        LookupAlg sig d ks cs ->
         Lookup cs j (MkCon slots) ->
         FieldsReady ELit (slotOrder slots) es ->
         CoHas sig g co u1 u2 ->
@@ -2457,6 +2876,13 @@ data Step sig g e e' where
             g
             (EApp (ECastR (ESubMult v sc) rco) e)
             (ECastR (EApp (ESubMult v sc) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+    SPushRAppCS ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EApp (ECastR (ECoerceSize v (SubFun tm mf mp s1 s2)) rco) e)
+            (ECastR (EApp (ECoerceSize v (SubFun tm mf mp s1 s2)) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRTApp ::
         RCoHas sig g rco (TAll tm1 mf1 KType b1) (TAll tm2 mf2 KType b2) ->
         Step
@@ -2532,6 +2958,64 @@ data Step sig g e e' where
     SCaseRScrut :: Step sig g e e' -> Step sig g (ECaseR q i e co r alts) (ECaseR q i e' (CoTrans co (CoStep e e')) r alts)
     SLet :: Step sig g (ELet mp a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig g (EFix a e) (substE Zero (termRepl (EFix a e)) e)
+    SSizeOrdBeta :: Step sig g (ESizeOrdApp (ESizeOrdLam p b) ev) (substE Zero (sizeOrdRepl ev) b)
+    SSizeSubBeta :: Step sig g (ESizeSubApp (ESizeSubLam a b e) sc) (substE Zero (sizeSubRepl sc) e)
+    SSizeOrdAppL :: Step sig g f f' -> Step sig g (ESizeOrdApp f ev) (ESizeOrdApp f' ev)
+    SSizeSubAppL :: Step sig g f f' -> Step sig g (ESizeSubApp f sc) (ESizeSubApp f' sc)
+    SForceCong :: Step sig g d d' -> Step sig g (EForce j ev d) (EForce j ev d')
+    SForceBeta :: Step sig g (EForce j ev (EDelay s i f body)) (ESizeOrdApp (ETApp body j) ev)
+    SForceSubDelay ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EForce j ev (ECoerceSize v (SubDelay s i k f h le pw)))
+            (ECoerceSize (EForce j (SOrdTransLtLe s ev le) v) (instSizeSubDelay pw j ev))
+    SCoerceSizeRefl :: Step sig g (ECoerceSize e (SubRefl a)) e
+    SCoerceSizeTrans :: Step sig g (ECoerceSize e (SubTrans s1 s2)) (ECoerceSize (ECoerceSize e s1) s2)
+    SCoerceSizeCast ::
+        Step
+            sig
+            g
+            (ECoerceSize e (SubCast sc co))
+            (ECast (ECoerceSize (ECast e (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co))
+    SCoerceSizeCong :: isAtomSizeSub sc :~: True -> Step sig g e e' -> Step sig g (ECoerceSize e sc) (ECoerceSize e' sc)
+    SCoerceSizeAppFun ::
+        Value sig g v ->
+        Step
+            sig
+            g
+            (EApp (ECoerceSize v (SubFun tm mf mp s1 s2)) e)
+            (ECoerceSize (EApp v (ECoerceSize e s1)) s2)
+    SPushRSizeOrdAppLt ::
+        RCoHas sig g rco (TSizeArr (TSizeLt s i1 j1) r1) (TSizeArr (TSizeLt s i2 j2) r2) ->
+        Step
+            sig
+            g
+            (ESizeOrdApp (ECastR (ESizeOrdLam (TSizeLt s i1 j1) b) rco) ev)
+            (ECastR (ESizeOrdApp (ESizeOrdLam (TSizeLt s i1 j1) b) (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
+    SPushRSizeOrdAppLe ::
+        RCoHas sig g rco (TSizeArr (TSizeLe s i1 j1) r1) (TSizeArr (TSizeLe s i2 j2) r2) ->
+        Step
+            sig
+            g
+            (ESizeOrdApp (ECastR (ESizeOrdLam (TSizeLe s i1 j1) b) rco) ev)
+            (ECastR (ESizeOrdApp (ESizeOrdLam (TSizeLe s i1 j1) b) (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
+    SPushRSizeSubApp ::
+        RCoHas sig g rco (TSizeArr (TSizeSub a1 b1) r1) (TSizeArr (TSizeSub a2 b2) r2) ->
+        Step
+            sig
+            g
+            (ESizeSubApp (ECastR (ESizeSubLam a1 b1 e) rco) sc)
+            (ECastR (ESizeSubApp (ESizeSubLam a1 b1 e) (SubCast sc (CoSym (CoSizeArrDom rco)))) (RCoSizeArrCod rco))
+    SPushRForce ::
+        DelayValue sig g v ->
+        RCoHas sig g rco (TDelayed s i1 f1) (TDelayed s i2 f2) ->
+        Step
+            sig
+            g
+            (EForce j ev (ECastR v rco))
+            (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))
 
 -- | The reflexive and transitive closure of 'Step' in context @g@.
 type StepsTo sig g = Star (Step sig g)

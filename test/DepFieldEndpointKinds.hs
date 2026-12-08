@@ -201,7 +201,7 @@ pair _ _ = Nothing
 
 -- | Constructor fields store term typings. An unchecked local term can have an ill-kinded annotation.
 malformedField :: Bool
-malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (RCoField Zero Zero [] [] [EVar Zero] (RCoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (RCField RCRefl Refl Refl LHere LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
+malformedField = rawField [MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (RCoField Zero Zero [] [] [EVar Zero] (RCoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (RCField RCRefl Refl Refl (lookupAlgInd LHere) LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
 
 rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: RCo) -> RCoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
 rawField sig g c d = case wfSig sig of

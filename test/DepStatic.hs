@@ -528,7 +528,7 @@ depDerivWrapAge ::
         (TCon (Succ Zero))
 depDerivWrapAge =
     TyCastR
-        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (RCSym (RCNew (LThere LHere) KArgsNil))
         (KCon (LThere LHere))
 
@@ -622,7 +622,7 @@ depReflectIdApp =
         ageSig
         wfAgeSig
         (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depErasedIdApp
 
 -- | Transport an Age result to Nat under a nominal Nat domain.
@@ -668,7 +668,7 @@ depDerivCoGRefl ::
         (CoGRefl (TPro Zero Zero [] []) (CoRefl (TCon Zero)))
         (TPro Zero Zero [] [])
         (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
-depDerivCoGRefl = CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) CRefl
+depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) CRefl
 
 {- | A signature with @Nat@ (0), @Tag (n :: Nat) = MkTag Nat@ (1), and
 @TmBox (n :: Nat) = MkTmBox (Tag ((\x -> x) n))@ (2), containing a 'TTm'
@@ -879,8 +879,8 @@ depPreserveInconsistent =
         [ECoer (TCon Zero) (TCon (Succ Zero))]
         wfAgeSig
         (ECast (ECon Zero Zero [] [] [] [] []) (CoTrans (CoVar Zero) (CoSym (CoVar Zero))))
-        (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (KCon LHere))
-        (SPush LHere LHere ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
+        (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (KCon LHere))
+        (SPush (lookupAlgInd LHere) LHere ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
 
 {- | Unconditional preservation ('preserveOpen', Theorem C.46) also holds for
 'SPushRCon' in an inconsistent representational context @Nat ~R Matchability@.
@@ -897,7 +897,7 @@ depPreserveInconsistentR =
         [ECoerR (TCon Zero) TMatchability]
         wfAgeSig
         (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoVar Zero) (RCoSym (RCoVar Zero))))
-        (TyCastR (TyCon LHere LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (KCon LHere))
+        (TyCastR (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (KCon LHere))
         (SPushRCon ReadyEnd (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) Refl)
 
 -- | Compile-time check of C.7 subcontext lookup on a dependent index kind.
@@ -962,9 +962,9 @@ depTeleInstCo =
             (KCon LHere)
             KMatchability
             ( TCVPi
-                (CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
-                (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
-                (KTm (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
+                (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
                 (TCVCoer CRefl CRefl TCVNil)
             )
         )
@@ -1016,7 +1016,7 @@ depSurfaceEraseId =
         ageSig
         wfAgeSig
         (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depTraceIdApp
 
 -- | Compile-time check of the surface bridge converse erasure reflection theorem.
@@ -1030,7 +1030,7 @@ depSurfaceReflectId =
         ageSig
         wfAgeSig
         (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         depErasedIdApp
 
 -- | Compile-time check of C.27 Vec/Cev conversion on a heterogeneous three-binder vector.
@@ -1140,7 +1140,7 @@ depTypedToMhsIdApp =
         (Succ Zero)
         Zero
         (Succ Zero)
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1161,7 +1161,7 @@ depTypedToIotaIdApp =
         (Succ Zero)
         Zero
         (Succ Zero)
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1181,7 +1181,7 @@ depIotaBoolIffIdApp =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1225,7 +1225,7 @@ depTypedToIotaHaltIff =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1245,7 +1245,7 @@ depTypedToIotaTotalIff =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1262,7 +1262,7 @@ depCompileCheckedMhs =
             (Is (TCon Zero))
             (Is (ECon Zero Zero [] [] [] [] []))
             (LiftedResult (KCon LHere))
-            (TyCon LHere LHere KArgsNil SlotsNil)
+            (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
             DefsEmpty
         )
         (EVar Zero)
@@ -1279,7 +1279,7 @@ depCompileCheckedIotaHalt =
             (Is (TCon Zero))
             (Is (ECon Zero Zero [] [] [] [] []))
             (LiftedResult (KCon LHere))
-            (TyCon LHere LHere KArgsNil SlotsNil)
+            (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
             DefsEmpty
         )
         (EVar Zero)
@@ -1314,7 +1314,7 @@ depSurfaceClosedMhsIff =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1334,7 +1334,7 @@ depSurfaceClosedIotaHaltIff =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1354,7 +1354,7 @@ depSurfaceClosedIotaTotalIff =
         (ECon Zero Zero [] [] [] [] [])
         (Succ Zero)
         Zero
-        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
         (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
         depTraceIdApp
         Refl
@@ -1474,7 +1474,7 @@ depPreservePushCoFun =
         )
         ( TyTApp
             ( TyCastR
-                (TyTLam depDerivWfKCoFun (KCon LHere) (TyCon LHere LHere KArgsNil SlotsNil))
+                (TyTLam depDerivWfKCoFun (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
                 RCRefl
                 (KAll (KTm TyMatch Refl) depDerivWfKCoFun (KCon LHere))
             )
@@ -1617,11 +1617,11 @@ depLinearSingleUseNeed = singleUseLinearThunk
 
 -- | Heterogeneous nominal coercion arrow @Nat ~ 'Z => Nat@ (Pico @Prop_Equality@).
 depDerivHetCoArr :: HasKind AgeSig [] (TCoArr (TCon Zero) (TPro Zero Zero [] []) (TCon Zero)) KType
-depDerivHetCoArr = KCoArr (KCon LHere) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
+depDerivHetCoArr = KCoArr (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (KCon LHere)
 
 -- | Heterogeneous coercion abstraction kind @KCoFun (Nat ~ 'Z) => Type@.
 depDerivHetKCoFun :: WfKind AgeSig [] (KCoFun (TCon Zero) (TPro Zero Zero [] []) KType)
-depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) WfKType TRKType
+depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) WfKType TRKType
 
 -- | Kind coercion 'KCoTy' projected back to a nominal coercion via 'CoKindDom'.
 depDerivKCoTyKindDom :: CoHas AgeSig [] (CoKindDom (KCoTy (CoRefl (TCon Zero)))) (TCon Zero) (TCon Zero)
@@ -1638,9 +1638,9 @@ depDerivKCoCoFun ::
 depDerivKCoCoFun =
     KCCoFun
         (KCon LHere)
-        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         (KCon LHere)
-        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         WfKType
         WfKType
         TRKType
@@ -1764,17 +1764,17 @@ depDerivCoCoLam ::
 depDerivCoCoLam =
     CCoLam
         (KCon LHere)
-        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         (KCon LHere)
-        (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         CRefl
         CRefl
         CRefl
         DCRefl
         (KCon LHere)
-        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (KCon LHere)
-        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
 
 -- | Slice 9b item 4: fixpoint congruence 'CFix' with outer cast in 'adjustFixBody'.
 depDerivCoFix ::
@@ -1808,8 +1808,8 @@ depDerivCoLet =
         (KCon LHere)
         (KCon LHere)
         CRefl
-        (TyCon LHere LHere KArgsNil SlotsNil)
-        (TyCon LHere LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
+        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         CRefl
         (TyVar EHere)
         (fTyTCon Zero)
@@ -2409,7 +2409,7 @@ depSuperoptPruneDeadCaseEquiv ::
     WfSig sig ->
     foreach (q :: Ty) (scr :: Expr) (d :: Nat) (ts :: List Ty) (r :: Ty) (alts1 :: List Expr) (alts2 :: List Expr) ->
     HasType sig [] scr (tConApp d ts) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     PrunedAltsRel cs ts alts1 alts2 ->
     CoreWhnfEquiv sig (ECase q scr r alts1) (ECase q scr r alts2)
 depSuperoptPruneDeadCaseEquiv = pruneDeadCaseEquiv

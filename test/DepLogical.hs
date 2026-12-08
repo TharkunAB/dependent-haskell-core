@@ -71,7 +71,7 @@ import DHCore.Dep.Logical (
     wfVoidSig,
  )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Is (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Step (Star (..))
 import DHCore.Dep.Syntax (
     Co (..),
@@ -465,15 +465,15 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                         ( LAltsRCons
                             FieldsOfNil
                             FieldMultsNil
-                            (LTyCoLam (KVarR EHere) (KPro lNat KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
+                            (LTyCoLam (KVarR EHere) (KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil) kBool (LTyCon lBool LHere LKArgsNil LSlotsNil))
                             ( LAltsRCons
                                 (FieldsOfCons FieldsOfNil)
                                 (FieldMultsCons MPManyL FieldMultsNil)
                                 ( LTyLamR
                                     KMultMany
                                     kNat
-                                    (LKCoArr (KVarR (EThere EHere)) (KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool)
-                                    (LTyCoLam (KVarR (EThere EHere)) (KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
+                                    (LKCoArr (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool)
+                                    (LTyCoLam (KVarR (EThere EHere)) (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) kBool (LTyCon lBool (LThere LHere) LKArgsNil LSlotsNil))
                                 )
                                 LAltsRNil
                             )
@@ -518,9 +518,9 @@ testGadtHeadVec = case buildLogicalTestSig of
         let kBool :: LogicalKind LogicalTestSig g L0 BoolTy KType
             kBool = LKConApp (Is (Succ (Succ Zero))) (Is []) lBool LKArgsNil
             kProZ :: HasKind LogicalTestSig g ProZ (KTy NatTy)
-            kProZ = KPro lNat KArgsNil LHere FieldsOfNil KFieldsNil
+            kProZ = KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil
             kProS1 :: HasKind LogicalTestSig g (ProS ProZ) (KTy NatTy)
-            kProS1 = KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
+            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
             dVNil :: LogicalHasType LogicalTestSig [] L0 (ECon (Succ (Succ (Succ Zero))) Zero [BoolTy, ProZ] [TagCo] [] [RANom (CoRefl ProZ)] []) (tConApp (Succ (Succ (Succ Zero))) [BoolTy, ProZ])
             dVNil = LTyCon lVec LHere (LKArgsType kBool (LKArgsIdx kProZ LKArgsNil)) (LSlotsEq CRefl LSlotsNil)
             dVCons ::
@@ -566,12 +566,12 @@ testGadtHeadVec = case buildLogicalTestSig of
                                 (LWIKTy (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil))
                                 ( LKCoArr
                                     kProS1
-                                    (KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
+                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
                                     (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
                                 )
                                 ( LTyCoLam
                                     kProS1
-                                    (KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
+                                    (KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarT EHere) KFieldsNil))
                                     (LKArr (KTm TyMatch Refl) KMultMany kBool (LKArr (KTm TyMatch Refl) KMultMany (LKConApp (Is (Succ (Succ (Succ Zero)))) (Is [TCon (Succ (Succ Zero)), TVar (Succ Zero)]) lVec (LKArgsType kBool (LKArgsIdx (KVarT (EThere EHere)) LKArgsNil))) kBool))
                                     ( LTyLam
                                         KMultMany
@@ -630,8 +630,8 @@ testVacuousCoLam = case buildLogicalTestSig of
     Just (BuiltTestSig sig Refl lws) ->
         let kVoid :: LogicalKind LogicalTestSig g L0 VoidTy KType
             kVoid = LKConApp (Is Zero) (Is []) lVoid LKArgsNil
-            kProZ = KPro lNat KArgsNil LHere FieldsOfNil KFieldsNil
-            kProS1 = KPro lNat KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
+            kProZ = KPro (lookupAlgInd lNat) KArgsNil LHere FieldsOfNil KFieldsNil
+            kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
             dVac :: LogicalHasType LogicalTestSig [] L0 (ECoLam ProZ (ProS ProZ) (EAbsurd VoidTy (CoVar Zero))) (TCoArr ProZ (ProS ProZ) VoidTy)
             dVac = LTyCoLam kProZ kProS1 kVoid (LTyAbsurd (CVar EHere) (ApartPro (NeqLt ltZeroSucc)) kVoid)
          in case logicalNormalize

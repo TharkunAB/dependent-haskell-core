@@ -18,6 +18,8 @@ module DHCore.Dep.Indexed (
     elaborateRCo,
     elaborateRArg,
     elaborateSubMultCo,
+    elaborateSizeOrd,
+    elaborateSizeSub,
     elaborateE,
     elaborateTys,
     elaborateCos,
@@ -38,6 +40,8 @@ import DHCore.Dep.Indexed.View (
     liftImageRArg,
     liftImageRArgs,
     liftImageRCo,
+    liftImageSizeOrd,
+    liftImageSizeSub,
     liftImageSubMultCo,
     liftImageTy,
     liftImageTys,
@@ -53,6 +57,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArg (..),
     toDescRArgs (..),
     toDescRCo (..),
+    toDescSizeOrd (..),
+    toDescSizeSub (..),
     toDescSubMultCo (..),
     toDescTy (..),
     toDescTys (..),
@@ -87,6 +93,14 @@ elaborateRArg d n raw = elaborateTm4 d n (toDescRArg raw) >>=? \img -> Just (lif
 -- | Elaborate raw SubMultCo and establish its round trip.
 elaborateSubMultCo :: foreach (d :: Nat) (n :: Nat) (raw :: R.SubMultCo) -> Maybe (ImageSubMultCo (Bounds d n) raw)
 elaborateSubMultCo d n raw = elaborateTm4 d n (toDescSubMultCo raw) >>=? \img -> Just (liftImageSubMultCo raw img)
+
+-- | Elaborate raw SizeOrdEv and establish its round trip.
+elaborateSizeOrd :: foreach (d :: Nat) (n :: Nat) (raw :: R.SizeOrdEv) -> Maybe (ImageSizeOrd (Bounds d n) raw)
+elaborateSizeOrd d n raw = elaborateTm4 d n (toDescSizeOrd raw) >>=? \img -> Just (liftImageSizeOrd raw img)
+
+-- | Elaborate raw SizeSubEv and establish its round trip.
+elaborateSizeSub :: foreach (d :: Nat) (n :: Nat) (raw :: R.SizeSubEv) -> Maybe (ImageSizeSub (Bounds d n) raw)
+elaborateSizeSub d n raw = elaborateTm4 d n (toDescSizeSub raw) >>=? \img -> Just (liftImageSizeSub raw img)
 
 -- | Elaborate raw E and establish its round trip.
 elaborateE :: foreach (d :: Nat) (n :: Nat) (raw :: R.Expr) -> Maybe (ImageE (Bounds d n) raw)

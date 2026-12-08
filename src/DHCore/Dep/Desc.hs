@@ -149,8 +149,8 @@ retiring @scripts/GenDep/{Lemmas,Fresh,Params}.hs@ with zero downstream proof
 churn.
 -}
 
--- | The four variable-bearing sorts in "DHCore.Dep.Syntax".
-data VarSort = VTy | VCo | VRCo | VEx
+-- | The variable-bearing sorts in "DHCore.Dep.Syntax".
+data VarSort = VTy | VCo | VRCo | VEx | VSizeOrd | VSizeSub
     deriving (Eq, Show)
 
 -- | A generic four-variable-sort term with static-payload constructor tags @tag@.
@@ -164,15 +164,17 @@ data Arg4 tag
     | AMany (List (Tm4 tag))
     | AUnder (Arg4 tag)
 
--- | Simultaneous four-sort replacement record.
-data Repl4 tag = Repl4 (Tm4 tag) (Tm4 tag) (Tm4 tag) (Tm4 tag)
+-- | Simultaneous replacement record across all variable sorts.
+data Repl4 tag = Repl4 (Tm4 tag) (Tm4 tag) (Tm4 tag) (Tm4 tag) (Tm4 tag) (Tm4 tag)
 
 -- | Select the replacement for one variable sort.
 pick4 :: forall {tag}. VarSort -> Repl4 tag -> Tm4 tag
-pick4 VTy (Repl4 t _ _ _) = t
-pick4 VCo (Repl4 _ co _ _) = co
-pick4 VRCo (Repl4 _ _ rco _) = rco
-pick4 VEx (Repl4 _ _ _ e) = e
+pick4 VTy (Repl4 t _ _ _ _ _) = t
+pick4 VCo (Repl4 _ co _ _ _ _) = co
+pick4 VRCo (Repl4 _ _ rco _ _ _) = rco
+pick4 VEx (Repl4 _ _ _ e _ _) = e
+pick4 VSizeOrd (Repl4 _ _ _ _ so _) = so
+pick4 VSizeSub (Repl4 _ _ _ _ _ ss) = ss
 
 -- | Shift variables at or above cutoff @c@ by one.
 shiftTm4 :: forall {tag}. Nat -> Tm4 tag -> Tm4 tag
@@ -197,7 +199,7 @@ shiftArgs4 c (a : as) = shiftArg4 c a : shiftArgs4 c as
 
 -- | 'shiftTm4' on each replacement slot.
 shiftRepl4 :: forall {tag}. Nat -> Repl4 tag -> Repl4 tag
-shiftRepl4 c (Repl4 t co rco e) = Repl4 (shiftTm4 c t) (shiftTm4 c co) (shiftTm4 c rco) (shiftTm4 c e)
+shiftRepl4 c (Repl4 t co rco e so ss) = Repl4 (shiftTm4 c t) (shiftTm4 c co) (shiftTm4 c rco) (shiftTm4 c e) (shiftTm4 c so) (shiftTm4 c ss)
 
 {- | Substitute at one variable occurrence. Matches the thickened index before
 the replacement so substitution at a fresh variable reduces for an unknown
@@ -230,7 +232,7 @@ substArgs4 c r (a : as) = substArg4 c r a : substArgs4 c r as
 
 -- | 'substTm4' on each replacement slot.
 substRepl4 :: forall {tag}. Nat -> Repl4 tag -> Repl4 tag -> Repl4 tag
-substRepl4 c s (Repl4 t co rco e) = Repl4 (substTm4 c s t) (substTm4 c s co) (substTm4 c s rco) (substTm4 c s e)
+substRepl4 c s (Repl4 t co rco e so ss) = Repl4 (substTm4 c s t) (substTm4 c s co) (substTm4 c s rco) (substTm4 c s e) (substTm4 c s so) (substTm4 c s ss)
 
 -- ---------------------------------------------------------------------------
 -- 1. Commutation laws
@@ -241,22 +243,26 @@ pickShift4 ::
     forall {tag}.
     foreach (v :: VarSort) (c :: Nat) (r :: Repl4 tag) ->
     pick4 v (shiftRepl4 c r) :~: shiftTm4 c (pick4 v r)
-pickShift4 v _ (Repl4 _ _ _ _) = case v of
+pickShift4 v _ (Repl4 _ _ _ _ _ _) = case v of
     VTy -> Refl
     VCo -> Refl
     VRCo -> Refl
     VEx -> Refl
+    VSizeOrd -> Refl
+    VSizeSub -> Refl
 
 -- | Substituting into a replacement selects the substituted slot.
 pickSubst4 ::
     forall {tag}.
     foreach (v :: VarSort) (c :: Nat) (s :: Repl4 tag) (r :: Repl4 tag) ->
     pick4 v (substRepl4 c s r) :~: substTm4 c s (pick4 v r)
-pickSubst4 v _ _ (Repl4 _ _ _ _) = case v of
+pickSubst4 v _ _ (Repl4 _ _ _ _ _ _) = case v of
     VTy -> Refl
     VCo -> Refl
     VRCo -> Refl
     VEx -> Refl
+    VSizeOrd -> Refl
+    VSizeSub -> Refl
 
 -- | Law 1: substituting at a fresh variable cancels a shift.
 substShift4 ::
@@ -296,10 +302,12 @@ substShiftRepl4 ::
     forall {tag}.
     foreach (c :: Nat) (s :: Repl4 tag) (r :: Repl4 tag) ->
     substRepl4 c s (shiftRepl4 c r) :~: r
-substShiftRepl4 c s (Repl4 t co rco e) = case substShift4 c s t of
+substShiftRepl4 c s (Repl4 t co rco e so ss) = case substShift4 c s t of
     Refl -> case substShift4 c s co of
         Refl -> case substShift4 c s rco of
-            Refl -> case substShift4 c s e of Refl -> Refl
+            Refl -> case substShift4 c s e of
+                Refl -> case substShift4 c s so of
+                    Refl -> case substShift4 c s ss of Refl -> Refl
 
 -- | Law 2: two shifts commute for @i <= c@.
 shiftShift4 ::
@@ -344,10 +352,12 @@ shiftShiftRepl4 ::
     LE i c ->
     foreach (r :: Repl4 tag) ->
     shiftRepl4 (Succ c) (shiftRepl4 i r) :~: shiftRepl4 i (shiftRepl4 c r)
-shiftShiftRepl4 le (Repl4 t co rco e) = case shiftShift4 le t of
+shiftShiftRepl4 le (Repl4 t co rco e so ss) = case shiftShift4 le t of
     Refl -> case shiftShift4 le co of
         Refl -> case shiftShift4 le rco of
-            Refl -> case shiftShift4 le e of Refl -> Refl
+            Refl -> case shiftShift4 le e of
+                Refl -> case shiftShift4 le so of
+                    Refl -> case shiftShift4 le ss of Refl -> Refl
 
 shiftSubstVar4With ::
     forall {tag}.
@@ -449,10 +459,12 @@ shiftSubstRepl4 ::
     LE i c ->
     foreach (s :: Repl4 tag) (r :: Repl4 tag) ->
     substRepl4 (Succ c) (shiftRepl4 i s) (shiftRepl4 i r) :~: shiftRepl4 i (substRepl4 c s r)
-shiftSubstRepl4 i c le s (Repl4 t co rco e) = case shiftSubst4 i c le s t of
+shiftSubstRepl4 i c le s (Repl4 t co rco e so ss) = case shiftSubst4 i c le s t of
     Refl -> case shiftSubst4 i c le s co of
         Refl -> case shiftSubst4 i c le s rco of
-            Refl -> case shiftSubst4 i c le s e of Refl -> Refl
+            Refl -> case shiftSubst4 i c le s e of
+                Refl -> case shiftSubst4 i c le s so of
+                    Refl -> case shiftSubst4 i c le s ss of Refl -> Refl
 
 shiftInstVar4With ::
     forall {tag}.
@@ -547,10 +559,12 @@ shiftInstRepl4 ::
     LE j c ->
     foreach (r :: Repl4 tag) (b :: Repl4 tag) ->
     shiftRepl4 c (substRepl4 j r b) :~: substRepl4 j (shiftRepl4 c r) (shiftRepl4 (Succ c) b)
-shiftInstRepl4 j c le r (Repl4 t co rco e) = case shiftInst4 j c le r t of
+shiftInstRepl4 j c le r (Repl4 t co rco e so ss) = case shiftInst4 j c le r t of
     Refl -> case shiftInst4 j c le r co of
         Refl -> case shiftInst4 j c le r rco of
-            Refl -> case shiftInst4 j c le r e of Refl -> Refl
+            Refl -> case shiftInst4 j c le r e of
+                Refl -> case shiftInst4 j c le r so of
+                    Refl -> case shiftInst4 j c le r ss of Refl -> Refl
 
 substSubstAbove4With ::
     forall {tag}.
@@ -683,10 +697,12 @@ substSubstRepl4 ::
     foreach (s :: Repl4 tag) (t :: Repl4 tag) (b :: Repl4 tag) ->
     substRepl4 c s (substRepl4 j t b)
         :~: substRepl4 j (substRepl4 c s t) (substRepl4 (Succ c) (shiftRepl4 j s) b)
-substSubstRepl4 j c le s t (Repl4 ty co rco e) = case substSubst4 j c le s t ty of
+substSubstRepl4 j c le s t (Repl4 ty co rco e so ss) = case substSubst4 j c le s t ty of
     Refl -> case substSubst4 j c le s t co of
         Refl -> case substSubst4 j c le s t rco of
-            Refl -> case substSubst4 j c le s t e of Refl -> Refl
+            Refl -> case substSubst4 j c le s t e of
+                Refl -> case substSubst4 j c le s t so of
+                    Refl -> case substSubst4 j c le s t ss of Refl -> Refl
 
 -- ---------------------------------------------------------------------------
 -- 2. Decidable syntactic equality
@@ -698,6 +714,8 @@ eqVarSort VTy VTy = Just Refl
 eqVarSort VCo VCo = Just Refl
 eqVarSort VRCo VRCo = Just Refl
 eqVarSort VEx VEx = Just Refl
+eqVarSort VSizeOrd VSizeOrd = Just Refl
+eqVarSort VSizeSub VSizeSub = Just Refl
 eqVarSort _ _ = Nothing
 
 -- | Decide syntactic equality of generic terms given a tag equality decision.
@@ -824,9 +842,9 @@ data FreshTms4 x ts where
     FrTmsNil4 :: FreshTms4 x []
     FrTmsCons4 :: FreshTm4 x t -> FreshTms4 x ts -> FreshTms4 x (t : ts)
 
--- | 'FreshTm4' on the four slots of a replacement record.
-data FreshRepl4 (x :: Nat) (t :: Tm4 tag) (co :: Tm4 tag) (rco :: Tm4 tag) (e :: Tm4 tag)
-    = FreshRepl4 (FreshTm4 x t) (FreshTm4 x co) (FreshTm4 x rco) (FreshTm4 x e)
+-- | 'FreshTm4' on the slots of a replacement record.
+data FreshRepl4 (x :: Nat) (t :: Tm4 tag) (co :: Tm4 tag) (rco :: Tm4 tag) (e :: Tm4 tag) (so :: Tm4 tag) (ss :: Tm4 tag)
+    = FreshRepl4 (FreshTm4 x t) (FreshTm4 x co) (FreshTm4 x rco) (FreshTm4 x e) (FreshTm4 x so) (FreshTm4 x ss)
 
 -- | A boolean freshness flag tied to its proof or refutation.
 type FreshDecision4 :: Bool -> Type -> Type
@@ -926,11 +944,11 @@ freshShiftArgs4 c (FrArgsCons4 p q) = FrArgsCons4 (freshShiftArg4 c p) (freshShi
 
 -- | 'freshShift4' on replacements at cutoff @Zero@.
 freshShiftRepl4 ::
-    forall {tag} x (t :: Tm4 tag) (co :: Tm4 tag) (rco :: Tm4 tag) (e :: Tm4 tag).
-    FreshRepl4 x t co rco e ->
-    FreshRepl4 (Succ x) (shiftTm4 Zero t) (shiftTm4 Zero co) (shiftTm4 Zero rco) (shiftTm4 Zero e)
-freshShiftRepl4 (FreshRepl4 t co rco e) =
-    FreshRepl4 (freshShift4 Zero t) (freshShift4 Zero co) (freshShift4 Zero rco) (freshShift4 Zero e)
+    forall {tag} x (t :: Tm4 tag) (co :: Tm4 tag) (rco :: Tm4 tag) (e :: Tm4 tag) (so :: Tm4 tag) (ss :: Tm4 tag).
+    FreshRepl4 x t co rco e so ss ->
+    FreshRepl4 (Succ x) (shiftTm4 Zero t) (shiftTm4 Zero co) (shiftTm4 Zero rco) (shiftTm4 Zero e) (shiftTm4 Zero so) (shiftTm4 Zero ss)
+freshShiftRepl4 (FreshRepl4 t co rco e so ss) =
+    FreshRepl4 (freshShift4 Zero t) (freshShift4 Zero co) (freshShift4 Zero rco) (freshShift4 Zero e) (freshShift4 Zero so) (freshShift4 Zero ss)
 
 -- | Substituting for a fresh variable is independent of the replacement.
 freshIndep4 :: forall {tag} (s :: Repl4 tag) (s' :: Repl4 tag) c (t :: Tm4 tag). FreshTm4 c t -> substTm4 c s t :~: substTm4 c s' t
@@ -973,65 +991,67 @@ freshShiftedArgs4 _ [] = FrArgsNil4
 freshShiftedArgs4 c (a : as) = FrArgsCons4 (freshShiftedArg4 c a) (freshShiftedArgs4 c as)
 
 freshPick4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag).
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag).
     foreach (v :: VarSort) ->
-    FreshRepl4 x rt rco rrco re ->
-    FreshTm4 x (pick4 v ('Repl4 rt rco rrco re))
-freshPick4 VTy (FreshRepl4 t _ _ _) = t
-freshPick4 VCo (FreshRepl4 _ co _ _) = co
-freshPick4 VRCo (FreshRepl4 _ _ rco _) = rco
-freshPick4 VEx (FreshRepl4 _ _ _ e) = e
+    FreshRepl4 x rt rco rrco re rso rss ->
+    FreshTm4 x (pick4 v ('Repl4 rt rco rrco re rso rss))
+freshPick4 VTy (FreshRepl4 t _ _ _ _ _) = t
+freshPick4 VCo (FreshRepl4 _ co _ _ _ _) = co
+freshPick4 VRCo (FreshRepl4 _ _ rco _ _ _) = rco
+freshPick4 VEx (FreshRepl4 _ _ _ e _ _) = e
+freshPick4 VSizeOrd (FreshRepl4 _ _ _ _ so _) = so
+freshPick4 VSizeSub (FreshRepl4 _ _ _ _ _ ss) = ss
 
 freshVar4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) m.
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag) m.
     foreach (v :: VarSort) ->
-    FreshRepl4 x rt rco rrco re ->
+    FreshRepl4 x rt rco rrco re rso rss ->
     ThickNeq4 x m ->
-    FreshTm4 x (substVar4 v ('Repl4 rt rco rrco re) m)
+    FreshTm4 x (substVar4 v ('Repl4 rt rco rrco re rso rss) m)
 freshVar4 v fr TN4Nothing = freshPick4 v fr
 freshVar4 _ _ (TN4Just n) = FrVar4 n
 
 -- | Substitution above @x@ preserves freshness of @x@.
 freshSubst4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag).
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag).
     foreach (c :: Nat) (t :: Tm4 tag) ->
     LTNat x c ->
-    FreshRepl4 x rt rco rrco re ->
+    FreshRepl4 x rt rco rrco re rso rss ->
     FreshTm4 x t ->
-    FreshTm4 x (substTm4 c ('Repl4 rt rco rrco re) t)
+    FreshTm4 x (substTm4 c ('Repl4 rt rco rrco re rso rss) t)
 freshSubst4 c (DVar v y) lt fr (FrVar4 n) = freshVar4 v fr (thickNeq4 c y lt n)
 freshSubst4 c (DCon _ as) lt fr (FrCon4 p) = FrCon4 (freshSubstArgs4 c as lt fr p)
 
 -- | 'freshSubst4' on a list of generic terms.
 freshSubstList4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag).
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag).
     foreach (c :: Nat) (ts :: List (Tm4 tag)) ->
     LTNat x c ->
-    FreshRepl4 x rt rco rrco re ->
+    FreshRepl4 x rt rco rrco re rso rss ->
     FreshTms4 x ts ->
-    FreshTms4 x (substTms4 c ('Repl4 rt rco rrco re) ts)
+    FreshTms4 x (substTms4 c ('Repl4 rt rco rrco re rso rss) ts)
 freshSubstList4 _ [] _ _ FrTmsNil4 = FrTmsNil4
 freshSubstList4 c (t : ts) lt fr (FrTmsCons4 p q) =
     FrTmsCons4 (freshSubst4 c t lt fr p) (freshSubstList4 c ts lt fr q)
 
 freshSubstArg4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag).
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag).
     foreach (c :: Nat) (a :: Arg4 tag) ->
     LTNat x c ->
-    FreshRepl4 x rt rco rrco re ->
+    FreshRepl4 x rt rco rrco re rso rss ->
     FreshArg4 x a ->
-    FreshArg4 x (substArg4 c ('Repl4 rt rco rrco re) a)
+    FreshArg4 x (substArg4 c ('Repl4 rt rco rrco re rso rss) a)
 freshSubstArg4 c (AOne t) lt fr (FrOne4 p) = FrOne4 (freshSubst4 c t lt fr p)
 freshSubstArg4 c (AMany ts) lt fr (FrMany4 p) = FrMany4 (freshSubstList4 c ts lt fr p)
 freshSubstArg4 c (AUnder a) lt fr (FrUnder4 p) = FrUnder4 (freshSubstArg4 (Succ c) a (LESucc lt) (freshShiftRepl4 fr) p)
 
 freshSubstArgs4 ::
-    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag).
+    forall {tag} x (rt :: Tm4 tag) (rco :: Tm4 tag) (rrco :: Tm4 tag) (re :: Tm4 tag) (rso :: Tm4 tag) (rss :: Tm4 tag).
     foreach (c :: Nat) (as :: List (Arg4 tag)) ->
     LTNat x c ->
-    FreshRepl4 x rt rco rrco re ->
+    FreshRepl4 x rt rco rrco re rso rss ->
     FreshArgs4 x as ->
-    FreshArgs4 x (substArgs4 c ('Repl4 rt rco rrco re) as)
+    FreshArgs4 x (substArgs4 c ('Repl4 rt rco rrco re rso rss) as)
 freshSubstArgs4 _ [] _ _ FrArgsNil4 = FrArgsNil4
 freshSubstArgs4 c (a : as) lt fr (FrArgsCons4 p q) =
     FrArgsCons4 (freshSubstArg4 c a lt fr p) (freshSubstArgs4 c as lt fr q)

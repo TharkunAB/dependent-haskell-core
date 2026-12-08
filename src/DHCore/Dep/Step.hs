@@ -19,6 +19,7 @@ module DHCore.Dep.Step (
     pushedParts (..),
     Value (..),
     LamValue (..),
+    DelayValue (..),
     FunSubMult (..),
     funSubMultAtom (..),
     CastRValue (..),
@@ -53,6 +54,8 @@ module DHCore.Dep.Step (
     rcoUnique (..),
     rcoArgsUnique (..),
     subMultUnique (..),
+    sizeOrdUnique (..),
+    sizeSubUnique (..),
     valueNoStep (..),
     stepUnique (..),
     fieldTarget (..),
@@ -315,8 +318,8 @@ coUnique (CFieldR d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (CFieldR d2 e21 e22 ld2 lj2 
             Refl -> case e21 of
                 Refl -> case e12 of
                     Refl -> case e22 of
-                        Refl -> case lookupUnique ld1 ld2 of
-                            Refl -> case lookupUnique lj1 lj2 of
+                        Refl -> case lookupAlgUnique ld1 ld2 of
+                            AlgEq Refl Refl -> case lookupUnique lj1 lj2 of
                                 Refl -> case i11 of
                                     Refl -> case i21 of
                                         Refl -> case i12 of
@@ -349,6 +352,56 @@ coUnique (CLet _ da1 _ _ de1 _ _ db1 _ _ _ _ _ _) (CLet _ da2 _ _ de2 _ _ db2 _ 
         Eq2 Refl Refl -> case coUnique db1 db2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CAbsurd d1 _ _ _ _ _ _) (CAbsurd d2 _ _ _ _ _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeUp d1) (CSizeUp d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeUpDom d1) (CSizeUpDom d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeMax a1 b1) (CSizeMax a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeFin d1) (CSizeFin d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeFinDom d1) (CSizeFinDom d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeLt a1 b1) (CSizeLt a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeLe a1 b1) (CSizeLe a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeOrdLtL d1) (CSizeOrdLtL d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeOrdLtL d1) (CSizeOrdLeL d2) = case coUnique d1 d2 of Eq2 eq _ -> case eq of {}
+coUnique (CSizeOrdLeL d1) (CSizeOrdLtL d2) = case coUnique d1 d2 of Eq2 eq _ -> case eq of {}
+coUnique (CSizeOrdLeL d1) (CSizeOrdLeL d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeOrdLtR d1) (CSizeOrdLtR d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeOrdLtR d1) (CSizeOrdLeR d2) = case coUnique d1 d2 of Eq2 eq _ -> case eq of {}
+coUnique (CSizeOrdLeR d1) (CSizeOrdLtR d2) = case coUnique d1 d2 of Eq2 eq _ -> case eq of {}
+coUnique (CSizeOrdLeR d1) (CSizeOrdLeR d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeSub a1 b1) (CSizeSub a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeSubL d1) (CSizeSubL d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeSubR d1) (CSizeSubR d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CDelayed a1 b1) (CDelayed a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CDelayedSize d1) (CDelayedSize d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CDelayedFn d1) (CDelayedFn d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeArr a1 b1) (CSizeArr a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeArrDom d1) (CSizeArrDom d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CSizeArrCod d1) (CSizeArrCod d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 
 -- | Nominal coercion argument list endpoints are unique in every context @g@.
@@ -435,13 +488,18 @@ rcoUnique (RCField d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (RCField d2 e21 e22 ld2 lj2
             Refl -> case e21 of
                 Refl -> case e12 of
                     Refl -> case e22 of
-                        Refl -> case lookupUnique ld1 ld2 of
-                            Refl -> case lookupUnique lj1 lj2 of
+                        Refl -> case lookupAlgUnique ld1 ld2 of
+                            AlgEq Refl Refl -> case lookupUnique lj1 lj2 of
                                 Refl -> case i11 of
                                     Refl -> case i21 of
                                         Refl -> case i12 of
                                             Refl -> case i22 of
                                                 Refl -> Eq2 Refl Refl
+rcoUnique (RCSizeArr a1 b1) (RCSizeArr a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case rcoUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCSizeArrCod d1) (RCSizeArrCod d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 
 -- | Representational coercion argument list endpoints are unique in every context @g@.
 rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
@@ -470,17 +528,91 @@ subMultUnique (SMTrans a1 b1) (SMTrans a2 b2) = case subMultUnique a1 a2 of
     Eq2 Refl _ -> case subMultUnique b1 b2 of
         Eq2 _ Refl -> Eq2 Refl Refl
 
+-- | Size-ordering evidence predicates are unique in every context @g@.
+sizeOrdUnique :: SizeOrdHas sig g ev p1 -> SizeOrdHas sig g ev p2 -> p1 :~: p2
+sizeOrdUnique (SO_Var l1) (SO_Var l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
+sizeOrdUnique (SO_CastLt d1 a1 b1 _ _) (SO_CastLt d2 a2 b2 _ _) = case sizeOrdUnique d1 d2 of
+    Refl -> case coUnique a1 a2 of
+        Eq2 _ Refl -> case coUnique b1 b2 of
+            Eq2 _ Refl -> Refl
+sizeOrdUnique (SO_CastLt d1 _ _ _ _) (SO_CastLe d2 _ _ _ _) = case sizeOrdUnique d1 d2 of {}
+sizeOrdUnique (SO_CastLe d1 _ _ _ _) (SO_CastLt d2 _ _ _ _) = case sizeOrdUnique d1 d2 of {}
+sizeOrdUnique (SO_CastLe d1 a1 b1 _ _) (SO_CastLe d2 a2 b2 _ _) = case sizeOrdUnique d1 d2 of
+    Refl -> case coUnique a1 a2 of
+        Eq2 _ Refl -> case coUnique b1 b2 of
+            Eq2 _ Refl -> Refl
+sizeOrdUnique (SO_ReflLe _) (SO_ReflLe _) = Refl
+sizeOrdUnique (SO_ZeroLe _) (SO_ZeroLe _) = Refl
+sizeOrdUnique (SO_UpLt _) (SO_UpLt _) = Refl
+sizeOrdUnique (SO_TransLe a1 b1) (SO_TransLe a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_TransLt a1 b1) (SO_TransLt a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_TransLtLe a1 b1) (SO_TransLtLe a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_TransLeLt a1 b1) (SO_TransLeLt a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_LtToLe d1) (SO_LtToLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_UpMonoLe d1) (SO_UpMonoLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_UpMonoLt d1) (SO_UpMonoLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_LtUp d1) (SO_LtUp d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_UpLe d1) (SO_UpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_MaxL _ _) (SO_MaxL _ _) = Refl
+sizeOrdUnique (SO_MaxR _ _) (SO_MaxR _ _) = Refl
+sizeOrdUnique (SO_MaxLubLe a1 b1) (SO_MaxLubLe a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_MaxLubLt a1 b1) (SO_MaxLubLt a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+sizeOrdUnique (SO_FinInf _) (SO_FinInf _) = Refl
+sizeOrdUnique (SO_LeInf _) (SO_LeInf _) = Refl
+sizeOrdUnique (SO_ExtZeroLe _) (SO_ExtZeroLe _) = Refl
+sizeOrdUnique (SO_FinMonoLe d1) (SO_FinMonoLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_FinUnpackLe d1) (SO_FinUnpackLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_FinLt d1) (SO_FinLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_FinUnpackLt d1) (SO_FinUnpackLt d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_ExtLtToLe d1) (SO_ExtLtToLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_ExtUpLe d1) (SO_ExtUpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_ExtLtToUpLe d1) (SO_ExtLtToUpLe d2) = case sizeOrdUnique d1 d2 of Refl -> Refl
+sizeOrdUnique (SO_ExtMaxLubLe a1 b1) (SO_ExtMaxLubLe a2 b2) = case sizeOrdUnique a1 a2 of
+    Refl -> case sizeOrdUnique b1 b2 of Refl -> Refl
+
+-- | Size-subtyping evidence endpoints are unique in every context @g@.
+sizeSubUnique :: SizeSubHas sig g sc a1 b1 -> SizeSubHas sig g sc a2 b2 -> Eq2 a1 a2 b1 b2
+sizeSubUnique (SSubVarEv l1) (SSubVarEv l2) = case lookupEntryUnique l1 l2 of Refl -> Eq2 Refl Refl
+sizeSubUnique (SSubCast _ c1 _ _ _) (SSubCast _ c2 _ _ _) = case coUnique c1 c2 of
+    Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUnique (SSubRefl _) (SSubRefl _) = Eq2 Refl Refl
+sizeSubUnique (SSubTrans a1 b1) (SSubTrans a2 b2) = case sizeSubUnique a1 a2 of
+    Eq2 Refl _ -> case sizeSubUnique b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUnique (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case sizeSubUnique a1 a2 of
+    Eq2 Refl Refl -> case sizeSubUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+sizeSubUnique SSubDelay{} SSubDelay{} = Eq2 Refl Refl
+
 -- | A value does not step in any context @g@.
 valueNoStep :: Value sig g e -> Step sig g e e' -> a
 valueNoStep VMatch s = case s of {}
 valueNoStep VMultOne s = case s of {}
 valueNoStep VMultMany s = case s of {}
 valueNoStep VMultMul s = case s of {}
+valueNoStep VSize0 s = case s of {}
+valueNoStep VSizeUp s = case s of {}
+valueNoStep VSizeMax s = case s of {}
+valueNoStep VSizeFin s = case s of {}
+valueNoStep VSizeInfty s = case s of {}
 valueNoStep VLam s = case s of {}
 valueNoStep VLamR s = case s of {}
 valueNoStep VTLam s = case s of {}
 valueNoStep VCoLam s = case s of {}
 valueNoStep VCoLamR s = case s of {}
+valueNoStep VSizeOrdLam s = case s of {}
+valueNoStep VSizeSubLam s = case s of {}
+valueNoStep VDelay s = case s of {}
+valueNoStep (VCoerceSize eq _) SCoerceSizeRefl = case eq of {}
+valueNoStep (VCoerceSize eq _) SCoerceSizeTrans = case eq of {}
+valueNoStep (VCoerceSize eq _) SCoerceSizeCast = case eq of {}
+valueNoStep (VCoerceSize _ vv) (SCoerceSizeCong _ s) = valueNoStep vv s
 valueNoStep (VCon ready) (SConField s) = readyNoFieldStep literalNoReduction ready s
 valueNoStep VLit s = case s of {}
 valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
@@ -491,9 +623,16 @@ valueNoStep (VCastR CRVMatch) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVMultOne) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVMultMany) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVMultMul) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSize0) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSizeUp) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSizeMax) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSizeFin) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSizeInfty) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVLit) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR (CRVPack vp)) (SCastRCong _ (SPackCong s)) = valueNoStep vp s
 valueNoStep (VCastR (CRVSubMult eq vv)) (SCastRCong _ s) = valueNoStep (VSubMult eq vv) s
+valueNoStep (VCastR CRVDelay) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR (CRVCoerceSize eq vv)) (SCastRCong _ s) = valueNoStep (VCoerceSize eq vv) s
 valueNoStep (VCastR (CRVLam lv)) (SCastRCong _ s) = lamNoStep lv s
 valueNoStep (VCastR (CRVLam lv)) SCastRNom = case lv of {}
 valueNoStep (VCastR (CRVLam lv)) SCastRTrans = case lv of {}
@@ -526,6 +665,13 @@ lamNoStep LVLamR s = case s of {}
 lamNoStep LVTLam s = case s of {}
 lamNoStep LVCoLam s = case s of {}
 lamNoStep LVCoLamR s = case s of {}
+lamNoStep LVSizeOrdLam s = case s of {}
+lamNoStep LVSizeSubLam s = case s of {}
+
+-- | A delayed value inside a representational cast does not step.
+castRDelayNoStep :: DelayValue sig g v -> Step sig g (ECastR v rco) e' -> a
+castRDelayNoStep DVDelay s = valueNoStep (VCastR CRVDelay) s
+castRDelayNoStep (DVCoerceDelay v) s = valueNoStep (VCastR (CRVCoerceSize Refl v)) s
 
 -- | The step relation is deterministic in every context @g@.
 stepUnique :: Step sig g e e1 -> Step sig g e e2 -> e1 :~: e2
@@ -545,6 +691,12 @@ stepUnique (SAppL s) SPushRAppR = valueNoStep (VCastR (CRVLam LVLamR)) s
 stepUnique (SPushRAppSM _ _) (SPushRAppSM _ _) = Refl
 stepUnique (SPushRAppSM fsm vv) (SAppL s) = valueNoStep (VCastR (CRVSubMult (funSubMultAtom fsm) vv)) s
 stepUnique (SAppL s) (SPushRAppSM fsm vv) = valueNoStep (VCastR (CRVSubMult (funSubMultAtom fsm) vv)) s
+stepUnique (SPushRAppCS _) (SPushRAppCS _) = Refl
+stepUnique (SPushRAppCS vv) (SAppL s) = valueNoStep (VCastR (CRVCoerceSize Refl vv)) s
+stepUnique (SAppL s) (SPushRAppCS vv) = valueNoStep (VCastR (CRVCoerceSize Refl vv)) s
+stepUnique (SCoerceSizeAppFun _) (SCoerceSizeAppFun _) = Refl
+stepUnique (SCoerceSizeAppFun vv) (SAppL s) = valueNoStep (VCoerceSize Refl vv) s
+stepUnique (SAppL s) (SCoerceSizeAppFun vv) = valueNoStep (VCoerceSize Refl vv) s
 stepUnique (SSubMultAppOne _) (SSubMultAppOne _) = Refl
 stepUnique (SSubMultAppOne vv) (SAppL s) = valueNoStep (VSubMult Refl vv) s
 stepUnique (SAppL s) (SSubMultAppOne vv) = valueNoStep (VSubMult Refl vv) s
@@ -673,6 +825,31 @@ stepUnique SCastMultMul (SCastCong _ s) = case s of {}
 stepUnique (SCastCong _ s) SCastMultMul = case s of {}
 stepUnique SCastMultMul (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastMultMul = case l of {}
+stepUnique SCastSize0 SCastSize0 = Refl
+stepUnique SCastSize0 (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastSize0 = case s of {}
+stepUnique SCastSize0 (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastSize0 = case l of {}
+stepUnique SCastSizeUp SCastSizeUp = Refl
+stepUnique SCastSizeUp (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastSizeUp = case s of {}
+stepUnique SCastSizeUp (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastSizeUp = case l of {}
+stepUnique SCastSizeMax SCastSizeMax = Refl
+stepUnique SCastSizeMax (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastSizeMax = case s of {}
+stepUnique SCastSizeMax (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastSizeMax = case l of {}
+stepUnique SCastSizeFin SCastSizeFin = Refl
+stepUnique SCastSizeFin (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastSizeFin = case s of {}
+stepUnique SCastSizeFin (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastSizeFin = case l of {}
+stepUnique SCastSizeInfty SCastSizeInfty = Refl
+stepUnique SCastSizeInfty (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastSizeInfty = case s of {}
+stepUnique SCastSizeInfty (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastSizeInfty = case l of {}
 stepUnique SCastLit SCastLit = Refl
 stepUnique SCastLit (SCastCong _ s) = case s of {}
 stepUnique (SCastCong _ s) SCastLit = case s of {}
@@ -688,6 +865,16 @@ stepUnique (SCastSubMult eq vv) (SCastCong _ s) = valueNoStep (VSubMult eq vv) s
 stepUnique (SCastCong _ s) (SCastSubMult eq vv) = valueNoStep (VSubMult eq vv) s
 stepUnique (SCastSubMult _ _) (SCastLam lv) = case lv of {}
 stepUnique (SCastLam lv) (SCastSubMult _ _) = case lv of {}
+stepUnique SCastDelay SCastDelay = Refl
+stepUnique SCastDelay (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastDelay = case s of {}
+stepUnique SCastDelay (SCastLam lv) = case lv of {}
+stepUnique (SCastLam lv) SCastDelay = case lv of {}
+stepUnique (SCastCoerceSize _ _) (SCastCoerceSize _ _) = Refl
+stepUnique (SCastCoerceSize eq vv) (SCastCong _ s) = valueNoStep (VCoerceSize eq vv) s
+stepUnique (SCastCong _ s) (SCastCoerceSize eq vv) = valueNoStep (VCoerceSize eq vv) s
+stepUnique (SCastCoerceSize _ _) (SCastLam lv) = case lv of {}
+stepUnique (SCastLam lv) (SCastCoerceSize _ _) = case lv of {}
 stepUnique (SCastCong _ s) (SCastCong _ t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong _ s) (SCastLam v) = lamNoStep v s
@@ -718,8 +905,8 @@ stepUnique (SPush _ _ _ d1 eq1) (SCastCon _ d2 eq2) = case coUnique d1 d2 of
         Refl -> case eq2 of {}
 stepUnique SCastTrans SCastTrans = Refl
 stepUnique SCastNomR SCastNomR = Refl
-stepUnique (SPush ld1 lc1 _ d1 eq1) (SPush ld2 lc2 _ d2 eq2) = case lookupUnique ld1 ld2 of
-    Refl -> case lookupUnique lc1 lc2 of
+stepUnique (SPush ld1 lc1 _ d1 eq1) (SPush ld2 lc2 _ d2 eq2) = case lookupAlgUnique ld1 ld2 of
+    AlgEq Refl Refl -> case lookupUnique lc1 lc2 of
         Refl -> case coUnique d1 d2 of
             Eq2 _ Refl -> case eq1 of
                 Refl -> case eq2 of
@@ -772,6 +959,43 @@ stepUnique (SCaseRScrut s) (SCaseRScrut t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SLet SLet = Refl
 stepUnique SFix SFix = Refl
+stepUnique SSizeOrdBeta SSizeOrdBeta = Refl
+stepUnique SSizeOrdBeta (SSizeOrdAppL s) = valueNoStep VSizeOrdLam s
+stepUnique (SSizeOrdAppL s) SSizeOrdBeta = valueNoStep VSizeOrdLam s
+stepUnique (SPushRSizeOrdAppLt _) (SPushRSizeOrdAppLt _) = Refl
+stepUnique (SPushRSizeOrdAppLt _) (SSizeOrdAppL s) = valueNoStep (VCastR (CRVLam LVSizeOrdLam)) s
+stepUnique (SSizeOrdAppL s) (SPushRSizeOrdAppLt _) = valueNoStep (VCastR (CRVLam LVSizeOrdLam)) s
+stepUnique (SPushRSizeOrdAppLe _) (SPushRSizeOrdAppLe _) = Refl
+stepUnique (SPushRSizeOrdAppLe _) (SSizeOrdAppL s) = valueNoStep (VCastR (CRVLam LVSizeOrdLam)) s
+stepUnique (SSizeOrdAppL s) (SPushRSizeOrdAppLe _) = valueNoStep (VCastR (CRVLam LVSizeOrdLam)) s
+stepUnique (SSizeOrdAppL s) (SSizeOrdAppL t) = case stepUnique s t of Refl -> Refl
+stepUnique SSizeSubBeta SSizeSubBeta = Refl
+stepUnique SSizeSubBeta (SSizeSubAppL s) = valueNoStep VSizeSubLam s
+stepUnique (SSizeSubAppL s) SSizeSubBeta = valueNoStep VSizeSubLam s
+stepUnique (SPushRSizeSubApp _) (SPushRSizeSubApp _) = Refl
+stepUnique (SPushRSizeSubApp _) (SSizeSubAppL s) = valueNoStep (VCastR (CRVLam LVSizeSubLam)) s
+stepUnique (SSizeSubAppL s) (SPushRSizeSubApp _) = valueNoStep (VCastR (CRVLam LVSizeSubLam)) s
+stepUnique (SSizeSubAppL s) (SSizeSubAppL t) = case stepUnique s t of Refl -> Refl
+stepUnique SForceBeta SForceBeta = Refl
+stepUnique SForceBeta (SForceCong s) = valueNoStep VDelay s
+stepUnique (SForceCong s) SForceBeta = valueNoStep VDelay s
+stepUnique (SForceSubDelay _) (SForceSubDelay _) = Refl
+stepUnique (SForceSubDelay vv) (SForceCong s) = valueNoStep (VCoerceSize Refl vv) s
+stepUnique (SForceCong s) (SForceSubDelay vv) = valueNoStep (VCoerceSize Refl vv) s
+stepUnique (SPushRForce _ _) (SPushRForce _ _) = Refl
+stepUnique (SPushRForce dv _) (SForceCong s) = castRDelayNoStep dv s
+stepUnique (SForceCong s) (SPushRForce dv _) = castRDelayNoStep dv s
+stepUnique (SForceCong s) (SForceCong t) = case stepUnique s t of Refl -> Refl
+stepUnique SCoerceSizeRefl SCoerceSizeRefl = Refl
+stepUnique SCoerceSizeRefl (SCoerceSizeCong eq _) = case eq of {}
+stepUnique (SCoerceSizeCong eq _) SCoerceSizeRefl = case eq of {}
+stepUnique SCoerceSizeTrans SCoerceSizeTrans = Refl
+stepUnique SCoerceSizeTrans (SCoerceSizeCong eq _) = case eq of {}
+stepUnique (SCoerceSizeCong eq _) SCoerceSizeTrans = case eq of {}
+stepUnique SCoerceSizeCast SCoerceSizeCast = Refl
+stepUnique SCoerceSizeCast (SCoerceSizeCong eq _) = case eq of {}
+stepUnique (SCoerceSizeCong eq _) SCoerceSizeCast = case eq of {}
+stepUnique (SCoerceSizeCong _ s) (SCoerceSizeCong _ t) = case stepUnique s t of Refl -> Refl
 
 -- | Recover the retained target expression list of a single strict-field step.
 fieldTarget :: foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Is fs
@@ -811,9 +1035,16 @@ stepTarget sig g e st = case st of
     SCastMultOne -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastMultMany -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastMultMul -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSize0 -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSizeUp -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSizeMax -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSizeFin -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSizeInfty -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastLit -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastSubMult _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastDelay -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastCoerceSize _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SUnpack _ -> case e of EUnpack _ schema p _ body -> Is (openPackBody (THidden p) (EPrivateField schema p p) body)
     SSuspendScrut s -> case e of EPrivateField schema orig cur -> case stepTarget sig g cur s of Is q -> Is (EPrivateField schema orig q)
     SSuspendPack _ _ -> case e of EPrivateField (TExists _ _ b) orig cur@(EPack _ w field) -> Is (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur))
@@ -846,14 +1077,23 @@ stepTarget sig g e st = case st of
     SSubMultTApp _ -> case e of ETApp (ESubMult v (SMCoAll _ _ _ sc)) t -> Is (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc))
     SSubMultAppPi _ -> case e of EApp (ESubMult v (SMCoPi _ _ _ _ sc)) arg -> Is (ESubMult (EApp v arg) (substSubMultCo Zero (termRepl arg) sc))
     SCastCon _ _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
-    SPush ld lc _ dco eq -> case e of
+    SPush (LookupAlg ld alg) lc _ dco eq -> case e of
         ECast (ECon d j _ _ xs kos es) co -> case lookupVal sig ld of
-            Is (MkDecl ks cs) -> case lookupVal cs lc of
-                Is (MkCon slots) -> case coEnds sig g co dco of
-                    Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
-                        Is2 _ ts2 ->
-                            let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
-                             in Is (ECon d j ts2 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+            Is decl -> case alg of
+                AlgInd -> case decl of
+                    MkDecl ks cs -> case lookupVal cs lc of
+                        Is (MkCon slots) -> case coEnds sig g co dco of
+                            Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
+                                Is2 _ ts2 ->
+                                    let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                     in Is (ECon d j ts2 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+                AlgCo -> case decl of
+                    MkCoDecl ks cs -> case lookupVal cs lc of
+                        Is (MkCon slots) -> case coEnds sig g co dco of
+                            Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
+                                Is2 _ ts2 ->
+                                    let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                     in Is (ECon d j ts2 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
     SCastTrans -> case e of ECast (ECast v c1) c2 -> Is (ECast v (CoTrans c1 c2))
     SCastNomR -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong _ st' -> case e of
@@ -870,6 +1110,8 @@ stepTarget sig g e st = case st of
     SPushRAppR -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRAppSM _ _ -> case e of
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
+    SPushRAppCS _ -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRTApp _ -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
@@ -919,3 +1161,35 @@ stepTarget sig g e st = case st of
             Is alt -> Is (ECoApp (applyOrd ord alt [] [] es) co)
     SLet -> case e of ELet _ _ e0 b -> Is (substE Zero (termRepl e0) b)
     SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)
+    SSizeOrdBeta -> case e of ESizeOrdApp (ESizeOrdLam _ b) ev -> Is (substE Zero (sizeOrdRepl ev) b)
+    SSizeSubBeta -> case e of ESizeSubApp (ESizeSubLam _ _ b) sc -> Is (substE Zero (sizeSubRepl sc) b)
+    SSizeOrdAppL st' -> case e of
+        ESizeOrdApp f ev -> case stepTarget sig g f st' of Is f' -> Is (ESizeOrdApp f' ev)
+    SSizeSubAppL st' -> case e of
+        ESizeSubApp f sc -> case stepTarget sig g f st' of Is f' -> Is (ESizeSubApp f' sc)
+    SForceCong st' -> case e of
+        EForce j ev d -> case stepTarget sig g d st' of Is d' -> Is (EForce j ev d')
+    SForceBeta -> case e of EForce j ev (EDelay _ _ _ body) -> Is (ESizeOrdApp (ETApp body j) ev)
+    SForceSubDelay _ -> case e of
+        EForce j ev (ECoerceSize v (SubDelay s _ _ _ _ le pw)) ->
+            Is (ECoerceSize (EForce j (SOrdTransLtLe s ev le) v) (instSizeSubDelay pw j ev))
+    SCoerceSizeRefl -> case e of ECoerceSize e0 _ -> Is e0
+    SCoerceSizeTrans -> case e of ECoerceSize e0 (SubTrans s1 s2) -> Is (ECoerceSize (ECoerceSize e0 s1) s2)
+    SCoerceSizeCast -> case e of
+        ECoerceSize e0 (SubCast sc co) -> Is (ECast (ECoerceSize (ECast e0 (CoSym (CoSizeSubL co))) sc) (CoSizeSubR co))
+    SCoerceSizeCong _ st' -> case e of
+        ECoerceSize e0 sc -> case stepTarget sig g e0 st' of Is e' -> Is (ECoerceSize e' sc)
+    SCoerceSizeAppFun _ -> case e of
+        EApp (ECoerceSize v (SubFun _ _ _ s1 s2)) arg -> Is (ECoerceSize (EApp v (ECoerceSize arg s1)) s2)
+    SPushRSizeOrdAppLt _ -> case e of
+        ESizeOrdApp (ECastR v rco) ev ->
+            Is (ECastR (ESizeOrdApp v (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
+    SPushRSizeOrdAppLe _ -> case e of
+        ESizeOrdApp (ECastR v rco) ev ->
+            Is (ECastR (ESizeOrdApp v (SOrdCast ev (CoSizeOrdL (CoSym (CoSizeArrDom rco))) (CoSizeOrdR (CoSym (CoSizeArrDom rco))))) (RCoSizeArrCod rco))
+    SPushRSizeSubApp _ -> case e of
+        ESizeSubApp (ECastR v rco) sc ->
+            Is (ECastR (ESizeSubApp v (SubCast sc (CoSym (CoSizeArrDom rco)))) (RCoSizeArrCod rco))
+    SPushRForce _ _ -> case e of
+        EForce j ev (ECastR v rco) ->
+            Is (ECastR (EForce j (SOrdCast ev (CoRefl j) (CoSym (CoDelayedSize rco))) v) (RCoApp (RCoSub (CoDelayedFn rco)) (CoRefl j)))

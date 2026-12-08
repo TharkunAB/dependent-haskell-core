@@ -23,6 +23,15 @@ shiftReflect _ EMultMany = Refl
 shiftReflect c (EMultMul p q) = case shiftReflect c p of
     Refl -> case shiftReflect c q of
         Refl -> Refl
+shiftReflect _ ESize0 = Refl
+shiftReflect c (ESizeUp i) = case shiftReflect c i of
+    Refl -> Refl
+shiftReflect c (ESizeMax i j) = case shiftReflect c i of
+    Refl -> case shiftReflect c j of
+        Refl -> Refl
+shiftReflect c (ESizeFin i) = case shiftReflect c i of
+    Refl -> Refl
+shiftReflect _ ESizeInfty = Refl
 shiftReflect _ (EVar _) = Refl
 shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
 shiftReflect _ (ELam _ _ _ _) = Refl
@@ -46,6 +55,13 @@ shiftReflect _ (EUnpackPack _ _ _ _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
 shiftReflect _ (ECastR _ _) = Refl
 shiftReflect _ (ESubMult _ _) = Refl
+shiftReflect _ (ESizeOrdLam _ _) = Refl
+shiftReflect _ (ESizeSubLam _ _ _) = Refl
+shiftReflect _ (ESizeOrdApp _ _) = Refl
+shiftReflect _ (ESizeSubApp _ _) = Refl
+shiftReflect _ (EDelay _ _ _ _) = Refl
+shiftReflect _ (EForce _ _ _) = Refl
+shiftReflect _ (ECoerceSize _ _) = Refl
 shiftReflect _ (ECaseMatch _ _ _ _) = Refl
 shiftReflect _ (ECaseLit _ _ _ _ _) = Refl
 shiftReflect _ (ECase _ _ _ _) = Refl

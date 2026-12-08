@@ -14,6 +14,8 @@ module DHCore.Dep.Eq (
     eqMatchFlag (..),
     eqRetVis (..),
     eqTermMode (..),
+    eqSizeSort (..),
+    eqSizeOrdRel (..),
     eqTags,
     eqTy,
     eqTys,
@@ -24,16 +26,20 @@ module DHCore.Dep.Eq (
     eqRArg,
     eqRArgs,
     eqSubMultCo,
+    eqSizeOrdEv,
+    eqSizeSubEv,
     eqE,
     eqEs,
 ) where
 
 import DHCore.Dep.Desc (eqTm4, eqTms4)
 import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy, eqUnliftedRep)
-import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SubMultCo, Ty (..))
+import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
     eqRetVis (..),
+    eqSizeOrdRel (..),
+    eqSizeSort (..),
     eqSynTag,
     eqTags (..),
     eqTermMode (..),
@@ -49,6 +55,10 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArgsInj,
     toDescRCo (..),
     toDescRCoInj,
+    toDescSizeOrd (..),
+    toDescSizeOrdInj,
+    toDescSizeSub (..),
+    toDescSizeSubInj,
     toDescSubMultCo (..),
     toDescSubMultCoInj,
  )
@@ -138,6 +148,52 @@ eqTy TMultOne TMultOne = Just Refl
 eqTy TMultMany TMultMany = Just Refl
 eqTy (TMultMul p1 q1) (TMultMul p2 q2) = case eqTy p1 p2 of
     Just Refl -> case eqTy q1 q2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy TSize TSize = Just Refl
+eqTy TExtSize TExtSize = Just Refl
+eqTy TSize0 TSize0 = Just Refl
+eqTy (TSizeUp i1) (TSizeUp i2) = case eqTy i1 i2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy (TSizeMax i1 j1) (TSizeMax i2 j2) = case eqTy i1 i2 of
+    Just Refl -> case eqTy j1 j2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TSizeFin i1) (TSizeFin i2) = case eqTy i1 i2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqTy TSizeInfty TSizeInfty = Just Refl
+eqTy (TSizeLt s1 i1 j1) (TSizeLt s2 i2 j2) = case eqSizeSort s1 s2 of
+    Just Refl -> case eqTy i1 i2 of
+        Just Refl -> case eqTy j1 j2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TSizeLe s1 i1 j1) (TSizeLe s2 i2 j2) = case eqSizeSort s1 s2 of
+    Just Refl -> case eqTy i1 i2 of
+        Just Refl -> case eqTy j1 j2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TSizeSub a1 b1) (TSizeSub a2 b2) = case eqTy a1 a2 of
+    Just Refl -> case eqTy b1 b2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TDelayed s1 i1 f1) (TDelayed s2 i2 f2) = case eqSizeSort s1 s2 of
+    Just Refl -> case eqTy i1 i2 of
+        Just Refl -> case eqTy f1 f2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TSizeArr p1 b1) (TSizeArr p2 b2) = case eqTy p1 p2 of
+    Just Refl -> case eqTy b1 b2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
@@ -269,6 +325,18 @@ eqSubMultCo a b = case eqTm4 eqSynTag (toDescSubMultCo a) (toDescSubMultCo b) of
     Just eq -> Just (toDescSubMultCoInj a b eq)
     Nothing -> Nothing
 
+-- | Syntactic equality of size-ordering evidence terms.
+eqSizeOrdEv :: foreach (a :: SizeOrdEv) (b :: SizeOrdEv) -> Maybe (a :~: b)
+eqSizeOrdEv a b = case eqTm4 eqSynTag (toDescSizeOrd a) (toDescSizeOrd b) of
+    Just eq -> Just (toDescSizeOrdInj a b eq)
+    Nothing -> Nothing
+
+-- | Syntactic equality of size-subtyping evidence terms.
+eqSizeSubEv :: foreach (a :: SizeSubEv) (b :: SizeSubEv) -> Maybe (a :~: b)
+eqSizeSubEv a b = case eqTm4 eqSynTag (toDescSizeSub a) (toDescSizeSub b) of
+    Just eq -> Just (toDescSizeSubInj a b eq)
+    Nothing -> Nothing
+
 -- | Syntactic equality of expressions.
 eqE :: foreach (a :: Expr) (b :: Expr) -> Maybe (a :~: b)
 eqE (EVar x1) (EVar x2) = case eqNatMaybe x1 x2 of
@@ -284,6 +352,19 @@ eqE (EMultMul p1 q1) (EMultMul p2 q2) = case eqE p1 p2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqE ESize0 ESize0 = Just Refl
+eqE (ESizeUp i1) (ESizeUp i2) = case eqE i1 i2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqE (ESizeMax i1 j1) (ESizeMax i2 j2) = case eqE i1 i2 of
+    Just Refl -> case eqE j1 j2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESizeFin i1) (ESizeFin i2) = case eqE i1 i2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqE ESizeInfty ESizeInfty = Just Refl
 eqE (ELam tm1 p1 a1 b1) (ELam tm2 p2 a2 b2) = case eqTermMode tm1 tm2 of
     Just Refl -> case eqTy p1 p2 of
         Just Refl -> case eqTy a1 a2 of
@@ -429,6 +510,49 @@ eqE (ECastR x1 c1) (ECastR x2 c2) = case eqE x1 x2 of
     Nothing -> Nothing
 eqE (ESubMult x1 c1) (ESubMult x2 c2) = case eqE x1 x2 of
     Just Refl -> case eqSubMultCo c1 c2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESizeOrdLam p1 b1) (ESizeOrdLam p2 b2) = case eqTy p1 p2 of
+    Just Refl -> case eqE b1 b2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESizeSubLam a1 b1 e1) (ESizeSubLam a2 b2 e2) = case eqTy a1 a2 of
+    Just Refl -> case eqTy b1 b2 of
+        Just Refl -> case eqE e1 e2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESizeOrdApp f1 ev1) (ESizeOrdApp f2 ev2) = case eqE f1 f2 of
+    Just Refl -> case eqSizeOrdEv ev1 ev2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESizeSubApp f1 ev1) (ESizeSubApp f2 ev2) = case eqE f1 f2 of
+    Just Refl -> case eqSizeSubEv ev1 ev2 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EDelay s1 i1 f1 g1) (EDelay s2 i2 f2 g2) = case eqSizeSort s1 s2 of
+    Just Refl -> case eqTy i1 i2 of
+        Just Refl -> case eqTy f1 f2 of
+            Just Refl -> case eqE g1 g2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EForce j1 ev1 d1) (EForce j2 ev2 d2) = case eqTy j1 j2 of
+    Just Refl -> case eqSizeOrdEv ev1 ev2 of
+        Just Refl -> case eqE d1 d2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECoerceSize e1 ev1) (ECoerceSize e2 ev2) = case eqE e1 e2 of
+    Just Refl -> case eqSizeSubEv ev1 ev2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing

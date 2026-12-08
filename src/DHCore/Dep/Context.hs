@@ -15,6 +15,8 @@ module DHCore.Dep.Context (
     NoCoer (..),
     noCoerLookup (..),
     noRCoerLookup (..),
+    noSizeOrdLookup (..),
+    noSizeSubLookup (..),
     coerMask (..),
     AllAlmostDevoid,
     AllAlmostDevoidK,
@@ -50,6 +52,12 @@ module DHCore.Dep.Context (
     rcoEnds (..),
     rcoArgsEnds (..),
     subMultEnds (..),
+    sizeOrdPredOfD (..),
+    sizeSubEnds (..),
+    SizeArrParts (..),
+    sizeArrParts (..),
+    DelayedParts (..),
+    delayedParts (..),
     slotVal (..),
     ArrParts (..),
     arrParts (..),
@@ -92,12 +100,15 @@ module DHCore.Dep.Context (
     tConSpineAccSound (..),
     tConSpineSound (..),
     wfDeclAt (..),
+    wfAlgAt (..),
     wfConAt (..),
     RolesDeclAt (..),
     rolesDeclAt (..),
+    rolesAlgAt (..),
     RolesNewAt (..),
     rolesNewAt (..),
     declKinds (..),
+    algKinds (..),
     newKinds (..),
     fieldsVal (..),
     fieldsMultsVal (..),
@@ -141,7 +152,7 @@ two types of a coercion. Each rule gives its result from the types of its
 premises.
 -}
 
--- | A context with no coercion variable entries ('ECoer').
+-- | A context with no coercion or size-evidence variable entries.
 type NoCoer :: List Entry -> Type
 data NoCoer g where
     NCNil :: NoCoer []
@@ -181,6 +192,38 @@ noRCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
 noRCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
     Is (ECoerR _ _) -> noRCoerLookup g' nc l'
 
+-- | A coercion-free context cannot satisfy a size-order evidence lookup.
+noSizeOrdLookup ::
+    foreach (g :: List Entry) ->
+    NoCoer g ->
+    LookupEntry g x (ESizeOrd p) ->
+    a
+noSizeOrdLookup [] NCNil l = case l of {}
+noSizeOrdLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
+noSizeOrdLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
+noSizeOrdLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
+noSizeOrdLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
+
+-- | A coercion-free context cannot satisfy a size-subtyping evidence lookup.
+noSizeSubLookup ::
+    foreach (g :: List Entry) ->
+    NoCoer g ->
+    LookupEntry g x (ESizeSub t1 t2) ->
+    a
+noSizeSubLookup [] NCNil l = case l of {}
+noSizeSubLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
+noSizeSubLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
+noSizeSubLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
+noSizeSubLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
+    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
+
 -- | Boolean mask marking 'ECoer' and 'ECoerR' entries of a context.
 coerMask :: List Entry -> List Bool
 coerMask [] = []
@@ -190,6 +233,8 @@ coerMask (EType _ : g) = False : coerMask g
 coerMask (ETerm _ : g) = False : coerMask g
 coerMask (ERet _ : g) = False : coerMask g
 coerMask (ETypeR _ : g) = False : coerMask g
+coerMask (ESizeOrd _ : g) = False : coerMask g
+coerMask (ESizeSub _ _ : g) = False : coerMask g
 
 -- | A nominal coercion is almost devoid of every coercion variable in @g@.
 type AllAlmostDevoid g co = DevoidCo (coerMask g) co
@@ -240,6 +285,10 @@ devoidLookup (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
     Is (ECoer _ _) -> devoidLookup g l eq
 devoidLookup (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
     Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ESizeOrd _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup (ESizeSub _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoer _ _) -> devoidLookup g l eq
 
 -- | A lookup of 'ECoerR' contradicts @lookupMask (coerMask g) x :~: False@.
 devoidLookupR ::
@@ -260,6 +309,10 @@ devoidLookupR (ETypeR _ : g) (EThere l) eq = case entryAt g l of
 devoidLookupR (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
     Is (ECoerR _ _) -> devoidLookupR g l eq
 devoidLookupR (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ESizeOrd _ : g) (EThere l) eq = case entryAt g l of
+    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR (ESizeSub _ _ : g) (EThere l) eq = case entryAt g l of
     Is (ECoerR _ _) -> devoidLookupR g l eq
 
 -- | Context lookup is deterministic at every position.
@@ -294,6 +347,11 @@ shiftShiftEntry le (ECoerR t1 t2) = case shiftShiftTy le t1 of
         Refl -> Refl
 shiftShiftEntry le (ETypeR a) = case shiftShiftTy le a of
     Refl -> Refl
+shiftShiftEntry le (ESizeOrd p) = case shiftShiftTy le p of
+    Refl -> Refl
+shiftShiftEntry le (ESizeSub a b) = case shiftShiftTy le a of
+    Refl -> case shiftShiftTy le b of
+        Refl -> Refl
 
 -- | 'substShiftTy' on an entry.
 substShiftEntry ::
@@ -313,6 +371,11 @@ substShiftEntry c s (ECoerR t1 t2) = case substShiftTy c s t1 of
         Refl -> Refl
 substShiftEntry c s (ETypeR a) = case substShiftTy c s a of
     Refl -> Refl
+substShiftEntry c s (ESizeOrd p) = case substShiftTy c s p of
+    Refl -> Refl
+substShiftEntry c s (ESizeSub a b) = case substShiftTy c s a of
+    Refl -> case substShiftTy c s b of
+        Refl -> Refl
 
 -- | 'shiftSubstTy' on an entry.
 shiftSubstEntry ::
@@ -334,6 +397,11 @@ shiftSubstEntry i c le s (ECoerR t1 t2) = case shiftSubstTy i c le s t1 of
         Refl -> Refl
 shiftSubstEntry i c le s (ETypeR a) = case shiftSubstTy i c le s a of
     Refl -> Refl
+shiftSubstEntry i c le s (ESizeOrd p) = case shiftSubstTy i c le s p of
+    Refl -> Refl
+shiftSubstEntry i c le s (ESizeSub a b) = case shiftSubstTy i c le s a of
+    Refl -> case shiftSubstTy i c le s b of
+        Refl -> Refl
 
 {- | @Insert c en g g'@: @g'@ is @g@ with the entry @en@ at position @c@. The
 types of @en@ are relative to the entries of @g@ below position @c@; the
@@ -401,6 +469,8 @@ relShiftEntry (ERet _) = Refl
 relShiftEntry (ECoer _ _) = Refl
 relShiftEntry (ECoerR _ _) = Refl
 relShiftEntry (ETypeR _) = Refl
+relShiftEntry (ESizeOrd _) = Refl
+relShiftEntry (ESizeSub _ _) = Refl
 
 -- | 'relEntry' commutes with a substitution.
 relSubstEntry :: foreach (c :: Nat) (s :: Repl) (en :: Entry) -> relEntry (substEntry c s en) :~: substEntry c s (relEntry en)
@@ -414,6 +484,8 @@ relSubstEntry _ _ (ERet _) = Refl
 relSubstEntry _ _ (ECoer _ _) = Refl
 relSubstEntry _ _ (ECoerR _ _) = Refl
 relSubstEntry _ _ (ETypeR _) = Refl
+relSubstEntry _ _ (ESizeOrd _) = Refl
+relSubstEntry _ _ (ESizeSub _ _) = Refl
 
 -- | A relevance lookup paired with its retained original entry.
 type LookupRelWith :: List Entry -> Nat -> Entry -> Type
@@ -468,6 +540,8 @@ relaxAll (ERet _ : g) = RSame (relaxAll g)
 relaxAll (ECoer _ _ : g) = RSame (relaxAll g)
 relaxAll (ECoerR _ _ : g) = RSame (relaxAll g)
 relaxAll (ETypeR _ : g) = RSame (relaxAll g)
+relaxAll (ESizeOrd _ : g) = RSame (relaxAll g)
+relaxAll (ESizeSub _ _ : g) = RSame (relaxAll g)
 
 -- | Two related contexts have the same relevant form.
 relaxRel :: Relax g g' -> relCtx g :~: relCtx g'
@@ -521,6 +595,16 @@ relTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETypeR a)
 relTypeAt g l = case entryAt g l of
     Is (ETypeR a') -> Is a'
 
+-- | The predicate of a size-ordering evidence variable, as a retained value.
+sizeOrdTypeAt :: forall x p. foreach (g :: List Entry) -> LookupEntry g x (ESizeOrd p) -> Is p
+sizeOrdTypeAt g l = case entryAt g l of
+    Is (ESizeOrd p') -> Is p'
+
+-- | The endpoints of a size-subtyping evidence variable, as retained values.
+sizeSubEndsAt :: forall x a b. foreach (g :: List Entry) -> LookupEntry g x (ESizeSub a b) -> Is2 a b
+sizeSubEndsAt g l = case entryAt g l of
+    Is (ESizeSub a' b') -> Is2 a' b'
+
 {- | The type of an expression, from its derivation. See Note [Type
 reconstruction].
 -}
@@ -529,6 +613,11 @@ typeOfD _ _ (EMatch _) TyMatch = Is TMatchability
 typeOfD _ _ EMultOne TyMultOne = Is TMultiplicity
 typeOfD _ _ EMultMany TyMultMany = Is TMultiplicity
 typeOfD _ _ (EMultMul _ _) (TyMultMul _ _) = Is TMultiplicity
+typeOfD _ _ ESize0 TySize0 = Is TSize
+typeOfD _ _ (ESizeUp _) (TySizeUp _) = Is TSize
+typeOfD _ _ (ESizeMax _ _) (TySizeMax _ _) = Is TSize
+typeOfD _ _ (ESizeFin _) (TySizeFin _) = Is TExtSize
+typeOfD _ _ ESizeInfty TySizeInfty = Is TExtSize
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
 typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
@@ -579,6 +668,17 @@ typeOfD sig g (ELet _ a _ b) (TyLet _ _ _ db _ _) = case typeOfD sig (ETerm a : 
     Is r -> Is (lowerTy r)
 typeOfD _ _ (EFix a _) TyFix{} = Is a
 typeOfD _ _ (EAbsurd r _) TyAbsurd{} = Is r
+typeOfD _ _ (ESizeOrdLam p _) (TySizeOrdLam _ _ (Is r) _ _) = Is (TSizeArr p r)
+typeOfD _ _ (ESizeSubLam a b _) (TySizeSubLam _ _ (Is r) _ _) = Is (TSizeArr (TSizeSub a b) r)
+typeOfD sig g (ESizeOrdApp f _) (TySizeOrdApp df _) = case sizeArrParts (typeOfD sig g f df) of
+    SizeArrParts _ r -> Is r
+typeOfD sig g (ESizeSubApp f _) (TySizeSubApp df _) = case sizeArrParts (typeOfD sig g f df) of
+    SizeArrParts _ r -> Is r
+typeOfD _ _ (EDelay s i f _) TyDelay{} = Is (TDelayed s i f)
+typeOfD sig g (EForce j _ d) (TyForce dd _ _) = case delayedParts (typeOfD sig g d dd) of
+    DelayedParts _ _ f -> Is (TApp f j)
+typeOfD sig g (ECoerceSize _ sc) (TyCoerceSize _ dsc) = case sizeSubEnds sig g sc dsc of
+    Is2 _ b -> Is b
 typeOfD _ _ (ETy _) d = case d of {}
 
 -- | The kind of a type, from its kinding derivation.
@@ -596,6 +696,18 @@ kindOfD _ _ TMultiplicity KMultiplicity = Is KType
 kindOfD _ _ TMultOne KMultOne = Is (KTy TMultiplicity)
 kindOfD _ _ TMultMany KMultMany = Is (KTy TMultiplicity)
 kindOfD _ _ (TMultMul _ _) KMultMul{} = Is (KTy TMultiplicity)
+kindOfD _ _ TSize KSize = Is KType
+kindOfD _ _ TExtSize KExtSize = Is KType
+kindOfD _ _ TSize0 KSize0 = Is (KTy TSize)
+kindOfD _ _ (TSizeUp _) KSizeUp{} = Is (KTy TSize)
+kindOfD _ _ (TSizeMax _ _) KSizeMax{} = Is (KTy TSize)
+kindOfD _ _ (TSizeFin _) KSizeFin{} = Is (KTy TExtSize)
+kindOfD _ _ TSizeInfty KSizeInfty = Is (KTy TExtSize)
+kindOfD _ _ (TSizeLt _ _ _) KSizeLt{} = Is (KUnboxed ZeroBitRep)
+kindOfD _ _ (TSizeLe _ _ _) KSizeLe{} = Is (KUnboxed ZeroBitRep)
+kindOfD _ _ (TSizeSub _ _) KSizeSub{} = Is (KUnboxed ZeroBitRep)
+kindOfD _ _ (TDelayed _ _ _) KDelayed{} = Is KType
+kindOfD _ _ (TSizeArr _ _) KSizeArr{} = Is KType
 kindOfD _ _ (TArr _ _ _ _ _) KArr{} = Is KType
 kindOfD _ _ (TArr _ _ _ _ _) KArrPrim{} = Is KType
 kindOfD _ _ (TAll _ _ _ _) KAll{} = Is KType
@@ -660,6 +772,10 @@ slotAtVal (s : slots) sa = case s of
         SAFieldThere sa' -> slotAtVal slots sa'
     SPrimField _ -> case sa of
         SAPrimThere sa' -> slotAtVal slots sa'
+    SSizeOrd _ _ l rt -> case sa of
+        SASizeOrdL -> Is l
+        SASizeOrdR -> Is rt
+        SASizeOrdThere sa' -> slotAtVal slots sa'
 
 -- | The two kinds of a kind coercion, from its derivation.
 kcoEnds :: foreach (sig :: Sig) (g :: List Entry) (kco :: KCo) -> KCoHas sig g kco k1 k2 -> Is2 k1 k2
@@ -833,6 +949,52 @@ coEnds sig g (CoLet mp ca ce cb) (CLet _ da _ _ de _ _ db _ _ _ _ _ _) = case co
             Is2 u1 u2 -> Is2 (TTm (ELet mp a1 (unreflect v1) (unreflect u1))) (TTm (ELet mp a2 (unreflect v2) (adjustLamBody ca (unreflect u2))))
 coEnds sig g (CoAbsurd dr c1 c2) (CAbsurd ddr _ _ _ _ _ _) = case coEnds sig g dr ddr of
     Is2 r1 r2 -> Is2 (TTm (EAbsurd r1 c1)) (TTm (EAbsurd r2 c2))
+coEnds sig g (CoSizeUp co) (CSizeUp d) = case coEnds sig g co d of
+    Is2 i1 i2 -> Is2 (TSizeUp i1) (TSizeUp i2)
+coEnds sig g (CoSizeUpDom co) (CSizeUpDom d) = case coEnds sig g co d of
+    Is2 (TSizeUp i1) (TSizeUp i2) -> Is2 i1 i2
+coEnds sig g (CoSizeMax c1 c2) (CSizeMax d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 -> Is2 (TSizeMax i1 j1) (TSizeMax i2 j2)
+coEnds sig g (CoSizeFin co) (CSizeFin d) = case coEnds sig g co d of
+    Is2 i1 i2 -> Is2 (TSizeFin i1) (TSizeFin i2)
+coEnds sig g (CoSizeFinDom co) (CSizeFinDom d) = case coEnds sig g co d of
+    Is2 (TSizeFin i1) (TSizeFin i2) -> Is2 i1 i2
+coEnds sig g (CoSizeLt s c1 c2) (CSizeLt d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 -> Is2 (TSizeLt s i1 j1) (TSizeLt s i2 j2)
+coEnds sig g (CoSizeLe s c1 c2) (CSizeLe d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 j1 j2 -> Is2 (TSizeLe s i1 j1) (TSizeLe s i2 j2)
+coEnds sig g (CoSizeOrdL co) (CSizeOrdLtL d) = case coEnds sig g co d of
+    Is2 (TSizeLt _ i1 _) (TSizeLt _ i2 _) -> Is2 i1 i2
+coEnds sig g (CoSizeOrdL co) (CSizeOrdLeL d) = case coEnds sig g co d of
+    Is2 (TSizeLe _ i1 _) (TSizeLe _ i2 _) -> Is2 i1 i2
+coEnds sig g (CoSizeOrdR co) (CSizeOrdLtR d) = case coEnds sig g co d of
+    Is2 (TSizeLt _ _ j1) (TSizeLt _ _ j2) -> Is2 j1 j2
+coEnds sig g (CoSizeOrdR co) (CSizeOrdLeR d) = case coEnds sig g co d of
+    Is2 (TSizeLe _ _ j1) (TSizeLe _ _ j2) -> Is2 j1 j2
+coEnds sig g (CoSizeSub c1 c2) (CSizeSub d1 d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 -> Is2 (TSizeSub a1 b1) (TSizeSub a2 b2)
+coEnds sig g (CoSizeSubL co) (CSizeSubL d) = case coEnds sig g co d of
+    Is2 (TSizeSub a1 _) (TSizeSub a2 _) -> Is2 a1 a2
+coEnds sig g (CoSizeSubR co) (CSizeSubR d) = case coEnds sig g co d of
+    Is2 (TSizeSub _ b1) (TSizeSub _ b2) -> Is2 b1 b2
+coEnds sig g (CoDelayed s c1 c2) (CDelayed d1 d2) = case coEnds sig g c1 d1 of
+    Is2 i1 i2 -> case coEnds sig g c2 d2 of
+        Is2 f1 f2 -> Is2 (TDelayed s i1 f1) (TDelayed s i2 f2)
+coEnds sig g (CoDelayedSize rco) (CDelayedSize d) = case rcoEnds sig g rco d of
+    Is2 (TDelayed _ i1 _) (TDelayed _ i2 _) -> Is2 i1 i2
+coEnds sig g (CoDelayedFn rco) (CDelayedFn d) = case rcoEnds sig g rco d of
+    Is2 (TDelayed _ _ f1) (TDelayed _ _ f2) -> Is2 f1 f2
+coEnds sig g (CoSizeArr c1 c2) (CSizeArr d1 d2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 -> Is2 (TSizeArr p1 b1) (TSizeArr p2 b2)
+coEnds sig g (CoSizeArrDom rco) (CSizeArrDom d) = case rcoEnds sig g rco d of
+    Is2 (TSizeArr p1 _) (TSizeArr p2 _) -> Is2 p1 p2
+coEnds sig g (CoSizeArrCod co) (CSizeArrCod d) = case coEnds sig g co d of
+    Is2 (TSizeArr _ b1) (TSizeArr _ b2) -> Is2 b1 b2
 
 -- | 'coEnds' on each coercion of a list.
 coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> Is2 ts1 ts2
@@ -933,6 +1095,11 @@ rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1
                             )
                             eq2 of
                             Is t2 -> Is2 t1 t2
+rcoEnds sig g (RCoSizeArr c1 r2) (RCSizeArr d1 d2) = case coEnds sig g c1 d1 of
+    Is2 p1 p2 -> case rcoEnds sig g r2 d2 of
+        Is2 b1 b2 -> Is2 (TSizeArr p1 b1) (TSizeArr p2 b2)
+rcoEnds sig g (RCoSizeArrCod rco) (RCSizeArrCod d) = case rcoEnds sig g rco d of
+    Is2 (TSizeArr _ b1) (TSizeArr _ b2) -> Is2 b1 b2
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
 rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> Is2 ts1 ts2
@@ -961,19 +1128,120 @@ subMultEnds sig g (SMCoTrans c1 c2) (SMTrans d1 d2) = case subMultEnds sig g c1 
     Is2 t1 _ -> case subMultEnds sig g c2 d2 of
         Is2 _ t3 -> Is2 t1 t3
 
+-- | The predicate of a size-ordering evidence derivation, as a retained value.
+sizeOrdPredOfD :: foreach (sig :: Sig) (g :: List Entry) (ev :: SizeOrdEv) -> SizeOrdHas sig g ev p -> Is p
+sizeOrdPredOfD _ g (SOrdVar _) (SO_Var l) = sizeOrdTypeAt g l
+sizeOrdPredOfD sig g (SOrdCast ev c1 c2) (SO_CastLt dev d1 d2 _ _) = case sizeOrdPredOfD sig g ev dev of
+    Is (TSizeLt s _ _) -> case coEnds sig g c1 d1 of
+        Is2 _ i2 -> case coEnds sig g c2 d2 of
+            Is2 _ j2 -> Is (TSizeLt s i2 j2)
+sizeOrdPredOfD sig g (SOrdCast ev c1 c2) (SO_CastLe dev d1 d2 _ _) = case sizeOrdPredOfD sig g ev dev of
+    Is (TSizeLe s _ _) -> case coEnds sig g c1 d1 of
+        Is2 _ i2 -> case coEnds sig g c2 d2 of
+            Is2 _ j2 -> Is (TSizeLe s i2 j2)
+sizeOrdPredOfD _ _ (SOrdReflLe s i) (SO_ReflLe _) = Is (TSizeLe s i i)
+sizeOrdPredOfD _ _ (SOrdZeroLe i) (SO_ZeroLe _) = Is (TSizeLe SortSize TSize0 i)
+sizeOrdPredOfD _ _ (SOrdUpLt i) (SO_UpLt _) = Is (TSizeLt SortSize i (TSizeUp i))
+sizeOrdPredOfD sig g (SOrdTransLe s e1 e2) (SO_TransLe d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLe _ i _) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLe _ _ m) -> Is (TSizeLe s i m)
+sizeOrdPredOfD sig g (SOrdTransLt s e1 e2) (SO_TransLt d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLt _ i _) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLt _ _ m) -> Is (TSizeLt s i m)
+sizeOrdPredOfD sig g (SOrdTransLtLe s e1 e2) (SO_TransLtLe d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLt _ i _) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLe _ _ m) -> Is (TSizeLt s i m)
+sizeOrdPredOfD sig g (SOrdTransLeLt s e1 e2) (SO_TransLeLt d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLe _ i _) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLt _ _ m) -> Is (TSizeLt s i m)
+sizeOrdPredOfD sig g (SOrdLtToLe e) (SO_LtToLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i j) -> Is (TSizeLe SortSize i j)
+sizeOrdPredOfD sig g (SOrdUpMonoLe e) (SO_UpMonoLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLe _ i j) -> Is (TSizeLe SortSize (TSizeUp i) (TSizeUp j))
+sizeOrdPredOfD sig g (SOrdUpMonoLt e) (SO_UpMonoLt d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i j) -> Is (TSizeLt SortSize (TSizeUp i) (TSizeUp j))
+sizeOrdPredOfD sig g (SOrdLtUp e) (SO_LtUp d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i (TSizeUp j)) -> Is (TSizeLe SortSize i j)
+sizeOrdPredOfD sig g (SOrdUpLe e) (SO_UpLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLe _ (TSizeUp i) j) -> Is (TSizeLt SortSize i j)
+sizeOrdPredOfD _ _ (SOrdMaxL i j) (SO_MaxL _ _) = Is (TSizeLe SortSize i (TSizeMax i j))
+sizeOrdPredOfD _ _ (SOrdMaxR i j) (SO_MaxR _ _) = Is (TSizeLe SortSize j (TSizeMax i j))
+sizeOrdPredOfD sig g (SOrdMaxLubLe e1 e2) (SO_MaxLubLe d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLe _ i m) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLe _ j _) -> Is (TSizeLe SortSize (TSizeMax i j) m)
+sizeOrdPredOfD sig g (SOrdMaxLubLt s e1 e2) (SO_MaxLubLt d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLt _ i m) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLt _ j _) -> Is (TSizeLt s (TSizeMax i j) m)
+sizeOrdPredOfD _ _ (SOrdFinInf i) (SO_FinInf _) = Is (TSizeLt SortExtSize i TSizeInfty)
+sizeOrdPredOfD _ _ (SOrdLeInf x) (SO_LeInf _) = Is (TSizeLe SortExtSize x TSizeInfty)
+sizeOrdPredOfD _ _ (SOrdExtZeroLe x) (SO_ExtZeroLe _) = Is (TSizeLe SortExtSize (TSizeFin TSize0) x)
+sizeOrdPredOfD sig g (SOrdFinMonoLe e) (SO_FinMonoLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLe _ i j) -> Is (TSizeLe SortExtSize (TSizeFin i) (TSizeFin j))
+sizeOrdPredOfD sig g (SOrdFinUnpackLe e) (SO_FinUnpackLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLe _ (TSizeFin i) (TSizeFin j)) -> Is (TSizeLe SortSize i j)
+sizeOrdPredOfD sig g (SOrdFinLt e) (SO_FinLt d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i j) -> Is (TSizeLt SortExtSize i (TSizeFin j))
+sizeOrdPredOfD sig g (SOrdFinUnpackLt e) (SO_FinUnpackLt d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i (TSizeFin j)) -> Is (TSizeLt SortSize i j)
+sizeOrdPredOfD sig g (SOrdExtLtToLe e) (SO_ExtLtToLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i x) -> Is (TSizeLe SortExtSize (TSizeFin i) x)
+sizeOrdPredOfD sig g (SOrdExtUpLe e) (SO_ExtUpLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLe _ (TSizeFin (TSizeUp i)) x) -> Is (TSizeLt SortExtSize i x)
+sizeOrdPredOfD sig g (SOrdExtLtToUpLe e) (SO_ExtLtToUpLe d) = case sizeOrdPredOfD sig g e d of
+    Is (TSizeLt _ i x) -> Is (TSizeLe SortExtSize (TSizeFin (TSizeUp i)) x)
+sizeOrdPredOfD sig g (SOrdExtMaxLubLe e1 e2) (SO_ExtMaxLubLe d1 d2) = case sizeOrdPredOfD sig g e1 d1 of
+    Is (TSizeLe _ (TSizeFin i) x) -> case sizeOrdPredOfD sig g e2 d2 of
+        Is (TSizeLe _ (TSizeFin j) _) -> Is (TSizeLe SortExtSize (TSizeFin (TSizeMax i j)) x)
+
+-- | The two endpoint types of a directed size-subtyping derivation.
+sizeSubEnds :: foreach (sig :: Sig) (g :: List Entry) (sc :: SizeSubEv) -> SizeSubHas sig g sc a b -> Is2 a b
+sizeSubEnds _ g (SSubVar _) (SSubVarEv l) = sizeSubEndsAt g l
+sizeSubEnds sig g (SubCast _ co) (SSubCast _ dco _ _ _) = case coEnds sig g co dco of
+    Is2 _ (TSizeSub a2 b2) -> Is2 a2 b2
+sizeSubEnds _ _ (SubRefl a) (SSubRefl _) = Is2 a a
+sizeSubEnds sig g (SubTrans s1 s2) (SSubTrans d1 d2) = case sizeSubEnds sig g s1 d1 of
+    Is2 a _ -> case sizeSubEnds sig g s2 d2 of
+        Is2 _ c -> Is2 a c
+sizeSubEnds sig g (SubFun tm mf mp s1 s2) (SSubFun _ _ _ _ _ _ d1 d2) = case sizeSubEnds sig g s1 d1 of
+    Is2 a2 a1 -> case sizeSubEnds sig g s2 d2 of
+        Is2 b1 b2 -> Is2 (TArr tm mf mp a1 b1) (TArr tm mf mp a2 b2)
+sizeSubEnds _ _ (SubDelay s i k f h _ _) SSubDelay{} = Is2 (TDelayed s i f) (TDelayed s k h)
+
+-- | Retained parts of @TSizeArr p b@.
+type SizeArrParts :: Ty -> Type
+data SizeArrParts t where
+    SizeArrParts :: foreach (p :: Ty) (b :: Ty) -> SizeArrParts (TSizeArr p b)
+
+-- | Extract @p@ and @b@ of @TSizeArr p b@.
+sizeArrParts :: Is (TSizeArr p b) -> SizeArrParts (TSizeArr p b)
+sizeArrParts (Is (TSizeArr p b)) = SizeArrParts p b
+
+-- | Retained parts of @TDelayed s i f@.
+type DelayedParts :: Ty -> Type
+data DelayedParts t where
+    DelayedParts :: foreach (s :: SizeSort) (i :: Ty) (f :: Ty) -> DelayedParts (TDelayed s i f)
+
+-- | Extract @s@, @i@, and @f@ of @TDelayed s i f@.
+delayedParts :: Is (TDelayed s i f) -> DelayedParts (TDelayed s i f)
+delayedParts (Is (TDelayed s i f)) = DelayedParts s i f
+
 -- | Look up a constructor telescope and one slot type from the signature.
 slotVal ::
     forall d ks cs j slots k f r.
     foreach (sig :: Sig) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
     Is2 slots f
-slotVal sig ld lc sa = case lookupVal sig ld of
-    Is decl -> case decl of
-        MkDecl _ cs' -> case lookupVal cs' lc of
-            Is con -> case con of
-                MkCon ss -> case slotAtVal ss sa of
+slotVal sig (LookupAlg ld alg) lc sa = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of
+            MkDecl _ cs' -> case lookupVal cs' lc of
+                Is (MkCon ss) -> case slotAtVal ss sa of
+                    Is u -> Is2 ss u
+        AlgCo -> case decl of
+            MkCoDecl _ cs' -> case lookupVal cs' lc of
+                Is (MkCon ss) -> case slotAtVal ss sa of
                     Is u -> Is2 ss u
 
 -- | Retained parts of @TArr tm mf mp a b@.
@@ -1160,6 +1428,18 @@ tConSpineAccSound TMultiplicity _ eq = case eq of {}
 tConSpineAccSound TMultOne _ eq = case eq of {}
 tConSpineAccSound TMultMany _ eq = case eq of {}
 tConSpineAccSound (TMultMul _ _) _ eq = case eq of {}
+tConSpineAccSound TSize _ eq = case eq of {}
+tConSpineAccSound TExtSize _ eq = case eq of {}
+tConSpineAccSound TSize0 _ eq = case eq of {}
+tConSpineAccSound (TSizeUp _) _ eq = case eq of {}
+tConSpineAccSound (TSizeMax _ _) _ eq = case eq of {}
+tConSpineAccSound (TSizeFin _) _ eq = case eq of {}
+tConSpineAccSound TSizeInfty _ eq = case eq of {}
+tConSpineAccSound (TSizeLt _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TSizeLe _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TSizeSub _ _) _ eq = case eq of {}
+tConSpineAccSound (TDelayed _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TSizeArr _ _) _ eq = case eq of {}
 tConSpineAccSound (TPrim _) _ eq = case eq of {}
 tConSpineAccSound (THidden _) _ eq = case eq of {}
 tConSpineAccSound (TFam _ _) _ eq = case eq of {}
@@ -1187,8 +1467,22 @@ wfDeclAt wd LHere = case wd of
     WfDeclsCons _ wc _ -> wc
 wfDeclAt wd (LThere l) = case wd of
     WfDeclsCons _ _ wd' -> wfDeclAt wd' l
+    WfDeclsCoCons _ _ wd' -> wfDeclAt wd' l
     WfDeclsNew _ wd' -> wfDeclAt wd' l
     WfDeclsFamily _ _ _ wd' -> wfDeclAt wd' l
+
+-- | The well-formedness of an algebraic (inductive or coinductive) declaration.
+wfAlgAt :: WfDecls sig ds -> LookupAlg ds d ks cs -> WfCons sig ks cs
+wfAlgAt wd (LookupAlg LHere alg) = case alg of
+    AlgInd -> case wd of
+        WfDeclsCons _ wc _ -> wc
+    AlgCo -> case wd of
+        WfDeclsCoCons _ wc _ -> wc
+wfAlgAt wd (LookupAlg (LThere l) alg) = case wd of
+    WfDeclsCons _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
+    WfDeclsCoCons _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
+    WfDeclsNew _ wd' -> wfAlgAt wd' (LookupAlg l alg)
+    WfDeclsFamily _ _ _ wd' -> wfAlgAt wd' (LookupAlg l alg)
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
@@ -1202,9 +1496,28 @@ rolesDeclAt r LHere = case r of
 rolesDeclAt r (LThere l) = case r of
     RolesDecl _ _ rest -> case rolesDeclAt rest l of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesCoDecl _ _ rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
     RolesNew _ _ rest -> case rolesDeclAt rest l of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
     RolesFamily rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+
+-- | Extract role evidence for an algebraic (inductive or coinductive) declaration.
+rolesAlgAt :: RolesOk sig rt ds rts -> LookupAlg ds d ks cs -> RolesDeclAt rt rts d ks cs
+rolesAlgAt r (LookupAlg LHere alg) = case alg of
+    AlgInd -> case r of
+        RolesDecl rk rc _ -> RolesDeclAt LHere rk rc
+    AlgCo -> case r of
+        RolesCoDecl rk rc _ -> RolesDeclAt LHere rk rc
+rolesAlgAt r (LookupAlg (LThere l) alg) = case r of
+    RolesDecl _ _ rest -> case rolesAlgAt rest (LookupAlg l alg) of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesCoDecl _ _ rest -> case rolesAlgAt rest (LookupAlg l alg) of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesNew _ _ rest -> case rolesAlgAt rest (LookupAlg l alg) of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesFamily rest -> case rolesAlgAt rest (LookupAlg l alg) of
         RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
@@ -1218,6 +1531,8 @@ rolesNewAt r LHere = case r of
     RolesNew rk rrep _ -> RolesNewAt LHere rk rrep
 rolesNewAt r (LThere l) = case r of
     RolesDecl _ _ rest -> case rolesNewAt rest l of
+        RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+    RolesCoDecl _ _ rest -> case rolesNewAt rest l of
         RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
     RolesNew _ _ rest -> case rolesNewAt rest l of
         RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
@@ -1237,6 +1552,15 @@ declKinds sig ld = case lookupVal sig ld of
     Is decl -> case decl of
         MkDecl ks' _ -> Is ks'
 
+-- | The parameter kinds of an algebraic declaration, as a retained value.
+algKinds :: forall d ks cs. foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is ks
+algKinds sig (LookupAlg ld alg) = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of
+            MkDecl ks' _ -> Is ks'
+        AlgCo -> case decl of
+            MkCoDecl ks' _ -> Is ks'
+
 -- | The parameter kinds of a newtype declaration, as a retained value.
 newKinds :: forall d ks rep. foreach (sig :: Sig) -> Lookup sig d (MkNewDecl ks rep) -> Is ks
 newKinds sig ld = case lookupVal sig ld of
@@ -1252,6 +1576,7 @@ fieldsVal (SEx _ : _) fo = case fo of {}
 fieldsVal (SEq _ : _) fo = case fo of {}
 fieldsVal (SEqR _ : _) fo = case fo of {}
 fieldsVal (SPrimField _ : _) fo = case fo of {}
+fieldsVal (SSizeOrd _ _ _ _ : _) fo = case fo of {}
 
 -- | The field multiplicities and field types of an all-fields telescope.
 fieldsMultsVal :: forall mpis fs. foreach (slots :: List Slot) -> FieldsOf slots mpis fs -> Is2 mpis fs
@@ -1262,6 +1587,7 @@ fieldsMultsVal (SEx _ : _) fo = case fo of {}
 fieldsMultsVal (SEq _ : _) fo = case fo of {}
 fieldsMultsVal (SEqR _ : _) fo = case fo of {}
 fieldsMultsVal (SPrimField _ : _) fo = case fo of {}
+fieldsMultsVal (SSizeOrd _ _ _ _ : _) fo = case fo of {}
 
 -- | Recover the retained product multiplicity of a 'MultProd' derivation.
 multProdVal :: forall r. foreach (p :: Ty) (q :: Ty) -> MultProd p q r -> Is r
@@ -1285,6 +1611,8 @@ slotMultsPis q (SEq _ : slots) env (SlotMultsEq rest) =
 slotMultsPis q (SEqR _ : slots) env (SlotMultsEqR rest) =
     slotMultsPis (shiftTy Zero q) slots (shiftArgs Zero env) rest
 slotMultsPis q (SPrimField _ : slots) env (SlotMultsPrim rest) =
+    slotMultsPis q slots env rest
+slotMultsPis q (SSizeOrd _ _ _ _ : slots) env (SlotMultsSizeOrd rest) =
     slotMultsPis q slots env rest
 slotMultsPis q (SField fieldPi _ : slots) env (SlotMultsField mp rest) =
     case multProdVal q (substParamsD Zero env fieldPi) mp of
@@ -1311,6 +1639,8 @@ entryKindShift (ETerm _) = Refl
 entryKindShift (ERet _) = Refl
 entryKindShift (ECoer _ _) = Refl
 entryKindShift (ECoerR _ _) = Refl
+entryKindShift (ESizeOrd _) = Refl
+entryKindShift (ESizeSub _ _) = Refl
 
 -- | Recover a function domain and its scoped codomain.
 funParts :: foreach (t :: Ty) -> FunView t tm mp a b -> Is2 a b

@@ -36,6 +36,8 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     shiftSubstFreshE (..),
     shiftSubstFreshEs (..),
     freshZeroUnshift (..),
+    ShiftOneSwap (..),
+    shiftOneSwap (..),
     ShiftTwoSwap (..),
     shiftTwoSwap (..),
     LookupStr (..),
@@ -140,6 +142,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     Repl (..),
+    SizeSort (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -592,6 +595,20 @@ tyHeadUnshift _ TMultMany THMultMany = THMultMany
 tyHeadUnshift _ (TMultMul _ _) THMultMul = THMultMul
 tyHeadUnshift _ (TPrim _) THPrim = THPrim
 tyHeadUnshift _ (TExists _ _ _) THExists = THExists
+tyHeadUnshift _ TSize THSize = THSize
+tyHeadUnshift _ TExtSize THExtSize = THExtSize
+tyHeadUnshift _ TSize0 THSize0 = THSize0
+tyHeadUnshift _ (TSizeUp _) THSizeUp = THSizeUp
+tyHeadUnshift _ (TSizeFin _) THSizeFin = THSizeFin
+tyHeadUnshift _ TSizeInfty THSizeInfty = THSizeInfty
+tyHeadUnshift _ (TSizeLt SortSize _ _) THSizeLtFin = THSizeLtFin
+tyHeadUnshift _ (TSizeLt SortExtSize _ _) THSizeLtExt = THSizeLtExt
+tyHeadUnshift _ (TSizeLe SortSize _ _) THSizeLeFin = THSizeLeFin
+tyHeadUnshift _ (TSizeLe SortExtSize _ _) THSizeLeExt = THSizeLeExt
+tyHeadUnshift _ (TSizeSub _ _) THSizeSub = THSizeSub
+tyHeadUnshift _ (TDelayed SortSize _ _) THDelayedFin = THDelayedFin
+tyHeadUnshift _ (TDelayed SortExtSize _ _) THDelayedExt = THDelayedExt
+tyHeadUnshift _ (TSizeArr _ _) THSizeArr = THSizeArr
 
 -- | 'Apart' strengthens past a shift.
 apartStrengthen :: foreach (c :: Nat) (t1 :: Ty) (t2 :: Ty) -> Apart (shiftTy c t1) (shiftTy c t2) -> Apart t1 t2

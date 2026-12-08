@@ -14,8 +14,11 @@ module DHCore.Dep.Rel (
     relWkCo (..),
     relWkRCo (..),
     relWkSubMult (..),
+    relWkSizeOrd (..),
+    relWkSizeSub (..),
     relWkStep (..),
     relWkValue (..),
+    relWkDelayValue (..),
     relWkCastRVal (..),
     relWkWitness (..),
     relWkTrace (..),
@@ -25,8 +28,11 @@ module DHCore.Dep.Rel (
     rxCo (..),
     rxRCo (..),
     rxSubMult (..),
+    rxSizeOrd (..),
+    rxSizeSub (..),
     rxStep (..),
     rxValue (..),
+    rxDelayValue (..),
     rxCastRVal (..),
     rxWitness (..),
     rxTrace (..),
@@ -72,6 +78,14 @@ relWkRCo g d = rxRCo (relaxAll g) d
 relWkSubMult :: foreach (g :: List Entry) -> SubMultHas sig g sc t1 t2 -> SubMultHas sig (relCtx g) sc t1 t2
 relWkSubMult g d = rxSubMult (relaxAll g) d
 
+-- | A size-ordering evidence derivation holds in @Rel(Γ)@.
+relWkSizeOrd :: foreach (g :: List Entry) -> SizeOrdHas sig g ev p -> SizeOrdHas sig (relCtx g) ev p
+relWkSizeOrd g d = rxSizeOrd (relaxAll g) d
+
+-- | A size-subtyping evidence derivation holds in @Rel(Γ)@.
+relWkSizeSub :: foreach (g :: List Entry) -> SizeSubHas sig g sc a b -> SizeSubHas sig (relCtx g) sc a b
+relWkSizeSub g d = rxSizeSub (relaxAll g) d
+
 -- | A step derivation holds in @Rel(Γ)@.
 relWkStep :: foreach (g :: List Entry) -> Step sig g e e' -> Step sig (relCtx g) e e'
 relWkStep g st = rxStep (relaxAll g) st
@@ -79,6 +93,10 @@ relWkStep g st = rxStep (relaxAll g) st
 -- | A value derivation holds in @Rel(Γ)@.
 relWkValue :: foreach (g :: List Entry) -> Value sig g e -> Value sig (relCtx g) e
 relWkValue g v = rxValue (relaxAll g) v
+
+-- | A delayed-value derivation holds in @Rel(Γ)@.
+relWkDelayValue :: foreach (g :: List Entry) -> DelayValue sig g e -> DelayValue sig (relCtx g) e
+relWkDelayValue g dv = rxDelayValue (relaxAll g) dv
 
 -- | A representational-cast value derivation holds in @Rel(Γ)@.
 relWkCastRVal :: foreach (g :: List Entry) -> CastRValue sig g v rco -> CastRValue sig (relCtx g) v rco
@@ -107,6 +125,18 @@ rxKind _ KMultiplicity = KMultiplicity
 rxKind _ KMultOne = KMultOne
 rxKind _ KMultMany = KMultMany
 rxKind r (KMultMul hp hq) = KMultMul (rxKind r hp) (rxKind r hq)
+rxKind _ KSize = KSize
+rxKind _ KExtSize = KExtSize
+rxKind _ KSize0 = KSize0
+rxKind r (KSizeUp ki) = KSizeUp (rxKind r ki)
+rxKind r (KSizeMax ki kj) = KSizeMax (rxKind r ki) (rxKind r kj)
+rxKind r (KSizeFin ki) = KSizeFin (rxKind r ki)
+rxKind _ KSizeInfty = KSizeInfty
+rxKind r (KSizeLt ki kj) = KSizeLt (rxKind r ki) (rxKind r kj)
+rxKind r (KSizeLe ki kj) = KSizeLe (rxKind r ki) (rxKind r kj)
+rxKind r (KSizeSub ka kb) = KSizeSub (rxKind r ka) (rxKind r kb)
+rxKind r (KDelayed ki kf) = KDelayed (rxKind r ki) (rxKind r kf)
+rxKind r (KSizeArr kp kb) = KSizeArr (rxKind r kp) (rxKind r kb)
 rxKind r (KVarT l) = case lookupRelax r l of
     RLSame l' -> KVarT l'
     RLRel l' -> KVarTR l'
@@ -268,6 +298,26 @@ rxCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) = case relaxR
     Refl -> CLet (rxKind r kpi) (rxCo r da) (rxKind r ka1) (rxKind r ka2) (rxCo r de) dv1 dv2 (rxCo (RSame r) db) du1 fr1 li1 du2 fr2 li2
 rxCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) = case relaxRel r of
     Refl -> CAbsurd (rxCo r dr) (rxKind r kr1) (rxKind r kr2) d1 ap1 d2 ap2
+rxCo r (CSizeUp d) = CSizeUp (rxCo r d)
+rxCo r (CSizeUpDom d) = CSizeUpDom (rxCo r d)
+rxCo r (CSizeMax d1 d2) = CSizeMax (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeFin d) = CSizeFin (rxCo r d)
+rxCo r (CSizeFinDom d) = CSizeFinDom (rxCo r d)
+rxCo r (CSizeLt d1 d2) = CSizeLt (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeLe d1 d2) = CSizeLe (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeOrdLtL d) = CSizeOrdLtL (rxCo r d)
+rxCo r (CSizeOrdLtR d) = CSizeOrdLtR (rxCo r d)
+rxCo r (CSizeOrdLeL d) = CSizeOrdLeL (rxCo r d)
+rxCo r (CSizeOrdLeR d) = CSizeOrdLeR (rxCo r d)
+rxCo r (CSizeSub d1 d2) = CSizeSub (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeSubL d) = CSizeSubL (rxCo r d)
+rxCo r (CSizeSubR d) = CSizeSubR (rxCo r d)
+rxCo r (CDelayed d1 d2) = CDelayed (rxCo r d1) (rxCo r d2)
+rxCo r (CDelayedSize d) = CDelayedSize (rxRCo r d)
+rxCo r (CDelayedFn d) = CDelayedFn (rxRCo r d)
+rxCo r (CSizeArr d1 d2) = CSizeArr (rxCo r d1) (rxCo r d2)
+rxCo r (CSizeArrDom d) = CSizeArrDom (rxRCo r d)
+rxCo r (CSizeArrCod d) = CSizeArrCod (rxCo r d)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
@@ -320,6 +370,8 @@ rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
 rxRCo r (RCCoInstR d dco) = RCCoInstR (rxRCo r d) (rxRCo r dco)
 rxRCo r (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
+rxRCo r (RCSizeArr d1 d2) = RCSizeArr (rxCo r d1) (rxRCo r d2)
+rxRCo r (RCSizeArrCod d) = RCSizeArrCod (rxRCo r d)
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
@@ -336,6 +388,7 @@ rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEqR dk rest) = SlotsEqR (rxRCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsPrim de rest) = SlotsPrim (rxTy r de) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsSizeOrd dev rest) = SlotsSizeOrd (rxSizeOrd r dev) (rxSlotsOk r rest)
 
 -- | Sub-multiplicity coercions in a relaxed context.
 rxSubMult :: Relax g g' -> SubMultHas sig g sc t1 t2 -> SubMultHas sig g' sc t1 t2
@@ -349,12 +402,63 @@ rxSubMult r (SMPi c1 c2 kpi ka kb1 kb2 sc) =
     SMPi c1 c2 (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) kb1) (rxKind (RSame r) kb2) (rxSubMult (RSame r) sc)
 rxSubMult r (SMTrans d1 d2) = SMTrans (rxSubMult r d1) (rxSubMult r d2)
 
+-- | Size-ordering evidence in a relaxed context.
+rxSizeOrd :: Relax g g' -> SizeOrdHas sig g ev p -> SizeOrdHas sig g' ev p
+rxSizeOrd r (SO_Var l) = case lookupRelax r l of
+    RLSame l' -> SO_Var l'
+rxSizeOrd r (SO_CastLt dev c1 c2 k1 k2) = SO_CastLt (rxSizeOrd r dev) (rxCo r c1) (rxCo r c2) (rxKind r k1) (rxKind r k2)
+rxSizeOrd r (SO_CastLe dev c1 c2 k1 k2) = SO_CastLe (rxSizeOrd r dev) (rxCo r c1) (rxCo r c2) (rxKind r k1) (rxKind r k2)
+rxSizeOrd r (SO_ReflLe ki) = SO_ReflLe (rxKind r ki)
+rxSizeOrd r (SO_ZeroLe ki) = SO_ZeroLe (rxKind r ki)
+rxSizeOrd r (SO_UpLt ki) = SO_UpLt (rxKind r ki)
+rxSizeOrd r (SO_TransLe d1 d2) = SO_TransLe (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_TransLt d1 d2) = SO_TransLt (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_TransLtLe d1 d2) = SO_TransLtLe (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_TransLeLt d1 d2) = SO_TransLeLt (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_LtToLe d) = SO_LtToLe (rxSizeOrd r d)
+rxSizeOrd r (SO_UpMonoLe d) = SO_UpMonoLe (rxSizeOrd r d)
+rxSizeOrd r (SO_UpMonoLt d) = SO_UpMonoLt (rxSizeOrd r d)
+rxSizeOrd r (SO_LtUp d) = SO_LtUp (rxSizeOrd r d)
+rxSizeOrd r (SO_UpLe d) = SO_UpLe (rxSizeOrd r d)
+rxSizeOrd r (SO_MaxL ki kj) = SO_MaxL (rxKind r ki) (rxKind r kj)
+rxSizeOrd r (SO_MaxR ki kj) = SO_MaxR (rxKind r ki) (rxKind r kj)
+rxSizeOrd r (SO_MaxLubLe d1 d2) = SO_MaxLubLe (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_MaxLubLt d1 d2) = SO_MaxLubLt (rxSizeOrd r d1) (rxSizeOrd r d2)
+rxSizeOrd r (SO_FinInf ki) = SO_FinInf (rxKind r ki)
+rxSizeOrd r (SO_LeInf kx) = SO_LeInf (rxKind r kx)
+rxSizeOrd r (SO_ExtZeroLe kx) = SO_ExtZeroLe (rxKind r kx)
+rxSizeOrd r (SO_FinMonoLe d) = SO_FinMonoLe (rxSizeOrd r d)
+rxSizeOrd r (SO_FinUnpackLe d) = SO_FinUnpackLe (rxSizeOrd r d)
+rxSizeOrd r (SO_FinLt d) = SO_FinLt (rxSizeOrd r d)
+rxSizeOrd r (SO_FinUnpackLt d) = SO_FinUnpackLt (rxSizeOrd r d)
+rxSizeOrd r (SO_ExtLtToLe d) = SO_ExtLtToLe (rxSizeOrd r d)
+rxSizeOrd r (SO_ExtUpLe d) = SO_ExtUpLe (rxSizeOrd r d)
+rxSizeOrd r (SO_ExtLtToUpLe d) = SO_ExtLtToUpLe (rxSizeOrd r d)
+rxSizeOrd r (SO_ExtMaxLubLe d1 d2) = SO_ExtMaxLubLe (rxSizeOrd r d1) (rxSizeOrd r d2)
+
+-- | Size-subtyping evidence in a relaxed context.
+rxSizeSub :: Relax g g' -> SizeSubHas sig g sc a b -> SizeSubHas sig g' sc a b
+rxSizeSub r (SSubVarEv l) = case lookupRelax r l of
+    RLSame l' -> SSubVarEv l'
+rxSizeSub r (SSubCast dsc dco ka1 ka2 kb2) = SSubCast (rxSizeSub r dsc) (rxCo r dco) (rxKind r ka1) (rxKind r ka2) (rxKind r kb2)
+rxSizeSub r (SSubRefl ka) = SSubRefl (rxKind r ka)
+rxSizeSub r (SSubTrans d1 d2) = SSubTrans (rxSizeSub r d1) (rxSizeSub r d2)
+rxSizeSub r (SSubFun km kpi ka1 ka2 kb1 kb2 d1 d2) =
+    SSubFun (rxKind r km) (rxKind r kpi) (rxKind r ka1) (rxKind r ka2) (rxKind r kb1) (rxKind r kb2) (rxSizeSub r d1) (rxSizeSub r d2)
+rxSizeSub r (SSubDelay ki kk kf kh dle dpw) =
+    SSubDelay (rxKind r ki) (rxKind r kk) (rxKind r kf) (rxKind r kh) (rxSizeOrd r dle) (rxSizeSub (RSame (RSame r)) dpw)
+
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a
 rxTy _ TyMatch = TyMatch
 rxTy _ TyMultOne = TyMultOne
 rxTy _ TyMultMany = TyMultMany
 rxTy r (TyMultMul dp dq) = TyMultMul (rxTy r dp) (rxTy r dq)
+rxTy _ TySize0 = TySize0
+rxTy r (TySizeUp di) = TySizeUp (rxTy r di)
+rxTy r (TySizeMax di dj) = TySizeMax (rxTy r di) (rxTy r dj)
+rxTy r (TySizeFin di) = TySizeFin (rxTy r di)
+rxTy _ TySizeInfty = TySizeInfty
 rxTy r (TyVar l) = case lookupRelax r l of
     RLSame l' -> TyVar l'
 rxTy r (TyVarR l) = case lookupRelax r l of
@@ -393,6 +497,13 @@ rxTy r (TyCaseR kq de ki co ld kts kr alts) = TyCaseR (rxKind r kq) (rxTy r de) 
 rxTy r (TyLet kpi ka de db fr li) = TyLet (rxKind r kpi) (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr li
 rxTy r (TyFix ka de) = TyFix (rxKind r ka) (rxTy (RSame r) de)
 rxTy r (TyAbsurd c ap kr) = TyAbsurd (rxCo r c) ap (rxKind r kr)
+rxTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (rxKind r kp) ir (rxKind r kr) (rxTy (RSame r) de)
+rxTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (rxKind r ka) (rxKind r kb) ir (rxKind r kr) (rxTy (RSame r) de)
+rxTy r (TySizeOrdApp df dev) = TySizeOrdApp (rxTy r df) (rxSizeOrd r dev)
+rxTy r (TySizeSubApp df dsc) = TySizeSubApp (rxTy r df) (rxSizeSub r dsc)
+rxTy r (TyDelay ki kf dg) = TyDelay (rxKind r ki) (rxKind r kf) (rxTy r dg)
+rxTy r (TyForce dd kj dev) = TyForce (rxTy r dd) (rxKind r kj) (rxSizeOrd r dev)
+rxTy r (TyCoerceSize de dsc) = TyCoerceSize (rxTy r de) (rxSizeSub r dsc)
 
 -- | 'rxTy' on the alternatives of an ordinary match.
 rxAlts :: Relax g g' -> AltsOk sig g q alts cs ts res -> AltsOk sig g' q alts cs ts res
@@ -421,15 +532,29 @@ rxValue _ VLamR = VLamR
 rxValue _ VTLam = VTLam
 rxValue _ VCoLam = VCoLam
 rxValue _ VCoLamR = VCoLamR
+rxValue _ VSizeOrdLam = VSizeOrdLam
+rxValue _ VSizeSubLam = VSizeSubLam
+rxValue _ VDelay = VDelay
+rxValue r (VCoerceSize eq v) = VCoerceSize eq (rxValue r v)
 rxValue _ VLit = VLit
 rxValue _ (VCon ready) = VCon ready
 rxValue _ VMatch = VMatch
 rxValue _ VMultOne = VMultOne
 rxValue _ VMultMany = VMultMany
 rxValue _ VMultMul = VMultMul
+rxValue _ VSize0 = VSize0
+rxValue _ VSizeUp = VSizeUp
+rxValue _ VSizeMax = VSizeMax
+rxValue _ VSizeFin = VSizeFin
+rxValue _ VSizeInfty = VSizeInfty
 rxValue r (VPack v) = VPack (rxValue r v)
 rxValue r (VSubMult eq v) = VSubMult eq (rxValue r v)
 rxValue r (VCastR cv) = VCastR (rxCastRVal r cv)
+
+-- | Delayed values in a relaxed context.
+rxDelayValue :: Relax g g' -> DelayValue sig g e -> DelayValue sig g' e
+rxDelayValue _ DVDelay = DVDelay
+rxDelayValue r (DVCoerceDelay v) = DVCoerceDelay (rxValue r v)
 
 -- | Representational-cast values in a relaxed context.
 rxCastRVal :: Relax g g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
@@ -438,9 +563,16 @@ rxCastRVal _ CRVMatch = CRVMatch
 rxCastRVal _ CRVMultOne = CRVMultOne
 rxCastRVal _ CRVMultMany = CRVMultMany
 rxCastRVal _ CRVMultMul = CRVMultMul
+rxCastRVal _ CRVSize0 = CRVSize0
+rxCastRVal _ CRVSizeUp = CRVSizeUp
+rxCastRVal _ CRVSizeMax = CRVSizeMax
+rxCastRVal _ CRVSizeFin = CRVSizeFin
+rxCastRVal _ CRVSizeInfty = CRVSizeInfty
 rxCastRVal _ CRVLit = CRVLit
 rxCastRVal r (CRVPack v) = CRVPack (rxValue r v)
 rxCastRVal r (CRVSubMult eq v) = CRVSubMult eq (rxValue r v)
+rxCastRVal _ CRVDelay = CRVDelay
+rxCastRVal r (CRVCoerceSize eq v) = CRVCoerceSize eq (rxValue r v)
 rxCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (rxRCo r d) eq
 rxCastRVal r (CRVCast ready d eq) = CRVCast ready (rxRCo r d) eq
 
@@ -504,9 +636,16 @@ rxStep _ SCastMatch = SCastMatch
 rxStep _ SCastMultOne = SCastMultOne
 rxStep _ SCastMultMany = SCastMultMany
 rxStep _ SCastMultMul = SCastMultMul
+rxStep _ SCastSize0 = SCastSize0
+rxStep _ SCastSizeUp = SCastSizeUp
+rxStep _ SCastSizeMax = SCastSizeMax
+rxStep _ SCastSizeFin = SCastSizeFin
+rxStep _ SCastSizeInfty = SCastSizeInfty
 rxStep _ SCastLit = SCastLit
 rxStep r (SCastPack v) = SCastPack (rxValue r v)
 rxStep r (SCastSubMult eq v) = SCastSubMult eq (rxValue r v)
+rxStep _ SCastDelay = SCastDelay
+rxStep r (SCastCoerceSize eq v) = SCastCoerceSize eq (rxValue r v)
 rxStep r (SCastCon ready d eq) = SCastCon ready (rxCo r d) eq
 rxStep _ SCastTrans = SCastTrans
 rxStep _ SCastNomR = SCastNomR
@@ -518,6 +657,7 @@ rxStep r (SPushRCon ready d eq) = SPushRCon ready (rxRCo r d) eq
 rxStep _ SPushRApp = SPushRApp
 rxStep _ SPushRAppR = SPushRAppR
 rxStep r (SPushRAppSM fsm v) = SPushRAppSM fsm (rxValue r v)
+rxStep r (SPushRAppCS v) = SPushRAppCS (rxValue r v)
 rxStep r (SPushRTApp d) = SPushRTApp (rxRCo r d)
 rxStep r (SPushRTAppK d) = SPushRTAppK (rxRCo r d)
 rxStep r (SPushRTAppArr shk d) = SPushRTAppArr shk (rxRCo r d)
@@ -540,6 +680,22 @@ rxStep _ (SCaseR ready l) = SCaseR ready l
 rxStep r (SCaseRScrut st) = SCaseRScrut (rxStep r st)
 rxStep _ SLet = SLet
 rxStep _ SFix = SFix
+rxStep _ SSizeOrdBeta = SSizeOrdBeta
+rxStep _ SSizeSubBeta = SSizeSubBeta
+rxStep r (SSizeOrdAppL st) = SSizeOrdAppL (rxStep r st)
+rxStep r (SSizeSubAppL st) = SSizeSubAppL (rxStep r st)
+rxStep r (SForceCong st) = SForceCong (rxStep r st)
+rxStep _ SForceBeta = SForceBeta
+rxStep r (SForceSubDelay v) = SForceSubDelay (rxValue r v)
+rxStep _ SCoerceSizeRefl = SCoerceSizeRefl
+rxStep _ SCoerceSizeTrans = SCoerceSizeTrans
+rxStep _ SCoerceSizeCast = SCoerceSizeCast
+rxStep r (SCoerceSizeCong eq st) = SCoerceSizeCong eq (rxStep r st)
+rxStep r (SCoerceSizeAppFun v) = SCoerceSizeAppFun (rxValue r v)
+rxStep r (SPushRSizeOrdAppLt d) = SPushRSizeOrdAppLt (rxRCo r d)
+rxStep r (SPushRSizeOrdAppLe d) = SPushRSizeOrdAppLe (rxRCo r d)
+rxStep r (SPushRSizeSubApp d) = SPushRSizeSubApp (rxRCo r d)
+rxStep r (SPushRForce dv d) = SPushRForce (rxDelayValue r dv) (rxRCo r d)
 
 -- | Multi-step traces in a relaxed context.
 rxTrace :: Relax g g' -> StepsTo sig g p q -> StepsTo sig g' p q

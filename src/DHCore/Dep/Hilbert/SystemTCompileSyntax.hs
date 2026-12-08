@@ -500,6 +500,7 @@ wrapSlotDesc :: Slot -> SysTTyDesc -> SysTTyDesc
 wrapSlotDesc (SEx _) r = TDBox r
 wrapSlotDesc (SEq _) r = TDCoArr r
 wrapSlotDesc (SEqR _) r = TDCoArrR r
+wrapSlotDesc (SSizeOrd _ _ _ _) r = TDCoArr r
 wrapSlotDesc (SField _ _) r = r
 wrapSlotDesc (SPrimField _) r = r
 
@@ -513,6 +514,7 @@ wrapOneFieldSlot :: Slot -> List Slot -> SysTTyDesc -> SysTTyDesc -> SysTTyDesc
 wrapOneFieldSlot (SEx _) slots inner r = TDBox (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEq _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SEqR _) slots inner r = TDCoArrR (wrapOneFieldDesc slots inner r)
+wrapOneFieldSlot (SSizeOrd _ _ _ _) slots inner r = TDCoArr (wrapOneFieldDesc slots inner r)
 wrapOneFieldSlot (SField _ _) slots inner r = TDArr inner (wrapSlotsDesc slots r)
 wrapOneFieldSlot (SPrimField _) slots inner r = wrapOneFieldDesc slots inner r
 

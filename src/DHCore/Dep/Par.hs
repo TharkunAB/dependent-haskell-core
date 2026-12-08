@@ -167,7 +167,7 @@ import DHCore.Dep.Family.Select
 import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Roles (rolesOfLookup)
-import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), LookupAlg (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), TermMode (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), coerRepl (..), cohEvidence (..), reflect (..), repRepl (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
@@ -1813,6 +1813,9 @@ parsNomConArgsKPush (SEqR _ : _) _ _ [] _ = PNNil
 parsNomConArgsKPush (SPrimField _ : slots) c xs kos (e : es) =
     PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsKPush slots c xs kos es)
 parsNomConArgsKPush (SPrimField _ : _) _ _ _ [] = PNNil
+parsNomConArgsKPush (SSizeOrd _ _ _ _ : slots) c xs (_ : kos) es =
+    PNCons parNomReflBullet (parsNomConArgsKPush slots (CoSizeArrCod c) xs kos es)
+parsNomConArgsKPush (SSizeOrd _ _ _ _ : _) _ _ [] _ = PNNil
 parsNomConArgsKPush (SField _ _ : slots) c xs kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsKPush slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es)
 parsNomConArgsKPush (SField _ _ : _) _ _ _ [] = PNNil
@@ -1931,11 +1934,23 @@ stepParNom sig e st = case st of
     SCastMultMany -> PNNode PNNil
     SCastMultMul -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastSize0 -> PNNode PNNil
+    SCastSizeUp -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastSizeMax -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastSizeFin -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastSizeInfty -> PNNode PNNil
     SCastLit -> case e of
         ECast (ELit _) _ -> PNLit
     SCastPack _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastSubMult _ _ -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastDelay -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastCoerceSize _ _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SSubMultRefl -> case e of
         ESubMult e0 _ -> parNomRefl (eraseE e0)
@@ -1995,11 +2010,17 @@ stepParNom sig e st = case st of
     SUnpackPack -> case e of
         EUnpackPack _ _ w payload body -> case eraseOpenPackBody w payload body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
-    SPush ld lc _ _ _ -> case e of
+    SPush (LookupAlg ld alg) lc _ _ _ -> case e of
         ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
-            Is (MkDecl ks cs) -> case lookupVal cs lc of
-                Is (MkCon slots) ->
-                    PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
+            Is decl -> case alg of
+                AlgInd -> case decl of
+                    MkDecl ks cs -> case lookupVal cs lc of
+                        Is (MkCon slots) ->
+                            PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
+                AlgCo -> case decl of
+                    MkCoDecl ks cs -> case lookupVal cs lc of
+                        Is (MkCon slots) ->
+                            PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
     SCastTrans -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastNomR -> case e of
@@ -2015,6 +2036,7 @@ stepParNom sig e st = case st of
     SPushRApp -> parNomRefl (eraseE e)
     SPushRAppR -> parNomRefl (eraseE e)
     SPushRAppSM _ _ -> parNomRefl (eraseE e)
+    SPushRAppCS _ -> parNomRefl (eraseE e)
     SPushRTApp _ -> parNomRefl (eraseE e)
     SPushRTAppK _ -> case e of
         ETApp _ t -> case eraseUnreflect t of
@@ -2063,6 +2085,30 @@ stepParNom sig e st = case st of
     SFix -> case e of
         EFix t e0 -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (EFix t e0) e0 of
             Refl -> PNUnroll (parNomRefl (eraseE e0))
+    SSizeOrdBeta -> case e of
+        ESizeOrdApp (ESizeOrdLam _ b) ev -> case eraseInstSizeOrdE b ev of
+            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+    SSizeSubBeta -> case e of
+        ESizeSubApp (ESizeSubLam _ _ b) sc -> case eraseInstSizeSubE b sc of
+            Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
+    SSizeOrdAppL st' -> case e of
+        ESizeOrdApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+    SSizeSubAppL st' -> case e of
+        ESizeSubApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
+    SForceCong st' -> case e of
+        EForce j _ d -> PNApp (PNApp (stepParNom sig d st') (parNomRefl (eraseTy j))) parNomReflBullet
+    SForceBeta -> parNomRefl (eraseE e)
+    SForceSubDelay _ -> parNomRefl (eraseE e)
+    SCoerceSizeRefl -> parNomRefl (eraseE e)
+    SCoerceSizeTrans -> parNomRefl (eraseE e)
+    SCoerceSizeCast -> parNomRefl (eraseE e)
+    SCoerceSizeCong _ st' -> case e of
+        ECoerceSize e0 _ -> stepParNom sig e0 st'
+    SCoerceSizeAppFun _ -> parNomRefl (eraseE e)
+    SPushRSizeOrdAppLt _ -> parNomRefl (eraseE e)
+    SPushRSizeOrdAppLe _ -> parNomRefl (eraseE e)
+    SPushRSizeSubApp _ -> parNomRefl (eraseE e)
+    SPushRForce _ _ -> parNomRefl (eraseE e)
 
 --------------------------------------------------------------------------------
 -- Part 2: Representational parallel reduction (ParRep)
@@ -2754,6 +2800,68 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
                         (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl q RNom rq pras))) PNNil)
                     )
                 )
+    RTSize -> PRoleNom (PNNode PNNil)
+    RTExtSize -> PRoleNom (PNNode PNNil)
+    RTSize0 -> PRoleNom (PNNode PNNil)
+    RTSizeUp ri -> case t of
+        TSizeUp i -> PRoleNom (PNNode (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PNNil))
+    RTSizeMax ri rj -> case t of
+        TSizeMax i j ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PNNil)
+                    )
+                )
+    RTSizeFin ri -> case t of
+        TSizeFin i -> PRoleNom (PNNode (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PNNil))
+    RTSizeInfty -> PRoleNom (PNNode PNNil)
+    RTSizeLt ri rj -> case t of
+        TSizeLt _ i j ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PNNil)
+                    )
+                )
+    RTSizeLe ri rj -> case t of
+        TSizeLe _ i j ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PNNil)
+                    )
+                )
+    RTSizeSub ra rb -> case t of
+        TSizeSub a b ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl a RNom ra pras)))
+                        (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl b RNom rb pras))) PNNil)
+                    )
+                )
+    RTDelayed ri rf -> case t of
+        TDelayed _ i f ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl f RNom rf pras))) PNNil)
+                    )
+                )
+    RTSizeArr rp rb -> case t of
+        TSizeArr p b ->
+            PRoleNom
+                ( PNNode
+                    ( PNCons
+                        (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl p RNom rp pras)))
+                        (PNCons (unPRoleNom (parRoleSubstParams sig rt rs bs sl b RNom rb pras)) PNNil)
+                    )
+                )
     RTVar l ge -> case t of
         TVar p -> parRoleArgsNth sig rt rs bs p RNom sl l ge pras
     RTArr rm rpi ra rb -> case t of
@@ -2891,6 +2999,68 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                     ( PRCons
                         (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl p RNom rp pras)))
                         (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl q RNom rq pras))) PRNil)
+                    )
+                )
+    RTSize -> PRoleRep (PRNodeSucc PRNil)
+    RTExtSize -> PRoleRep (PRNodeSucc PRNil)
+    RTSize0 -> PRoleRep (PRNodeSucc PRNil)
+    RTSizeUp ri -> case t of
+        TSizeUp i -> PRoleRep (PRNodeSucc (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PRNil))
+    RTSizeMax ri rj -> case t of
+        TSizeMax i j ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PRNil)
+                    )
+                )
+    RTSizeFin ri -> case t of
+        TSizeFin i -> PRoleRep (PRNodeSucc (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PRNil))
+    RTSizeInfty -> PRoleRep (PRNodeSucc PRNil)
+    RTSizeLt ri rj -> case t of
+        TSizeLt _ i j ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PRNil)
+                    )
+                )
+    RTSizeLe ri rj -> case t of
+        TSizeLe _ i j ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) PRNil)
+                    )
+                )
+    RTSizeSub ra rb -> case t of
+        TSizeSub a b ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl a RNom ra pras)))
+                        (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl b RNom rb pras))) PRNil)
+                    )
+                )
+    RTDelayed ri rf -> case t of
+        TDelayed _ i f ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras)))
+                        (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl f RNom rf pras))) PRNil)
+                    )
+                )
+    RTSizeArr rp rb -> case t of
+        TSizeArr p b ->
+            PRoleRep
+                ( PRNodeSucc
+                    ( PRCons
+                        (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl p RNom rp pras)))
+                        (PRCons (unPRoleRep (parRoleSubstParams sig rt rs bs sl b RRep rb pras)) PRNil)
                     )
                 )
     RTVar l ge -> case t of
@@ -3166,6 +3336,18 @@ parRoleSubstParamsE sig rt rs bs sl (EMultMul p q) (REMultMul rp rq) pras =
             (PNNom (parRoleSubstParamsE sig rt rs bs sl p rp pras))
             (PNCons (PNNom (parRoleSubstParamsE sig rt rs bs sl q rq pras)) PNNil)
         )
+parRoleSubstParamsE _ _ _ _ _ ESize0 RESize0 _ = PNNode PNNil
+parRoleSubstParamsE sig rt rs bs sl (ESizeUp i) (RESizeUp ri) pras =
+    PNNode (PNCons (PNNom (parRoleSubstParamsE sig rt rs bs sl i ri pras)) PNNil)
+parRoleSubstParamsE sig rt rs bs sl (ESizeMax i j) (RESizeMax ri rj) pras =
+    PNNode
+        ( PNCons
+            (PNNom (parRoleSubstParamsE sig rt rs bs sl i ri pras))
+            (PNCons (PNNom (parRoleSubstParamsE sig rt rs bs sl j rj pras)) PNNil)
+        )
+parRoleSubstParamsE sig rt rs bs sl (ESizeFin i) (RESizeFin ri) pras =
+    PNNode (PNCons (PNNom (parRoleSubstParamsE sig rt rs bs sl i ri pras)) PNNil)
+parRoleSubstParamsE _ _ _ _ _ ESizeInfty RESizeInfty _ = PNNode PNNil
 parRoleSubstParamsE _ _ _ _ _ (ELit _) RELit _ = PNLit
 parRoleSubstParamsE sig rt rs bs sl (EVar p) (REVar l ge) pras =
     unPRoleNom (parRoleArgsNth sig rt rs bs p RNom sl l ge pras)
@@ -3330,6 +3512,24 @@ parRoleSubstParamsE sig rt rs bs sl (EFix _ e) (REFix re) pras = case sameLenUSh
 parRoleSubstParamsE sig rt rs bs sl (ETy t) (RETy rt0) pras =
     unPRoleNom (parRoleSubstParams sig rt rs bs sl t RNom rt0 pras)
 parRoleSubstParamsE _ _ _ _ _ (EAbsurd _ _) REAbsurd _ = PNNode PNNil
+parRoleSubstParamsE sig rt rs bs sl (ESizeOrdLam _ b) (RESizeOrdLam rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ESizeSubLam _ _ b) (RESizeSubLam rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ESizeOrdApp f _) (RESizeOrdApp rf) pras =
+    PNApp (parRoleSubstParamsE sig rt rs bs sl f rf pras) parNomReflBullet
+parRoleSubstParamsE sig rt rs bs sl (ESizeSubApp f _) (RESizeSubApp rf) pras =
+    PNApp (parRoleSubstParamsE sig rt rs bs sl f rf pras) parNomReflBullet
+parRoleSubstParamsE sig rt rs bs sl (EDelay _ _ _ g) (REDelay rg) pras =
+    parRoleSubstParamsE sig rt rs bs sl g rg pras
+parRoleSubstParamsE sig rt rs bs sl (EForce j _ d) (REForce rj rd) pras =
+    PNApp (PNApp (parRoleSubstParamsE sig rt rs bs sl d rd pras) (unPRoleNom (parRoleSubstParams sig rt rs bs sl j RNom rj pras))) parNomReflBullet
+parRoleSubstParamsE sig rt rs bs sl (ECoerceSize e _) (RECoerceSize re) pras =
+    parRoleSubstParamsE sig rt rs bs sl e re pras
 
 -- | 'parRoleSubstParamsE' on a list of expressions.
 parRoleSubstParamsEs ::
@@ -3416,6 +3616,7 @@ devRepFinishCon _ d (_ : _) revArgs = uConApp d (revUs revArgs)
 devRepNode :: Nat -> List U -> Maybe Decl -> U
 devRepNode d revArgs Nothing = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkDecl _ _)) = uConApp d (revUs revArgs)
+devRepNode d revArgs (Just (MkCoDecl _ _)) = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkFamilyDecl _ _ _)) = uConApp d (revUs revArgs)
 devRepNode _ revArgs (Just (MkNewDecl _ rep)) = substParamsU revArgs (eraseTy rep)
 
@@ -3494,6 +3695,7 @@ data SigAt sig d where
     SigFamily :: nthMay sig d :~: Just (MkFamilyDecl ks mode rules) -> SigAt sig d
     SigNone :: nthMay sig d :~: Nothing -> SigAt sig d
     SigData :: Lookup sig d (MkDecl ks cs) -> nthMay sig d :~: Just (MkDecl ks cs) -> SigAt sig d
+    SigCoData :: Lookup sig d (MkCoDecl ks cs) -> nthMay sig d :~: Just (MkCoDecl ks cs) -> SigAt sig d
     SigNew :: Is rep -> Lookup sig d (MkNewDecl ks rep) -> nthMay sig d :~: Just (MkNewDecl ks rep) -> SigAt sig d
 
 -- | Classify declaration @d@ in @sig@.
@@ -3501,11 +3703,13 @@ sigAt :: foreach (sig :: Sig) (d :: Nat) -> SigAt sig d
 sigAt [] _ = SigNone Refl
 sigAt (MkFamilyDecl _ _ _ : _) Zero = SigFamily Refl
 sigAt (MkDecl _ _ : _) Zero = SigData LHere Refl
+sigAt (MkCoDecl _ _ : _) Zero = SigCoData LHere Refl
 sigAt (MkNewDecl _ rep : _) Zero = SigNew (Is rep) LHere Refl
 sigAt (_ : sig) (Succ d) = case sigAt sig d of
     SigNone eq -> SigNone eq
     SigFamily eq -> SigFamily eq
     SigData l eq -> SigData (LThere l) eq
+    SigCoData l eq -> SigCoData (LThere l) eq
     SigNew irep l eq -> SigNew irep (LThere l) eq
 
 -- | Spine-aware triangle witness returned by 'triangleRepSpine'.
@@ -3539,6 +3743,7 @@ triSpineFinish sig _ (DevSpineCon d drsRest revArgs) (TSCon (Is drsUsed) _ eqB e
                 SigNone Refl -> PRCon eqB pras
                 SigFamily Refl -> PRCon eqB pras
                 SigData _ Refl -> PRCon eqB pras
+                SigCoData _ Refl -> PRCon eqB pras
                 SigNew _ ld Refl -> case revUsRevUs revArgs of
                     Refl -> PRNew eqB ld sl pras
 
@@ -4257,17 +4462,18 @@ sameLenOverSnoc (_ : _) [] _ eq = case eq of {}
 -- | A 'ParRep' step from a prefix-applied algebraic datatype keeps the datatype head and respects its roles.
 parRepDataStepPrefix ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     prefixLenU (rolesOf rt d) as :~: True ->
     ParRep sig rt (uConApp d as) u ->
     ParRepDataStep sig rt d as u
-parRepDataStepPrefix sig rt d as ld pref p = case viewSnocU as of
+parRepDataStepPrefix sig rt d as ld@(LookupAlg l alg) pref p = case viewSnocU as of
     VSNil -> case p of
         PRCon eq pras -> case eq of
             Refl -> case pras of
                 PRANil -> ParRepDataStep (Is []) PRANil
         PRNew eq ld' _ _ -> case eq of
-            Refl -> case lookupUnique ld ld' of {}
+            Refl -> case lookupUnique l ld' of
+                Refl -> case alg of {}
         PRHead eh _ -> case eh of {}
     VSSnoc (Is as0) (Is a) Refl -> case applyTyUAppend (UNode Zero d []) as0 [a] of
         Refl -> case p of
@@ -4277,7 +4483,8 @@ parRepDataStepPrefix sig rt d as ld pref p = case viewSnocU as of
                         Is bs -> ParRepDataStep (Is bs) pras
             PRNew eq ld' _ _ -> case uConSpineConApp d (appendUs as0 [a]) of
                 Refl -> case eq of
-                    Refl -> case lookupUnique ld ld' of {}
+                    Refl -> case lookupUnique l ld' of
+                        Refl -> case alg of {}
             PRApp pf pa -> case prefixLenSplitSnoc (rolesOf rt d) as0 a pref of
                 PrefixSplitSnoc (Is r) (Is drsU) (Is drsR) eqRoles sl0 -> case eqRoles of
                     Refl -> case parRepDataStepPrefix sig rt d as0 ld (prefixLenAppend drsU (r : drsR) as0 (sameLenToPrefix drsU as0 sl0)) pf of
@@ -4296,12 +4503,12 @@ parRepDataStepPrefix sig rt d as ld pref p = case viewSnocU as of
 -- | Dispatch 'parRepDataStep' by whether @as@ fits within @rolesOf rt d@.
 parRepDataStepBy ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (flag :: Bool) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     prefixLenU (rolesOf rt d) as :~: flag ->
     ParRep sig rt (uConApp d as) u ->
     ParRepDataStep sig rt d as u
 parRepDataStepBy sig rt d as True ld eq p = parRepDataStepPrefix sig rt d as ld eq p
-parRepDataStepBy sig rt d as False ld eq p = case viewSnocU as of
+parRepDataStepBy sig rt d as False ld@(LookupAlg l alg) eq p = case viewSnocU as of
     VSNil -> case eq of {}
     VSSnoc (Is as0) (Is a) Refl -> case applyTyUAppend (UNode Zero d []) as0 [a] of
         Refl -> case p of
@@ -4311,7 +4518,8 @@ parRepDataStepBy sig rt d as False ld eq p = case viewSnocU as of
                         Refl -> case eq of {}
             PRNew eqU ld' _ _ -> case uConSpineConApp d (appendUs as0 [a]) of
                 Refl -> case eqU of
-                    Refl -> case lookupUnique ld ld' of {}
+                    Refl -> case lookupUnique l ld' of
+                        Refl -> case alg of {}
             PRApp pf pa -> case parNomTarget a pa of
                 Is b -> case parRepDataStepBy sig rt d as0 (prefixLenU (rolesOf rt d) as0) ld Refl pf of
                     ParRepDataStep (Is bs0) pras0 ->
@@ -4367,7 +4575,7 @@ fromNodeRepDataRefl _ _ as False eq = FromNodeRepDataOver (Is as) eq eq
 -- | See 'FromNodeRepData'.
 fromNodeRepData ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     ParRepStar sig rt (uConApp d as) u ->
     FromNodeRepData sig rt d as u
 fromNodeRepData _ rt d as _ StarRefl = fromNodeRepDataRefl rt d as (prefixLenU (rolesOf rt d) as) Refl
@@ -4393,8 +4601,8 @@ data NodeJoinRepData (sig :: Sig) (rt :: RoleTable) (d1 :: Nat) (as :: List U) (
 -- | Two 'ParRep'-joinable algebraic datatypes are the same datatype with role-joinable arguments (or both over-applied).
 nodeJoinRepData ::
     foreach (sig :: Sig) (rt :: RoleTable) (d1 :: Nat) (d2 :: Nat) (as :: List U) (bs :: List U) ->
-    Lookup sig d1 (MkDecl ks1 cs1) ->
-    Lookup sig d2 (MkDecl ks2 cs2) ->
+    LookupAlg sig d1 ks1 cs1 ->
+    LookupAlg sig d2 ks2 cs2 ->
     JoinRep sig rt (uConApp d1 as) (uConApp d2 bs) ->
     NodeJoinRepData sig rt d1 as d2 bs
 nodeJoinRepData sig rt d1 d2 as bs l1 l2 (Rew.MkJoin x y) = case fromNodeRepData sig rt d1 as l1 x of
@@ -4418,7 +4626,7 @@ nodeJoinRepData sig rt d1 d2 as bs l1 l2 (Rew.MkJoin x y) = case fromNodeRepData
 -- | An algebraic datatype former cannot join a non-zero-tag former under 'ParRep'.
 nodeJoinRepDataSucc ::
     foreach (sig :: Sig) (rt :: RoleTable) (d1 :: Nat) (as :: List U) (bs :: List U) ->
-    Lookup sig d1 (MkDecl ks cs) ->
+    LookupAlg sig d1 ks cs ->
     JoinRep sig rt (uConApp d1 as) (UNode (Succ t2) d2 bs) ->
     r
 nodeJoinRepDataSucc sig rt d1 as bs l1 (Rew.MkJoin x y) = case fromNodeRepData sig rt d1 as l1 x of
@@ -4466,7 +4674,7 @@ fromApplyVarRep sig rt x bs (StarStep p rest) = case parRepApplyVarStep sig rt x
 -- | An algebraic datatype former cannot join a variable-headed type application under 'ParRep'.
 nodeJoinRepDataNotVarApp ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (x :: Nat) (bs :: List U) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     JoinRep sig rt (uConApp d as) (applyTyU (UVar x) bs) ->
     r
 nodeJoinRepDataNotVarApp sig rt d as x bs ld (Rew.MkJoin p1 p2) = case fromNodeRepData sig rt d as ld p1 of

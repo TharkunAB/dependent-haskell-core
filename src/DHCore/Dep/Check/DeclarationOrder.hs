@@ -37,6 +37,8 @@ equalEntry (ERet a) (ERet b) = eqTy a b >>=? \Refl -> Just Refl
 equalEntry (ETypeR a) (ETypeR b) = eqTy a b >>=? \Refl -> Just Refl
 equalEntry (ECoer a b) (ECoer x y) = eqTy a x >>=? \Refl -> eqTy b y >>=? \Refl -> Just Refl
 equalEntry (ECoerR a b) (ECoerR x y) = eqTy a x >>=? \Refl -> eqTy b y >>=? \Refl -> Just Refl
+equalEntry (ESizeOrd a) (ESizeOrd b) = eqTy a b >>=? \Refl -> Just Refl
+equalEntry (ESizeSub a b) (ESizeSub x y) = eqTy a x >>=? \Refl -> eqTy b y >>=? \Refl -> Just Refl
 equalEntry _ _ = Nothing
 
 equalContext :: foreach (g :: List Entry) (h :: List Entry) -> Maybe (g :~: h)
@@ -130,6 +132,7 @@ ruleLayers (MkFamilyRule _ ps _ : rs) step lower =
 declarationLayers :: Sig -> (b -> b) -> b -> b
 declarationLayers [] _ lower = lower
 declarationLayers (MkDecl _ _ : sig) step lower = declarationLayers sig step lower
+declarationLayers (MkCoDecl _ _ : sig) step lower = declarationLayers sig step lower
 declarationLayers (MkNewDecl ks _ : sig) step lower =
     maskLayers ks step (declarationLayers sig step lower)
 declarationLayers (MkFamilyDecl _ _ rs : sig) step lower =

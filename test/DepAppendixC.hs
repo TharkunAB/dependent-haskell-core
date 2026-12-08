@@ -19,6 +19,7 @@ import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
+import DHCore.Dep.Sig (lookupAlgInd)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..), SubstAt (..))
@@ -57,6 +58,7 @@ import DHCore.Dep.Typing (
     TypeRetKind (..),
     WfKind (..),
     WfKinds (..),
+    lookupAlgInd,
  )
 import DHCore.Dep.Untyped (U (..))
 import Data.Fin.Dependent (Fin (..))
@@ -413,7 +415,7 @@ testOpenEval =
                         (CHCon (Is Zero) (Is []) LHere)
                         (ECon Zero Zero [] [] [] [] [])
                         (VCon ReadyEnd)
-                        (TyCon LHere LHere KArgsNil SlotsNil) of
+                        (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) of
                         CFCon (CanonCon ReadyEnd) -> True
                 cfMatchOk =
                     case canonicalForms
@@ -729,7 +731,7 @@ testTelescopes =
                 (TVar Zero)
                 (TPro Zero Zero [] [])
                 v1
-                (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+                (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         v3 =
             teleVecSnocCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -758,9 +760,9 @@ testTelescopes =
                 (KCon LHere)
                 KMatchability
                 ( TCVPi
-                    (CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
-                    (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
-                    (KTm (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                    (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                    (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
+                    (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
                     (TCVCoer CRefl CRefl TCVNil)
                 )
         dInst =
@@ -882,7 +884,7 @@ testValueTypes =
                 []
                 (ECon Zero Zero [] [] [] [] [])
                 (BVCon ReadyEnd)
-                (TyCon LHere LHere KArgsNil SlotsNil) of
+                (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) of
                 VTData (Is d) (Is ts) _ -> d == Zero && ts == []
         vtMatchOk =
             case bareValueType
@@ -938,8 +940,8 @@ testValueTypes =
                             (RCoRefl (TCon Zero))
                             ws
                             lr
-                            (VTData (Is Zero) (Is []) LHere)
-                            (VTData (Is Zero) (Is []) LHere)
+                            (VTData (Is Zero) (Is []) (lookupAlgInd LHere))
+                            (VTData (Is Zero) (Is []) (lookupAlgInd LHere))
                             RCRefl of
                             SHData _ _ Refl ->
                                 case closedValueTyRepConsistent
@@ -1123,8 +1125,8 @@ testCongruence =
                 (ECon Zero Zero [] [] [] [] [])
                 (CoRefl (reflect (ECon Zero Zero [] [] [] [] [])))
                 (TPro Zero (Succ Zero) [] [TVar Zero])
-                (TyCon LHere LHere KArgsNil SlotsNil)
-                (TyCon LHere LHere KArgsNil SlotsNil)
+                (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
+                (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
                 CRefl
                 ltPro of
                 LiftedCo (Is eta) dco ->

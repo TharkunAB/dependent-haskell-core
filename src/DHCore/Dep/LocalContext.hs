@@ -6,6 +6,7 @@
 module DHCore.Dep.LocalContext where
 
 import DHCore.Dep.Context
+import DHCore.Dep.Prim (UnliftedRep (ZeroBitRep))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)
@@ -24,6 +25,8 @@ data WfEntry sig g en where
     NomEntry :: HasKind sig g a k1 -> HasKind sig g b k2 -> WfEntry sig g (ECoer a b)
     RepEntry :: HasKind sig g a KType -> HasKind sig g b KType -> WfEntry sig g (ECoerR a b)
     RepPrimEntry :: primRep p :~: primRep q -> WfEntry sig g (ECoerR (TPrim p) (TPrim q))
+    SizeOrdEntry :: IsSizeOrdPred p -> HasKind sig g p (KUnboxed ZeroBitRep) -> WfEntry sig g (ESizeOrd p)
+    SizeSubEntry :: HasKind sig g a KType -> HasKind sig g b KType -> WfEntry sig g (ESizeSub a b)
 
 -- | Each entry is checked against its tail.
 type WfCtx :: Sig -> List Entry -> Type
@@ -42,6 +45,8 @@ weakenWfEntry sig g (ETypeR a) (RelevantEntry ka) = RelevantEntry (runtimeWk sig
 weakenWfEntry sig g (ECoer a b) (NomEntry ka kb) = NomEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
 weakenWfEntry sig g (ECoerR a b) (RepEntry ka kb) = RepEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
 weakenWfEntry _ _ (ECoerR (TPrim _) (TPrim _)) (RepPrimEntry eq) = RepPrimEntry eq
+weakenWfEntry sig g (ESizeOrd p) (SizeOrdEntry isp kp) = SizeOrdEntry (isSizeOrdPredShift @Zero isp) (kindWk sig Zero g p InsZ kp)
+weakenWfEntry sig g (ESizeSub a b) (SizeSubEntry ka kb) = SizeSubEntry (kindWk sig Zero g a InsZ ka) (kindWk sig Zero g b InsZ kb)
 
 {- Note [Single-pass context lookup]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

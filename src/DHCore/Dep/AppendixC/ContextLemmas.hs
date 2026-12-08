@@ -29,7 +29,7 @@ import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), indexRuntime)
 import DHCore.Dep.Rel (rxKind)
 import DHCore.Dep.Subst (SubstAt (..), hitKE, hitOf, kindSubst, runtimeSubst, wfKindSubst)
 import DHCore.Dep.Syntax (Expr, RArg, Ty (..), cohEvidence (..))
-import DHCore.Dep.Typing (Entry (..), RuntimeType (..), Sig, WfKind (..), relCtx (..), shiftEntry (..), substEntry (..))
+import DHCore.Dep.Typing (Entry (..), RuntimeType (..), Sig, WfKind (..), isSizeOrdPredShift, isSizeOrdPredSubst, relCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -62,6 +62,8 @@ rxWfEntry r (RelevantEntry ka) = RelevantEntry (rxRuntime r ka)
 rxWfEntry r (NomEntry ka kb) = NomEntry (rxKind r ka) (rxKind r kb)
 rxWfEntry r (RepEntry ka kb) = RepEntry (rxKind r ka) (rxKind r kb)
 rxWfEntry _ (RepPrimEntry eq) = RepPrimEntry eq
+rxWfEntry r (SizeOrdEntry ord kp) = SizeOrdEntry ord (rxKind r kp)
+rxWfEntry r (SizeSubEntry ka kb) = SizeSubEntry (rxKind r ka) (rxKind r kb)
 
 -- | Lemma C.6 part 6: 'WfCtx' is preserved under arbitrary partial 'Relax'.
 rxWfCtx :: Relax g g' -> WfCtx sig g -> WfCtx sig g'
@@ -91,6 +93,10 @@ wfEntryWk sig c g (ETypeR a) ins (RelevantEntry ka) = RelevantEntry (runtimeWk s
 wfEntryWk sig c g (ECoer a b) ins (NomEntry ka kb) = NomEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 wfEntryWk sig c g (ECoerR a b) ins (RepEntry ka kb) = RepEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 wfEntryWk _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+wfEntryWk sig c g (ESizeOrd p) ins (SizeOrdEntry ord kp) =
+    SizeOrdEntry (isSizeOrdPredShift @c ord) (kindWk sig c g p ins kp)
+wfEntryWk sig c g (ESizeSub a b) ins (SizeSubEntry ka kb) =
+    SizeSubEntry (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 
 -- | Lemma C.10 part 6: 'WfCtx' weakens under an arbitrary 'Insert'.
 wfCtxWk ::
@@ -120,6 +126,10 @@ wfEntrySubst sig c g g' k0 e0 (ECoer a b) sub (NomEntry ka kb) =
 wfEntrySubst sig c g g' k0 e0 (ECoerR a b) sub (RepEntry ka kb) =
     RepEntry (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 wfEntrySubst _ _ _ _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
+wfEntrySubst sig c g g' k0 e0 (ESizeOrd p) sub (SizeOrdEntry ord kp) =
+    SizeOrdEntry (isSizeOrdPredSubst @c @(cohEvidence k0 e0) ord) (kindSubst sig c g g' k0 e0 p sub kp)
+wfEntrySubst sig c g g' k0 e0 (ESizeSub a b) sub (SizeSubEntry ka kb) =
+    SizeSubEntry (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 
 {- | Lemmas C.35 part 6 and C.36 part 6: 'WfCtx' is preserved under an
 arbitrary coherent substitution 'SubstAt' (covering type, term, retained,

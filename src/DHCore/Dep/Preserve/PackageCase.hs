@@ -32,7 +32,7 @@ openCaseAtWitness ::
         (arms :: List Expr) ->
     HasKind sig g w k ->
     HasType sig g field (instTy (tConApp d ts) w) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     KArgs sig (EType k : g) ts ks [] ->
     RuntimeType sig g r ->
     AltsOk sig (EType k : g) TMultMany arms cs ts (shiftTy Zero r) ->
@@ -69,7 +69,7 @@ openNestedAtWitness ::
     HasKind sig (EType k1 : g) (TExists f k2 (tConApp d ts)) KType ->
     HasKind sig g w k1 ->
     HasType sig g field (instTy (TExists f k2 (tConApp d ts)) w) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     KArgs sig (EType k2 : EType k1 : g) ts ks [] ->
     RuntimeType sig g r ->
     AltsOk sig (EType k2 : EType k1 : g) TMultMany arms cs ts (shiftTy Zero (shiftTy Zero r)) ->
@@ -115,7 +115,7 @@ openObserved ::
     HasKind sig g w k ->
     HasType sig g current (instTy (tConApp d ts) w) ->
     HasType sig g suspended (instTy (tConApp d ts) w) ->
-    Lookup sig d (MkDecl ks cs) ->
+    LookupAlg sig d ks cs ->
     KArgs sig (EType k : g) ts ks [] ->
     RuntimeType sig g r ->
     AltsOk sig (ETerm (tConApp d ts) : EType k : g) TMultMany arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->

@@ -104,6 +104,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescRArgs (..),
     toDescRCo (..),
     toDescRepl (..),
+    toDescSizeOrd (..),
+    toDescSizeSub (..),
     toDescTy (..),
     toDescTyInj,
     toDescTys (..),
@@ -114,12 +116,16 @@ import DHCore.Dep.Syntax.DescLaws (
     toIterSubstE,
     toIterSubstK,
     toIterSubstRCo,
+    toIterSubstSizeOrd,
+    toIterSubstSizeSub,
     toIterSubstTy,
     toShiftCo,
     toShiftE,
     toShiftK,
     toShiftRCo,
     toShiftRepl,
+    toShiftSizeOrd,
+    toShiftSizeSub,
     toShiftTy,
     toShiftTys,
     toSubstCo,
@@ -129,9 +135,13 @@ import DHCore.Dep.Syntax.DescLaws (
     toSubstParamsDE,
     toSubstParamsDK,
     toSubstParamsDRCo,
+    toSubstParamsDSizeOrd,
+    toSubstParamsDSizeSub,
     toSubstParamsDTy,
     toSubstParamsDTys,
     toSubstRCo,
+    toSubstSizeOrd,
+    toSubstSizeSub,
     toSubstTy,
     toSubstTys,
  )
@@ -202,6 +212,22 @@ shiftUnreflect _ TMultMany = Refl
 shiftUnreflect c (TMultMul p q) = case shiftUnreflect c p of
     Refl -> case shiftUnreflect c q of
         Refl -> Refl
+shiftUnreflect _ TSize = Refl
+shiftUnreflect _ TExtSize = Refl
+shiftUnreflect _ TSize0 = Refl
+shiftUnreflect c (TSizeUp i) = case shiftUnreflect c i of
+    Refl -> Refl
+shiftUnreflect c (TSizeMax i j) = case shiftUnreflect c i of
+    Refl -> case shiftUnreflect c j of
+        Refl -> Refl
+shiftUnreflect c (TSizeFin i) = case shiftUnreflect c i of
+    Refl -> Refl
+shiftUnreflect _ TSizeInfty = Refl
+shiftUnreflect _ (TSizeLt _ _ _) = Refl
+shiftUnreflect _ (TSizeLe _ _ _) = Refl
+shiftUnreflect _ (TSizeSub _ _) = Refl
+shiftUnreflect _ (TDelayed _ _ _) = Refl
+shiftUnreflect _ (TSizeArr _ _) = Refl
 shiftUnreflect _ (TPrim _) = Refl
 shiftUnreflect _ (THidden _) = Refl
 shiftUnreflect _ (TFam _ _) = Refl
@@ -259,6 +285,22 @@ substUnreflect _ _ _ TMultMany _ = Refl
 substUnreflect c k0 e0 (TMultMul p q) ur = case substUnreflect c k0 e0 p ur of
     Refl -> case substUnreflect c k0 e0 q ur of
         Refl -> Refl
+substUnreflect _ _ _ TSize _ = Refl
+substUnreflect _ _ _ TExtSize _ = Refl
+substUnreflect _ _ _ TSize0 _ = Refl
+substUnreflect c k0 e0 (TSizeUp i) ur = case substUnreflect c k0 e0 i ur of
+    Refl -> Refl
+substUnreflect c k0 e0 (TSizeMax i j) ur = case substUnreflect c k0 e0 i ur of
+    Refl -> case substUnreflect c k0 e0 j ur of
+        Refl -> Refl
+substUnreflect c k0 e0 (TSizeFin i) ur = case substUnreflect c k0 e0 i ur of
+    Refl -> Refl
+substUnreflect _ _ _ TSizeInfty _ = Refl
+substUnreflect _ _ _ (TSizeLt _ _ _) _ = Refl
+substUnreflect _ _ _ (TSizeLe _ _ _) _ = Refl
+substUnreflect _ _ _ (TSizeSub _ _) _ = Refl
+substUnreflect _ _ _ (TDelayed _ _ _) _ = Refl
+substUnreflect _ _ _ (TSizeArr _ _) _ = Refl
 substUnreflect _ _ _ (TPrim _) _ = Refl
 substUnreflect _ _ _ (THidden _) _ = Refl
 substUnreflect _ _ _ (TFam _ _) _ = Refl
@@ -418,6 +460,32 @@ shiftRCoVarBelowStep d c _ x True eq = case ltNatToLT x d eq of
 shiftRCoVarBelowStep d c ts x False _ = case shiftArgCoAt (addNat d c) ts x of
     Refl -> Refl
 
+-- | A shift above @d@ fixes 'sizeOrdVarBelow'.
+shiftSizeOrdVarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shiftSizeOrd (addNat d c) (sizeOrdVarBelow d x) :~: sizeOrdVarBelow d x
+shiftSizeOrdVarBelow d c x = shiftSizeOrdVarBelowStep d c x (ltNat x d) Refl
+
+shiftSizeOrdVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftSizeOrd (addNat d c) (sizeOrdVarBelowFlag b x) :~: sizeOrdVarBelowFlag b x
+shiftSizeOrdVarBelowStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+shiftSizeOrdVarBelowStep _ _ _ False _ = Refl
+
+-- | A shift above @d@ fixes 'sizeSubVarBelow'.
+shiftSizeSubVarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shiftSizeSub (addNat d c) (sizeSubVarBelow d x) :~: sizeSubVarBelow d x
+shiftSizeSubVarBelow d c x = shiftSizeSubVarBelowStep d c x (ltNat x d) Refl
+
+shiftSizeSubVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftSizeSub (addNat d c) (sizeSubVarBelowFlag b x) :~: sizeSubVarBelowFlag b x
+shiftSizeSubVarBelowStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+shiftSizeSubVarBelowStep _ _ _ False _ = Refl
+
 -- | Extract 'LTNat' from @ltNat x d :~: True@.
 ltNatToLT :: foreach (x :: Nat) (d :: Nat) -> ltNat x d :~: True -> LTNat x d
 ltNatToLT _ Zero eq = case eq of {}
@@ -517,6 +585,76 @@ substRCoVarBelowDecStep d _ _ x True False eq1 eq2 _ = case ltNatTrue x (Succ d)
     eqT -> case eqT of
         Refl -> case eq2 of {}
 
+-- | A substitution above @d@ fixes 'sizeOrdVarBelow'.
+substSizeOrdVarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> substSizeOrd (addNat d c) s (sizeOrdVarBelow d x) :~: sizeOrdVarBelow d x
+substSizeOrdVarBelow d c s x = substSizeOrdVarBelowStep d c s x (ltNat x d) Refl
+
+substSizeOrdVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substSizeOrd (addNat d c) s (sizeOrdVarBelowFlag b x) :~: sizeOrdVarBelowFlag b x
+substSizeOrdVarBelowStep d c _ x True eq = case ltNatToLT x d eq of
+    lt -> case thickLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+substSizeOrdVarBelowStep _ _ _ _ False _ = Refl
+
+-- | Substituting a 'cohRepl' at @d@ moves 'sizeOrdVarBelow' from @Succ d@ to @d@.
+substSizeOrdVarBelowDec ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->
+    substSizeOrd d (cohRepl (CoRefl unitBody) e0) (sizeOrdVarBelow (Succ d) x) :~: sizeOrdVarBelow d x
+substSizeOrdVarBelowDec d e0 x = substSizeOrdVarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl
+
+substSizeOrdVarBelowDecStep ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
+    ltNat x d :~: b1 ->
+    ltNat x (Succ d) :~: b2 ->
+    substSizeOrd d (cohRepl (CoRefl unitBody) e0) (sizeOrdVarBelowFlag b2 x) :~: sizeOrdVarBelowFlag b1 x
+substSizeOrdVarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
+    lt -> case thickLt d x lt of
+        Refl -> Refl
+substSizeOrdVarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of
+    Refl -> case thickEq x of
+        Refl -> Refl
+substSizeOrdVarBelowDecStep _ _ _ False False _ _ = Refl
+substSizeOrdVarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
+    eqT -> case eqT of
+        Refl -> case eq2 of {}
+
+-- | A substitution above @d@ fixes 'sizeSubVarBelow'.
+substSizeSubVarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> substSizeSub (addNat d c) s (sizeSubVarBelow d x) :~: sizeSubVarBelow d x
+substSizeSubVarBelow d c s x = substSizeSubVarBelowStep d c s x (ltNat x d) Refl
+
+substSizeSubVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substSizeSub (addNat d c) s (sizeSubVarBelowFlag b x) :~: sizeSubVarBelowFlag b x
+substSizeSubVarBelowStep d c _ x True eq = case ltNatToLT x d eq of
+    lt -> case thickLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+substSizeSubVarBelowStep _ _ _ _ False _ = Refl
+
+-- | Substituting a 'cohRepl' at @d@ moves 'sizeSubVarBelow' from @Succ d@ to @d@.
+substSizeSubVarBelowDec ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->
+    substSizeSub d (cohRepl (CoRefl unitBody) e0) (sizeSubVarBelow (Succ d) x) :~: sizeSubVarBelow d x
+substSizeSubVarBelowDec d e0 x = substSizeSubVarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl
+
+substSizeSubVarBelowDecStep ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
+    ltNat x d :~: b1 ->
+    ltNat x (Succ d) :~: b2 ->
+    substSizeSub d (cohRepl (CoRefl unitBody) e0) (sizeSubVarBelowFlag b2 x) :~: sizeSubVarBelowFlag b1 x
+substSizeSubVarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
+    lt -> case thickLt d x lt of
+        Refl -> Refl
+substSizeSubVarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of
+    Refl -> case thickEq x of
+        Refl -> Refl
+substSizeSubVarBelowDecStep _ _ _ False False _ _ = Refl
+substSizeSubVarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
+    eqT -> case eqT of
+        Refl -> case eq2 of {}
+
 -- | @x < d@ implies @ltNat x d = True@.
 ltNatTrue :: foreach (x :: Nat) (d :: Nat) -> LTNat x d -> ltNat x d :~: True
 ltNatTrue _ Zero lt = case lt of {}
@@ -585,6 +723,40 @@ rcoVarBelowShiftStep d c ts ts' x ins False eq = case dich (addNat d c) x of
             Refl -> case insertArgAt (addNat d c) ts ts' x ins of
                 Refl -> Refl
 
+-- | Shifting an index above @d@ does not affect 'sizeOrdVarBelow'.
+sizeOrdVarBelowShift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> sizeOrdVarBelow d (shiftVar (addNat d c) x) :~: sizeOrdVarBelow d x
+sizeOrdVarBelowShift d c x = sizeOrdVarBelowShiftStep d c x (ltNat x d) Refl
+
+sizeOrdVarBelowShiftStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    sizeOrdVarBelowFlag (ltNat (shiftVar (addNat d c) x) d) (shiftVar (addNat d c) x) :~: sizeOrdVarBelowFlag b x
+sizeOrdVarBelowShiftStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> case eq of Refl -> Refl
+sizeOrdVarBelowShiftStep d c x False eq = case dich (addNat d c) x of
+    DichGt lt -> case shiftVarLt (addNat d c) x lt of
+        Refl -> case eq of Refl -> Refl
+    DichLe ge -> case shiftVarGe (addNat d c) x ge of
+        Refl -> case ltNatGeFalse (Succ x) d (leSuccR (leTrans (leAddNat d c) ge)) of Refl -> Refl
+
+-- | Shifting an index above @d@ does not affect 'sizeSubVarBelow'.
+sizeSubVarBelowShift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> sizeSubVarBelow d (shiftVar (addNat d c) x) :~: sizeSubVarBelow d x
+sizeSubVarBelowShift d c x = sizeSubVarBelowShiftStep d c x (ltNat x d) Refl
+
+sizeSubVarBelowShiftStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    sizeSubVarBelowFlag (ltNat (shiftVar (addNat d c) x) d) (shiftVar (addNat d c) x) :~: sizeSubVarBelowFlag b x
+sizeSubVarBelowShiftStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> case eq of Refl -> Refl
+sizeSubVarBelowShiftStep d c x False eq = case dich (addNat d c) x of
+    DichGt lt -> case shiftVarLt (addNat d c) x lt of
+        Refl -> case eq of Refl -> Refl
+    DichLe ge -> case shiftVarGe (addNat d c) x ge of
+        Refl -> case ltNatGeFalse (Succ x) d (leSuccR (leTrans (leAddNat d c) ge)) of Refl -> Refl
+
 -- | @d <= x@ implies @ltNat x d = False@.
 ltNatGeFalse :: foreach (x :: Nat) (d :: Nat) -> LE d x -> ltNat x d :~: False
 ltNatGeFalse _ Zero _ = Refl
@@ -651,6 +823,52 @@ shiftRCoVarBelowLeStep c d le ts ts' x si False eq = case dich c x of
                 Refl -> case argCoShift c (argAt ts x) of
                     Refl -> Refl
 
+-- | Shifting at @c <= d@ commutes with 'sizeOrdVarBelow' while incrementing @d@.
+shiftSizeOrdVarBelowLe ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) ->
+    shiftSizeOrd c (sizeOrdVarBelow d x) :~: sizeOrdVarBelow (Succ d) (shiftVar c x)
+shiftSizeOrdVarBelowLe c d le x = shiftSizeOrdVarBelowLeStep c d le x (ltNat x d) Refl
+
+shiftSizeOrdVarBelowLeStep ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftSizeOrd c (sizeOrdVarBelowFlag b x) :~: sizeOrdVarBelowFlag (ltNat (shiftVar c x) (Succ d)) (shiftVar c x)
+shiftSizeOrdVarBelowLeStep c d le x True eq = case ltNatToLT x d eq of
+    lt -> case ltNatTrue (shiftVar c x) (Succ d) (shiftVarLtBound c d le x lt) of Refl -> Refl
+shiftSizeOrdVarBelowLeStep c d le x False eq = case dich c x of
+    DichGt lt -> case ltNatTrue x d (ltLeTrans lt le) of
+        eqT -> case eqT of
+            Refl -> case eq of {}
+    DichLe ge -> case shiftVarGe c x ge of
+        Refl -> case eq of Refl -> Refl
+
+-- | Shifting at @c <= d@ commutes with 'sizeSubVarBelow' while incrementing @d@.
+shiftSizeSubVarBelowLe ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) ->
+    shiftSizeSub c (sizeSubVarBelow d x) :~: sizeSubVarBelow (Succ d) (shiftVar c x)
+shiftSizeSubVarBelowLe c d le x = shiftSizeSubVarBelowLeStep c d le x (ltNat x d) Refl
+
+shiftSizeSubVarBelowLeStep ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftSizeSub c (sizeSubVarBelowFlag b x) :~: sizeSubVarBelowFlag (ltNat (shiftVar c x) (Succ d)) (shiftVar c x)
+shiftSizeSubVarBelowLeStep c d le x True eq = case ltNatToLT x d eq of
+    lt -> case ltNatTrue (shiftVar c x) (Succ d) (shiftVarLtBound c d le x lt) of Refl -> Refl
+shiftSizeSubVarBelowLeStep c d le x False eq = case dich c x of
+    DichGt lt -> case ltNatTrue x d (ltLeTrans lt le) of
+        eqT -> case eqT of
+            Refl -> case eq of {}
+    DichLe ge -> case shiftVarGe c x ge of
+        Refl -> case eq of Refl -> Refl
+
 shiftVarLtBound :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (x :: Nat) -> LTNat x d -> LTNat (shiftVar c x) (Succ d)
 shiftVarLtBound c _ _ x lt = case dich c x of
     DichGt ltc -> case shiftVarLt c x ltc of
@@ -683,6 +901,28 @@ rcoVarBelowIdemStep _ _ _ _ True eq = case eq of
     Refl -> Refl
 rcoVarBelowIdemStep d ts us x False _ = case substParamsArgCoAt d ts us x of
     Refl -> Refl
+
+-- | 'substParamsSizeOrdD' fixes 'sizeOrdVarBelow'.
+sizeOrdVarBelowIdem :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> substParamsSizeOrdD d ts (sizeOrdVarBelow d x) :~: sizeOrdVarBelow d x
+sizeOrdVarBelowIdem d ts x = sizeOrdVarBelowIdemStep d ts x (ltNat x d) Refl
+
+sizeOrdVarBelowIdemStep ::
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substParamsSizeOrdD d ts (sizeOrdVarBelowFlag b x) :~: sizeOrdVarBelowFlag b x
+sizeOrdVarBelowIdemStep _ _ _ True eq = case eq of Refl -> Refl
+sizeOrdVarBelowIdemStep _ _ _ False _ = Refl
+
+-- | 'substParamsSizeSubD' fixes 'sizeSubVarBelow'.
+sizeSubVarBelowIdem :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> substParamsSizeSubD d ts (sizeSubVarBelow d x) :~: sizeSubVarBelow d x
+sizeSubVarBelowIdem d ts x = sizeSubVarBelowIdemStep d ts x (ltNat x d) Refl
+
+sizeSubVarBelowIdemStep ::
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substParamsSizeSubD d ts (sizeSubVarBelowFlag b x) :~: sizeSubVarBelowFlag b x
+sizeSubVarBelowIdemStep _ _ _ True eq = case eq of Refl -> Refl
+sizeSubVarBelowIdemStep _ _ _ False _ = Refl
 
 -- | Insertion of one entry @u@ at position @c@ in a parameter environment.
 type InsertList :: Nat -> Arg -> List Arg -> List Arg -> Type
@@ -768,6 +1008,22 @@ substParamsUnreflectD _ _ TMultMany = Refl
 substParamsUnreflectD d ts (TMultMul p q) = case substParamsUnreflectD d ts p of
     Refl -> case substParamsUnreflectD d ts q of
         Refl -> Refl
+substParamsUnreflectD _ _ TSize = Refl
+substParamsUnreflectD _ _ TExtSize = Refl
+substParamsUnreflectD _ _ TSize0 = Refl
+substParamsUnreflectD d ts (TSizeUp i) = case substParamsUnreflectD d ts i of
+    Refl -> Refl
+substParamsUnreflectD d ts (TSizeMax i j) = case substParamsUnreflectD d ts i of
+    Refl -> case substParamsUnreflectD d ts j of
+        Refl -> Refl
+substParamsUnreflectD d ts (TSizeFin i) = case substParamsUnreflectD d ts i of
+    Refl -> Refl
+substParamsUnreflectD _ _ TSizeInfty = Refl
+substParamsUnreflectD _ _ (TSizeLt _ _ _) = Refl
+substParamsUnreflectD _ _ (TSizeLe _ _ _) = Refl
+substParamsUnreflectD _ _ (TSizeSub _ _) = Refl
+substParamsUnreflectD _ _ (TDelayed _ _ _) = Refl
+substParamsUnreflectD _ _ (TSizeArr _ _) = Refl
 substParamsUnreflectD _ _ (TPrim _) = Refl
 substParamsUnreflectD _ _ (THidden _) = Refl
 substParamsUnreflectD _ _ (TFam _ _) = Refl
@@ -985,6 +1241,98 @@ substParamsEqIterRCoVar (Succ d) ts (Succ y) lt =
             Refl -> case substParamsEqIterRCoVar d ts y (invLTSucc lt) of
                 Refl -> Refl
 
+-- | 'iterSubstSizeOrd' at @d@ keeps any @SOrdVar x@ with @x < d@.
+iterSubstSizeOrdVarBelow :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> LTNat x d -> iterSubstSizeOrd d ts (SOrdVar x) :~: SOrdVar x
+iterSubstSizeOrdVarBelow _ [] _ _ = Refl
+iterSubstSizeOrdVarBelow d (_ : ts) x lt = case iterSubstSizeOrdVarBelow (Succ d) ts x (ltSuccR lt) of
+    Refl -> case thickLt d x lt of Refl -> Refl
+
+-- | 'iterSubstSizeOrd' commutes with @shiftSizeOrd Zero@.
+iterSubstShiftSizeOrd ::
+    foreach (c :: Nat) (ts :: List Arg) (k :: SizeOrdEv) ->
+    iterSubstSizeOrd (Succ c) ts (shiftSizeOrd Zero k) :~: shiftSizeOrd Zero (iterSubstSizeOrd c ts k)
+iterSubstShiftSizeOrd _ [] _ = Refl
+iterSubstShiftSizeOrd c (u : ts) k = case iterSubstShiftSizeOrd (Succ c) ts k of
+    Refl -> case shiftSubstSizeOrd Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstSizeOrd (Succ c) ts k) of
+        Refl -> Refl
+
+-- | Shifting 'sizeOrdVarBelow' at @Zero@ under one bound variable.
+sizeOrdVarBelowShiftZero ::
+    foreach (d :: Nat) (y :: Nat) ->
+    sizeOrdVarBelow (Succ d) (Succ y) :~: shiftSizeOrd Zero (sizeOrdVarBelow d y)
+sizeOrdVarBelowShiftZero d y = sizeOrdVarBelowShiftZeroStep d y (ltNat y d) Refl
+
+sizeOrdVarBelowShiftZeroStep ::
+    foreach (d :: Nat) (y :: Nat) (b :: Bool) ->
+    ltNat y d :~: b ->
+    sizeOrdVarBelowFlag b (Succ y) :~: shiftSizeOrd Zero (sizeOrdVarBelowFlag b y)
+sizeOrdVarBelowShiftZeroStep _ _ True _ = Refl
+sizeOrdVarBelowShiftZeroStep _ _ False _ = Refl
+
+-- | Size-ordering variable case of 'substParamsEqIter'.
+substParamsEqIterSizeOrdVar ::
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    LTNat x (addNat d (lenArgs ts)) ->
+    sizeOrdVarBelow d x :~: iterSubstSizeOrd d ts (SOrdVar x)
+substParamsEqIterSizeOrdVar Zero [] _ lt = case lt of {}
+substParamsEqIterSizeOrdVar Zero (ArgTy _ : us) Zero _ = case iterSubstSizeOrdVarBelow (Succ Zero) us Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeOrdVar Zero (ArgCo _ : us) Zero _ = case iterSubstSizeOrdVarBelow (Succ Zero) us Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeOrdVar Zero (u : us) (Succ y) lt =
+    case iterSubstShiftSizeOrd Zero us (SOrdVar y) of
+        Refl -> case substShiftSizeOrd Zero (argRepl u) (iterSubstSizeOrd Zero us (SOrdVar y)) of
+            Refl -> substParamsEqIterSizeOrdVar Zero us y (invLTSucc lt)
+substParamsEqIterSizeOrdVar (Succ d) ts Zero _ = case iterSubstSizeOrdVarBelow (Succ d) ts Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeOrdVar (Succ d) ts (Succ y) lt =
+    case sizeOrdVarBelowShiftZero d y of
+        Refl -> case iterSubstShiftSizeOrd d ts (SOrdVar y) of
+            Refl -> case substParamsEqIterSizeOrdVar d ts y (invLTSucc lt) of Refl -> Refl
+
+-- | 'iterSubstSizeSub' at @d@ keeps any @SSubVar x@ with @x < d@.
+iterSubstSizeSubVarBelow :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> LTNat x d -> iterSubstSizeSub d ts (SSubVar x) :~: SSubVar x
+iterSubstSizeSubVarBelow _ [] _ _ = Refl
+iterSubstSizeSubVarBelow d (_ : ts) x lt = case iterSubstSizeSubVarBelow (Succ d) ts x (ltSuccR lt) of
+    Refl -> case thickLt d x lt of Refl -> Refl
+
+-- | 'iterSubstSizeSub' commutes with @shiftSizeSub Zero@.
+iterSubstShiftSizeSub ::
+    foreach (c :: Nat) (ts :: List Arg) (k :: SizeSubEv) ->
+    iterSubstSizeSub (Succ c) ts (shiftSizeSub Zero k) :~: shiftSizeSub Zero (iterSubstSizeSub c ts k)
+iterSubstShiftSizeSub _ [] _ = Refl
+iterSubstShiftSizeSub c (u : ts) k = case iterSubstShiftSizeSub (Succ c) ts k of
+    Refl -> case shiftSubstSizeSub Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstSizeSub (Succ c) ts k) of
+        Refl -> Refl
+
+-- | Shifting 'sizeSubVarBelow' at @Zero@ under one bound variable.
+sizeSubVarBelowShiftZero ::
+    foreach (d :: Nat) (y :: Nat) ->
+    sizeSubVarBelow (Succ d) (Succ y) :~: shiftSizeSub Zero (sizeSubVarBelow d y)
+sizeSubVarBelowShiftZero d y = sizeSubVarBelowShiftZeroStep d y (ltNat y d) Refl
+
+sizeSubVarBelowShiftZeroStep ::
+    foreach (d :: Nat) (y :: Nat) (b :: Bool) ->
+    ltNat y d :~: b ->
+    sizeSubVarBelowFlag b (Succ y) :~: shiftSizeSub Zero (sizeSubVarBelowFlag b y)
+sizeSubVarBelowShiftZeroStep _ _ True _ = Refl
+sizeSubVarBelowShiftZeroStep _ _ False _ = Refl
+
+-- | Size-subtyping variable case of 'substParamsEqIter'.
+substParamsEqIterSizeSubVar ::
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    LTNat x (addNat d (lenArgs ts)) ->
+    sizeSubVarBelow d x :~: iterSubstSizeSub d ts (SSubVar x)
+substParamsEqIterSizeSubVar Zero [] _ lt = case lt of {}
+substParamsEqIterSizeSubVar Zero (ArgTy _ : us) Zero _ = case iterSubstSizeSubVarBelow (Succ Zero) us Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeSubVar Zero (ArgCo _ : us) Zero _ = case iterSubstSizeSubVarBelow (Succ Zero) us Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeSubVar Zero (u : us) (Succ y) lt =
+    case iterSubstShiftSizeSub Zero us (SSubVar y) of
+        Refl -> case substShiftSizeSub Zero (argRepl u) (iterSubstSizeSub Zero us (SSubVar y)) of
+            Refl -> substParamsEqIterSizeSubVar Zero us y (invLTSucc lt)
+substParamsEqIterSizeSubVar (Succ d) ts Zero _ = case iterSubstSizeSubVarBelow (Succ d) ts Zero ltZeroSucc of Refl -> Refl
+substParamsEqIterSizeSubVar (Succ d) ts (Succ y) lt =
+    case sizeSubVarBelowShiftZero d y of
+        Refl -> case iterSubstShiftSizeSub d ts (SSubVar y) of
+            Refl -> case substParamsEqIterSizeSubVar d ts y (invLTSucc lt) of Refl -> Refl
+
 {- Note [Generic parameter commutation laws]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Each parameter-substitution commutation law ('shiftParamsD*', 'substParamsDU*',
@@ -1007,6 +1355,10 @@ shiftParamsVar4 VRCo d c ts x = case toShiftRCo (addNat d c) (rcoVarBelow d ts x
 shiftParamsVar4 VEx d c ts x = case toShiftE (addNat d c) (unreflect (argTy (argAt ts x))) of
     Refl -> case shiftUnreflect (addNat d c) (argTy (argAt ts x)) of
         Refl -> case shiftArgTyAt (addNat d c) ts x of Refl -> Refl
+shiftParamsVar4 VSizeOrd d c _ x = case toShiftSizeOrd (addNat d c) (sizeOrdVarBelow d x) of
+    Refl -> case shiftSizeOrdVarBelow d c x of Refl -> Refl
+shiftParamsVar4 VSizeSub d c _ x = case toShiftSizeSub (addNat d c) (sizeSubVarBelow d x) of
+    Refl -> case shiftSizeSubVarBelow d c x of Refl -> Refl
 
 shiftParamsTm4 ::
     foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: Tm4 SynTag) ->
@@ -1112,6 +1464,10 @@ substParamsDUVar4 VRCo d c k0 e0 _ ts x = case toSubstRCo (addNat d c) (cohEvide
 substParamsDUVar4 VEx d c k0 e0 ur ts x = case toSubstE (addNat d c) (cohEvidence k0 e0) (unreflect (argTy (argAt ts x))) of
     Refl -> case substUnreflect (addNat d c) k0 e0 (argTy (argAt ts x)) ur of
         Refl -> case substArgTyAt (addNat d c) (cohEvidence k0 e0) ts x of Refl -> Refl
+substParamsDUVar4 VSizeOrd d c k0 e0 _ _ x = case toSubstSizeOrd (addNat d c) (cohEvidence k0 e0) (sizeOrdVarBelow d x) of
+    Refl -> case substSizeOrdVarBelow d c (cohEvidence k0 e0) x of Refl -> Refl
+substParamsDUVar4 VSizeSub d c k0 e0 _ _ x = case toSubstSizeSub (addNat d c) (cohEvidence k0 e0) (sizeSubVarBelow d x) of
+    Refl -> case substSizeSubVarBelow d c (cohEvidence k0 e0) x of Refl -> Refl
 
 substParamsDUTm4 ::
     foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
@@ -1259,6 +1615,12 @@ substParamsInstVar4 VEx d e0 ur ts _ x =
     case toSubstE d (cohRepl (CoRefl unitBody) e0) (unreflect (argTy (argAt ts x))) of
         Refl -> case substUnreflect d (RANom (CoRefl unitBody)) e0 (argTy (argAt ts x)) ur of
             Refl -> case substArgTyAt d (cohRepl (CoRefl unitBody) e0) ts x of Refl -> Refl
+substParamsInstVar4 VSizeOrd d e0 _ _ _ x =
+    case toSubstSizeOrd d (cohRepl (CoRefl unitBody) e0) (sizeOrdVarBelow (Succ d) x) of
+        Refl -> case substSizeOrdVarBelowDec d e0 x of Refl -> Refl
+substParamsInstVar4 VSizeSub d e0 _ _ _ x =
+    case toSubstSizeSub d (cohRepl (CoRefl unitBody) e0) (sizeSubVarBelow (Succ d) x) of
+        Refl -> case substSizeSubVarBelowDec d e0 x of Refl -> Refl
 
 substParamsInstTm4 ::
     foreach (d :: Nat) (e0 :: Expr) ->
@@ -1341,6 +1703,8 @@ substParamsShiftVar4 VTy d c ts ts' x ins = case insertArgAt (addNat d c) ts ts'
 substParamsShiftVar4 VCo d c ts ts' x ins = case coVarBelowShift d c ts ts' x ins of Refl -> Refl
 substParamsShiftVar4 VRCo d c ts ts' x ins = case rcoVarBelowShift d c ts ts' x ins of Refl -> Refl
 substParamsShiftVar4 VEx d c ts ts' x ins = case insertArgAt (addNat d c) ts ts' x ins of Refl -> Refl
+substParamsShiftVar4 VSizeOrd d c _ _ x _ = case sizeOrdVarBelowShift d c x of Refl -> Refl
+substParamsShiftVar4 VSizeSub d c _ _ x _ = case sizeSubVarBelowShift d c x of Refl -> Refl
 
 substParamsShiftTm4 ::
     foreach (d :: Nat) (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) (t :: Tm4 SynTag) ->
@@ -1445,6 +1809,10 @@ substParamsShiftCompVar4 VEx c _ _ ts ts' x si = case shiftInsArgAt c ts ts' x s
     Refl -> case argTyShift c (argAt ts x) of
         Refl -> case shiftUnreflect c (argTy (argAt ts x)) of
             Refl -> case toShiftE c (unreflect (argTy (argAt ts x))) of Refl -> Refl
+substParamsShiftCompVar4 VSizeOrd c d le _ _ x _ = case shiftSizeOrdVarBelowLe c d le x of
+    Refl -> case toShiftSizeOrd c (sizeOrdVarBelow d x) of Refl -> Refl
+substParamsShiftCompVar4 VSizeSub c d le _ _ x _ = case shiftSizeSubVarBelowLe c d le x of
+    Refl -> case toShiftSizeSub c (sizeSubVarBelow d x) of Refl -> Refl
 
 substParamsShiftCompTm4 ::
     foreach (c :: Nat) (d :: Nat) ->
@@ -1560,6 +1928,10 @@ substParamsCompVar4 VRCo d ts us x = case toSubstParamsDRCo d ts (rcoVarBelow d 
 substParamsCompVar4 VEx d ts us x = case toSubstParamsDE d ts (unreflect (argTy (argAt us x))) of
     Refl -> case substParamsUnreflectD d ts (argTy (argAt us x)) of
         Refl -> case substParamsArgTyAt d ts us x of Refl -> Refl
+substParamsCompVar4 VSizeOrd d ts _ x = case toSubstParamsDSizeOrd d ts (sizeOrdVarBelow d x) of
+    Refl -> case sizeOrdVarBelowIdem d ts x of Refl -> Refl
+substParamsCompVar4 VSizeSub d ts _ x = case toSubstParamsDSizeSub d ts (sizeSubVarBelow d x) of
+    Refl -> case sizeSubVarBelowIdem d ts x of Refl -> Refl
 
 substParamsCompTm4 ::
     foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (t :: Tm4 SynTag) ->
@@ -1712,6 +2084,10 @@ substParamsEqIterVar4 VRCo d ts x _ lt = case toIterSubstRCo d ts (RCoVar x) of
     Refl -> case substParamsEqIterRCoVar d ts x lt of Refl -> Refl
 substParamsEqIterVar4 VEx d ts x _ lt = case toIterSubstE d ts (EVar x) of
     Refl -> case substParamsEqIterEVar d ts x lt of Refl -> Refl
+substParamsEqIterVar4 VSizeOrd d ts x _ lt = case toIterSubstSizeOrd d ts (SOrdVar x) of
+    Refl -> case substParamsEqIterSizeOrdVar d ts x lt of Refl -> Refl
+substParamsEqIterVar4 VSizeSub d ts x _ lt = case toIterSubstSizeSub d ts (SSubVar x) of
+    Refl -> case substParamsEqIterSizeSubVar d ts x lt of Refl -> Refl
 
 substParamsEqIterTm4 ::
     foreach (d :: Nat) (ts :: List Arg) (t :: Tm4 SynTag) ->
@@ -1765,6 +2141,8 @@ sboundedTm4 _ (SDVarTy i) = BVar4 (I.finiteBound i)
 sboundedTm4 _ (SDVarCo i) = BVar4 (I.finiteBound i)
 sboundedTm4 _ (SDVarRCo i) = BVar4 (I.finiteBound i)
 sboundedTm4 _ (SDVarE i) = BVar4 (I.finiteBound i)
+sboundedTm4 _ (SDVarSizeOrd i) = BVar4 (I.finiteBound i)
+sboundedTm4 _ (SDVarSizeSub i) = BVar4 (I.finiteBound i)
 sboundedTm4 n (SDCon _ args) = BCon4 (sboundedArgs4 n args)
 
 sboundedTms4 :: foreach (n :: Nat) (ts :: List (STm4 SynTag (I.Bounds n n))) -> BoundedTms4 n (forgetTms4 ts)

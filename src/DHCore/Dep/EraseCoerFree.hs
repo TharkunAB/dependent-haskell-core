@@ -25,7 +25,7 @@ import DHCore.Arith (LE (..), invNeqSucc, ltZeroSucc, neqShiftBelow, neqSucc, ne
 import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Erase (conArgsUOrd (..), eraseE (..), eraseEs (..), eraseKind (..), eraseTy (..), eraseTys (..))
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
-import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), LookupAlg (..), Sig, Slot (..), slotOrder (..))
 import DHCore.Dep.Syntax (Kind (..), Ty)
 import DHCore.Dep.Typing (
     AltsOk (..),
@@ -370,6 +370,24 @@ coerNoVarKind _ _ _ KMultOne = NVNode NVNil
 coerNoVarKind _ _ _ KMultMany = NVNode NVNil
 coerNoVarKind sig c ca (KMultMul kp kq) =
     NVNode (NVCons (NVNom (coerNoVarKind sig c ca kp)) (NVCons (NVNom (coerNoVarKind sig c ca kq)) NVNil))
+coerNoVarKind _ _ _ KSize = NVNode NVNil
+coerNoVarKind _ _ _ KExtSize = NVNode NVNil
+coerNoVarKind _ _ _ KSize0 = NVNode NVNil
+coerNoVarKind sig c ca (KSizeUp ki) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) NVNil)
+coerNoVarKind sig c ca (KSizeMax ki kj) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) (NVCons (NVNom (coerNoVarKind sig c ca kj)) NVNil))
+coerNoVarKind sig c ca (KSizeFin ki) = NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) NVNil)
+coerNoVarKind _ _ _ KSizeInfty = NVNode NVNil
+coerNoVarKind sig c ca (KSizeLt ki kj) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) (NVCons (NVNom (coerNoVarKind sig c ca kj)) NVNil))
+coerNoVarKind sig c ca (KSizeLe ki kj) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) (NVCons (NVNom (coerNoVarKind sig c ca kj)) NVNil))
+coerNoVarKind sig c ca (KSizeSub ka kb) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca ka)) (NVCons (NVNom (coerNoVarKind sig c ca kb)) NVNil))
+coerNoVarKind sig c ca (KDelayed ki kf) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca ki)) (NVCons (NVNom (coerNoVarKind sig c ca kf)) NVNil))
+coerNoVarKind sig c ca (KSizeArr kp kb) =
+    NVNode (NVCons (NVNom (coerNoVarKind sig c ca kp)) (NVCons (coerNoVarKind sig c ca kb) NVNil))
 coerNoVarKind sig c ca (KArr km kmp ka kb) =
     NVNode
         ( NVCons
@@ -438,6 +456,12 @@ coerNoVarTy _ _ _ TyMultOne = NVNode NVNil
 coerNoVarTy _ _ _ TyMultMany = NVNode NVNil
 coerNoVarTy sig c ca (TyMultMul dp dq) =
     NVNode (NVCons (NVNom (coerNoVarTy sig c ca dp)) (NVCons (NVNom (coerNoVarTy sig c ca dq)) NVNil))
+coerNoVarTy _ _ _ TySize0 = NVNode NVNil
+coerNoVarTy sig c ca (TySizeUp di) = NVNode (NVCons (NVNom (coerNoVarTy sig c ca di)) NVNil)
+coerNoVarTy sig c ca (TySizeMax di dj) =
+    NVNode (NVCons (NVNom (coerNoVarTy sig c ca di)) (NVCons (NVNom (coerNoVarTy sig c ca dj)) NVNil))
+coerNoVarTy sig c ca (TySizeFin di) = NVNode (NVCons (NVNom (coerNoVarTy sig c ca di)) NVNil)
+coerNoVarTy _ _ _ TySizeInfty = NVNode NVNil
 coerNoVarTy _ _ _ TyLit = NVLit
 coerNoVarTy sig c ca (TyLam _ _ de _) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy sig c ca (TyLamR _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
@@ -495,9 +519,14 @@ coerNoVarTy sig c ca (TyCast de _ _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCastRPrim de _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCastR de _ _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TySubMult de _) = coerNoVarTy sig c ca de
-coerNoVarTy sig c ca (TyCon ld lc _ dslots) = case lookupVal sig ld of
-    Is (MkDecl _ cs) -> case lookupVal cs lc of
-        Is (MkCon slots) -> NVCon (coerNoVarSlots sig c slots ca dslots)
+coerNoVarTy sig c ca (TyCon (LookupAlg ld alg) lc _ dslots) = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of
+            MkDecl _ cs -> case lookupVal cs lc of
+                Is (MkCon slots) -> NVCon (coerNoVarSlots sig c slots ca dslots)
+        AlgCo -> case decl of
+            MkCoDecl _ cs -> case lookupVal cs lc of
+                Is (MkCon slots) -> NVCon (coerNoVarSlots sig c slots ca dslots)
 coerNoVarTy sig c ca (TyCaseMatch de _ dm du) =
     NVCase (coerNoVarTy sig c ca de) (NVCons (coerNoVarTy sig c ca dm) (NVCons (coerNoVarTy sig c ca du) NVNil))
 coerNoVarTy sig c ca (TyCaseLit de _ _ dbs ddef) =
@@ -510,6 +539,13 @@ coerNoVarTy sig c ca (TyCaseR _ de _ _ _ _ _ dalts) = NVCaseR (coerNoVarTy sig c
 coerNoVarTy sig c ca (TyLet _ _ da db _ _) = NVApp (NVLam (coerNoVarTy sig (Succ c) (CAThere ca) db)) (coerNoVarTy sig c ca da)
 coerNoVarTy sig c ca (TyFix _ de) = NVFix (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy _ _ _ (TyAbsurd _ _ _) = NVNode NVNil
+coerNoVarTy sig c ca (TySizeOrdLam _ _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
+coerNoVarTy sig c ca (TySizeSubLam _ _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
+coerNoVarTy sig c ca (TySizeOrdApp df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
+coerNoVarTy sig c ca (TySizeSubApp df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
+coerNoVarTy sig c ca (TyDelay _ _ dbody) = coerNoVarTy sig c ca dbody
+coerNoVarTy sig c ca (TyForce dd kj _) = NVApp (NVApp (coerNoVarTy sig c ca dd) (coerNoVarKind sig c ca kj)) (noVarBullet c)
+coerNoVarTy sig c ca (TyCoerceSize de _) = coerNoVarTy sig c ca de
 
 -- | 'coerNoVarKind' and 'coerNoVarTy' on constructor telescope arguments.
 coerNoVarSlots ::
@@ -528,6 +564,7 @@ coerNoVarSlots sig c (SEq _ : slots) ca (SlotsEq _ rest) = NVCons (noVarBullet c
 coerNoVarSlots sig c (SEqR _ : slots) ca (SlotsEqR _ rest) = NVCons (noVarBullet c) (coerNoVarSlots sig c slots ca rest)
 coerNoVarSlots sig c (SPrimField _ : slots) ca (SlotsPrim de rest) =
     NVCons (NVLam (noVarShift Zero c LEZero (coerNoVarTy sig c ca de))) (coerNoVarSlots sig c slots ca rest)
+coerNoVarSlots sig c (SSizeOrd _ _ _ _ : slots) ca (SlotsSizeOrd _ rest) = NVCons (noVarBullet c) (coerNoVarSlots sig c slots ca rest)
 coerNoVarSlots sig c (SField _ _ : slots) ca (SlotsField de rest) = NVCons (coerNoVarTy sig c ca de) (coerNoVarSlots sig c slots ca rest)
 
 -- | 'coerNoVarTy' on ordinary case alternatives.

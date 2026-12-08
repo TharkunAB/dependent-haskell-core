@@ -28,10 +28,10 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Desc (freshTm4Size, freshTms4Size)
 import DHCore.Dep.Family.Match
 import DHCore.Dep.Family.Select (SelectedAt (..))
-import DHCore.Dep.Fresh (FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
+import DHCore.Dep.Fresh (FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSizeOrd (..), FreshSizeSub (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
-import DHCore.Dep.Sig (FieldsOf (..), MultProd (..))
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
+import DHCore.Dep.Sig (AlgDecl (..), FieldsOf (..), LookupAlg (..), MultProd (..))
+import DHCore.Dep.Step (CastRValue (..), DelayValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Expr (ELit))
 import DHCore.Dep.Typing
@@ -51,6 +51,11 @@ derivSize TyMatch = 1
 derivSize TyMultOne = 1
 derivSize TyMultMany = 1
 derivSize (TyMultMul dp dq) = 1 + derivSize dp + derivSize dq
+derivSize TySize0 = 1
+derivSize (TySizeUp di) = 1 + derivSize di
+derivSize (TySizeMax di dj) = 1 + derivSize di + derivSize dj
+derivSize (TySizeFin di) = 1 + derivSize di
+derivSize TySizeInfty = 1
 derivSize (TyVar l) = 1 + entrySize l
 derivSize (TyVarR l) = 1 + entrySize l
 derivSize (TyVarTR l) = 1 + entrySize l
@@ -66,10 +71,10 @@ derivSize (TyCoLamR k1 k2 kb db) = 1 + kindSize k1 + kindSize k2 + kindSize kb +
 derivSize (TyPack ks kw de) = 1 + kindSize ks + kindSize kw + derivSize de
 derivSize (TyUnpack kmp trk k p b) = kindSize kmp + trkSize trk + 1 + kindSize k + derivSize p + derivSize b
 derivSize (TyPrivateField trk k orig cur tr) = trkSize trk + 1 + kindSize k + derivSize orig + derivSize cur + traceSize tr
-derivSize (TyObservedCase _ _ k p q tr l ka kr arms) = 1 + kindSize k + derivSize p + derivSize q + traceSize tr + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
+derivSize (TyObservedCase _ _ k p q tr l ka kr arms) = 1 + kindSize k + derivSize p + derivSize q + traceSize tr + lookupAlgSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
 derivSize (TyObservedField obs q z tr) = 1 + observationSize obs + derivSize q + derivSize z + traceSize tr
-derivSize (TyUnpackNested _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
-derivSize (TyUnpackCase _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
+derivSize (TyUnpackNested _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupAlgSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
+derivSize (TyUnpackCase _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupAlgSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
 derivSize (TyUnpackPack kmp _ dp db) = 1 + kindSize kmp + derivSize dp + derivSize db
 derivSize (TyCoApp df dco) = 1 + derivSize df + coSize dco
 derivSize (TyCoAppR df dco) = 1 + derivSize df + rcoSize dco
@@ -78,15 +83,22 @@ derivSize (TyCast de dco kt) = 1 + derivSize de + coSize dco + kindSize kt
 derivSize (TyCastRPrim de d) = 1 + derivSize de + rcoSize d
 derivSize (TyCastR de drco kt) = 1 + derivSize de + rcoSize drco + kindSize kt
 derivSize (TySubMult de dsc) = 1 + derivSize de + subMultSize dsc
-derivSize (TyCon ld lc ka ok) = 1 + lookupSize ld + lookupSize lc + kargsSize ka + slotsOkSize ok
+derivSize (TyCon ld lc ka ok) = 1 + lookupAlgSize ld + lookupSize lc + kargsSize ka + slotsOkSize ok
 derivSize (TyCaseMatch de kr dm du) = 1 + derivSize de + runtimeTypeSize kr + derivSize dm + derivSize du
 derivSize (TyCaseLit de result Refl ds df) = 1 + derivSize de + runtimeTypeSize result + litBranchesSize ds + derivSize df
-derivSize (TyCase kq de ld ka kr ok) = 1 + kindSize kq + derivSize de + lookupSize ld + kargsSize ka + runtimeTypeSize kr + altsOkSize ok
+derivSize (TyCase kq de ld ka kr ok) = 1 + kindSize kq + derivSize de + lookupAlgSize ld + kargsSize ka + runtimeTypeSize kr + altsOkSize ok
 derivSize (TyCaseR kq de ki dco ld ka kr ok) =
-    1 + kindSize kq + derivSize de + kindSize ki + coSize dco + lookupSize ld + kargsSize ka + kindSize kr + altsROkSize ok
+    1 + kindSize kq + derivSize de + kindSize ki + coSize dco + lookupAlgSize ld + kargsSize ka + kindSize kr + altsROkSize ok
 derivSize (TyLet kmp ka de db fr li) = 1 + kindSize kmp + kindSize ka + derivSize de + derivSize db + freshTySize fr + letIndexSize li
 derivSize (TyFix ka de) = 1 + kindSize ka + derivSize de
 derivSize (TyAbsurd dco ap kr) = 1 + coSize dco + apartSize ap + kindSize kr
+derivSize (TySizeOrdLam isp kp _ kr de) = 1 + isSizeOrdPredSize isp + kindSize kp + kindSize kr + derivSize de
+derivSize (TySizeSubLam ka kb _ kr de) = 1 + kindSize ka + kindSize kb + kindSize kr + derivSize de
+derivSize (TySizeOrdApp df dev) = 1 + derivSize df + sizeOrdSize dev
+derivSize (TySizeSubApp df dsc) = 1 + derivSize df + sizeSubSize dsc
+derivSize (TyDelay ki kf dbody) = 1 + kindSize ki + kindSize kf + derivSize dbody
+derivSize (TyForce dd kj dev) = 1 + derivSize dd + kindSize kj + sizeOrdSize dev
+derivSize (TyCoerceSize de dsc) = 1 + derivSize de + sizeSubSize dsc
 
 -- | Force a signature well-formedness derivation.
 wfSigSize :: WfSig sig -> Int
@@ -95,6 +107,7 @@ wfSigSize = wfDeclsSize
 wfDeclsSize :: WfDecls sig ds -> Int
 wfDeclsSize WfDeclsNil = 1
 wfDeclsSize (WfDeclsCons wks cs ds) = 1 + wfKindsSize wks + wfConsSize cs + wfDeclsSize ds
+wfDeclsSize (WfDeclsCoCons wks cs ds) = 1 + wfKindsSize wks + wfConsSize cs + wfDeclsSize ds
 wfDeclsSize (WfDeclsFamily wk Refl wr ds) = 1 + wfKindsSize wk + wfRulesSize wr + wfDeclsSize ds
 wfDeclsSize (WfDeclsNew nw ds) = 1 + wfNewSize nw + wfDeclsSize ds
 
@@ -118,6 +131,7 @@ wfSlotsSize (WfSlotsEx wk sc rest) = 1 + wfKindSize wk + scopedKSize sc + wfSlot
 wfSlotsSize (WfSlotsEq kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + scopedTySize fl + scopedTySize fr + wfSlotsSize rest
 wfSlotsSize (WfSlotsEqR kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + scopedTySize fl + scopedTySize fr + wfSlotsSize rest
 wfSlotsSize (WfSlotsPrim rest) = 1 + wfSlotsSize rest
+wfSlotsSize (WfSlotsSizeOrd kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + scopedTySize fl + scopedTySize fr + wfSlotsSize rest
 wfSlotsSize (WfSlotsField kmp scmp kf sc rest) = 1 + kindSize kmp + scopedTySize scmp + kindSize kf + scopedTySize sc + wfSlotsSize rest
 
 -- | Force a kinding derivation.
@@ -139,6 +153,18 @@ kindSize KMultiplicity = 1
 kindSize KMultOne = 1
 kindSize KMultMany = 1
 kindSize (KMultMul kp kq) = 1 + kindSize kp + kindSize kq
+kindSize KSize = 1
+kindSize KExtSize = 1
+kindSize KSize0 = 1
+kindSize (KSizeUp ki) = 1 + kindSize ki
+kindSize (KSizeMax ki kj) = 1 + kindSize ki + kindSize kj
+kindSize (KSizeFin ki) = 1 + kindSize ki
+kindSize KSizeInfty = 1
+kindSize (KSizeLt ki kj) = 1 + kindSize ki + kindSize kj
+kindSize (KSizeLe ki kj) = 1 + kindSize ki + kindSize kj
+kindSize (KSizeSub ka kb) = 1 + kindSize ka + kindSize kb
+kindSize (KDelayed ki kf) = 1 + kindSize ki + kindSize kf
+kindSize (KSizeArr kp kb) = 1 + kindSize kp + kindSize kb
 kindSize (KArr km kmp a b) = 1 + kindSize km + kindSize kmp + kindSize a + kindSize b
 kindSize (KAll km wk b) = 1 + kindSize km + wfKindSize wk + kindSize b
 kindSize (KExists wk b) = 1 + wfKindSize wk + kindSize b
@@ -153,7 +179,7 @@ kindSize (KArrPrim km kmp ka) = 1 + kindSize km + kindSize kmp + kindSize ka
 kindSize (KApp hf ha trk) = 1 + kindSize hf + kindSize ha + trkSize trk
 kindSize (KCApp hf dco trk) = 1 + kindSize hf + coSize dco + trkSize trk
 kindSize (KCast shk ht hk) = 1 + sameHigherKindSize shk + kindSize ht + kcoSize hk
-kindSize (KPro ld ka lc fo kf) = 1 + lookupSize ld + kargsSize ka + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
+kindSize (KPro ld ka lc fo kf) = 1 + lookupAlgSize ld + kargsSize ka + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
 kindSize (KTm de Refl) = 1 + derivSize de
 
 trkSize :: TypeRetKind k -> Int
@@ -230,7 +256,7 @@ coSize (CCoInst d d1 d2) = 1 + coSize d + coSize d1 + coSize d2
 coSize (CGReflFun kt) = 1 + kindSize kt
 coSize (CGRefl kt d) = 1 + kindSize kt + coSize d
 coSize (CFieldR dr Refl Refl ld lc Refl sa ok Refl Refl) =
-    1 + rcoSize dr + lookupSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
+    1 + rcoSize dr + lookupAlgSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
 coSize (CCoArrL dr) = 1 + rcoSize dr
 coSize (CCoArrR dr) = 1 + rcoSize dr
 coSize (CKindDom dk) = 1 + kcoSize dk
@@ -248,6 +274,26 @@ coSize (CLet kmp da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) =
     1 + kindSize kmp + coSize da + kindSize ka1 + kindSize ka2 + coSize de + derivSize dv1 + derivSize dv2 + coSize db + derivSize du1 + freshTySize fr1 + letIndexSize li1 + derivSize du2 + freshTySize fr2 + letIndexSize li2
 coSize (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
     1 + coSize dr + kindSize kr1 + kindSize kr2 + coSize d1 + apartSize ap1 + coSize d2 + apartSize ap2
+coSize (CSizeUp d) = 1 + coSize d
+coSize (CSizeUpDom d) = 1 + coSize d
+coSize (CSizeMax d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeFin d) = 1 + coSize d
+coSize (CSizeFinDom d) = 1 + coSize d
+coSize (CSizeLt d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeLe d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeOrdLtL d) = 1 + coSize d
+coSize (CSizeOrdLtR d) = 1 + coSize d
+coSize (CSizeOrdLeL d) = 1 + coSize d
+coSize (CSizeOrdLeR d) = 1 + coSize d
+coSize (CSizeSub d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeSubL d) = 1 + coSize d
+coSize (CSizeSubR d) = 1 + coSize d
+coSize (CDelayed d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CDelayedSize d) = 1 + rcoSize d
+coSize (CDelayedFn d) = 1 + rcoSize d
+coSize (CSizeArr d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CSizeArrDom d) = 1 + rcoSize d
+coSize (CSizeArrCod d) = 1 + coSize d
 
 coArgsSize :: CoArgs sig g kos ts1 ts2 -> Int
 coArgsSize CoArgsNil = 1
@@ -287,7 +333,9 @@ rcoSize (RCInstR d de) = 1 + rcoSize d + derivSize de
 rcoSize (RCCoInst d dco) = 1 + rcoSize d + coSize dco
 rcoSize (RCCoInstR d dco) = 1 + rcoSize d + rcoSize dco
 rcoSize (RCField dr Refl Refl ld lc Refl sa ok Refl Refl) =
-    1 + rcoSize dr + lookupSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
+    1 + rcoSize dr + lookupAlgSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
+rcoSize (RCSizeArr c1 r2) = 1 + coSize c1 + rcoSize r2
+rcoSize (RCSizeArrCod r) = 1 + rcoSize r
 
 rcoArgsSize :: RCoArgs sig g rargs rs ts1 ts2 -> Int
 rcoArgsSize RCoArgsNil = 1
@@ -302,6 +350,51 @@ slotsOkSize (SlotsEq c rest) = 1 + coSize c + slotsOkSize rest
 slotsOkSize (SlotsEqR c rest) = 1 + rcoSize c + slotsOkSize rest
 slotsOkSize (SlotsField d rest) = 1 + derivSize d + slotsOkSize rest
 slotsOkSize (SlotsPrim d rest) = 1 + derivSize d + slotsOkSize rest
+slotsOkSize (SlotsSizeOrd d rest) = 1 + sizeOrdSize d + slotsOkSize rest
+
+isSizeOrdPredSize :: IsSizeOrdPred p -> Int
+isSizeOrdPredSize ISOPLt = 1
+isSizeOrdPredSize ISOPLe = 1
+
+sizeOrdSize :: SizeOrdHas sig g ev p -> Int
+sizeOrdSize (SO_Var l) = 1 + entrySize l
+sizeOrdSize (SO_CastLt d c1 c2 k1 k2) = 1 + sizeOrdSize d + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
+sizeOrdSize (SO_CastLe d c1 c2 k1 k2) = 1 + sizeOrdSize d + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
+sizeOrdSize (SO_ReflLe k) = 1 + kindSize k
+sizeOrdSize (SO_ZeroLe k) = 1 + kindSize k
+sizeOrdSize (SO_UpLt k) = 1 + kindSize k
+sizeOrdSize (SO_TransLe d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_TransLt d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_TransLtLe d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_TransLeLt d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_LtToLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_UpMonoLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_UpMonoLt d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_LtUp d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_UpLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_MaxL k1 k2) = 1 + kindSize k1 + kindSize k2
+sizeOrdSize (SO_MaxR k1 k2) = 1 + kindSize k1 + kindSize k2
+sizeOrdSize (SO_MaxLubLe d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_MaxLubLt d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+sizeOrdSize (SO_FinInf k) = 1 + kindSize k
+sizeOrdSize (SO_LeInf k) = 1 + kindSize k
+sizeOrdSize (SO_ExtZeroLe k) = 1 + kindSize k
+sizeOrdSize (SO_FinMonoLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_FinUnpackLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_FinLt d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_FinUnpackLt d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_ExtLtToLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_ExtUpLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_ExtLtToUpLe d) = 1 + sizeOrdSize d
+sizeOrdSize (SO_ExtMaxLubLe d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
+
+sizeSubSize :: SizeSubHas sig g sc a b -> Int
+sizeSubSize (SSubVarEv l) = 1 + entrySize l
+sizeSubSize (SSubCast d c ka1 ka2 kb2) = 1 + sizeSubSize d + coSize c + kindSize ka1 + kindSize ka2 + kindSize kb2
+sizeSubSize (SSubRefl ka) = 1 + kindSize ka
+sizeSubSize (SSubTrans d1 d2) = 1 + sizeSubSize d1 + sizeSubSize d2
+sizeSubSize (SSubFun km kmp ka1 ka2 kb1 kb2 d1 d2) = 1 + kindSize km + kindSize kmp + kindSize ka1 + kindSize ka2 + kindSize kb1 + kindSize kb2 + sizeSubSize d1 + sizeSubSize d2
+sizeSubSize (SSubDelay ki kk kf kh dle dpw) = 1 + kindSize ki + kindSize kk + kindSize kf + kindSize kh + sizeOrdSize dle + sizeSubSize dpw
 
 -- | Force a directed sub-multiplicity coercion derivation.
 subMultSize :: SubMultHas sig g sc t1 t2 -> Int
@@ -325,6 +418,7 @@ slotMultsSize (SlotMultsEx rest) = 1 + slotMultsSize rest
 slotMultsSize (SlotMultsEq rest) = 1 + slotMultsSize rest
 slotMultsSize (SlotMultsEqR rest) = 1 + slotMultsSize rest
 slotMultsSize (SlotMultsPrim rest) = 1 + slotMultsSize rest
+slotMultsSize (SlotMultsSizeOrd rest) = 1 + slotMultsSize rest
 slotMultsSize (SlotMultsField mp rest) = 1 + multProdSize mp + slotMultsSize rest
 
 fieldMultsSize :: FieldMultsOk q mpis env pis -> Int
@@ -349,6 +443,7 @@ wfKindSize (WfKCoFun k1 k2 w2 trk) = 1 + kindSize k1 + kindSize k2 + wfKindSize 
 rolesOkSize :: RolesOk sig rt ds rts -> Int
 rolesOkSize RolesNil = 1
 rolesOkSize (RolesDecl rks rc rest) = 1 + roleKindsSize rks + roleConsSize rc + rolesOkSize rest
+rolesOkSize (RolesCoDecl rks rc rest) = 1 + roleKindsSize rks + roleConsSize rc + rolesOkSize rest
 rolesOkSize (RolesFamily rest) = 1 + rolesOkSize rest
 rolesOkSize (RolesNew rks rty rest) = 1 + roleKindsSize rks + roleTySize rty + rolesOkSize rest
 
@@ -366,6 +461,7 @@ roleSlotsSize (RSEx rk rest) = 1 + roleKindSize rk + roleSlotsSize rest
 roleSlotsSize (RSEq r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsSize rest
 roleSlotsSize (RSEqR r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsSize rest
 roleSlotsSize (RSPrim rest) = 1 + roleSlotsSize rest
+roleSlotsSize (RSSizeOrd r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsSize rest
 roleSlotsSize (RSField rmp rf rest) = 1 + roleTySize rmp + roleTySize rf + roleSlotsSize rest
 
 roleKindSize :: RoleKind rt rs k -> Int
@@ -382,6 +478,18 @@ roleTySize RTMultiplicity = 1
 roleTySize RTMultOne = 1
 roleTySize RTMultMany = 1
 roleTySize (RTMultMul p q) = 1 + roleTySize p + roleTySize q
+roleTySize RTSize = 1
+roleTySize RTExtSize = 1
+roleTySize RTSize0 = 1
+roleTySize (RTSizeUp i) = 1 + roleTySize i
+roleTySize (RTSizeMax i j) = 1 + roleTySize i + roleTySize j
+roleTySize (RTSizeFin i) = 1 + roleTySize i
+roleTySize RTSizeInfty = 1
+roleTySize (RTSizeLt i j) = 1 + roleTySize i + roleTySize j
+roleTySize (RTSizeLe i j) = 1 + roleTySize i + roleTySize j
+roleTySize (RTSizeSub a b) = 1 + roleTySize a + roleTySize b
+roleTySize (RTDelayed i f) = 1 + roleTySize i + roleTySize f
+roleTySize (RTSizeArr p b) = 1 + roleTySize p + roleTySize b
 roleTySize (RTVar l ge) = 1 + lookupSize l + roleGeSize ge
 roleTySize (RTArr km kmp a b) = 1 + roleTySize km + roleTySize kmp + roleTySize a + roleTySize b
 roleTySize (RTAll km rk b) = 1 + roleTySize km + roleKindSize rk + roleTySize b
@@ -405,6 +513,11 @@ roleExprSize REMatch = 1
 roleExprSize REMultOne = 1
 roleExprSize REMultMany = 1
 roleExprSize (REMultMul p q) = 1 + roleExprSize p + roleExprSize q
+roleExprSize RESize0 = 1
+roleExprSize (RESizeUp i) = 1 + roleExprSize i
+roleExprSize (RESizeMax i j) = 1 + roleExprSize i + roleExprSize j
+roleExprSize (RESizeFin i) = 1 + roleExprSize i
+roleExprSize RESizeInfty = 1
 roleExprSize (REVar l ge) = 1 + lookupSize l + roleGeSize ge
 roleExprSize (RELam b) = 1 + roleExprSize b
 roleExprSize (RELamR b) = 1 + roleExprSize b
@@ -436,6 +549,13 @@ roleExprSize (REFix e) = 1 + roleExprSize e
 roleExprSize (RETy t) = 1 + roleTySize t
 roleExprSize REAbsurd = 1
 roleExprSize RELit = 1
+roleExprSize (RESizeOrdLam b) = 1 + roleExprSize b
+roleExprSize (RESizeSubLam b) = 1 + roleExprSize b
+roleExprSize (RESizeOrdApp f) = 1 + roleExprSize f
+roleExprSize (RESizeSubApp f) = 1 + roleExprSize f
+roleExprSize (REDelay b) = 1 + roleExprSize b
+roleExprSize (REForce j d) = 1 + roleTySize j + roleExprSize d
+roleExprSize (RECoerceSize e) = 1 + roleExprSize e
 
 roleExprsSize :: RoleExprs rt rs es -> Int
 roleExprsSize REsNil = 1
@@ -490,13 +610,20 @@ stepSize SCastMatch = 1
 stepSize SCastMultOne = 1
 stepSize SCastMultMany = 1
 stepSize SCastMultMul = 1
+stepSize SCastSize0 = 1
+stepSize SCastSizeUp = 1
+stepSize SCastSizeMax = 1
+stepSize SCastSizeFin = 1
+stepSize SCastSizeInfty = 1
 stepSize SCastLit = 1
 stepSize (SCastPack v) = 1 + valueSize v
 stepSize (SCastSubMult Refl v) = 1 + valueSize v
+stepSize SCastDelay = 1
+stepSize (SCastCoerceSize Refl v) = 1 + valueSize v
 stepSize (SCastCong Refl st) = 1 + stepSize st
 stepSize (SCastLam lv) = 1 + lamValSize lv
 stepSize (SCastCon ready dc Refl) = 1 + readySize ready + coSize dc
-stepSize (SPush ld lc ready dc Refl) = 1 + lookupSize ld + lookupSize lc + readySize ready + coSize dc
+stepSize (SPush ld lc ready dc Refl) = 1 + lookupAlgSize ld + lookupSize lc + readySize ready + coSize dc
 stepSize SCastTrans = 1
 stepSize SCastNomR = 1
 stepSize (SCastRCong Refl st) = 1 + stepSize st
@@ -506,6 +633,7 @@ stepSize (SPushRCon ready dr Refl) = 1 + readySize ready + rcoSize dr
 stepSize SPushRApp = 1
 stepSize SPushRAppR = 1
 stepSize (SPushRAppSM fsm v) = 1 + funSubMultSize fsm + valueSize v
+stepSize (SPushRAppCS v) = 1 + valueSize v
 stepSize (SPushRTApp dr) = 1 + rcoSize dr
 stepSize (SPushRTAppK dr) = 1 + rcoSize dr
 stepSize (SPushRTAppArr shk dr) = 1 + sameHigherKindSize shk + rcoSize dr
@@ -552,6 +680,26 @@ stepSize (SNestedCast v tags) = 1 + valueSize v + sameKindTagSize tags
 stepSize (SOpenCaseCast v tags) = 1 + valueSize v + sameKindTagSize tags
 stepSize SUnpackPack = 1
 stepSize SFix = 1
+stepSize SSizeOrdBeta = 1
+stepSize SSizeSubBeta = 1
+stepSize (SSizeOrdAppL st) = 1 + stepSize st
+stepSize (SSizeSubAppL st) = 1 + stepSize st
+stepSize (SForceCong st) = 1 + stepSize st
+stepSize SForceBeta = 1
+stepSize (SForceSubDelay v) = 1 + valueSize v
+stepSize SCoerceSizeRefl = 1
+stepSize SCoerceSizeTrans = 1
+stepSize SCoerceSizeCast = 1
+stepSize (SCoerceSizeCong Refl st) = 1 + stepSize st
+stepSize (SCoerceSizeAppFun v) = 1 + valueSize v
+stepSize (SPushRSizeOrdAppLt dr) = 1 + rcoSize dr
+stepSize (SPushRSizeOrdAppLe dr) = 1 + rcoSize dr
+stepSize (SPushRSizeSubApp dr) = 1 + rcoSize dr
+stepSize (SPushRForce dv dr) = 1 + delayValSize dv + rcoSize dr
+
+delayValSize :: DelayValue sig g e -> Int
+delayValSize DVDelay = 1
+delayValSize (DVCoerceDelay v) = 1 + valueSize v
 
 lamValSize :: LamValue e -> Int
 lamValSize LVLam = 1
@@ -559,6 +707,8 @@ lamValSize LVLamR = 1
 lamValSize LVTLam = 1
 lamValSize LVCoLam = 1
 lamValSize LVCoLamR = 1
+lamValSize LVSizeOrdLam = 1
+lamValSize LVSizeSubLam = 1
 
 funSubMultSize :: FunSubMult sc -> Int
 funSubMultSize FSMOne = 1
@@ -571,12 +721,21 @@ valueSize VMatch = 1
 valueSize VMultOne = 1
 valueSize VMultMany = 1
 valueSize VMultMul = 1
+valueSize VSize0 = 1
+valueSize VSizeUp = 1
+valueSize VSizeMax = 1
+valueSize VSizeFin = 1
+valueSize VSizeInfty = 1
 valueSize VLit = 1
 valueSize VLam = 1
 valueSize VLamR = 1
 valueSize VTLam = 1
 valueSize VCoLam = 1
 valueSize VCoLamR = 1
+valueSize VSizeOrdLam = 1
+valueSize VSizeSubLam = 1
+valueSize VDelay = 1
+valueSize (VCoerceSize Refl v) = 1 + valueSize v
 valueSize (VCon ready) = 1 + readySize ready
 valueSize (VPack v) = 1 + valueSize v
 valueSize (VSubMult Refl v) = 1 + valueSize v
@@ -588,9 +747,16 @@ castRValSize CRVMatch = 1
 castRValSize CRVMultOne = 1
 castRValSize CRVMultMany = 1
 castRValSize CRVMultMul = 1
+castRValSize CRVSize0 = 1
+castRValSize CRVSizeUp = 1
+castRValSize CRVSizeMax = 1
+castRValSize CRVSizeFin = 1
+castRValSize CRVSizeInfty = 1
 castRValSize CRVLit = 1
 castRValSize (CRVPack v) = 1 + valueSize v
 castRValSize (CRVSubMult Refl v) = 1 + valueSize v
+castRValSize CRVDelay = 1
+castRValSize (CRVCoerceSize Refl v) = 1 + valueSize v
 castRValSize (CRVNew ready neq dr Refl) = 1 + readySize ready + neqSize neq + rcoSize dr
 castRValSize (CRVCast ready dr Refl) = 1 + readySize ready + rcoSize dr
 
@@ -610,6 +776,9 @@ slotAtSize (SAEqThereRep rest) = 1 + slotAtSize rest
 slotAtSize SAFieldHere = 1
 slotAtSize (SAFieldThere rest) = 1 + slotAtSize rest
 slotAtSize (SAPrimThere rest) = 1 + slotAtSize rest
+slotAtSize SASizeOrdL = 1
+slotAtSize SASizeOrdR = 1
+slotAtSize (SASizeOrdThere rest) = 1 + slotAtSize rest
 
 -- | Force the evidence for a nominal application projection.
 matchHeadSize :: MatchHead sig g f -> Int
@@ -637,6 +806,20 @@ tyHeadSize THMultiplicity = 1
 tyHeadSize THMultOne = 1
 tyHeadSize THMultMany = 1
 tyHeadSize THMultMul = 1
+tyHeadSize THSize = 1
+tyHeadSize THExtSize = 1
+tyHeadSize THSize0 = 1
+tyHeadSize THSizeUp = 1
+tyHeadSize THSizeFin = 1
+tyHeadSize THSizeInfty = 1
+tyHeadSize THSizeLtFin = 1
+tyHeadSize THSizeLtExt = 1
+tyHeadSize THSizeLeFin = 1
+tyHeadSize THSizeLeExt = 1
+tyHeadSize THSizeSub = 1
+tyHeadSize THDelayedFin = 1
+tyHeadSize THDelayedExt = 1
+tyHeadSize THSizeArr = 1
 
 apartSize :: Apart t1 t2 -> Int
 apartSize (ApartLit Refl (Left Refl)) = 1
@@ -679,12 +862,23 @@ freshRArgsSize (FreshRArgs _ p) = 1 + freshTms4Size p
 freshSubMultCoSize :: FreshSubMultCo x sc -> Int
 freshSubMultCoSize (FreshSubMultCo _ p) = 1 + freshTm4Size p
 
+freshSizeOrdSize :: FreshSizeOrd x ev -> Int
+freshSizeOrdSize (FreshSizeOrd _ p) = 1 + freshTm4Size p
+
+freshSizeSubSize :: FreshSizeSub x sc -> Int
+freshSizeSubSize (FreshSizeSub _ p) = 1 + freshTm4Size p
+
 typeUnusedESize :: TypeUnusedE x e -> Int
 typeUnusedESize TUVar = 1
 typeUnusedESize TUMatch = 1
 typeUnusedESize TUMultOne = 1
 typeUnusedESize TUMultMany = 1
 typeUnusedESize (TUMultMul p q) = 1 + typeUnusedESize p + typeUnusedESize q
+typeUnusedESize TUSize0 = 1
+typeUnusedESize (TUSizeUp i) = 1 + typeUnusedESize i
+typeUnusedESize (TUSizeMax i j) = 1 + typeUnusedESize i + typeUnusedESize j
+typeUnusedESize (TUSizeFin i) = 1 + typeUnusedESize i
+typeUnusedESize TUSizeInfty = 1
 typeUnusedESize TULit = 1
 typeUnusedESize (TULam fm fa b) = 1 + freshTySize fm + freshTySize fa + typeUnusedESize b
 typeUnusedESize (TULamR fm fa b) = 1 + freshTySize fm + freshTySize fa + typeUnusedESize b
@@ -715,6 +909,13 @@ typeUnusedESize (TULet fm fa e b) = 1 + freshTySize fm + freshTySize fa + typeUn
 typeUnusedESize (TUFix fa e) = 1 + freshTySize fa + typeUnusedESize e
 typeUnusedESize (TUTy ft) = 1 + freshTySize ft
 typeUnusedESize (TUAbsurd fr fc) = 1 + freshTySize fr + freshCoSize fc
+typeUnusedESize (TUSizeOrdLam fp b) = 1 + freshTySize fp + typeUnusedESize b
+typeUnusedESize (TUSizeSubLam fa fb b) = 1 + freshTySize fa + freshTySize fb + typeUnusedESize b
+typeUnusedESize (TUSizeOrdApp f fev) = 1 + typeUnusedESize f + freshSizeOrdSize fev
+typeUnusedESize (TUSizeSubApp f fsc) = 1 + typeUnusedESize f + freshSizeSubSize fsc
+typeUnusedESize (TUDelay fi ff b) = 1 + freshTySize fi + freshTySize ff + typeUnusedESize b
+typeUnusedESize (TUForce fj fev d) = 1 + freshTySize fj + freshSizeOrdSize fev + typeUnusedESize d
+typeUnusedESize (TUCoerceSize e fsc) = 1 + typeUnusedESize e + freshSizeSubSize fsc
 
 typeUnusedEsSize :: TypeUnusedEs x es -> Int
 typeUnusedEsSize TUNil = 1
@@ -727,6 +928,10 @@ letIndexSize (LetIndexFresh tu) = 1 + typeUnusedESize tu
 lookupSize :: Lookup xs i x -> Int
 lookupSize LHere = 1
 lookupSize (LThere l) = 1 + lookupSize l
+
+lookupAlgSize :: LookupAlg sig d ks cs -> Int
+lookupAlgSize (LookupAlg l AlgInd) = 1 + lookupSize l
+lookupAlgSize (LookupAlg l AlgCo) = 1 + lookupSize l
 
 entrySize :: LookupEntry g x e -> Int
 entrySize EHere = 1
@@ -834,6 +1039,24 @@ devoidCoSize (DCCoLam d1 d2 db) = 1 + devoidCoSize d1 + devoidCoSize d2 + devoid
 devoidCoSize (DCFix da db) = 1 + devoidCoSize da + devoidCoSize db
 devoidCoSize (DCLet da de db) = 1 + devoidCoSize da + devoidCoSize de + devoidCoSize db
 devoidCoSize (DCAbsurd dr d1 d2) = 1 + devoidCoSize dr + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeUp d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeUpDom d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeMax d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeFin d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeFinDom d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeLt d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeLe d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeOrdL d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeOrdR d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeSub d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeSubL d) = 1 + devoidCoSize d
+devoidCoSize (DCSizeSubR d) = 1 + devoidCoSize d
+devoidCoSize (DCDelayed d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCDelayedSize r) = 1 + devoidRCoSize r
+devoidCoSize (DCDelayedFn r) = 1 + devoidRCoSize r
+devoidCoSize (DCSizeArr d1 d2) = 1 + devoidCoSize d1 + devoidCoSize d2
+devoidCoSize (DCSizeArrDom r) = 1 + devoidRCoSize r
+devoidCoSize (DCSizeArrCod d) = 1 + devoidCoSize d
 
 devoidKCoSize :: DevoidKCo m kco -> Int
 devoidKCoSize DKCRefl = 1
@@ -879,11 +1102,15 @@ devoidRCoSize (DRCRCoArrL r) = 1 + devoidRCoSize r
 devoidRCoSize (DRCRCoArrR r) = 1 + devoidRCoSize r
 devoidRCoSize (DRCRCoInst r1 r2) = 1 + devoidRCoSize r1 + devoidRCoSize r2
 devoidRCoSize (DRCField kos r) = 1 + devoidRArgsSize kos + devoidRCoSize r
+devoidRCoSize (DRCSizeArr c1 r2) = 1 + devoidCoSize c1 + devoidRCoSize r2
+devoidRCoSize (DRCSizeArrCod r) = 1 + devoidRCoSize r
 
 devoidRArgSize :: DevoidRArg m rarg -> Int
 devoidRArgSize (DRANom d) = 1 + devoidCoSize d
 devoidRArgSize (DRARep r) = 1 + devoidRCoSize r
 devoidRArgSize DRAPhant = 1
+devoidRArgSize DRASizeOrd = 1
+devoidRArgSize DRASizeSub = 1
 
 devoidRArgsSize :: DevoidRArgs m rargs -> Int
 devoidRArgsSize DRAsNil = 1

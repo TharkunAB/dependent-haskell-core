@@ -1030,6 +1030,12 @@ data UsageOk lsig env e a delta where
     UCoAppR ::
         UsageOk lsig env f (LCoArr r) delta ->
         UsageOk lsig env (ECoAppR f rco) r delta
+    USizeOrdApp ::
+        UsageOk lsig env f (LCoArr r) delta ->
+        UsageOk lsig env (ESizeOrdApp f ev) r delta
+    USizeSubApp ::
+        UsageOk lsig env f (LCoArr r) delta ->
+        UsageOk lsig env (ESizeSubApp f sc) r delta
     UCast ::
         UsageOk lsig env e a delta ->
         UsageOk lsig env (ECast e co) a delta
@@ -1223,6 +1229,8 @@ usageOkLen (UCoLam d _) = case usageOkLen d of SLCons _ _ l -> l
 usageOkLen (UCoLamR d _) = case usageOkLen d of SLCons _ _ l -> l
 usageOkLen (UCoApp d) = usageOkLen d
 usageOkLen (UCoAppR d) = usageOkLen d
+usageOkLen (USizeOrdApp d) = usageOkLen d
+usageOkLen (USizeSubApp d) = usageOkLen d
 usageOkLen (UCast d) = usageOkLen d
 usageOkLen (UCastR d) = usageOkLen d
 usageOkLen (USubMult _ d) = usageOkLen d
@@ -1269,6 +1277,8 @@ usageOkBF (UCoLam d _) = case usageOkBF d of BFCCons _ _ bf -> bf
 usageOkBF (UCoLamR d _) = case usageOkBF d of BFCCons _ _ bf -> bf
 usageOkBF (UCoApp d) = usageOkBF d
 usageOkBF (UCoAppR d) = usageOkBF d
+usageOkBF (USizeOrdApp d) = usageOkBF d
+usageOkBF (USizeSubApp d) = usageOkBF d
 usageOkBF (UCast d) = usageOkBF d
 usageOkBF (UCastR d) = usageOkBF d
 usageOkBF (USubMult _ d) = usageOkBF d

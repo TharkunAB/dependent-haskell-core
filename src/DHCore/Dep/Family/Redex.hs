@@ -19,6 +19,7 @@ developAt sig f args full = atIndex sig f args full f
 atIndex :: Sig -> Nat -> List U -> List U -> Nat -> U
 atIndex [] _ _ full f = UFam f full
 atIndex (MkDecl _ _ : _) Zero _ full f = UFam f full
+atIndex (MkCoDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkNewDecl _ _ : _) Zero _ full f = UFam f full
 atIndex (MkFamilyDecl _ _ rules : _) Zero args full f = developWith rules args full f
 atIndex (_ : rest) (Succ i) args full f = atIndex rest i args full f
@@ -29,9 +30,11 @@ atIndexLaw ::
     atIndex sig i args full f :~: devFamily f (familyRules sig i) (findBranch (familyRules sig i) args) full
 atIndexLaw [] _ _ _ _ = Refl
 atIndexLaw (MkDecl _ _ : _) Zero _ _ _ = Refl
+atIndexLaw (MkCoDecl _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkNewDecl _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkFamilyDecl _ _ _ : _) Zero _ _ _ = Refl
 atIndexLaw (MkDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
+atIndexLaw (MkCoDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 atIndexLaw (MkNewDecl _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 atIndexLaw (MkFamilyDecl _ _ _ : rest) (Succ i) args full f = atIndexLaw rest i args full f
 

@@ -1494,6 +1494,10 @@ eraseUsageOk lsig (ECoApp f _) (UCoApp d) = case eraseUsageOk lsig f d of
     EraseUsageResult d' de' sub -> EraseUsageResult d' (NUCoApp de') sub
 eraseUsageOk lsig (ECoAppR f _) (UCoAppR d) = case eraseUsageOk lsig f d of
     EraseUsageResult d' de' sub -> EraseUsageResult d' (NUCoApp de') sub
+eraseUsageOk lsig (ESizeOrdApp f _) (USizeOrdApp d) = case eraseUsageOk lsig f d of
+    EraseUsageResult d' de' sub -> EraseUsageResult d' (NUCoApp de') sub
+eraseUsageOk lsig (ESizeSubApp f _) (USizeSubApp d) = case eraseUsageOk lsig f d of
+    EraseUsageResult d' de' sub -> EraseUsageResult d' (NUCoApp de') sub
 eraseUsageOk lsig (ECast e _) (UCast d) = eraseUsageOk lsig e d
 eraseUsageOk lsig (ECastR e _) (UCastR d) = eraseUsageOk lsig e d
 eraseUsageOk lsig (ESubMult e _) (USubMult s d) = case eraseUsageOk lsig e d of

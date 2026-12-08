@@ -229,7 +229,7 @@ import DHCore.Dep.Typing (
     SlotsOk (..),
     WfSig,
  )
-import DHCore.Dep.Weaken (consVal)
+import DHCore.Dep.Weaken (algConsVal)
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.List.Thinning.Dependent (Len (..))
@@ -964,6 +964,9 @@ data HasApartEqSlot slots env where
     ApartEqSkipEqR ::
         HasApartEqSlot slots (shiftArgs Zero env) ->
         HasApartEqSlot (SEqR eqn : slots) env
+    ApartEqSkipSizeOrd ::
+        HasApartEqSlot slots (shiftArgs Zero env) ->
+        HasApartEqSlot (SSizeOrd rel s l rt : slots) env
     ApartEqSkipPrim ::
         HasApartEqSlot slots env ->
         HasApartEqSlot (SPrimField p : slots) env
@@ -984,6 +987,9 @@ findApartEqSlot (SEx _ : slots) env = case findApartEqSlot slots (ArgTy (TVar Ze
     Nothing -> Nothing
 findApartEqSlot (SEqR _ : slots) env = case findApartEqSlot slots (shiftArgs Zero env) of
     Just rest -> Just (ApartEqSkipEqR rest)
+    Nothing -> Nothing
+findApartEqSlot (SSizeOrd _ _ _ _ : slots) env = case findApartEqSlot slots (shiftArgs Zero env) of
+    Just rest -> Just (ApartEqSkipSizeOrd rest)
     Nothing -> Nothing
 findApartEqSlot (SPrimField _ : slots) env = case findApartEqSlot slots env of
     Just rest -> Just (ApartEqSkipPrim rest)
@@ -1024,6 +1030,10 @@ apartSlotSubstCoherent (SEqR _ : slots) env c k0 e0 ur (ApartEqSkipEqR rest) =
     case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
             Refl -> ApartEqSkipEqR (apartSlotSubstCoherent slots (shiftArgs Zero env) (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUnreflectReflect Zero e0 ur) rest)
+apartSlotSubstCoherent (SSizeOrd _ _ _ _ : slots) env c k0 e0 ur (ApartEqSkipSizeOrd rest) =
+    case shiftCohEvidence Zero k0 e0 of
+        Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
+            Refl -> ApartEqSkipSizeOrd (apartSlotSubstCoherent slots (shiftArgs Zero env) (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUnreflectReflect Zero e0 ur) rest)
 apartSlotSubstCoherent (SPrimField _ : slots) env c k0 e0 ur (ApartEqSkipPrim rest) =
     ApartEqSkipPrim (apartSlotSubstCoherent slots env c k0 e0 ur rest)
 apartSlotSubstCoherent (SField _ _ : slots) env c k0 e0 ur (ApartEqSkipField rest) =
@@ -1058,6 +1068,10 @@ apartBranchUnreachable sig ws (SEq _ : slots) xs (RANom ko : kos) es env (ApartE
      in case substShiftArgs Zero (cohEvidence (RANom ko) (EMatch Matchable)) env of
             Refl -> apartBranchUnreachable sig ws slots xs kos es (ArgCo ko : env) sub ok
 apartBranchUnreachable sig ws (SEqR _ : slots) xs (RARep _ : kos) es env (ApartEqSkipEqR rest) (SlotsEqR _ ok) =
+    let sub = apartSlotSubstCoherent slots (shiftArgs Zero env) Zero (RANom (CoRefl (TCon Zero))) (EMatch Matchable) Refl rest
+     in case substShiftArgs Zero (cohEvidence (RANom (CoRefl (TCon Zero))) (EMatch Matchable)) env of
+            Refl -> apartBranchUnreachable sig ws slots xs kos es env sub ok
+apartBranchUnreachable sig ws (SSizeOrd _ _ _ _ : slots) xs (RASizeOrd _ : kos) es env (ApartEqSkipSizeOrd rest) (SlotsSizeOrd _ ok) =
     let sub = apartSlotSubstCoherent slots (shiftArgs Zero env) Zero (RANom (CoRefl (TCon Zero))) (EMatch Matchable) Refl rest
      in case substShiftArgs Zero (cohEvidence (RANom (CoRefl (TCon Zero))) (EMatch Matchable)) env of
             Refl -> apartBranchUnreachable sig ws slots xs kos es env sub ok
@@ -1190,14 +1204,14 @@ superLowerVerified sig g depth e d = case e of
                         MkLoweredTerm (Is (LApp (LApp scrL mL) uL)) (NPLApp (NPLApp nScr nM) nU)
     ECase _ scr _ as -> case d of
         TyCase _ de ld ka _ alts -> case superLowerVerified sig g depth scr de of
-            MkLoweredTerm (Is scrL) nScr -> case consVal sig ld of
+            MkLoweredTerm (Is scrL) nScr -> case algConsVal sig ld of
                 Is cs -> case applyArgsSplit (typeOfD sig g scr de) ka of
                     Is2 _ ts -> case superLowerAltsVerified sig g depth as cs ts alts of
                         MkLoweredTerms (Is asL) nAs ->
                             MkLoweredTerm (Is (appList scrL asL)) (noProbeAppListLocal scrL asL nScr nAs)
     ECaseR _ _ scr _ _ as -> case d of
         TyCaseR _ de _ _ ld _ _ altsR -> case superLowerVerified sig g depth scr de of
-            MkLoweredTerm (Is scrL) nScr -> case consVal sig ld of
+            MkLoweredTerm (Is scrL) nScr -> case algConsVal sig ld of
                 Is cs -> case superLowerRAltsVerified sig g depth as cs altsR of
                     MkLoweredRAlts ars (Is asL) nAs -> case Reveal (stripCaseRAlts ars asL) Refl of
                         Reveal (Just stripped) eqStrip ->
@@ -1239,6 +1253,8 @@ superLowerSlots sig g depth es (SlotsEx _ rest) = case superLowerSlots sig g dep
 superLowerSlots sig g depth es (SlotsEq _ rest) = case superLowerSlots sig g depth es rest of
     MkLoweredTerms (Is rs) nrs -> MkLoweredTerms (Is (lId : rs)) (NPLCons noProbeId nrs)
 superLowerSlots sig g depth es (SlotsEqR _ rest) = case superLowerSlots sig g depth es rest of
+    MkLoweredTerms (Is rs) nrs -> MkLoweredTerms (Is (lId : rs)) (NPLCons noProbeId nrs)
+superLowerSlots sig g depth es (SlotsSizeOrd _ rest) = case superLowerSlots sig g depth es rest of
     MkLoweredTerms (Is rs) nrs -> MkLoweredTerms (Is (lId : rs)) (NPLCons noProbeId nrs)
 superLowerSlots sig g depth (e : es) (SlotsPrim de rest) = case superLowerVerified sig g depth e de of
     MkLoweredTerm (Is eL) ne -> case superLowerSlots sig g depth es rest of

@@ -40,6 +40,14 @@ checkScopedEntry n (ECoerR a b) = case eqTy (R.shiftTy n a) a of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+checkScopedEntry n (ESizeOrd p) = case eqTy (R.shiftTy n p) p of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+checkScopedEntry n (ESizeSub a b) = case eqTy (R.shiftTy n a) a of
+    Just Refl -> case eqTy (R.shiftTy n b) b of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 
 -- | Check that every entry of a context is scoped in the entries below it.
 checkScopedCtx :: foreach (g :: List Entry) -> Maybe (ScopedCtx g)

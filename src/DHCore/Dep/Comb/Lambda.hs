@@ -185,6 +185,7 @@ conListLen (_ : xs) = Succ (conListLen xs)
 -- | Constructor count of a single datatype declaration ('Zero' for newtypes and type families).
 declConCount :: Decl -> Nat
 declConCount (MkDecl _ cs) = conListLen cs
+declConCount (MkCoDecl _ cs) = conListLen cs
 declConCount (MkNewDecl _ _) = Zero
 declConCount (MkFamilyDecl _ _ _) = Zero
 

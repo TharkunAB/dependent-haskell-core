@@ -117,6 +117,18 @@ tyToMult (TCast _ _) = Nothing
 tyToMult (TCApp _ _) = Nothing
 tyToMult (TPro _ _ _ _) = Nothing
 tyToMult (TTm _) = Nothing
+tyToMult TSize = Nothing
+tyToMult TExtSize = Nothing
+tyToMult TSize0 = Nothing
+tyToMult (TSizeUp _) = Nothing
+tyToMult (TSizeMax _ _) = Nothing
+tyToMult (TSizeFin _) = Nothing
+tyToMult TSizeInfty = Nothing
+tyToMult (TSizeLt _ _ _) = Nothing
+tyToMult (TSizeLe _ _ _) = Nothing
+tyToMult (TSizeSub _ _) = Nothing
+tyToMult (TDelayed _ _ _) = Nothing
+tyToMult (TSizeArr _ _) = Nothing
 
 -- | Embed a syntactic 'Mult' back into a kernel 'Ty'.
 multToTy :: Mult -> Ty
@@ -208,6 +220,18 @@ eraseMultTy fuel sig depth t = case t of
     TCApp _ _ -> Just LBase
     TPro _ _ _ _ -> Just LBase
     TTm _ -> Just LBase
+    TSize -> Just LBase
+    TExtSize -> Just LBase
+    TSize0 -> Just LBase
+    TSizeUp _ -> Just LBase
+    TSizeMax _ _ -> Just LBase
+    TSizeFin _ -> Just LBase
+    TSizeInfty -> Just LBase
+    TSizeLt _ _ _ -> Just LBase
+    TSizeLe _ _ _ -> Just LBase
+    TSizeSub _ _ -> Just LBase
+    TDelayed _ _ _ -> Just LBase
+    TSizeArr _ _ -> Just LBase
     TArr _ _ mp a b -> case tyToMultAt depth mp of
         Just m -> case eraseMultTy fuel sig depth a of
             Just la -> case eraseMultTy fuel sig depth b of
@@ -244,6 +268,7 @@ eraseMultTy fuel sig depth t = case t of
 eraseConSpine :: Nat -> Sig -> Nat -> Nat -> List Ty -> Maybe LTy
 eraseConSpine fuel sig depth d args = case lookupAt sig d of
     Just (Found (MkDecl _ _) _) -> Just (LCon d)
+    Just (Found (MkCoDecl _ _) _) -> Just (LCon d)
     Just (Found (MkNewDecl _ rep) _) -> case fuel of
         Zero -> Nothing
         Succ fuel' -> eraseMultTy fuel' sig depth (substParams args rep)
@@ -257,6 +282,7 @@ eraseLinearSlots fuel sig depth (sl : slots) = case sl of
     SEx _ -> eraseLinearSlots fuel sig (Succ depth) slots
     SEq _ -> eraseLinearSlots fuel sig (Succ depth) slots
     SEqR _ -> eraseLinearSlots fuel sig depth slots
+    SSizeOrd _ _ _ _ -> eraseLinearSlots fuel sig depth slots
     SPrimField _ -> case eraseLinearSlots fuel sig depth slots of
         Just rest -> Just (MkLinField MMany LBase : rest)
         Nothing -> Nothing
@@ -286,6 +312,7 @@ eraseLinearCons fuel sig depth (c : cs) = case eraseLinearCon fuel sig depth c o
 -- | Erase one kernel 'Decl' into a 'LinDecl' (newtypes and families have empty constructor lists).
 eraseLinearDecl :: Nat -> Sig -> Decl -> Maybe LinDecl
 eraseLinearDecl fuel sig (MkDecl ks cs) = eraseLinearCons fuel sig (lenList ks) cs
+eraseLinearDecl fuel sig (MkCoDecl ks cs) = eraseLinearCons fuel sig (lenList ks) cs
 eraseLinearDecl _ _ (MkNewDecl _ _) = Just []
 eraseLinearDecl _ _ (MkFamilyDecl _ _ _) = Just []
 

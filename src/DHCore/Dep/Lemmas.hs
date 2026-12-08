@@ -19,6 +19,8 @@ module DHCore.Dep.Lemmas (
     substShiftRArg (..),
     substShiftRArgs (..),
     substShiftSubMultCo (..),
+    substShiftSizeOrd (..),
+    substShiftSizeSub (..),
     substShiftE (..),
     substShiftEs (..),
     substShiftRepl (..),
@@ -32,6 +34,8 @@ module DHCore.Dep.Lemmas (
     shiftShiftRArg (..),
     shiftShiftRArgs (..),
     shiftShiftSubMultCo (..),
+    shiftShiftSizeOrd (..),
+    shiftShiftSizeSub (..),
     shiftShiftE (..),
     shiftShiftEs (..),
     shiftShiftRepl (..),
@@ -45,6 +49,8 @@ module DHCore.Dep.Lemmas (
     shiftSubstRArg (..),
     shiftSubstRArgs (..),
     shiftSubstSubMultCo (..),
+    shiftSubstSizeOrd (..),
+    shiftSubstSizeSub (..),
     shiftSubstE (..),
     shiftSubstEs (..),
     shiftSubstRepl (..),
@@ -58,6 +64,8 @@ module DHCore.Dep.Lemmas (
     shiftInstRArg (..),
     shiftInstRArgs (..),
     shiftInstSubMultCo (..),
+    shiftInstSizeOrd (..),
+    shiftInstSizeSub (..),
     shiftInstE (..),
     shiftInstEs (..),
     shiftInstRepl (..),
@@ -71,6 +79,8 @@ module DHCore.Dep.Lemmas (
     substSubstRArg (..),
     substSubstRArgs (..),
     substSubstSubMultCo (..),
+    substSubstSizeOrd (..),
+    substSubstSizeSub (..),
     substSubstE (..),
     substSubstEs (..),
     substSubstRepl (..),
@@ -80,6 +90,8 @@ module DHCore.Dep.Lemmas (
     substCastKindVarRepl (..),
     isAtomSubMultShift (..),
     isAtomSubMultSubst (..),
+    isAtomSizeSubShift (..),
+    isAtomSizeSubSubst (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -175,6 +187,22 @@ substShiftSubMultCo c s t =
             Refl -> case toShiftSubMultCo c t of
                 Refl -> substShift4 c (toDescRepl s) (toDescSubMultCo t)
 
+-- | 'substShiftK' for 'SizeOrdEv'.
+substShiftSizeOrd :: foreach (c :: Nat) (s :: Repl) (t :: SizeOrdEv) -> substSizeOrd c s (shiftSizeOrd c t) :~: t
+substShiftSizeOrd c s t =
+    toDescSizeOrdInj (substSizeOrd c s (shiftSizeOrd c t)) t $
+        case toSubstSizeOrd c s (shiftSizeOrd c t) of
+            Refl -> case toShiftSizeOrd c t of
+                Refl -> substShift4 c (toDescRepl s) (toDescSizeOrd t)
+
+-- | 'substShiftK' for 'SizeSubEv'.
+substShiftSizeSub :: foreach (c :: Nat) (s :: Repl) (t :: SizeSubEv) -> substSizeSub c s (shiftSizeSub c t) :~: t
+substShiftSizeSub c s t =
+    toDescSizeSubInj (substSizeSub c s (shiftSizeSub c t)) t $
+        case toSubstSizeSub c s (shiftSizeSub c t) of
+            Refl -> case toShiftSizeSub c t of
+                Refl -> substShift4 c (toDescRepl s) (toDescSizeSub t)
+
 -- | 'substShiftK' for 'Expr'.
 substShiftE :: foreach (c :: Nat) (s :: Repl) (t :: Expr) -> substE c s (shiftE c t) :~: t
 substShiftE c s t =
@@ -258,6 +286,18 @@ shiftShiftSubMultCo :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: Sub
 shiftShiftSubMultCo le t = case fromShift2SubMultCo @(Succ c) @i t of
     Refl -> case fromShift2SubMultCo @i @c t of
         Refl -> case shiftShift4 le (toDescSubMultCo t) of Refl -> Refl
+
+-- | 'shiftShiftK' for 'SizeOrdEv'.
+shiftShiftSizeOrd :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: SizeOrdEv) -> shiftSizeOrd (Succ c) (shiftSizeOrd i t) :~: shiftSizeOrd i (shiftSizeOrd c t)
+shiftShiftSizeOrd le t = case fromShift2SizeOrd @(Succ c) @i t of
+    Refl -> case fromShift2SizeOrd @i @c t of
+        Refl -> case shiftShift4 le (toDescSizeOrd t) of Refl -> Refl
+
+-- | 'shiftShiftK' for 'SizeSubEv'.
+shiftShiftSizeSub :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: SizeSubEv) -> shiftSizeSub (Succ c) (shiftSizeSub i t) :~: shiftSizeSub i (shiftSizeSub c t)
+shiftShiftSizeSub le t = case fromShift2SizeSub @(Succ c) @i t of
+    Refl -> case fromShift2SizeSub @i @c t of
+        Refl -> case shiftShift4 le (toDescSizeSub t) of Refl -> Refl
 
 -- | 'shiftShiftK' for 'Expr'.
 shiftShiftE :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: Expr) -> shiftE (Succ c) (shiftE i t) :~: shiftE i (shiftE c t)
@@ -375,6 +415,28 @@ shiftSubstSubMultCo i c le s t =
                     Refl -> case toShiftSubMultCo i (substSubMultCo c s t) of
                         Refl -> case toSubstSubMultCo c s t of
                             Refl -> shiftSubst4 i c le (toDescRepl s) (toDescSubMultCo t)
+
+-- | 'shiftSubstK' for 'SizeOrdEv'.
+shiftSubstSizeOrd :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: SizeOrdEv) -> substSizeOrd (Succ c) (shiftRepl i s) (shiftSizeOrd i t) :~: shiftSizeOrd i (substSizeOrd c s t)
+shiftSubstSizeOrd i c le s t =
+    toDescSizeOrdInj (substSizeOrd (Succ c) (shiftRepl i s) (shiftSizeOrd i t)) (shiftSizeOrd i (substSizeOrd c s t)) $
+        case toSubstSizeOrd (Succ c) (shiftRepl i s) (shiftSizeOrd i t) of
+            Refl -> case toShiftRepl i s of
+                Refl -> case toShiftSizeOrd i t of
+                    Refl -> case toShiftSizeOrd i (substSizeOrd c s t) of
+                        Refl -> case toSubstSizeOrd c s t of
+                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescSizeOrd t)
+
+-- | 'shiftSubstK' for 'SizeSubEv'.
+shiftSubstSizeSub :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: SizeSubEv) -> substSizeSub (Succ c) (shiftRepl i s) (shiftSizeSub i t) :~: shiftSizeSub i (substSizeSub c s t)
+shiftSubstSizeSub i c le s t =
+    toDescSizeSubInj (substSizeSub (Succ c) (shiftRepl i s) (shiftSizeSub i t)) (shiftSizeSub i (substSizeSub c s t)) $
+        case toSubstSizeSub (Succ c) (shiftRepl i s) (shiftSizeSub i t) of
+            Refl -> case toShiftRepl i s of
+                Refl -> case toShiftSizeSub i t of
+                    Refl -> case toShiftSizeSub i (substSizeSub c s t) of
+                        Refl -> case toSubstSizeSub c s t of
+                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescSizeSub t)
 
 -- | 'shiftSubstK' for 'Expr'.
 shiftSubstE :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: Expr) -> substE (Succ c) (shiftRepl i s) (shiftE i t) :~: shiftE i (substE c s t)
@@ -497,6 +559,28 @@ shiftInstSubMultCo j c le t b =
                     Refl -> case toShiftRepl c t of
                         Refl -> case toShiftSubMultCo (Succ c) b of
                             Refl -> shiftInst4 j c le (toDescRepl t) (toDescSubMultCo b)
+
+-- | 'shiftInstK' for 'SizeOrdEv'.
+shiftInstSizeOrd :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: SizeOrdEv) -> shiftSizeOrd c (substSizeOrd j t b) :~: substSizeOrd j (shiftRepl c t) (shiftSizeOrd (Succ c) b)
+shiftInstSizeOrd j c le t b =
+    toDescSizeOrdInj (shiftSizeOrd c (substSizeOrd j t b)) (substSizeOrd j (shiftRepl c t) (shiftSizeOrd (Succ c) b)) $
+        case toShiftSizeOrd c (substSizeOrd j t b) of
+            Refl -> case toSubstSizeOrd j t b of
+                Refl -> case toSubstSizeOrd j (shiftRepl c t) (shiftSizeOrd (Succ c) b) of
+                    Refl -> case toShiftRepl c t of
+                        Refl -> case toShiftSizeOrd (Succ c) b of
+                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescSizeOrd b)
+
+-- | 'shiftInstK' for 'SizeSubEv'.
+shiftInstSizeSub :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: SizeSubEv) -> shiftSizeSub c (substSizeSub j t b) :~: substSizeSub j (shiftRepl c t) (shiftSizeSub (Succ c) b)
+shiftInstSizeSub j c le t b =
+    toDescSizeSubInj (shiftSizeSub c (substSizeSub j t b)) (substSizeSub j (shiftRepl c t) (shiftSizeSub (Succ c) b)) $
+        case toShiftSizeSub c (substSizeSub j t b) of
+            Refl -> case toSubstSizeSub j t b of
+                Refl -> case toSubstSizeSub j (shiftRepl c t) (shiftSizeSub (Succ c) b) of
+                    Refl -> case toShiftRepl c t of
+                        Refl -> case toShiftSizeSub (Succ c) b of
+                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescSizeSub b)
 
 -- | 'shiftInstK' for 'Expr'.
 shiftInstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: Expr) -> shiftE c (substE j t b) :~: substE j (shiftRepl c t) (shiftE (Succ c) b)
@@ -627,6 +711,30 @@ substSubstSubMultCo j c le s t b =
                             Refl -> case toShiftRepl j s of
                                 Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescSubMultCo b)
 
+-- | 'substSubstK' for 'SizeOrdEv'.
+substSubstSizeOrd :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: SizeOrdEv) -> substSizeOrd c s (substSizeOrd j t b) :~: substSizeOrd j (substRepl c s t) (substSizeOrd (Succ c) (shiftRepl j s) b)
+substSubstSizeOrd j c le s t b =
+    toDescSizeOrdInj (substSizeOrd c s (substSizeOrd j t b)) (substSizeOrd j (substRepl c s t) (substSizeOrd (Succ c) (shiftRepl j s) b)) $
+        case toSubstSizeOrd c s (substSizeOrd j t b) of
+            Refl -> case toSubstSizeOrd j t b of
+                Refl -> case toSubstSizeOrd j (substRepl c s t) (substSizeOrd (Succ c) (shiftRepl j s) b) of
+                    Refl -> case toSubstRepl c s t of
+                        Refl -> case toSubstSizeOrd (Succ c) (shiftRepl j s) b of
+                            Refl -> case toShiftRepl j s of
+                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescSizeOrd b)
+
+-- | 'substSubstK' for 'SizeSubEv'.
+substSubstSizeSub :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: SizeSubEv) -> substSizeSub c s (substSizeSub j t b) :~: substSizeSub j (substRepl c s t) (substSizeSub (Succ c) (shiftRepl j s) b)
+substSubstSizeSub j c le s t b =
+    toDescSizeSubInj (substSizeSub c s (substSizeSub j t b)) (substSizeSub j (substRepl c s t) (substSizeSub (Succ c) (shiftRepl j s) b)) $
+        case toSubstSizeSub c s (substSizeSub j t b) of
+            Refl -> case toSubstSizeSub j t b of
+                Refl -> case toSubstSizeSub j (substRepl c s t) (substSizeSub (Succ c) (shiftRepl j s) b) of
+                    Refl -> case toSubstRepl c s t of
+                        Refl -> case toSubstSizeSub (Succ c) (shiftRepl j s) b of
+                            Refl -> case toShiftRepl j s of
+                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescSizeSub b)
+
 -- | 'substSubstK' for 'Expr'.
 substSubstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: Expr) -> substE c s (substE j t b) :~: substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)
 substSubstE j c le s t b =
@@ -700,3 +808,17 @@ isAtomSubMultSubst _ _ (SMCoArr _ _ _ _ _) = Refl
 isAtomSubMultSubst _ _ (SMCoAll _ _ _ _) = Refl
 isAtomSubMultSubst _ _ (SMCoPi _ _ _ _ _) = Refl
 isAtomSubMultSubst _ _ (SMCoTrans _ _) = Refl
+
+-- | Shifting preserves 'isAtomSizeSub'.
+isAtomSizeSubShift :: foreach (c :: Nat) (sc :: SizeSubEv) -> isAtomSizeSub (shiftSizeSub c sc) :~: isAtomSizeSub sc
+isAtomSizeSubShift _ (SSubVar _) = Refl
+isAtomSizeSubShift _ (SubCast _ _) = Refl
+isAtomSizeSubShift _ (SubRefl _) = Refl
+isAtomSizeSubShift _ (SubTrans _ _) = Refl
+isAtomSizeSubShift _ (SubFun _ _ _ _ _) = Refl
+isAtomSizeSubShift _ (SubDelay _ _ _ _ _ _ _) = Refl
+
+-- | Substitution preserves atomic 'isAtomSizeSub' proofs.
+isAtomSizeSubSubst :: foreach (c :: Nat) (s :: Repl) (sc :: SizeSubEv) -> isAtomSizeSub sc :~: True -> isAtomSizeSub (substSizeSub c s sc) :~: True
+isAtomSizeSubSubst _ _ (SubFun _ _ _ _ _) Refl = Refl
+isAtomSizeSubSubst _ _ (SubDelay _ _ _ _ _ _ _) Refl = Refl

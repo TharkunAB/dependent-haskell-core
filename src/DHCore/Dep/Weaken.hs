@@ -16,6 +16,9 @@ module DHCore.Dep.Weaken (
     apartShift (..),
     lookupShiftTy (..),
     consVal (..),
+    algConsVal (..),
+    shiftSizeSortKind (..),
+    shiftSizeOrdPred (..),
     wfKindWk (..),
     kindWk (..),
     kcoWk (..),
@@ -23,9 +26,12 @@ module DHCore.Dep.Weaken (
     rcoWk (..),
     rcoArgsWk (..),
     subMultWk (..),
+    sizeOrdWk (..),
+    sizeSubWk (..),
     tyWk (..),
     runtimeWk (..),
     valueWk (..),
+    delayValWk (..),
     castRValWk (..),
     fieldWk (..),
     witnessWk (..),
@@ -49,9 +55,9 @@ import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (galtTy (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtTy (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFieldMultsOk, shiftFixBody, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -101,6 +107,27 @@ consVal sig ld = case lookupVal sig ld of
     Is decl -> case decl of
         MkDecl _ cs' -> Is cs'
 
+-- | The constructors of an algebraic or coinductive declaration, as a retained value.
+algConsVal :: forall d ks cs. foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is cs
+algConsVal sig (LookupAlg ld alg) = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of
+            MkDecl _ cs' -> Is cs'
+        AlgCo -> case decl of
+            MkCoDecl _ cs' -> Is cs'
+
+-- | Shifting leaves a size sort kind unchanged.
+shiftSizeSortKind :: foreach (c :: Nat) (s :: SizeSort) -> shiftKind c (sizeSortKind s) :~: sizeSortKind s
+shiftSizeSortKind _ SortSize = Refl
+shiftSizeSortKind _ SortExtSize = Refl
+
+-- | Shifting moves into 'sizeOrdPred'.
+shiftSizeOrdPred ::
+    foreach (c :: Nat) (rel :: SizeOrdRel) (s :: SizeSort) (l :: Ty) (r :: Ty) ->
+    shiftTy c (sizeOrdPred rel s l r) :~: sizeOrdPred rel s (shiftTy c l) (shiftTy c r)
+shiftSizeOrdPred _ SizeLt _ _ _ = Refl
+shiftSizeOrdPred _ SizeLe _ _ _ = Refl
+
 -- | Weakening for kind well-formedness.
 wfKindWk ::
     forall en g'.
@@ -128,6 +155,21 @@ kindWk _ _ _ TMultiplicity _ KMultiplicity = KMultiplicity
 kindWk _ _ _ TMultOne _ KMultOne = KMultOne
 kindWk _ _ _ TMultMany _ KMultMany = KMultMany
 kindWk sig c g (TMultMul p q) ins (KMultMul hp hq) = KMultMul (kindWk sig c g p ins hp) (kindWk sig c g q ins hq)
+kindWk _ _ _ TSize _ KSize = KSize
+kindWk _ _ _ TExtSize _ KExtSize = KExtSize
+kindWk _ _ _ TSize0 _ KSize0 = KSize0
+kindWk sig c g (TSizeUp i) ins (KSizeUp hi) = KSizeUp (kindWk sig c g i ins hi)
+kindWk sig c g (TSizeMax i j) ins (KSizeMax hi hj) = KSizeMax (kindWk sig c g i ins hi) (kindWk sig c g j ins hj)
+kindWk sig c g (TSizeFin i) ins (KSizeFin hi) = KSizeFin (kindWk sig c g i ins hi)
+kindWk _ _ _ TSizeInfty _ KSizeInfty = KSizeInfty
+kindWk sig c g (TSizeLt s i j) ins (KSizeLt hi hj) = case shiftSizeSortKind c s of
+    Refl -> KSizeLt (kindWk sig c g i ins hi) (kindWk sig c g j ins hj)
+kindWk sig c g (TSizeLe s i j) ins (KSizeLe hi hj) = case shiftSizeSortKind c s of
+    Refl -> KSizeLe (kindWk sig c g i ins hi) (kindWk sig c g j ins hj)
+kindWk sig c g (TSizeSub a b) ins (KSizeSub ha hb) = KSizeSub (kindWk sig c g a ins ha) (kindWk sig c g b ins hb)
+kindWk sig c g (TDelayed s i f) ins (KDelayed hi hf) = case shiftSizeSortKind c s of
+    Refl -> KDelayed (kindWk sig c g i ins hi) (kindWk sig c g f ins hf)
+kindWk sig c g (TSizeArr p b) ins (KSizeArr hp hb) = KSizeArr (kindWk sig c g p ins hp) (kindWk sig c g b ins hb)
 kindWk _ _ g (TVar _) ins (KVarT l) = KVarT (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarTR l) = KVarTR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarR l) = KVarR (lookupWk g ins l)
@@ -161,8 +203,8 @@ kindWk sig c g (TCast t kco) ins (KCast shk ht hkco) =
 kindWk sig c g (THidden p) ins (KHidden trk d) = KHidden (shiftKindTRK @c trk) (tyWk sig c (relCtx g) p (insertRel g ins) d)
 kindWk sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> KFamily l (kargsWk sig c g args ks [] ins ka)
-kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case declKinds sig l of
-    Is ks -> case consVal sig l of
+kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case algKinds sig l of
+    Is ks -> case algConsVal sig l of
         Is cs -> case lookupVal cs lc of
             Is (MkCon slots) -> case fieldsVal slots fo of
                 Is fts -> case shiftRevTys c ts of
@@ -453,7 +495,7 @@ coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
 coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
-            Is2 _ ts2 -> case declKinds sig ld of
+            Is2 _ ts2 -> case algKinds sig ld of
                 Is ks -> case sameLenKindsShift c ks ts1 of
                     Refl -> case slotVal sig ld lc sa of
                         Is2 slots _ -> case shiftRevTys c ts1 of
@@ -608,6 +650,26 @@ coWk sig c g (CoAbsurd dr c1 c2) ins (CAbsurd ddr kr1 kr2 dc1 ap1 dc2 ap2) = cas
             (apartShift @c ap1)
             (coWk sig c (relCtx g) c2 (insertRel g ins) dc2)
             (apartShift @c ap2)
+coWk sig c g (CoSizeUp co) ins (CSizeUp d) = CSizeUp (coWk sig c g co ins d)
+coWk sig c g (CoSizeUpDom co) ins (CSizeUpDom d) = CSizeUpDom (coWk sig c g co ins d)
+coWk sig c g (CoSizeMax c1 c2) ins (CSizeMax d1 d2) = CSizeMax (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoSizeFin co) ins (CSizeFin d) = CSizeFin (coWk sig c g co ins d)
+coWk sig c g (CoSizeFinDom co) ins (CSizeFinDom d) = CSizeFinDom (coWk sig c g co ins d)
+coWk sig c g (CoSizeLt _ c1 c2) ins (CSizeLt d1 d2) = CSizeLt (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoSizeLe _ c1 c2) ins (CSizeLe d1 d2) = CSizeLe (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoSizeOrdL co) ins (CSizeOrdLtL d) = CSizeOrdLtL (coWk sig c g co ins d)
+coWk sig c g (CoSizeOrdL co) ins (CSizeOrdLeL d) = CSizeOrdLeL (coWk sig c g co ins d)
+coWk sig c g (CoSizeOrdR co) ins (CSizeOrdLtR d) = CSizeOrdLtR (coWk sig c g co ins d)
+coWk sig c g (CoSizeOrdR co) ins (CSizeOrdLeR d) = CSizeOrdLeR (coWk sig c g co ins d)
+coWk sig c g (CoSizeSub c1 c2) ins (CSizeSub d1 d2) = CSizeSub (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoSizeSubL co) ins (CSizeSubL d) = CSizeSubL (coWk sig c g co ins d)
+coWk sig c g (CoSizeSubR co) ins (CSizeSubR d) = CSizeSubR (coWk sig c g co ins d)
+coWk sig c g (CoDelayed _ c1 c2) ins (CDelayed d1 d2) = CDelayed (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoDelayedSize rco) ins (CDelayedSize d) = CDelayedSize (rcoWk sig c g rco ins d)
+coWk sig c g (CoDelayedFn rco) ins (CDelayedFn d) = CDelayedFn (rcoWk sig c g rco ins d)
+coWk sig c g (CoSizeArr c1 c2) ins (CSizeArr d1 d2) = CSizeArr (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoSizeArrDom rco) ins (CSizeArrDom d) = CSizeArrDom (rcoWk sig c g rco ins d)
+coWk sig c g (CoSizeArrCod co) ins (CSizeArrCod d) = CSizeArrCod (coWk sig c g co ins d)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -770,7 +832,7 @@ rcoWk sig c g (RCoRCoInst r co) ins (RCCoInstR d dco) = case rcoEnds sig g r d o
 rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
-            Is2 _ ts2 -> case declKinds sig ld of
+            Is2 _ ts2 -> case algKinds sig ld of
                 Is ks -> case sameLenKindsShift c ks ts1 of
                     Refl -> case slotVal sig ld lc sa of
                         Is2 slots _ -> case shiftRevTys c ts1 of
@@ -799,6 +861,8 @@ rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa 
                                                         (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
                                                         eq2
                                                     )
+rcoWk sig c g (RCoSizeArr c1 r2) ins (RCSizeArr d1 d2) = RCSizeArr (coWk sig c g c1 ins d1) (rcoWk sig c g r2 ins d2)
+rcoWk sig c g (RCoSizeArrCod r) ins (RCSizeArrCod d) = RCSizeArrCod (rcoWk sig c g r ins d)
 
 -- | 'rcoWk' on the role-tagged arguments of 'RCoCon'.
 rcoArgsWk ::
@@ -860,6 +924,130 @@ subMultWk sig c g (SMCoPi tm vis mp a sc) ins (SMPi Refl Refl kpi ka kb1 kb2 d) 
 subMultWk sig c g (SMCoTrans c1 c2) ins (SMTrans d1 d2) =
     SMTrans (subMultWk sig c g c1 ins d1) (subMultWk sig c g c2 ins d2)
 
+-- | Weakening for directed zero-bit size ordering evidence.
+sizeOrdWk ::
+    forall en g' p.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (ev :: SizeOrdEv) ->
+    Insert c en g g' ->
+    SizeOrdHas sig g ev p ->
+    SizeOrdHas sig g' (shiftSizeOrd c ev) (shiftTy c p)
+sizeOrdWk _ _ g (SOrdVar _) ins (SO_Var l) = SO_Var (lookupWk g ins l)
+sizeOrdWk sig c g (SOrdCast ev c1 c2) ins (SO_CastLt dev d1 d2 ki2 kj2) =
+    case sizeOrdPredOfD sig g ev dev of
+        Is (TSizeLt s _ _) -> case coEnds sig g c1 d1 of
+            Is2 _ i2 -> case coEnds sig g c2 d2 of
+                Is2 _ j2 -> case shiftSizeSortKind c s of
+                    Refl ->
+                        SO_CastLt
+                            (sizeOrdWk sig c g ev ins dev)
+                            (coWk sig c g c1 ins d1)
+                            (coWk sig c g c2 ins d2)
+                            (kindWk sig c g i2 ins ki2)
+                            (kindWk sig c g j2 ins kj2)
+sizeOrdWk sig c g (SOrdCast ev c1 c2) ins (SO_CastLe dev d1 d2 ki2 kj2) =
+    case sizeOrdPredOfD sig g ev dev of
+        Is (TSizeLe s _ _) -> case coEnds sig g c1 d1 of
+            Is2 _ i2 -> case coEnds sig g c2 d2 of
+                Is2 _ j2 -> case shiftSizeSortKind c s of
+                    Refl ->
+                        SO_CastLe
+                            (sizeOrdWk sig c g ev ins dev)
+                            (coWk sig c g c1 ins d1)
+                            (coWk sig c g c2 ins d2)
+                            (kindWk sig c g i2 ins ki2)
+                            (kindWk sig c g j2 ins kj2)
+sizeOrdWk sig c g (SOrdReflLe s i) ins (SO_ReflLe ki) = case shiftSizeSortKind c s of
+    Refl -> SO_ReflLe (kindWk sig c g i ins ki)
+sizeOrdWk sig c g (SOrdZeroLe i) ins (SO_ZeroLe ki) = SO_ZeroLe (kindWk sig c g i ins ki)
+sizeOrdWk sig c g (SOrdUpLt i) ins (SO_UpLt ki) = SO_UpLt (kindWk sig c g i ins ki)
+sizeOrdWk sig c g (SOrdTransLe _ e1 e2) ins (SO_TransLe d1 d2) =
+    SO_TransLe (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdTransLt _ e1 e2) ins (SO_TransLt d1 d2) =
+    SO_TransLt (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdTransLtLe _ e1 e2) ins (SO_TransLtLe d1 d2) =
+    SO_TransLtLe (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdTransLeLt _ e1 e2) ins (SO_TransLeLt d1 d2) =
+    SO_TransLeLt (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdLtToLe e) ins (SO_LtToLe d) = SO_LtToLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdUpMonoLe e) ins (SO_UpMonoLe d) = SO_UpMonoLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdUpMonoLt e) ins (SO_UpMonoLt d) = SO_UpMonoLt (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdLtUp e) ins (SO_LtUp d) = SO_LtUp (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdUpLe e) ins (SO_UpLe d) = SO_UpLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdMaxL i j) ins (SO_MaxL ki kj) = SO_MaxL (kindWk sig c g i ins ki) (kindWk sig c g j ins kj)
+sizeOrdWk sig c g (SOrdMaxR i j) ins (SO_MaxR ki kj) = SO_MaxR (kindWk sig c g i ins ki) (kindWk sig c g j ins kj)
+sizeOrdWk sig c g (SOrdMaxLubLe e1 e2) ins (SO_MaxLubLe d1 d2) =
+    SO_MaxLubLe (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdMaxLubLt _ e1 e2) ins (SO_MaxLubLt d1 d2) =
+    SO_MaxLubLt (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+sizeOrdWk sig c g (SOrdFinInf i) ins (SO_FinInf ki) = SO_FinInf (kindWk sig c g i ins ki)
+sizeOrdWk sig c g (SOrdLeInf x) ins (SO_LeInf kx) = SO_LeInf (kindWk sig c g x ins kx)
+sizeOrdWk sig c g (SOrdExtZeroLe x) ins (SO_ExtZeroLe kx) = SO_ExtZeroLe (kindWk sig c g x ins kx)
+sizeOrdWk sig c g (SOrdFinMonoLe e) ins (SO_FinMonoLe d) = SO_FinMonoLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdFinUnpackLe e) ins (SO_FinUnpackLe d) = SO_FinUnpackLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdFinLt e) ins (SO_FinLt d) = SO_FinLt (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdFinUnpackLt e) ins (SO_FinUnpackLt d) = SO_FinUnpackLt (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdExtLtToLe e) ins (SO_ExtLtToLe d) = SO_ExtLtToLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdExtUpLe e) ins (SO_ExtUpLe d) = SO_ExtUpLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdExtLtToUpLe e) ins (SO_ExtLtToUpLe d) = SO_ExtLtToUpLe (sizeOrdWk sig c g e ins d)
+sizeOrdWk sig c g (SOrdExtMaxLubLe e1 e2) ins (SO_ExtMaxLubLe d1 d2) =
+    SO_ExtMaxLubLe (sizeOrdWk sig c g e1 ins d1) (sizeOrdWk sig c g e2 ins d2)
+
+-- | Weakening for directed zero-bit size subtyping evidence.
+sizeSubWk ::
+    forall en g' a b.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (sc :: SizeSubEv) ->
+    Insert c en g g' ->
+    SizeSubHas sig g sc a b ->
+    SizeSubHas sig g' (shiftSizeSub c sc) (shiftTy c a) (shiftTy c b)
+sizeSubWk _ _ g (SSubVar _) ins (SSubVarEv l) = SSubVarEv (lookupWk g ins l)
+sizeSubWk sig c g (SubCast sc co) ins (SSubCast dsc dco ka1 ka2 kb2) =
+    case coEnds sig g co dco of
+        Is2 (TSizeSub a1 _) (TSizeSub a2 b2) ->
+            SSubCast
+                (sizeSubWk sig c g sc ins dsc)
+                (coWk sig c g co ins dco)
+                (kindWk sig c g a1 ins ka1)
+                (kindWk sig c g a2 ins ka2)
+                (kindWk sig c g b2 ins kb2)
+sizeSubWk sig c g (SubRefl a) ins (SSubRefl ka) = SSubRefl (kindWk sig c g a ins ka)
+sizeSubWk sig c g (SubTrans s1 s2) ins (SSubTrans d1 d2) =
+    SSubTrans (sizeSubWk sig c g s1 ins d1) (sizeSubWk sig c g s2 ins d2)
+sizeSubWk sig c g (SubFun _ mf mp s1 s2) ins (SSubFun kmf kmp ka1 ka2 kb1 kb2 d1 d2) =
+    case sizeSubEnds sig g s1 d1 of
+        Is2 a2 a1 -> case sizeSubEnds sig g s2 d2 of
+            Is2 b1 b2 ->
+                SSubFun
+                    (kindWk sig c g mf ins kmf)
+                    (kindWk sig c g mp ins kmp)
+                    (kindWk sig c g a1 ins ka1)
+                    (kindWk sig c g a2 ins ka2)
+                    (kindWk sig c g b1 ins kb1)
+                    (kindWk sig c g b2 ins kb2)
+                    (sizeSubWk sig c g s1 ins d1)
+                    (sizeSubWk sig c g s2 ins d2)
+sizeSubWk sig c g (SubDelay s i k f h le pw) ins (SSubDelay ki kk kf kh dle dpw) =
+    case shiftSizeSortKind c s of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) k of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero f) of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
+                    Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero h) of
+                        Refl -> case shiftShiftTy (LEZero :: LE Zero c) h of
+                            Refl ->
+                                SSubDelay
+                                    (kindWk sig c g i ins ki)
+                                    (kindWk sig c g k ins kk)
+                                    (kindWk sig c g f ins kf)
+                                    (kindWk sig c g h ins kh)
+                                    (sizeOrdWk sig c g le ins dle)
+                                    ( sizeSubWk
+                                        sig
+                                        (Succ (Succ c))
+                                        (ESizeOrd (TSizeLt s (TVar Zero) (shiftTy Zero k)) : EType (KTy TSize) : g)
+                                        pw
+                                        (InsS (InsS ins))
+                                        dpw
+                                    )
+
 -- | Weakening for typing.
 tyWk ::
     forall en g' r.
@@ -871,6 +1059,11 @@ tyWk _ _ _ (EMatch _) _ TyMatch = TyMatch
 tyWk _ _ _ EMultOne _ TyMultOne = TyMultOne
 tyWk _ _ _ EMultMany _ TyMultMany = TyMultMany
 tyWk sig c g (EMultMul p q) ins (TyMultMul dp dq) = TyMultMul (tyWk sig c g p ins dp) (tyWk sig c g q ins dq)
+tyWk _ _ _ ESize0 _ TySize0 = TySize0
+tyWk sig c g (ESizeUp i) ins (TySizeUp di) = TySizeUp (tyWk sig c g i ins di)
+tyWk sig c g (ESizeMax i j) ins (TySizeMax di dj) = TySizeMax (tyWk sig c g i ins di) (tyWk sig c g j ins dj)
+tyWk sig c g (ESizeFin i) ins (TySizeFin di) = TySizeFin (tyWk sig c g i ins di)
+tyWk _ _ _ ESizeInfty _ TySizeInfty = TySizeInfty
 tyWk _ _ g (EVar _) ins (TyVar l) = TyVar (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarR l) = TyVarR (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarTR l) = TyVarTR (lookupWk g ins l)
@@ -937,8 +1130,8 @@ tyWk sig c g (EObservedCase schema@(TExists _ k b) p q r arms) ins (TyObservedCa
         Refl -> case shiftShiftTys (LEZero :: LE Zero (Succ c)) ts of
             Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
                 Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                    Refl -> case declKinds sig l of
-                        Is kinds -> case consVal sig l of
+                    Refl -> case algKinds sig l of
+                        Is kinds -> case algConsVal sig l of
                             Is cs ->
                                 TyObservedCase
                                     (Is d)
@@ -955,8 +1148,8 @@ tyWk sig c g (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) ins
     case shiftApplyTyArgs (Succ (Succ c)) (TCon d) ts of
         Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
             Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case declKinds sig l of
-                    Is kinds -> case consVal sig l of
+                Refl -> case algKinds sig l of
+                    Is kinds -> case algConsVal sig l of
                         Is cs ->
                             TyUnpackNested
                                 (Is d)
@@ -970,8 +1163,8 @@ tyWk sig c g (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) ins
 tyWk sig c g (EUnpackCase schema@(TExists _ k _) p r arms) ins (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
     case shiftApplyTyArgs (Succ c) (TCon d) ts of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-            Refl -> case declKinds sig l of
-                Is kinds -> case consVal sig l of
+            Refl -> case algKinds sig l of
+                Is kinds -> case algConsVal sig l of
                     Is cs ->
                         TyUnpackCase
                             (Is d)
@@ -1005,8 +1198,8 @@ tyWk sig c g (ECastR e rco) ins (TyCastR de drco kt) = case rcoEnds sig g rco dr
     Is2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
 tyWk sig c g (ESubMult e sc) ins (TySubMult de dsc) =
     TySubMult (tyWk sig c g e ins de) (subMultWk sig c g sc ins dsc)
-tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case declKinds sig l of
-    Is ks -> case consVal sig l of
+tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case algKinds sig l of
+    Is ks -> case algConsVal sig l of
         Is cs -> case lookupVal cs lc of
             Is (MkCon slots) -> case shiftRevTys c ts of
                 Refl -> case shiftApplyTyArgs c (TCon d) ts of
@@ -1020,9 +1213,9 @@ tyWk sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) = TyCaseMatch (t
 tyWk sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
     Is (TPrim p) -> case shiftShiftTy (LEZero :: LE Zero c) r of
         Refl -> TyCaseLit (tyWk sig c g e ins de) (runtimeWk sig c g r ins result) valid (litBranchesWk sig (Succ c) (ETerm (TPrim p) : g) arms (InsS ins) ds) (tyWk sig (Succ c) (ETerm (TPrim p) : g) def (InsS ins) df)
-tyWk sig c g (ECase q e r alts) ins (TyCase kq de l ka kr ok) = case conPartsKArgs l (typeOfD sig g e de) ka of
-    Is2 d ts -> case declKinds sig l of
-        Is ks -> case consVal sig l of
+tyWk sig c g (ECase q e r alts) ins (TyCase kq de l@(LookupAlg ld _) ka kr ok) = case conPartsKArgs ld (typeOfD sig g e de) ka of
+    Is2 d ts -> case algKinds sig l of
+        Is ks -> case algConsVal sig l of
             Is cs -> case shiftApplyTyArgs c (TCon d) ts of
                 Refl ->
                     TyCase
@@ -1032,10 +1225,10 @@ tyWk sig c g (ECase q e r alts) ins (TyCase kq de l ka kr ok) = case conPartsKAr
                         (kargsWk sig c g ts ks [] ins ka)
                         (runtimeWk sig c g r ins kr)
                         (altsWk sig c g q alts cs ts r ins ok)
-tyWk sig c g (ECaseR q i e co r alts) ins (TyCaseR kq de ki dco l ka kr ok) = case shiftReflect c e of
-    Refl -> case conPartsKArgs l (typeOfD sig g e de) ka of
-        Is2 d ts -> case declKinds sig l of
-            Is ks -> case consVal sig l of
+tyWk sig c g (ECaseR q i e co r alts) ins (TyCaseR kq de ki dco l@(LookupAlg ld _) ka kr ok) = case shiftReflect c e of
+    Refl -> case conPartsKArgs ld (typeOfD sig g e de) ka of
+        Is2 d ts -> case algKinds sig l of
+            Is ks -> case algConsVal sig l of
                 Is cs -> case shiftApplyTyArgs c (TCon d) ts of
                     Refl ->
                         TyCaseR
@@ -1060,6 +1253,34 @@ tyWk sig c g (ELet mp a e b) ins (TyLet kpi ka de db fr li) = case typeOfD sig (
 tyWk sig c g (EFix a e) ins (TyFix ka de) = case shiftShiftTy (LEZero :: LE Zero c) a of
     Refl -> TyFix (kindWk sig c g a ins ka) (tyWk sig (Succ c) (ETerm a : g) e (InsS ins) de)
 tyWk sig c g (EAbsurd r co) ins (TyAbsurd dco ap kr) = TyAbsurd (coWk sig c g co ins dco) (apartShift @c ap) (kindWk sig c g r ins kr)
+tyWk sig c g (ESizeOrdLam p e) ins (TySizeOrdLam isop kp (Is r) kr de) = case shiftShiftTy (LEZero :: LE Zero c) r of
+    Refl ->
+        TySizeOrdLam
+            (isSizeOrdPredShift @c isop)
+            (kindWk sig c g p ins kp)
+            (Is (shiftTy c r))
+            (kindWk sig c g r ins kr)
+            (tyWk sig (Succ c) (ESizeOrd p : g) e (InsS ins) de)
+tyWk sig c g (ESizeSubLam a b e) ins (TySizeSubLam ka kb (Is r) kr de) = case shiftShiftTy (LEZero :: LE Zero c) r of
+    Refl ->
+        TySizeSubLam
+            (kindWk sig c g a ins ka)
+            (kindWk sig c g b ins kb)
+            (Is (shiftTy c r))
+            (kindWk sig c g r ins kr)
+            (tyWk sig (Succ c) (ESizeSub a b : g) e (InsS ins) de)
+tyWk sig c g (ESizeOrdApp f ev) ins (TySizeOrdApp df dev) =
+    TySizeOrdApp (tyWk sig c g f ins df) (sizeOrdWk sig c g ev ins dev)
+tyWk sig c g (ESizeSubApp f sc) ins (TySizeSubApp df dsc) =
+    TySizeSubApp (tyWk sig c g f ins df) (sizeSubWk sig c g sc ins dsc)
+tyWk sig c g (EDelay s i f body) ins (TyDelay ki kf dbody) = case shiftSizeSortKind c s of
+    Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) f of
+            Refl -> TyDelay (kindWk sig c g i ins ki) (kindWk sig c g f ins kf) (tyWk sig c g body ins dbody)
+tyWk sig c g (EForce j ev d) ins (TyForce dd kj dev) =
+    TyForce (tyWk sig c g d ins dd) (kindWk sig c g j ins kj) (sizeOrdWk sig c g ev ins dev)
+tyWk sig c g (ECoerceSize e sc) ins (TyCoerceSize de dsc) =
+    TyCoerceSize (tyWk sig c g e ins de) (sizeSubWk sig c g sc ins dsc)
 tyWk _ _ _ (ETy _) _ der = case der of {}
 
 -- | 'tyWk' on the alternatives of an ordinary match.
@@ -1121,6 +1342,11 @@ slotsOkWkEnv sig c g (SField _ f : slots) xs kos (e : es) env ins (SlotsField de
             Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 slotsOkWkEnv sig c g (SPrimField _ : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
     SlotsPrim (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+slotsOkWkEnv sig c g (SSizeOrd rel s l rt : slots) xs (RASizeOrd ev : kos) es env ins (SlotsSizeOrd dev rest) =
+    case shiftSizeOrdPred c rel s (substParamsD Zero env l) (substParamsD Zero env rt) of
+        Refl -> case shiftParamsDTy Zero c env l of
+            Refl -> case shiftParamsDTy Zero c env rt of
+                Refl -> SlotsSizeOrd (sizeOrdWk sig c g ev ins dev) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
 
 -- | 'slotsOkWkEnv' at an environment of type entries.
 slotsOkWk ::
@@ -1154,6 +1380,20 @@ tyHeadShift THMultiplicity = THMultiplicity
 tyHeadShift THMultOne = THMultOne
 tyHeadShift THMultMany = THMultMany
 tyHeadShift THMultMul = THMultMul
+tyHeadShift THSize = THSize
+tyHeadShift THExtSize = THExtSize
+tyHeadShift THSize0 = THSize0
+tyHeadShift THSizeUp = THSizeUp
+tyHeadShift THSizeFin = THSizeFin
+tyHeadShift THSizeInfty = THSizeInfty
+tyHeadShift THSizeLtFin = THSizeLtFin
+tyHeadShift THSizeLtExt = THSizeLtExt
+tyHeadShift THSizeLeFin = THSizeLeFin
+tyHeadShift THSizeLeExt = THSizeLeExt
+tyHeadShift THSizeSub = THSizeSub
+tyHeadShift THDelayedFin = THDelayedFin
+tyHeadShift THDelayedExt = THDelayedExt
+tyHeadShift THSizeArr = THSizeArr
 
 -- | A shift keeps two types with different heads apart.
 apartShift :: forall (c :: Nat) t1 t2. Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
@@ -1174,6 +1414,7 @@ shiftSlotPisNil c (SEx _ : slots) = shiftSlotPisNil (Succ c) slots
 shiftSlotPisNil c (SEq _ : slots) = shiftSlotPisNil (Succ c) slots
 shiftSlotPisNil c (SEqR _ : slots) = shiftSlotPisNil (Succ c) slots
 shiftSlotPisNil c (SPrimField _ : slots) = shiftSlotPisNil c slots
+shiftSlotPisNil c (SSizeOrd _ _ _ _ : slots) = shiftSlotPisNil c slots
 shiftSlotPisNil _ (SField _ _ : _) = Refl
 
 -- | A shift moves into the type of an alternative of an ordinary match.
@@ -1202,6 +1443,12 @@ shiftGAltTyEnv c (SEqR (MkEqn l rt) : slots) pis env r =
                     Refl -> case shiftParamsDTy Zero c env rt of
                         Refl -> Refl
 shiftGAltTyEnv c (SPrimField _ : slots) pis env r = case shiftGAltTyEnv c slots pis env r of Refl -> Refl
+shiftGAltTyEnv c (SSizeOrd rel s l rt : slots) pis env r =
+    case shiftSizeOrdPred c rel s (substParamsD Zero env l) (substParamsD Zero env rt) of
+        Refl -> case shiftParamsDTy Zero c env l of
+            Refl -> case shiftParamsDTy Zero c env rt of
+                Refl -> case shiftGAltTyEnv c slots pis env r of
+                    Refl -> Refl
 shiftGAltTyEnv c (SField _ f : slots) (altPi : pis) env r =
     case shiftRetFun c ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
         Refl ->
@@ -1248,11 +1495,22 @@ valueWk sig c g v ins val = case val of
     VMultOne -> VMultOne
     VMultMany -> VMultMany
     VMultMul -> VMultMul
+    VSize0 -> VSize0
+    VSizeUp -> VSizeUp
+    VSizeMax -> VSizeMax
+    VSizeFin -> VSizeFin
+    VSizeInfty -> VSizeInfty
     VLam -> VLam
     VLamR -> VLamR
     VTLam -> VTLam
     VCoLam -> VCoLam
     VCoLamR -> VCoLamR
+    VSizeOrdLam -> VSizeOrdLam
+    VSizeSubLam -> VSizeSubLam
+    VDelay -> VDelay
+    VCoerceSize eq vp -> case v of
+        ECoerceSize body sc -> case isAtomSizeSubShift c sc of
+            Refl -> VCoerceSize eq (valueWk sig c g body ins vp)
     VCon ready -> case v of ECon _ _ _ _ _ _ es -> VCon (readyShift c es ready)
     VLit -> VLit
     VPack vp -> case v of
@@ -1262,6 +1520,15 @@ valueWk sig c g v ins val = case val of
             Refl -> VSubMult eq (valueWk sig c g body ins vp)
     VCastR crv -> case v of
         ECastR body rco -> VCastR (castRValWk sig c g body rco ins crv)
+
+-- | Weakening preserves delayed values.
+delayValWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (v :: Expr) ->
+    Insert c en g g' ->
+    DelayValue sig g v ->
+    DelayValue sig g' (shiftE c v)
+delayValWk _ _ _ _ _ DVDelay = DVDelay
+delayValWk sig c g (ECoerceSize v _) ins (DVCoerceDelay vp) = DVCoerceDelay (valueWk sig c g v ins vp)
 
 -- | Weakening preserves representational-cast values.
 castRValWk ::
@@ -1273,6 +1540,11 @@ castRValWk _ _ _ _ _ _ CRVMatch = CRVMatch
 castRValWk _ _ _ _ _ _ CRVMultOne = CRVMultOne
 castRValWk _ _ _ _ _ _ CRVMultMany = CRVMultMany
 castRValWk _ _ _ _ _ _ CRVMultMul = CRVMultMul
+castRValWk _ _ _ _ _ _ CRVSize0 = CRVSize0
+castRValWk _ _ _ _ _ _ CRVSizeUp = CRVSizeUp
+castRValWk _ _ _ _ _ _ CRVSizeMax = CRVSizeMax
+castRValWk _ _ _ _ _ _ CRVSizeFin = CRVSizeFin
+castRValWk _ _ _ _ _ _ CRVSizeInfty = CRVSizeInfty
 castRValWk _ _ _ _ _ _ CRVLit = CRVLit
 castRValWk _ c _ _ _ _ (CRVLam lv) = CRVLam (lamShift c lv)
 castRValWk sig c g v _ ins (CRVPack vp) = case v of
@@ -1280,6 +1552,10 @@ castRValWk sig c g v _ ins (CRVPack vp) = case v of
 castRValWk sig c g v _ ins (CRVSubMult eq vp) = case v of
     ESubMult body sc -> case isAtomSubMultShift c sc of
         Refl -> CRVSubMult eq (valueWk sig c g body ins vp)
+castRValWk _ _ _ _ _ _ CRVDelay = CRVDelay
+castRValWk sig c g v _ ins (CRVCoerceSize eq vp) = case v of
+    ECoerceSize body sc -> case isAtomSizeSubShift c sc of
+        Refl -> CRVCoerceSize eq (valueWk sig c g body ins vp)
 castRValWk sig c g (ECon _ _ _ _ _ _ es) rco ins (CRVNew ready neq drco eq) =
     case rcoEnds sig g rco drco of
         Is2 _ u -> case shiftTConSpine c u eq of
@@ -1441,11 +1717,20 @@ stepWk sig c g e ins st = case st of
     SCastMultOne -> SCastMultOne
     SCastMultMany -> SCastMultMany
     SCastMultMul -> SCastMultMul
+    SCastSize0 -> SCastSize0
+    SCastSizeUp -> SCastSizeUp
+    SCastSizeMax -> SCastSizeMax
+    SCastSizeFin -> SCastSizeFin
+    SCastSizeInfty -> SCastSizeInfty
     SCastLit -> SCastLit
     SCastPack vp -> case e of ECast (EPack _ _ payload) _ -> SCastPack (valueWk sig c g payload ins vp)
     SCastSubMult eq vp -> case e of
         ECast (ESubMult v sc) _ -> case isAtomSubMultShift c sc of
             Refl -> SCastSubMult eq (valueWk sig c g v ins vp)
+    SCastDelay -> SCastDelay
+    SCastCoerceSize eq vp -> case e of
+        ECast (ECoerceSize v sc) _ -> case isAtomSizeSubShift c sc of
+            Refl -> SCastCoerceSize eq (valueWk sig c g v ins vp)
     SCastCong eq st' -> case e of
         ECast e0 _ -> case isCastShift c e0 of
             Refl -> SCastCong eq (stepWk sig c g e0 ins st')
@@ -1457,19 +1742,20 @@ stepWk sig c g e ins st = case st of
     SCastTrans -> SCastTrans
     SCastNomR -> SCastNomR
     SPush ld lc ready dco eq -> case e of
-        ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
-            Is (MkDecl ks cs) -> case lookupVal cs lc of
-                Is (MkCon slots) -> case coEnds sig g co dco of
-                    Is2 _ u -> case shiftTConSpine c u eq of
-                        Refl -> case shiftParamsU c [] (conPushTy ks slots) of
-                            Refl ->
-                                let seed = CoRefl (substParams [] (conPushTy ks slots))
-                                    c0 = kpushParams ks co seed Zero
-                                 in case shiftKPushParams c ks co seed Zero of
-                                        Refl -> case shiftKPushXs c slots c0 xs kos es of
-                                            Refl -> case shiftKPushKos c slots c0 xs kos es of
-                                                Refl -> case shiftKPushEs c slots c0 xs kos es of
-                                                    Refl -> SPush ld lc (readyShift c es ready) (coWk sig c g co ins dco) Refl
+        ECast (ECon _ _ _ _ xs kos es) co -> case algKinds sig ld of
+            Is ks -> case algConsVal sig ld of
+                Is cs -> case lookupVal cs lc of
+                    Is (MkCon slots) -> case coEnds sig g co dco of
+                        Is2 _ u -> case shiftTConSpine c u eq of
+                            Refl -> case shiftParamsU c [] (conPushTy ks slots) of
+                                Refl ->
+                                    let seed = CoRefl (substParams [] (conPushTy ks slots))
+                                        c0 = kpushParams ks co seed Zero
+                                     in case shiftKPushParams c ks co seed Zero of
+                                            Refl -> case shiftKPushXs c slots c0 xs kos es of
+                                                Refl -> case shiftKPushKos c slots c0 xs kos es of
+                                                    Refl -> case shiftKPushEs c slots c0 xs kos es of
+                                                        Refl -> SPush ld lc (readyShift c es ready) (coWk sig c g co ins dco) Refl
     SCastRCong eq st' -> case e of
         ECastR e0 _ -> case isCastShift c e0 of
             Refl -> SCastRCong eq (stepWk sig c g e0 ins st')
@@ -1486,6 +1772,8 @@ stepWk sig c g e ins st = case st of
     SPushRAppR -> SPushRAppR
     SPushRAppSM fsm vp -> case e of
         EApp (ECastR (ESubMult v _) _) _ -> SPushRAppSM (funSubMultShift c fsm) (valueWk sig c g v ins vp)
+    SPushRAppCS vp -> case e of
+        EApp (ECastR (ECoerceSize v _) _) _ -> SPushRAppCS (valueWk sig c g v ins vp)
     SPushRTApp drco -> case e of ETApp (ECastR _ rco) _ -> SPushRTApp (rcoWk sig c g rco ins drco)
     SPushRTAppK drco -> case e of
         ETApp (ECastR _ rco) t -> case shiftUnreflect c t of
@@ -1531,6 +1819,36 @@ stepWk sig c g e ins st = case st of
     SFix -> case e of
         EFix t e0 -> case shiftInstE Zero c LEZero (termRepl (EFix t e0)) e0 of
             Refl -> SFix
+    SSizeOrdBeta -> case e of
+        ESizeOrdApp (ESizeOrdLam _ b) ev -> case shiftInstE Zero c LEZero (sizeOrdRepl ev) b of
+            Refl -> SSizeOrdBeta
+    SSizeSubBeta -> case e of
+        ESizeSubApp (ESizeSubLam _ _ b) sc -> case shiftInstE Zero c LEZero (sizeSubRepl sc) b of
+            Refl -> SSizeSubBeta
+    SSizeOrdAppL st' -> case e of ESizeOrdApp f _ -> SSizeOrdAppL (stepWk sig c g f ins st')
+    SSizeSubAppL st' -> case e of ESizeSubApp f _ -> SSizeSubAppL (stepWk sig c g f ins st')
+    SForceCong st' -> case e of EForce _ _ d -> SForceCong (stepWk sig c g d ins st')
+    SForceBeta -> SForceBeta
+    SForceSubDelay vp -> case e of
+        EForce j ev (ECoerceSize v (SubDelay _ _ _ _ _ _ pw)) ->
+            case shiftInstSizeSubDelay c pw j ev of
+                Refl -> SForceSubDelay (valueWk sig c g v ins vp)
+    SCoerceSizeRefl -> SCoerceSizeRefl
+    SCoerceSizeTrans -> SCoerceSizeTrans
+    SCoerceSizeCast -> SCoerceSizeCast
+    SCoerceSizeCong eq st' -> case e of
+        ECoerceSize e0 sc -> case isAtomSizeSubShift c sc of
+            Refl -> SCoerceSizeCong eq (stepWk sig c g e0 ins st')
+    SCoerceSizeAppFun vp -> case e of
+        EApp (ECoerceSize v _) _ -> SCoerceSizeAppFun (valueWk sig c g v ins vp)
+    SPushRSizeOrdAppLt drco -> case e of
+        ESizeOrdApp (ECastR _ rco) _ -> SPushRSizeOrdAppLt (rcoWk sig c g rco ins drco)
+    SPushRSizeOrdAppLe drco -> case e of
+        ESizeOrdApp (ECastR _ rco) _ -> SPushRSizeOrdAppLe (rcoWk sig c g rco ins drco)
+    SPushRSizeSubApp drco -> case e of
+        ESizeSubApp (ECastR _ rco) _ -> SPushRSizeSubApp (rcoWk sig c g rco ins drco)
+    SPushRForce dv drco -> case e of
+        EForce _ _ (ECastR v rco) -> SPushRForce (delayValWk sig c g v ins dv) (rcoWk sig c g rco ins drco)
 
 -- | Weakening preserves multi-step traces.
 traceWk ::
@@ -1593,6 +1911,18 @@ snocKind _ KMultiplicity = KMultiplicity
 snocKind _ KMultOne = KMultOne
 snocKind _ KMultMany = KMultMany
 snocKind r (KMultMul hp hq) = KMultMul (snocKind r hp) (snocKind r hq)
+snocKind _ KSize = KSize
+snocKind _ KExtSize = KExtSize
+snocKind _ KSize0 = KSize0
+snocKind r (KSizeUp hi) = KSizeUp (snocKind r hi)
+snocKind r (KSizeMax hi hj) = KSizeMax (snocKind r hi) (snocKind r hj)
+snocKind r (KSizeFin hi) = KSizeFin (snocKind r hi)
+snocKind _ KSizeInfty = KSizeInfty
+snocKind r (KSizeLt hi hj) = KSizeLt (snocKind r hi) (snocKind r hj)
+snocKind r (KSizeLe hi hj) = KSizeLe (snocKind r hi) (snocKind r hj)
+snocKind r (KSizeSub ha hb) = KSizeSub (snocKind r ha) (snocKind r hb)
+snocKind r (KDelayed hi hf) = KDelayed (snocKind r hi) (snocKind r hf)
+snocKind r (KSizeArr hp hb) = KSizeArr (snocKind r hp) (snocKind r hb)
 snocKind r (KVarT l) = KVarT (snocLookup r l)
 snocKind r (KVarTR l) = KVarTR (snocLookup r l)
 snocKind r (KVarR l) = KVarR (snocLookup r l)
@@ -1739,6 +2069,26 @@ snocCo r (CLet kpi da ka1 ka2 de dv1 dv2 db du1 fr1 li1 du2 fr2 li2) =
     CLet (snocKind r kpi) (snocCo r da) (snocKind r ka1) (snocKind r ka2) (snocCo r de) (snocTy (snocRel r) dv1) (snocTy (snocRel r) dv2) (snocCo (SnocCons r) db) (snocTy (SnocCons (snocRel r)) du1) fr1 li1 (snocTy (SnocCons (snocRel r)) du2) fr2 li2
 snocCo r (CAbsurd dr kr1 kr2 d1 ap1 d2 ap2) =
     CAbsurd (snocCo r dr) (snocKind r kr1) (snocKind r kr2) (snocCo (snocRel r) d1) ap1 (snocCo (snocRel r) d2) ap2
+snocCo r (CSizeUp d) = CSizeUp (snocCo r d)
+snocCo r (CSizeUpDom d) = CSizeUpDom (snocCo r d)
+snocCo r (CSizeMax d1 d2) = CSizeMax (snocCo r d1) (snocCo r d2)
+snocCo r (CSizeFin d) = CSizeFin (snocCo r d)
+snocCo r (CSizeFinDom d) = CSizeFinDom (snocCo r d)
+snocCo r (CSizeLt d1 d2) = CSizeLt (snocCo r d1) (snocCo r d2)
+snocCo r (CSizeLe d1 d2) = CSizeLe (snocCo r d1) (snocCo r d2)
+snocCo r (CSizeOrdLtL d) = CSizeOrdLtL (snocCo r d)
+snocCo r (CSizeOrdLeL d) = CSizeOrdLeL (snocCo r d)
+snocCo r (CSizeOrdLtR d) = CSizeOrdLtR (snocCo r d)
+snocCo r (CSizeOrdLeR d) = CSizeOrdLeR (snocCo r d)
+snocCo r (CSizeSub d1 d2) = CSizeSub (snocCo r d1) (snocCo r d2)
+snocCo r (CSizeSubL d) = CSizeSubL (snocCo r d)
+snocCo r (CSizeSubR d) = CSizeSubR (snocCo r d)
+snocCo r (CDelayed d1 d2) = CDelayed (snocCo r d1) (snocCo r d2)
+snocCo r (CDelayedSize d) = CDelayedSize (snocRCo r d)
+snocCo r (CDelayedFn d) = CDelayedFn (snocRCo r d)
+snocCo r (CSizeArr d1 d2) = CSizeArr (snocCo r d1) (snocCo r d2)
+snocCo r (CSizeArrDom d) = CSizeArrDom (snocRCo r d)
+snocCo r (CSizeArrCod d) = CSizeArrCod (snocCo r d)
 
 snocCoArgs :: Snoc g b g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
 snocCoArgs _ CoArgsNil = CoArgsNil
@@ -1788,6 +2138,8 @@ snocRCo r (RCInstR d de) = RCInstR (snocRCo r d) (snocTy r de)
 snocRCo r (RCCoInst d dco) = RCCoInst (snocRCo r d) (snocCo r dco)
 snocRCo r (RCCoInstR d dco) = RCCoInstR (snocRCo r d) (snocRCo r dco)
 snocRCo r (RCField d eq1 eq2 ld lc sl sa ok e1 e2) = RCField (snocRCo r d) eq1 eq2 ld lc sl sa (snocSlotsOk r ok) e1 e2
+snocRCo r (RCSizeArr d1 d2) = RCSizeArr (snocCo r d1) (snocRCo r d2)
+snocRCo r (RCSizeArrCod d) = RCSizeArrCod (snocRCo r d)
 
 snocRCoArgs :: Snoc g b g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
 snocRCoArgs _ RCoArgsNil = RCoArgsNil
@@ -1802,6 +2154,7 @@ snocSlotsOk r (SlotsEq dk rest) = SlotsEq (snocCo r dk) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsEqR dk rest) = SlotsEqR (snocRCo r dk) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsField de rest) = SlotsField (snocTy r de) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsPrim de rest) = SlotsPrim (snocTy r de) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsSizeOrd dev rest) = SlotsSizeOrd (snocSizeOrd r dev) (snocSlotsOk r rest)
 
 snocSubMult :: Snoc g b g' -> SubMultHas sig g sc t1 t2 -> SubMultHas sig g' sc t1 t2
 snocSubMult _ SMRefl = SMRefl
@@ -1814,11 +2167,58 @@ snocSubMult r (SMPi c1 c2 kpi ka kb1 kb2 sc) =
     SMPi c1 c2 (snocKind r kpi) (snocKind r ka) (snocKind (SnocCons r) kb1) (snocKind (SnocCons r) kb2) (snocSubMult (SnocCons r) sc)
 snocSubMult r (SMTrans d1 d2) = SMTrans (snocSubMult r d1) (snocSubMult r d2)
 
+snocSizeOrd :: Snoc g b g' -> SizeOrdHas sig g ev p -> SizeOrdHas sig g' ev p
+snocSizeOrd r (SO_Var l) = SO_Var (snocLookup r l)
+snocSizeOrd r (SO_CastLt dev d1 d2 ki kj) = SO_CastLt (snocSizeOrd r dev) (snocCo r d1) (snocCo r d2) (snocKind r ki) (snocKind r kj)
+snocSizeOrd r (SO_CastLe dev d1 d2 ki kj) = SO_CastLe (snocSizeOrd r dev) (snocCo r d1) (snocCo r d2) (snocKind r ki) (snocKind r kj)
+snocSizeOrd r (SO_ReflLe ki) = SO_ReflLe (snocKind r ki)
+snocSizeOrd r (SO_ZeroLe ki) = SO_ZeroLe (snocKind r ki)
+snocSizeOrd r (SO_UpLt ki) = SO_UpLt (snocKind r ki)
+snocSizeOrd r (SO_TransLe d1 d2) = SO_TransLe (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_TransLt d1 d2) = SO_TransLt (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_TransLtLe d1 d2) = SO_TransLtLe (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_TransLeLt d1 d2) = SO_TransLeLt (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_LtToLe d) = SO_LtToLe (snocSizeOrd r d)
+snocSizeOrd r (SO_UpMonoLe d) = SO_UpMonoLe (snocSizeOrd r d)
+snocSizeOrd r (SO_UpMonoLt d) = SO_UpMonoLt (snocSizeOrd r d)
+snocSizeOrd r (SO_LtUp d) = SO_LtUp (snocSizeOrd r d)
+snocSizeOrd r (SO_UpLe d) = SO_UpLe (snocSizeOrd r d)
+snocSizeOrd r (SO_MaxL ki kj) = SO_MaxL (snocKind r ki) (snocKind r kj)
+snocSizeOrd r (SO_MaxR ki kj) = SO_MaxR (snocKind r ki) (snocKind r kj)
+snocSizeOrd r (SO_MaxLubLe d1 d2) = SO_MaxLubLe (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_MaxLubLt d1 d2) = SO_MaxLubLt (snocSizeOrd r d1) (snocSizeOrd r d2)
+snocSizeOrd r (SO_FinInf ki) = SO_FinInf (snocKind r ki)
+snocSizeOrd r (SO_LeInf kx) = SO_LeInf (snocKind r kx)
+snocSizeOrd r (SO_ExtZeroLe kx) = SO_ExtZeroLe (snocKind r kx)
+snocSizeOrd r (SO_FinMonoLe d) = SO_FinMonoLe (snocSizeOrd r d)
+snocSizeOrd r (SO_FinUnpackLe d) = SO_FinUnpackLe (snocSizeOrd r d)
+snocSizeOrd r (SO_FinLt d) = SO_FinLt (snocSizeOrd r d)
+snocSizeOrd r (SO_FinUnpackLt d) = SO_FinUnpackLt (snocSizeOrd r d)
+snocSizeOrd r (SO_ExtLtToLe d) = SO_ExtLtToLe (snocSizeOrd r d)
+snocSizeOrd r (SO_ExtUpLe d) = SO_ExtUpLe (snocSizeOrd r d)
+snocSizeOrd r (SO_ExtLtToUpLe d) = SO_ExtLtToUpLe (snocSizeOrd r d)
+snocSizeOrd r (SO_ExtMaxLubLe d1 d2) = SO_ExtMaxLubLe (snocSizeOrd r d1) (snocSizeOrd r d2)
+
+snocSizeSub :: Snoc g en g' -> SizeSubHas sig g sc a b -> SizeSubHas sig g' sc a b
+snocSizeSub r (SSubVarEv l) = SSubVarEv (snocLookup r l)
+snocSizeSub r (SSubCast dsc dco ka1 ka2 kb2) = SSubCast (snocSizeSub r dsc) (snocCo r dco) (snocKind r ka1) (snocKind r ka2) (snocKind r kb2)
+snocSizeSub r (SSubRefl ka) = SSubRefl (snocKind r ka)
+snocSizeSub r (SSubTrans d1 d2) = SSubTrans (snocSizeSub r d1) (snocSizeSub r d2)
+snocSizeSub r (SSubFun kmf kmp ka1 ka2 kb1 kb2 d1 d2) =
+    SSubFun (snocKind r kmf) (snocKind r kmp) (snocKind r ka1) (snocKind r ka2) (snocKind r kb1) (snocKind r kb2) (snocSizeSub r d1) (snocSizeSub r d2)
+snocSizeSub r (SSubDelay ki kk kf kh dle dpw) =
+    SSubDelay (snocKind r ki) (snocKind r kk) (snocKind r kf) (snocKind r kh) (snocSizeOrd r dle) (snocSizeSub (SnocCons (SnocCons r)) dpw)
+
 snocTy :: Snoc g b g' -> HasType sig g e a -> HasType sig g' e a
 snocTy _ TyMatch = TyMatch
 snocTy _ TyMultOne = TyMultOne
 snocTy _ TyMultMany = TyMultMany
 snocTy r (TyMultMul dp dq) = TyMultMul (snocTy r dp) (snocTy r dq)
+snocTy _ TySize0 = TySize0
+snocTy r (TySizeUp di) = TySizeUp (snocTy r di)
+snocTy r (TySizeMax di dj) = TySizeMax (snocTy r di) (snocTy r dj)
+snocTy r (TySizeFin di) = TySizeFin (snocTy r di)
+snocTy _ TySizeInfty = TySizeInfty
 snocTy r (TyVar l) = TyVar (snocLookup r l)
 snocTy r (TyVarR l) = TyVarR (snocLookup r l)
 snocTy r (TyVarTR l) = TyVarTR (snocLookup r l)
@@ -1854,6 +2254,13 @@ snocTy r (TyCaseR kq de ki co ld kts kr alts) = TyCaseR (snocKind r kq) (snocTy 
 snocTy r (TyLet kpi ka de db fr li) = TyLet (snocKind r kpi) (snocKind r ka) (snocTy r de) (snocTy (SnocCons r) db) fr li
 snocTy r (TyFix ka de) = TyFix (snocKind r ka) (snocTy (SnocCons r) de)
 snocTy r (TyAbsurd c ap kr) = TyAbsurd (snocCo r c) ap (snocKind r kr)
+snocTy r (TySizeOrdLam isop kp ir kr de) = TySizeOrdLam isop (snocKind r kp) ir (snocKind r kr) (snocTy (SnocCons r) de)
+snocTy r (TySizeSubLam ka kb ir kr de) = TySizeSubLam (snocKind r ka) (snocKind r kb) ir (snocKind r kr) (snocTy (SnocCons r) de)
+snocTy r (TySizeOrdApp df dev) = TySizeOrdApp (snocTy r df) (snocSizeOrd r dev)
+snocTy r (TySizeSubApp df dsc) = TySizeSubApp (snocTy r df) (snocSizeSub r dsc)
+snocTy r (TyDelay ki kf dbody) = TyDelay (snocKind r ki) (snocKind r kf) (snocTy r dbody)
+snocTy r (TyForce dd kj dev) = TyForce (snocTy r dd) (snocKind r kj) (snocSizeOrd r dev)
+snocTy r (TyCoerceSize de dsc) = TyCoerceSize (snocTy r de) (snocSizeSub r dsc)
 
 snocAlts :: Snoc g b g' -> AltsOk sig g q alts cs ts res -> AltsOk sig g' q alts cs ts res
 snocAlts _ AltsNil = AltsNil
@@ -1877,15 +2284,28 @@ snocValue _ VLamR = VLamR
 snocValue _ VTLam = VTLam
 snocValue _ VCoLam = VCoLam
 snocValue _ VCoLamR = VCoLamR
+snocValue _ VSizeOrdLam = VSizeOrdLam
+snocValue _ VSizeSubLam = VSizeSubLam
+snocValue _ VDelay = VDelay
+snocValue r (VCoerceSize eq v) = VCoerceSize eq (snocValue r v)
 snocValue _ VLit = VLit
 snocValue _ (VCon ready) = VCon ready
 snocValue _ VMatch = VMatch
 snocValue _ VMultOne = VMultOne
 snocValue _ VMultMany = VMultMany
 snocValue _ VMultMul = VMultMul
+snocValue _ VSize0 = VSize0
+snocValue _ VSizeUp = VSizeUp
+snocValue _ VSizeMax = VSizeMax
+snocValue _ VSizeFin = VSizeFin
+snocValue _ VSizeInfty = VSizeInfty
 snocValue r (VPack v) = VPack (snocValue r v)
 snocValue r (VSubMult eq v) = VSubMult eq (snocValue r v)
 snocValue r (VCastR cv) = VCastR (snocCastRVal r cv)
+
+snocDelayVal :: Snoc g b g' -> DelayValue sig g v -> DelayValue sig g' v
+snocDelayVal _ DVDelay = DVDelay
+snocDelayVal r (DVCoerceDelay v) = DVCoerceDelay (snocValue r v)
 
 snocCastRVal :: Snoc g b g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
 snocCastRVal _ (CRVLam lv) = CRVLam lv
@@ -1893,9 +2313,16 @@ snocCastRVal _ CRVMatch = CRVMatch
 snocCastRVal _ CRVMultOne = CRVMultOne
 snocCastRVal _ CRVMultMany = CRVMultMany
 snocCastRVal _ CRVMultMul = CRVMultMul
+snocCastRVal _ CRVSize0 = CRVSize0
+snocCastRVal _ CRVSizeUp = CRVSizeUp
+snocCastRVal _ CRVSizeMax = CRVSizeMax
+snocCastRVal _ CRVSizeFin = CRVSizeFin
+snocCastRVal _ CRVSizeInfty = CRVSizeInfty
 snocCastRVal _ CRVLit = CRVLit
 snocCastRVal r (CRVPack v) = CRVPack (snocValue r v)
 snocCastRVal r (CRVSubMult eq v) = CRVSubMult eq (snocValue r v)
+snocCastRVal _ CRVDelay = CRVDelay
+snocCastRVal r (CRVCoerceSize eq v) = CRVCoerceSize eq (snocValue r v)
 snocCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (snocRCo r d) eq
 snocCastRVal r (CRVCast ready d eq) = CRVCast ready (snocRCo r d) eq
 
@@ -1955,9 +2382,16 @@ snocStepWith _ SCastMatch = SCastMatch
 snocStepWith _ SCastMultOne = SCastMultOne
 snocStepWith _ SCastMultMany = SCastMultMany
 snocStepWith _ SCastMultMul = SCastMultMul
+snocStepWith _ SCastSize0 = SCastSize0
+snocStepWith _ SCastSizeUp = SCastSizeUp
+snocStepWith _ SCastSizeMax = SCastSizeMax
+snocStepWith _ SCastSizeFin = SCastSizeFin
+snocStepWith _ SCastSizeInfty = SCastSizeInfty
 snocStepWith _ SCastLit = SCastLit
 snocStepWith r (SCastPack v) = SCastPack (snocValue r v)
 snocStepWith r (SCastSubMult eq v) = SCastSubMult eq (snocValue r v)
+snocStepWith _ SCastDelay = SCastDelay
+snocStepWith r (SCastCoerceSize eq v) = SCastCoerceSize eq (snocValue r v)
 snocStepWith r (SCastCon ready d eq) = SCastCon ready (snocCo r d) eq
 snocStepWith _ SCastTrans = SCastTrans
 snocStepWith _ SCastNomR = SCastNomR
@@ -1969,6 +2403,7 @@ snocStepWith r (SPushRCon ready d eq) = SPushRCon ready (snocRCo r d) eq
 snocStepWith _ SPushRApp = SPushRApp
 snocStepWith _ SPushRAppR = SPushRAppR
 snocStepWith r (SPushRAppSM fsm v) = SPushRAppSM fsm (snocValue r v)
+snocStepWith r (SPushRAppCS v) = SPushRAppCS (snocValue r v)
 snocStepWith r (SPushRTApp d) = SPushRTApp (snocRCo r d)
 snocStepWith r (SPushRTAppK d) = SPushRTAppK (snocRCo r d)
 snocStepWith r (SPushRTAppArr shk d) = SPushRTAppArr shk (snocRCo r d)
@@ -1991,6 +2426,22 @@ snocStepWith _ (SCaseR ready l) = SCaseR ready l
 snocStepWith r (SCaseRScrut st) = SCaseRScrut (snocStepWith r st)
 snocStepWith _ SLet = SLet
 snocStepWith _ SFix = SFix
+snocStepWith _ SSizeOrdBeta = SSizeOrdBeta
+snocStepWith _ SSizeSubBeta = SSizeSubBeta
+snocStepWith r (SSizeOrdAppL st) = SSizeOrdAppL (snocStepWith r st)
+snocStepWith r (SSizeSubAppL st) = SSizeSubAppL (snocStepWith r st)
+snocStepWith r (SForceCong st) = SForceCong (snocStepWith r st)
+snocStepWith _ SForceBeta = SForceBeta
+snocStepWith r (SForceSubDelay v) = SForceSubDelay (snocValue r v)
+snocStepWith _ SCoerceSizeRefl = SCoerceSizeRefl
+snocStepWith _ SCoerceSizeTrans = SCoerceSizeTrans
+snocStepWith _ SCoerceSizeCast = SCoerceSizeCast
+snocStepWith r (SCoerceSizeCong eq st) = SCoerceSizeCong eq (snocStepWith r st)
+snocStepWith r (SCoerceSizeAppFun v) = SCoerceSizeAppFun (snocValue r v)
+snocStepWith r (SPushRSizeOrdAppLt d) = SPushRSizeOrdAppLt (snocRCo r d)
+snocStepWith r (SPushRSizeOrdAppLe d) = SPushRSizeOrdAppLe (snocRCo r d)
+snocStepWith r (SPushRSizeSubApp d) = SPushRSizeSubApp (snocRCo r d)
+snocStepWith r (SPushRForce dv d) = SPushRForce (snocDelayVal r dv) (snocRCo r d)
 
 -- | Appending an entry at the bottom of @g@ preserves every step without shifting.
 snocStep :: foreach (g :: List Entry) (b :: Entry) -> Step sig g e e' -> Step sig (snocCtx g b) e e'

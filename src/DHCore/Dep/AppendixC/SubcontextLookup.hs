@@ -179,6 +179,20 @@ shiftEntryNCoerR Zero _ _ = Refl
 shiftEntryNCoerR (Succ n) a b = case shiftEntryNCoerR n a b of
     Refl -> Refl
 
+-- | 'shiftEntryN' preserves 'ESizeOrd'.
+shiftEntryNSizeOrd :: foreach (n :: Nat) (p :: Ty) -> shiftEntryN n (ESizeOrd p) :~: ESizeOrd (shiftTyN n p)
+shiftEntryNSizeOrd Zero _ = Refl
+shiftEntryNSizeOrd (Succ n) p = case shiftEntryNSizeOrd n p of
+    Refl -> Refl
+
+-- | 'shiftEntryN' preserves 'ESizeSub'.
+shiftEntryNSizeSub ::
+    foreach (n :: Nat) (a :: Ty) (b :: Ty) ->
+    shiftEntryN n (ESizeSub a b) :~: ESizeSub (shiftTyN n a) (shiftTyN n b)
+shiftEntryNSizeSub Zero _ _ = Refl
+shiftEntryNSizeSub (Succ n) a b = case shiftEntryNSizeSub n a b of
+    Refl -> Refl
+
 -- | 'shiftTyN' fixes a primitive type @TPrim p@.
 shiftTyNPrim :: foreach (n :: Nat) (p :: PrimTy) -> shiftTyN n (TPrim p) :~: TPrim p
 shiftTyNPrim Zero _ = Refl
@@ -290,6 +304,8 @@ lookupTypeVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
         ECoer a0 b0 -> case shiftEntryNCoer (Succ x) a0 b0 of Refl -> case eq of {}
         ECoerR a0 b0 -> case shiftEntryNCoerR (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}
 
 -- | Lemma C.7 for an ordinary term variable (@ETerm a@).
 lookupTermVarSubctx ::
@@ -309,6 +325,8 @@ lookupTermVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
         ECoer a0 b0 -> case shiftEntryNCoer (Succ x) a0 b0 of Refl -> case eq of {}
         ECoerR a0 b0 -> case shiftEntryNCoerR (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}
 
 -- | Lemma C.7 for a retained term variable (@ERet a@).
 lookupRetVarSubctx ::
@@ -328,6 +346,8 @@ lookupRetVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
         ECoer a0 b0 -> case shiftEntryNCoer (Succ x) a0 b0 of Refl -> case eq of {}
         ECoerR a0 b0 -> case shiftEntryNCoerR (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}
 
 -- | Lemma C.7 for a relevant type variable (@ETypeR a@).
 lookupRelVarSubctx ::
@@ -347,6 +367,8 @@ lookupRelVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}
         ECoer a0 b0 -> case shiftEntryNCoer (Succ x) a0 b0 of Refl -> case eq of {}
         ECoerR a0 b0 -> case shiftEntryNCoerR (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}
 
 -- | Result of Lemma C.8 for a nominal coercion variable (@ECoer a b@).
 type SubctxCoerVar :: Sig -> List Entry -> Nat -> Ty -> Ty -> Type
@@ -427,6 +449,8 @@ lookupCoerVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
         ECoerR a0 b0 -> case shiftEntryNCoerR (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}
 
 -- | Lemma C.8 for a representational coercion variable (@ECoerR a b@).
 lookupRepVarSubctx ::
@@ -464,3 +488,5 @@ lookupRepVarSubctx sig g x wg l = case lookupSubctxEntry sig g x wg l of
         ERet a0 -> case shiftEntryNRet (Succ x) a0 of Refl -> case eq of {}
         ETypeR a0 -> case shiftEntryNTypeR (Succ x) a0 of Refl -> case eq of {}
         ECoer a0 b0 -> case shiftEntryNCoer (Succ x) a0 b0 of Refl -> case eq of {}
+        ESizeOrd p0 -> case shiftEntryNSizeOrd (Succ x) p0 of Refl -> case eq of {}
+        ESizeSub a0 b0 -> case shiftEntryNSizeSub (Succ x) a0 b0 of Refl -> case eq of {}

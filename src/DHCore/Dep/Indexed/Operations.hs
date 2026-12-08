@@ -37,6 +37,10 @@ module DHCore.Dep.Indexed.Operations (
     forgetReplaceRCo,
     replaceE (..),
     forgetReplaceE,
+    replaceSizeOrd (..),
+    forgetReplaceSizeOrd,
+    replaceSizeSub (..),
+    forgetReplaceSizeSub,
     toSRepl4 (..),
 
     -- * Bounded weakening
@@ -47,6 +51,8 @@ module DHCore.Dep.Indexed.Operations (
     shiftRCo,
     shiftRArg,
     shiftSubMultCo,
+    shiftSizeOrd,
+    shiftSizeSub,
     shiftE,
     shiftTys,
     shiftCos,
@@ -59,6 +65,8 @@ module DHCore.Dep.Indexed.Operations (
     forgetShiftRCo,
     forgetShiftRArg,
     forgetShiftSubMultCo,
+    forgetShiftSizeOrd,
+    forgetShiftSizeSub,
     forgetShiftE,
     forgetShiftTys,
     forgetShiftCos,
@@ -73,6 +81,8 @@ module DHCore.Dep.Indexed.Operations (
     substRCo (..),
     substRArg (..),
     substSubMultCo (..),
+    substSizeOrd (..),
+    substSizeSub (..),
     substE (..),
     substTys (..),
     substCos (..),
@@ -85,6 +95,8 @@ module DHCore.Dep.Indexed.Operations (
     forgetSubstRCo,
     forgetSubstRArg,
     forgetSubstSubMultCo,
+    forgetSubstSizeOrd,
+    forgetSubstSizeSub,
     forgetSubstE,
     forgetSubstTys,
     forgetSubstCos,
@@ -124,6 +136,8 @@ import DHCore.Dep.Indexed.View (
     forgetFromSDescRArg,
     forgetFromSDescRArgs,
     forgetFromSDescRCo,
+    forgetFromSDescSizeOrd,
+    forgetFromSDescSizeSub,
     forgetFromSDescSubMultCo,
     forgetFromSDescTy,
     forgetFromSDescTys,
@@ -136,6 +150,8 @@ import DHCore.Dep.Indexed.View (
     forgetToSDescRArg,
     forgetToSDescRArgs,
     forgetToSDescRCo,
+    forgetToSDescSizeOrd,
+    forgetToSDescSizeSub,
     forgetToSDescSubMultCo,
     forgetToSDescTy,
     forgetToSDescTys,
@@ -148,6 +164,8 @@ import DHCore.Dep.Indexed.View (
     fromDescNodeToRArg,
     fromDescNodeToRArgs,
     fromDescNodeToRCo,
+    fromDescNodeToSizeOrd,
+    fromDescNodeToSizeSub,
     fromDescNodeToSubMultCo,
     fromDescNodeToTy,
     fromDescNodeToTys,
@@ -160,6 +178,8 @@ import DHCore.Dep.Indexed.View (
     fromSDescRArg (..),
     fromSDescRArgs (..),
     fromSDescRCo (..),
+    fromSDescSizeOrd (..),
+    fromSDescSizeSub (..),
     fromSDescSubMultCo (..),
     fromSDescTy (..),
     fromSDescTys (..),
@@ -172,6 +192,8 @@ import DHCore.Dep.Indexed.View (
     shiftRArg (..),
     shiftRArgs (..),
     shiftRCo (..),
+    shiftSizeOrd (..),
+    shiftSizeSub (..),
     shiftSubMultCo (..),
     shiftTy (..),
     shiftTys (..),
@@ -184,6 +206,8 @@ import DHCore.Dep.Indexed.View (
     toSDescRArg (..),
     toSDescRArgs (..),
     toSDescRCo (..),
+    toSDescSizeOrd (..),
+    toSDescSizeSub (..),
     toSDescSubMultCo (..),
     toSDescTy (..),
     toSDescTys (..),
@@ -201,6 +225,8 @@ import DHCore.Dep.Syntax.DescLaws (
     toShiftRArg,
     toShiftRArgs,
     toShiftRCo,
+    toShiftSizeOrd,
+    toShiftSizeSub,
     toShiftSubMultCo,
     toShiftTy,
     toShiftTys,
@@ -213,6 +239,8 @@ import DHCore.Dep.Syntax.DescLaws (
     toSubstRArg,
     toSubstRArgs,
     toSubstRCo,
+    toSubstSizeOrd,
+    toSubstSizeSub,
     toSubstSubMultCo,
     toSubstTy,
     toSubstTys,
@@ -259,6 +287,11 @@ reflect (EMatch x0) = TTm (EMatch x0)
 reflect EMultOne = TMultOne
 reflect EMultMany = TMultMany
 reflect (EMultMul x0 x1) = TMultMul (reflect x0) (reflect x1)
+reflect ESize0 = TSize0
+reflect (ESizeUp x0) = TSizeUp (reflect x0)
+reflect (ESizeMax x0 x1) = TSizeMax (reflect x0) (reflect x1)
+reflect (ESizeFin x0) = TSizeFin (reflect x0)
+reflect ESizeInfty = TSizeInfty
 reflect (ELam x0 x1 x2 x3) = TTm (ELam x0 x1 x2 x3)
 reflect (ELamR x0 x1 x2 x3 x4) = TTm (ELamR x0 x1 x2 x3 x4)
 reflect (EApp x0 x1) = TTm (EApp x0 x1)
@@ -279,6 +312,13 @@ reflect (ECoAppR x0 x1) = TTm (ECoAppR x0 x1)
 reflect (ECast x0 x1) = TTm (ECast x0 x1)
 reflect (ECastR x0 x1) = TTm (ECastR x0 x1)
 reflect (ESubMult x0 x1) = TTm (ESubMult x0 x1)
+reflect (ESizeOrdLam x0 x1) = TTm (ESizeOrdLam x0 x1)
+reflect (ESizeSubLam x0 x1 x2) = TTm (ESizeSubLam x0 x1 x2)
+reflect (ESizeOrdApp x0 x1) = TTm (ESizeOrdApp x0 x1)
+reflect (ESizeSubApp x0 x1) = TTm (ESizeSubApp x0 x1)
+reflect (EDelay s x0 x1 x2) = TTm (EDelay s x0 x1 x2)
+reflect (EForce x0 x1 x2) = TTm (EForce x0 x1 x2)
+reflect (ECoerceSize x0 x1) = TTm (ECoerceSize x0 x1)
 reflect (ECon x0 x1 x2 x3 x4 x5 x6) = reflectCon x0 x1 x2 x3 x4 x5 x6
 reflect (ECaseLit x0 x1 x2 x3 x4) = TTm (ECaseLit x0 x1 x2 x3 x4)
 reflect (ECase x0 x1 x2 x3) = TTm (ECase x0 x1 x2 x3)
@@ -324,6 +364,11 @@ forgetReflect (EMatch _) = Refl
 forgetReflect EMultOne = Refl
 forgetReflect EMultMany = Refl
 forgetReflect (EMultMul x0 x1) = case forgetReflect x0 of Refl -> case forgetReflect x1 of Refl -> Refl
+forgetReflect ESize0 = Refl
+forgetReflect (ESizeUp x0) = case forgetReflect x0 of Refl -> Refl
+forgetReflect (ESizeMax x0 x1) = case forgetReflect x0 of Refl -> case forgetReflect x1 of Refl -> Refl
+forgetReflect (ESizeFin x0) = case forgetReflect x0 of Refl -> Refl
+forgetReflect ESizeInfty = Refl
 forgetReflect (ELam _ _ _ _) = Refl
 forgetReflect (ELamR _ _ _ _ _) = Refl
 forgetReflect (EApp _ _) = Refl
@@ -344,6 +389,13 @@ forgetReflect (ECoAppR _ _) = Refl
 forgetReflect (ECast _ _) = Refl
 forgetReflect (ECastR _ _) = Refl
 forgetReflect (ESubMult _ _) = Refl
+forgetReflect (ESizeOrdLam _ _) = Refl
+forgetReflect (ESizeSubLam _ _ _) = Refl
+forgetReflect (ESizeOrdApp _ _) = Refl
+forgetReflect (ESizeSubApp _ _) = Refl
+forgetReflect (EDelay _ _ _ _) = Refl
+forgetReflect (EForce _ _ _) = Refl
+forgetReflect (ECoerceSize _ _) = Refl
 forgetReflect (ECon x0 x1 x2 x3 x4 x5 x6) = forgetReflectCon x0 x1 x2 x3 x4 x5 x6
 forgetReflect (ECaseLit _ _ _ _ _) = Refl
 forgetReflect (ECase _ _ _ _) = Refl
@@ -394,6 +446,8 @@ replaceCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fi
 replaceCo (Replacement _ (RANom k) _) Nothing = k
 replaceCo (Replacement _ (RARep _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
 replaceCo (Replacement _ (RAPhant _ _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
+replaceCo (Replacement _ (RASizeOrd _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
+replaceCo (Replacement _ (RASizeSub _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
 replaceCo _ (Just i) = CoVar i
 
 -- | The bounded replacement agrees with its raw variable equation.
@@ -404,6 +458,8 @@ forgetReplaceCo ::
 forgetReplaceCo (Replacement _ (RANom _) _) Nothing = Refl
 forgetReplaceCo (Replacement _ (RARep _) _) Nothing = Refl
 forgetReplaceCo (Replacement _ (RAPhant _ _) _) Nothing = Refl
+forgetReplaceCo (Replacement _ (RASizeOrd _) _) Nothing = Refl
+forgetReplaceCo (Replacement _ (RASizeSub _) _) Nothing = Refl
 forgetReplaceCo _ (Just _) = Refl
 
 -- | Replace a removed RCo variable, or keep its adjusted position.
@@ -411,6 +467,8 @@ replaceRCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (F
 replaceRCo (Replacement _ (RANom k) _) Nothing = RCoSub k
 replaceRCo (Replacement _ (RARep r) _) Nothing = r
 replaceRCo (Replacement _ (RAPhant _ _) _) Nothing = RCoSub (CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))))
+replaceRCo (Replacement _ (RASizeOrd _) _) Nothing = RCoSub (CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))))
+replaceRCo (Replacement _ (RASizeSub _) _) Nothing = RCoSub (CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))))
 replaceRCo _ (Just i) = RCoVar i
 
 -- | The bounded replacement agrees with its raw variable equation.
@@ -421,6 +479,8 @@ forgetReplaceRCo ::
 forgetReplaceRCo (Replacement _ (RANom _) _) Nothing = Refl
 forgetReplaceRCo (Replacement _ (RARep _) _) Nothing = Refl
 forgetReplaceRCo (Replacement _ (RAPhant _ _) _) Nothing = Refl
+forgetReplaceRCo (Replacement _ (RASizeOrd _) _) Nothing = Refl
+forgetReplaceRCo (Replacement _ (RASizeSub _) _) Nothing = Refl
 forgetReplaceRCo _ (Just _) = Refl
 
 -- | Replace a removed Expr variable, or keep its adjusted position.
@@ -436,6 +496,48 @@ forgetReplaceE ::
 forgetReplaceE (Replacement _ _ _) Nothing = Refl
 forgetReplaceE _ (Just _) = Refl
 
+-- | Replace a removed SizeOrdEv variable, or keep its adjusted position.
+replaceSizeOrd :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> SizeOrdEv (Bounds d n)
+replaceSizeOrd (Replacement _ (RASizeOrd ev) _) Nothing = ev
+replaceSizeOrd (Replacement _ (RANom _) _) Nothing = SOrdReflLe R.SortSize TSize0
+replaceSizeOrd (Replacement _ (RARep _) _) Nothing = SOrdReflLe R.SortSize TSize0
+replaceSizeOrd (Replacement _ (RAPhant _ _) _) Nothing = SOrdReflLe R.SortSize TSize0
+replaceSizeOrd (Replacement _ (RASizeSub _) _) Nothing = SOrdReflLe R.SortSize TSize0
+replaceSizeOrd _ (Just i) = SOrdVar i
+
+-- | The bounded replacement agrees with its raw variable equation.
+forgetReplaceSizeOrd ::
+    forall {d :: Nat} {n :: Nat}.
+    foreach (s :: Replacement (Bounds d n)) (p :: Maybe (Fin d)) ->
+    forgetSizeOrd (replaceSizeOrd s p) :~: R.substSizeOrdVar (forgetReplacement s) (forgetPosition p)
+forgetReplaceSizeOrd (Replacement _ (RANom _) _) Nothing = Refl
+forgetReplaceSizeOrd (Replacement _ (RARep _) _) Nothing = Refl
+forgetReplaceSizeOrd (Replacement _ (RAPhant _ _) _) Nothing = Refl
+forgetReplaceSizeOrd (Replacement _ (RASizeOrd _) _) Nothing = Refl
+forgetReplaceSizeOrd (Replacement _ (RASizeSub _) _) Nothing = Refl
+forgetReplaceSizeOrd _ (Just _) = Refl
+
+-- | Replace a removed SizeSubEv variable, or keep its adjusted position.
+replaceSizeSub :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> SizeSubEv (Bounds d n)
+replaceSizeSub (Replacement _ (RASizeSub ev) _) Nothing = ev
+replaceSizeSub (Replacement _ (RANom _) _) Nothing = SubRefl TSize
+replaceSizeSub (Replacement _ (RARep _) _) Nothing = SubRefl TSize
+replaceSizeSub (Replacement _ (RAPhant _ _) _) Nothing = SubRefl TSize
+replaceSizeSub (Replacement _ (RASizeOrd _) _) Nothing = SubRefl TSize
+replaceSizeSub _ (Just i) = SSubVar i
+
+-- | The bounded replacement agrees with its raw variable equation.
+forgetReplaceSizeSub ::
+    forall {d :: Nat} {n :: Nat}.
+    foreach (s :: Replacement (Bounds d n)) (p :: Maybe (Fin d)) ->
+    forgetSizeSub (replaceSizeSub s p) :~: R.substSizeSubVar (forgetReplacement s) (forgetPosition p)
+forgetReplaceSizeSub (Replacement _ (RANom _) _) Nothing = Refl
+forgetReplaceSizeSub (Replacement _ (RARep _) _) Nothing = Refl
+forgetReplaceSizeSub (Replacement _ (RAPhant _ _) _) Nothing = Refl
+forgetReplaceSizeSub (Replacement _ (RASizeOrd _) _) Nothing = Refl
+forgetReplaceSizeSub (Replacement _ (RASizeSub _) _) Nothing = Refl
+forgetReplaceSizeSub _ (Just _) = Refl
+
 -- | Embed a scoped replacement into 'SRepl4'.
 toSRepl4 :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> SRepl4 SynTag (Bounds d n)
 toSRepl4 (Replacement a w e) =
@@ -444,6 +546,8 @@ toSRepl4 (Replacement a w e) =
         (toSDescCo (replaceCo (Replacement a w e) Nothing))
         (toSDescRCo (replaceRCo (Replacement a w e) Nothing))
         (toSDescE e)
+        (toSDescSizeOrd (replaceSizeOrd (Replacement a w e) Nothing))
+        (toSDescSizeSub (replaceSizeSub (Replacement a w e) Nothing))
 
 -- | Forgetting bounds commutes with 'toSRepl4'.
 forgetToSRepl4 ::
@@ -462,6 +566,14 @@ forgetToSRepl4 (Replacement a (RARep r) e) =
 forgetToSRepl4 (Replacement a (RAPhant _ _) e) =
     case forgetToSDescTy a of
         Refl -> case forgetToSDescE e of Refl -> Refl
+forgetToSRepl4 (Replacement a (RASizeOrd ev) e) =
+    case forgetToSDescTy a of
+        Refl -> case forgetToSDescE e of
+            Refl -> case forgetToSDescSizeOrd ev of Refl -> Refl
+forgetToSRepl4 (Replacement a (RASizeSub ev) e) =
+    case forgetToSDescTy a of
+        Refl -> case forgetToSDescE e of
+            Refl -> case forgetToSDescSizeSub ev of Refl -> Refl
 
 -- | Shift and then forget the bounds, or shift the raw syntax.
 forgetShiftK :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: Kind (Bounds d n)) -> forgetK (shiftK c t v) :~: R.shiftKind (finToNat t) (forgetK v)
@@ -525,6 +637,24 @@ forgetShiftSubMultCo c t Refl v =
             Refl -> case forgetToSDescSubMultCo v of
                 Refl -> case toShiftSubMultCo (finToNat t) (forgetSubMultCo v) of
                     Refl -> case fromDescNodeToSubMultCo (R.shiftSubMultCo (finToNat t) (forgetSubMultCo v)) of Refl -> Refl
+
+-- | Shift and then forget the bounds, or shift the raw syntax.
+forgetShiftSizeOrd :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: SizeOrdEv (Bounds d n)) -> forgetSizeOrd (shiftSizeOrd c t v) :~: R.shiftSizeOrd (finToNat t) (forgetSizeOrd v)
+forgetShiftSizeOrd c t Refl v =
+    case forgetFromSDescSizeOrd (sshiftTm4 c t (toSDescSizeOrd v)) of
+        Refl -> case forgetSShiftTm4 c t Refl (toSDescSizeOrd v) of
+            Refl -> case forgetToSDescSizeOrd v of
+                Refl -> case toShiftSizeOrd (finToNat t) (forgetSizeOrd v) of
+                    Refl -> case fromDescNodeToSizeOrd (R.shiftSizeOrd (finToNat t) (forgetSizeOrd v)) of Refl -> Refl
+
+-- | Shift and then forget the bounds, or shift the raw syntax.
+forgetShiftSizeSub :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: SizeSubEv (Bounds d n)) -> forgetSizeSub (shiftSizeSub c t v) :~: R.shiftSizeSub (finToNat t) (forgetSizeSub v)
+forgetShiftSizeSub c t Refl v =
+    case forgetFromSDescSizeSub (sshiftTm4 c t (toSDescSizeSub v)) of
+        Refl -> case forgetSShiftTm4 c t Refl (toSDescSizeSub v) of
+            Refl -> case forgetToSDescSizeSub v of
+                Refl -> case toShiftSizeSub (finToNat t) (forgetSizeSub v) of
+                    Refl -> case fromDescNodeToSizeSub (R.shiftSizeSub (finToNat t) (forgetSizeSub v)) of Refl -> Refl
 
 -- | Shift and then forget the bounds, or shift the raw syntax.
 forgetShiftE :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: Expr (Bounds d n)) -> forgetE (shiftE c t v) :~: R.shiftE (finToNat t) (forgetE v)
@@ -598,6 +728,14 @@ substRArg c t (Replacement a w e) v = fromSDescRArg (ssubstTm4 c t (toSRepl4 (Re
 -- | Subst a bounded SubMultCo.
 substSubMultCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> SubMultCo (Bounds (Succ d) (Succ n)) -> SubMultCo (Bounds d n)
 substSubMultCo c t (Replacement a w e) v = fromSDescSubMultCo (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescSubMultCo v))
+
+-- | Subst a bounded SizeOrdEv.
+substSizeOrd :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> SizeOrdEv (Bounds (Succ d) (Succ n)) -> SizeOrdEv (Bounds d n)
+substSizeOrd c t (Replacement a w e) v = fromSDescSizeOrd (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescSizeOrd v))
+
+-- | Subst a bounded SizeSubEv.
+substSizeSub :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> SizeSubEv (Bounds (Succ d) (Succ n)) -> SizeSubEv (Bounds d n)
+substSizeSub c t (Replacement a w e) v = fromSDescSizeSub (ssubstTm4 c t (toSRepl4 (Replacement a w e)) (toSDescSizeSub v))
 
 -- | Subst a bounded E.
 substE :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
@@ -688,6 +826,26 @@ forgetSubstSubMultCo c t Refl s@(Replacement _ _ _) v =
                 Refl -> case forgetToSDescSubMultCo v of
                     Refl -> case toSubstSubMultCo (finToNat t) (forgetReplacement s) (forgetSubMultCo v) of
                         Refl -> case fromDescNodeToSubMultCo (R.substSubMultCo (finToNat t) (forgetReplacement s) (forgetSubMultCo v)) of Refl -> Refl
+
+-- | Subst and then forget the bounds, or subst the raw syntax.
+forgetSubstSizeOrd :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: SizeOrdEv (Bounds (Succ d) (Succ n))) -> forgetSizeOrd (substSizeOrd c t s v) :~: R.substSizeOrd (finToNat t) (forgetReplacement s) (forgetSizeOrd v)
+forgetSubstSizeOrd c t Refl s@(Replacement _ _ _) v =
+    case forgetFromSDescSizeOrd (ssubstTm4 c t (toSRepl4 s) (toSDescSizeOrd v)) of
+        Refl -> case forgetSSubstTm4 c t Refl (toSRepl4 s) (toSDescSizeOrd v) of
+            Refl -> case forgetToSRepl4 s of
+                Refl -> case forgetToSDescSizeOrd v of
+                    Refl -> case toSubstSizeOrd (finToNat t) (forgetReplacement s) (forgetSizeOrd v) of
+                        Refl -> case fromDescNodeToSizeOrd (R.substSizeOrd (finToNat t) (forgetReplacement s) (forgetSizeOrd v)) of Refl -> Refl
+
+-- | Subst and then forget the bounds, or subst the raw syntax.
+forgetSubstSizeSub :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: SizeSubEv (Bounds (Succ d) (Succ n))) -> forgetSizeSub (substSizeSub c t s v) :~: R.substSizeSub (finToNat t) (forgetReplacement s) (forgetSizeSub v)
+forgetSubstSizeSub c t Refl s@(Replacement _ _ _) v =
+    case forgetFromSDescSizeSub (ssubstTm4 c t (toSRepl4 s) (toSDescSizeSub v)) of
+        Refl -> case forgetSSubstTm4 c t Refl (toSRepl4 s) (toSDescSizeSub v) of
+            Refl -> case forgetToSRepl4 s of
+                Refl -> case forgetToSDescSizeSub v of
+                    Refl -> case toSubstSizeSub (finToNat t) (forgetReplacement s) (forgetSizeSub v) of
+                        Refl -> case fromDescNodeToSizeSub (R.substSizeSub (finToNat t) (forgetReplacement s) (forgetSizeSub v)) of Refl -> Refl
 
 -- | Subst and then forget the bounds, or subst the raw syntax.
 forgetSubstE :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: Expr (Bounds (Succ d) (Succ n))) -> forgetE (substE c t s v) :~: R.substE (finToNat t) (forgetReplacement s) (forgetE v)

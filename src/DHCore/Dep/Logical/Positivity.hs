@@ -168,6 +168,18 @@ noTopETy (ETy _) = False
 noTopETy (ECast e _) = noTopETy e
 noTopETy (ECastR e _) = noTopETy e
 noTopETy (ESubMult e _) = noTopETy e
+noTopETy (ECoerceSize e _) = noTopETy e
+noTopETy ESize0 = True
+noTopETy (ESizeUp _) = True
+noTopETy (ESizeMax _ _) = True
+noTopETy (ESizeFin _) = True
+noTopETy ESizeInfty = True
+noTopETy (ESizeOrdLam _ _) = True
+noTopETy (ESizeSubLam _ _ _) = True
+noTopETy (ESizeOrdApp _ _) = True
+noTopETy (ESizeSubApp _ _) = True
+noTopETy (EDelay _ _ _ g) = noTopETy g
+noTopETy (EForce _ _ _) = True
 noTopETy (EVar _) = True
 noTopETy (EMatch _) = True
 noTopETy EMultOne = True
@@ -206,6 +218,18 @@ checkNoTopETy (ETy _) = Nothing
 checkNoTopETy (ECast e _) = checkNoTopETy e
 checkNoTopETy (ECastR e _) = checkNoTopETy e
 checkNoTopETy (ESubMult e _) = checkNoTopETy e
+checkNoTopETy (ECoerceSize e _) = checkNoTopETy e
+checkNoTopETy ESize0 = Just Refl
+checkNoTopETy (ESizeUp _) = Just Refl
+checkNoTopETy (ESizeMax _ _) = Just Refl
+checkNoTopETy (ESizeFin _) = Just Refl
+checkNoTopETy ESizeInfty = Just Refl
+checkNoTopETy (ESizeOrdLam _ _) = Just Refl
+checkNoTopETy (ESizeSubLam _ _ _) = Just Refl
+checkNoTopETy (ESizeOrdApp _ _) = Just Refl
+checkNoTopETy (ESizeSubApp _ _) = Just Refl
+checkNoTopETy (EDelay _ _ _ g) = checkNoTopETy g
+checkNoTopETy (EForce _ _ _) = Just Refl
 checkNoTopETy (EVar _) = Just Refl
 checkNoTopETy (EMatch _) = Just Refl
 checkNoTopETy EMultOne = Just Refl
@@ -244,6 +268,18 @@ noTopETyShift _ (ETy _) eq = case eq of {}
 noTopETyShift c (ECast e _) eq = noTopETyShift c e eq
 noTopETyShift c (ECastR e _) eq = noTopETyShift c e eq
 noTopETyShift c (ESubMult e _) eq = noTopETyShift c e eq
+noTopETyShift c (ECoerceSize e _) eq = noTopETyShift c e eq
+noTopETyShift _ ESize0 _ = Refl
+noTopETyShift _ (ESizeUp _) _ = Refl
+noTopETyShift _ (ESizeMax _ _) _ = Refl
+noTopETyShift _ (ESizeFin _) _ = Refl
+noTopETyShift _ ESizeInfty _ = Refl
+noTopETyShift _ (ESizeOrdLam _ _) _ = Refl
+noTopETyShift _ (ESizeSubLam _ _ _) _ = Refl
+noTopETyShift _ (ESizeOrdApp _ _) _ = Refl
+noTopETyShift _ (ESizeSubApp _ _) _ = Refl
+noTopETyShift c (EDelay _ _ _ g) eq = noTopETyShift c g eq
+noTopETyShift _ (EForce _ _ _) _ = Refl
 noTopETyShift _ (EVar _) _ = Refl
 noTopETyShift _ (EMatch _) _ = Refl
 noTopETyShift _ EMultOne _ = Refl
@@ -439,6 +475,18 @@ checkDeclBoundTy _ (TExists _ _ _) = Nothing
 checkDeclBoundTy _ (THidden _) = Nothing
 checkDeclBoundTy _ (TCast _ _) = Nothing
 checkDeclBoundTy _ (TCApp _ _) = Nothing
+checkDeclBoundTy _ TSize = Nothing
+checkDeclBoundTy _ TExtSize = Nothing
+checkDeclBoundTy _ TSize0 = Nothing
+checkDeclBoundTy _ (TSizeUp _) = Nothing
+checkDeclBoundTy _ (TSizeMax _ _) = Nothing
+checkDeclBoundTy _ (TSizeFin _) = Nothing
+checkDeclBoundTy _ TSizeInfty = Nothing
+checkDeclBoundTy _ (TSizeLt _ _ _) = Nothing
+checkDeclBoundTy _ (TSizeLe _ _ _) = Nothing
+checkDeclBoundTy _ (TSizeSub _ _) = Nothing
+checkDeclBoundTy _ (TDelayed _ _ _) = Nothing
+checkDeclBoundTy _ (TSizeArr _ _) = Nothing
 
 -- | Decide 'DeclBoundTys'.
 checkDeclBoundTys :: foreach (bound :: Nat) (ts :: List Ty) -> Maybe (DeclBoundTys bound ts)
@@ -720,6 +768,7 @@ checkStrictPosSlots d ks penv (SEqR (MkEqn l r) : slots) = case checkDeclBoundTy
         Just dr -> case checkStrictPosSlots d ks penv slots of
             Nothing -> Nothing
             Just rest -> Just (SPSEqR dl dr rest)
+checkStrictPosSlots _ _ _ (SSizeOrd _ _ _ _ : _) = Nothing
 checkStrictPosSlots d ks penv (SPrimField _ : slots) = case checkStrictPosSlots d ks penv slots of
     Nothing -> Nothing
     Just rest -> Just (SPSPrim rest)
@@ -764,6 +813,7 @@ checkStrictPosDecl d (MkNewDecl ks rep) = case checkLogicalParamKinds d ks of
     Just lks -> case checkDeclBoundTy d rep of
         Nothing -> Nothing
         Just drep -> Just (SPDeclNew lks drep)
+checkStrictPosDecl _ (MkCoDecl _ _) = Nothing
 checkStrictPosDecl _ (MkFamilyDecl _ _ _) = Nothing
 
 -- | Decide 'StrictPosDecls'.
