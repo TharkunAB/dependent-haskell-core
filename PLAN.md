@@ -2211,7 +2211,13 @@ Rules for the whole slice:
    theorem for `LogicalHasType`. The untyped parallel substitution and
    its laws go generically in a new module over `DHCore.Dep.Desc`.
    `CloseSub` (`DHCore.Dep.Logical.NbE`) is the instance with an empty
-   target context. Then a trial: rebuild the `close*` helpers on
+   target context for the kernel and kind-level judgments. It is not the
+   instance for `LogicalHasType`: its term replacements carry a kernel
+   `HasType`, and `logicalToHasType` has no inverse. So the substitution
+   theorem for `LogicalHasType` takes the logical typing of each term
+   replacement as a separate premise. At an open target the list action
+   takes the target length, and its nil case shifts by it; at length 0
+   it has the equations of `closeEAt`. Then a trial: rebuild the `close*` helpers on
    `SubOk`. Adopt the trial only if it removes more lines than it adds.
    Record the count either way.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
