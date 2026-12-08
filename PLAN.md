@@ -1319,6 +1319,38 @@ local assumption closure and the producer's Safe Haskell mode separately.
 Use the known unsafe provider, its transitive caller and the independent
 binding in `OpaqueDependency.hs` as controls. System DE follows Slice 9.
 
+**Binder order for dependent slot kinds (9c input, from Slice 13a).** Only
+`patternArgs` disagrees with the rest of the kernel:
+
+* `patternArgs` (`Family/Equation.hs`) numbers captures left to right from
+  index 0, so the leftmost capture is `TVar 0`.
+* `paramCtx` (`Typing.hs`) conses kinds in source order, so the last
+  binder is index 0 and a kind can mention only binders to its left.
+  `CoFamily` checks the arguments in binder order (`KArgs`), and
+  `revTys ts` only turns them into the order that `nthTy` needs.
+  `VecSubstOk` has the outermost binder at the head and applies the items
+  outermost first, in the same order.
+* The importer reverses the captures (`binders = reverse captures` in
+  `trFamilyRule`) and refuses a capture kind that depends on a slot.
+
+Example: for `F (n :: Nat) (v :: Vec n Bool)` with the equation
+`F n v = rhs`, `patternArgs` gives `n = TVar 0` and `v = TVar 1`. The
+telescope `[Nat, Vec n Bool]` needs `v = TVar 0` and `n = TVar 1`. The
+importer's reversal gives `v` a kind that mentions an inner binder, which
+`WfKinds` rejects.
+
+So the smallest change for 9c is to number the captures right to left in
+`patternArgs` (the RHS numbering changes with it) and to remove the
+reversals and the refusals in the importer. Then `vecSubstKindThm`
+applies to dependent slot kinds without an adapter at the telescope
+level. This changes the meaning of family equations in `.ohs`, so it needs
+a QUESTION before 9c starts. Not yet checked: whether `Hit` and
+`cohEvidence` need an adapter for capture entries. Also, PLAN.md gives
+the 309 self-host skips under two reasons (the census table above says
+"not an algebraic datatype: `TYPE`"; "Free type variables in types" in
+Slice 11 says free type variables). A new census must decide which is
+right.
+
 ## After slices 8 and 9
 
 Run a second proof cleanup after both slices pass their gates. Consolidate
