@@ -14,6 +14,7 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
+import DHCore.Dep.Logical.SubstTyping (logicalAltsOkSubst, logicalAltsROkSubst, logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst)
 import DHCore.Dep.Logical.Weaken (logicalAltsOkWk, logicalAltsROkWk, logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOkWk)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -26,6 +27,7 @@ smallTheoremTests =
     , ("open System T reduction is locally confluent and confluent on strongly normalizing and well-typed terms", testSystemTConfluence)
     , ("a pair tau, sigma with the Girard law is inconsistent (girardCore)", testGirard)
     , ("single-insert weakening of the logical typing judgments (logicalHasTypeWk and its helpers)", testLogicalWeaken)
+    , ("single-variable substitution in the logical typing judgments (logicalHasTypeSubst and its helpers)", testLogicalSubst)
     ]
 
 -- | The proofs are in the types, so the test only references them.
@@ -54,4 +56,9 @@ testGirard = case girardCore of
 -- | The proofs are in the types, so the test only references them.
 testLogicalWeaken :: Bool
 testLogicalWeaken = case (logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOkWk, logicalAltsOkWk, logicalAltsROkWk) of
+    (_, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testLogicalSubst :: Bool
+testLogicalSubst = case (logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst, logicalAltsOkSubst, logicalAltsROkSubst) of
     (_, _, _, _, _) -> True

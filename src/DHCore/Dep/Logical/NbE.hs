@@ -33,6 +33,14 @@ module DHCore.Dep.Logical.NbE (
     logicalKindWk (..),
     logicalRuntimeWk (..),
 
+    -- * Substitution of the logical kind judgments
+    LogicalTypeHit (..),
+    lthWk (..),
+    logicalWfIdxSubst (..),
+    logicalKArgsSubst (..),
+    logicalKindSubst (..),
+    logicalRuntimeSubst (..),
+
     -- * Semantic domain (Level 0 and Level 1)
     At,
     MatchVal (..),
