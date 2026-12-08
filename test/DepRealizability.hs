@@ -11,6 +11,9 @@ kernel's combinators):
     @S K K x ~ x@ from the record fields alone. The test applies it to the
     term model and reads the conversion back as a reduction to a probe.
   * 13c-2: realizers of System T types ("DHCore.Dep.Comb.Realizability").
+  * 13c-2b: the compiled lambda program realizes the type of the term.
+  * 13c-3: closed Layer-1 derivations that the System T compiler accepts
+    have realizers ('logicalRealizes').
 -}
 module DepRealizability (
     realizabilityTests,
@@ -25,7 +28,9 @@ import DHCore.Dep.Comb.Realizability (
     CompiledRealizer (..),
     NatReal (..),
     Realizes,
+    compiledLamRealizes,
     compiledRealizes,
+    logicalRealizes,
     numeralC (..),
     realizeSysT,
     realizedNumeral,
@@ -34,10 +39,15 @@ import DHCore.Dep.Comb.Realizability (
     skSysT,
     tToComb (..),
  )
-import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..))
-import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..), natToTTerm (..))
+import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), compileOpt (..), lowerToSK (..))
+import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..), eraseTTermToLam (..), natToTTerm (..))
 import DHCore.Dep.Hilbert.SystemT (HaltsNat (..), HasSysT (..), natToTTermTyped, tAddTyped)
-import DHCore.Dep.Hilbert.SystemTCompile (compileSystemTExt, recognizeClosedSystemTExt)
+import DHCore.Dep.Hilbert.SystemTCompile (
+    RecognizedLogicalSysT (..),
+    compileSystemTExt,
+    recognizeClosedSystemT,
+    recognizeClosedSystemTExt,
+ )
 import DHCore.Dep.Hilbert.SystemTCompileCore (sysTNormalizes)
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (descToTTy (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
@@ -241,7 +251,7 @@ realizedCore sig e args = case checkClosed sig e of
     Just (Checked ws ty dh) -> case recognizeClosedSystemTExt sig e ty ws dh of
         Nothing -> Nothing
         Just extFrag -> case compiledRealizes (compileSystemTExt sig e ty dh extFrag) of
-            MkCompiledRealizer desc tt _ _ _ real ->
+            MkCompiledRealizer _ desc tt _ _ _ _ real _ ->
                 applyRealizer
                     (descToTTy desc)
                     (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt)
@@ -256,6 +266,72 @@ testCompiledPlusClosed = realizedCore natSigR (EApp (EApp plusR (natR 2)) (natR 
 testCompiledPlusFunction :: Bool
 testCompiledPlusFunction = realizedCore natSigR plusR [Succ (Succ Zero), Succ (Succ (Succ Zero))] == Just 5
 
+-- | The compiled lambda program of System T addition @C TRec (K TSucc)@ adds 2 and 3.
+testCompiledLamAdd :: Bool
+testCompiledLamAdd =
+    applyRealizer
+        (TArr TNat (TArr TNat TNat))
+        ( lowerToSK
+            ( compileOpt
+                ( eraseTTermToLam
+                    ( TApp
+                        ( TApp
+                            (TApp (TApp TS (TApp (TApp (TApp (TApp TS (TApp TK TS)) TK) (TApp (TApp TS (TApp TK TS)) TK)) TS)) (TApp TK TK))
+                            TRec
+                        )
+                        (TApp TK TSucc)
+                    )
+                )
+            )
+        )
+        ( compiledLamRealizes
+            ( TApp
+                ( TApp
+                    (TApp (TApp TS (TApp (TApp (TApp (TApp TS (TApp TK TS)) TK) (TApp (TApp TS (TApp TK TS)) TK)) TS)) (TApp TK TK))
+                    TRec
+                )
+                (TApp TK TSucc)
+            )
+            (TArr TNat (TArr TNat TNat))
+            tAddTyped
+        )
+        [Succ (Succ Zero), Succ (Succ (Succ Zero))]
+        == Just 5
+
+-- | @pred :: Nat -> Nat@ by an ordinary case.
+predR :: Expr
+predR =
+    ELam
+        ModeP
+        TMultMany
+        natTyR
+        (ECase TMultMany (EVar Zero) natTyR [zR, ELam ModeP TMultMany natTyR (EVar Zero)])
+
+{- | Check a closed Core program, recognize it as a Layer-1 logical
+derivation, and run the realizer of its compiled lambda program
+('logicalRealizes') on numeral arguments.
+-}
+realizedLogical :: Sig -> Expr -> List Nat -> Maybe Int
+realizedLogical sig e args = case checkClosed sig e of
+    Nothing -> Nothing
+    Just (Checked ws ty dh) -> case recognizeClosedSystemT sig e ty ws dh of
+        Nothing -> Nothing
+        Just (MkRecognizedLogicalSysT dl frag) -> case logicalRealizes sig e ty dl frag of
+            MkCompiledRealizer _ desc tt _ _ _ _ _ lamReal ->
+                applyRealizer
+                    (descToTTy desc)
+                    (lowerToSK (compileOpt (eraseTTermToLam tt)))
+                    lamReal
+                    args
+
+-- | The Layer-1 successor function: the compiled lambda program maps 2 to 3.
+testLogicalSucc :: Bool
+testLogicalSucc = realizedLogical natSigR (ELam ModeP TMultMany natTyR (sR (EVar Zero))) [Succ (Succ Zero)] == Just 3
+
+-- | The Layer-1 program @pred 3@: the compiled lambda program realizes 2.
+testLogicalPred :: Bool
+testLogicalPred = realizedLogical natSigR (EApp predR (natR 3)) [] == Just 2
+
 -- | All Slice 13c realizability tests.
 realizabilityTests :: List (Tuple2 String Bool)
 realizabilityTests =
@@ -264,4 +340,7 @@ realizabilityTests =
     , ("13c-2 compiled Core plus 2 3: the {S, K} image realizes 5", testCompiledPlusClosed)
     , ("13c-2 compiled Core plus: the {S, K} image realizes Nat -> Nat -> Nat (2 + 3 = 5)", testCompiledPlusFunction)
     , ("13c-2 FullTStep link: the {S, K} image of System T add 2 3 converts to the numeral 5", testRealizedNumeralAdd)
+    , ("13c-2b compiled lambda program of System T addition maps 2 and 3 to 5", testCompiledLamAdd)
+    , ("13c-3 Layer-1 successor: the compiled lambda program maps 2 to 3", testLogicalSucc)
+    , ("13c-3 Layer-1 pred 3: the compiled lambda program realizes 2", testLogicalPred)
     ]

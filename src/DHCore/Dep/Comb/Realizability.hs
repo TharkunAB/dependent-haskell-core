@@ -49,33 +49,81 @@ module DHCore.Dep.Comb.Realizability (
     tToCombFullStep,
     tToCombFullSteps,
     realizedNumeral,
+
+    -- * The compiled lambda program
+    compiledK,
+    compiledS,
+    compiledZ,
+    compiledSucc,
+    compiledRec,
+    compiledLamSysT,
+    skibcyToSKJoin,
+    skibcyToSKConv,
+    improveTSoundSK,
+    tToCombImage,
+    compiledBridge,
+    compiledBridgeProbe,
+    compiledLamRealizes,
+
+    -- * Realizers of closed logical derivations
+    logicalRealizes,
 ) where
 
 import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra (..), combTermIsCombinatoryAlgebra)
+import DHCore.Dep.Comb.Bracket (improveTSound)
 import DHCore.Dep.Comb.Confluence (
     CombConv (..),
+    CombJoin,
     CombStep (..),
     CombStepsTo,
     combConvAppL,
     combConvPsubst,
+    combConvSym,
     combConvTrans,
     combJoinToConv,
     combStarToConv,
  )
-import DHCore.Dep.Comb.Elim (BasisSK, InBasis (..), MemOp (..), lowerToSKBasis, lowerToSKJoin)
-import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..), psubstComb (..))
+import DHCore.Dep.Comb.Elim (
+    BasisSK,
+    InBasis (..),
+    MemOp (..),
+    elimOpForward,
+    elimOpForwardStar,
+    elimOpStarJoin,
+    lowerToSKBasis,
+    lowerToSKJoin,
+    specB,
+    specC,
+    specI,
+    specY,
+ )
+import DHCore.Dep.Comb.Lambda (LTerm (..))
+import DHCore.Dep.Comb.Syntax (
+    CombOp (..),
+    CombTerm (..),
+    compileOpen (..),
+    compileOpt (..),
+    defOf (..),
+    elimOp (..),
+    improveT (..),
+    lowerToSK (..),
+    lowerToSKIBCY (..),
+    psubstComb (..),
+ )
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
-import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
+import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..), eraseTTermToLam (..), natToScottBoolLam (..))
 import DHCore.Dep.Hilbert.SystemT (HasSysT (..), IsNumeral (..))
-import DHCore.Dep.Hilbert.SystemTCompile (CompiledSysT (..))
+import DHCore.Dep.Hilbert.SystemTCompile (CompiledSysT (..), SystemTFragment, compileSystemT)
 import DHCore.Dep.Hilbert.SystemTCompileCore (RAdeq)
 import DHCore.Dep.Hilbert.SystemTCompileSN (FullTStep (..), FullTSteps, fullStepTarget, whnfStepsToFullSteps)
-import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc, descToTTy (..))
-import DHCore.Dep.Sig (Is (..), Sig)
+import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc, descToSkel (..), descToTTy (..))
+import DHCore.Dep.Logical.Skeleton (skel0 (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType)
+import DHCore.Dep.Sig (Is (..), RoleTable, Sig)
 import DHCore.Dep.Syntax (Expr, Ty)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 
@@ -458,13 +506,16 @@ tToSKBasis TSucc = lowerToSKBasis (CComb CJ)
 tToSKBasis TRec = lowerToSKBasis recMhs
 tToSKBasis (TApp f a) = IBApp (tToSKBasis f) (tToSKBasis a)
 
-{- | A compiled System T program together with its pure @{S, K}@ image, which
-realizes the System T type of the program.
+{- | A compiled System T program, with two @{S, K}@ realizers of its System T
+type: the image 'tToComb' over 'skSysT', and the literal compiled lambda
+program. The skeleton equation ties the System T type to @ty@. See
+Note [The compiled lambda constants and the bridge].
 -}
 type CompiledRealizer :: Sig -> Expr -> Ty -> Type
 data CompiledRealizer sig e ty where
     MkCompiledRealizer ::
-        foreach (desc :: SysTTyDesc) (tt :: TTerm) ->
+        foreach (rt :: RoleTable) (desc :: SysTTyDesc) (tt :: TTerm) ->
+        descToSkel desc :~: skel0 sig rt ty ->
         HasSysT tt (descToTTy desc) ->
         RAdeq desc tt (eraseTerm e) ->
         InBasis BasisSK (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt) ->
@@ -473,14 +524,17 @@ data CompiledRealizer sig e ty where
             (lowerToSK (CComb CJ))
             (descToTTy desc)
             (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt) ->
+        Realizes (CComb CK) (lowerToSK (CComb CJ)) (descToTTy desc) (lowerToSK (compileOpt (eraseTTermToLam tt))) ->
         CompiledRealizer sig e ty
 
--- | The @{S, K}@ image of every compiled System T program realizes its type.
+-- | The @{S, K}@ image and the compiled lambda program of every compiled System T program realize its type.
 compiledRealizes :: CompiledSysT sig e ty -> CompiledRealizer sig e ty
-compiledRealizes (MkCompiledSysT _ desc tt _ hSys ad) =
+compiledRealizes (MkCompiledSysT rt desc tt skel hSys ad) =
     MkCompiledRealizer
+        rt
         desc
         tt
+        skel
         hSys
         ad
         (tToSKBasis tt)
@@ -495,6 +549,7 @@ compiledRealizes (MkCompiledSysT _ desc tt _ hSys ad) =
             (descToTTy desc)
             hSys
         )
+        (compiledLamRealizes tt (descToTTy desc) hSys)
 
 {- | Each full System T step maps to a conversion of the translations. See
 Note [Realizability over the combinator term model].
@@ -555,9 +610,6 @@ realizedNumeral k s z sc r alg t (NumSucc st rest) = case fullStepsTarget t (whn
 
 {- Note [The compiled lambda constants and the bridge]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-This Note is the design of Slice 13c-2b. The proofs are not in this module
-yet.
-
 The compiler translates a System T term @t@ to the lambda term
 @eraseTTermToLam t@ (Scott numerals), and then to the @{S, K}@ program
 @lowerToSK (compileOpt (eraseTTermToLam t))@. 'compileSystemTToSK' emits
@@ -629,20 +681,180 @@ restriction to 'TNat' or to the probe.
    is applied. The xi rule is necessary only to compare two abstractions
    that are not applied. The laws and the bridge do not do that.
 
-Planned signatures (Slice 13c-2b), with @IMG@ as above:
+Signatures (this module), with @IMG@ as above:
 
-  * @foreach (a :: CombTerm) -> CombConv a b
+  * 'compiledK', 'compiledS', 'compiledZ', 'compiledSucc', 'compiledRec':
+    @compileOpt (eraseTTermToLam c)@ is equal to the MicroHs realizer.
+  * 'compiledLamSysT': 'IsSysTAlgebra' at the five constants
+    @lowerToSK (compileOpt (eraseTTermToLam c))@. It is 'skSysT'.
+  * 'skibcyToSKConv' (point 2b, from 'skibcyToSKJoin'):
+    @foreach (a :: CombTerm) -> CombConv a b
       -> CombConv (elimI (elimY (elimB (elimC a)))) (elimI (elimY (elimB (elimC b))))@
   * @improveTSoundSK :: foreach (t :: CombTerm)
       -> CombConv (lowerToSK (improveT t)) (lowerToSK t)@
-  * @foreach (t :: TTerm) -> lowerToSK (compileOpen (eraseTTermToLam t)) :~: IMG t@
+  * @tToCombImage :: foreach (t :: TTerm)
+      -> lowerToSK (compileOpen (eraseTTermToLam t)) :~: IMG t@
   * @compiledBridge :: foreach (t :: TTerm)
       -> CombConv (lowerToSK (compileOpt (eraseTTermToLam t))) (IMG t)@, and
-    the same form for @natToScottBoolLam t@.
-  * @compiledLamSysT :: IsSysTAlgebra@ at the five constants
-    @lowerToSK (compileOpt (eraseTTermToLam c))@, equal to 'skSysT'.
+    'compiledBridgeProbe' for @natToScottBoolLam t@.
   * @compiledLamRealizes :: foreach (t :: TTerm) (ty :: TTy) -> HasSysT t ty
       -> Realizes (CComb CK) (lowerToSK (CComb CJ)) ty
            (lowerToSK (compileOpt (eraseTTermToLam t)))@, from 'realizeSysT',
     'compiledBridge' and 'realizesConv'.
+  * @logicalRealizes :: foreach sig e ty -> LogicalHasType sig [] L0 e ty
+      -> SystemTFragment sig [] e ty -> CompiledRealizer sig e ty@: each
+    closed Layer-1 derivation that 'compileSystemT' accepts has the two
+    realizers of 'CompiledRealizer'. It is 'compiledRealizes' after
+    'compileSystemT', and 'RAdeq' ties the realizers to @e@.
 -}
+
+-- | The lambda form of 'TK' compiles to @K@. See Note [The compiled lambda constants and the bridge].
+compiledK :: compileOpt (eraseTTermToLam TK) :~: CComb CK
+compiledK = Refl
+
+-- | The lambda form of 'TS' compiles to @S@.
+compiledS :: compileOpt (eraseTTermToLam TS) :~: CComb CS
+compiledS = Refl
+
+-- | The lambda form of 'TZ' compiles to @K@.
+compiledZ :: compileOpt (eraseTTermToLam TZ) :~: CComb CK
+compiledZ = Refl
+
+-- | The lambda form of 'TSucc' compiles to @J@.
+compiledSucc :: compileOpt (eraseTTermToLam TSucc) :~: CComb CJ
+compiledSucc = Refl
+
+-- | The lambda form of 'TRec' compiles to 'recMhs', written out.
+compiledRec ::
+    compileOpt (eraseTTermToLam TRec)
+        :~: CApp
+                (CComb CY)
+                ( CApp
+                    (CApp (CComb CB) (CApp (CApp (CComb CS') (CComb CB)) (CComb CP)))
+                    (CApp (CComb CB) (CApp (CComb CS) (CComb CS)))
+                )
+compiledRec = Refl
+
+-- | The System T algebra of the compiled lambda constants. It is 'skSysT'.
+compiledLamSysT ::
+    IsSysTAlgebra
+        (lowerToSK (compileOpt (eraseTTermToLam TK)))
+        (lowerToSK (compileOpt (eraseTTermToLam TS)))
+        (lowerToSK (compileOpt (eraseTTermToLam TZ)))
+        (lowerToSK (compileOpt (eraseTTermToLam TSucc)))
+        (lowerToSK (compileOpt (eraseTTermToLam TRec)))
+compiledLamSysT = skSysT
+
+{- | The last four passes of 'lowerToSK' (@C@, @B@, @Y@, @I@) map a
+reduction to a joinable pair. This is 'lowerToSKJoin' without its first
+pass.
+-}
+skibcyToSKJoin ::
+    foreach (a :: CombTerm) ->
+    CombStepsTo a b ->
+    CombJoin
+        (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) a))))
+        (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) b))))
+skibcyToSKJoin a st =
+    case elimOpStarJoin
+        CY
+        (defOf CY)
+        specY
+        (elimOp CB (defOf CB) (elimOp CC (defOf CC) a))
+        (elimOpForward CB (defOf CB) specB (elimOpForwardStar CC (defOf CC) specC st)) of
+        MkJoin fw bw -> MkJoin (elimOpForward CI (defOf CI) specI fw) (elimOpForward CI (defOf CI) specI bw)
+
+-- | The last four passes of 'lowerToSK' keep 'CombConv'.
+skibcyToSKConv ::
+    foreach (a :: CombTerm) ->
+    CombConv a b ->
+    CombConv
+        (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) a))))
+        (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) b))))
+skibcyToSKConv _ CCRefl = CCRefl
+skibcyToSKConv a (CCFwd y st rest) =
+    combConvTrans
+        ( combJoinToConv
+            (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) a))))
+            (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) y))))
+            (skibcyToSKJoin a (StarStep st StarRefl))
+        )
+        (skibcyToSKConv y rest)
+skibcyToSKConv a (CCBwd y st rest) =
+    combConvTrans
+        ( combConvSym
+            (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) y))))
+            ( combJoinToConv
+                (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) y))))
+                (elimOp CI (defOf CI) (elimOp CY (defOf CY) (elimOp CB (defOf CB) (elimOp CC (defOf CC) a))))
+                (skibcyToSKJoin y (StarStep st StarRefl))
+            )
+        )
+        (skibcyToSKConv y rest)
+
+-- | 'improveT' is sound after the full lowering to @{S, K}@ ('improveTSound' and 'skibcyToSKConv').
+improveTSoundSK :: foreach (t :: CombTerm) -> CombConv (lowerToSK (improveT t)) (lowerToSK t)
+improveTSoundSK t = skibcyToSKConv (lowerToSKIBCY (improveT t)) (improveTSound t)
+
+-- | Without 'improveT', the lowered compiled lambda program is the @{S, K}@ image of the term.
+tToCombImage ::
+    foreach (t :: TTerm) ->
+    lowerToSK (compileOpen (eraseTTermToLam t))
+        :~: tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t
+tToCombImage TS = Refl
+tToCombImage TK = Refl
+tToCombImage TZ = Refl
+tToCombImage TSucc = Refl
+tToCombImage TRec = Refl
+tToCombImage (TApp f a) = case tToCombImage f of
+    Refl -> case tToCombImage a of
+        Refl -> Refl
+
+-- | The compiled lambda program converts to the @{S, K}@ image of the term.
+compiledBridge ::
+    foreach (t :: TTerm) ->
+    CombConv
+        (lowerToSK (compileOpt (eraseTTermToLam t)))
+        (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t)
+compiledBridge t = case tToCombImage t of
+    Refl -> improveTSoundSK (compileOpen (eraseTTermToLam t))
+
+-- | The program of 'compileSystemTToSK' converts to the @{S, K}@ image applied to the two lowered arguments.
+compiledBridgeProbe ::
+    foreach (t :: TTerm) ->
+    CombConv
+        (lowerToSK (compileOpt (natToScottBoolLam t)))
+        ( CApp
+            ( CApp
+                (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t)
+                (lowerToSK (compileOpen (LLam (LLam (LVar (Succ Zero))))))
+            )
+            (lowerToSK (compileOpen (LLam (LLam (LLam (LVar Zero))))))
+        )
+compiledBridgeProbe t = case tToCombImage t of
+    Refl -> improveTSoundSK (compileOpen (natToScottBoolLam t))
+
+-- | The compiled lambda program of a well-typed System T term realizes its type.
+compiledLamRealizes ::
+    foreach (t :: TTerm) (ty :: TTy) ->
+    HasSysT t ty ->
+    Realizes (CComb CK) (lowerToSK (CComb CJ)) ty (lowerToSK (compileOpt (eraseTTermToLam t)))
+compiledLamRealizes t ty ht =
+    realizesConv
+        @(CComb CK)
+        @(lowerToSK (CComb CJ))
+        ty
+        (lowerToSK (compileOpt (eraseTTermToLam t)))
+        (compiledBridge t)
+        (realizeSysT (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) skSysT t ty ht)
+
+{- | Each closed Layer-1 derivation that 'compileSystemT' accepts has the
+realizers of 'CompiledRealizer'. See
+Note [The compiled lambda constants and the bridge].
+-}
+logicalRealizes ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalHasType sig [] L0 e ty ->
+    SystemTFragment sig [] e ty ->
+    CompiledRealizer sig e ty
+logicalRealizes sig e ty dl frag = compiledRealizes (compileSystemT sig e ty dl frag)
