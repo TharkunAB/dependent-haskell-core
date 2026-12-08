@@ -289,8 +289,10 @@ unfold in the type of 'skRecZ' when the type checker compared it with the
 lowered law. The types also write the @{S, K}@ image of a System T term @t@
 as the full application
 @tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t@.
-A wrapper function for it does not reduce under the given equality of a
-@foreach@ match (see @repros/WrapperOfImportUnderMatch@).
+A wrapper function for it mentions the constant 'recMhs', and such a
+wrapper does not reduce under the given equality of a @foreach@ match, in
+its own module or in a module that imports it (see
+@repros/ConstantInWrapperUnderMatch@).
 
 The recursor laws move to @{S, K}@ in three steps. First, state the
 MicroHs law at the variables @CVar 0@, @CVar 1@ and @CVar 2@
