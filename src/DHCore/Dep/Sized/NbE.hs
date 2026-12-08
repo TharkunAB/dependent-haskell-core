@@ -57,10 +57,10 @@ import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (RStepsTo, RValue)
 import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.Sized.Algebra (
-    ExtLE (..),
-    ExtLT (..),
-    ExtOrd (..),
     ExtSizeExpr (..),
+    NatInf (..),
+    NatInfLE (..),
+    NatInfLT (..),
     SizeConstraint (..),
     SizeCtx,
     SizeEnv,
@@ -77,10 +77,10 @@ import DHCore.Dep.Sized.Algebra (
     evalSizeShift,
     evalSizeSubst,
     evalSizeSubstAt,
-    extLeRefl,
-    extLeTrans,
-    extLtLeTrans,
     insertNat (..),
+    natInfLERefl,
+    natInfLETrans,
+    natInfLTLETrans,
     natToSize (..),
     noLtZero,
     shiftExtSize (..),
@@ -209,8 +209,8 @@ SExpr -> Type@):
   * Inductive sized datatypes ('MuValFin' / 'MuVal') and coinductive sized
     datatypes ('NuValFin' / 'NuVal') store their non-recursive base field
     predicates in a binary tree 'Bin (SizeEnv -> SExpr -> Type)' rather than
-    calling 'Red0' recursively. At finite ordinals @OFin n@, both 'MuValFin'
-    and 'NuValFin' stratify on @n :: Nat@; at the limit ordinal @OInfty@,
+    calling 'Red0' recursively. At finite ordinals @FinNat n@, both 'MuValFin'
+    and 'NuValFin' stratify on @n :: Nat@; at the limit ordinal @Infty@,
     'MuInfty' is an existential union over all finite @n@ while 'NuInfty' is
     a universal intersection over all finite @n@.
   * Level-1 predicative Rank-1 polymorphism ('Red1') layers strictly above
@@ -417,20 +417,20 @@ mentionsDeclList d (t : ts) = orBool (mentionsDecl d t) (mentionsDeclList d ts)
 type SubstPayloadUnder1 args f = instSTyParams (Succ Zero) (shiftSTysSize Zero args) (EFin Size0) f
 
 -- | Helper evaluating a size variable of depth 1 at @m :: Nat@.
-evalFieldSize1Var :: Nat -> Nat -> ExtOrd
-evalFieldSize1Var m Zero = OFin m
-evalFieldSize1Var _ (Succ _) = OFin Zero
+evalFieldSize1Var :: Nat -> Nat -> NatInf
+evalFieldSize1Var m Zero = FinNat m
+evalFieldSize1Var _ (Succ _) = FinNat Zero
 
 -- | Helper evaluating a finite field size of depth 1 at @m :: Nat@.
-evalFieldSize1Fin :: Nat -> SizeExpr -> ExtOrd
-evalFieldSize1Fin _ Size0 = OFin Zero
+evalFieldSize1Fin :: Nat -> SizeExpr -> NatInf
+evalFieldSize1Fin _ Size0 = FinNat Zero
 evalFieldSize1Fin m (SVar v) = evalFieldSize1Var m v
-evalFieldSize1Fin _ (SizeUp _) = OFin Zero
-evalFieldSize1Fin _ (SizeMax _ _) = OFin Zero
+evalFieldSize1Fin _ (SizeUp _) = FinNat Zero
+evalFieldSize1Fin _ (SizeMax _ _) = FinNat Zero
 
 -- | Evaluate a field size of depth 1 (@Size0@, @Infty@, or @SVar Zero@) at @m :: Nat@.
-evalFieldSize1 :: Nat -> ExtSizeExpr -> ExtOrd
-evalFieldSize1 _ EInfty = OInfty
+evalFieldSize1 :: Nat -> ExtSizeExpr -> NatInf
+evalFieldSize1 _ EInfty = Infty
 evalFieldSize1 m (EFin s) = evalFieldSize1Fin m s
 
 -- | Compiled syntactic code for an inductive constructor field.
@@ -717,7 +717,7 @@ type RedLtArr :: SizeExpr -> ExtSizeExpr -> (SizeEnv -> SExpr -> Type) -> SizeEn
 data RedLtArr i s pb rho e where
     MkRedLtArr ::
         SNormalizes e ->
-        (ExtLT (evalSize rho i) (evalExtSize rho s) -> pb rho (SELtApp e)) ->
+        (NatInfLT (evalSize rho i) (evalExtSize rho s) -> pb rho (SELtApp e)) ->
         RedLtArr i s pb rho e
 
 -- | Reducibility for 'STLeArr'.
@@ -725,7 +725,7 @@ type RedLeArr :: ExtSizeExpr -> ExtSizeExpr -> (SizeEnv -> SExpr -> Type) -> Siz
 data RedLeArr s1 s2 pb rho e where
     MkRedLeArr ::
         SNormalizes e ->
-        (ExtLE (evalExtSize rho s1) (evalExtSize rho s2) -> pb rho (SELeApp e)) ->
+        (NatInfLE (evalExtSize rho s1) (evalExtSize rho s2) -> pb rho (SELeApp e)) ->
         RedLeArr s1 s2 pb rho e
 
 -- | Reducibility for 'STDelayed'.
@@ -733,7 +733,7 @@ type RedDelay :: ExtSizeExpr -> (SizeEnv -> SExpr -> Type) -> SizeEnv -> SExpr -
 data RedDelay s pb rho e where
     MkRedDelay ::
         SNormalizes e ->
-        (foreach (m :: Nat) -> ExtLT m (evalExtSize rho s) -> pb (m : rho) (SEForce e)) ->
+        (foreach (m :: Nat) -> NatInfLT m (evalExtSize rho s) -> pb (m : rho) (SEForce e)) ->
         RedDelay s pb rho e
 
 -- | Finite-ordinal reducibility for built-in sized lists.
@@ -750,10 +750,10 @@ data SListValFin pa n rho e where
         SListValFin pa n rho e
 
 -- | Ordinal-indexed reducibility for built-in sized lists.
-type SListValOrd :: (SizeEnv -> SExpr -> Type) -> ExtOrd -> SizeEnv -> SExpr -> Type
+type SListValOrd :: (SizeEnv -> SExpr -> Type) -> NatInf -> SizeEnv -> SExpr -> Type
 data SListValOrd pa o rho e where
-    SLVFin :: SListValFin pa n rho e -> SListValOrd pa (OFin n) rho e
-    SLVInfty :: forall pa rho e. foreach (n :: Nat) -> SListValFin pa n rho e -> SListValOrd pa OInfty rho e
+    SLVFin :: SListValFin pa n rho e -> SListValOrd pa (FinNat n) rho e
+    SLVInfty :: forall pa rho e. foreach (n :: Nat) -> SListValFin pa n rho e -> SListValOrd pa Infty rho e
 
 -- | Saturated wrapper for 'STList' matching @SizeEnv -> SExpr -> Type@.
 type SListVal :: ExtSizeExpr -> (SizeEnv -> SExpr -> Type) -> SizeEnv -> SExpr -> Type
@@ -866,10 +866,10 @@ data MuValFin root d cons n rho e where
         MuValFin root d cons n rho e
 
 -- | Extended-ordinal semantic interpretation of a sized inductive datatype @Mu d o@.
-type MuValOrd :: Bin (SizeEnv -> SExpr -> Type) -> Nat -> List (Tuple2 Bool (List MuCode)) -> ExtOrd -> SizeEnv -> SExpr -> Type
+type MuValOrd :: Bin (SizeEnv -> SExpr -> Type) -> Nat -> List (Tuple2 Bool (List MuCode)) -> NatInf -> SizeEnv -> SExpr -> Type
 data MuValOrd root d cons o rho e where
-    MuFin :: MuValFin root d cons n rho e -> MuValOrd root d cons (OFin n) rho e
-    MuInfty :: forall root d cons rho e. foreach (n :: Nat) -> MuValFin root d cons n rho e -> MuValOrd root d cons OInfty rho e
+    MuFin :: MuValFin root d cons n rho e -> MuValOrd root d cons (FinNat n) rho e
+    MuInfty :: forall root d cons rho e. foreach (n :: Nat) -> MuValFin root d cons n rho e -> MuValOrd root d cons Infty rho e
 
 -- | Saturated wrapper for 'STMu' matching @SizeEnv -> SExpr -> Type@.
 type MuVal :: Nat -> Bin (SizeEnv -> SExpr -> Type) -> List (Tuple2 Bool (List MuCode)) -> ExtSizeExpr -> SizeEnv -> SExpr -> Type
@@ -928,10 +928,10 @@ data NuValFin root d cons n rho e where
         NuValFin root d cons n rho e
 
 -- | Extended-ordinal semantic interpretation of a sized coinductive datatype @Nu d o@.
-type NuValOrd :: Bin (SizeEnv -> SExpr -> Type) -> Nat -> List (List NuCode) -> ExtOrd -> SizeEnv -> SExpr -> Type
+type NuValOrd :: Bin (SizeEnv -> SExpr -> Type) -> Nat -> List (List NuCode) -> NatInf -> SizeEnv -> SExpr -> Type
 data NuValOrd root d cons o rho e where
-    NuFin :: NuValFin root d cons n rho e -> NuValOrd root d cons (OFin n) rho e
-    NuInfty :: (foreach (n :: Nat) -> NuValFin root d cons n rho e) -> NuValOrd root d cons OInfty rho e
+    NuFin :: NuValFin root d cons n rho e -> NuValOrd root d cons (FinNat n) rho e
+    NuInfty :: (foreach (n :: Nat) -> NuValFin root d cons n rho e) -> NuValOrd root d cons Infty rho e
 
 -- | Saturated wrapper for 'STNu' matching @SizeEnv -> SExpr -> Type@.
 type NuVal :: Nat -> Bin (SizeEnv -> SExpr -> Type) -> List (List NuCode) -> ExtSizeExpr -> SizeEnv -> SExpr -> Type
@@ -983,11 +983,11 @@ data Red1 sig rho t e where
         Red1 sig rho (STAllSize b) e
     R1LtArr ::
         SNormalizes e ->
-        (ExtLT (evalSize rho i) (evalExtSize rho s) -> Red1 sig rho b (SELtApp e)) ->
+        (NatInfLT (evalSize rho i) (evalExtSize rho s) -> Red1 sig rho b (SELtApp e)) ->
         Red1 sig rho (STLtArr i s b) e
     R1LeArr ::
         SNormalizes e ->
-        (ExtLE (evalExtSize rho s1) (evalExtSize rho s2) -> Red1 sig rho b (SELeApp e)) ->
+        (NatInfLE (evalExtSize rho s1) (evalExtSize rho s2) -> Red1 sig rho b (SELeApp e)) ->
         Red1 sig rho (STLeArr s1 s2 b) e
     R1AllType ::
         SNormalizes e ->
@@ -1163,7 +1163,7 @@ redAtLtApp ::
     forall sig rho i s b f.
     foreach (lvl :: SLevel) ->
     RedAt sig lvl rho (STLtArr i s b) f ->
-    ExtLT (evalSize rho i) (evalExtSize rho s) ->
+    NatInfLT (evalSize rho i) (evalExtSize rho s) ->
     RedAt sig lvl rho b (SELtApp f)
 redAtLtApp SL0 (MkRedLtArr _ fn) lt = fn lt
 redAtLtApp SL1 (R1Base (WfSTLtArr wfb) (MkRedLtArr _ fn)) lt = R1Base wfb (fn lt)
@@ -1174,7 +1174,7 @@ redAtLeApp ::
     forall sig rho s1 s2 b f.
     foreach (lvl :: SLevel) ->
     RedAt sig lvl rho (STLeArr s1 s2 b) f ->
-    ExtLE (evalExtSize rho s1) (evalExtSize rho s2) ->
+    NatInfLE (evalExtSize rho s1) (evalExtSize rho s2) ->
     RedAt sig lvl rho b (SELeApp f)
 redAtLeApp SL0 (MkRedLeArr _ fn) le = fn le
 redAtLeApp SL1 (R1Base (WfSTLeArr wfb) (MkRedLeArr _ fn)) le = R1Base wfb (fn le)
@@ -1206,7 +1206,7 @@ mkRedAtLtArr ::
     forall sig rho i s b e.
     foreach (lvl :: SLevel) ->
     SNormalizes e ->
-    (ExtLT (evalSize rho i) (evalExtSize rho s) -> RedAt sig lvl rho b (SELtApp e)) ->
+    (NatInfLT (evalSize rho i) (evalExtSize rho s) -> RedAt sig lvl rho b (SELtApp e)) ->
     RedAt sig lvl rho (STLtArr i s b) e
 mkRedAtLtArr SL0 norm fn = MkRedLtArr norm fn
 mkRedAtLtArr SL1 norm fn = R1LtArr norm fn
@@ -1216,7 +1216,7 @@ mkRedAtLeArr ::
     forall sig rho s1 s2 b e.
     foreach (lvl :: SLevel) ->
     SNormalizes e ->
-    (ExtLE (evalExtSize rho s1) (evalExtSize rho s2) -> RedAt sig lvl rho b (SELeApp e)) ->
+    (NatInfLE (evalExtSize rho s1) (evalExtSize rho s2) -> RedAt sig lvl rho b (SELeApp e)) ->
     RedAt sig lvl rho (STLeArr s1 s2 b) e
 mkRedAtLeArr SL0 norm fn = MkRedLeArr norm fn
 mkRedAtLeArr SL1 norm fn = R1LeArr norm fn
@@ -1584,14 +1584,14 @@ mapSListFin le fn (SLVCons m x xs lt st rx rxs) =
 
 -- | Map an extended sized list covariantly in both extended size and element predicate.
 mapSListOrd ::
-    foreach (o1 :: ExtOrd) ->
-    ExtLE o1 o2 ->
+    foreach (o1 :: NatInf) ->
+    NatInfLE o1 o2 ->
     (forall (x :: SExpr). pa1 rho1 x -> pa2 rho2 x) ->
     SListValOrd pa1 o1 rho1 e ->
     SListValOrd pa2 o2 rho2 e
-mapSListOrd (OFin _) (ExtLEFin le) fn (SLVFin r) = SLVFin (mapSListFin le fn r)
-mapSListOrd (OFin n) ExtLEInfty fn (SLVFin r) = SLVInfty n (mapSListFin (leRefl n) fn r)
-mapSListOrd OInfty ExtLEInfty fn (SLVInfty n r) = SLVInfty n (mapSListFin (leRefl n) fn r)
+mapSListOrd (FinNat _) (NatInfLEFin le) fn (SLVFin r) = SLVFin (mapSListFin le fn r)
+mapSListOrd (FinNat n) NatInfLEInfty fn (SLVFin r) = SLVInfty n (mapSListFin (leRefl n) fn r)
+mapSListOrd Infty NatInfLEInfty fn (SLVInfty n r) = SLVInfty n (mapSListFin (leRefl n) fn r)
 
 -- | Map 'InterpMu' across 'MuBinRel' and monotone size widening @n1 <= n2@.
 mapInterpMu ::
@@ -1606,7 +1606,7 @@ mapInterpMu m MCBaseEx _ (MBRBaseEx f1) _ (IMBaseEx r) = IMBaseEx (f1 m r)
 mapInterpMu m MCSelf rootRel MBRSelf le (IMSelf lt rec) =
     IMSelf (ltLeTrans lt le) (mapMuValFin rootRel (leRefl m) rec)
 mapInterpMu m (MCList s inner) rootRel (MBRList localRel) le (IMList sl) =
-    IMList (mapSListOrd (evalFieldSize1 m s) (extLeRefl (evalFieldSize1 m s)) (mapInterpMu m inner rootRel localRel le) sl)
+    IMList (mapSListOrd (evalFieldSize1 m s) (natInfLERefl (evalFieldSize1 m s)) (mapInterpMu m inner rootRel localRel le) sl)
 mapInterpMu m (MCProd c1 c2) rootRel (MBRProd rl rr) le (IMProd (MkRedProd a b st ra rb)) =
     IMProd (MkRedProd a b st (mapInterpMu m c1 rootRel rl le ra) (mapInterpMu m c2 rootRel rr le rb))
 mapInterpMu m (MCArr c2) rootRel (MBRArr fDom rCod) le (IMArr norm fn) =
@@ -1637,14 +1637,14 @@ mapMuValFin rootRel le (MkMuValFinEx c codes m es lp lt st fs) =
 
 -- | Map 'MuValOrd' across 'MuBinRel' and monotone extended-size widening @o1 <= o2@.
 mapMuValOrd ::
-    foreach (o1 :: ExtOrd) ->
+    foreach (o1 :: NatInf) ->
     MuBinRel root1 root2 (MKDecl cons) BPHere rho1 rho2 ->
-    ExtLE o1 o2 ->
+    NatInfLE o1 o2 ->
     MuValOrd root1 d cons o1 rho1 e ->
     MuValOrd root2 d cons o2 rho2 e
-mapMuValOrd (OFin _) rootRel (ExtLEFin le) (MuFin r) = MuFin (mapMuValFin rootRel le r)
-mapMuValOrd (OFin n) rootRel ExtLEInfty (MuFin r) = MuInfty n (mapMuValFin rootRel (leRefl n) r)
-mapMuValOrd OInfty rootRel ExtLEInfty (MuInfty n r) = MuInfty n (mapMuValFin rootRel (leRefl n) r)
+mapMuValOrd (FinNat _) rootRel (NatInfLEFin le) (MuFin r) = MuFin (mapMuValFin rootRel le r)
+mapMuValOrd (FinNat n) rootRel NatInfLEInfty (MuFin r) = MuInfty n (mapMuValFin rootRel (leRefl n) r)
+mapMuValOrd Infty rootRel NatInfLEInfty (MuInfty n r) = MuInfty n (mapMuValFin rootRel (leRefl n) r)
 
 -- | Predicate morphism between two coinductive base-predicate trees (uniform in @root1@, @root2@).
 type NuBinRel :: Bin (SizeEnv -> SExpr -> Type) -> Bin (SizeEnv -> SExpr -> Type) -> NuBinKind -> BinPath -> SizeEnv -> SizeEnv -> Type
@@ -1760,14 +1760,14 @@ mapNuValFin n1 n2 leN rootRel r = mapNuValFinBound n2 n1 n2 (leRefl n2) leN root
 
 -- | Map 'NuValOrd' across 'NuBinRel' and antitonic extended-size narrowing @o2 <= o1@.
 mapNuValOrd ::
-    foreach (o1 :: ExtOrd) (o2 :: ExtOrd) ->
-    ExtLE o2 o1 ->
+    foreach (o1 :: NatInf) (o2 :: NatInf) ->
+    NatInfLE o2 o1 ->
     NuBinRel root1 root2 (NKDecl cons) BPHere rho1 rho2 ->
     NuValOrd root1 d cons o1 rho1 e ->
     NuValOrd root2 d cons o2 rho2 e
-mapNuValOrd (OFin n1) (OFin n2) (ExtLEFin le) rootRel (NuFin r) = NuFin (mapNuValFin n1 n2 le rootRel r)
-mapNuValOrd OInfty (OFin n2) ExtLEInfty rootRel (NuInfty fn) = NuFin (mapNuValFin n2 n2 (leRefl n2) rootRel (fn n2))
-mapNuValOrd OInfty OInfty ExtLEInfty rootRel (NuInfty fn) = NuInfty (\n -> mapNuValFin n n (leRefl n) rootRel (fn n))
+mapNuValOrd (FinNat n1) (FinNat n2) (NatInfLEFin le) rootRel (NuFin r) = NuFin (mapNuValFin n1 n2 le rootRel r)
+mapNuValOrd Infty (FinNat n2) NatInfLEInfty rootRel (NuInfty fn) = NuFin (mapNuValFin n2 n2 (leRefl n2) rootRel (fn n2))
+mapNuValOrd Infty Infty NatInfLEInfty rootRel (NuInfty fn) = NuInfty (\n -> mapNuValFin n n (leRefl n) rootRel (fn n))
 
 --------------------------------------------------------------------------------
 
@@ -2047,12 +2047,12 @@ mapNuValFinEqBound k n leK rootRel (MkNuValFin c codes es lp st fs) =
 
 -- | Equal-size map of 'NuValOrd' across 'NuBinRelEq'.
 mapNuValOrdEq ::
-    foreach (o :: ExtOrd) ->
+    foreach (o :: NatInf) ->
     NuBinRelEq root1 root2 (NKDecl cons) BPHere rho1 rho2 ->
     NuValOrd root1 d cons o rho1 e ->
     NuValOrd root2 d cons o rho2 e
-mapNuValOrdEq (OFin n) rootRel (NuFin r) = NuFin (mapNuValFinEqBound n n (leRefl n) rootRel r)
-mapNuValOrdEq OInfty rootRel (NuInfty fn) = NuInfty (\n -> mapNuValFinEqBound n n (leRefl n) rootRel (fn n))
+mapNuValOrdEq (FinNat n) rootRel (NuFin r) = NuFin (mapNuValFinEqBound n n (leRefl n) rootRel r)
+mapNuValOrdEq Infty rootRel (NuInfty fn) = NuInfty (\n -> mapNuValFinEqBound n n (leRefl n) rootRel (fn n))
 
 -- | Depth-0 'FieldSizeOk Zero' evaluates identically in any two environments.
 evalFieldSize0Eq ::
@@ -2089,7 +2089,7 @@ posZeroEnvIndep sig ws bound d leD (STList s a) (PSTList fs pa) rho1 rho2 (MkSLi
             MkSListVal
                 ( mapSListOrd
                     (evalExtSize rho1 s)
-                    (extLeRefl (evalExtSize rho1 s))
+                    (natInfLERefl (evalExtSize rho1 s))
                     (\r -> posZeroEnvIndep sig ws bound d leD a pa rho1 rho2 r)
                     sl
                 )
@@ -2103,7 +2103,7 @@ posZeroEnvIndep sig ws bound d leD (STMu d' s xs) (PSTMu lt ld fs eqLen pxs) rho
                         WfSDecl wfCons ->
                             let pr = posZeroPayloadIndep sig ws bound d leD xs pxs rho1 rho2
                                 rel = muDeclEnvMap sig ws bound' d' (ltSuccToLe (ltLeTrans lt leD)) xs xs eqLen rho1 rho2 pr (lookupDeclCons sig d') wfCons
-                             in MkMuVal (mapMuValOrd (evalExtSize rho1 s) rel (extLeRefl (evalExtSize rho1 s)) mv)
+                             in MkMuVal (mapMuValOrd (evalExtSize rho1 s) rel (natInfLERefl (evalExtSize rho1 s)) mv)
 posZeroEnvIndep sig ws bound d leD (STNu d' s xs) (PSTNu lt ld fs eqLen pxs) rho1 rho2 (MkNuVal nv) =
     case bound of
         Zero -> case notLtZero (ltLeTrans lt leD) of {}
@@ -2254,7 +2254,7 @@ posEnvMap0 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre (STList s a) (PSTLi
                                 MkSListVal
                                     ( mapSListOrd
                                         (evalExtSize (appendEnv pre rho1) s)
-                                        (extLeRefl (evalExtSize (appendEnv pre rho1) s))
+                                        (natInfLERefl (evalExtSize (appendEnv pre rho1) s))
                                         (\rx -> posEnvMap0 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre a pa rx)
                                         sl
                                     )
@@ -2290,7 +2290,7 @@ posEnvMap0 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre (STMu d' s xs) (PST
                                                                 (lookupDeclCons sig d')
                                                                 wfCons
                                                             )
-                                                            (extLeRefl (evalExtSize (appendEnv pre rho1) s))
+                                                            (natInfLERefl (evalExtSize (appendEnv pre rho1) s))
                                                             mv
                                                         )
 posEnvMap0 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre (STNu d' s xs) (PSTNu lt ld fs eqL pxs) r =
@@ -2430,7 +2430,7 @@ posEnvMap1 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre m (STList s a) (PST
                                 MkSListVal
                                     ( mapSListOrd
                                         (evalFieldSize1 m s)
-                                        (extLeRefl (evalFieldSize1 m s))
+                                        (natInfLERefl (evalFieldSize1 m s))
                                         (\rx -> posEnvMap1 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre m a pa rx)
                                         sl
                                     )
@@ -2466,7 +2466,7 @@ posEnvMap1 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre m (STMu d' s xs) (P
                                                                 (lookupDeclCons sig d')
                                                                 wfCons
                                                             )
-                                                            (extLeRefl (evalFieldSize1 m s))
+                                                            (natInfLERefl (evalFieldSize1 m s))
                                                             mv
                                                         )
 posEnvMap1 sig ws bound d leD as1 as2 eqLen rho1 rho2 pr pre m (STNu d' s xs) (PSTNu lt ld fs eqL pxs) r =
@@ -2567,7 +2567,7 @@ muFieldNonRecMap sig ws bound d leD as1 as2 eqLen rho1 rho2 pr m (STList s inner
                         MkSListVal
                             ( mapSListOrd
                                 (evalFieldSize1 m s)
-                                (extLeRefl (evalFieldSize1 m s))
+                                (natInfLERefl (evalFieldSize1 m s))
                                 (\rx -> muFieldNonRecMap sig ws bound d leD as1 as2 eqLen rho1 rho2 pr m inner pin eqFalse rx)
                                 sl
                             )
@@ -3385,7 +3385,7 @@ red0ShiftFwdFuel fuel sig ws (STList s a) leF (WfSTList wa) c v rho (MkSListVal 
         Zero -> case leF of {}
         Succ fuel' -> case leF of
             LESucc leF' -> case evalExtSizeShift c v rho s of
-                Refl -> MkSListVal (mapSListOrd (evalExtSize rho s) (extLeRefl (evalExtSize rho s)) (\rx -> red0ShiftFwdFuel fuel' sig ws a leF' wa c v rho rx) sl)
+                Refl -> MkSListVal (mapSListOrd (evalExtSize rho s) (natInfLERefl (evalExtSize rho s)) (\rx -> red0ShiftFwdFuel fuel' sig ws a leF' wa c v rho rx) sl)
 red0ShiftFwdFuel fuel sig ws (STMu d s as) leF (WfSTMu ld eqLen was) c v rho (MkMuVal mv) =
     case fuel of
         Zero -> case leF of {}
@@ -3410,7 +3410,7 @@ red0ShiftFwdFuel fuel sig ws (STMu d s as) leF (WfSTMu ld eqLen was) c v rho (Mk
                                         pr
                                         (lookupDeclCons sig d)
                                         wfCons
-                             in MkMuVal (mapMuValOrd (evalExtSize rho s) rel (extLeRefl (evalExtSize rho s)) mv)
+                             in MkMuVal (mapMuValOrd (evalExtSize rho s) rel (natInfLERefl (evalExtSize rho s)) mv)
 red0ShiftFwdFuel fuel sig ws (STNu d s as) leF (WfSTNu ld eqLen was) c v rho (MkNuVal nv) =
     case fuel of
         Zero -> case leF of {}
@@ -3514,7 +3514,7 @@ red0ShiftBwdFuel fuel sig ws (STList s a) leF (WfSTList wa) c v rho (MkSListVal 
         Zero -> case leF of {}
         Succ fuel' -> case leF of
             LESucc leF' -> case evalExtSizeShift c v rho s of
-                Refl -> MkSListVal (mapSListOrd (evalExtSize rho s) (extLeRefl (evalExtSize rho s)) (\rx -> red0ShiftBwdFuel fuel' sig ws a leF' wa c v rho rx) sl)
+                Refl -> MkSListVal (mapSListOrd (evalExtSize rho s) (natInfLERefl (evalExtSize rho s)) (\rx -> red0ShiftBwdFuel fuel' sig ws a leF' wa c v rho rx) sl)
 red0ShiftBwdFuel fuel sig ws (STMu d s as) leF (WfSTMu ld eqLen was) c v rho (MkMuVal mv) =
     case fuel of
         Zero -> case leF of {}
@@ -3540,7 +3540,7 @@ red0ShiftBwdFuel fuel sig ws (STMu d s as) leF (WfSTMu ld eqLen was) c v rho (Mk
                                         pr
                                         (lookupDeclCons sig d)
                                         wfCons
-                             in MkMuVal (mapMuValOrd (evalExtSize rho s) rel (extLeRefl (evalExtSize rho s)) mv)
+                             in MkMuVal (mapMuValOrd (evalExtSize rho s) rel (natInfLERefl (evalExtSize rho s)) mv)
 red0ShiftBwdFuel fuel sig ws (STNu d s as) leF (WfSTNu ld eqLen was) c v rho (MkNuVal nv) =
     case fuel of
         Zero -> case leF of {}
@@ -3800,7 +3800,7 @@ red0SubstFwd sig ws (STList s a) (WfSTList wa) c r rho (MkSListVal sl) =
             MkSListVal
                 ( mapSListOrd
                     (evalExtSize rho (substExtSize c r s))
-                    (extLeRefl (evalExtSize rho (substExtSize c r s)))
+                    (natInfLERefl (evalExtSize rho (substExtSize c r s)))
                     (\rx -> red0SubstFwd sig ws a wa c r rho rx)
                     sl
                 )
@@ -3825,7 +3825,7 @@ red0SubstFwd sig ws (STMu d s as) (WfSTMu ld eqLen was) c r rho (MkMuVal mv) =
                                 pr
                                 (lookupDeclCons sig d)
                                 wfCons
-                     in MkMuVal (mapMuValOrd (evalExtSize rho (substExtSize c r s)) rel (extLeRefl (evalExtSize rho (substExtSize c r s))) mv)
+                     in MkMuVal (mapMuValOrd (evalExtSize rho (substExtSize c r s)) rel (natInfLERefl (evalExtSize rho (substExtSize c r s))) mv)
 red0SubstFwd sig ws (STNu d s as) (WfSTNu ld eqLen was) c r rho (MkNuVal nv) =
     case evalExtSizeSubstAt c r rho s of
         Refl -> case lookupDeclConsEq ld of
@@ -3895,7 +3895,7 @@ red0SubstBwd sig ws (STList s a) (WfSTList wa) c r rho (MkSListVal sl) =
             MkSListVal
                 ( mapSListOrd
                     (evalExtSize rho (substExtSize c r s))
-                    (extLeRefl (evalExtSize rho (substExtSize c r s)))
+                    (natInfLERefl (evalExtSize rho (substExtSize c r s)))
                     (\rx -> red0SubstBwd sig ws a wa c r rho rx)
                     sl
                 )
@@ -3921,7 +3921,7 @@ red0SubstBwd sig ws (STMu d s as) (WfSTMu ld eqLen was) c r rho (MkMuVal mv) =
                                 pr
                                 (lookupDeclCons sig d)
                                 wfCons
-                     in MkMuVal (mapMuValOrd (evalExtSize rho (substExtSize c r s)) rel (extLeRefl (evalExtSize rho (substExtSize c r s))) mv)
+                     in MkMuVal (mapMuValOrd (evalExtSize rho (substExtSize c r s)) rel (natInfLERefl (evalExtSize rho (substExtSize c r s))) mv)
 red0SubstBwd sig ws (STNu d s as) (WfSTNu ld eqLen was) c r rho (MkNuVal nv) =
     case evalExtSizeSubstAt c r rho s of
         Refl -> case lookupDeclConsEq ld of
@@ -4378,8 +4378,8 @@ posContraAnti sig ws bound d leD args eqLen was (STList s a) (PSTList fs pa) eqC
             MkSListVal sl ->
                 MkSListVal
                     ( mapSListOrd
-                        (OFin Zero)
-                        (ExtLEFin LEZero)
+                        (FinNat Zero)
+                        (NatInfLEFin LEZero)
                         (\rx -> posContraAnti sig ws bound d leD args eqLen was a pa eqC n1 n2 rho leN rx)
                         sl
                     )
@@ -4387,8 +4387,8 @@ posContraAnti sig ws bound d leD args eqLen was (STList s a) (PSTList fs pa) eqC
             MkSListVal sl ->
                 MkSListVal
                     ( mapSListOrd
-                        OInfty
-                        ExtLEInfty
+                        Infty
+                        NatInfLEInfty
                         (\rx -> posContraAnti sig ws bound d leD args eqLen was a pa eqC n1 n2 rho leN rx)
                         sl
                     )
@@ -4405,7 +4405,7 @@ posContraAnti sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld fs e
                             MkMuVal mv ->
                                 MkMuVal
                                     ( mapMuValOrd
-                                        (OFin Zero)
+                                        (FinNat Zero)
                                         ( muDeclEnvMap
                                             sig
                                             ws
@@ -4421,7 +4421,7 @@ posContraAnti sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld fs e
                                             (lookupDeclCons sig d')
                                             wfCons
                                         )
-                                        (ExtLEFin LEZero)
+                                        (NatInfLEFin LEZero)
                                         mv
                                     )
             FSInfty -> case lookupDeclConsEq ld of
@@ -4431,7 +4431,7 @@ posContraAnti sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld fs e
                             MkMuVal mv ->
                                 MkMuVal
                                     ( mapMuValOrd
-                                        OInfty
+                                        Infty
                                         ( muDeclEnvMap
                                             sig
                                             ws
@@ -4447,7 +4447,7 @@ posContraAnti sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld fs e
                                             (lookupDeclCons sig d')
                                             wfCons
                                         )
-                                        ExtLEInfty
+                                        NatInfLEInfty
                                         mv
                                     )
             FSVar (LESucc LEZero) -> case isContraJoin Pos (sizePolOfList Zero xs) eqC of
@@ -4464,9 +4464,9 @@ posContraAnti sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld fs e
                                 MkNuVal nv ->
                                     MkNuVal
                                         ( mapNuValOrd
-                                            (OFin Zero)
-                                            (OFin Zero)
-                                            (ExtLEFin LEZero)
+                                            (FinNat Zero)
+                                            (FinNat Zero)
+                                            (NatInfLEFin LEZero)
                                             ( nuDeclAnti
                                                 sig
                                                 ws
@@ -4493,9 +4493,9 @@ posContraAnti sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld fs e
                                 MkNuVal nv ->
                                     MkNuVal
                                         ( mapNuValOrd
-                                            OInfty
-                                            OInfty
-                                            ExtLEInfty
+                                            Infty
+                                            Infty
+                                            NatInfLEInfty
                                             ( nuDeclAnti
                                                 sig
                                                 ws
@@ -4523,9 +4523,9 @@ posContraAnti sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld fs e
                                     MkNuVal nv ->
                                         MkNuVal
                                             ( mapNuValOrd
-                                                (OFin n1)
-                                                (OFin n2)
-                                                (ExtLEFin leN)
+                                                (FinNat n1)
+                                                (FinNat n2)
+                                                (NatInfLEFin leN)
                                                 ( nuDeclAnti
                                                     sig
                                                     ws
@@ -4768,8 +4768,8 @@ posContraFromInfty sig ws bound d leD args eqLen was (STList s a) (PSTList fs pa
             MkSListVal sl ->
                 MkSListVal
                     ( mapSListOrd
-                        (OFin Zero)
-                        (ExtLEFin LEZero)
+                        (FinNat Zero)
+                        (NatInfLEFin LEZero)
                         (\rx -> posContraFromInfty sig ws bound d leD args eqLen was a pa eqC n rho rx)
                         sl
                     )
@@ -4777,8 +4777,8 @@ posContraFromInfty sig ws bound d leD args eqLen was (STList s a) (PSTList fs pa
             MkSListVal sl ->
                 MkSListVal
                     ( mapSListOrd
-                        OInfty
-                        ExtLEInfty
+                        Infty
+                        NatInfLEInfty
                         (\rx -> posContraFromInfty sig ws bound d leD args eqLen was a pa eqC n rho rx)
                         sl
                     )
@@ -4796,7 +4796,7 @@ posContraFromInfty sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld
                                 Refl ->
                                     MkMuVal
                                         ( mapMuValOrd
-                                            (OFin Zero)
+                                            (FinNat Zero)
                                             ( muDeclEnvMap
                                                 sig
                                                 ws
@@ -4812,7 +4812,7 @@ posContraFromInfty sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld
                                                 (lookupDeclCons sig d')
                                                 wfCons
                                             )
-                                            (ExtLEFin LEZero)
+                                            (NatInfLEFin LEZero)
                                             mv
                                         )
             FSInfty -> case lookupDeclConsEq ld of
@@ -4823,7 +4823,7 @@ posContraFromInfty sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld
                                 Refl ->
                                     MkMuVal
                                         ( mapMuValOrd
-                                            OInfty
+                                            Infty
                                             ( muDeclEnvMap
                                                 sig
                                                 ws
@@ -4839,7 +4839,7 @@ posContraFromInfty sig ws bound d leD args eqLen was (STMu d' s xs) (PSTMu lt ld
                                                 (lookupDeclCons sig d')
                                                 wfCons
                                             )
-                                            ExtLEInfty
+                                            NatInfLEInfty
                                             mv
                                         )
             FSVar (LESucc LEZero) -> case isContraJoin Pos (sizePolOfList Zero xs) eqC of
@@ -4857,9 +4857,9 @@ posContraFromInfty sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld
                                     Refl ->
                                         MkNuVal
                                             ( mapNuValOrd
-                                                (OFin Zero)
-                                                (OFin Zero)
-                                                (ExtLEFin LEZero)
+                                                (FinNat Zero)
+                                                (FinNat Zero)
+                                                (NatInfLEFin LEZero)
                                                 ( nuDeclAnti
                                                     sig
                                                     ws
@@ -4887,9 +4887,9 @@ posContraFromInfty sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld
                                     Refl ->
                                         MkNuVal
                                             ( mapNuValOrd
-                                                OInfty
-                                                OInfty
-                                                ExtLEInfty
+                                                Infty
+                                                Infty
+                                                NatInfLEInfty
                                                 ( nuDeclAnti
                                                     sig
                                                     ws
@@ -4918,9 +4918,9 @@ posContraFromInfty sig ws bound d leD args eqLen was (STNu d' s xs) (PSTNu lt ld
                                         Refl ->
                                             MkNuVal
                                                 ( mapNuValOrd
-                                                    OInfty
-                                                    (OFin n)
-                                                    ExtLEInfty
+                                                    Infty
+                                                    (FinNat n)
+                                                    NatInfLEInfty
                                                     ( nuDeclAnti
                                                         sig
                                                         ws
@@ -6132,7 +6132,7 @@ slistInftyCoCont ::
     foreach (pre :: SizeEnv) (rho :: SizeEnv) ->
     (forall (x :: SExpr). (foreach (n :: Nat) -> pa (appendEnv pre (n : rho)) x) -> pb (appendEnv pre rho) x) ->
     SListValFin pa k0 (appendEnv pre (Zero : rho)) e ->
-    (foreach (n :: Nat) -> SListValOrd pa OInfty (appendEnv pre (n : rho)) e) ->
+    (foreach (n :: Nat) -> SListValOrd pa Infty (appendEnv pre (n : rho)) e) ->
     SListValFin pb k0 (appendEnv pre rho) e
 slistInftyCoCont _ _ _ (SLVNil st) _ = SLVNil st
 slistInftyCoCont pre rho fnHead (SLVCons m0 x xs lt0 st0 _ rxs0) fnAll =
@@ -6224,12 +6224,12 @@ data ExMuFields (root :: Bin (SizeEnv -> SExpr -> Type)) (d :: Nat) (cons :: Lis
         InterpMuFields root d cons kn mn p codes rho es ->
         ExMuFields root d cons p codes rho es
 
--- | Helper existential wrapper for @SListValOrd (InterpMu ...) OInfty@.
+-- | Helper existential wrapper for @SListValOrd (InterpMu ...) Infty@.
 data ExSListMu (root :: Bin (SizeEnv -> SExpr -> Type)) (d :: Nat) (cons :: List (Tuple2 Bool (List MuCode))) (p :: BinPath) (inner :: MuCode) (rho :: SizeEnv) (e :: SExpr) where
     MkExSListMu ::
         forall root d cons p inner rho e.
         foreach (kn :: Nat) (mn :: Nat) ->
-        SListValOrd (InterpMu root d cons kn mn p inner) OInfty rho e ->
+        SListValOrd (InterpMu root d cons kn mn p inner) Infty rho e ->
         ExSListMu root d cons p inner rho e
 
 -- | Co-continuity of one inductive field at fixed height @k0@ and @m0@.
@@ -6392,7 +6392,7 @@ interpMuFieldsCoCont m0 (code : codes) rootRel (MBCCFieldsCons rf rfs) (IMFsCons
 muValFinCoCont ::
     MuBinCoCont root1 root2 (MKDecl cons) BPHere pre rho ->
     MuValFin root1 d cons k0 (appendEnv pre (Zero : rho)) e ->
-    (foreach (n :: Nat) -> MuValOrd root1 d cons OInfty (appendEnv pre (n : rho)) e) ->
+    (foreach (n :: Nat) -> MuValOrd root1 d cons Infty (appendEnv pre (n : rho)) e) ->
     MuValFin root2 d cons k0 (appendEnv pre rho) e
 muValFinCoCont rootRel (MkMuValFinNoEx c codes es lp0 st0 fs0) fnAll =
     MkMuValFinNoEx
@@ -8129,7 +8129,7 @@ sizeSubSound0 sig ws ctx tvCount ts a b tenv sub rho ok r = case sub of
                      in MkRedDelay
                             norm
                             ( \m lt2 ->
-                                let lt1 = extLtLeTrans lt2 leOrd
+                                let lt1 = natInfLTLETrans lt2 leOrd
                                     ok' =
                                         SEOConsLt
                                             (case evalExtSizeShift Zero m rho s2 of Refl -> lt2)
@@ -9019,7 +9019,7 @@ toInterpMuExTrue sig ws d args ld eqLen was n m rho (STList s inner) lt (MFListS
                     IMList
                         ( mapSListOrd
                             (evalFieldSize1 m s)
-                            (extLeRefl (evalFieldSize1 m s))
+                            (natInfLERefl (evalFieldSize1 m s))
                             (\rx -> toInterpMuEx @p sig ws d args ld eqLen was n m rho inner lt pin Refl rx)
                             sl
                         )
@@ -9125,7 +9125,7 @@ fromInterpMuExTrue sig ws d args ld eqLen was n m rho (STList s inner) (MFListSe
                     MkSListVal
                         ( mapSListOrd
                             (evalFieldSize1 m s)
-                            (extLeRefl (evalFieldSize1 m s))
+                            (natInfLERefl (evalFieldSize1 m s))
                             (\rx -> fromInterpMuEx @p sig ws d args ld eqLen was n m rho inner pin Refl rx)
                             sl
                         )
@@ -9228,7 +9228,7 @@ toInterpNuFin sig ws d args i ld eqLen was rho _ NFDelaySelf _ r =
                         MkRedDelay norm fn ->
                             INDelaySelf
                                 norm
-                                ( \m lt -> case fn m (ExtLTFin lt) of
+                                ( \m lt -> case fn m (NatInfLTFin lt) of
                                     MkNuVal (NuFin nv) ->
                                         let pr = red0ShiftBwdPayload sig ws args was Zero m rho
                                             rel = nuDeclEnvMapEq sig ws (lenSSig sig) d (ltToLe (lookupLtLen ld)) (shiftSTysSize Zero args) args eqLen (m : rho) rho pr (lookupDeclCons sig d) wfCons
@@ -9244,7 +9244,7 @@ toInterpNuFin sig ws d args i ld eqLen was rho (STDelayed _ (STArr a _)) (NFDela
                             MkRedDelay norm fn ->
                                 INDelayArr
                                     norm
-                                    ( \m lt -> case fn m (ExtLTFin lt) of
+                                    ( \m lt -> case fn m (NatInfLTFin lt) of
                                         MkRedArr normF fnArr ->
                                             MkRedArr
                                                 normF
@@ -9292,7 +9292,7 @@ toInterpNuInfty sig ws d args ld eqLen was _ rho _ NFDelaySelf _ r =
                         MkRedDelay norm fn ->
                             INDelaySelf
                                 norm
-                                ( \m _ -> case fn m ExtLTInfty of
+                                ( \m _ -> case fn m NatInfLTInfty of
                                     MkNuVal (NuFin nv) ->
                                         let pr = red0ShiftBwdPayload sig ws args was Zero m rho
                                             rel = nuDeclEnvMapEq sig ws (lenSSig sig) d (ltToLe (lookupLtLen ld)) (shiftSTysSize Zero args) args eqLen (m : rho) rho pr (lookupDeclCons sig d) wfCons
@@ -9308,7 +9308,7 @@ toInterpNuInfty sig ws d args ld eqLen was _ rho (STDelayed _ (STArr a _)) (NFDe
                             MkRedDelay norm fn ->
                                 INDelayArr
                                     norm
-                                    ( \m _ -> case fn m ExtLTInfty of
+                                    ( \m _ -> case fn m NatInfLTInfty of
                                         MkRedArr normF fnArr ->
                                             MkRedArr
                                                 normF
@@ -9361,7 +9361,7 @@ fromInterpNuFin sig ws d args i ld eqLen was rho _ NFDelaySelf _ r =
                         INDelaySelf norm fn ->
                             MkRedDelay
                                 norm
-                                ( \m (ExtLTFin lt) ->
+                                ( \m (NatInfLTFin lt) ->
                                     let pr = red0ShiftFwdPayload sig ws args was Zero m rho
                                         rel = nuDeclEnvMapEq sig ws (lenSSig sig) d (ltToLe (lookupLtLen ld)) args (shiftSTysSize Zero args) eqLen rho (m : rho) pr (lookupDeclCons sig d) wfCons
                                      in MkNuVal (NuFin (mapNuValFinEqBound m m (leRefl m) rel (fn m lt)))
@@ -9376,7 +9376,7 @@ fromInterpNuFin sig ws d args i ld eqLen was rho (STDelayed _ (STArr a _)) (NFDe
                             INDelayArr norm fn ->
                                 MkRedDelay
                                     norm
-                                    ( \m (ExtLTFin lt) -> case fn m lt of
+                                    ( \m (NatInfLTFin lt) -> case fn m lt of
                                         MkRedArr normF fnArr ->
                                             MkRedArr
                                                 normF
@@ -10375,8 +10375,8 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                         (fn (evalSize rho j) (sizeLtSound rho j s ok ltP))
     STyNil _ -> case a of
         STList s _ -> case evalExtSize rho s of
-            OFin _ -> MkSListVal (SLVFin (SLVNil StarRefl))
-            OInfty -> MkSListVal (SLVInfty Zero (SLVNil StarRefl))
+            FinNat _ -> MkSListVal (SLVFin (SLVNil StarRefl))
+            Infty -> MkSListVal (SLVInfty Zero (SLVNil StarRefl))
     STyCons j ltP dx dxs -> case e of
         SECons x xs -> case a of
             STList s ta ->
@@ -10384,8 +10384,8 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                     rxs = fundamentalCore sig ws fctx SL0 xs (STList (EFin j) ta) dxs
                  in case rxs of
                         MkSListVal (SLVFin slf) -> case sizeLtSound rho j s ok ltP of
-                            ExtLTFin lt -> MkSListVal (SLVFin (SLVCons (evalSize rho j) (parSubstSExpr sub x) (parSubstSExpr sub xs) lt StarRefl rx slf))
-                            ExtLTInfty -> MkSListVal (SLVInfty (Succ (evalSize rho j)) (SLVCons (evalSize rho j) (parSubstSExpr sub x) (parSubstSExpr sub xs) (leRefl (Succ (evalSize rho j))) StarRefl rx slf))
+                            NatInfLTFin lt -> MkSListVal (SLVFin (SLVCons (evalSize rho j) (parSubstSExpr sub x) (parSubstSExpr sub xs) lt StarRefl rx slf))
+                            NatInfLTInfty -> MkSListVal (SLVInfty (Succ (evalSize rho j)) (SLVCons (evalSize rho j) (parSubstSExpr sub x) (parSubstSExpr sub xs) (leRefl (Succ (evalSize rho j))) StarRefl rx slf))
     STyListCase s ta dScrut dNil dCons -> case e of
         SEListCase scrut eNil eCons ->
             let wfa = wfExtractList (shasTypeWf tvCount g SL0 (STList s ta) (senvWfCtx env) dScrut)
@@ -10405,7 +10405,7 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                     forall (n0 :: Nat).
                     WfSTy sig Zero SL0 (instSTyTypes Zero ts ta) ->
                     WfSTy sig Zero lvl (instSTyTypes Zero ts a) ->
-                    (forall (m0 :: Nat). LTNat m0 n0 -> ExtLT m0 (evalExtSize rho s)) ->
+                    (forall (m0 :: Nat). LTNat m0 n0 -> NatInfLT m0 (evalExtSize rho s)) ->
                     SListValFin (Red0 sig (instSTyTypes Zero ts ta)) n0 rho (parSubstSExpr sub scrut) ->
                     RedAt sig lvl rho (instSTyTypes Zero ts a) (SEListCase (parSubstSExpr sub scrut) (parSubstSExpr sub eNil) (parSubstSExpr sub eCons))
                 goListCase _ _ _ (SLVNil st) =
@@ -10490,8 +10490,8 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                                 (sStepsTrans (sStepsListCaseScrut st) (sStepsSingle SSListCaseCons))
                                                 rUnshifted
              in case fundamentalCore sig ws fctx SL0 scrut (STList s ta) dScrut of
-                    MkSListVal (SLVFin slf) -> goListCase wfa' wfr' ExtLTFin slf
-                    MkSListVal (SLVInfty _ slf) -> goListCase wfa' wfr' (\_ -> ExtLTInfty) slf
+                    MkSListVal (SLVFin slf) -> goListCase wfa' wfr' NatInfLTFin slf
+                    MkSListVal (SLVInfty _ slf) -> goListCase wfa' wfr' (\_ -> NatInfLTInfty) slf
     STyConMu ld lc eqLen was j csg des -> case e of
         SECon d c _ es -> case a of
             STMu _ s args -> case lookupDeclConsEq ld of
@@ -10507,7 +10507,7 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                                 CSGNoEx ->
                                                     let rfields = fundamentalList sig ws fctx es (instConFields False args s Size0 fs) des
                                                      in case evalExtSize rho s of
-                                                            OFin _ ->
+                                                            FinNat _ ->
                                                                 MkMuVal
                                                                     ( MuFin
                                                                         ( MkMuValFinNoEx
@@ -10519,7 +10519,7 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                                                             (foldMuNoEx ts args args' s es fs Refl eqLen mfs eqSub rfields)
                                                                         )
                                                                     )
-                                                            OInfty ->
+                                                            Infty ->
                                                                 MkMuVal
                                                                     ( MuInfty
                                                                         Zero
@@ -10535,12 +10535,12 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                                 CSGEx ltP ->
                                                     let rfields = fundamentalList sig ws fctx es (instConFields True args s j fs) des
                                                      in case evalExtSize rho s of
-                                                            OFin n -> case sizeLtSound rho j s ok ltP of
-                                                                ExtLTFin lt ->
+                                                            FinNat n -> case sizeLtSound rho j s ok ltP of
+                                                                NatInfLTFin lt ->
                                                                     let fs' = foldMuEx sig ws ts rho d args args' s j es fs ld Refl eqLen eqLen was' (evalSize rho j) n Refl lt mfs eqSub rfields
                                                                      in MkMuVal (MuFin (MkMuValFinEx c (muFieldsCodes d True fs) (evalSize rho j) (parSubstSExprs sub es) lp lt StarRefl fs'))
-                                                            OInfty -> case sizeLtSound rho j s ok ltP of
-                                                                ExtLTInfty ->
+                                                            Infty -> case sizeLtSound rho j s ok ltP of
+                                                                NatInfLTInfty ->
                                                                     let m = evalSize rho j
                                                                         lt = leRefl (Succ m)
                                                                         fs' = foldMuEx sig ws ts rho d args args' s j es fs ld Refl eqLen eqLen was' m (Succ m) Refl lt mfs eqSub rfields
@@ -10555,10 +10555,10 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                             ralts = fundamentalAlts sig ws fctx lvl args s (lookupDeclCons sig d) alts a altsOk
                             rScrut = fundamentalCore sig ws fctx SL0 scrut (STMu d s args) dScrut
                          in case evalExtSize rho s of
-                                OFin n -> case rScrut of
-                                    MkMuVal (MuFin mv) -> elimMu @scrut sig ws ts lvl d s args alts a n rho sub ld eqLen eqLen was' wfr' wfCons ralts ExtLTFin mv
-                                OInfty -> case rScrut of
-                                    MkMuVal (MuInfty n mv) -> elimMu @scrut sig ws ts lvl d s args alts a n rho sub ld eqLen eqLen was' wfr' wfCons ralts (\_ -> ExtLTInfty) mv
+                                FinNat n -> case rScrut of
+                                    MkMuVal (MuFin mv) -> elimMu @scrut sig ws ts lvl d s args alts a n rho sub ld eqLen eqLen was' wfr' wfCons ralts NatInfLTFin mv
+                                Infty -> case rScrut of
+                                    MkMuVal (MuInfty n mv) -> elimMu @scrut sig ws ts lvl d s args alts a n rho sub ld eqLen eqLen was' wfr' wfCons ralts (\_ -> NatInfLTInfty) mv
     STyConNu ld lc eqLen was des -> case e of
         SECon d c False es -> case a of
             STNu _ s args -> case lookupDeclConsEq ld of
@@ -10657,7 +10657,7 @@ fundamentalCore sig ws fctx@(MkFundCtx sctx tvCount ts g rho sub tenv ok env) lv
                                             ( \k ->
                                                 MkRedLtArr
                                                     (MkSNormalizes (SELtLam (SESApp fixE)) (sStepsSingle SSSLamBeta) SVLtLam)
-                                                    ( \(ExtLTFin ltKM) ->
+                                                    ( \(NatInfLTFin ltKM) ->
                                                         red0Expand
                                                             @sig
                                                             (shiftSTySize (Succ Zero) bodyTy')
@@ -11008,7 +11008,7 @@ elimMu ::
     WfSTy sig Zero lvl (instSTyTypes Zero ts r) ->
     WfSCons sig InductiveDecl d arity cons ->
     SAltsRed sig ts lvl args s cons alts r rho sub ->
-    (forall (m0 :: Nat). LTNat m0 n -> ExtLT m0 (evalExtSize rho s)) ->
+    (forall (m0 :: Nat). LTNat m0 n -> NatInfLT m0 (evalExtSize rho s)) ->
     MuValFin (Red0Bin sig (MuDeclTree sig d (instSTysTypes Zero ts args))) d (MuDeclCodes sig d) n rho (parSubstSExpr sub scrut) ->
     RedAt sig lvl rho (instSTyTypes Zero ts r) (SECase (parSubstSExpr sub scrut) (parSubstSExprs sub alts))
 elimMu sig _ ts lvl d s args alts r _ rho sub ld eqLen _ _ _ wfCons ralts _ (MkMuValFinNoEx _ _ es lp st fs) =

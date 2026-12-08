@@ -12,19 +12,19 @@ Note [Ordinal semantics for Slice 10a-2].
 -}
 module DHCore.Dep.Sized.Algebra (
     -- * Ordinal model
-    ExtOrd (..),
-    ExtLE (..),
-    ExtLT (..),
-    extLeRefl,
-    extLeTrans,
-    extLtToLe,
-    extLtLeTrans,
-    extLeLtTrans,
-    extLtTrans,
+    NatInf (..),
+    NatInfLE (..),
+    NatInfLT (..),
+    natInfLERefl,
+    natInfLETrans,
+    natInfLTToLE,
+    natInfLTLETrans,
+    natInfLELTTrans,
+    natInfLTTrans,
     maxNatLeL,
     maxNatLeR,
-    maxNatLub,
-    maxNatLtLub,
+    natInfMaxLub,
+    natInfMaxLtLub,
 
     -- * Two-kind size syntax and substitution
     SizeExpr (..),
@@ -91,16 +91,22 @@ import Data.Nat.Dependent (Nat (..), maxNat (..))
 import Data.Nat.Order.Dependent (
     LE (..),
     LTNat,
-    leLtTrans,
+    NatInf (..),
+    NatInfLE (..),
+    NatInfLT (..),
     leRefl,
-    leTrans,
     ltIrrefl,
-    ltLeTrans,
     ltSuccToLe,
-    ltToLe,
-    ltTrans,
     maxNatLeL,
     maxNatLeR,
+    natInfLELTTrans,
+    natInfLERefl,
+    natInfLETrans,
+    natInfLTLETrans,
+    natInfLTToLE,
+    natInfLTTrans,
+    natInfMaxLtLub,
+    natInfMaxLub,
     notLtZero,
  )
 import Data.Type.Equality ((:~:) (Refl))
@@ -127,11 +133,11 @@ This is Wall 1 of the six soundness walls in @sized-types.rst@.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 In Slice 10a-2, bounded sizes ('SizeExpr') denote finite ordinals in 'Nat'
 (@< omega@), and extended sizes ('ExtSizeExpr') denote elements of
-'ExtOrd' (@<= omega@), with 'OInfty' interpreting 'EInfty'.
+'NatInf' (@<= omega@), with 'Infty' interpreting 'EInfty'.
 
 Every entailment rule of @sized-types.rst@ (@S-Refl@ through @S-MaxLubLt@,
 plus Phase 3 @S-FinInf@, @S-LeInf@, @S-FinMono@, and @S-FinLt@) is sound for
-'ExtOrd' ('sizeLeSound', 'sizeLtSound'). This model validates all finitary
+'NatInf' ('sizeLeSound', 'sizeLtSound'). This model validates all finitary
 inductive and coinductive sized datatypes (including @SNat@, @SList@, @Rose@,
 @Stream@, and @Bisim@) and all uniformly bounded branching functions
 (@Nat -> Tree j@ with @j <# i@). Infinitely branching datatypes whose
@@ -139,76 +145,6 @@ constructors quantify an existential size per branch
 (@forall (n :: Nat). exists (j <# i). T j@) require a transfinite limit
 ordinal beyond @omega@ and are outside the Slice 10a-2 @Nat@-indexed model.
 -}
-
---------------------------------------------------------------------------------
--- Ordinal model (<= omega)
---------------------------------------------------------------------------------
-
--- | Ordinals up to @omega@: finite ordinals 'OFin' and limit top 'OInfty'.
-data ExtOrd
-    = OFin Nat
-    | OInfty
-    deriving (Eq, Show)
-
--- | Non-strict order @o1 <= o2@ on 'ExtOrd'.
-type ExtLE :: ExtOrd -> ExtOrd -> Type
-data ExtLE o1 o2 where
-    ExtLEFin :: LE m n -> ExtLE (OFin m) (OFin n)
-    ExtLEInfty :: ExtLE o OInfty
-
--- | Strict order @m < o@ between a bounded ordinal @m :: Nat@ and @o :: ExtOrd@.
-type ExtLT :: Nat -> ExtOrd -> Type
-data ExtLT m o where
-    ExtLTFin :: LTNat m n -> ExtLT m (OFin n)
-    ExtLTInfty :: ExtLT m OInfty
-
--- | Reflexivity of 'ExtLE'.
-extLeRefl :: foreach (o :: ExtOrd) -> ExtLE o o
-extLeRefl (OFin n) = ExtLEFin (leRefl n)
-extLeRefl OInfty = ExtLEInfty
-
--- | Transitivity of 'ExtLE'.
-extLeTrans :: ExtLE o1 o2 -> ExtLE o2 o3 -> ExtLE o1 o3
-extLeTrans _ ExtLEInfty = ExtLEInfty
-extLeTrans (ExtLEFin p) (ExtLEFin q) = ExtLEFin (leTrans p q)
-
--- | Strict ordinal order implies non-strict ordinal order.
-extLtToLe :: ExtLT m o -> ExtLE (OFin m) o
-extLtToLe (ExtLTFin lt) = ExtLEFin (ltToLe lt)
-extLtToLe ExtLTInfty = ExtLEInfty
-
--- | Combine @m < o1@ with @o1 <= o2@ to get @m < o2@.
-extLtLeTrans :: ExtLT m o1 -> ExtLE o1 o2 -> ExtLT m o2
-extLtLeTrans _ ExtLEInfty = ExtLTInfty
-extLtLeTrans (ExtLTFin lt) (ExtLEFin le) = ExtLTFin (ltLeTrans lt le)
-
--- | Combine @m <= n@ with @n < o@ to get @m < o@.
-extLeLtTrans :: LE m n -> ExtLT n o -> ExtLT m o
-extLeLtTrans _ ExtLTInfty = ExtLTInfty
-extLeLtTrans le (ExtLTFin lt) = ExtLTFin (leLtTrans le lt)
-
--- | Combine @m < n@ with @n < o@ to get @m < o@.
-extLtTrans :: LTNat m n -> ExtLT n o -> ExtLT m o
-extLtTrans _ ExtLTInfty = ExtLTInfty
-extLtTrans lt1 (ExtLTFin lt2) = ExtLTFin (ltTrans lt1 lt2)
-
--- | Least upper bound for 'maxNat' under 'ExtLE'.
-maxNatLub :: foreach (m :: Nat) (n :: Nat) -> ExtLE (OFin m) o -> ExtLE (OFin n) o -> ExtLE (OFin (maxNat m n)) o
-maxNatLub _ _ ExtLEInfty _ = ExtLEInfty
-maxNatLub Zero _ _ q = q
-maxNatLub (Succ _) Zero p _ = p
-maxNatLub (Succ m) (Succ n) (ExtLEFin (LESucc p)) (ExtLEFin (LESucc q)) =
-    case maxNatLub m n (ExtLEFin p) (ExtLEFin q) of
-        ExtLEFin r -> ExtLEFin (LESucc r)
-
--- | Least upper bound for 'maxNat' under 'ExtLT'.
-maxNatLtLub :: foreach (m :: Nat) (n :: Nat) -> ExtLT m o -> ExtLT n o -> ExtLT (maxNat m n) o
-maxNatLtLub _ _ ExtLTInfty _ = ExtLTInfty
-maxNatLtLub Zero _ _ q = q
-maxNatLtLub (Succ _) Zero p _ = p
-maxNatLtLub (Succ m) (Succ n) (ExtLTFin (LESucc p)) (ExtLTFin (LESucc q)) =
-    case maxNatLtLub m n (ExtLTFin p) (ExtLTFin q) of
-        ExtLTFin r -> ExtLTFin (LESucc r)
 
 --------------------------------------------------------------------------------
 -- Two-kind size syntax and substitution
@@ -499,9 +435,9 @@ evalSize rho (SizeUp i) = Succ (evalSize rho i)
 evalSize rho (SizeMax i j) = maxNat (evalSize rho i) (evalSize rho j)
 
 -- | Evaluate an 'ExtSizeExpr' in a 'SizeEnv'.
-evalExtSize :: SizeEnv -> ExtSizeExpr -> ExtOrd
-evalExtSize rho (EFin i) = OFin (evalSize rho i)
-evalExtSize _ EInfty = OInfty
+evalExtSize :: SizeEnv -> ExtSizeExpr -> NatInf
+evalExtSize rho (EFin i) = FinNat (evalSize rho i)
+evalExtSize _ EInfty = Infty
 
 -- | Inserting a value @v@ at index @c@ in a 'SizeEnv'.
 insertNat :: Nat -> Nat -> SizeEnv -> SizeEnv
@@ -624,11 +560,11 @@ type SizeEnvOk :: SizeCtx -> SizeEnv -> Type
 data SizeEnvOk ctx rho where
     SEONil :: SizeEnvOk [] rho
     SEOConsLt ::
-        ExtLT (evalSize rho i) (evalExtSize rho s) ->
+        NatInfLT (evalSize rho i) (evalExtSize rho s) ->
         SizeEnvOk ctx rho ->
         SizeEnvOk (CstLt i s : ctx) rho
     SEOConsLe ::
-        ExtLE (evalExtSize rho s1) (evalExtSize rho s2) ->
+        NatInfLE (evalExtSize rho s1) (evalExtSize rho s2) ->
         SizeEnvOk ctx rho ->
         SizeEnvOk (CstLe s1 s2 : ctx) rho
 
@@ -636,7 +572,7 @@ data SizeEnvOk ctx rho where
 lookupEnvOkLt ::
     Lookup ctx k (CstLt i s) ->
     SizeEnvOk ctx rho ->
-    ExtLT (evalSize rho i) (evalExtSize rho s)
+    NatInfLT (evalSize rho i) (evalExtSize rho s)
 lookupEnvOkLt LHere (SEOConsLt p _) = p
 lookupEnvOkLt (LThere l) (SEOConsLt _ rest) = lookupEnvOkLt l rest
 lookupEnvOkLt (LThere l) (SEOConsLe _ rest) = lookupEnvOkLt l rest
@@ -645,7 +581,7 @@ lookupEnvOkLt (LThere l) (SEOConsLe _ rest) = lookupEnvOkLt l rest
 lookupEnvOkLe ::
     Lookup ctx k (CstLe s1 s2) ->
     SizeEnvOk ctx rho ->
-    ExtLE (evalExtSize rho s1) (evalExtSize rho s2)
+    NatInfLE (evalExtSize rho s1) (evalExtSize rho s2)
 lookupEnvOkLe LHere (SEOConsLe p _) = p
 lookupEnvOkLe (LThere l) (SEOConsLt _ rest) = lookupEnvOkLe l rest
 lookupEnvOkLe (LThere l) (SEOConsLe _ rest) = lookupEnvOkLe l rest
@@ -680,75 +616,75 @@ sizeEnvOkSubst r rho (CstLe s1 s2 : rest) (SEOConsLe p ok) =
         Refl -> case evalExtSizeSubst r rho s2 of
             Refl -> SEOConsLe p (sizeEnvOkSubst r rho rest ok)
 
--- | Soundness of 'SizeLe' with respect to ordinal evaluation in 'ExtOrd'.
+-- | Soundness of 'SizeLe' with respect to ordinal evaluation in 'NatInf'.
 sizeLeSound ::
     foreach (rho :: SizeEnv) (s1 :: ExtSizeExpr) (s2 :: ExtSizeExpr) ->
     SizeEnvOk ctx rho ->
     SizeLe ctx s1 s2 ->
-    ExtLE (evalExtSize rho s1) (evalExtSize rho s2)
+    NatInfLE (evalExtSize rho s1) (evalExtSize rho s2)
 sizeLeSound rho s1 s2 ok p = case p of
     SLeHyp l -> lookupEnvOkLe l ok
-    SRefl -> extLeRefl (evalExtSize rho s1)
+    SRefl -> natInfLERefl (evalExtSize rho s1)
     SZero -> case s2 of
-        EFin _ -> ExtLEFin LEZero
-        EInfty -> ExtLEInfty
+        EFin _ -> NatInfLEFin LEZero
+        EInfty -> NatInfLEInfty
     SLtToLe q -> case s1 of
-        EFin i -> extLtToLe (sizeLtSound rho i s2 ok q)
+        EFin i -> natInfLTToLE (sizeLtSound rho i s2 ok q)
     STransLe (Is mid) q1 q2 ->
-        extLeTrans (sizeLeSound rho s1 mid ok q1) (sizeLeSound rho mid s2 ok q2)
+        natInfLETrans (sizeLeSound rho s1 mid ok q1) (sizeLeSound rho mid s2 ok q2)
     SUpMono q -> case s1 of
         EFin (SizeUp i) -> case s2 of
             EFin (SizeUp j) -> case sizeLeSound rho (EFin i) (EFin j) ok q of
-                ExtLEFin le -> ExtLEFin (LESucc le)
+                NatInfLEFin le -> NatInfLEFin (LESucc le)
     SLtUp q -> case s1 of
         EFin i -> case s2 of
             EFin j -> case sizeLtSound rho i (EFin (SizeUp j)) ok q of
-                ExtLTFin lt -> ExtLEFin (ltSuccToLe lt)
+                NatInfLTFin lt -> NatInfLEFin (ltSuccToLe lt)
     SMaxL -> case s1 of
         EFin i -> case s2 of
-            EFin (SizeMax _ j) -> ExtLEFin (maxNatLeL (evalSize rho i) (evalSize rho j))
+            EFin (SizeMax _ j) -> NatInfLEFin (maxNatLeL (evalSize rho i) (evalSize rho j))
     SMaxR -> case s1 of
         EFin j -> case s2 of
-            EFin (SizeMax i _) -> ExtLEFin (maxNatLeR (evalSize rho i) (evalSize rho j))
+            EFin (SizeMax i _) -> NatInfLEFin (maxNatLeR (evalSize rho i) (evalSize rho j))
     SMaxLubLe q1 q2 -> case s1 of
         EFin (SizeMax i j) ->
-            maxNatLub
-                (evalSize rho i)
-                (evalSize rho j)
+            natInfMaxLub
+                (FinNat (evalSize rho i))
+                (FinNat (evalSize rho j))
                 (sizeLeSound rho (EFin i) s2 ok q1)
                 (sizeLeSound rho (EFin j) s2 ok q2)
-    SLeInf -> ExtLEInfty
+    SLeInf -> NatInfLEInfty
 
--- | Soundness of 'SizeLt' with respect to ordinal evaluation in 'ExtOrd'.
+-- | Soundness of 'SizeLt' with respect to ordinal evaluation in 'NatInf'.
 sizeLtSound ::
     foreach (rho :: SizeEnv) (i :: SizeExpr) (s :: ExtSizeExpr) ->
     SizeEnvOk ctx rho ->
     SizeLt ctx i s ->
-    ExtLT (evalSize rho i) (evalExtSize rho s)
+    NatInfLT (evalSize rho i) (evalExtSize rho s)
 sizeLtSound rho i s ok p = case p of
     SLtHyp l -> lookupEnvOkLt l ok
-    SUpLt -> ExtLTFin (leRefl (Succ (evalSize rho i)))
+    SUpLt -> NatInfLTFin (leRefl (Succ (evalSize rho i)))
     STransLt (Is j) q1 q2 -> case sizeLtSound rho i (EFin j) ok q1 of
-        ExtLTFin lt -> extLtTrans lt (sizeLtSound rho j s ok q2)
+        NatInfLTFin lt -> natInfLTTrans lt (sizeLtSound rho j s ok q2)
     SLtLe (Is s1) q1 q2 ->
-        extLtLeTrans (sizeLtSound rho i s1 ok q1) (sizeLeSound rho s1 s ok q2)
+        natInfLTLETrans (sizeLtSound rho i s1 ok q1) (sizeLeSound rho s1 s ok q2)
     SLeLt (Is j) q1 q2 -> case sizeLeSound rho (EFin i) (EFin j) ok q1 of
-        ExtLEFin le -> extLeLtTrans le (sizeLtSound rho j s ok q2)
+        NatInfLEFin le -> natInfLELTTrans le (sizeLtSound rho j s ok q2)
     SUpStrict q -> case i of
         SizeUp i' -> case s of
             EFin (SizeUp j') -> case sizeLtSound rho i' (EFin j') ok q of
-                ExtLTFin lt -> ExtLTFin (LESucc lt)
+                NatInfLTFin lt -> NatInfLTFin (LESucc lt)
     SUpLe q -> case sizeLeSound rho (EFin (SizeUp i)) s ok q of
-        ExtLEFin le -> ExtLTFin le
-        ExtLEInfty -> ExtLTInfty
+        NatInfLEFin le -> NatInfLTFin le
+        NatInfLEInfty -> NatInfLTInfty
     SMaxLubLt q1 q2 -> case i of
         SizeMax i1 i2 ->
-            maxNatLtLub
+            natInfMaxLtLub
                 (evalSize rho i1)
                 (evalSize rho i2)
                 (sizeLtSound rho i1 s ok q1)
                 (sizeLtSound rho i2 s ok q2)
-    SFinInf -> ExtLTInfty
+    SFinInf -> NatInfLTInfty
 
 -- | No bounded size is strictly below 'Size0' in a valid environment (PMC dead branch).
 noLtZero ::
@@ -757,7 +693,7 @@ noLtZero ::
     SizeLt ctx i (EFin Size0) ->
     a
 noLtZero rho i ok p = case sizeLtSound rho i (EFin Size0) ok p of
-    ExtLTFin lt -> case notLtZero lt of {}
+    NatInfLTFin lt -> case notLtZero lt of {}
 
 -- | No bounded size is strictly below itself in a valid environment (irreflexivity).
 noLtSelf ::
@@ -766,7 +702,7 @@ noLtSelf ::
     SizeLt ctx i (EFin i) ->
     a
 noLtSelf rho i ok p = case sizeLtSound rho i (EFin i) ok p of
-    ExtLTFin lt -> case ltIrrefl lt of {}
+    NatInfLTFin lt -> case ltIrrefl lt of {}
 
 --------------------------------------------------------------------------------
 -- Proof-producing entailment solver

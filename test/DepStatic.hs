@@ -2006,7 +2006,7 @@ depAgda1946Rejected :: Sz.WfSizedSig Sz.agda1946Sig -> a
 depAgda1946Rejected = Sz.agda1946Rejected
 
 -- | Slice 10a-2 compile-time check: size evaluation of @SizeUp Size0@.
-depSizedEvalUp :: Sz.evalExtSize [] (Sz.EFin (Sz.SizeUp Sz.Size0)) :~: Sz.OFin (Succ Zero)
+depSizedEvalUp :: Sz.evalExtSize [] (Sz.EFin (Sz.SizeUp Sz.Size0)) :~: Sz.FinNat (Succ Zero)
 depSizedEvalUp = Refl
 
 -- | Slice 10a-2 compile-time check: proof-producing strict-size solver witness.
