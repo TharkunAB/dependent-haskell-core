@@ -551,10 +551,7 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. Finish the isolated generic syntax-with-binding universe (`Desc`) spike
-   below when the compiler fixes that it waits for are promoted (see "In
-   flight"). Then decide whether to replace any of the 11 generated
-   modules in `src/DHCore/Dep/`.
+1. The `Desc` retirement is done (see "Retired" below).
 2. Continue Slice 9. Slice 9a (homogeneous representational evidence) is
    closed; NOTES.md has its role table. Next are heterogeneous equality
    9b (including the `HEq#` existential kind coercion), families 9c,
@@ -568,114 +565,24 @@ After slices 8 and 9 pass their producer and proof gates, run a second
 proof cleanup before integrating the System DE branch. See the roadmap
 in PLAN.md.
 
-## Active spike: generic syntax-with-binding universe (`Desc`)
+## Retired: generic syntax-with-binding universe (`Desc`)
 
-Eleven generated modules in `src/DHCore/Dep/` (`17,084` lines total, produced
-by `scripts/gen-dep.hs` from the constructor table in `scripts/GenDep/Syntax.hs`)
-repeat structural traversals and equational lemmas across `Kind`, `Ty`, `Co`,
-`RCo`, `RArg`, `Expr`, and their lists:
-
-- `Lemmas.hs` (2,817 lines): `substShift`, `shiftShift`, `shiftSubst`,
-  `shiftInst`, `substSubst`.
-- `Fresh.hs` (2,664), `Eq.hs` (826), `Scoped.hs` (313).
-- `Params.hs` (4,420): parameter-substitution commutation and `iterSubst`
-  equivalence.
-- `Untyped.hs` (810), `EraseThm/RuntimeLemmas.hs` (377).
-- `Indexed.hs` (927), `Indexed/Fixed.hs` (1,638),
-  `Indexed/Operations.hs` (1,393), `Indexed/Params.hs` (899).
-
-### Spike goal
-
-Build a self-contained spike (isolated under `spike/`, without touching
-`src/DHCore/` or `_build/`) that implements a multi-sorted syntax-with-binding
-universe (`Desc`) in Dependent Haskell (`-XDependentTypes`) on compiler
-`3d21de8fc5`. Evaluate whether a generic universe can cleanly replace part or
-all of the generated boilerplate without hurting totality, compile-time
-reduction, or downstream proof ergonomics.
-
-### Primary references (cite in GHC-style `{- Note [...] -}` blocks)
-
-- Guillaume Allais, Robert Atkey, James Chapman, Conor McBride, James McKinna,
-  *"A Type and Scope Safe Universe of Syntaxes with Binding: Their Semantics
-  and Proofs"*, PACMPL 2 (ICFP 2018), Article 90, DOI `10.1145/3236785`
-  (Agda artifact DOI `10.1145/3235048`).
-- Extended journal version: Guillaume Allais, Robert Atkey, James Chapman,
-  Conor McBride, James McKinna, *Journal of Functional Programming* 31, e22
-  (2021), DOI `10.1017/S0956796820000076`.
-- Presheaf foundation: Marcelo P. Fiore, Gordon D. Plotkin, Daniele Turi,
-  *"Abstract Syntax and Variable Binding"*, LICS 1999,
-  DOI `10.1109/LICS.1999.782615`.
-- Code-generation baseline for multi-sorted de Bruijn substitution: Kathrin
-  Stark, Steven Schäfer, Jonas Kaiser, *"Autosubst 2: Reasoning with
-  Multi-Sorted de Bruijn Terms and Vector Substitutions"*, CPP 2019,
-  DOI `10.1145/3293880.3294101`.
-
-### Files to read first
-
-- `scripts/GenDep/Syntax.hs`: exact constructor table (`ctors`,
-  `staticFields`, binder depths `0`, `1`, `2`).
-- `src/DHCore/Dep/Syntax.hs`: raw syntax and simultaneous `Repl` (`Ty`,
-  `RArg`, `Expr`).
-- `src/DHCore/Dep/Indexed.hs`: dual-bound `Scope = Bounds Nat Nat`,
-  `Fin`-indexed syntax, `forget*`, and `elaborate*`.
-- `src/DHCore/Dep/Indexed/Operations.hs`: bounded `shift*`/`subst*` and
-  `Replacement`.
-- The "Compiler notes and conventions" section below (`f (..)` exports,
-  `NoListTuplePuns`, `TyVarTrap`, `#15450`, and `foreach`).
-
-### Deliverables and acceptance checks
-
-Put the spike in `spike/DescSyntax.hs` and `spike/README.md` (compile into a
-scratch build directory such as `/tmp/desc-spike-build` so `_build/` and
-`src/DHCore/` stay untouched):
-
-1. **Universe and instantiation:** define a multi-sorted `Desc` supporting
-   unit/end, static payloads, recursive children under `k` binders (`k = 0, 1, 2`),
-   products, finite tagged sums, and list children. Instantiate `Desc` to a
-   representative 3-sort mini-Core fragment (`Ty`, `Co`, `Expr`) with
-   variables, static fields (`Nat`, `MatchFlag`), 1-binder forms (`TAll`,
-   `ELam`), a 2-binder form (`EUnpack`), a list-of-children form (`ECon` or
-   `ECase`), and cross-sort embedding (`TTm`/`ETy`). Compare `Fin`-indexed
-   scopes (including dual bounds `Bounds d n` vs single bound `n`) against raw
-   `Nat`-indexed `Tm` + `Scoped`.
-2. **Generic semantics and laws:** implement generic `Semantics`/`Kit`
-   traversal (`sem`), renaming/weakening (`ren`), substitution (`sub` with
-   `Repl`), and generic syntactic equality or freshness. Prove the five core
-   commutation laws once over `Desc` (`substShift`, `shiftShift`, `shiftSubst`,
-   `shiftInst`, `substSubst`, or the equivalent parallel fusion laws `renId`,
-   `renRen`, `renSub`, `subRen`, `subSub`) and instantiate them on the
-   mini-Core description.
-3. **Verification and measurements:**
-   - Compile with `DHCORE_GHC` (`3d21de8fc5`) at both `-O0` and `-O2` with
-     `-dcore-lint -dstg-lint -Werror=incomplete-patterns -fwrite-totality`.
-   - Confirm 100% `total` verdicts across every binding in the spike (zero
-     `unknown`, `partial`, or `assumed`). Record any structural recursion
-     pattern (such as list fields or `Desc` interpretation) that trips the
-     totality checker and the minimal workaround.
-   - Measure compile-time type-level reduction (`:~:` proofs reducing nested
-     substitutions in types) and memory/time (`+RTS -s`) on the generic `Desc`
-     encoding versus an equivalent concrete ADT.
-4. **Decision memo (`spike/README.md`):** give a go / partial-go / no-go
-   recommendation for `DHCore.Dep`. Separate the modules that fit `Desc`
-   cleanly (`Lemmas`, `Fresh`, `Eq`, `Indexed`, `Untyped`) from those with
-   domain-specific rules (`reflect`/`unreflect`, `coVarBelow`, `Bounds d n`,
-   `AllCanon` in `Params` and `Indexed/Operations`), and assess impact on
-   downstream proofs (`Preserve`, `Complete`, `Check`) and self-hosting
-   (`scripts/import-selfhost.sh`).
+The `Desc` spike is done. PLAN.md, "Generic syntax-with-binding retirement
+(`Desc`)", records the result. The modules that were generated now get
+their lemmas from `DHCore.Dep.Desc` and `DHCore.Dep.Indexed.Desc` by
+transport. No generated module and no generator remain (`Lemmas.hs` has
+824 lines).
 
 ## How to run
 
-- **Compiler:** use the promoted compiler (`3d21de8fc5` for this checkpoint). Select a separate build directory after an incompatible interface-format change.
+- **Compiler:** use the promoted compiler (`f70e121ca1` for this checkpoint). Select a separate build directory after an incompatible interface-format change.
 - **Totality:** `DHCORE_GHC=<fork ghc> ./scripts/check-totality.hs` (or `runhaskell -package-env=- scripts/check-totality.hs`). This builds source dependencies with totality metadata. The output directory contains per-module counts and one row per open verdict.
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
 - **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 47 compiler examples.
 - **Single module check:** `scripts/ghc.sh O0 --make -O0 -dynamic-too -c src/DHCore/Dep/X.hs` (reuses `_build/O0` without triggering unnecessary rebuilds).
-- **Generated modules** (update `ctors` in `scripts/GenDep/Syntax.hs` — or `untypedCtors`/`runtimeCtors` in `scripts/GenDep/Untyped.hs` — and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, `Expr`, `U`, or `RTerm` constructors change):
-  - `./scripts/gen-dep.hs --write all` regenerates all 11 modules (`Lemmas.hs`, `Fresh.hs`, `Eq.hs`, `Scoped.hs`, `Params.hs`, `Untyped.hs`, `EraseThm/RuntimeLemmas.hs`, `Indexed.hs`, `Indexed/Fixed.hs`, `Indexed/Operations.hs`, `Indexed/Params.hs`) in one command using only GHC boot packages (`runhaskell -package-env=-`).
-  - `./scripts/gen-dep.hs <target>` writes a single target (`lemmas`, `fresh`, `eq`, `scoped`, `params`, `untyped`, `runtime`, `indexed`, `indexed-fixed`, `indexed-operations`, `indexed-params`) to stdout, and `./scripts/gen-dep.hs --write <target>` writes it in place.
-  Format each generated module with `fourmolu --mode inplace` (built against the fork; supports `f (..)` exports).
+- **Generated modules:** none. After a change to the constructors of the syntax, extend the descriptions in `DHCore.Dep.Desc` and `DHCore.Dep.Indexed.Desc`; the lemmas follow by transport.
 
 ## Compiler notes and conventions
 

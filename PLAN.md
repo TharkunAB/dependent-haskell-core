@@ -2030,9 +2030,18 @@ Implemented in two clean layers (`DHCore.Dep.Hilbert.{LFDagSyntax,LFDag,LFReflec
 * **Design note (Core-to-Hilbert export dropped):** Propositional `Cert.hs` stays intact for Hilbert/Condensed Detachment proofs; full Dependent Core proofs use flat DAG LF (`--cert=lf`) rather than MM0/Hilbert export (see `Note [Flat DAG LF vs MM0]` in `DHCore.Dep.Hilbert.LFDagSyntax`).
 * **Strict follow-up extension:** Extending `coreSig` and `LFDagExport` with `CoStep` and full expression-level `shiftE`/`freshFlagE` (for `EFix` inside type-level terms, such as `DepLinkUp.appendV` and `plusZeroR`).
 
+### Slice 12c (Priority #4): the substructural tiers and `DHCore.Dep.Linear`
+
+**Status: planned.** Certify the `Substructural` classification against
+`DHCore.Dep.Linear`, and decompose supercombinator batches by tier
+(`ζ`, `κ`, `ρ`, `ι`) with `Linear` boundary-ownership certificates
+(`Mult = One`). Reference: the modality morphisms of graded-type-theory
+(for example `linear-or-affine⇨linearity`), which map one usage structure
+to another.
+
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 
-**Status: Kernel compiler, recognizers, adequacy, and tests done (`DHCore.Dep.Hilbert.SystemTCompile{Syntax,Core,}`, `test/DepSystemTCompile.hs`, `test/DepStatic.hs`); `dhcore-comb --cert=system-t` CLI wiring deferred as a follow-up.**
+**Status: Kernel compiler, recognizers, adequacy, and tests done (`DHCore.Dep.Hilbert.SystemTCompile{Syntax,Core,}`, `test/DepSystemTCompile.hs`, `test/DepStatic.hs`); wired into `dhcore-comb --cert=system-t`.**
 
 * **Explicit two-layer fragment characterization (`DHCore.Dep.Hilbert.SystemTCompile`):**
   * **Layer 1 (`SystemTFragment` / `compileSystemT`):** Strictly `EFix`-free fragment over `LogicalHasType sig ctx L0 e ty` and `LogicalWfSig sig`, supporting `Void`, `Unit`, `Bool`, `Ordering`, Peano `Nat`, `TMatchability`, erased-slot GADTs (`EqNat`), acyclic single-field wrappers (`Tag`, `AgeBox`), acyclic monomorphic newtypes (`Age`, `TagW`), `ELet`, `ELam`/`ELamR`, `ECase`/`ECaseR`, `ECaseMatch`, `ETLam`/`ETApp` over index kinds, and nominal/representational casts.
