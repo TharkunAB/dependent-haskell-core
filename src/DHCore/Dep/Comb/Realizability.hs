@@ -552,3 +552,90 @@ realizedNumeral k s z sc r alg t (NumSucc st rest) = case fullStepsTarget t (whn
             combConvTrans
                 (tToCombFullSteps k s z sc r alg t (whnfStepsToFullSteps st))
                 (caAppR (staComb alg) sc (realizedNumeral k s z sc r alg m rest))
+
+{- Note [The compiled lambda constants and the bridge]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+This Note is the design of Slice 13c-2b. The proofs are not in this module
+yet.
+
+The compiler translates a System T term @t@ to the lambda term
+@eraseTTermToLam t@ (Scott numerals), and then to the @{S, K}@ program
+@lowerToSK (compileOpt (eraseTTermToLam t))@. 'compileSystemTToSK' emits
+@lowerToSK (compileOpt (natToScottBoolLam t))@, which is the same program
+applied to two Scott booleans, at 'TNat' only. The bridge connects the
+program to the image of 'realizeSysT':
+
+  @CombConv (lowerToSK (compileOpt (eraseTTermToLam t))) (IMG t)@, with
+  @IMG t = tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t@.
+
+The bridge holds for every System T term, at every type. There is no
+restriction to 'TNat' or to the probe.
+
+1. The compiled constants. 'compileOpt' maps the lambda form of each
+   constant to a realizer of 'mhsSysT': 'TK' and 'TZ' to @K@, 'TS' to @S@,
+   'TSucc' to @J@, and 'TRec' to 'recMhs' (@Y F@ with
+   @F = B (S' B P) (B (S S))@). 'compileOpen' gives the same terms, except
+   @B K (C I)@ for 'TSucc'. 'improveT' rewrites it to @J@ (@B K@ to @Z@,
+   @C I@ to @U@, @Z U@ to @J@). After 'lowerToSK' the two forms are equal,
+   because the passes replace @J@ by @Z U@, @Z@ by @B K@ and @U@ by @C I@.
+   Thus the instance with the compiled lambda constants is 'skSysT'.
+
+2. 'compileOpt' and application. 'compileOpen' maps @LApp a b@ to the
+   'CApp' of the two parts. Each pass of 'lowerToSK' maps 'CApp' to 'CApp'.
+   'improveT' is not a homomorphism: 'improveTApp' rewrites an application
+   with an atomic head (for example @K (K x)@ to @K2 x@, and @Y (K x)@ to
+   @x@). These lemmas give soundness after lowering:
+
+     a. 'improveTSound' ("DHCore.Dep.Comb.Bracket"):
+        @CombConv (lowerToSKIBCY (improveT t)) (lowerToSKIBCY t)@.
+     b. By definition, @lowerToSK t@ is
+        @elimI (elimY (elimB (elimC (lowerToSKIBCY t))))@. The pass lemmas
+        'elimOpForwardStar' (@C@), 'elimOpForward' (@B@, @I@) and
+        'elimOpStarJoin' (@Y@) map each step to a joinable pair. Thus the
+        four passes keep 'CombConv' ('lowerToSKJoin' without its first
+        pass).
+     c. From a and b: @CombConv (lowerToSK (improveT t)) (lowerToSK t)@ for
+        every combinator term @t@.
+
+   Then @lowerToSK (compileOpt (LApp a b))@ converts to
+   @lowerToSK (compileOpen (LApp a b))@ (c). By definition, this is
+   @CApp (lowerToSK (compileOpen a)) (lowerToSK (compileOpen b))@. It
+   converts to @CApp (lowerToSK (compileOpt a)) (lowerToSK (compileOpt b))@
+   (c on each part, and 'combConvApp'). This holds for every lambda term,
+   closed or open.
+
+   The bridge does not use this form at each node. By induction on @t@,
+   @lowerToSK (compileOpen (eraseTTermToLam t))@ is equal to @IMG t@: point
+   1 gives the leaves, and the homomorphisms give 'TApp'. One use of c at
+   the root then gives the bridge. With the probe wrapper, the same root
+   step gives @IMG t@ applied to the two lowered Scott booleans.
+
+3. No reduction under a binder. Combinator terms have no binders. The
+   recursor laws are head reductions at variable arguments ('recMhsStepsZ',
+   6 steps; 'recMhsStepsS', 9 steps), moved to @{S, K}@ as in
+   Note [Lowering the recursor laws to {S, K}]. The successor law ends in
+   @f m (r x f m)@: the step @Y F -> F (Y F)@ keeps @Y F@ as the argument
+   @r@, and the compiled continuation @S f (r x f)@ (the compiled form of
+   @\m. s m (r z s m)@) reduces at the head by the @S@ rule. In general,
+   'abstract0App' gives the beta law of a compiled abstraction as a
+   conversion for each argument. Thus an inner abstraction reduces when it
+   is applied. The xi rule is necessary only to compare two abstractions
+   that are not applied. The laws and the bridge do not do that.
+
+Planned signatures (Slice 13c-2b), with @IMG@ as above:
+
+  * @foreach (a :: CombTerm) -> CombConv a b
+      -> CombConv (elimI (elimY (elimB (elimC a)))) (elimI (elimY (elimB (elimC b))))@
+  * @improveTSoundSK :: foreach (t :: CombTerm)
+      -> CombConv (lowerToSK (improveT t)) (lowerToSK t)@
+  * @foreach (t :: TTerm) -> lowerToSK (compileOpen (eraseTTermToLam t)) :~: IMG t@
+  * @compiledBridge :: foreach (t :: TTerm)
+      -> CombConv (lowerToSK (compileOpt (eraseTTermToLam t))) (IMG t)@, and
+    the same form for @natToScottBoolLam t@.
+  * @compiledLamSysT :: IsSysTAlgebra@ at the five constants
+    @lowerToSK (compileOpt (eraseTTermToLam c))@, equal to 'skSysT'.
+  * @compiledLamRealizes :: foreach (t :: TTerm) (ty :: TTy) -> HasSysT t ty
+      -> Realizes (CComb CK) (lowerToSK (CComb CJ)) ty
+           (lowerToSK (compileOpt (eraseTTermToLam t)))@, from 'realizeSysT',
+    'compiledBridge' and 'realizesConv'.
+-}
