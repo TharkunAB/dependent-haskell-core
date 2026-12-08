@@ -2045,6 +2045,145 @@ Implemented in two clean layers (`DHCore.Dep.Hilbert.{LFDagSyntax,LFDag,LFReflec
   * Strictly positive `RAdeq` relates compiled System T terms to erased `RTerm` evaluation (`RStepsTo`), yielding `compiledHaltsNat` and verified end-to-end lowering through Scott lambda (`compileSystemTToLam`), MicroHs (`compileSystemTToMhs`), `{S, K}` (`compileSystemTToSK`), and Barker Iota (`compileSystemTToIota`, `compileSystemTExtToIota`).
   * Total fail-closed recognizers (`recognizeLogicalSystemT`, `recognizeClosedSystemT`, `recognizeClosedSystemTExt`) reject `Omega` (negative newtype and negative datatype), `efixInhabitsVoid`, Guard #1 cyclic wrappers, non-`Nat` `EFix`, all 5 Guard #2 violations, `L1` polymorphism, multi-field ADTs, and literals (`test/DepSystemTCompile.hs`, 24 tests; `test/DepStatic.hs`).
 
+## Slice 13: Substitution structure, open-term normalization and realizability
+
+**Status: in progress on branch `team/cwf-realizability`.**
+
+This slice adds three things that a category with families (CwF) and a
+realizability model need, and that the kernel does not have: weakenings
+and substitutions between any two contexts, with identity and
+composition; normalization of open terms; and a realizability model over
+our own combinators. The templates are Agda and Lean developments:
+
+* logrel-mltt (Abel, Öhman and Vezzosi, POPL 2018): the weakening type
+  `Wk` (`id`, `step`, `lift`) with composition, the Kripke clause for Π
+  over one weakening, and the substitution judgment `Δ ⊢ˢ σ ∷ Γ`;
+* graded-type-theory (Abel, Danielsson and Eriksson): erasure soundness
+  and the conditions under which it holds;
+* Miquel, "Implicative algebras" (MSCS 2020), and the PCA and tripos
+  developments of paperlib, EffectiveTopos and lean-rz: the realizability
+  route from a combinatory algebra.
+
+Rules for the whole slice:
+
+* Add new modules. Do not edit `Syntax.hs`, `Typing.hs`, `Weaken.hs`,
+  `Subst.hs`, `Desc.hs` or the importer: Slice 9c owns `Syntax.hs`, and
+  Merge #25b adds cases to the weakening and substitution proofs. An
+  export added to an existing module is allowed when a new module needs
+  it.
+* Each new module has `-Werror=incomplete-patterns`, is formatted, is
+  imported by a test module, and keeps the totality reporter at 0
+  unknown, 0 partial and 0 assumed. No `TRUSTED` or `TERMINATING`
+  declarations.
+* A design note (a `Note [...]` block with the planned signatures) comes
+  before the code of each sub-slice from 13b-1 on. The signatures below
+  are the acceptance targets; the design note can refine their indices.
+
+### Slice 13a: small theorems (no design change)
+
+1. **Finite models** (new `DHCore.Dep.Hilbert.FiniteModels`). A finite
+   model shows that a formula has no closed derivation: every axiom is
+   designated, modus ponens keeps designation, and the formula is not
+   designated. Acceptance, each `... -> Void` for the closed calculus
+   (`g = []`):
+   * `noBCIDerivK`, `noBCIDerivW` (Z/2: `a → b` is `a xor b`, designated
+     `{0}`);
+   * `noBCKDerivW` (Łukasiewicz, 3 values: `min(1, 1 − a + b)`,
+     designated `{1}`);
+   * `noBCIWDerivK` (Sugihara RM3 on `{−1, 0, 1}`: `a ≤ b ? max(−a, b) :
+     min(−a, b)`, designated `{0, 1}`);
+   * `noPeirceSK` (Gödel, 3 values: `a ≤ b ? 1 : b`, designated `{1}`).
+
+   The four tiers are `HilbertBCI`, `HilbertBCK`, `HilbertBCIW` and
+   `HilbertSK` in `DHCore.Dep.Hilbert.Bracket`.
+2. **`K ≢ S`** (new `DHCore.Dep.Comb.Nontrivial`):
+   `combNoStep :: CombStep (CComb op) y -> Void` and
+   `combKNotConvS :: CombConv (CComb CK) (CComb CS) -> Void`, from
+   `combChurchRosser`.
+3. **Confluence of open System T** (new
+   `DHCore.Dep.Hilbert.SystemTConfluence`):
+   `fullTOpenLocalConfl :: LocalConfluent FullTOpenStep`, then confluence
+   on strongly normalizing terms through `newmanAcc` (dependent-math) and
+   `SNTOpen`.
+4. **Girard's paradox** (new `DHCore.Dep.Logical.Girard`): a record `Pi`
+   with `pi`, `lam`, `app` and `beta` (as in mathlib's
+   `Counterexample.girard`) and `girard :: Pi -> Void`. It documents why
+   the logical fragment is stratified. If a compiler limit blocks it,
+   record it in FINDINGS and drop the item.
+5. **Binder order for Slice 9c**: compare the capture order of
+   `patternArgs` with the telescope order of `VecSubstOk` and with
+   `substParamsList (revTys ts)` in `CoFamily`. Write the result into
+   "Resume Slice 9" before Slice 9c starts.
+6. **Stale instructions**: remove the references to the retired
+   generator from `HANDOFF.md`, record that `--cert=system-t` is wired
+   (Slice 12a), and add Priority #4 to this plan.
+
+### Slice 13b: weakenings, open-term normalization and substitutions in the logical fragment
+
+1. **13b-1 Weakenings** (new `DHCore.Dep.Logical.Wk`).
+   `data Wk = WkId | WkStep Wk | WkLift Wk` and `compWk :: Wk -> Wk -> Wk`.
+   The action on syntax is defined with the existing shift operations at
+   a cutoff (`WkLift` raises the cutoff, `WkStep` shifts at it), so the
+   existing shift laws give the laws `wkId` and `wkComp`. A typed relation
+   `WkOk` relates a weakening to two logical contexts. Acceptance: the
+   laws, and weakening of `LogicalHasType` (and the logical judgments it
+   uses) along `WkOk`.
+2. **13b-2 Totality probe** (before any change that depends on it). A
+   standalone module with a context-indexed reducibility predicate whose
+   arrow clause quantifies over `WkOk`, in the form that 13b-3 needs.
+   Next to it, a negative control: a non-positive variant that the
+   checker must reject. Acceptance: the checker accepts the probe with 0
+   unknown, 0 partial and 0 assumed, and rejects the control. A wrong
+   verdict or a hang is a COMPILER finding with a repro in `repros/`.
+3. **13b-3 Open-term normalization** (T7; new modules under
+   `DHCore.Dep.Logical`). A Kripke logical relation over `Wk`, with
+   neutral terms, reflection and reification, and a fundamental theorem
+   for open logical contexts. Acceptance: every term with a
+   `LogicalHasType` derivation in a well-formed logical context reduces
+   to a value or to a neutral term.
+4. **13b-4 Substitutions between contexts** (T3 and T6). A judgment
+   `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
+   the whole tail), identity and composition, and the substitution
+   theorem for `LogicalHasType`. The untyped parallel substitution and
+   its laws go generically in a new module over `DHCore.Dep.Desc`.
+   `CloseSub` (`DHCore.Dep.Logical.NbE`) is the instance with an empty
+   target context. Then a trial: rebuild the `close*` helpers on
+   `SubOk`. Adopt the trial only if it removes more lines than it adds.
+   Record the count either way.
+5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
+   graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
+   closed term of a first-order type does not change its value. Its
+   conditions follow graded-type-theory's list. Then call Pass C1
+   (`eraseProofCase`) with open termination witnesses.
+
+### Slice 13c: realizability over our combinators (T8)
+
+1. **13c-1 The term model** (new `DHCore.Dep.Comb.Algebra`). A record of
+   a combinatory algebra with its own equivalence relation (the K and S
+   laws hold up to `CombConv`, not up to `:~:`), and the instance for
+   combinator terms. Non-triviality comes from Slice 13a item 2. The
+   record is local, because the category classes of dependent-math let
+   composition ignore the equivalence on arrows.
+2. **13c-2 Realizability and adequacy** (new
+   `DHCore.Dep.Comb.Realizability`). Predicates on combinator terms, the
+   implicative arrow (`r` realizes `A → B` when `r · a` realizes `B` for
+   each `a` that realizes `A`), the realizability of System T types, and
+   the link to `RedSN` (`DHCore.Dep.Hilbert.SystemTCompileSN`).
+   Acceptance: the `{S, K}` output of `compileSystemTToSK` realizes its
+   type.
+3. **13c-3 Soundness of the logical fragment**. Acceptance: each closed
+   `LogicalHasType` derivation that the System T compiler accepts has a
+   realizer.
+
+The topos as a category (assemblies, then the tripos-to-topos
+construction) is not part of this slice.
+
+### Slice 13d: substitutions in the main kernel (after Merge #25b)
+
+A measurement trial first: `Wk` and `SubOk` for kinds only, and a count
+of the lines that `Weaken.hs`, `Subst.hs` and `AppendixC/VecSubst.hs`
+could drop. The decision follows as a QUESTION.
+
 ## Compiler limitations that shape the design
 
 All earlier certification, GADT, and sorted-descriptor repros
