@@ -284,13 +284,13 @@ mhsSysT =
 The @{S, K}@ realizers are the MicroHs realizers after 'lowerToSK'. 'K'
 and 'S' do not change. The successor is @lowerToSK J@ and the recursor is
 @lowerToSK (Y F)@. The types write these as applications of 'lowerToSK'.
-A nullary name for them does not unfold when the type checker compares it
-with a constructor application, so a named constant would not work. For
-the same reason the types write the @{S, K}@ image of a System T term @t@
+On the current compiler, a nullary name for @lowerToSK recMhs@ did not
+unfold in the type of 'skRecZ' when the type checker compared it with the
+lowered law. The types also write the @{S, K}@ image of a System T term @t@
 as the full application
 @tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t@.
-A wrapper function for it gets no source table, so it does not reduce in
-types, also when another module imports it.
+A wrapper function for it does not reduce under the given equality of a
+@foreach@ match (see @repros/WrapperOfImportUnderMatch@).
 
 The recursor laws move to @{S, K}@ in three steps. First, state the
 MicroHs law at the variables @CVar 0@, @CVar 1@ and @CVar 2@
