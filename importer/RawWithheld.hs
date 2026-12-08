@@ -341,13 +341,15 @@ run libdir outDir upFile unFile unClientFile = do
     expectCheckReject "with-dep halfU reduction" "no reduction for the axiom" cirBadDepU
 
     -- =========================================================================
-    -- Part 2: -O2 CSE alias unfolding (accepting chain + mixed sides, rejecting opaque & cycle)
+    -- Part 2: -O2 CSE withholding barrier and alias unfolding (chain, mixed, opaque, cycle)
     -- =========================================================================
     (plusWId, plusWRhs) <- findBind (ccBinds ccUp) "plusW"
     (plusVId, plusVRhs) <- findBind (ccBinds ccUp) "plusV"
+    -- GHC hiVersion 89 (GHC.Core.Opt.CSE.noCSE) keeps withheld bindings out of
+    -- the CSE map so -O2 never aliases published plusV to withheld plusW.
     case plusVRhs of
-        C.Var w | getOccString w == "plusW" -> pure ()
-        _ -> fail "non-vacuity check failed: GHC -O2 CSE did not emit plusV = plusW"
+        C.Var w | getOccString w == "plusW" -> fail "unexpected -O2 CSE alias: published plusV must not alias withheld plusW"
+        _ -> pure ()
     tcPlusW <- maybe (fail "plusW missing source table") pure (sourceTableId_maybe plusWId)
     tcPlusV <- maybe (fail "plusV missing source table") pure (sourceTableId_maybe plusVId)
     (natUpTc, zUpDc, sUpDc) <- case splitFunTys (idType plusWId) of
