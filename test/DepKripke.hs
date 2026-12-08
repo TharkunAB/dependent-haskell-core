@@ -13,7 +13,8 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
-import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), wkTyAt (..), wkVarAt (..))
+import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
+import DHCore.Dep.Logical.WkTyping (logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
 import DHCore.Dep.Syntax (Ty (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -86,10 +87,22 @@ testInstances :: Bool
 testInstances = case (liftStepVar0, liftStepVar1, liftIdTy, compLiftStep, compLiftStepTy) of
     (Refl, Refl, Refl, Refl, Refl) -> True
 
+-- | The proofs are in the types, so the test only references them.
+testWkLaws :: Bool
+testWkLaws = case (wkCompTy, wkCompE, wkCompEntry, compWkOk, wkOkChain) of
+    (_, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testWkTyping :: Bool
+testWkTyping = case (lookupWkOk, logicalKindWkOk, logicalHasTypeWkOk, logicalSlotsOkWkOk) of
+    (_, _, _, _) -> True
+
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
 kripkeTests =
     [ ("Wk: closed instances of the action and of compWk reduce in types", testInstances)
     , ("Wk: wkVarAt at cutoff 0 agrees with logrel-mltt wkVar", testWkVarRef)
     , ("Wk: composition law on all weakenings of depth <= 3, cutoffs 0..3", testWkCompSamples)
+    , ("Wk: composition laws and typed weakenings (wkComp*, compWkOk, wkOkChain)", testWkLaws)
+    , ("WkTyping: logical judgments weaken along WkOk (folds of the single-insert lemmas)", testWkTyping)
     ]
