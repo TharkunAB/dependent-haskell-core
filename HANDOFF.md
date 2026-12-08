@@ -1,5 +1,15 @@
 # Handoff (2026-12-08)
 
+## Right now
+
+- **Status (2026-12-08 03:20):** Holding idle on `origin/main` (`c8c6981`, Merge #22 landed), waiting for `hiVersion 89` promotion (currently live: `7610bef4fe`, `hiVersion 88`).
+- **Active branch:** None (strictly one active branch at a time once `hiVersion 89` lands).
+- **Immediate next sequence after `hiVersion 89` promotes:**
+  1. Wipe stale `hiVersion 88` `_build/` caches, apply any required `hiVersion 89` importer update, and run `./repros/check-repros.sh`.
+  2. Land **Merge #23** (`team/pcc-superopt`, Priority #5: rebase onto `main`, adapt `Mult` patterns, totality + full gate on `hiVersion 89`, push `origin/main`, sync warm `_build/`).
+  3. Land **Merge #24** (`team/adopt-u1-u7`, `U1`–`U7` Phase 1 + Phase 2: rebase onto Merge #23, apply Phase 2 `Context`/`Desc`/`Sized`, totality + full gate on `hiVersion 89`, push `origin/main`).
+  4. If time/budget remains: Priority #4 (`Linear` <-> `Substructural` + tiered `ζ`/`κ`/`ρ`/`ι` batches), then Slice `9c` (Form A `patternArgs`).
+
 ## In flight (update this section at each integration)
 
 `origin/main` is at `2b85207` (22 merges past `5ff69ed`):
