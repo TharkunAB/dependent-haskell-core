@@ -110,8 +110,8 @@ import GHC.List (List)
 The action of a weakening is a sequence of shifts at a cutoff (see
 Note [Weakenings as one type] in "DHCore.Dep.Logical.Wk", decision 1). Thus
 @wkTyAt w c (TArr tm mf q a b)@ does not reduce while @w@ is not known. This
-module gives one lemma for each constructor that the Kripke relation of
-Slice 13b-3 inspects. Each lemma moves the action into the fields:
+module gives one lemma for each constructor in the list of Slice 13b-3 (see
+"Coverage" below). Each lemma moves the action into the fields:
 
   wkTyAtArr :: forall c tm mf q a b. foreach (w :: Wk) ->
       wkTyAt w c (TArr tm mf q a b)
@@ -146,14 +146,21 @@ form of the head that has an action on its fields: 'RANom', 'RARep' and
 'RAPhant'. 'RASizeOrd' and 'RASizeSub' have no action on their evidence,
 and the logical fragment does not use them.
 
-The module covers these forms: the 'Expr' forms of the rules of
-'LogicalHasType', the 'Ty' forms of the logical kinds and the binder types,
-all forms of 'Kind' and 'Entry', and the list sorts. Other forms (for
-example 'TCon', 'TApp' and 'tConApp') have lemmas of the same three
-clauses. Add them when a proof needs them.
+Coverage. The 'Expr' lemmas cover the 24 forms in the conclusions of the
+32 rules of 'LogicalHasType'. The 'Ty' lemmas cover the forms that the
+rules of 'LogicalKind' and 'LogicalHasType' use, with two exceptions:
+
+  * 'TTm', in the matchability field of the result type of 'LTyLam',
+    'LTyTLamIdx' and 'LTyTLamType';
+  * 'tConApp', in 'LogicalKind' and in the result type of 'LTyCon'.
+
+These two have no lemma yet. A lemma for 'TTm' has the same three clauses.
+A lemma for 'tConApp' needs lemmas for 'TCon' and 'TApp', and an induction
+on the arguments. The module also covers all forms of 'Kind' and 'Entry',
+and nil and cons of the list sorts.
 -}
 
--- | 'wkTyAt' commutes with 'TVar'; the variable is weakened by 'wkVarAt'.
+-- | 'wkTyAt' commutes with 'TVar'. 'wkVarAt' weakens the variable.
 wkTyAtVar ::
     forall (c :: Nat) (x :: Nat).
     foreach (w :: Wk) ->
@@ -198,7 +205,7 @@ wkTyAtArr WkId = Refl
 wkTyAtArr (WkStep w) = case wkTyAtArr @c @tm @mf @q @a @b w of Refl -> Refl
 wkTyAtArr (WkLift w) = wkTyAtArr @(Succ c) @tm @mf @q @a @b w
 
--- | 'wkTyAt' commutes with 'TPi'; the codomain is under one binder.
+-- | 'wkTyAt' commutes with 'TPi'. The codomain is under one binder.
 wkTyAtPi ::
     forall (c :: Nat) (tm :: TermMode) (vis :: RetVis) (q :: Ty) (a :: Ty) (b :: Ty).
     foreach (w :: Wk) ->
@@ -207,7 +214,7 @@ wkTyAtPi WkId = Refl
 wkTyAtPi (WkStep w) = case wkTyAtPi @c @tm @vis @q @a @b w of Refl -> Refl
 wkTyAtPi (WkLift w) = wkTyAtPi @(Succ c) @tm @vis @q @a @b w
 
--- | 'wkTyAt' commutes with 'TAll'; the body is under one binder.
+-- | 'wkTyAt' commutes with 'TAll'. The body is under one binder.
 wkTyAtAll ::
     forall (c :: Nat) (tm :: TermMode) (mf :: Ty) (k :: Kind) (b :: Ty).
     foreach (w :: Wk) ->
@@ -216,7 +223,7 @@ wkTyAtAll WkId = Refl
 wkTyAtAll (WkStep w) = case wkTyAtAll @c @tm @mf @k @b w of Refl -> Refl
 wkTyAtAll (WkLift w) = wkTyAtAll @(Succ c) @tm @mf @k @b w
 
--- | 'wkTyAt' commutes with 'TCoArr'; the body is under one binder.
+-- | 'wkTyAt' commutes with 'TCoArr'. The body is under one binder.
 wkTyAtCoArr ::
     forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Ty).
     foreach (w :: Wk) ->
@@ -225,7 +232,7 @@ wkTyAtCoArr WkId = Refl
 wkTyAtCoArr (WkStep w) = case wkTyAtCoArr @c @t1 @t2 @b w of Refl -> Refl
 wkTyAtCoArr (WkLift w) = wkTyAtCoArr @(Succ c) @t1 @t2 @b w
 
--- | 'wkTyAt' commutes with 'TCoArrR'; the body is under one binder.
+-- | 'wkTyAt' commutes with 'TCoArrR'. The body is under one binder.
 wkTyAtCoArrR ::
     forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Ty).
     foreach (w :: Wk) ->
@@ -261,7 +268,7 @@ wkKindAtTy WkId = Refl
 wkKindAtTy (WkStep w) = case wkKindAtTy @c @a w of Refl -> Refl
 wkKindAtTy (WkLift w) = wkKindAtTy @(Succ c) @a w
 
--- | 'wkKindAt' commutes with 'KFun'; the result kind is under one binder.
+-- | 'wkKindAt' commutes with 'KFun'. The result kind is under one binder.
 wkKindAtFun ::
     forall (c :: Nat) (m :: Ty) (k1 :: Kind) (k2 :: Kind).
     foreach (w :: Wk) ->
@@ -270,7 +277,7 @@ wkKindAtFun WkId = Refl
 wkKindAtFun (WkStep w) = case wkKindAtFun @c @m @k1 @k2 w of Refl -> Refl
 wkKindAtFun (WkLift w) = wkKindAtFun @(Succ c) @m @k1 @k2 w
 
--- | 'wkKindAt' commutes with 'KCoFun'; the result kind is under one binder.
+-- | 'wkKindAt' commutes with 'KCoFun'. The result kind is under one binder.
 wkKindAtCoFun ::
     forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (k :: Kind).
     foreach (w :: Wk) ->
@@ -351,7 +358,7 @@ wkEntryAtSizeSub WkId = Refl
 wkEntryAtSizeSub (WkStep w) = case wkEntryAtSizeSub @c @a @b w of Refl -> Refl
 wkEntryAtSizeSub (WkLift w) = wkEntryAtSizeSub @(Succ c) @a @b w
 
--- | 'wkEAt' commutes with 'EVar'; the variable is weakened by 'wkVarAt'.
+-- | 'wkEAt' commutes with 'EVar'. 'wkVarAt' weakens the variable.
 wkEAtVar ::
     forall (c :: Nat) (x :: Nat).
     foreach (w :: Wk) ->
@@ -405,7 +412,7 @@ wkEAtLit WkId = Refl
 wkEAtLit (WkStep w) = case wkEAtLit @c @l w of Refl -> Refl
 wkEAtLit (WkLift w) = wkEAtLit @(Succ c) @l w
 
--- | 'wkEAt' commutes with 'ELam'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ELam'. The body is under one binder.
 wkEAtLam ::
     forall (c :: Nat) (tm :: TermMode) (q :: Ty) (a :: Ty) (b :: Expr).
     foreach (w :: Wk) ->
@@ -414,7 +421,7 @@ wkEAtLam WkId = Refl
 wkEAtLam (WkStep w) = case wkEAtLam @c @tm @q @a @b w of Refl -> Refl
 wkEAtLam (WkLift w) = wkEAtLam @(Succ c) @tm @q @a @b w
 
--- | 'wkEAt' commutes with 'ELamR'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ELamR'. The body is under one binder.
 wkEAtLamR ::
     forall (c :: Nat) (tm :: TermMode) (vis :: RetVis) (q :: Ty) (a :: Ty) (b :: Expr).
     foreach (w :: Wk) ->
@@ -432,7 +439,7 @@ wkEAtApp WkId = Refl
 wkEAtApp (WkStep w) = case wkEAtApp @c @f @a w of Refl -> Refl
 wkEAtApp (WkLift w) = wkEAtApp @(Succ c) @f @a w
 
--- | 'wkEAt' commutes with 'ETLam'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ETLam'. The body is under one binder.
 wkEAtTLam ::
     forall (c :: Nat) (tm :: TermMode) (k :: Kind) (b :: Expr).
     foreach (w :: Wk) ->
@@ -450,7 +457,7 @@ wkEAtTApp WkId = Refl
 wkEAtTApp (WkStep w) = case wkEAtTApp @c @e @t w of Refl -> Refl
 wkEAtTApp (WkLift w) = wkEAtTApp @(Succ c) @e @t w
 
--- | 'wkEAt' commutes with 'ECoLam'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ECoLam'. The body is under one binder.
 wkEAtCoLam ::
     forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Expr).
     foreach (w :: Wk) ->
@@ -459,7 +466,7 @@ wkEAtCoLam WkId = Refl
 wkEAtCoLam (WkStep w) = case wkEAtCoLam @c @t1 @t2 @b w of Refl -> Refl
 wkEAtCoLam (WkLift w) = wkEAtCoLam @(Succ c) @t1 @t2 @b w
 
--- | 'wkEAt' commutes with 'ECoLamR'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ECoLamR'. The body is under one binder.
 wkEAtCoLamR ::
     forall (c :: Nat) (t1 :: Ty) (t2 :: Ty) (b :: Expr).
     foreach (w :: Wk) ->
@@ -522,7 +529,7 @@ wkEAtCaseMatch WkId = Refl
 wkEAtCaseMatch (WkStep w) = case wkEAtCaseMatch @c @e @r @m @u w of Refl -> Refl
 wkEAtCaseMatch (WkLift w) = wkEAtCaseMatch @(Succ c) @e @r @m @u w
 
--- | 'wkEAt' commutes with 'ECaseLit'; the branches are under one binder.
+-- | 'wkEAt' commutes with 'ECaseLit'. The branches are under one binder.
 wkEAtCaseLit ::
     forall (c :: Nat) (e :: Expr) (r :: Ty) (keys :: List PrimLit) (alts :: List Expr) (def :: Expr).
     foreach (w :: Wk) ->
@@ -549,7 +556,7 @@ wkEAtCaseR WkId = Refl
 wkEAtCaseR (WkStep w) = case wkEAtCaseR @c @q @i @e @k @r @alts w of Refl -> Refl
 wkEAtCaseR (WkLift w) = wkEAtCaseR @(Succ c) @q @i @e @k @r @alts w
 
--- | 'wkEAt' commutes with 'ELet'; the body is under one binder.
+-- | 'wkEAt' commutes with 'ELet'. The body is under one binder.
 wkEAtLet ::
     forall (c :: Nat) (q :: Ty) (a :: Ty) (e :: Expr) (b :: Expr).
     foreach (w :: Wk) ->
