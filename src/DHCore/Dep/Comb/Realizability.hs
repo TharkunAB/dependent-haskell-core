@@ -575,8 +575,11 @@ restriction to 'TNat' or to the probe.
 1. The compiled constants. 'compileOpt' maps the lambda form of each
    constant to a realizer of 'mhsSysT': 'TK' and 'TZ' to @K@, 'TS' to @S@,
    'TSucc' to @J@, and 'TRec' to 'recMhs' (@Y F@ with
-   @F = B (S' B P) (B (S S))@). Thus the instance with the compiled lambda
-   constants is 'skSysT'. Without 'improveT', 'compileOpen' gives
+   @F = B (S' B P) (B (S S))@). These are syntactic equalities, not only
+   conversions: bracket abstraction of the step of 'TRec' gives exactly
+   'recStepMhs', 'improveT' does not change it, and 'improveTOp' keeps the
+   head @Y@ because 'recStepMhs' is not @K x@. Thus the instance with the
+   compiled lambda constants is 'skSysT'. Without 'improveT', 'compileOpen' gives
    @B K (C I)@ for 'TSucc', and 'improveT' rewrites it to @J@ (@B K@ to
    @Z@, @C I@ to @U@, @Z U@ to @J@). After 'lowerToSK', the five
    'compileOpen' forms are equal to the five constants of 'skSysT'. For
