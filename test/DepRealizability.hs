@@ -10,6 +10,7 @@ kernel's combinators):
     ("DHCore.Dep.Comb.Algebra"). The generic lemma 'skkIdentity' derives
     @S K K x ~ x@ from the record fields alone. The test applies it to the
     term model and reads the conversion back as a reduction to a probe.
+  * 13c-2: realizers of System T types ("DHCore.Dep.Comb.Realizability").
 -}
 module DepRealizability (
     realizabilityTests,

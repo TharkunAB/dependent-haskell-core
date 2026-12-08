@@ -17,13 +17,32 @@ module DHCore.Dep.Comb.Realizability (
     NatReal (..),
     Realizes,
     realizesConv,
+
+    -- * System T structure on the term model
+    IsSysTAlgebra (..),
+
+    -- * The MicroHs instance
+    recStepMhs (..),
+    recMhs (..),
+    recMhsStepsZ,
+    recMhsStepsS,
+    mhsSysT,
 ) where
 
-import DHCore.Dep.Comb.Confluence (CombConv, combConvAppL, combConvTrans)
-import DHCore.Dep.Comb.Syntax (CombTerm (..))
+import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra, combTermIsCombinatoryAlgebra)
+import DHCore.Dep.Comb.Confluence (
+    CombConv,
+    CombStep (..),
+    CombStepsTo,
+    combConvAppL,
+    combConvTrans,
+    combStarToConv,
+ )
+import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
 import DHCore.Dep.Hilbert.BetaSyntax (TTy (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 
 {- Note [Realizability over the combinator term model]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -111,3 +130,102 @@ realizesConv ::
 realizesConv TNat _ conv (MkNatReal n conv') = MkNatReal n (combConvTrans conv conv')
 realizesConv (TArr a b) c conv rf =
     \x rx -> realizesConv @z @sc b (CApp c x) (combConvAppL x conv) (rf x rx)
+
+{- | System T structure on the term model over the realizers @k@, @s@
+(combinators), @z@, @sc@ (numerals) and @r@ (recursor). The recursor laws
+hold up to 'CombConv' for all arguments.
+See Note [Realizability over the combinator term model].
+-}
+type IsSysTAlgebra :: CombTerm -> CombTerm -> CombTerm -> CombTerm -> CombTerm -> Type
+data IsSysTAlgebra k s z sc r where
+    MkIsSysTAlgebra ::
+        { staComb :: IsCombinatoryAlgebra CombTerm CApp k s CombConv
+        , staRecZ :: foreach (x :: CombTerm) (f :: CombTerm) -> CombConv (CApp (CApp (CApp r x) f) z) x
+        , staRecS ::
+            foreach (x :: CombTerm) (f :: CombTerm) (m :: CombTerm) ->
+            CombConv (CApp (CApp (CApp r x) f) (CApp sc m)) (CApp (CApp f m) (CApp (CApp (CApp r x) f) m))
+        } ->
+        IsSysTAlgebra k s z sc r
+
+{- Note [The MicroHs recursor]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The MicroHs instance uses Scott numerals: zero is @K@ and successor is
+@J@ (@K z s -> z@ and @J m z s -> s m@). These are the combinators that
+'compileOpt' gives for the Scott constructors of @Nat@.
+
+The recursor is @Y F@. The step function @F@ satisfies
+@F r x f n ->* n x (S f (r x f))@. Bracket abstraction by hand gives
+@F = B (S' B P) (B (S S))@:
+
+  * @[n] (n x (S f (r x f))) = P x (S f (r x f))@, because @P a b n -> n a b@.
+  * @[f] (P x (S f (r x f))) = B (P x) (S S (r x))@.
+  * @[x] (B (P x) (S S (r x))) = S' B P (B (S S) r)@.
+  * @[r] (S' B P (B (S S) r)) = B (S' B P) (B (S S))@.
+
+Then @Y F x f K ->* K x _ -> x@ (6 steps), and
+@Y F x f (J m) ->* J m x (S f (Y F x f)) -> S f (Y F x f) m
+-> f m (Y F x f m)@ (9 steps). Every step is a forward 'CombStep', so the
+laws need no extensionality.
+-}
+
+-- | The step function @B (S' B P) (B (S S))@ of the MicroHs recursor. See Note [The MicroHs recursor].
+recStepMhs :: CombTerm
+recStepMhs =
+    CApp
+        (CApp (CComb CB) (CApp (CApp (CComb CS') (CComb CB)) (CComb CP)))
+        (CApp (CComb CB) (CApp (CComb CS) (CComb CS)))
+
+-- | The MicroHs recursor @Y F@. See Note [The MicroHs recursor].
+recMhs :: CombTerm
+recMhs = CApp (CComb CY) recStepMhs
+
+-- | The zero law of the MicroHs recursor as a reduction (6 steps).
+recMhsStepsZ :: forall x f. CombStepsTo (CApp (CApp (CApp recMhs x) f) (CComb CK)) x
+recMhsStepsZ =
+    StarStep
+        (CAppL (CAppL (CAppL CStepY)))
+        ( StarStep
+            (CAppL (CAppL (CAppL CStepB)))
+            ( StarStep
+                (CAppL (CAppL CStepS'))
+                (StarStep (CAppL CStepB) (StarStep CStepP (StarStep CStepK StarRefl)))
+            )
+        )
+
+-- | The successor law of the MicroHs recursor as a reduction (9 steps).
+recMhsStepsS ::
+    forall x f m.
+    CombStepsTo
+        (CApp (CApp (CApp recMhs x) f) (CApp (CComb CJ) m))
+        (CApp (CApp f m) (CApp (CApp (CApp recMhs x) f) m))
+recMhsStepsS =
+    StarStep
+        (CAppL (CAppL (CAppL CStepY)))
+        ( StarStep
+            (CAppL (CAppL (CAppL CStepB)))
+            ( StarStep
+                (CAppL (CAppL CStepS'))
+                ( StarStep
+                    (CAppL CStepB)
+                    ( StarStep
+                        CStepP
+                        ( StarStep
+                            CStepJ
+                            ( StarStep
+                                (CAppL (CAppL CStepB))
+                                (StarStep (CAppL CStepS) (StarStep CStepS StarRefl))
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- | The MicroHs instance: @K@, @S@, Scott numerals @K@ and @J@, and the recursor @Y F@.
+mhsSysT :: IsSysTAlgebra (CComb CK) (CComb CS) (CComb CK) (CComb CJ) recMhs
+mhsSysT =
+    MkIsSysTAlgebra
+        { staComb = combTermIsCombinatoryAlgebra
+        , staRecZ = \x f -> combStarToConv (CApp (CApp (CApp recMhs x) f) (CComb CK)) recMhsStepsZ
+        , staRecS = \x f m -> combStarToConv (CApp (CApp (CApp recMhs x) f) (CApp (CComb CJ) m)) recMhsStepsS
+        }
