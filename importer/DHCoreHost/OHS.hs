@@ -64,6 +64,10 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeOrdEv (..),
+    SizeOrdRel (..),
+    SizeSort (..),
+    SizeSubEv (..),
     SlotTag (..),
     SubMultCo (..),
     TermMode (..),
@@ -160,6 +164,18 @@ Version history:
   and 'Expr' ('NEMultOne', 'NEMultMany', 'NEMultMul', 'NESubMult', 'NELam',
   'NELamR', 'NELet', 'NECase', 'NECaseR', 'NEUnpack', 'NEUnpackPack')
   (Slice 9f Phase 1).
+- v10: added termination modes ('FTermMode' across 'NTArr', 'NTAll', 'NTPi',
+  'NCoArr', 'NCoAll', 'NCoAllD', 'NCoPi', 'NCoPiD', 'NCoLam', 'NCoLamR',
+  'NCoTLam', 'NRCoArr', 'NRCoAll', 'NRCoAllD', 'NRCoPi', 'NRCoPiD',
+  'NSMCoOne'..'NSMCoPi', 'NELam', 'NELamR', 'NETLam'), coinductive declarations
+  ('FMkCoDecl'), size-ordering constructor slots ('FSSizeOrd'), sized types and
+  coercions ('NTSize'..'NTSizeArr', 'NCoSizeUp'..'NCoSizeArrCod',
+  'NRCoSizeArr', 'NRCoSizeArrCod'), zero-bit size ordering and subtyping
+  evidence ('NSOrdVar'..'NSOrdExtMaxLubLe', 'NSSubVar'..'NSubDelay',
+  'NRASizeOrd', 'NRASizeSub'), sized expressions ('NESize0'..'NESizeInfty',
+  'NESizeOrdLam'..'NECoerceSize'), and three reserved wire tags
+  ('NSubCovReserved', 'NSubContraReserved', 'NECloseCoReserved') for Merge #25b
+  (@sizeSubCov#@, @sizeSubContra#@, @closeCo#@).
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -213,7 +229,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 9
+ohsVersion = 10
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -391,7 +407,7 @@ data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray
 
 instance Data.Binary.Binary FPrimTy
 
-data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep
+data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep | FZeroBitRep
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FUnliftedRep
@@ -440,6 +456,32 @@ fromFTermMode :: FTermMode -> TermMode
 fromFTermMode FModeP = ModeP
 fromFTermMode FModeL = ModeL
 
+data FSizeSort = FSortSize | FSortExtSize
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FSizeSort
+
+toFSizeSort :: SizeSort -> FSizeSort
+toFSizeSort SortSize = FSortSize
+toFSizeSort SortExtSize = FSortExtSize
+
+fromFSizeSort :: FSizeSort -> SizeSort
+fromFSizeSort FSortSize = SortSize
+fromFSizeSort FSortExtSize = SortExtSize
+
+data FSizeOrdRel = FSizeLt | FSizeLe
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FSizeOrdRel
+
+toFSizeOrdRel :: SizeOrdRel -> FSizeOrdRel
+toFSizeOrdRel SizeLt = FSizeLt
+toFSizeOrdRel SizeLe = FSizeLe
+
+fromFSizeOrdRel :: FSizeOrdRel -> SizeOrdRel
+fromFSizeOrdRel FSizeLt = SizeLt
+fromFSizeOrdRel FSizeLe = SizeLe
+
 data FExistsFlag = FExplicitExists | FImplicitExists
     deriving (Eq, Ord, Generic)
 
@@ -478,6 +520,7 @@ data FSlot
     | FSEqR !FEqn
     | FSField !NodeId !NodeId
     | FSPrimField !FPrimTy
+    | FSSizeOrd !FSizeOrdRel !FSizeSort !NodeId !NodeId
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FSlot
@@ -489,6 +532,7 @@ instance Data.Binary.Binary FCon
 
 data FDecl
     = FMkDecl ![NodeId] ![FCon]
+    | FMkCoDecl ![NodeId] ![FCon]
     | FMkNewDecl ![NodeId] !NodeId
     | FMkFamilyDecl ![NodeId] !FFamilyMode ![FFamilyRule]
     deriving (Eq, Ord, Generic)
@@ -534,6 +578,18 @@ data FlatNode
     | NTMultOne
     | NTMultMany
     | NTMultMul !NodeId !NodeId
+    | NTSize
+    | NTExtSize
+    | NTSize0
+    | NTSizeUp !NodeId
+    | NTSizeMax !NodeId !NodeId
+    | NTSizeFin !NodeId
+    | NTSizeInfty
+    | NTSizeLt !FSizeSort !NodeId !NodeId
+    | NTSizeLe !FSizeSort !NodeId !NodeId
+    | NTSizeSub !NodeId !NodeId
+    | NTDelayed !FSizeSort !NodeId !NodeId
+    | NTSizeArr !NodeId !NodeId
     | NTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
     | NTAll !FTermMode !NodeId !NodeId !NodeId
     | NTExists !FExistsFlag !NodeId !NodeId
@@ -582,6 +638,24 @@ data FlatNode
     | NCoMultMul !NodeId !NodeId
     | NCoSelMult !NodeId
     | NCoSelMultR !NodeId
+    | NCoSizeUp !NodeId
+    | NCoSizeUpDom !NodeId
+    | NCoSizeMax !NodeId !NodeId
+    | NCoSizeFin !NodeId
+    | NCoSizeFinDom !NodeId
+    | NCoSizeLt !FSizeSort !NodeId !NodeId
+    | NCoSizeLe !FSizeSort !NodeId !NodeId
+    | NCoSizeOrdL !NodeId
+    | NCoSizeOrdR !NodeId
+    | NCoSizeSub !NodeId !NodeId
+    | NCoSizeSubL !NodeId
+    | NCoSizeSubR !NodeId
+    | NCoDelayed !FSizeSort !NodeId !NodeId
+    | NCoDelayedSize !NodeId
+    | NCoDelayedFn !NodeId
+    | NCoSizeArr !NodeId !NodeId
+    | NCoSizeArrDom !NodeId
+    | NCoSizeArrCod !NodeId
     | NCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId
     | NCoAll !FTermMode !NodeId !NodeId !NodeId
     | NCoAllD !FTermMode !NodeId !NodeId !NodeId
@@ -635,10 +709,14 @@ data FlatNode
     | NRCoRCoArrR !NodeId
     | NRCoRCoInst !NodeId !NodeId
     | NRCoField !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
+    | NRCoSizeArr !NodeId !NodeId
+    | NRCoSizeArrCod !NodeId
     | -- RArg
       NRANom !NodeId
     | NRARep !NodeId
     | NRAPhant !NodeId !NodeId
+    | NRASizeOrd !NodeId
+    | NRASizeSub !NodeId
     | -- SubMultCo
       NSMCoRefl !NodeId
     | NSMCoOne !FTermMode !NodeId !NodeId !NodeId !NodeId
@@ -646,12 +724,57 @@ data FlatNode
     | NSMCoAll !FTermMode !NodeId !NodeId !NodeId
     | NSMCoPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NSMCoTrans !NodeId !NodeId
+    | -- SizeOrdEv
+      NSOrdVar !Word32
+    | NSOrdCast !NodeId !NodeId !NodeId
+    | NSOrdReflLe !FSizeSort !NodeId
+    | NSOrdZeroLe !NodeId
+    | NSOrdUpLt !NodeId
+    | NSOrdTransLe !FSizeSort !NodeId !NodeId
+    | NSOrdTransLt !FSizeSort !NodeId !NodeId
+    | NSOrdTransLtLe !FSizeSort !NodeId !NodeId
+    | NSOrdTransLeLt !FSizeSort !NodeId !NodeId
+    | NSOrdLtToLe !NodeId
+    | NSOrdUpMonoLe !NodeId
+    | NSOrdUpMonoLt !NodeId
+    | NSOrdLtUp !NodeId
+    | NSOrdUpLe !NodeId
+    | NSOrdMaxL !NodeId !NodeId
+    | NSOrdMaxR !NodeId !NodeId
+    | NSOrdMaxLubLe !NodeId !NodeId
+    | NSOrdMaxLubLt !FSizeSort !NodeId !NodeId
+    | NSOrdFinInf !NodeId
+    | NSOrdLeInf !NodeId
+    | NSOrdExtZeroLe !NodeId
+    | NSOrdFinMonoLe !NodeId
+    | NSOrdFinUnpackLe !NodeId
+    | NSOrdFinLt !NodeId
+    | NSOrdFinUnpackLt !NodeId
+    | NSOrdExtLtToLe !NodeId
+    | NSOrdExtUpLe !NodeId
+    | NSOrdExtLtToUpLe !NodeId
+    | NSOrdExtMaxLubLe !NodeId !NodeId
+    | -- SizeSubEv
+      NSSubVar !Word32
+    | NSubCast !NodeId !NodeId
+    | NSubRefl !NodeId
+    | NSubTrans !NodeId !NodeId
+    | NSubFun !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NSubDelay !FSizeSort !NodeId !NodeId !NodeId !NodeId !NodeId !NodeId
+    | -- Reserved .ohs v10 wire tags for Merge #25b (Phase 2).
+      NSubCovReserved
+    | NSubContraReserved
     | -- Expr
       NEVar !Word32
     | NEMatch !FMatchFlag
     | NEMultOne
     | NEMultMany
     | NEMultMul !NodeId !NodeId
+    | NESize0
+    | NESizeUp !NodeId
+    | NESizeMax !NodeId !NodeId
+    | NESizeFin !NodeId
+    | NESizeInfty
     | NELam !FTermMode !NodeId !NodeId !NodeId
     | NELamR !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NEApp !NodeId !NodeId
@@ -672,6 +795,14 @@ data FlatNode
     | NECast !NodeId !NodeId
     | NECastR !NodeId !NodeId
     | NESubMult !NodeId !NodeId
+    | NESizeOrdLam !NodeId !NodeId
+    | NESizeSubLam !NodeId !NodeId !NodeId
+    | NESizeOrdApp !NodeId !NodeId
+    | NESizeSubApp !NodeId !NodeId
+    | NEDelay !FSizeSort !NodeId !NodeId !NodeId
+    | NEForce !NodeId !NodeId !NodeId
+    | NECoerceSize !NodeId !NodeId
+    | NECloseCoReserved
     | NECon !Word32 !Word32 ![NodeId] ![FSlotTag] ![NodeId] ![NodeId] ![NodeId]
     | NECase !NodeId !NodeId !NodeId ![NodeId]
     | NECaseMatch !NodeId !NodeId !NodeId !NodeId
@@ -712,6 +843,7 @@ toFRep WordRep = FWordRep
 toFRep FloatRep = FFloatRep
 toFRep DoubleRep = FDoubleRep
 toFRep BoxedUnliftedRep = FBoxedUnliftedRep
+toFRep ZeroBitRep = FZeroBitRep
 
 fromFRep :: FUnliftedRep -> UnliftedRep
 fromFRep FIntRep = IntRep
@@ -719,6 +851,7 @@ fromFRep FWordRep = WordRep
 fromFRep FFloatRep = FloatRep
 fromFRep FDoubleRep = DoubleRep
 fromFRep FBoxedUnliftedRep = BoxedUnliftedRep
+fromFRep FZeroBitRep = ZeroBitRep
 
 toFBinary :: DHCore.Dep.Prim.Internal.Binary -> FBinary
 toFBinary BZero = FBZero
@@ -884,6 +1017,36 @@ internTy ty = case ty of
         p' <- internTy p
         q' <- internTy q
         internNode (NTMultMul p' q')
+    TSize -> internNode NTSize
+    TExtSize -> internNode NTExtSize
+    TSize0 -> internNode NTSize0
+    TSizeUp i -> internTy i >>= internNode . NTSizeUp
+    TSizeMax i j -> do
+        i' <- internTy i
+        j' <- internTy j
+        internNode (NTSizeMax i' j')
+    TSizeFin i -> internTy i >>= internNode . NTSizeFin
+    TSizeInfty -> internNode NTSizeInfty
+    TSizeLt s i j -> do
+        i' <- internTy i
+        j' <- internTy j
+        internNode (NTSizeLt (toFSizeSort s) i' j')
+    TSizeLe s i j -> do
+        i' <- internTy i
+        j' <- internTy j
+        internNode (NTSizeLe (toFSizeSort s) i' j')
+    TSizeSub a b -> do
+        a' <- internTy a
+        b' <- internTy b
+        internNode (NTSizeSub a' b')
+    TDelayed s i fn -> do
+        i' <- internTy i
+        fn' <- internTy fn
+        internNode (NTDelayed (toFSizeSort s) i' fn')
+    TSizeArr p b -> do
+        p' <- internTy p
+        b' <- internTy b
+        internNode (NTSizeArr p' b')
     TArr tm m mp a b -> do
         m' <- internTy m
         mp' <- internTy mp
@@ -1028,6 +1191,42 @@ internCo co = case co of
         internNode (NCoMultMul c1' c2')
     CoSelMult c -> internCo c >>= internNode . NCoSelMult
     CoSelMultR r -> internRCo r >>= internNode . NCoSelMultR
+    CoSizeUp c -> internCo c >>= internNode . NCoSizeUp
+    CoSizeUpDom c -> internCo c >>= internNode . NCoSizeUpDom
+    CoSizeMax c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoSizeMax c1' c2')
+    CoSizeFin c -> internCo c >>= internNode . NCoSizeFin
+    CoSizeFinDom c -> internCo c >>= internNode . NCoSizeFinDom
+    CoSizeLt s c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoSizeLt (toFSizeSort s) c1' c2')
+    CoSizeLe s c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoSizeLe (toFSizeSort s) c1' c2')
+    CoSizeOrdL c -> internCo c >>= internNode . NCoSizeOrdL
+    CoSizeOrdR c -> internCo c >>= internNode . NCoSizeOrdR
+    CoSizeSub c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoSizeSub c1' c2')
+    CoSizeSubL c -> internCo c >>= internNode . NCoSizeSubL
+    CoSizeSubR c -> internCo c >>= internNode . NCoSizeSubR
+    CoDelayed s c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoDelayed (toFSizeSort s) c1' c2')
+    CoDelayedSize r -> internRCo r >>= internNode . NCoDelayedSize
+    CoDelayedFn r -> internRCo r >>= internNode . NCoDelayedFn
+    CoSizeArr c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoSizeArr c1' c2')
+    CoSizeArrDom r -> internRCo r >>= internNode . NCoSizeArrDom
+    CoSizeArrCod c -> internCo c >>= internNode . NCoSizeArrCod
     CoArr tm m cpi c1 c2 -> do
         m' <- internTy m
         cpi' <- internCo cpi
@@ -1214,6 +1413,11 @@ internRCo rco = case rco of
         es' <- mapM internExpr es
         r' <- internRCo r
         internNode (NRCoField (encodeNat j) (encodeNat k) xs' kos' es' r')
+    RCoSizeArr c r -> do
+        c' <- internCo c
+        r' <- internRCo r
+        internNode (NRCoSizeArr c' r')
+    RCoSizeArrCod r -> internRCo r >>= internNode . NRCoSizeArrCod
 
 internRArg :: RArg -> IM NodeId
 internRArg (RANom c) = internCo c >>= internNode . NRANom
@@ -1222,6 +1426,98 @@ internRArg (RAPhant t1 t2) = do
     t1' <- internTy t1
     t2' <- internTy t2
     internNode (NRAPhant t1' t2')
+internRArg (RASizeOrd ev) = internSizeOrdEv ev >>= internNode . NRASizeOrd
+internRArg (RASizeSub ev) = internSizeSubEv ev >>= internNode . NRASizeSub
+
+internSizeOrdEv :: SizeOrdEv -> IM NodeId
+internSizeOrdEv ev = case ev of
+    SOrdVar n -> internNode (NSOrdVar (encodeNat n))
+    SOrdCast e1 c1 c2 -> do
+        e1' <- internSizeOrdEv e1
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NSOrdCast e1' c1' c2')
+    SOrdReflLe s t -> internTy t >>= internNode . NSOrdReflLe (toFSizeSort s)
+    SOrdZeroLe t -> internTy t >>= internNode . NSOrdZeroLe
+    SOrdUpLt t -> internTy t >>= internNode . NSOrdUpLt
+    SOrdTransLe s e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdTransLe (toFSizeSort s) e1' e2')
+    SOrdTransLt s e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdTransLt (toFSizeSort s) e1' e2')
+    SOrdTransLtLe s e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdTransLtLe (toFSizeSort s) e1' e2')
+    SOrdTransLeLt s e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdTransLeLt (toFSizeSort s) e1' e2')
+    SOrdLtToLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdLtToLe
+    SOrdUpMonoLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdUpMonoLe
+    SOrdUpMonoLt e1 -> internSizeOrdEv e1 >>= internNode . NSOrdUpMonoLt
+    SOrdLtUp e1 -> internSizeOrdEv e1 >>= internNode . NSOrdLtUp
+    SOrdUpLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdUpLe
+    SOrdMaxL t1 t2 -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        internNode (NSOrdMaxL t1' t2')
+    SOrdMaxR t1 t2 -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        internNode (NSOrdMaxR t1' t2')
+    SOrdMaxLubLe e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdMaxLubLe e1' e2')
+    SOrdMaxLubLt s e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdMaxLubLt (toFSizeSort s) e1' e2')
+    SOrdFinInf t -> internTy t >>= internNode . NSOrdFinInf
+    SOrdLeInf t -> internTy t >>= internNode . NSOrdLeInf
+    SOrdExtZeroLe t -> internTy t >>= internNode . NSOrdExtZeroLe
+    SOrdFinMonoLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdFinMonoLe
+    SOrdFinUnpackLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdFinUnpackLe
+    SOrdFinLt e1 -> internSizeOrdEv e1 >>= internNode . NSOrdFinLt
+    SOrdFinUnpackLt e1 -> internSizeOrdEv e1 >>= internNode . NSOrdFinUnpackLt
+    SOrdExtLtToLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdExtLtToLe
+    SOrdExtUpLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdExtUpLe
+    SOrdExtLtToUpLe e1 -> internSizeOrdEv e1 >>= internNode . NSOrdExtLtToUpLe
+    SOrdExtMaxLubLe e1 e2 -> do
+        e1' <- internSizeOrdEv e1
+        e2' <- internSizeOrdEv e2
+        internNode (NSOrdExtMaxLubLe e1' e2')
+
+internSizeSubEv :: SizeSubEv -> IM NodeId
+internSizeSubEv ev = case ev of
+    SSubVar n -> internNode (NSSubVar (encodeNat n))
+    SubCast e1 c1 -> do
+        e1' <- internSizeSubEv e1
+        c1' <- internCo c1
+        internNode (NSubCast e1' c1')
+    SubRefl t -> internTy t >>= internNode . NSubRefl
+    SubTrans e1 e2 -> do
+        e1' <- internSizeSubEv e1
+        e2' <- internSizeSubEv e2
+        internNode (NSubTrans e1' e2')
+    SubFun tm mf mp e1 e2 -> do
+        mf' <- internTy mf
+        mp' <- internTy mp
+        e1' <- internSizeSubEv e1
+        e2' <- internSizeSubEv e2
+        internNode (NSubFun (toFTermMode tm) mf' mp' e1' e2')
+    SubDelay s i j fn1 fn2 ordEv subEv -> do
+        i' <- internTy i
+        j' <- internTy j
+        fn1' <- internTy fn1
+        fn2' <- internTy fn2
+        ordEv' <- internSizeOrdEv ordEv
+        subEv' <- internSizeSubEv subEv
+        internNode (NSubDelay (toFSizeSort s) i' j' fn1' fn2' ordEv' subEv')
 
 internSubMultCo :: SubMultCo -> IM NodeId
 internSubMultCo sc = case sc of
@@ -1263,6 +1559,14 @@ internExpr expr = case expr of
         p' <- internExpr p
         q' <- internExpr q
         internNode (NEMultMul p' q')
+    ESize0 -> internNode NESize0
+    ESizeUp e -> internExpr e >>= internNode . NESizeUp
+    ESizeMax e1 e2 -> do
+        e1' <- internExpr e1
+        e2' <- internExpr e2
+        internNode (NESizeMax e1' e2')
+    ESizeFin e -> internExpr e >>= internNode . NESizeFin
+    ESizeInfty -> internNode NESizeInfty
     ELam tm mp a b -> do
         mp' <- internTy mp
         a' <- internTy a
@@ -1363,6 +1667,37 @@ internExpr expr = case expr of
         e' <- internExpr e
         sc' <- internSubMultCo sc
         internNode (NESubMult e' sc')
+    ESizeOrdLam p b -> do
+        p' <- internTy p
+        b' <- internExpr b
+        internNode (NESizeOrdLam p' b')
+    ESizeSubLam a b body -> do
+        a' <- internTy a
+        b' <- internTy b
+        body' <- internExpr body
+        internNode (NESizeSubLam a' b' body')
+    ESizeOrdApp f ev -> do
+        f' <- internExpr f
+        ev' <- internSizeOrdEv ev
+        internNode (NESizeOrdApp f' ev')
+    ESizeSubApp f ev -> do
+        f' <- internExpr f
+        ev' <- internSizeSubEv ev
+        internNode (NESizeSubApp f' ev')
+    EDelay s i fn e -> do
+        i' <- internTy i
+        fn' <- internTy fn
+        e' <- internExpr e
+        internNode (NEDelay (toFSizeSort s) i' fn' e')
+    EForce j ev e -> do
+        j' <- internTy j
+        ev' <- internSizeOrdEv ev
+        e' <- internExpr e
+        internNode (NEForce j' ev' e')
+    ECoerceSize e ev -> do
+        e' <- internExpr e
+        ev' <- internSizeSubEv ev
+        internNode (NECoerceSize e' ev')
     ECon d i ts ord xs kos es -> do
         ts' <- mapM internTy ts
         xs' <- mapM internTy xs
@@ -1424,12 +1759,17 @@ internSlot (SEqR (MkEqn l r)) = do
     pure (FSEqR (FMkEqn l' r'))
 internSlot (SField mp t) = FSField <$> internTy mp <*> internTy t
 internSlot (SPrimField p) = pure (FSPrimField (toFPrimTy p))
+internSlot (SSizeOrd rel s l r) = FSSizeOrd (toFSizeOrdRel rel) (toFSizeSort s) <$> internTy l <*> internTy r
 
 internDecl :: Decl -> IM FDecl
 internDecl (MkDecl ks cs) = do
     ks' <- mapM internKind ks
     cs' <- mapM (\(MkCon slots) -> FMkCon <$> mapM internSlot slots) cs
     pure (FMkDecl ks' cs')
+internDecl (MkCoDecl ks cs) = do
+    ks' <- mapM internKind ks
+    cs' <- mapM (\(MkCon slots) -> FMkCon <$> mapM internSlot slots) cs
+    pure (FMkCoDecl ks' cs')
 internDecl (MkNewDecl ks rep) = do
     ks' <- mapM internKind ks
     rep' <- internTy rep
@@ -1478,6 +1818,8 @@ data DecodedNode
     | DR !RCo
     | DA !RArg
     | DSM !SubMultCo
+    | DSO !SizeOrdEv
+    | DSS !SizeSubEv
     | DE !Expr
 
 decodeTableFast :: Int -> [FlatNode] -> Either String (Array Int DecodedNode)
@@ -1502,6 +1844,8 @@ decodeTableFast total flatNodes = do
             getR w = getNode w >>= \case DR r -> Right r; _ -> Left ("expected RCo at node " ++ show w)
             getA w = getNode w >>= \case DA a -> Right a; _ -> Left ("expected RArg at node " ++ show w)
             getSM w = getNode w >>= \case DSM s -> Right s; _ -> Left ("expected SubMultCo at node " ++ show w)
+            getSO w = getNode w >>= \case DSO s -> Right s; _ -> Left ("expected SizeOrdEv at node " ++ show w)
+            getSS w = getNode w >>= \case DSS s -> Right s; _ -> Left ("expected SizeSubEv at node " ++ show w)
             getE w = getNode w >>= \case DE e -> Right e; _ -> Left ("expected Expr at node " ++ show w)
         val <- case node of
             NKType -> Right (DK KType)
@@ -1515,6 +1859,18 @@ decodeTableFast total flatNodes = do
             NTMultOne -> Right (DT TMultOne)
             NTMultMany -> Right (DT TMultMany)
             NTMultMul p q -> (\p' q' -> DT (TMultMul p' q')) <$> getT p <*> getT q
+            NTSize -> Right (DT TSize)
+            NTExtSize -> Right (DT TExtSize)
+            NTSize0 -> Right (DT TSize0)
+            NTSizeUp i -> DT . TSizeUp <$> getT i
+            NTSizeMax i j -> (\i' j' -> DT (TSizeMax i' j')) <$> getT i <*> getT j
+            NTSizeFin i -> DT . TSizeFin <$> getT i
+            NTSizeInfty -> Right (DT TSizeInfty)
+            NTSizeLt s i j -> (\i' j' -> DT (TSizeLt (fromFSizeSort s) i' j')) <$> getT i <*> getT j
+            NTSizeLe s i j -> (\i' j' -> DT (TSizeLe (fromFSizeSort s) i' j')) <$> getT i <*> getT j
+            NTSizeSub a b -> (\a' b' -> DT (TSizeSub a' b')) <$> getT a <*> getT b
+            NTDelayed s i fn -> (\i' fn' -> DT (TDelayed (fromFSizeSort s) i' fn')) <$> getT i <*> getT fn
+            NTSizeArr p b -> (\p' b' -> DT (TSizeArr p' b')) <$> getT p <*> getT b
             NTArr tm m mp a b -> (\m' mp' a' b' -> DT (TArr (fromFTermMode tm) m' mp' a' b')) <$> getT m <*> getT mp <*> getT a <*> getT b
             NTAll tm m k b -> (\m' k' b' -> DT (TAll (fromFTermMode tm) m' k' b')) <$> getT m <*> getK k <*> getT b
             NTExists f k b -> (\k' b' -> DT (TExists (fromFExistsFlag f) k' b')) <$> getK k <*> getT b
@@ -1574,6 +1930,24 @@ decodeTableFast total flatNodes = do
             NCoMultMul c1 c2 -> (\c1' c2' -> DC (CoMultMul c1' c2')) <$> getC c1 <*> getC c2
             NCoSelMult c -> DC . CoSelMult <$> getC c
             NCoSelMultR r -> DC . CoSelMultR <$> getR r
+            NCoSizeUp c -> DC . CoSizeUp <$> getC c
+            NCoSizeUpDom c -> DC . CoSizeUpDom <$> getC c
+            NCoSizeMax c1 c2 -> (\c1' c2' -> DC (CoSizeMax c1' c2')) <$> getC c1 <*> getC c2
+            NCoSizeFin c -> DC . CoSizeFin <$> getC c
+            NCoSizeFinDom c -> DC . CoSizeFinDom <$> getC c
+            NCoSizeLt s c1 c2 -> (\c1' c2' -> DC (CoSizeLt (fromFSizeSort s) c1' c2')) <$> getC c1 <*> getC c2
+            NCoSizeLe s c1 c2 -> (\c1' c2' -> DC (CoSizeLe (fromFSizeSort s) c1' c2')) <$> getC c1 <*> getC c2
+            NCoSizeOrdL c -> DC . CoSizeOrdL <$> getC c
+            NCoSizeOrdR c -> DC . CoSizeOrdR <$> getC c
+            NCoSizeSub c1 c2 -> (\c1' c2' -> DC (CoSizeSub c1' c2')) <$> getC c1 <*> getC c2
+            NCoSizeSubL c -> DC . CoSizeSubL <$> getC c
+            NCoSizeSubR c -> DC . CoSizeSubR <$> getC c
+            NCoDelayed s c1 c2 -> (\c1' c2' -> DC (CoDelayed (fromFSizeSort s) c1' c2')) <$> getC c1 <*> getC c2
+            NCoDelayedSize r -> DC . CoDelayedSize <$> getR r
+            NCoDelayedFn r -> DC . CoDelayedFn <$> getR r
+            NCoSizeArr c1 c2 -> (\c1' c2' -> DC (CoSizeArr c1' c2')) <$> getC c1 <*> getC c2
+            NCoSizeArrDom r -> DC . CoSizeArrDom <$> getR r
+            NCoSizeArrCod c -> DC . CoSizeArrCod <$> getC c
             NCoArr tm m cpi c1 c2 -> (\m' cpi' c1' c2' -> DC (CoArr (fromFTermMode tm) m' cpi' c1' c2')) <$> getT m <*> getC cpi <*> getC c1 <*> getC c2
             NCoAll tm m k c -> (\m' k' c' -> DC (CoAll (fromFTermMode tm) m' k' c')) <$> getT m <*> getK k <*> getC c
             NCoAllD tm cm k c -> (\cm' k' c' -> DC (CoAllD (fromFTermMode tm) cm' k' c')) <$> getC cm <*> getKC k <*> getC c
@@ -1631,20 +2005,73 @@ decodeTableFast total flatNodes = do
                     <*> mapM getA kos
                     <*> mapM getE es
                     <*> getR r
+            NRCoSizeArr c r -> (\c' r' -> DR (RCoSizeArr c' r')) <$> getC c <*> getR r
+            NRCoSizeArrCod r -> DR . RCoSizeArrCod <$> getR r
             NRANom c -> DA . RANom <$> getC c
             NRARep r -> DA . RARep <$> getR r
             NRAPhant t1 t2 -> (\t1' t2' -> DA (RAPhant t1' t2')) <$> getT t1 <*> getT t2
+            NRASizeOrd ev -> DA . RASizeOrd <$> getSO ev
+            NRASizeSub ev -> DA . RASizeSub <$> getSS ev
             NSMCoRefl t -> DSM . SMCoRefl <$> getT t
             NSMCoOne tm mf w a b -> (\mf' w' a' b' -> DSM (SMCoOne (fromFTermMode tm) mf' w' a' b')) <$> getT mf <*> getT w <*> getT a <*> getT b
             NSMCoArr tm mf mp sc1 sc2 -> (\mf' mp' sc1' sc2' -> DSM (SMCoArr (fromFTermMode tm) mf' mp' sc1' sc2')) <$> getT mf <*> getT mp <*> getSM sc1 <*> getSM sc2
             NSMCoAll tm mf k sc -> (\mf' k' sc' -> DSM (SMCoAll (fromFTermMode tm) mf' k' sc')) <$> getT mf <*> getK k <*> getSM sc
             NSMCoPi tm vis mp a sc -> (\mp' a' sc' -> DSM (SMCoPi (fromFTermMode tm) (fromFRetVis vis) mp' a' sc')) <$> getT mp <*> getT a <*> getSM sc
             NSMCoTrans sc1 sc2 -> (\sc1' sc2' -> DSM (SMCoTrans sc1' sc2')) <$> getSM sc1 <*> getSM sc2
+            NSOrdVar n -> Right (DSO (SOrdVar (decodeNat n)))
+            NSOrdCast ev c1 c2 -> (\ev' c1' c2' -> DSO (SOrdCast ev' c1' c2')) <$> getSO ev <*> getC c1 <*> getC c2
+            NSOrdReflLe s t -> DSO . SOrdReflLe (fromFSizeSort s) <$> getT t
+            NSOrdZeroLe t -> DSO . SOrdZeroLe <$> getT t
+            NSOrdUpLt t -> DSO . SOrdUpLt <$> getT t
+            NSOrdTransLe s e1 e2 -> (\e1' e2' -> DSO (SOrdTransLe (fromFSizeSort s) e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdTransLt s e1 e2 -> (\e1' e2' -> DSO (SOrdTransLt (fromFSizeSort s) e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdTransLtLe s e1 e2 -> (\e1' e2' -> DSO (SOrdTransLtLe (fromFSizeSort s) e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdTransLeLt s e1 e2 -> (\e1' e2' -> DSO (SOrdTransLeLt (fromFSizeSort s) e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdLtToLe e1 -> DSO . SOrdLtToLe <$> getSO e1
+            NSOrdUpMonoLe e1 -> DSO . SOrdUpMonoLe <$> getSO e1
+            NSOrdUpMonoLt e1 -> DSO . SOrdUpMonoLt <$> getSO e1
+            NSOrdLtUp e1 -> DSO . SOrdLtUp <$> getSO e1
+            NSOrdUpLe e1 -> DSO . SOrdUpLe <$> getSO e1
+            NSOrdMaxL t1 t2 -> (\t1' t2' -> DSO (SOrdMaxL t1' t2')) <$> getT t1 <*> getT t2
+            NSOrdMaxR t1 t2 -> (\t1' t2' -> DSO (SOrdMaxR t1' t2')) <$> getT t1 <*> getT t2
+            NSOrdMaxLubLe e1 e2 -> (\e1' e2' -> DSO (SOrdMaxLubLe e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdMaxLubLt s e1 e2 -> (\e1' e2' -> DSO (SOrdMaxLubLt (fromFSizeSort s) e1' e2')) <$> getSO e1 <*> getSO e2
+            NSOrdFinInf t -> DSO . SOrdFinInf <$> getT t
+            NSOrdLeInf t -> DSO . SOrdLeInf <$> getT t
+            NSOrdExtZeroLe t -> DSO . SOrdExtZeroLe <$> getT t
+            NSOrdFinMonoLe e1 -> DSO . SOrdFinMonoLe <$> getSO e1
+            NSOrdFinUnpackLe e1 -> DSO . SOrdFinUnpackLe <$> getSO e1
+            NSOrdFinLt e1 -> DSO . SOrdFinLt <$> getSO e1
+            NSOrdFinUnpackLt e1 -> DSO . SOrdFinUnpackLt <$> getSO e1
+            NSOrdExtLtToLe e1 -> DSO . SOrdExtLtToLe <$> getSO e1
+            NSOrdExtUpLe e1 -> DSO . SOrdExtUpLe <$> getSO e1
+            NSOrdExtLtToUpLe e1 -> DSO . SOrdExtLtToUpLe <$> getSO e1
+            NSOrdExtMaxLubLe e1 e2 -> (\e1' e2' -> DSO (SOrdExtMaxLubLe e1' e2')) <$> getSO e1 <*> getSO e2
+            NSSubVar n -> Right (DSS (SSubVar (decodeNat n)))
+            NSubCast ev co -> (\ev' co' -> DSS (SubCast ev' co')) <$> getSS ev <*> getC co
+            NSubRefl t -> DSS . SubRefl <$> getT t
+            NSubTrans e1 e2 -> (\e1' e2' -> DSS (SubTrans e1' e2')) <$> getSS e1 <*> getSS e2
+            NSubFun tm mf mp e1 e2 -> (\mf' mp' e1' e2' -> DSS (SubFun (fromFTermMode tm) mf' mp' e1' e2')) <$> getT mf <*> getT mp <*> getSS e1 <*> getSS e2
+            NSubDelay s i j fn1 fn2 ordEv subEv ->
+                (\i' j' fn1' fn2' ordEv' subEv' -> DSS (SubDelay (fromFSizeSort s) i' j' fn1' fn2' ordEv' subEv'))
+                    <$> getT i
+                    <*> getT j
+                    <*> getT fn1
+                    <*> getT fn2
+                    <*> getSO ordEv
+                    <*> getSS subEv
+            NSubCovReserved -> Left "reserved .ohs v10 tag NSubCovReserved (Merge #25b sizeSubCov# is not enabled)"
+            NSubContraReserved -> Left "reserved .ohs v10 tag NSubContraReserved (Merge #25b sizeSubContra# is not enabled)"
             NEVar n -> Right (DE (EVar (decodeNat n)))
             NEMatch f -> Right (DE (EMatch (fromFMatchFlag f)))
             NEMultOne -> Right (DE EMultOne)
             NEMultMany -> Right (DE EMultMany)
             NEMultMul p q -> (\p' q' -> DE (EMultMul p' q')) <$> getE p <*> getE q
+            NESize0 -> Right (DE ESize0)
+            NESizeUp e -> DE . ESizeUp <$> getE e
+            NESizeMax e1 e2 -> (\e1' e2' -> DE (ESizeMax e1' e2')) <$> getE e1 <*> getE e2
+            NESizeFin e -> DE . ESizeFin <$> getE e
+            NESizeInfty -> Right (DE ESizeInfty)
             NELam tm mp a b -> (\mp' a' b' -> DE (ELam (fromFTermMode tm) mp' a' b')) <$> getT mp <*> getT a <*> getE b
             NELamR tm vis mp a b -> (\mp' a' b' -> DE (ELamR (fromFTermMode tm) (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getE b
             NEApp f a -> (\f' a' -> DE (EApp f' a')) <$> getE f <*> getE a
@@ -1666,6 +2093,14 @@ decodeTableFast total flatNodes = do
             NECast e c -> (\e' c' -> DE (ECast e' c')) <$> getE e <*> getC c
             NECastR e r -> (\e' r' -> DE (ECastR e' r')) <$> getE e <*> getR r
             NESubMult e sc -> (\e' sc' -> DE (ESubMult e' sc')) <$> getE e <*> getSM sc
+            NESizeOrdLam p b -> (\p' b' -> DE (ESizeOrdLam p' b')) <$> getT p <*> getE b
+            NESizeSubLam a b body -> (\a' b' body' -> DE (ESizeSubLam a' b' body')) <$> getT a <*> getT b <*> getE body
+            NESizeOrdApp f ev -> (\f' ev' -> DE (ESizeOrdApp f' ev')) <$> getE f <*> getSO ev
+            NESizeSubApp f ev -> (\f' ev' -> DE (ESizeSubApp f' ev')) <$> getE f <*> getSS ev
+            NEDelay s i fn e -> (\i' fn' e' -> DE (EDelay (fromFSizeSort s) i' fn' e')) <$> getT i <*> getT fn <*> getE e
+            NEForce j ev e -> (\j' ev' e' -> DE (EForce j' ev' e')) <$> getT j <*> getSO ev <*> getE e
+            NECoerceSize e ev -> (\e' ev' -> DE (ECoerceSize e' ev')) <$> getE e <*> getSS ev
+            NECloseCoReserved -> Left "reserved .ohs v10 tag NECloseCoReserved (Merge #25b closeCo# is not enabled)"
             NECon d i ts ord xs kos es ->
                 (\ts' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' (map fromFSlotTag ord) xs' kos' es'))
                     <$> mapM getT ts
@@ -2133,10 +2568,15 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                 decSlot (FSEqR (FMkEqn l r)) = (\l' r' -> SEqR (MkEqn l' r')) <$> getT l <*> getT r
                 decSlot (FSField mp t) = SField <$> getT mp <*> getT t
                 decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))
+                decSlot (FSSizeOrd rel s l r) = SSizeOrd (fromFSizeOrdRel rel) (fromFSizeSort s) <$> getT l <*> getT r
                 decDecl (FMkDecl ks cs) = do
                     ks' <- mapM getK ks
                     cs' <- mapM (\(FMkCon ss) -> MkCon <$> mapM decSlot ss) cs
                     Right (MkDecl ks' cs')
+                decDecl (FMkCoDecl ks cs) = do
+                    ks' <- mapM getK ks
+                    cs' <- mapM (\(FMkCon ss) -> MkCon <$> mapM decSlot ss) cs
+                    Right (MkCoDecl ks' cs')
                 decDecl (FMkNewDecl ks rep) = MkNewDecl <$> mapM getK ks <*> getT rep
                 decDecl (FMkFamilyDecl ks mode rules) = do
                     ks' <- mapM getK ks

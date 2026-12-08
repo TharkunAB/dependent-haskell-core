@@ -466,6 +466,24 @@ inferExprTy env sc = \case
     EUnpackPack{} -> Nothing
     EPrivateField{} -> Nothing
     EObservedField{} -> Nothing
+    ESize0 -> Just TSize
+    ESizeUp _ -> Just TSize
+    ESizeMax _ _ -> Just TSize
+    ESizeFin _ -> Just TExtSize
+    ESizeInfty -> Just TExtSize
+    ESizeOrdLam p body -> fmap (TSizeArr p) (inferExprTy env (pushLocal "_" (Just p) sc) body)
+    ESizeSubLam a b body -> fmap (TSizeArr (TSizeSub a b)) (inferExprTy env (pushLocal "_" (Just (TSizeSub a b)) sc) body)
+    ESizeOrdApp f _ -> case inferExprTy env sc f of
+        Just (TSizeArr _ cod) -> Just (shiftTyMinus1 cod)
+        _ -> Nothing
+    ESizeSubApp f _ -> case inferExprTy env sc f of
+        Just (TSizeArr _ cod) -> Just (shiftTyMinus1 cod)
+        _ -> Nothing
+    EDelay s i fn _ -> Just (TDelayed s i fn)
+    EForce j _ x -> case inferExprTy env sc x of
+        Just (TDelayed _ _ fn) -> Just (TApp fn j)
+        _ -> Nothing
+    ECoerceSize _ _ -> Nothing
     ETy _ -> Nothing
 
 litPrimTy :: PrimLit -> PrimTy
@@ -507,6 +525,8 @@ inferRCoRhs env sc e = \case
             RANom c -> maybe TMatchability id (inferCoRhs env sc c)
             RARep r -> maybe TMatchability id (inferRCoRhs env sc e r)
             RAPhant _ t2 -> t2
+            RASizeOrd _ -> TMatchability
+            RASizeSub _ -> TMatchability
     RCoTrans _ r2 -> inferRCoRhs env sc e r2
     _ -> Nothing
 
@@ -550,6 +570,7 @@ varFreeInSlots target (slot : rest) = case slot of
     SEqR (MkEqn l r) -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots target rest
     SField mp f -> varFreeInTy target mp || varFreeInTy target f || varFreeInSlots (target + 1) rest
     SPrimField _ -> varFreeInSlots target rest
+    SSizeOrd _ _ l r -> varFreeInTy target l || varFreeInTy target r || varFreeInSlots (target + 1) rest
 
 --------------------------------------------------------------------------------
 -- Rendering primitives, flags, kinds, types, coercions, and expressions
@@ -562,6 +583,7 @@ renderRep = \case
     FloatRep -> "FloatRep"
     DoubleRep -> "DoubleRep"
     BoxedUnliftedRep -> "BoxedUnliftedRep"
+    ZeroBitRep -> "ZeroBitRep"
 
 renderPrimTy :: PrimTy -> String
 renderPrimTy = \case
@@ -732,7 +754,8 @@ renderTy env sc = \case
         fs <- renderTyApp env sc f
         as <- renderTyAtom env sc a
         Right (fs ++ " " ++ as)
-    TArr _ mf mp a b -> do
+    TArr ModeL _ _ _ _ -> Left "logical-mode (%L) arrows are not yet supported in .dhs surface syntax (Merge #25b)"
+    TArr ModeP mf mp a b -> do
         sa <- renderTyApp env sc a
         sb <- renderTy env sc b
         if isManyTy mp
@@ -752,7 +775,8 @@ renderTy env sc = \case
                     else do
                         smf <- renderTyAtom env sc mf
                         Right (sa ++ ms ++ " ->@ " ++ smf ++ " " ++ sb)
-    TAll _ mf k b -> do
+    TAll ModeL _ _ _ -> Left "logical-mode (%L) foralls are not yet supported in .dhs surface syntax (Merge #25b)"
+    TAll ModeP mf k b -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
         sb <- renderTy env (pushLocal nm Nothing sc) b
@@ -761,7 +785,8 @@ renderTy env sc = \case
             else do
                 smf <- renderTy env sc mf
                 Right ("forall [" ++ smf ++ "] (" ++ nm ++ " :: " ++ sk ++ "). " ++ sb)
-    TPi _ vis mp a b -> do
+    TPi ModeL _ _ _ _ -> Left "logical-mode (%L) dependent arrows are not yet supported in .dhs surface syntax (Merge #25b)"
+    TPi ModeP vis mp a b -> do
         let nm = freshLocal "x" sc
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
@@ -812,6 +837,18 @@ renderTy env sc = \case
         st <- renderTyApp env sc t
         sk <- renderKCoAtom env sc kco
         Right (st ++ " |>K " ++ sk)
+    TSize -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TExtSize -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSize0 -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeUp{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeMax{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeFin{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeInfty -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeLt{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeLe{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeSub{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TDelayed{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
+    TSizeArr{} -> Left "sized types are not yet supported in .dhs surface syntax (Merge #25b)"
 
 renderTyApp :: RenderEnv -> Scope -> Ty -> Either String String
 renderTyApp env sc t = case t of
@@ -1111,6 +1148,24 @@ renderCo env sc = \case
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         Right ("absurdCo " ++ sr ++ " " ++ s1 ++ " " ++ s2)
+    CoSizeUp{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeUpDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeMax{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeFin{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeFinDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeLt{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeLe{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeOrdL{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeOrdR{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeSub{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeSubL{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeSubR{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoDelayed{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoDelayedSize{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoDelayedFn{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeArr{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeArrDom{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    CoSizeArrCod{} -> Left "sized coercions are not yet supported in .dhs surface syntax (Merge #25b)"
 
 renderCoAtom :: RenderEnv -> Scope -> Co -> Either String String
 renderCoAtom env sc = \case
@@ -1131,6 +1186,8 @@ renderRArg env sc = \case
         s1 <- renderTyAtom env sc t1
         s2 <- renderTyAtom env sc t2
         Right ("(phant " ++ s1 ++ " " ++ s2 ++ ")")
+    RASizeOrd{} -> Left "sized representational arguments are not yet supported in .dhs surface syntax (Merge #25b)"
+    RASizeSub{} -> Left "sized representational arguments are not yet supported in .dhs surface syntax (Merge #25b)"
 
 renderRCo :: RenderEnv -> Scope -> RCo -> Either String String
 renderRCo env sc = \case
@@ -1272,6 +1329,8 @@ renderRCo env sc = \case
                 ++ " "
                 ++ sr
             )
+    RCoSizeArr{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    RCoSizeArrCod{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
 
 renderRCoAtom :: RenderEnv -> Scope -> RCo -> Either String String
 renderRCoAtom env sc = \case
@@ -1331,6 +1390,8 @@ slotFieldPis q (SEqR _ : slots) argEnv =
     slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
 slotFieldPis q (SPrimField _ : slots) argEnv =
     slotFieldPis q slots argEnv
+slotFieldPis q (SSizeOrd _ _ _ _ : slots) argEnv =
+    slotFieldPis (shiftTy Zero q) slots (shiftArgs Zero argEnv)
 slotFieldPis q (SField fieldPi _ : slots) argEnv =
     caseFieldMult q (substParamsD Zero argEnv fieldPi)
         : slotFieldPis (shiftTy Zero q) slots (ArgTy (TVar Zero) : shiftArgs Zero argEnv)
@@ -1548,13 +1609,15 @@ renderExpr env sc = \case
         s2 <- renderExprAtom env sc e2
         Right ("MultMul " ++ s1 ++ " " ++ s2)
     ELit lit -> Right (renderPrimLit lit)
-    ELam _ mp a b -> do
+    ELam ModeL _ _ _ -> Left "logical-mode (%L) lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
+    ELam ModeP mp a b -> do
         let nm = freshLocal "x" sc
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
         sb <- renderExpr env (pushLocal nm (Just a) sc) b
         Right ("\\(" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-    ELamR _ vis mp a b -> do
+    ELamR ModeL _ _ _ _ -> Left "logical-mode (%L) retained lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
+    ELamR ModeP vis mp a b -> do
         let nm = freshLocal "x" sc
         ms <- renderMultSuffix env sc mp
         sa <- renderTy env sc a
@@ -1563,7 +1626,8 @@ renderExpr env sc = \case
             Required -> Right ("\\foreach (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
             Specified -> Right ("\\foreach {" ++ nm ++ ms ++ " :: " ++ sa ++ "} -> " ++ sb)
             _ -> Right ("\\foreach [" ++ renderRetVis vis ++ "] (" ++ nm ++ ms ++ " :: " ++ sa ++ ") -> " ++ sb)
-    ETLam _ k b -> do
+    ETLam ModeL _ _ -> Left "logical-mode (%L) type lambdas are not yet supported in .dhs surface syntax (Merge #25b)"
+    ETLam ModeP k b -> do
         let nm = freshLocal "a" sc
         sk <- renderKind env sc k
         sb <- renderExpr env (pushLocal nm Nothing sc) b
@@ -1748,6 +1812,18 @@ renderExpr env sc = \case
         sc' <- renderCoAtom env sc c
         Right ("absurd " ++ sr ++ " " ++ sc')
     ETy _ -> Left "unexpected ETy in .ohs expression"
+    ESize0 -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeUp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeMax{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeFin{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeInfty -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeOrdLam{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeSubLam{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeOrdApp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ESizeSubApp{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    EDelay{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    EForce{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
+    ECoerceSize{} -> Left "sized expressions are not yet supported in .dhs surface syntax (Merge #25b)"
 
 renderExprApp :: RenderEnv -> Scope -> Expr -> Either String String
 renderExprApp env sc e = case e of
@@ -1820,6 +1896,7 @@ renderConSlots env sc retStr (slot : rest) = case slot of
     SPrimField p -> do
         tailStr <- renderConSlots env sc retStr rest
         Right (renderPrimTy p ++ " -> " ++ tailStr)
+    SSizeOrd{} -> Left "sized constructor slots are not yet supported in .dhs surface syntax (Merge #25b)"
 
 -- | Render an ordinary 'SSField' type so @parseConSlots@ never confuses it with @SSEq@, @SSRField@, or @SSPrimField@.
 renderSlotFieldTy :: RenderEnv -> Scope -> Ty -> Either String String
@@ -1863,6 +1940,7 @@ renderDecl env info = case diDecl info of
         conLines <- traverse renderOne (zip (diCons info) cons)
         let header = unwords (["data", diName info] ++ pStrs ++ ["where {"])
         Right (unlines (header : conLines ++ ["};"]))
+    MkCoDecl{} -> Left "coinductive declarations are not yet supported in .dhs surface syntax (Merge #25b)"
     MkNewDecl ks repTy -> do
         (_, pStrs, pScope) <- renderParams env "p" [] ks
         let cname = case diCons info of
@@ -1889,6 +1967,7 @@ buildRenderEnv entries = do
                 let (dnm, used1) = allocDeclName used k
                     (cons, used2) = case decl of
                         MkDecl _ cs -> allocCons used1 dnm (length cs)
+                        MkCoDecl _ cs -> allocCons used1 dnm (length cs)
                         MkNewDecl _ _ ->
                             let (cnm, u') = allocUnique used1 ("Mk" ++ dnm)
                              in ([cnm], u')

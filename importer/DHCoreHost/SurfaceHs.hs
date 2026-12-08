@@ -338,6 +338,7 @@ emitRep = \case
     FloatRep -> "'FloatRep"
     DoubleRep -> "'DoubleRep"
     BoxedUnliftedRep -> "'BoxedRep 'Unlifted"
+    ZeroBitRep -> "'TupleRep '[]"
 
 emitPrimTy :: PrimTy -> String
 emitPrimTy = \case

@@ -695,6 +695,7 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 6)) "format-6 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 7)) "format-7 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 8)) "format-8 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 9)) "format-9 artifact must be rejected with a re-export hint"
     -- Roundtrip test for v9 nodes (TMultiplicity/TMultOne/TMultMany/TMultMul,
     -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
@@ -1355,6 +1356,18 @@ countFreeVars = goE
         TMultOne -> 0
         TMultMany -> 0
         TMultMul p q -> goT c p + goT c q
+        TSize -> 0
+        TExtSize -> 0
+        TSize0 -> 0
+        TSizeUp i -> goT c i
+        TSizeMax i j -> goT c i + goT c j
+        TSizeFin i -> goT c i
+        TSizeInfty -> 0
+        TSizeLt _ i j -> goT c i + goT c j
+        TSizeLe _ i j -> goT c i + goT c j
+        TSizeSub a b -> goT c a + goT c b
+        TDelayed _ i fn -> goT c i + goT c fn
+        TSizeArr p b -> goT c p + goT c b
         TArr _ m mp a b -> goT c m + goT c mp + goT c a + goT c b
         TAll _ m k b -> goT c m + goK c k + goT (c + 1) b
         TExists _ k b -> goK c k + goT (c + 1) b
@@ -1383,6 +1396,11 @@ countFreeVars = goE
         EMultOne -> 0
         EMultMany -> 0
         EMultMul p q -> goE c p + goE c q
+        ESize0 -> 0
+        ESizeUp x -> goE c x
+        ESizeMax x y -> goE c x + goE c y
+        ESizeFin x -> goE c x
+        ESizeInfty -> 0
         ELam _ mp a b -> goT c mp + goT c a + goE (c + 1) b
         ELamR _ _ mp a b -> goT c mp + goT c a + goE (c + 1) b
         EApp f a -> goE c f + goE c a
@@ -1403,6 +1421,13 @@ countFreeVars = goE
         ECast x _ -> goE c x
         ECastR x _ -> goE c x
         ESubMult x sc -> goE c x + goSM c sc
+        ESizeOrdLam p b -> goT c p + goE (c + 1) b
+        ESizeSubLam a b body -> goT c a + goT c b + goE (c + 1) body
+        ESizeOrdApp f _ -> goE c f
+        ESizeSubApp f _ -> goE c f
+        EDelay _ i fn x -> goT c i + goT c fn + goE c x
+        EForce j _ x -> goT c j + goE c x
+        ECoerceSize x _ -> goE c x
         ECon _ _ ts _ xs _ es -> sum (map (goT c) ts) + sum (map (goT c) xs) + sum (map (goE c) es)
         ECase mp s r alts -> goT c mp + goE c s + goT c r + sum (map (goE c) alts)
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u

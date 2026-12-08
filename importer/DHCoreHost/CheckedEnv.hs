@@ -50,6 +50,8 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeOrdEv (..),
+    SizeSubEv (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -394,6 +396,18 @@ localAssumptions ty mBody past
             TMultOne -> st
             TMultMany -> st
             TMultMul p q -> goTy d q (goTy d p st)
+            TSize -> st
+            TExtSize -> st
+            TSize0 -> st
+            TSizeUp i -> goTy d i st
+            TSizeMax i j -> goTy d j (goTy d i st)
+            TSizeFin i -> goTy d i st
+            TSizeInfty -> st
+            TSizeLt _ i j -> goTy d j (goTy d i st)
+            TSizeLe _ i j -> goTy d j (goTy d i st)
+            TSizeSub a b -> goTy d b (goTy d a st)
+            TDelayed _ i fn -> goTy d fn (goTy d i st)
+            TSizeArr p b -> goTy d b (goTy d p st)
             THidden e -> goExpr d e st
             TArr _ m mp a b -> goTy d b (goTy d a (goTy d mp (goTy d m st)))
             TAll _ m k b -> goTy (d + 1) b (goKind d k (goTy d m st))
@@ -448,6 +462,24 @@ localAssumptions ty mBody past
             CoMultMul c1 c2 -> goCo d c2 (goCo d c1 st)
             CoSelMult c1 -> goCo d c1 st
             CoSelMultR rco -> goRCo d rco st
+            CoSizeUp c1 -> goCo d c1 st
+            CoSizeUpDom c1 -> goCo d c1 st
+            CoSizeMax c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSizeFin c1 -> goCo d c1 st
+            CoSizeFinDom c1 -> goCo d c1 st
+            CoSizeLt _ c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSizeLe _ c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSizeOrdL c1 -> goCo d c1 st
+            CoSizeOrdR c1 -> goCo d c1 st
+            CoSizeSub c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSizeSubL c1 -> goCo d c1 st
+            CoSizeSubR c1 -> goCo d c1 st
+            CoDelayed _ c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoDelayedSize r1 -> goRCo d r1 st
+            CoDelayedFn r1 -> goRCo d r1 st
+            CoSizeArr c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoSizeArrDom r1 -> goRCo d r1 st
+            CoSizeArrCod c1 -> goCo d c1 st
             CoArr _ m cpi c1 c2 -> goCo d c2 (goCo d c1 (goCo d cpi (goTy d m st)))
             CoAll _ mf k c1 -> goCo (d + 1) c1 (goKind d k (goTy d mf st))
             CoAllD _ cm kco c1 -> goCo (d + 1) c1 (goKCo d kco (goCo d cm st))
@@ -504,6 +536,8 @@ localAssumptions ty mBody past
             RCoRCoArrR r1 -> goRCo d r1 st
             RCoRCoInst r1 r2 -> goRCo d r2 (goRCo d r1 st)
             RCoField _ _ xs kos es r1 -> goRCo d r1 (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
+            RCoSizeArr c1 r1 -> goRCo d r1 (goCo d c1 st)
+            RCoSizeArrCod r1 -> goRCo d r1 st
 
     goRArg !d arg st
         | IntMap.null (fst st) = st
@@ -511,6 +545,52 @@ localAssumptions ty mBody past
             RANom c1 -> goCo d c1 st
             RARep r1 -> goRCo d r1 st
             RAPhant t1 t2 -> goTy d t2 (goTy d t1 st)
+            RASizeOrd ev -> goSizeOrdEv d ev st
+            RASizeSub ev -> goSizeSubEv d ev st
+
+    goSizeOrdEv !d ev st
+        | IntMap.null (fst st) = st
+        | otherwise = case ev of
+            SOrdVar y -> goVar d y st
+            SOrdCast e1 c1 c2 -> goCo d c2 (goCo d c1 (goSizeOrdEv d e1 st))
+            SOrdReflLe _ t -> goTy d t st
+            SOrdZeroLe t -> goTy d t st
+            SOrdUpLt t -> goTy d t st
+            SOrdTransLe _ e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdTransLt _ e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdTransLtLe _ e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdTransLeLt _ e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdLtToLe e1 -> goSizeOrdEv d e1 st
+            SOrdUpMonoLe e1 -> goSizeOrdEv d e1 st
+            SOrdUpMonoLt e1 -> goSizeOrdEv d e1 st
+            SOrdLtUp e1 -> goSizeOrdEv d e1 st
+            SOrdUpLe e1 -> goSizeOrdEv d e1 st
+            SOrdMaxL t1 t2 -> goTy d t2 (goTy d t1 st)
+            SOrdMaxR t1 t2 -> goTy d t2 (goTy d t1 st)
+            SOrdMaxLubLe e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdMaxLubLt _ e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+            SOrdFinInf t -> goTy d t st
+            SOrdLeInf t -> goTy d t st
+            SOrdExtZeroLe t -> goTy d t st
+            SOrdFinMonoLe e1 -> goSizeOrdEv d e1 st
+            SOrdFinUnpackLe e1 -> goSizeOrdEv d e1 st
+            SOrdFinLt e1 -> goSizeOrdEv d e1 st
+            SOrdFinUnpackLt e1 -> goSizeOrdEv d e1 st
+            SOrdExtLtToLe e1 -> goSizeOrdEv d e1 st
+            SOrdExtUpLe e1 -> goSizeOrdEv d e1 st
+            SOrdExtLtToUpLe e1 -> goSizeOrdEv d e1 st
+            SOrdExtMaxLubLe e1 e2 -> goSizeOrdEv d e2 (goSizeOrdEv d e1 st)
+
+    goSizeSubEv !d ev st
+        | IntMap.null (fst st) = st
+        | otherwise = case ev of
+            SSubVar y -> goVar d y st
+            SubCast e1 c1 -> goCo d c1 (goSizeSubEv d e1 st)
+            SubRefl t -> goTy d t st
+            SubTrans e1 e2 -> goSizeSubEv d e2 (goSizeSubEv d e1 st)
+            SubFun _ mf mp e1 e2 -> goSizeSubEv d e2 (goSizeSubEv d e1 (goTy d mp (goTy d mf st)))
+            SubDelay _ i j fn1 fn2 ordEv subEv ->
+                goSizeSubEv d subEv (goSizeOrdEv d ordEv (goTy d fn2 (goTy d fn1 (goTy d j (goTy d i st)))))
 
     goSubMultCo !d sc st
         | IntMap.null (fst st) = st
@@ -530,6 +610,11 @@ localAssumptions ty mBody past
             EMultOne -> st
             EMultMany -> st
             EMultMul p q -> goExpr d q (goExpr d p st)
+            ESize0 -> st
+            ESizeUp x -> goExpr d x st
+            ESizeMax x y -> goExpr d y (goExpr d x st)
+            ESizeFin x -> goExpr d x st
+            ESizeInfty -> st
             ELam _ mp a b -> goExpr (d + 1) b (goTy d a (goTy d mp st))
             ELamR _ _ mp a b -> goExpr (d + 1) b (goTy d a (goTy d mp st))
             EApp f x -> goExpr d x (goExpr d f st)
@@ -550,6 +635,13 @@ localAssumptions ty mBody past
             ECast x c1 -> goCo d c1 (goExpr d x st)
             ECastR x r1 -> goRCo d r1 (goExpr d x st)
             ESubMult x sc -> goSubMultCo d sc (goExpr d x st)
+            ESizeOrdLam p b -> goExpr (d + 1) b (goTy d p st)
+            ESizeSubLam a b body -> goExpr (d + 1) body (goTy d b (goTy d a st))
+            ESizeOrdApp f ev -> goSizeOrdEv d ev (goExpr d f st)
+            ESizeSubApp f ev -> goSizeSubEv d ev (goExpr d f st)
+            EDelay _ i fn x -> goExpr d x (goTy d fn (goTy d i st))
+            EForce j ev x -> goExpr d x (goSizeOrdEv d ev (goTy d j st))
+            ECoerceSize x ev -> goSizeSubEv d ev (goExpr d x st)
             ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
             ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
             ECase q x r alts -> goList goExpr d alts (goTy d r (goExpr d x (goTy d q st)))

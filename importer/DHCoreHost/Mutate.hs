@@ -27,6 +27,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeSubEv (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -73,6 +74,24 @@ isReflKernelCo rvs co = case co of
     CoMultMul c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoSelMult c -> isReflKernelCo rvs c
     CoSelMultR r -> isReflKernelRCo rvs r
+    CoSizeUp c -> isReflKernelCo rvs c
+    CoSizeUpDom c -> isReflKernelCo rvs c
+    CoSizeMax c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSizeFin c -> isReflKernelCo rvs c
+    CoSizeFinDom c -> isReflKernelCo rvs c
+    CoSizeLt _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSizeLe _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSizeOrdL c -> isReflKernelCo rvs c
+    CoSizeOrdR c -> isReflKernelCo rvs c
+    CoSizeSub c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSizeSubL c -> isReflKernelCo rvs c
+    CoSizeSubR c -> isReflKernelCo rvs c
+    CoDelayed _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoDelayedSize r -> isReflKernelRCo rvs r
+    CoDelayedFn r -> isReflKernelRCo rvs r
+    CoSizeArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoSizeArrDom r -> isReflKernelRCo rvs r
+    CoSizeArrCod c -> isReflKernelCo rvs c
     CoArr _ _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ _ c -> isReflKernelCo (map Succ rvs) c
     CoAllD _ cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelCo (map Succ rvs) c
@@ -125,11 +144,15 @@ isReflKernelRCo rvs rco = case rco of
     RCoRCoArrR c -> isReflKernelRCo rvs c
     RCoRCoInst c _ -> isReflKernelRCo rvs c
     RCoCoInst c _ -> isReflKernelRCo rvs c
+    RCoSizeArr c r -> isReflKernelCo rvs c && isReflKernelRCo rvs r
+    RCoSizeArrCod r -> isReflKernelRCo rvs r
     _ -> False
   where
     isReflRArg (RANom c) = isReflKernelCo rvs c
     isReflRArg (RARep c) = isReflKernelRCo rvs c
     isReflRArg (RAPhant t1 t2) = t1 == t2
+    isReflRArg (RASizeOrd _) = True
+    isReflRArg (RASizeSub _) = True
 
 -- | Whether a directed sub-multiplicity coercion is structurally reflexive.
 isReflKernelSubMultCo :: SubMultCo -> Bool
@@ -161,6 +184,15 @@ mutate = go []
         ESubMult e sc
             | isReflKernelSubMultCo sc -> (\e' -> ESubMult e' sc) <$> go rvs e
             | otherwise -> ((\e' -> ESubMult e' sc) <$> go rvs e) <|> Just e
+        ESizeOrdLam p b -> ESizeOrdLam p <$> go (map Succ rvs) b
+        ESizeSubLam a b body -> ESizeSubLam a b <$> go (map Succ rvs) body
+        ESizeOrdApp f ev -> (`ESizeOrdApp` ev) <$> go rvs f
+        ESizeSubApp f ev -> (`ESizeSubApp` ev) <$> go rvs f
+        EDelay s i fn e -> EDelay s i fn <$> go rvs e
+        EForce j ev e -> EForce j ev <$> go rvs e
+        ECoerceSize e ev -> case ev of
+            SubRefl _ -> (`ECoerceSize` ev) <$> go rvs e
+            _ -> ((`ECoerceSize` ev) <$> go rvs e) <|> Just e
         ECoApp f co
             | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
             | otherwise -> Just (ECoApp f (CoSym co))
@@ -172,6 +204,11 @@ mutate = go []
         EMultOne -> Nothing
         EMultMany -> Nothing
         EMultMul p q -> ((\p' -> EMultMul p' q) <$> go rvs p) <|> (EMultMul p <$> go rvs q)
+        ESize0 -> Nothing
+        ESizeUp e -> ESizeUp <$> go rvs e
+        ESizeMax e1 e2 -> ((\e1' -> ESizeMax e1' e2) <$> go rvs e1) <|> (ESizeMax e1 <$> go rvs e2)
+        ESizeFin e -> ESizeFin <$> go rvs e
+        ESizeInfty -> Nothing
         EVar _ -> Nothing
         ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body) ->
             ((\body' -> ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
@@ -249,6 +286,13 @@ mutateLinear = go
         ECast e c -> (`ECast` c) <$> go e
         ECastR e c -> (`ECastR` c) <$> go e
         ESubMult e sc -> (`ESubMult` sc) <$> go e
+        ESizeOrdLam p b -> ESizeOrdLam p <$> go b
+        ESizeSubLam a b body -> ESizeSubLam a b <$> go body
+        ESizeOrdApp f ev -> (`ESizeOrdApp` ev) <$> go f
+        ESizeSubApp f ev -> (`ESizeSubApp` ev) <$> go f
+        EDelay s i fn e -> EDelay s i fn <$> go e
+        EForce j ev e -> EForce j ev <$> go e
+        ECoerceSize e ev -> (`ECoerceSize` ev) <$> go e
         ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> goList es
         ECase q e r alts -> (\e' -> ECase q e' r alts) <$> go e <|> ECase q e r <$> goList alts
         ECaseR q i e c r alts -> (\e' -> ECaseR q i e' c r alts) <$> go e <|> ECaseR q i e c r <$> goList alts
@@ -267,6 +311,11 @@ mutateLinear = go
         EUnpackNested s p r arms -> (\p' -> EUnpackNested s p' r arms) <$> go p <|> EUnpackNested s p r <$> goList arms
         EObservedCase s o c r arms -> EObservedCase s o c r <$> goList arms
         EMultMul p q -> (\p' -> EMultMul p' q) <$> go p <|> EMultMul p <$> go q
+        ESize0 -> Nothing
+        ESizeUp e -> ESizeUp <$> go e
+        ESizeMax e1 e2 -> (\e1' -> ESizeMax e1' e2) <$> go e1 <|> ESizeMax e1 <$> go e2
+        ESizeFin e -> ESizeFin <$> go e
+        ESizeInfty -> Nothing
         EVar _ -> Nothing
         EMatch _ -> Nothing
         EMultOne -> Nothing
@@ -287,6 +336,18 @@ prettyTy t = case t of
     TMultOne -> "One"
     TMultMany -> "Many"
     TMultMul p q -> "(MultMul " ++ prettyTy p ++ " " ++ prettyTy q ++ ")"
+    TSize -> "Size"
+    TExtSize -> "ExtSize"
+    TSize0 -> "Size0"
+    TSizeUp i -> "(SizeUp " ++ prettyTy i ++ ")"
+    TSizeMax i j -> "(SizeMax " ++ prettyTy i ++ " " ++ prettyTy j ++ ")"
+    TSizeFin i -> "(Fin " ++ prettyTy i ++ ")"
+    TSizeInfty -> "Infty"
+    TSizeLt _ i j -> "(" ++ prettyTy i ++ " <# " ++ prettyTy j ++ ")"
+    TSizeLe _ i j -> "(" ++ prettyTy i ++ " <=# " ++ prettyTy j ++ ")"
+    TSizeSub a b -> "(SizeSub# " ++ prettyTy a ++ " " ++ prettyTy b ++ ")"
+    TDelayed _ i fn -> "(Delayed " ++ prettyTy i ++ " " ++ prettyTy fn ++ ")"
+    TSizeArr p b -> "(" ++ prettyTy p ++ " => " ++ prettyTy b ++ ")"
     TTm (EMatch Matchable) -> "M"
     TTm (EMatch Unmatchable) -> "U"
     TVar x -> "#" ++ show (natToInt x)
@@ -296,10 +357,10 @@ prettyTy t = case t of
     TPrim PFloat -> "Float#"
     TPrim PDouble -> "Double#"
     TPrim PByteArray -> "ByteArray#"
-    TArr _ m mp a b -> "(" ++ prettyTy a ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
-    TAll _ m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
+    TArr tm m mp a b -> "(" ++ prettyTy a ++ modeSuffix tm ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
+    TAll tm m k b -> "(forall " ++ modePrefix tm ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
-    TPi _ vis mp a b -> "(foreach " ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
+    TPi tm vis mp a b -> "(foreach " ++ modePrefix tm ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
@@ -316,6 +377,10 @@ prettyTy t = case t of
     multSuffix TMultMany = ""
     multSuffix TMultOne = " %1"
     multSuffix p = " %" ++ prettyTy p
+    modeSuffix ModeP = ""
+    modeSuffix ModeL = " %L"
+    modePrefix ModeP = ""
+    modePrefix ModeL = "%L "
     binder Required mp a = a ++ multSuffix mp ++ " -> "
     binder Dictionary _ a = "(" ++ a ++ ") => "
     binder Specified mp a = a ++ multSuffix mp ++ ". "
@@ -327,6 +392,7 @@ prettyTy t = case t of
     prettyKind (KUnboxed FloatRep) = "TYPE FloatRep"
     prettyKind (KUnboxed DoubleRep) = "TYPE DoubleRep"
     prettyKind (KUnboxed BoxedUnliftedRep) = "TYPE UnliftedRep"
+    prettyKind (KUnboxed ZeroBitRep) = "CONSTRAINT ZeroBitRep"
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"

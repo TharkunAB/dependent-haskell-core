@@ -573,6 +573,7 @@ conCountSig :: Sig -> Nat -> Int
 conCountSig _ Zero = 2
 conCountSig [] (Succ _) = 0
 conCountSig (MkDecl _ cs : _) (Succ Zero) = length cs
+conCountSig (MkCoDecl _ cs : _) (Succ Zero) = length cs
 conCountSig (_ : _) (Succ Zero) = 0
 conCountSig (_ : ds) (Succ (Succ d)) = conCountSig ds (Succ d)
 

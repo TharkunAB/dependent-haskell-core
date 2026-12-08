@@ -109,12 +109,14 @@ import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Retained (mkRetFun)
 import DHCore.Dep.Sig (
+    AlgDecl (..),
     Con (..),
     Decl (..),
     Eqn (..),
     FieldsOf (..),
     Is (..),
     Lookup (..),
+    LookupAlg (..),
     MultProd (..),
     Sig,
     Slot (..),
@@ -500,6 +502,18 @@ emitTy (TCApp _ _) = failDag "unsupported Ty TCApp in LF fragment"
 emitTy (TCast _ _) = failDag "unsupported Ty TCast in LF fragment"
 emitTy (TFam _ _) = failDag "unsupported Ty TFam in LF fragment"
 emitTy (TPrim _) = failDag "unsupported Ty TPrim in LF fragment"
+emitTy TSize = failDag "unsupported Ty TSize in LF fragment"
+emitTy TExtSize = failDag "unsupported Ty TExtSize in LF fragment"
+emitTy TSize0 = failDag "unsupported Ty TSize0 in LF fragment"
+emitTy (TSizeUp _) = failDag "unsupported Ty TSizeUp in LF fragment"
+emitTy (TSizeMax _ _) = failDag "unsupported Ty TSizeMax in LF fragment"
+emitTy (TSizeFin _) = failDag "unsupported Ty TSizeFin in LF fragment"
+emitTy TSizeInfty = failDag "unsupported Ty TSizeInfty in LF fragment"
+emitTy (TSizeLt _ _ _) = failDag "unsupported Ty TSizeLt in LF fragment"
+emitTy (TSizeLe _ _ _) = failDag "unsupported Ty TSizeLe in LF fragment"
+emitTy (TSizeSub _ _) = failDag "unsupported Ty TSizeSub in LF fragment"
+emitTy (TDelayed _ _ _) = failDag "unsupported Ty TDelayed in LF fragment"
+emitTy (TSizeArr _ _) = failDag "unsupported Ty TSizeArr in LF fragment"
 
 emitTys :: [Ty] -> DagM NodeId
 emitTys [] = emitSyn STysNil []
@@ -603,6 +617,8 @@ emitRArg (RAPhant t1 t2) = do
     t1Id <- emitTy t1
     t2Id <- emitTy t2
     emitSyn SRAPhant [t1Id, t2Id]
+emitRArg (RASizeOrd _) = failDag "unsupported RArg RASizeOrd in LF fragment"
+emitRArg (RASizeSub _) = failDag "unsupported RArg RASizeSub in LF fragment"
 
 emitRArgs :: [RArg] -> DagM NodeId
 emitRArgs [] = emitSyn SRArgsNil []
@@ -760,6 +776,8 @@ emitEntry (ECoerR t1 t2) = do
 emitEntry (ETypeR a) = do
     aId <- emitTy a
     emitSyn SETypeR [aId]
+emitEntry (ESizeOrd _) = failDag "unsupported Entry ESizeOrd in LF fragment"
+emitEntry (ESizeSub _ _) = failDag "unsupported Entry ESizeSub in LF fragment"
 
 emitCtx :: [Entry] -> DagM NodeId
 emitCtx [] = emitSyn SCtxNil []
@@ -792,6 +810,7 @@ emitSlot (SField mp f)
         emitSyn SSField [mId, fId]
 emitSlot (SField _ _) = failDag "unsupported SField multiplicity in LF fragment"
 emitSlot (SPrimField _) = failDag "unsupported Slot SPrimField in LF fragment"
+emitSlot (SSizeOrd _ _ _ _) = failDag "unsupported Slot SSizeOrd in LF fragment"
 
 emitSlots :: [Slot] -> DagM NodeId
 emitSlots [] = emitSyn SSlotsNil []
@@ -817,6 +836,7 @@ emitDecl (MkDecl ks cs) = do
     ksId <- emitKinds ks
     csId <- emitCons cs
     emitSyn SMkDecl [ksId, csId]
+emitDecl (MkCoDecl _ _) = failDag "unsupported Decl MkCoDecl in LF fragment"
 emitDecl (MkNewDecl ks rep) = do
     ksId <- emitKinds ks
     repId <- emitTy rep
@@ -1237,6 +1257,8 @@ emitShiftRArg c (RAPhant t1 t2) = do
     t2'Id <- emitTy t2'
     nid <- emitMeta MShiftRArgPhant [cId, t1Id, t2Id, t1'Id, t2'Id, p1, p2]
     pure (nid, RAPhant t1' t2')
+emitShiftRArg _ (RASizeOrd _) = failDag "unsupported shiftRArg RASizeOrd in LF fragment"
+emitShiftRArg _ (RASizeSub _) = failDag "unsupported shiftRArg RASizeSub in LF fragment"
 
 emitShiftRArgs :: Nat -> [RArg] -> DagM (NodeId, [RArg])
 emitShiftRArgs c [] = do
@@ -1427,6 +1449,8 @@ emitShiftEntry c (ETypeR a) = do
     a'Id <- emitTy a'
     nid <- emitMeta MShiftEntryTypeR [cId, aId, a'Id, pa]
     pure (nid, ETypeR a')
+emitShiftEntry _ (ESizeOrd _) = failDag "unsupported Entry ESizeOrd in LF fragment"
+emitShiftEntry _ (ESizeSub _ _) = failDag "unsupported Entry ESizeSub in LF fragment"
 
 emitSubstVar :: Repl -> Maybe Nat -> DagM (NodeId, Ty)
 emitSubstVar s (Just y) = do
@@ -1748,6 +1772,8 @@ emitSubstCoVar (Repl t (RAPhant a b) e) Nothing = do
     eId <- emitExpr e
     nid <- emitMeta MSubstCoVarPhant [tId, aId, bId, eId]
     pure (nid, CoRefl unitBody)
+emitSubstCoVar (Repl _ (RASizeOrd _) _) Nothing = failDag "unsupported substCoVar RASizeOrd in LF fragment"
+emitSubstCoVar (Repl _ (RASizeSub _) _) Nothing = failDag "unsupported substCoVar RASizeSub in LF fragment"
 
 emitSubstCo :: Nat -> Repl -> Co -> DagM (NodeId, Co)
 emitSubstCo c s (CoVar x) = do
@@ -1904,6 +1930,8 @@ emitSubstRCoVar (Repl t (RAPhant a b) e) Nothing = do
     eId <- emitExpr e
     nid <- emitMeta MSubstRCoVarPhant [tId, aId, bId, eId]
     pure (nid, RCoRefl unitBody)
+emitSubstRCoVar (Repl _ (RASizeOrd _) _) Nothing = failDag "unsupported substRCoVar RASizeOrd in LF fragment"
+emitSubstRCoVar (Repl _ (RASizeSub _) _) Nothing = failDag "unsupported substRCoVar RASizeSub in LF fragment"
 
 emitSubstRCo :: Nat -> Repl -> RCo -> DagM (NodeId, RCo)
 emitSubstRCo c s (RCoVar x) = do
@@ -2020,6 +2048,8 @@ emitSubstRArg c s (RAPhant t1 t2) = do
     t2'Id <- emitTy t2'
     nid <- emitMeta MSubstRArgPhant [cId, sId, t1Id, t2Id, t1'Id, t2'Id, p1, p2]
     pure (nid, RAPhant t1' t2')
+emitSubstRArg _ _ (RASizeOrd _) = failDag "unsupported substRArg RASizeOrd in LF fragment"
+emitSubstRArg _ _ (RASizeSub _) = failDag "unsupported substRArg RASizeSub in LF fragment"
 
 emitSubstRArgs :: Nat -> Repl -> [RArg] -> DagM (NodeId, [RArg])
 emitSubstRArgs c s [] = do
@@ -3044,6 +3074,8 @@ emitRelEntry (ETypeR a) = do
     aId <- emitTy a
     nid <- emitMeta MRelEntryTypeR [aId]
     pure (nid, ETypeR a)
+emitRelEntry (ESizeOrd _) = failDag "unsupported Entry ESizeOrd in LF fragment"
+emitRelEntry (ESizeSub _ _) = failDag "unsupported Entry ESizeSub in LF fragment"
 
 emitRelCtx :: [Entry] -> DagM (NodeId, [Entry])
 emitRelCtx [] = do
@@ -3169,6 +3201,7 @@ emitGaltTy (SField mp f : slots) env r
         pure (nid, res)
 emitGaltTy (SField _ _ : _) _ _ = failDag "unsupported SField multiplicity in galtTy"
 emitGaltTy (SPrimField _ : _) _ _ = failDag "unsupported SPrimField in galtTy"
+emitGaltTy (SSizeOrd _ _ _ _ : _) _ _ = failDag "unsupported SSizeOrd in galtTy"
 
 emitAltTy :: [Ty] -> [Arg] -> Ty -> Nat -> Nat -> [Ty] -> Ty -> [Ty] -> DagM (NodeId, Ty)
 emitAltTy [] env i d j ts r acc = do
@@ -3518,6 +3551,7 @@ emitHasKind sig g (TCon d) (KCon pSig) = do
             kId <- emitKind k
             nid <- emitJudge JKConNew [gId, dId, ksId, repId, dkId, kId, pLk, pDk, pSub]
             pure (nid, k)
+        MkCoDecl _ _ -> failDag "unsupported MkCoDecl in KCon"
         MkFamilyDecl _ _ _ -> failDag "unsupported MkFamilyDecl in KCon"
 emitHasKind sig g (TApp f a) (KApp df da trk) = do
     (pF, kf) <- emitHasKind sig g f df
@@ -3541,7 +3575,7 @@ emitHasKind sig g (TApp f a) (KApp df da trk) = do
             nid <- emitJudge JKApp [gId, fId, aId, mId, k1Id, k2Id, uaId, raId, k'Id, pF, pA, pTrk, pUn, pRef, pSub]
             pure (nid, k')
         _ -> failDag "internal error: KApp function did not yield KFun"
-emitHasKind sig g (TPro d i ts fs) (KPro ld ka lc fo kf) = do
+emitHasKind sig g (TPro d i ts fs) (KPro (LookupAlg ld AlgInd) ka lc fo kf) = do
     (pSig, decl) <- emitSigLookup sig d ld
     case decl of
         MkDecl ks cs -> do
@@ -3952,6 +3986,7 @@ slotMultsAllMany (SlotMultsEx rest) = slotMultsAllMany rest
 slotMultsAllMany (SlotMultsEq rest) = slotMultsAllMany rest
 slotMultsAllMany (SlotMultsEqR rest) = slotMultsAllMany rest
 slotMultsAllMany (SlotMultsPrim rest) = slotMultsAllMany rest
+slotMultsAllMany (SlotMultsSizeOrd rest) = slotMultsAllMany rest
 slotMultsAllMany (SlotMultsField mp rest) = multProdIsMany mp && slotMultsAllMany rest
 
 fieldMultsAllMany :: FieldMultsOk q mpis env pis -> Bool
@@ -4232,7 +4267,7 @@ emitHasType sig g (ECastR e rco) (TyCastR de dc dk2) = do
     t2Id <- emitTy t2
     nid <- emitJudge JTyCastR [gId, eId, rcoId, t1Id, t2Id, pDe, pDc, pK2]
     pure (nid, t2)
-emitHasType sig g (ECon d i ts ord xs kos es) (TyCon ld lc ka so) = do
+emitHasType sig g (ECon d i ts ord xs kos es) (TyCon (LookupAlg ld AlgInd) lc ka so) = do
     (pSig, decl) <- emitSigLookup sig d ld
     case decl of
         MkDecl ks cs -> do
@@ -4274,7 +4309,7 @@ emitHasType sig g (ECaseMatch e r m u) (TyCaseMatch de rt dm du) = do
     uId <- emitExpr u
     nid <- emitJudge JTyCaseMatch [gId, eId, rId, mId, uId, pDe, pKr, pDm, pDu]
     pure (nid, r)
-emitHasType sig g (ECase TMultMany e r alts) (TyCase _ de ld ka rt altsOk) = do
+emitHasType sig g (ECase TMultMany e r alts) (TyCase _ de (LookupAlg ld AlgInd) ka rt altsOk) = do
     (pDe, scrutTy) <- emitHasType sig g e de
     case tConSpine scrutTy of
         IsConSpine d ts -> do
@@ -4299,7 +4334,7 @@ emitHasType sig g (ECase TMultMany e r alts) (TyCase _ de ld ka rt altsOk) = do
                 _ -> failDag "internal error: TyCase declaration is not MkDecl"
         NoConSpine -> failDag "internal error: TyCase scrutinee type is not a TCon spine"
         IsCastSpine -> failDag "unsupported TyCase cast scrutinee spine in LF fragment"
-emitHasType sig g (ECaseR TMultMany i e co r alts) (TyCaseR _ de di dc ld ka kr altsROk) = do
+emitHasType sig g (ECaseR TMultMany i e co r alts) (TyCaseR _ de di dc (LookupAlg ld AlgInd) ka kr altsROk) = do
     (pDe, scrutTy) <- emitHasType sig g e de
     case tConSpine scrutTy of
         IsConSpine d ts -> do
@@ -4421,6 +4456,18 @@ exprContainsEFix = \case
     EMultOne -> False
     EMultMany -> False
     EMultMul a b -> exprContainsEFix a || exprContainsEFix b
+    ESize0 -> False
+    ESizeUp e -> exprContainsEFix e
+    ESizeMax a b -> exprContainsEFix a || exprContainsEFix b
+    ESizeFin e -> exprContainsEFix e
+    ESizeInfty -> False
+    ESizeOrdLam _ e -> exprContainsEFix e
+    ESizeSubLam _ _ e -> exprContainsEFix e
+    ESizeOrdApp e _ -> exprContainsEFix e
+    ESizeSubApp e _ -> exprContainsEFix e
+    EDelay _ _ _ e -> exprContainsEFix e
+    EForce _ _ e -> exprContainsEFix e
+    ECoerceSize e _ -> exprContainsEFix e
     ELit _ -> False
     ETy _ -> False
     EAbsurd _ _ -> False

@@ -28,6 +28,8 @@ module DHCoreHost.Traverse (
     traverseDeclsRCo,
     traverseDeclsRArg,
     traverseDeclsSubMultCo,
+    traverseDeclsSizeOrdEv,
+    traverseDeclsSizeSubEv,
     traverseDeclsExpr,
     declRefs,
     kindRefs,
@@ -42,6 +44,8 @@ module DHCoreHost.Traverse (
     remapRCo,
     remapRArg,
     remapSubMultCo,
+    remapSizeOrdEv,
+    remapSizeSubEv,
     remapExpr,
     traverseVarsKind,
     traverseVarsTy,
@@ -50,6 +54,8 @@ module DHCoreHost.Traverse (
     traverseVarsRCo,
     traverseVarsRArg,
     traverseVarsSubMultCo,
+    traverseVarsSizeOrdEv,
+    traverseVarsSizeSubEv,
     traverseVarsExpr,
     reindexKind,
     reindexTy,
@@ -58,6 +64,8 @@ module DHCoreHost.Traverse (
     reindexRCo,
     reindexRArg,
     reindexSubMultCo,
+    reindexSizeOrdEv,
+    reindexSizeSubEv,
     reindexExpr,
 ) where
 
@@ -71,6 +79,8 @@ import DHCore.Dep.Syntax (
     Kind (..),
     RArg (..),
     RCo (..),
+    SizeOrdEv (..),
+    SizeSubEv (..),
     SubMultCo (..),
     Ty (..),
  )
@@ -130,6 +140,8 @@ collectDecls trav = collectIntSet trav (IntSet.insert . natToInt)
 traverseDeclsDecl :: (Applicative f) => (Nat -> f Nat) -> Decl -> f Decl
 traverseDeclsDecl f (MkDecl ks cons) =
     MkDecl <$> traverse (traverseDeclsKind f) ks <*> traverse (traverseDeclsCon f) cons
+traverseDeclsDecl f (MkCoDecl ks cons) =
+    MkCoDecl <$> traverse (traverseDeclsKind f) ks <*> traverse (traverseDeclsCon f) cons
 traverseDeclsDecl f (MkNewDecl ks rep) =
     MkNewDecl <$> traverse (traverseDeclsKind f) ks <*> traverseDeclsTy f rep
 traverseDeclsDecl f (MkFamilyDecl ks mode rules) =
@@ -146,6 +158,7 @@ traverseDeclsSlot f (SEq (MkEqn l r)) = SEq <$> (MkEqn <$> traverseDeclsTy f l <
 traverseDeclsSlot f (SEqR (MkEqn l r)) = SEqR <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
 traverseDeclsSlot f (SField mp t) = SField <$> traverseDeclsTy f mp <*> traverseDeclsTy f t
 traverseDeclsSlot _ (SPrimField p) = pure (SPrimField p)
+traverseDeclsSlot f (SSizeOrd rel s l r) = SSizeOrd rel s <$> traverseDeclsTy f l <*> traverseDeclsTy f r
 
 -- | Traverse all declaration indices inside a type-family rule.
 traverseDeclsRule :: (Applicative f) => (Nat -> f Nat) -> FamilyRule -> f FamilyRule
@@ -175,6 +188,18 @@ traverseDeclsTy _ TMultiplicity = pure TMultiplicity
 traverseDeclsTy _ TMultOne = pure TMultOne
 traverseDeclsTy _ TMultMany = pure TMultMany
 traverseDeclsTy f (TMultMul p q) = TMultMul <$> traverseDeclsTy f p <*> traverseDeclsTy f q
+traverseDeclsTy _ TSize = pure TSize
+traverseDeclsTy _ TExtSize = pure TExtSize
+traverseDeclsTy _ TSize0 = pure TSize0
+traverseDeclsTy f (TSizeUp i) = TSizeUp <$> traverseDeclsTy f i
+traverseDeclsTy f (TSizeMax i j) = TSizeMax <$> traverseDeclsTy f i <*> traverseDeclsTy f j
+traverseDeclsTy f (TSizeFin i) = TSizeFin <$> traverseDeclsTy f i
+traverseDeclsTy _ TSizeInfty = pure TSizeInfty
+traverseDeclsTy f (TSizeLt s i j) = TSizeLt s <$> traverseDeclsTy f i <*> traverseDeclsTy f j
+traverseDeclsTy f (TSizeLe s i j) = TSizeLe s <$> traverseDeclsTy f i <*> traverseDeclsTy f j
+traverseDeclsTy f (TSizeSub a b) = TSizeSub <$> traverseDeclsTy f a <*> traverseDeclsTy f b
+traverseDeclsTy f (TDelayed s i fn) = TDelayed s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn
+traverseDeclsTy f (TSizeArr p b) = TSizeArr <$> traverseDeclsTy f p <*> traverseDeclsTy f b
 traverseDeclsTy f (TArr tm m mp a b) = TArr tm <$> traverseDeclsTy f m <*> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsTy f b
 traverseDeclsTy f (TAll tm m k b) = TAll tm <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsTy f b
 traverseDeclsTy f (TExists fl k b) = TExists fl <$> traverseDeclsKind f k <*> traverseDeclsTy f b
@@ -243,6 +268,24 @@ traverseDeclsCo f (CoKindDom kco) = CoKindDom <$> traverseDeclsKCo f kco
 traverseDeclsCo f (CoMultMul c1 c2) = CoMultMul <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoSelMult c) = CoSelMult <$> traverseDeclsCo f c
 traverseDeclsCo f (CoSelMultR r) = CoSelMultR <$> traverseDeclsRCo f r
+traverseDeclsCo f (CoSizeUp c) = CoSizeUp <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeUpDom c) = CoSizeUpDom <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeMax c1 c2) = CoSizeMax <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoSizeFin c) = CoSizeFin <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeFinDom c) = CoSizeFinDom <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeLt s c1 c2) = CoSizeLt s <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoSizeLe s c1 c2) = CoSizeLe s <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoSizeOrdL c) = CoSizeOrdL <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeOrdR c) = CoSizeOrdR <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeSub c1 c2) = CoSizeSub <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoSizeSubL c) = CoSizeSubL <$> traverseDeclsCo f c
+traverseDeclsCo f (CoSizeSubR c) = CoSizeSubR <$> traverseDeclsCo f c
+traverseDeclsCo f (CoDelayed s c1 c2) = CoDelayed s <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoDelayedSize r) = CoDelayedSize <$> traverseDeclsRCo f r
+traverseDeclsCo f (CoDelayedFn r) = CoDelayedFn <$> traverseDeclsRCo f r
+traverseDeclsCo f (CoSizeArr c1 c2) = CoSizeArr <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoSizeArrDom r) = CoSizeArrDom <$> traverseDeclsRCo f r
+traverseDeclsCo f (CoSizeArrCod c) = CoSizeArrCod <$> traverseDeclsCo f c
 traverseDeclsCo f (CoArr tm m cpi c1 c2) = CoArr tm <$> traverseDeclsTy f m <*> traverseDeclsCo f cpi <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoAll tm m k c) = CoAll tm <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsCo f c
 traverseDeclsCo f (CoAllD tm cm kco c) = CoAllD tm <$> traverseDeclsCo f cm <*> traverseDeclsKCo f kco <*> traverseDeclsCo f c
@@ -305,12 +348,65 @@ traverseDeclsRCo f (RCoField j k xs kos es r) =
         <*> traverse (traverseDeclsRArg f) kos
         <*> traverse (traverseDeclsExpr f) es
         <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoSizeArr c r) = RCoSizeArr <$> traverseDeclsCo f c <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoSizeArrCod r) = RCoSizeArrCod <$> traverseDeclsRCo f r
 
 -- | Traverse all declaration indices inside a representational argument.
 traverseDeclsRArg :: (Applicative f) => (Nat -> f Nat) -> RArg -> f RArg
 traverseDeclsRArg f (RANom c) = RANom <$> traverseDeclsCo f c
 traverseDeclsRArg f (RARep r) = RARep <$> traverseDeclsRCo f r
 traverseDeclsRArg f (RAPhant t1 t2) = RAPhant <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2
+traverseDeclsRArg f (RASizeOrd ev) = RASizeOrd <$> traverseDeclsSizeOrdEv f ev
+traverseDeclsRArg f (RASizeSub ev) = RASizeSub <$> traverseDeclsSizeSubEv f ev
+
+-- | Traverse all declaration indices inside zero-bit size ordering evidence.
+traverseDeclsSizeOrdEv :: (Applicative f) => (Nat -> f Nat) -> SizeOrdEv -> f SizeOrdEv
+traverseDeclsSizeOrdEv _ (SOrdVar x) = pure (SOrdVar x)
+traverseDeclsSizeOrdEv f (SOrdCast ev c1 c2) = SOrdCast <$> traverseDeclsSizeOrdEv f ev <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsSizeOrdEv f (SOrdReflLe s t) = SOrdReflLe s <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdZeroLe t) = SOrdZeroLe <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdUpLt t) = SOrdUpLt <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdTransLe s e1 e2) = SOrdTransLe s <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdTransLt s e1 e2) = SOrdTransLt s <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdTransLtLe s e1 e2) = SOrdTransLtLe s <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdTransLeLt s e1 e2) = SOrdTransLeLt s <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdLtToLe e) = SOrdLtToLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdUpMonoLe e) = SOrdUpMonoLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdUpMonoLt e) = SOrdUpMonoLt <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdLtUp e) = SOrdLtUp <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdUpLe e) = SOrdUpLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdMaxL t1 t2) = SOrdMaxL <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2
+traverseDeclsSizeOrdEv f (SOrdMaxR t1 t2) = SOrdMaxR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2
+traverseDeclsSizeOrdEv f (SOrdMaxLubLe e1 e2) = SOrdMaxLubLe <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdMaxLubLt s e1 e2) = SOrdMaxLubLt s <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+traverseDeclsSizeOrdEv f (SOrdFinInf t) = SOrdFinInf <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdLeInf t) = SOrdLeInf <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdExtZeroLe t) = SOrdExtZeroLe <$> traverseDeclsTy f t
+traverseDeclsSizeOrdEv f (SOrdFinMonoLe e) = SOrdFinMonoLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdFinUnpackLe e) = SOrdFinUnpackLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdFinLt e) = SOrdFinLt <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdFinUnpackLt e) = SOrdFinUnpackLt <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdExtLtToLe e) = SOrdExtLtToLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdExtUpLe e) = SOrdExtUpLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdExtLtToUpLe e) = SOrdExtLtToUpLe <$> traverseDeclsSizeOrdEv f e
+traverseDeclsSizeOrdEv f (SOrdExtMaxLubLe e1 e2) = SOrdExtMaxLubLe <$> traverseDeclsSizeOrdEv f e1 <*> traverseDeclsSizeOrdEv f e2
+
+-- | Traverse all declaration indices inside zero-bit size subtyping evidence.
+traverseDeclsSizeSubEv :: (Applicative f) => (Nat -> f Nat) -> SizeSubEv -> f SizeSubEv
+traverseDeclsSizeSubEv _ (SSubVar x) = pure (SSubVar x)
+traverseDeclsSizeSubEv f (SubCast ev co) = SubCast <$> traverseDeclsSizeSubEv f ev <*> traverseDeclsCo f co
+traverseDeclsSizeSubEv f (SubRefl t) = SubRefl <$> traverseDeclsTy f t
+traverseDeclsSizeSubEv f (SubTrans e1 e2) = SubTrans <$> traverseDeclsSizeSubEv f e1 <*> traverseDeclsSizeSubEv f e2
+traverseDeclsSizeSubEv f (SubFun tm mf mp e1 e2) =
+    SubFun tm <$> traverseDeclsTy f mf <*> traverseDeclsTy f mp <*> traverseDeclsSizeSubEv f e1 <*> traverseDeclsSizeSubEv f e2
+traverseDeclsSizeSubEv f (SubDelay s i j fn1 fn2 ordEv subEv) =
+    SubDelay s
+        <$> traverseDeclsTy f i
+        <*> traverseDeclsTy f j
+        <*> traverseDeclsTy f fn1
+        <*> traverseDeclsTy f fn2
+        <*> traverseDeclsSizeOrdEv f ordEv
+        <*> traverseDeclsSizeSubEv f subEv
 
 -- | Traverse all declaration indices inside a directed sub-multiplicity coercion.
 traverseDeclsSubMultCo :: (Applicative f) => (Nat -> f Nat) -> SubMultCo -> f SubMultCo
@@ -329,6 +425,11 @@ traverseDeclsExpr _ (EMatch fl) = pure (EMatch fl)
 traverseDeclsExpr _ EMultOne = pure EMultOne
 traverseDeclsExpr _ EMultMany = pure EMultMany
 traverseDeclsExpr f (EMultMul p q) = EMultMul <$> traverseDeclsExpr f p <*> traverseDeclsExpr f q
+traverseDeclsExpr _ ESize0 = pure ESize0
+traverseDeclsExpr f (ESizeUp e) = ESizeUp <$> traverseDeclsExpr f e
+traverseDeclsExpr f (ESizeMax e1 e2) = ESizeMax <$> traverseDeclsExpr f e1 <*> traverseDeclsExpr f e2
+traverseDeclsExpr f (ESizeFin e) = ESizeFin <$> traverseDeclsExpr f e
+traverseDeclsExpr _ ESizeInfty = pure ESizeInfty
 traverseDeclsExpr f (ELam tm mp a b) = ELam tm <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f b
 traverseDeclsExpr f (ELamR tm vis mp a b) = ELamR tm vis <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f b
 traverseDeclsExpr f (EApp fun a) = EApp <$> traverseDeclsExpr f fun <*> traverseDeclsExpr f a
@@ -361,6 +462,13 @@ traverseDeclsExpr f (ECoAppR fun r) = ECoAppR <$> traverseDeclsExpr f fun <*> tr
 traverseDeclsExpr f (ECast e c) = ECast <$> traverseDeclsExpr f e <*> traverseDeclsCo f c
 traverseDeclsExpr f (ECastR e r) = ECastR <$> traverseDeclsExpr f e <*> traverseDeclsRCo f r
 traverseDeclsExpr f (ESubMult e sc) = ESubMult <$> traverseDeclsExpr f e <*> traverseDeclsSubMultCo f sc
+traverseDeclsExpr f (ESizeOrdLam p b) = ESizeOrdLam <$> traverseDeclsTy f p <*> traverseDeclsExpr f b
+traverseDeclsExpr f (ESizeSubLam a b body) = ESizeSubLam <$> traverseDeclsTy f a <*> traverseDeclsTy f b <*> traverseDeclsExpr f body
+traverseDeclsExpr f (ESizeOrdApp e ev) = ESizeOrdApp <$> traverseDeclsExpr f e <*> traverseDeclsSizeOrdEv f ev
+traverseDeclsExpr f (ESizeSubApp e ev) = ESizeSubApp <$> traverseDeclsExpr f e <*> traverseDeclsSizeSubEv f ev
+traverseDeclsExpr f (EDelay s i fn e) = EDelay s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn <*> traverseDeclsExpr f e
+traverseDeclsExpr f (EForce j ev e) = EForce <$> traverseDeclsTy f j <*> traverseDeclsSizeOrdEv f ev <*> traverseDeclsExpr f e
+traverseDeclsExpr f (ECoerceSize e ev) = ECoerceSize <$> traverseDeclsExpr f e <*> traverseDeclsSizeSubEv f ev
 traverseDeclsExpr f (ECon d i ts ord xs kos es) =
     ECon
         <$> f d
@@ -440,6 +548,14 @@ remapRArg dm = traverseDeclsRArg (remapIdx dm)
 remapSubMultCo :: IntMap.IntMap Int -> SubMultCo -> Either String SubMultCo
 remapSubMultCo dm = traverseDeclsSubMultCo (remapIdx dm)
 
+-- | Remap all declaration indices inside zero-bit size ordering evidence.
+remapSizeOrdEv :: IntMap.IntMap Int -> SizeOrdEv -> Either String SizeOrdEv
+remapSizeOrdEv dm = traverseDeclsSizeOrdEv (remapIdx dm)
+
+-- | Remap all declaration indices inside zero-bit size subtyping evidence.
+remapSizeSubEv :: IntMap.IntMap Int -> SizeSubEv -> Either String SizeSubEv
+remapSizeSubEv dm = traverseDeclsSizeSubEv (remapIdx dm)
+
 -- | Remap all declaration indices inside an expression.
 remapExpr :: IntMap.IntMap Int -> Expr -> Either String Expr
 remapExpr dm = traverseDeclsExpr (remapIdx dm)
@@ -465,6 +581,18 @@ traverseVarsTy _ _ TMultiplicity = pure TMultiplicity
 traverseVarsTy _ _ TMultOne = pure TMultOne
 traverseVarsTy _ _ TMultMany = pure TMultMany
 traverseVarsTy f c (TMultMul p q) = TMultMul <$> traverseVarsTy f c p <*> traverseVarsTy f c q
+traverseVarsTy _ _ TSize = pure TSize
+traverseVarsTy _ _ TExtSize = pure TExtSize
+traverseVarsTy _ _ TSize0 = pure TSize0
+traverseVarsTy f c (TSizeUp i) = TSizeUp <$> traverseVarsTy f c i
+traverseVarsTy f c (TSizeMax i j) = TSizeMax <$> traverseVarsTy f c i <*> traverseVarsTy f c j
+traverseVarsTy f c (TSizeFin i) = TSizeFin <$> traverseVarsTy f c i
+traverseVarsTy _ _ TSizeInfty = pure TSizeInfty
+traverseVarsTy f c (TSizeLt s i j) = TSizeLt s <$> traverseVarsTy f c i <*> traverseVarsTy f c j
+traverseVarsTy f c (TSizeLe s i j) = TSizeLe s <$> traverseVarsTy f c i <*> traverseVarsTy f c j
+traverseVarsTy f c (TSizeSub a b) = TSizeSub <$> traverseVarsTy f c a <*> traverseVarsTy f c b
+traverseVarsTy f c (TDelayed s i fn) = TDelayed s <$> traverseVarsTy f c i <*> traverseVarsTy f c fn
+traverseVarsTy f c (TSizeArr p b) = TSizeArr <$> traverseVarsTy f c p <*> traverseVarsTy f c b
 traverseVarsTy f c (TVar x) = TVar <$> f c x
 traverseVarsTy f c (TArr tm mf mp a b) = TArr tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c mp <*> traverseVarsTy f c a <*> traverseVarsTy f c b
 traverseVarsTy f c (TAll tm mf ka b) =
@@ -541,6 +669,24 @@ traverseVarsCo f c (CoKindDom kco) = CoKindDom <$> traverseVarsKCo f c kco
 traverseVarsCo f c (CoMultMul c1 c2) = CoMultMul <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoSelMult co) = CoSelMult <$> traverseVarsCo f c co
 traverseVarsCo f c (CoSelMultR rco) = CoSelMultR <$> traverseVarsRCo f c rco
+traverseVarsCo f c (CoSizeUp co) = CoSizeUp <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeUpDom co) = CoSizeUpDom <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeMax c1 c2) = CoSizeMax <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoSizeFin co) = CoSizeFin <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeFinDom co) = CoSizeFinDom <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeLt s c1 c2) = CoSizeLt s <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoSizeLe s c1 c2) = CoSizeLe s <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoSizeOrdL co) = CoSizeOrdL <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeOrdR co) = CoSizeOrdR <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeSub c1 c2) = CoSizeSub <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoSizeSubL co) = CoSizeSubL <$> traverseVarsCo f c co
+traverseVarsCo f c (CoSizeSubR co) = CoSizeSubR <$> traverseVarsCo f c co
+traverseVarsCo f c (CoDelayed s c1 c2) = CoDelayed s <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoDelayedSize r) = CoDelayedSize <$> traverseVarsRCo f c r
+traverseVarsCo f c (CoDelayedFn r) = CoDelayedFn <$> traverseVarsRCo f c r
+traverseVarsCo f c (CoSizeArr c1 c2) = CoSizeArr <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoSizeArrDom r) = CoSizeArrDom <$> traverseVarsRCo f c r
+traverseVarsCo f c (CoSizeArrCod co) = CoSizeArrCod <$> traverseVarsCo f c co
 traverseVarsCo f c (CoArr tm mf cpi c1 c2) =
     CoArr tm <$> traverseVarsTy f c mf <*> traverseVarsCo f c cpi <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoAll tm mf ka co) =
@@ -610,12 +756,65 @@ traverseVarsRCo f c (RCoField j n xs kos es r) =
         <*> traverse (traverseVarsRArg f c) kos
         <*> traverse (traverseVarsExpr f c) es
         <*> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoSizeArr co r) = RCoSizeArr <$> traverseVarsCo f c co <*> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoSizeArrCod r) = RCoSizeArrCod <$> traverseVarsRCo f c r
 
 -- | Traverse de Bruijn variables inside a representational argument with the current binder depth.
 traverseVarsRArg :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> RArg -> f RArg
 traverseVarsRArg f c (RANom co) = RANom <$> traverseVarsCo f c co
 traverseVarsRArg f c (RARep r) = RARep <$> traverseVarsRCo f c r
 traverseVarsRArg f c (RAPhant t1 t2) = RAPhant <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2
+traverseVarsRArg f c (RASizeOrd ev) = RASizeOrd <$> traverseVarsSizeOrdEv f c ev
+traverseVarsRArg f c (RASizeSub ev) = RASizeSub <$> traverseVarsSizeSubEv f c ev
+
+-- | Traverse de Bruijn variables inside zero-bit size ordering evidence with the current binder depth.
+traverseVarsSizeOrdEv :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SizeOrdEv -> f SizeOrdEv
+traverseVarsSizeOrdEv f c (SOrdVar x) = SOrdVar <$> f c x
+traverseVarsSizeOrdEv f c (SOrdCast ev c1 c2) = SOrdCast <$> traverseVarsSizeOrdEv f c ev <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsSizeOrdEv f c (SOrdReflLe s t) = SOrdReflLe s <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdZeroLe t) = SOrdZeroLe <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdUpLt t) = SOrdUpLt <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdTransLe s e1 e2) = SOrdTransLe s <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdTransLt s e1 e2) = SOrdTransLt s <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdTransLtLe s e1 e2) = SOrdTransLtLe s <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdTransLeLt s e1 e2) = SOrdTransLeLt s <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdLtToLe e) = SOrdLtToLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdUpMonoLe e) = SOrdUpMonoLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdUpMonoLt e) = SOrdUpMonoLt <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdLtUp e) = SOrdLtUp <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdUpLe e) = SOrdUpLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdMaxL t1 t2) = SOrdMaxL <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2
+traverseVarsSizeOrdEv f c (SOrdMaxR t1 t2) = SOrdMaxR <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2
+traverseVarsSizeOrdEv f c (SOrdMaxLubLe e1 e2) = SOrdMaxLubLe <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdMaxLubLt s e1 e2) = SOrdMaxLubLt s <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+traverseVarsSizeOrdEv f c (SOrdFinInf t) = SOrdFinInf <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdLeInf t) = SOrdLeInf <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdExtZeroLe t) = SOrdExtZeroLe <$> traverseVarsTy f c t
+traverseVarsSizeOrdEv f c (SOrdFinMonoLe e) = SOrdFinMonoLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdFinUnpackLe e) = SOrdFinUnpackLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdFinLt e) = SOrdFinLt <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdFinUnpackLt e) = SOrdFinUnpackLt <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdExtLtToLe e) = SOrdExtLtToLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdExtUpLe e) = SOrdExtUpLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdExtLtToUpLe e) = SOrdExtLtToUpLe <$> traverseVarsSizeOrdEv f c e
+traverseVarsSizeOrdEv f c (SOrdExtMaxLubLe e1 e2) = SOrdExtMaxLubLe <$> traverseVarsSizeOrdEv f c e1 <*> traverseVarsSizeOrdEv f c e2
+
+-- | Traverse de Bruijn variables inside zero-bit size subtyping evidence with the current binder depth.
+traverseVarsSizeSubEv :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SizeSubEv -> f SizeSubEv
+traverseVarsSizeSubEv f c (SSubVar x) = SSubVar <$> f c x
+traverseVarsSizeSubEv f c (SubCast ev co) = SubCast <$> traverseVarsSizeSubEv f c ev <*> traverseVarsCo f c co
+traverseVarsSizeSubEv f c (SubRefl t) = SubRefl <$> traverseVarsTy f c t
+traverseVarsSizeSubEv f c (SubTrans e1 e2) = SubTrans <$> traverseVarsSizeSubEv f c e1 <*> traverseVarsSizeSubEv f c e2
+traverseVarsSizeSubEv f c (SubFun tm mf mp e1 e2) =
+    SubFun tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c mp <*> traverseVarsSizeSubEv f c e1 <*> traverseVarsSizeSubEv f c e2
+traverseVarsSizeSubEv f c (SubDelay s i j fn1 fn2 ordEv subEv) =
+    SubDelay s
+        <$> traverseVarsTy f c i
+        <*> traverseVarsTy f c j
+        <*> traverseVarsTy f c fn1
+        <*> traverseVarsTy f c fn2
+        <*> traverseVarsSizeOrdEv f c ordEv
+        <*> traverseVarsSizeSubEv f c subEv
 
 -- | Traverse de Bruijn variables inside a directed sub-multiplicity coercion with the current binder depth.
 traverseVarsSubMultCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SubMultCo -> f SubMultCo
@@ -637,6 +836,11 @@ traverseVarsExpr _ _ (EMatch m) = pure (EMatch m)
 traverseVarsExpr _ _ EMultOne = pure EMultOne
 traverseVarsExpr _ _ EMultMany = pure EMultMany
 traverseVarsExpr f c (EMultMul p q) = EMultMul <$> traverseVarsExpr f c p <*> traverseVarsExpr f c q
+traverseVarsExpr _ _ ESize0 = pure ESize0
+traverseVarsExpr f c (ESizeUp e) = ESizeUp <$> traverseVarsExpr f c e
+traverseVarsExpr f c (ESizeMax e1 e2) = ESizeMax <$> traverseVarsExpr f c e1 <*> traverseVarsExpr f c e2
+traverseVarsExpr f c (ESizeFin e) = ESizeFin <$> traverseVarsExpr f c e
+traverseVarsExpr _ _ ESizeInfty = pure ESizeInfty
 traverseVarsExpr f c (EVar x) = EVar <$> f c x
 traverseVarsExpr f c (ELam tm mp a b) = ELam tm <$> traverseVarsTy f c mp <*> traverseVarsTy f c a <*> traverseVarsExpr f (c + 1) b
 traverseVarsExpr f c (ELamR tm vis mp a b) = ELamR tm vis <$> traverseVarsTy f c mp <*> traverseVarsTy f c a <*> traverseVarsExpr f (c + 1) b
@@ -685,6 +889,13 @@ traverseVarsExpr f c (ECoAppR e co) = ECoAppR <$> traverseVarsExpr f c e <*> tra
 traverseVarsExpr f c (ECast e co) = ECast <$> traverseVarsExpr f c e <*> traverseVarsCo f c co
 traverseVarsExpr f c (ECastR e r) = ECastR <$> traverseVarsExpr f c e <*> traverseVarsRCo f c r
 traverseVarsExpr f c (ESubMult e sc) = ESubMult <$> traverseVarsExpr f c e <*> traverseVarsSubMultCo f c sc
+traverseVarsExpr f c (ESizeOrdLam p b) = ESizeOrdLam <$> traverseVarsTy f c p <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (ESizeSubLam a b body) = ESizeSubLam <$> traverseVarsTy f c a <*> traverseVarsTy f c b <*> traverseVarsExpr f (c + 1) body
+traverseVarsExpr f c (ESizeOrdApp e ev) = ESizeOrdApp <$> traverseVarsExpr f c e <*> traverseVarsSizeOrdEv f c ev
+traverseVarsExpr f c (ESizeSubApp e ev) = ESizeSubApp <$> traverseVarsExpr f c e <*> traverseVarsSizeSubEv f c ev
+traverseVarsExpr f c (EDelay s i fn e) = EDelay s <$> traverseVarsTy f c i <*> traverseVarsTy f c fn <*> traverseVarsExpr f c e
+traverseVarsExpr f c (EForce j ev e) = EForce <$> traverseVarsTy f c j <*> traverseVarsSizeOrdEv f c ev <*> traverseVarsExpr f c e
+traverseVarsExpr f c (ECoerceSize e ev) = ECoerceSize <$> traverseVarsExpr f c e <*> traverseVarsSizeSubEv f c ev
 traverseVarsExpr f c (ECon d i ts ord xs kos es) =
     ECon d i
         <$> traverse (traverseVarsTy f c) ts
@@ -745,6 +956,14 @@ reindexRArg f c = runIdentity . traverseVarsRArg (\d x -> Identity (f d x)) c
 -- | Re-index de Bruijn variables inside a directed sub-multiplicity coercion.
 reindexSubMultCo :: (Int -> Nat -> Nat) -> Int -> SubMultCo -> SubMultCo
 reindexSubMultCo f c = runIdentity . traverseVarsSubMultCo (\d x -> Identity (f d x)) c
+
+-- | Re-index de Bruijn variables inside zero-bit size ordering evidence.
+reindexSizeOrdEv :: (Int -> Nat -> Nat) -> Int -> SizeOrdEv -> SizeOrdEv
+reindexSizeOrdEv f c = runIdentity . traverseVarsSizeOrdEv (\d x -> Identity (f d x)) c
+
+-- | Re-index de Bruijn variables inside zero-bit size subtyping evidence.
+reindexSizeSubEv :: (Int -> Nat -> Nat) -> Int -> SizeSubEv -> SizeSubEv
+reindexSizeSubEv f c = runIdentity . traverseVarsSizeSubEv (\d x -> Identity (f d x)) c
 
 -- | Re-index de Bruijn variables inside an expression.
 reindexExpr :: (Int -> Nat -> Nat) -> Int -> Expr -> Expr

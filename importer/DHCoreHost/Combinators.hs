@@ -385,6 +385,7 @@ lookupConCount sig (Succ d) =
     let idx = natToInt d
      in case drop idx sig of
             (MkDecl _ cs : _) -> pure (length cs)
+            (MkCoDecl _ cs : _) -> pure (length cs)
             (MkNewDecl _ _ : _) -> failGen ("runtime constructor on newtype declaration #" ++ show idx)
             (MkFamilyDecl _ _ _ : _) -> failGen ("runtime constructor on family declaration #" ++ show idx)
             [] -> failGen ("datatype declaration #" ++ show idx ++ " out of range")
