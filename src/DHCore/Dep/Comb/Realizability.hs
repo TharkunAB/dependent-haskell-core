@@ -27,6 +27,9 @@ module DHCore.Dep.Comb.Realizability (
     recMhsStepsZ,
     recMhsStepsS,
     mhsSysT,
+
+    -- * The pure {S, K} instance
+    skSysT,
 ) where
 
 import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra, combTermIsCombinatoryAlgebra)
@@ -35,10 +38,13 @@ import DHCore.Dep.Comb.Confluence (
     CombStep (..),
     CombStepsTo,
     combConvAppL,
+    combConvPsubst,
     combConvTrans,
+    combJoinToConv,
     combStarToConv,
  )
-import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
+import DHCore.Dep.Comb.Elim (lowerToSKJoin)
+import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..), psubstComb (..))
 import DHCore.Dep.Hilbert.BetaSyntax (TTy (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -228,4 +234,69 @@ mhsSysT =
         { staComb = combTermIsCombinatoryAlgebra
         , staRecZ = \x f -> combStarToConv (CApp (CApp (CApp recMhs x) f) (CComb CK)) recMhsStepsZ
         , staRecS = \x f m -> combStarToConv (CApp (CApp (CApp recMhs x) f) (CApp (CComb CJ) m)) recMhsStepsS
+        }
+
+{- Note [Lowering the recursor laws to {S, K}]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The @{S, K}@ realizers are the MicroHs realizers after 'lowerToSK'. 'K'
+and 'S' do not change. The successor is @lowerToSK J@ and the recursor is
+@lowerToSK (Y F)@. The types write these as applications of 'lowerToSK'.
+A nullary name for them does not unfold when the type checker compares it
+with a constructor application, so a named constant would not work.
+
+The recursor laws move to @{S, K}@ in three steps. First, state the
+MicroHs law at the variables @CVar 0@, @CVar 1@ and @CVar 2@
+('recMhsStepsZ', 'recMhsStepsS'). Second, 'lowerToSKJoin' turns the
+reduction into a joinable pair in @{S, K}@, and 'combJoinToConv' turns it
+into a conversion. 'lowerToSK' maps each 'CApp' to a 'CApp' and keeps each
+'CVar', so the lowered law has the same shape. Third, 'combConvPsubst'
+puts the real arguments in place of the variables. The realizers are
+closed, so the substitution does not change them.
+
+The arrow of 'Realizes' quantifies over every argument, so a realizer does
+not stay a realizer when only the realizer is lowered. Thus the laws move,
+and the fundamental theorem runs again on the lowered realizers.
+-}
+
+-- | The zero law of @lowerToSK recMhs@. See Note [Lowering the recursor laws to {S, K}].
+skRecZ :: foreach (x :: CombTerm) (f :: CombTerm) -> CombConv (CApp (CApp (CApp (lowerToSK recMhs) x) f) (CComb CK)) x
+skRecZ x f =
+    combConvPsubst
+        [x, f]
+        ( combJoinToConv
+            (lowerToSK (CApp (CApp (CApp recMhs (CVar Zero)) (CVar (Succ Zero))) (CComb CK)))
+            (CVar Zero)
+            (lowerToSKJoin (CApp (CApp (CApp recMhs (CVar Zero)) (CVar (Succ Zero))) (CComb CK)) recMhsStepsZ)
+        )
+
+-- | The successor law of @lowerToSK recMhs@. See Note [Lowering the recursor laws to {S, K}].
+skRecS ::
+    foreach (x :: CombTerm) (f :: CombTerm) (m :: CombTerm) ->
+    CombConv
+        (CApp (CApp (CApp (lowerToSK recMhs) x) f) (CApp (lowerToSK (CComb CJ)) m))
+        (CApp (CApp f m) (CApp (CApp (CApp (lowerToSK recMhs) x) f) m))
+skRecS x f m =
+    combConvPsubst
+        [x, f, m]
+        ( combJoinToConv
+            (lowerToSK (CApp (CApp (CApp recMhs (CVar Zero)) (CVar (Succ Zero))) (CApp (CComb CJ) (CVar (Succ (Succ Zero))))))
+            ( lowerToSK
+                ( CApp
+                    (CApp (CVar (Succ Zero)) (CVar (Succ (Succ Zero))))
+                    (CApp (CApp (CApp recMhs (CVar Zero)) (CVar (Succ Zero))) (CVar (Succ (Succ Zero))))
+                )
+            )
+            ( lowerToSKJoin
+                (CApp (CApp (CApp recMhs (CVar Zero)) (CVar (Succ Zero))) (CApp (CComb CJ) (CVar (Succ (Succ Zero)))))
+                recMhsStepsS
+            )
+        )
+
+-- | The pure @{S, K}@ instance: the MicroHs realizers after 'lowerToSK'.
+skSysT :: IsSysTAlgebra (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs)
+skSysT =
+    MkIsSysTAlgebra
+        { staComb = combTermIsCombinatoryAlgebra
+        , staRecZ = skRecZ
+        , staRecS = skRecS
         }
