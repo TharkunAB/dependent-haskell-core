@@ -113,6 +113,8 @@ check ExistsPatSynBuilderIface "does not match its declared type" ExistsPatSynBu
   --make -O1 Client.hs
 check UninterpTableIfaceApplyPanic "applyTypeToArgs" UninterpTableIfaceApplyPanic \
   --make -O1 Client.hs
+check WrapperOfImportUnderMatch "GHC-05617" WrapperOfImportUnderMatch \
+  --make -O0 -dynamic-too Local.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
