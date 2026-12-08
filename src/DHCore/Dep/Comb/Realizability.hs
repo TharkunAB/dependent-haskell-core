@@ -44,6 +44,11 @@ module DHCore.Dep.Comb.Realizability (
     tToSKBasis,
     CompiledRealizer (..),
     compiledRealizes,
+
+    -- * Link to full System T reduction
+    tToCombFullStep,
+    tToCombFullSteps,
+    realizedNumeral,
 ) where
 
 import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra (..), combTermIsCombinatoryAlgebra)
@@ -61,15 +66,18 @@ import DHCore.Dep.Comb.Elim (BasisSK, InBasis (..), MemOp (..), lowerToSKBasis, 
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..), psubstComb (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
-import DHCore.Dep.Hilbert.SystemT (HasSysT (..))
+import DHCore.Dep.Hilbert.SystemT (HasSysT (..), IsNumeral (..))
 import DHCore.Dep.Hilbert.SystemTCompile (CompiledSysT (..))
 import DHCore.Dep.Hilbert.SystemTCompileCore (RAdeq)
+import DHCore.Dep.Hilbert.SystemTCompileSN (FullTStep (..), FullTSteps, fullStepTarget, whnfStepsToFullSteps)
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc, descToTTy (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Syntax (Expr, Ty)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..))
 
 {- Note [Realizability over the combinator term model]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -132,6 +140,14 @@ Signatures (this module):
     @e@, the basis proof, and the proof that the @{S, K}@ image of @tt@
     realizes its type. See Note [Lowering the recursor laws to {S, K}] for
     the form of the image.
+  * @tToCombFullStep :: foreach k s z sc r -> IsSysTAlgebra k s z sc r
+      -> foreach a -> FullTStep a b
+      -> CombConv (tToComb k s z sc r a) (tToComb k s z sc r b)@, and
+    'tToCombFullSteps' for 'FullTSteps'.
+  * @realizedNumeral :: foreach k s z sc r -> IsSysTAlgebra k s z sc r
+      -> foreach t -> IsNumeral t n
+      -> CombConv (tToComb k s z sc r t) (numeralC z sc n)@: the numeral
+    that a realizer of 'TNat' gives is the value of the System T term.
 -}
 
 -- | The numeral @sc (sc (... (sc z)))@ with @n@ applications of @sc@.
@@ -477,3 +493,60 @@ compiledRealizes (MkCompiledSysT _ desc tt _ hSys ad) =
             (descToTTy desc)
             hSys
         )
+
+{- | Each full System T step maps to a conversion of the translations. See
+Note [Realizability over the combinator term model].
+-}
+tToCombFullStep ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTerm) ->
+    FullTStep a b ->
+    CombConv (tToComb k s z sc r a) (tToComb k s z sc r b)
+tToCombFullStep k s z sc r alg (TApp (TApp (TApp TS x) y) w) FTStepS =
+    caS (staComb alg) (tToComb k s z sc r x) (tToComb k s z sc r y) (tToComb k s z sc r w)
+tToCombFullStep k s z sc r alg (TApp (TApp TK x) y) FTStepK =
+    caK (staComb alg) @(tToComb k s z sc r y) (tToComb k s z sc r x)
+tToCombFullStep k s z sc r alg (TApp (TApp (TApp TRec x) f) TZ) FTStepRecZ =
+    staRecZ alg (tToComb k s z sc r x) (tToComb k s z sc r f)
+tToCombFullStep k s z sc r alg (TApp (TApp (TApp TRec x) f) (TApp TSucc m)) FTStepRecS =
+    staRecS alg (tToComb k s z sc r x) (tToComb k s z sc r f) (tToComb k s z sc r m)
+tToCombFullStep k s z sc r alg (TApp f a) (FTStepAppL st) =
+    caAppL (staComb alg) (tToComb k s z sc r a) (tToCombFullStep k s z sc r alg f st)
+tToCombFullStep k s z sc r alg (TApp f a) (FTStepAppR st) =
+    caAppR (staComb alg) (tToComb k s z sc r f) (tToCombFullStep k s z sc r alg a st)
+
+-- | Each full System T reduction maps to a conversion of the translations.
+tToCombFullSteps ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTerm) ->
+    FullTSteps a b ->
+    CombConv (tToComb k s z sc r a) (tToComb k s z sc r b)
+tToCombFullSteps _ _ _ _ _ _ _ StarRefl = CCRefl
+tToCombFullSteps k s z sc r alg a (StarStep st rest) = case fullStepTarget a st of
+    Reveal a' Refl -> combConvTrans (tToCombFullStep k s z sc r alg a st) (tToCombFullSteps k s z sc r alg a' rest)
+
+-- | Recover the retained right endpoint of a full System T reduction.
+fullStepsTarget :: forall {b :: TTerm}. foreach (a :: TTerm) -> FullTSteps a b -> Inspect b
+fullStepsTarget a StarRefl = Reveal a Refl
+fullStepsTarget a (StarStep st rest) = case fullStepTarget a st of
+    Reveal a' Refl -> fullStepsTarget a' rest
+
+{- | The translation of a System T term that evaluates to the numeral @n@
+converts to the numeral @n@ of the algebra. Thus the numeral that
+'realizeSysT' gives at 'TNat' is the value of the term.
+-}
+realizedNumeral ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (t :: TTerm) ->
+    IsNumeral t n ->
+    CombConv (tToComb k s z sc r t) (numeralC z sc n)
+realizedNumeral k s z sc r alg t (NumZero st) = tToCombFullSteps k s z sc r alg t (whnfStepsToFullSteps st)
+realizedNumeral k s z sc r alg t (NumSucc st rest) = case fullStepsTarget t (whnfStepsToFullSteps st) of
+    Reveal y Refl -> case y of
+        TApp _ m ->
+            combConvTrans
+                (tToCombFullSteps k s z sc r alg t (whnfStepsToFullSteps st))
+                (caAppR (staComb alg) sc (realizedNumeral k s z sc r alg m rest))

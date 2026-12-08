@@ -28,17 +28,19 @@ import DHCore.Dep.Comb.Realizability (
     compiledRealizes,
     numeralC (..),
     realizeSysT,
+    realizedNumeral,
     realizesConv,
     recMhs (..),
     skSysT,
     tToComb (..),
  )
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..))
-import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
-import DHCore.Dep.Hilbert.SystemT (tAddTyped)
+import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..), natToTTerm (..))
+import DHCore.Dep.Hilbert.SystemT (HaltsNat (..), HasSysT (..), natToTTermTyped, tAddTyped)
 import DHCore.Dep.Hilbert.SystemTCompile (compileSystemTExt, recognizeClosedSystemTExt)
+import DHCore.Dep.Hilbert.SystemTCompileCore (sysTNormalizes)
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (descToTTy (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (TCon, TMultMany, TTm))
 import qualified DHCore.Dep.Syntax as S
 import Data.Kind (Type)
@@ -146,6 +148,46 @@ testSkAddRealizer =
         [Succ (Succ Zero), Succ (Succ (Succ Zero))]
         == Just 5
 
+-- | The number of steps of a conversion.
+convLen :: CombConv a b -> Int
+convLen CCRefl = 0
+convLen (CCFwd _ _ rest) = 1 + convLen rest
+convLen (CCBwd _ _ rest) = 1 + convLen rest
+
+{- | Evaluate a closed System T term of type 'TNat' and convert its @{S, K}@
+image to the numeral of its value ('realizedNumeral').
+-}
+realizedValue :: foreach (t :: TTerm) -> HasSysT t TNat -> Maybe Int
+realizedValue t ht = case sysTNormalizes t ht of
+    MkHaltsNat (Is n) num ->
+        if convLen (realizedNumeral (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) skSysT t num) > 0
+            then Just (natToInt n)
+            else Nothing
+
+-- | The @{S, K}@ image of the System T term @add 2 3@ converts to the numeral 5.
+testRealizedNumeralAdd :: Bool
+testRealizedNumeralAdd =
+    realizedValue
+        ( TApp
+            ( TApp
+                ( TApp
+                    ( TApp
+                        (TApp (TApp TS (TApp (TApp (TApp (TApp TS (TApp TK TS)) TK) (TApp (TApp TS (TApp TK TS)) TK)) TS)) (TApp TK TK))
+                        TRec
+                    )
+                    (TApp TK TSucc)
+                )
+                (natToTTerm (Succ (Succ Zero)))
+            )
+            (natToTTerm (Succ (Succ (Succ Zero))))
+        )
+        ( HTApp
+            (Is TNat)
+            (HTApp (Is TNat) tAddTyped (natToTTermTyped (Succ (Succ Zero))))
+            (natToTTermTyped (Succ (Succ (Succ Zero))))
+        )
+        == Just 5
+
 -- | Signature with one declaration: @data Nat = Z | S Nat@.
 natSigR :: Sig
 natSigR = [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]]
@@ -221,4 +263,5 @@ realizabilityTests =
     , ("13c-2 {S, K} realizer of System T addition maps 2 and 3 to 5", testSkAddRealizer)
     , ("13c-2 compiled Core plus 2 3: the {S, K} image realizes 5", testCompiledPlusClosed)
     , ("13c-2 compiled Core plus: the {S, K} image realizes Nat -> Nat -> Nat (2 + 3 = 5)", testCompiledPlusFunction)
+    , ("13c-2 FullTStep link: the {S, K} image of System T add 2 3 converts to the numeral 5", testRealizedNumeralAdd)
     ]
