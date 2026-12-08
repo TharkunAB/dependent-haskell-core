@@ -715,7 +715,7 @@ slotSizePolarity x (SEqR (MkEqn l r) : slots) =
     joinPol (invarIfUsed (joinPol (tySizePolarity x l) (tySizePolarity x r))) (slotSizePolarity (Succ x) slots)
 slotSizePolarity x (SPrimField _ : slots) = slotSizePolarity x slots
 slotSizePolarity x (SSizeOrd _ _ l r : slots) =
-    joinPol (joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)) (slotSizePolarity x slots)
+    joinPol (joinPol (flipPol (tySizePolarity x l)) (tySizePolarity x r)) (slotSizePolarity (Succ x) slots)
 slotSizePolarity x (SField _ f : slots) =
     joinPol (tySizePolarity x f) (slotSizePolarity (Succ x) slots)
 

@@ -1405,6 +1405,20 @@ four ingredients, also tracked in `GOALS.md`:
      `copyTreeNeedNorm`) and five necessity counterexamples. Connecting the
      fork's `%L`/`%P` Core modality and wired-in `GHC.Size` importer follows
      once `system-de` and `sized-types` merge into GHC.
+   - **Slice 10c Phase 1 (implemented, Merge #25 — elevated `-XLogicalTypes` &
+     `-XSizedTypes` in Dependent Core):** Elevates static `TermMode` (`%L`/`%P`)
+     with strict coercion invariance (`ApartArrMode`/`ApartAllMode`/`ApartPiMode`)
+     and `DHCore.Dep.Logical.ModeCheck` (`ModeOk` -> `SystemTCompileSN`), plus
+     GHC's `Size`/`ExtSize` types, `MkCoDecl`, `SSizeOrd`, `SizeOrdEv` (27 rules),
+     `SizeSubEv` (`SubRefl`/`SubTrans`/`SubFun`/`SubDelay`), `TDelayed`/`EDelay`/
+     `EForce`/`ECoerceSize`, `DHCore.Dep.Sized.CoreBridge` (`NatInf` soundness +
+     `declSizeVariances`), `.ohs` v10 (reserving wire tags for Phase 2), and
+     `DepImport` translation (failing closed on Phase-2 `sizeSubCov#`/
+     `sizeSubContra#`/`closeCo#`).
+   - **Slice 10c Phase 2 (strict extension, Merge #25b):** Add polarized
+     `Slot`-telescope variance casting (`SizeSubCov`/`SizeSubContra`/`ECloseCo`)
+     filling the reserved `.ohs` v10 wire tags, plus `.dhs` surface syntax for
+     `%L` and `Size`.
 
 ## Slice 11: Alignment with Pico and the fork
 

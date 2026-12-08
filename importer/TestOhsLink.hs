@@ -42,6 +42,10 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeOrdEv (..),
+    SizeOrdRel (..),
+    SizeSort (..),
+    SizeSubEv (..),
     SlotTag (..),
     SubMultCo (..),
     TermMode (..),
@@ -940,7 +944,82 @@ testOldFormat = do
     v9Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v9Dhs))) "v9 parseSurfaceFileBytes"
     v9FromDhs <- expectRight (surfaceFileToOhs "V9Nodes" "" v9Parsed) "v9 surfaceFileToOhs"
     _ <- expectRight (checkLinkedOhs True True False [] v9FromDhs) "v9 lossless .ohs <-> .dhs kernel check"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7/8 and round-trips v9 multiplicities/SubMultCo/CoMultMul/CoSelMult/CoSelMultR"
+    -- Roundtrip test for v10 nodes (TermMode ModeL, MkCoDecl, SSizeOrd, TSize/TExtSize,
+    -- TSize0/TSizeUp/TSizeMax/TSizeFin/TSizeInfty, TSizeLt/TSizeLe/TDelayed/TSizeArr,
+    -- ESizeOrdLam/EDelay/EForce/ECoerceSize/SubDelay).
+    let snatDecl =
+            MkDecl
+                [KTy TSize]
+                [ MkCon []
+                , MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n1))]
+                ]
+        coboxDecl = MkCoDecl [KTy TSize, KType] [MkCon [SField TMultMany (TVar n0)]]
+        tyLogId = TArr ModeL uFlag TMultMany TMatchability TMatchability
+        logIdExpr = ELam ModeL TMultMany TMatchability (EVar n0)
+        tySubDelay =
+            TAll
+                ModeP
+                uFlag
+                (KTy TSize)
+                ( TAll
+                    ModeP
+                    uFlag
+                    (KTy TSize)
+                    ( TSizeArr
+                        (TSizeLe SortSize (TVar n0) (TVar n1))
+                        ( TArr
+                            ModeP
+                            uFlag
+                            TMultMany
+                            (TDelayed SortSize (TVar n1) (TCon n0))
+                            (TDelayed SortSize (TVar n0) (TCon n0))
+                        )
+                    )
+                )
+        subDelayExpr =
+            ETLam
+                ModeP
+                (KTy TSize)
+                ( ETLam
+                    ModeP
+                    (KTy TSize)
+                    ( ESizeOrdLam
+                        (TSizeLe SortSize (TVar n0) (TVar n1))
+                        ( ELam
+                            ModeP
+                            TMultMany
+                            (TDelayed SortSize (TVar n2) (TCon n0))
+                            ( ECoerceSize
+                                (EVar n0)
+                                ( SubDelay
+                                    SortSize
+                                    (TVar (Succ n2))
+                                    (TVar n2)
+                                    (TCon n0)
+                                    (TCon n0)
+                                    (SOrdVar n1)
+                                    (SubRefl (TApp (TCon n0) (TVar n1)))
+                                )
+                            )
+                        )
+                    )
+                )
+    v10Mod <-
+        mkMod
+            "V10Nodes"
+            []
+            [ mkDef (DKTyCon "V10Nodes" "SNat" []) snatDecl
+            , mkDef (DKTyCon "V10Nodes" "CoBox" []) coboxDecl
+            ]
+            []
+            [ mkBind "V10Nodes" "logId" OhsVerified (Just tyLogId) (Just logIdExpr)
+            , mkBind "V10Nodes" "subDelay" OhsVerified (Just tySubDelay) (Just subDelayExpr)
+            ]
+    v10Rt <- expectRight (decodeOhs (encodeOhs v10Mod)) "v10 round-trip decode"
+    expect (v10Rt == v10Mod) "v10 round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v10Rt) "v10 kernel check"
+    expectLeftWith "Merge #25b" (renderOhsToDhs Nothing v10Rt) "v10 .dhs renderer must fail closed on %L/Size"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7/8/9 and round-trips v9 multiplicities + v10 TermMode/Size/CoDecl/SubDelay"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).

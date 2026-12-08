@@ -2361,3 +2361,38 @@ and Barker Iota.
   Higher-Order Polymorphic Language"*, POPL 2018.
 * Dependent GHC `CORE.md` (§3.1, §3.2, §6.4) and `GHC.Core.Lint`
   (`checkCaseLinearity`).
+
+## Elevated `-XLogicalTypes` and `-XSizedTypes` in Dependent Core (Merge #25)
+
+* **Static termination modes (`TermMode = ModeP | ModeL`):**
+  * Matches GHC `hiVersion 89` (`GHC.Types.Var.TerminationMode`): a static
+    2-constructor flag on `TArr`, `TAll`, `TPi`, `ELam`, `ELamR`, `ETLam`, and
+    their congruence coercions. Mode equality is strictly invariant across
+    `CoArr`, `CoAll`, `CoAllD`, `CoPi`, `CoPiD`, `RCoArr`, `RCoAll`, `RCoAllD`,
+    `RCoPi`, `RCoPiD`, and `SubMultCo`; `Complete.hs` separates `ModeL` and
+    `ModeP` via `termModeTag` (`ApartArrMode`, `ApartAllMode`, `ApartPiMode`),
+    ruling out any closed coercion equating `%L` and `%P`.
+  * `DHCore.Dep.Logical.ModeCheck` defines a 100%-total certified overlay
+    (`ModeOk`) over `HasType` that forbids `EFix` (`noFixInLogicalMode`) and
+    coinductive constructors (`noCoDeclInLogicalMode`) inside `ModeL` and
+    bridges directly into `DHCore.Dep.Hilbert.SystemTCompile`
+    (`logicalModeToSystemTSN` / `logicalModeExtToSystemTSN` -> `SNT`).
+* **Elevated sized types (`Size`/`ExtSize`, `Delayed`, `MkCoDecl`, `SizeOrdEv`, `SizeSubEv`):**
+  * Carries GHC's two-kind AVW17 size algebra (`TSize`, `TExtSize`, injective
+    `TSize0`/`TSizeUp`/`TSizeFin`/`TSizeInfty`, non-injective `TSizeMax`,
+    strictly bounded LHS `TSizeLt` blocking Agda `#1946` `Infty <# Infty`,
+    `TSizeLe`, `TSizeSub`, `TDelayed`, `TSizeArr`), coinductive declarations
+    (`MkCoDecl` via `LookupAlg`), zero-bit evidence (`SizeOrdEv` covering all
+    27 GHC ordering rules with no symmetry rule; `SizeSubEv` covering
+    `SubRefl`, `SubTrans`, `SubFun`, `SubDelay`), and `EDelay`/`EForce`/
+    `ECoerceSize`.
+  * `DHCore.Dep.Sized.CoreBridge` proves ordinal soundness (`sizeOrdSound`,
+    `checkSizeOrdSound`, `size0NotLtSize0`, `inftyNotLeFin`) into `dependent-math`'s
+    U7 `NatInf` and provides in-kernel `declSizeVariances` over `Sig`.
+  * `.ohs` bumps to format version 10 (rejecting v1/3/4/5/6/7/8/9) and
+    reserves three wire tags (`NSubCovReserved`, `NSubContraReserved`,
+    `NECloseCoReserved`) for Merge #25b (polarized `Slot`-telescope variance
+    casting `SizeSubCov`/`SizeSubContra`/`ECloseCo` plus `.dhs` surface syntax).
+  * `DHCore.DepImport` translates real GHC `-XLogicalTypes` and `-XSizedTypes`
+    Core (`DepLogicalMode.hs` 10/10, `DepSized.hs` 11/11) and fails closed on
+    Phase-2 `sizeSubCov#`, `sizeSubContra#`, and `closeCo#`.

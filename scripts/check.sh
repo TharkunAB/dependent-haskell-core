@@ -814,7 +814,72 @@ check_dep_linear() {
     echo "FAIL DepLinear.hs GHC-free .ohs v9 --check-linear at -O$ohs_lvl"
     exit 1
   fi
-  echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v9 + linear mutation rejection)"
+  echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v10 + linear mutation rejection)"
+}
+
+check_dep_logical_mode() {
+  local lvl out ohs_lvl ohs_dir ohs_file ohs_out
+  for lvl in $(ex_opts 0 1 2); do
+    out=$("$build_dir/dhcore-import-dep" "$ohs_libdir" "$build_dir/import-deplogicalmode-O$lvl" "$lvl" "$ROOT/importer/examples/DepLogicalMode.hs" both) || { echo "$out"; exit 1; }
+    if ! grep -q "^OK   idBoolLog :: .* %L " <<<"$out" ||
+       ! grep -q "^OK   applyLog :: .* %L " <<<"$out" ||
+       ! grep -q "^OK   useTagLog :: .* %L " <<<"$out" ||
+       ! grep -q "checked, 0 failed, 0 outside the subset$" <<<"$out" ||
+       ! grep -q "changed bindings rejected, 0 accepted, 0 not changed$" <<<"$out"; then
+      echo "$out"
+      echo "FAIL DepLogicalMode.hs at -O$lvl"
+      exit 1
+    fi
+  done
+  ohs_lvl=2
+  if [[ "$fast_mode" -eq 1 ]]; then ohs_lvl=0; fi
+  ohs_dir="$build_dir/ohs-deplogicalmode"
+  ohs_file="$ohs_dir/DepLogicalMode.ohs"
+  mkdir -p "$ohs_dir"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$ohs_dir" "$ohs_lvl" "$ROOT/importer/examples/DepLogicalMode.hs" "$ohs_file" >/dev/null
+  ohs_out=$("$build_dir/dhcore-check" "$ohs_file" both) || { echo "$ohs_out"; exit 1; }
+  if ! grep -q "checked, 0 failed, 0 outside the subset$" <<<"$ohs_out" ||
+     ! grep -q "changed bindings rejected, 0 accepted, 0 not changed$" <<<"$ohs_out"; then
+    echo "$ohs_out"
+    echo "FAIL DepLogicalMode.hs GHC-free .ohs v10 at -O$ohs_lvl"
+    exit 1
+  fi
+  echo "PASS DepLogicalMode.hs (%L/%P modes + GHC-free .ohs v10 + mutation rejection)"
+}
+
+check_dep_sized() {
+  local lvl out ohs_lvl ohs_dir ohs_file ohs_out
+  for lvl in $(ex_opts 0 1 2); do
+    out=$("$build_dir/dhcore-import-dep" "$ohs_libdir" "$build_dir/import-depsized-O$lvl" "$lvl" "$ROOT/importer/examples/DepSized.hs" both) || { echo "$out"; exit 1; }
+    if ! grep -q "^OK   singletonSList ::" <<<"$out" ||
+       ! grep -q "^OK   consESList ::" <<<"$out" ||
+       ! grep -q "^OK   unCoBox ::" <<<"$out" ||
+       ! grep -q "^OK   mkDelayedPoly ::" <<<"$out" ||
+       ! grep -q "^OK   forceDelayedPoly ::" <<<"$out" ||
+       ! grep -q "^OK   coerceDelayedSub ::" <<<"$out" ||
+       ! grep -q "SKIP widenSListPhase2.*Phase-2 sizeSubCov#" <<<"$out" ||
+       ! grep -q "11 checked, 0 failed, 1 outside the subset$" <<<"$out" ||
+       ! grep -q "changed bindings rejected, 0 accepted," <<<"$out"; then
+      echo "$out"
+      echo "FAIL DepSized.hs at -O$lvl"
+      exit 1
+    fi
+  done
+  ohs_lvl=2
+  if [[ "$fast_mode" -eq 1 ]]; then ohs_lvl=0; fi
+  ohs_dir="$build_dir/ohs-depsized"
+  ohs_file="$ohs_dir/DepSized.ohs"
+  mkdir -p "$ohs_dir"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$ohs_dir" "$ohs_lvl" "$ROOT/importer/examples/DepSized.hs" "$ohs_file" >/dev/null
+  ohs_out=$("$build_dir/dhcore-check" "$ohs_file" both) || { echo "$ohs_out"; exit 1; }
+  if ! grep -q "11 checked, 0 failed, 1 outside the subset$" <<<"$ohs_out" ||
+     ! grep -q "SKIP widenSListPhase2.*Phase-2 sizeSubCov#" <<<"$ohs_out" ||
+     ! grep -q "changed bindings rejected, 0 accepted," <<<"$ohs_out"; then
+    echo "$ohs_out"
+    echo "FAIL DepSized.hs GHC-free .ohs v10 at -O$ohs_lvl"
+    exit 1
+  fi
+  echo "PASS DepSized.hs (Size/ExtSize/CoDecl/Delayed/SubDelay + fail-closed Phase-2 sizeSubCov# + GHC-free .ohs v10)"
 }
 
 check_dep_function_witness() {
@@ -2847,6 +2912,8 @@ batch_add "DepReject" check_dep_reject
 batch_add "DepInstCo" check_dep_instco
 batch_add "DepExists" check_dep_exists
 batch_add "DepLinear" check_dep_linear
+batch_add "DepLogicalMode" check_dep_logical_mode
+batch_add "DepSized" check_dep_sized
 batch_add "DepFunctionWitness" check_dep_function_witness
 batch_add "DepObservedCase" check_dep_observed_case
 batch_add "DepExistsBoolCallback" check_dep_exists_bool_callback
