@@ -40,6 +40,8 @@ check RetainedReflGiven "GHC-05617" . -fno-code RetainedReflGiven.hs
 check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.hs
 check ListLitCert "GHC-83865" . -O1 -c ListLitCert.hs
 check DepMatchApp "GHC-62161" . -fno-code DepMatchApp.hs
+check RetainedQuantInFamilyArg "GHC-43582" . -fno-code RetainedQuantInFamilyArg.hs
+check TypeAppFunctionVarInType "GHC-20967" . -fno-code TypeAppFunctionVarInType.hs
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
 # The constructor variant and the standalone numeral must both typecheck.
 if ! (cd "$DIR/ClosedEvalNestedNumeral" && "$GHC" -package-env - \
