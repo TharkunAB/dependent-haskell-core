@@ -2206,12 +2206,18 @@ Rules for the whole slice:
    record is local, because the category classes of dependent-math let
    composition ignore the equivalence on arrows.
 2. **13c-2 Realizability and adequacy** (new
-   `DHCore.Dep.Comb.Realizability`). Predicates on combinator terms, the
-   implicative arrow (`r` realizes `A → B` when `r · a` realizes `B` for
-   each `a` that realizes `A`), the realizability of System T types, and
-   the link to `RedSN` (`DHCore.Dep.Hilbert.SystemTCompileSN`).
-   Acceptance: the `{S, K}` output of `compileSystemTToSK` realizes its
-   type.
+   `DHCore.Dep.Comb.Realizability`). Predicates on combinator terms that
+   are closed under `CombConv`, the implicative arrow (`r` realizes
+   `A → B` when `r · a` realizes `B` for each `a` that realizes `A`), and a
+   fundamental theorem from `HasSysT`. The realizers of System T's
+   constants are parameters (a record with the K, S and recursor laws up
+   to `CombConv`), with one instance in the MicroHs basis and one in the
+   `{S, K}` basis. Acceptance: the `{S, K}` image of the compiled System T
+   program of a `CompiledSysT` realizes its type, at every type. Also:
+   each `FullTStep` maps to a `CombConv` of the images. `RedSN` itself is
+   not an instance, because it is not closed under backward conversion.
+   **13c-2b** (decided after 13c-2): show that the literal output of
+   `compileSystemTToSK` is convertible to that image.
 3. **13c-3 Soundness of the logical fragment**. Acceptance: each closed
    `LogicalHasType` derivation that the System T compiler accepts has a
    realizer.
