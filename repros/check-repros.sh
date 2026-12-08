@@ -119,6 +119,8 @@ check ConstantInWrapperUnderMatch-Client "GHC-05617" ConstantInWrapperUnderMatch
   --make -O0 -dynamic-too Client.hs
 check ConstantInWrapperUnderMatch-Local "GHC-05617" ConstantInWrapperUnderMatch \
   -O0 -dynamic-too -c Local.hs
+check KripkeNonPositive "GHC-92841" KripkeNonPositive \
+  -O0 -fno-code -ddump-totality -Wnon-positive-datatypes KripkeNonPositive.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
