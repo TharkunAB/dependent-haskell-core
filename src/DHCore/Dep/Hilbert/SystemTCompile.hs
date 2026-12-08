@@ -30,8 +30,9 @@ inductive fragment witness:
 Every compiled closed term receives:
 
   1. A well-typed Gödel System T combinator derivation 'HasSysT' (compatible
-     with 'evalSysT' and fuel-free operational strong normalization
-     'sysTNormalizes').
+     with 'evalSysT', fuel-free weak-head numeral normalization
+     'sysTNormalizes', and full non-deterministic strong normalization 'SNT'
+     via 'sysTStronglyNormalizes' / 'compiledStronglyNormalizes').
   2. A machine-checked runtime adequacy proof 'RAdeq' linking erased Dependent
      Core evaluation ('eraseTerm', 'RStepsTo') to System T evaluation
      ('IsNumeral', 'TWhnfStepsTo').
@@ -42,9 +43,10 @@ Every compiled closed term receives:
 See Note [Two-layer System T fragment and soundness guards].
 -}
 module DHCore.Dep.Hilbert.SystemTCompile (
-    -- * Re-exports from syntax and core metatheory
+    -- * Re-exports from syntax, core metatheory, and strong normalization
     module DHCore.Dep.Hilbert.SystemTCompileSyntax,
     module DHCore.Dep.Hilbert.SystemTCompileCore,
+    module DHCore.Dep.Hilbert.SystemTCompileSN,
 
     -- * Certified System T signatures
     AllIndexKinds (..),
@@ -70,10 +72,14 @@ module DHCore.Dep.Hilbert.SystemTCompile (
     SystemTExtFragment (..),
     embedLayer1ToExt,
 
-    -- * Compiler, runtime adequacy, and verified end-to-end lowering
+    -- * Compiler, runtime adequacy, strong normalization, and verified end-to-end lowering
     CompiledSysT (..),
     compileSystemT,
     compileSystemTExt,
+    CompiledSN (..),
+    compiledStronglyNormalizes,
+    compileSystemTSN,
+    compileSystemTExtSN,
     CompiledNatResult (..),
     compiledHaltsNat,
     SystemTProbeResultWrapper (..),
@@ -127,6 +133,7 @@ import DHCore.Dep.Hilbert.SystemT (
     embedSystemTtoSK,
  )
 import DHCore.Dep.Hilbert.SystemTCompileCore
+import DHCore.Dep.Hilbert.SystemTCompileSN
 import DHCore.Dep.Hilbert.SystemTCompileSyntax
 import DHCore.Dep.Logical.Positivity (
     DeclBoundTy (..),
@@ -2965,6 +2972,40 @@ compileSystemTExt ::
     CompiledSysT sig e ty
 compileSystemTExt sig e ty _ (MkSystemTExtFragment rt _ _ desc MFCNil _ _ _ _ eq core) =
     compileClosedCore sig rt desc e ty eq core
+
+-- | Result of compiling a closed Dependent Core term with a full strong normalization witness ('SNT').
+type CompiledSN :: Sig -> Expr -> Ty -> Type
+data CompiledSN sig e ty where
+    MkCompiledSN ::
+        foreach (rt :: RoleTable) (desc :: SysTTyDesc) (tt :: TTerm) ->
+        descToSkel desc :~: skel0 sig rt ty ->
+        HasSysT tt (descToTTy desc) ->
+        RAdeq desc tt (eraseTerm e) ->
+        SNT tt ->
+        CompiledSN sig e ty
+
+-- | Derive full strong normalization ('SNT') for any compiled System T term (all types).
+compiledStronglyNormalizes :: CompiledSysT sig e ty -> CompiledSN sig e ty
+compiledStronglyNormalizes (MkCompiledSysT rt desc tt eq hSys ad) =
+    MkCompiledSN rt desc tt eq hSys ad (sysTStronglyNormalizes tt (descToTTy desc) hSys)
+
+-- | Compile a closed Layer-1 'LogicalHasType' derivation into System T with a full 'SNT' witness.
+compileSystemTSN ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalHasType sig [] L0 e ty ->
+    SystemTFragment sig [] e ty ->
+    CompiledSN sig e ty
+compileSystemTSN sig e ty h frag =
+    compiledStronglyNormalizes (compileSystemT sig e ty h frag)
+
+-- | Compile a closed Layer-2 'HasType' derivation into System T with a full 'SNT' witness.
+compileSystemTExtSN ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    HasType sig [] e ty ->
+    SystemTExtFragment sig [] e ty ->
+    CompiledSN sig e ty
+compileSystemTExtSN sig e ty h frag =
+    compiledStronglyNormalizes (compileSystemTExt sig e ty h frag)
 
 -- | Fuel-free operational numeral halt witness for any compiled System T term of type 'TNat'.
 type CompiledNatResult :: Sig -> Expr -> Ty -> Type
