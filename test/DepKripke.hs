@@ -1,0 +1,95 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Runtime and compile-time tests for the Slice 13b weakenings
+("DHCore.Dep.Logical.Wk").
+
+The compile-time checks are closed instances of the action and of the
+composition law. They are not proofs of the laws. The runtime checks
+compare 'wkVarAt' with logrel-mltt @wkVar@ and test the composition law on
+all small weakenings. See Note [Weakenings as one type] in
+"DHCore.Dep.Logical.Wk".
+-}
+module DepKripke (kripkeTests) where
+
+import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), wkTyAt (..), wkVarAt (..))
+import DHCore.Dep.Syntax (Ty (..))
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
+import GHC.List (List)
+import GHC.Tuple (Tuple2)
+
+-- | Instance: @lift (step id)@ keeps variable 0.
+liftStepVar0 :: wkVarAt (WkLift (WkStep WkId)) Zero Zero :~: Zero
+liftStepVar0 = Refl
+
+-- | Instance: @lift (step id)@ sends variable 1 to variable 2.
+liftStepVar1 :: wkVarAt (WkLift (WkStep WkId)) Zero (Succ Zero) :~: Succ (Succ Zero)
+liftStepVar1 = Refl
+
+-- | Instance of the identity law under a lift: @lift id@ does not change a type.
+liftIdTy :: wkTyAt (WkLift WkId) Zero (TVar (Succ Zero)) :~: TVar (Succ Zero)
+liftIdTy = Refl
+
+-- | Instance of 'compWk' in the Lift after Step case.
+compLiftStep :: compWk (WkLift (WkStep WkId)) (WkStep WkId) :~: WkStep (WkStep WkId)
+compLiftStep = Refl
+
+-- | Instance of the composition law in the Lift after Step case, on a type with a binder.
+compLiftStepTy ::
+    wkTyAt (compWk (WkLift (WkStep WkId)) (WkStep WkId)) Zero (TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))
+        :~: wkTyAt (WkLift (WkStep WkId)) Zero (wkTyAt (WkStep WkId) Zero (TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))))
+compLiftStepTy = Refl
+
+-- | logrel-mltt @wkVar@ (Definition/Untyped.agda), as a reference.
+refWkVar :: Wk -> Nat -> Nat
+refWkVar WkId x = x
+refWkVar (WkStep w) x = Succ (refWkVar w x)
+refWkVar (WkLift _) Zero = Zero
+refWkVar (WkLift w) (Succ x) = Succ (refWkVar w x)
+
+-- | All weakenings with at most @n@ constructors above 'WkId'.
+smallWks :: Nat -> List Wk
+smallWks Zero = [WkId]
+smallWks (Succ n) = WkId : concatMap (\w -> [WkStep w, WkLift w]) (smallWks n)
+
+-- | Sample variables and cutoffs @0..3@.
+smallNats :: List Nat
+smallNats = [Zero, Succ Zero, Succ (Succ Zero), Succ (Succ (Succ Zero))]
+
+-- | Sample types with free variables at and above a binder.
+sampleTys :: List Ty
+sampleTys =
+    [ TVar Zero
+    , TVar (Succ (Succ Zero))
+    , TCoArr (TVar Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero)))
+    ]
+
+-- | 'wkVarAt' at cutoff 0 agrees with logrel-mltt @wkVar@.
+testWkVarRef :: Bool
+testWkVarRef = and [wkVarAt w Zero x == refWkVar w x | w <- smallWks (Succ (Succ (Succ Zero))), x <- smallNats]
+
+-- | The composition law holds on all small weakenings, cutoffs and sample types.
+testWkCompSamples :: Bool
+testWkCompSamples =
+    and
+        [ wkTyAt (compWk w1 w2) c t == wkTyAt w1 c (wkTyAt w2 c t)
+        | w1 <- smallWks (Succ (Succ (Succ Zero)))
+        , w2 <- smallWks (Succ (Succ (Succ Zero)))
+        , c <- smallNats
+        , t <- sampleTys
+        ]
+
+-- | Force the compile-time instances.
+testInstances :: Bool
+testInstances = case (liftStepVar0, liftStepVar1, liftIdTy, compLiftStep, compLiftStepTy) of
+    (Refl, Refl, Refl, Refl, Refl) -> True
+
+-- | The Slice 13b weakening tests.
+kripkeTests :: List (Tuple2 String Bool)
+kripkeTests =
+    [ ("Wk: closed instances of the action and of compWk reduce in types", testInstances)
+    , ("Wk: wkVarAt at cutoff 0 agrees with logrel-mltt wkVar", testWkVarRef)
+    , ("Wk: composition law on all weakenings of depth <= 3, cutoffs 0..3", testWkCompSamples)
+    ]
