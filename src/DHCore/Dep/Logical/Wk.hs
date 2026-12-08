@@ -94,8 +94,8 @@ existing single-insert lemmas gives exactly the weakened index (decision 3).
 
 Reason: the existing single-insert lemmas ('lookupWk', 'kindWk', 'coWk',
 'rcoWk', and the logical lemmas in "DHCore.Dep.Logical.NbE") give the
-weakening of each judgment along a 'WkOk' by a fold. The fold has no case
-for a syntax constructor. logrel-mltt defines @wk@ by recursion on the term
+weakening of each judgment along a chain of 'Insert's by a fold
+(decisions 2 and 3). The fold has no case for a syntax constructor. logrel-mltt defines @wk@ by recursion on the term
 instead, and it proves weakening again for each judgment. For our syntax,
 with tens of constructors in each sort, that repeats "DHCore.Dep.Weaken".
 
@@ -136,11 +136,13 @@ Hand check of 'wkCompTy', by induction on @w1@, at each cutoff @c@:
 
   * @compWk WkId w2@ and @compWk (WkLift w1) WkId@: the two sides reduce to
     the same term.
-  * @compWk (WkStep w1) w2@ (Step then any): apply @shiftTy c@ to the
-    induction hypothesis at @c@. No shift law is necessary.
+  * @compWk (WkStep w1) w2@, for each @w2@: apply @shiftTy c@ to the
+    induction hypothesis at @c@. No shift law is necessary. This case
+    includes @compWk (WkStep w1) (WkLift w2)@, where the lift comes first.
   * @compWk (WkLift w1) (WkLift w2)@: the induction hypothesis at @Succ c@.
-  * @compWk (WkLift w1) (WkStep w2) = WkStep (compWk w1 w2)@ (Lift after
-    Step): the left side is @shiftTy c (wkTyAt (compWk w1 w2) c t)@, which
+  * @compWk (WkLift w1) (WkStep w2) = WkStep (compWk w1 w2)@, where the
+    step comes first: the left side is
+    @shiftTy c (wkTyAt (compWk w1 w2) c t)@, which
     the induction hypothesis at @c@ changes to
     @shiftTy c (wkTyAt w1 c (wkTyAt w2 c t))@. The right side is
     @wkTyAt w1 (Succ c) (shiftTy c (wkTyAt w2 c t))@. 'wkShiftTy' at
@@ -157,121 +159,135 @@ The same two lemmas hold for each sort, with the exchange law of that sort:
 ("DHCore.Dep.Context") and 'shiftVarShiftVarE' ("DHCore.Arith"). The
 composition law needs no substitution law.
 
-Decision 2: the typed relation is a chain of 'Insert's
------------------------------------------------------
-Planned:
+Decision 2: two typed relations, a public one and a chain for the folds
+----------------------------------------------------------------------
+Planned. The public relation is logrel-mltt @_∷_⊆_@ with its three
+constructors:
 
-  type WkOk :: Nat -> Wk -> List Entry -> List Entry -> Type
-  data WkOk c w g' g where
-      WkOkId :: WkOk c WkId g g
-      WkOkStep ::
-          foreach (g1 :: List Entry) ->
-          WkOk c w g1 g ->
-          Insert c en g1 g' ->
-          WkOk c (WkStep w) g' g
-      WkOkLift :: WkOk (Succ c) w g' g -> WkOk c (WkLift w) g' g
+  type WkOk :: Wk -> List Entry -> List Entry -> Type
+  data WkOk w g' g where
+      WkOkId :: WkOk WkId g g
+      WkOkStep :: foreach (en :: Entry) -> WkOk w g' g ->
+          WkOk (WkStep w) (en : g') g
+      WkOkLift :: WkOk w g' g ->
+          WkOk (WkLift w) (wkEntryAt w Zero en : g') (en : g)
 
-@WkOk c w g' g@ means: @g'@ is @g@ with @w@ applied below the top @c@
-entries. At @c = Zero@ it is logrel-mltt @w ∷ g' ⊆ g@. Each constructor
-follows one clause of the action: 'WkOkStep' is one 'Insert' at the cutoff
-after the inner weakening, and 'WkOkLift' raises the cutoff. 'WkOkStep'
-keeps @g1@, because each single-insert lemma takes its context as a
-@foreach@ argument.
+@WkOk w g' g@ is logrel-mltt @w ∷ g' ⊆ g@. 'WkOkStep' keeps the new entry,
+so that the target context is a function of the source context.
 
-The relation is on plain contexts, as @_∷_⊆_@ is. 'Insert' needs nothing
-about the new entry, so the weakening theorems need no well-formedness
-premise. A Kripke clause takes @LogicalWfCtx sig g'@ as a separate premise,
-as logrel-mltt takes @⊢ Δ@.
+The second relation is a chain of 'Insert's at a cutoff:
+
+  type WkChain :: Nat -> Wk -> List Entry -> List Entry -> Type
+  data WkChain c w g' g where
+      WkChainId :: WkChain c WkId g g
+      WkChainStep :: foreach (g1 :: List Entry) ->
+          WkChain c w g1 g -> Insert c en g1 g' -> WkChain c (WkStep w) g' g
+      WkChainLift :: WkChain (Succ c) w g' g -> WkChain c (WkLift w) g' g
+
+@WkChain c w g' g@ means: @g'@ is @g@ with @w@ applied below the top @c@
+entries. Each constructor follows one clause of the action: 'WkChainStep'
+is one 'Insert' at the cutoff after the inner weakening, and 'WkChainLift'
+raises the cutoff. 'WkChainStep' keeps @g1@, because each single-insert
+lemma takes its context as a @foreach@ argument.
+
+Both relations are on plain contexts, as @_∷_⊆_@ is. 'Insert' needs
+nothing about the new entry, so the weakening theorems need no
+well-formedness premise. A Kripke clause takes @LogicalWfCtx sig g'@ as a
+separate premise, as logrel-mltt takes @⊢ Δ@.
+
+Reason for two relations: composition is direct on 'WkOk' and difficult on
+'WkChain'. The folds are direct on 'WkChain' and difficult on 'WkOk'. On
+'WkChain', the composition case @compWk (WkLift w1) (WkStep w2)@ must move
+@w1@ (at cutoff @Succ c@) below an 'Insert' at @c@. Its induction goes
+through 'WkChainLift', which raises the cutoff of @w1@ and keeps the
+'Insert' at @c@, so the lemma needs two cutoffs and addition on 'Nat'. On
+'WkOk', the fold must weaken a derivation in @en : g@ into
+@wkEntryAt w Zero en : g'@. That is a weakening below one kept entry,
+which is a 'WkChain' at cutoff one. A conversion ('wkOkChain') joins the
+two relations.
 
 Planned structure lemmas:
 
-  wkOkLift :: foreach (en :: Entry) -> WkOk c w g' g ->
-      WkOk (Succ c) w (wkEntryAt w c en : g') (en : g)
-  insertExchange :: foreach (c :: Nat) (g :: List Entry) ->
-      Insert c e g g1 -> Insert (Succ c) b g1 g2 -> InsertSwap c e b g g2
-  data InsertSwap c e b g g2 where
-      InsertSwap :: foreach (g3 :: List Entry) ->
-          Insert c b g g3 -> Insert c (shiftEntry Zero e) g3 g2 ->
-          InsertSwap c e b g g2
-  wkOkInsert :: foreach (c :: Nat) ->
-      WkOk (Succ c) w g2 g1 -> Insert c en g g1 -> WkOkInsert c w en g g2
-  data WkOkInsert c w en g g2 where
-      WkOkInsert :: foreach (g3 :: List Entry) ->
-          WkOk c w g3 g -> Insert c (wkEntryAt w Zero en) g3 g2 ->
-          WkOkInsert c w en g g2
-  compWkOk :: foreach (c :: Nat) ->
-      WkOk c w1 g2 g1 -> WkOk c w2 g1 g -> WkOk c (compWk w1 w2) g2 g
+  wkChainLift :: foreach (c :: Nat) (w :: Wk) (en :: Entry) ->
+      WkChain c w g' g ->
+      WkChain (Succ c) w (wkEntryAt w c en : g') (en : g)
+  wkOkChain :: foreach (w :: Wk) (g :: List Entry) ->
+      WkOk w g' g -> WkChain Zero w g' g
+  compWkOk :: foreach (w1 :: Wk) (w2 :: Wk) (g :: List Entry) ->
+      WkOk w1 g2 g1 -> WkOk w2 g1 g -> WkOk (compWk w1 w2) g2 g
 
-logrel-mltt @lift@ (@lift w ∷ g' ∙ wk w A ⊆ g ∙ A@) is
-@WkOkLift (wkOkLift en wo)@, and @step id@ is @WkOkStep g WkOkId InsZ@.
+logrel-mltt @step id@ is @WkOkStep en WkOkId@, and @lift@ is 'WkOkLift'.
 
 Hand checks:
 
-  * 'wkOkLift', case 'WkOkStep': the result is 'InsS' of the inner
-    'Insert', because @shiftEntry c (wkEntryAt w c en)@ is
-    @wkEntryAt (WkStep w) c en@ by definition. Case 'WkOkLift': the
-    induction hypothesis at @Succ c@.
-  * 'insertExchange': inserting @e@ at @c@ and then @b@ at @Succ c@ (just
-    below @e@) gives the same context as inserting @b@ at @c@ and then
-    @shiftEntry Zero e@ at @c@. The entry @b@ does not mention @e@, because
-    'Insert' makes it relative to the entries below its position. Case
-    'InsZ': both orders give @shiftEntry Zero e : b : g@. Case 'InsS': the
-    entry above the cutoff becomes @shiftEntry (Succ c0) (shiftEntry c0 x)@
-    in one order and @shiftEntry c0 (shiftEntry c0 x)@ in the other.
-    'shiftShiftEntry' at @LE c0 c0@ makes them equal.
-  * 'wkOkInsert', by induction on the 'WkOk': case 'WkOkStep' uses the
-    induction hypothesis and then 'insertExchange'.
-  * 'compWkOk' follows the five clauses of 'compWk'. Only the Lift after
-    Step case is not direct: it uses 'wkOkInsert'.
-
-The entry in 'WkOkInsert' is @wkEntryAt w Zero en@ and not
-@wkEntryAt w c en@: the entry at position @c@ is relative to the entries
-below it, and the weakening applies to those entries at cutoff 'Zero'.
+  * 'wkChainLift', case 'WkChainId': @wkEntryAt WkId c en@ is @en@. Case
+    'WkChainStep' @g1 wo ins@: the result is
+    @WkChainStep (wkEntryAt w c en : g1) (wkChainLift c w en wo) (InsS ins)@,
+    because @shiftEntry c (wkEntryAt w c en)@ is
+    @wkEntryAt (WkStep w) c en@ by definition. Case 'WkChainLift': the
+    induction hypothesis at @Succ c@, because
+    @wkEntryAt (WkLift w) c en@ is @wkEntryAt w (Succ c) en@.
+  * 'wkOkChain', case 'WkOkStep': @WkChainStep g'' (wkOkChain wo) InsZ@,
+    where @g''@ is the target of the inner relation (computed from @g@).
+    Case 'WkOkLift': @WkChainLift (wkChainLift Zero w en (wkOkChain wo))@,
+    with @en@ the head of @g@.
+  * 'compWkOk' follows the five clauses of 'compWk'. The cases
+    @(WkStep w1, w2)@, @(WkLift w1, WkId)@ and @(WkLift w1, WkStep w2)@
+    are direct: the last one is @WkOkStep (compWkOk wo1 wo2)@, because the
+    new entry @wkEntryAt w1 Zero en@ is the head of @g2@. The case
+    @(WkLift w1, WkLift w2)@ gives the head
+    @wkEntryAt w1 Zero (wkEntryAt w2 Zero en)@, and 'wkCompEntry' at
+    cutoff 'Zero' changes it to @wkEntryAt (compWk w1 w2) Zero en@. This
+    is logrel-mltt @_•ₜ_@, which uses @wk-comp@ in the same case.
 
 Decision 3: typed weakening is a fold of the single-insert lemmas
 ----------------------------------------------------------------
 For a judgment @J@ with a single-insert lemma
 @jWk :: ... -> Insert c en g g' -> J g x -> J g' (shift c x)@:
 
-  jWkOk c (WkStep w) x (WkOkStep g1 wo ins) d =
-      jWk c g1 (wkAt w c x) ins (jWkOk c w x wo d)
-  jWkOk c (WkLift w) x (WkOkLift wo) d = jWkOk (Succ c) w x wo d
-  jWkOk _ WkId _ WkOkId d = d
+  jWkChain c (WkStep w) x (WkChainStep g1 wo ins) d =
+      jWk c g1 (wkAt w c x) ins (jWkChain c w x wo d)
+  jWkChain c (WkLift w) x (WkChainLift wo) d = jWkChain (Succ c) w x wo d
+  jWkChain _ WkId _ WkChainId d = d
 
-Planned signatures (each one with @foreach (sig :: Sig) (c :: Nat)
+The public form is @jWkOk w g x wo d = jWkChain Zero w x (wkOkChain w g wo) d@.
+
+Planned signatures. Each one has @foreach (sig :: Sig) (c :: Nat)
 (w :: Wk)@ and the retained syntax of the judgment, then
-@WkOk c w g' g ->@):
+@WkChain c w g' g ->@. Each one has a public form at cutoff 'Zero' along
+'WkOk'.
 
-  * lookupWkOk: @LookupEntry g x e -> LookupEntry g' (wkVarAt w c x)
+  * lookupWkChain: @LookupEntry g x e -> LookupEntry g' (wkVarAt w c x)
     (wkEntryAt w c e)@, after 'lookupWk' ("DHCore.Dep.Context").
-  * wfKindWkOk: @WfKind sig g k -> WfKind sig g' (wkKindAt w c k)@, after
-    'wfKindWk'.
-  * kindWkOk: @HasKind sig g t k -> HasKind sig g' (wkTyAt w c t)
+  * wfKindWkChain: @WfKind sig g k -> WfKind sig g' (wkKindAt w c k)@,
+    after 'wfKindWk'.
+  * kindWkChain: @HasKind sig g t k -> HasKind sig g' (wkTyAt w c t)
     (wkKindAt w c k)@, after 'kindWk'.
-  * coWkOk: @CoHas sig g co t1 t2 -> CoHas sig g' (wkCoAt w c co)
+  * coWkChain: @CoHas sig g co t1 t2 -> CoHas sig g' (wkCoAt w c co)
     (wkTyAt w c t1) (wkTyAt w c t2)@, after 'coWk'.
-  * rcoWkOk: the same for 'RCoHas' and 'wkRCoAt', after 'rcoWk'.
-  * logicalWfIdxWkOk: @LogicalWfIdxKind sig g k ->
+  * rcoWkChain: the same for 'RCoHas' and 'wkRCoAt', after 'rcoWk'.
+  * logicalWfIdxWkChain: @LogicalWfIdxKind sig g k ->
     LogicalWfIdxKind sig g' (wkKindAt w c k)@, after 'logicalWfIdxWk'.
-  * logicalKindWkOk: @LogicalKind sig g lvl t k ->
+  * logicalKindWkChain: @LogicalKind sig g lvl t k ->
     LogicalKind sig g' lvl (wkTyAt w c t) (wkKindAt w c k)@, after
     'logicalKindWk'.
-  * logicalKArgsWkOk: @LogicalKArgs sig g ts ks env ->
+  * logicalKArgsWkChain: @LogicalKArgs sig g ts ks env ->
     LogicalKArgs sig g' (wkTysAt w c ts) ks (wkTysAt w c env)@, after
     'logicalKArgsWk'.
-  * logicalRuntimeWkOk: @LogicalRuntimeType sig g lvl t ->
-    LogicalRuntimeType sig g' lvl (wkTyAt w c t)@, after 'logicalRuntimeWk'.
-  * logicalTyWkOk: @LogicalHasType sig g lvl e a ->
+  * logicalRuntimeWkChain: @LogicalRuntimeType sig g lvl t ->
+    LogicalRuntimeType sig g' lvl (wkTyAt w c t)@, after
+    'logicalRuntimeWk'.
+  * logicalTyWkChain: @LogicalHasType sig g lvl e a ->
     LogicalHasType sig g' lvl (wkEAt w c e) (wkTyAt w c a)@.
-  * logicalLitBranchesWkOk: @LogicalLitBranches sig g lvl ks es t ->
+  * logicalLitBranchesWkChain: @LogicalLitBranches sig g lvl ks es t ->
     LogicalLitBranches sig g' lvl ks (wkEsAt w c es) (wkTyAt w c t)@.
-  * logicalSlotsOkWkOk: @LogicalSlotsOk sig g slots xs kos es env ->
+  * logicalSlotsOkWkChain: @LogicalSlotsOk sig g slots xs kos es env ->
     LogicalSlotsOk sig g' slots (wkTysAt w c xs) (wkRArgsAt w c kos)
     (wkEsAt w c es) (wkArgsAt w c env)@.
-  * logicalAltsWkOk: @LogicalAltsOk sig g q alts cs ts r ->
+  * logicalAltsWkChain: @LogicalAltsOk sig g q alts cs ts r ->
     LogicalAltsOk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs
     (wkTysAt w c ts) (wkTyAt w c r)@.
-  * logicalAltsRWkOk: @LogicalAltsROk sig g q alts cs ts i d j r ->
+  * logicalAltsRWkChain: @LogicalAltsROk sig g q alts cs ts i d j r ->
     LogicalAltsROk sig g' (wkTyAt w c q) (wkEsAt w c alts) cs
     (wkTysAt w c ts) (wkTyAt w c i) d j (wkTyAt w c r)@.
 
@@ -286,10 +302,10 @@ are in "DHCore.Dep.Logical.NbE" and are not exported yet.
 
 What Slice 13b-3 needs from this module
 ---------------------------------------
-  * The Kripke clause quantifies over @w@, @g'@ and @WkOk Zero w g' g@,
-    with @LogicalWfCtx sig g'@. Escape (reification) uses
-    @WkOkStep g WkOkId InsZ@ and a fresh variable.
-  * Monotonicity of the relation uses 'compWkOk' and 'wkCompE' and
+  * The Kripke clause quantifies over @w@, @g'@ and @WkOk w g' g@, with
+    @LogicalWfCtx sig g'@. Escape (reification) uses
+    @WkOkStep en WkOkId@ and a fresh variable.
+  * Monotonicity of the relation uses 'compWkOk', 'wkCompE' and
     'wkCompTy': @wkEAt w' Zero (wkEAt w Zero f)@ is
     @wkEAt (compWk w' w) Zero f@.
   * Commutation lemmas for the forms that the relation inspects: 'EApp',
