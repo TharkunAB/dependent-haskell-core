@@ -146,8 +146,13 @@ module DepStatic (
     depSizedLinearNeedCompose,
     depSystemDELinearNeedCompose,
     depSysTNormalizesRec (..),
+    depSysTStronglyNormalizesRec (..),
+    depOpenSysTStronglyNormalizes (..),
+    depWhnfToFullSteps (..),
     depCompileSystemTType (..),
+    depCompileSystemTSNType (..),
     depCompileSystemTExtType (..),
+    depCompileSystemTExtSNType (..),
     depLFDagToLF,
     depLFDagBitsRoundTrip,
     depReflectLFDag,
@@ -270,17 +275,28 @@ import DHCore.Dep.Hilbert.LFReflect (
 import DHCore.Dep.Hilbert.LFSyntax (LFFam, LFSig)
 import DHCore.Dep.Hilbert.LinearBasis (PBetaStepsTo, iotaIotaUntypable, kappaCRed, rhoWRed, zetaBRed)
 import DHCore.Dep.Hilbert.Syntax (Form (..))
-import DHCore.Dep.Hilbert.SystemT (HaltsNat, HasSysT (..))
+import DHCore.Dep.Hilbert.SystemT (HaltsNat, HasSysT (..), TWhnfStep)
 import DHCore.Dep.Hilbert.SystemTCompile (
     CompiledIotaResult,
+    CompiledSN,
     CompiledSysT,
+    FullTSteps,
+    HasTOpen (..),
+    SNT,
+    SNTOpen,
     SystemTExtFragment,
     SystemTFragment,
+    TOpen (..),
     compileSystemT,
     compileSystemTExt,
+    compileSystemTExtSN,
     compileSystemTExtToIota,
+    compileSystemTSN,
     compileSystemTToIota,
+    openSysTStronglyNormalizes,
     sysTNormalizes,
+    sysTStronglyNormalizes,
+    whnfStepToFullSteps,
  )
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Linear (
@@ -2087,6 +2103,42 @@ depSysTNormalizesRec =
             (HTApp (Is BS.TNat) HTSucc HTZ)
         )
 
+-- | Compile-time type check of Girard-Urciuoli full strong normalization on a closed 'TRec' term.
+depSysTStronglyNormalizesRec ::
+    SNT (BS.TApp (BS.TApp (BS.TApp BS.TRec BS.TZ) (BS.TApp BS.TK BS.TSucc)) (BS.TApp BS.TSucc BS.TZ))
+depSysTStronglyNormalizesRec =
+    sysTStronglyNormalizes
+        (BS.TApp (BS.TApp (BS.TApp BS.TRec BS.TZ) (BS.TApp BS.TK BS.TSucc)) (BS.TApp BS.TSucc BS.TZ))
+        BS.TNat
+        ( HTApp
+            (Is BS.TNat)
+            ( HTApp
+                (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat)))
+                (HTApp (Is BS.TNat) (HTRec (Is BS.TNat)) HTZ)
+                (HTApp (Is (BS.TArr BS.TNat BS.TNat)) (HTK (Is (BS.TArr BS.TNat BS.TNat)) (Is BS.TNat)) HTSucc)
+            )
+            (HTApp (Is BS.TNat) HTSucc HTZ)
+        )
+
+-- | Compile-time type check of open combinator strong normalization under simultaneous substitution.
+depOpenSysTStronglyNormalizes ::
+    SNTOpen (TOApp (TOApp TOK (TOVar Zero)) TOZ)
+depOpenSysTStronglyNormalizes =
+    openSysTStronglyNormalizes
+        [BS.TNat]
+        (TOApp (TOApp TOK (TOVar Zero)) TOZ)
+        BS.TNat
+        ( HTOApp
+            (Is BS.TNat)
+            (Is BS.TNat)
+            (HTOApp (Is BS.TNat) (Is (BS.TArr BS.TNat BS.TNat)) (HTOK (Is BS.TNat) (Is BS.TNat)) (HTOVar (Is BS.TNat) LHere))
+            HTOZ
+        )
+
+-- | Compile-time type check of the weak-head to full reduction embedding.
+depWhnfToFullSteps :: TWhnfStep a b -> FullTSteps a b
+depWhnfToFullSteps = whnfStepToFullSteps
+
 -- | Compile-time type check of Layer-1 'compileSystemT' and 'compileSystemTToIota'.
 depCompileSystemTType ::
     foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
@@ -2096,6 +2148,14 @@ depCompileSystemTType ::
 depCompileSystemTType sig e ty dl frag =
     (compileSystemT sig e ty dl frag, compileSystemTToIota sig e ty dl frag)
 
+-- | Compile-time type check of Layer-1 'compileSystemTSN'.
+depCompileSystemTSNType ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    LogicalHasType sig [] L0 e ty ->
+    SystemTFragment sig [] e ty ->
+    CompiledSN sig e ty
+depCompileSystemTSNType = compileSystemTSN
+
 -- | Compile-time type check of Layer-2 'compileSystemTExt' and 'compileSystemTExtToIota'.
 depCompileSystemTExtType ::
     foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
@@ -2104,6 +2164,14 @@ depCompileSystemTExtType ::
     Tuple2 (CompiledSysT sig e ty) (Maybe (CompiledIotaResult sig e ty))
 depCompileSystemTExtType sig e ty dh frag =
     (compileSystemTExt sig e ty dh frag, compileSystemTExtToIota sig e ty dh frag)
+
+-- | Compile-time type check of Layer-2 'compileSystemTExtSN'.
+depCompileSystemTExtSNType ::
+    foreach (sig :: Sig) (e :: Expr) (ty :: Ty) ->
+    HasType sig [] e ty ->
+    SystemTExtFragment sig [] e ty ->
+    CompiledSN sig e ty
+depCompileSystemTExtSNType = compileSystemTExtSN
 
 -- | Logic-agnostic flat DAG LF soundness bridge into declarative 'HasLFType'.
 depLFDagToLF ::

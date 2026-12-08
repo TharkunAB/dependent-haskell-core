@@ -2189,12 +2189,14 @@ zero edits to the core kernel, `importer/DHCore/DepImport.hs`,
 ## Typed System T fragment compiler (Slice 12a)
 
 The additive modules `DHCore.Dep.Hilbert.SystemTCompileSyntax`,
-`DHCore.Dep.Hilbert.SystemTCompileCore`, and
+`DHCore.Dep.Hilbert.SystemTCompileCore`,
+`DHCore.Dep.Hilbert.SystemTCompileSN`, and
 `DHCore.Dep.Hilbert.SystemTCompile` implement a certified compiler from an
 explicitly characterized monomorphic fragment of Dependent Core into Gödel's
-System T (`DHCore.Dep.Hilbert.BetaSyntax.TTerm`), with fuel-free operational
-normalization, erased runtime adequacy, and verified lowering to Scott lambda,
-MicroHs, `{S, K}`, and Barker Iota.
+System T (`DHCore.Dep.Hilbert.BetaSyntax.TTerm`), with fuel-free weak-head
+numeral normalization, full non-deterministic strong normalization, erased
+runtime adequacy, and verified lowering to Scott lambda, MicroHs, `{S, K}`,
+and Barker Iota.
 
 ### Technical design summary
 
@@ -2225,7 +2227,7 @@ MicroHs, `{S, K}`, and Barker Iota.
 * **Wrapper-free binary Tait reducibility (`TRel`) and strictly positive
   `RAdeq`:**
   * `TRel` recurses structurally on `TTy` with no recursive wrapper datatype,
-    proving fuel-free operational strong normalization
+    proving fuel-free weak-head numeral normalization
     `sysTNormalizes :: HasSysT e TNat -> HaltsNat e` and sound open bracket
     abstraction (`tRelAbsTO`).
   * `RAdeq` recurses structurally on the finite descriptor `SysTTyDesc`. To
@@ -2233,6 +2235,34 @@ MicroHs, `{S, K}`, and Barker Iota.
     closed type family, `RAdeq (TDWrap d ord inner) u r` pairs a non-recursive
     `WrapVal` witness with `RAdeq inner u (unwrapR ord r)` using deterministic
     call-by-name `RTerm` unwrapping (`rAdeqUnwrapField`).
+* **Full strong normalization (`DHCore.Dep.Hilbert.SystemTCompileSN`):**
+  * `FullTStep` defines full non-deterministic one-step reduction for
+    combinatory System T (contracting `S`, `K`, `Rec-Zero`, and `Rec-Succ`
+    in both function and argument positions, including under `TSucc`, inside
+    discarded `TK` arguments, and inside all `TRec` arguments).
+    `whnfStepToFullSteps` and `whnfStepsToFullSteps` embed every `TWhnfStep`
+    reduction into `Star FullTStep`.
+  * `SNT t = Acc (Flip FullTStep) t` reuses `Acc` from
+    `Data.Relation.WellFounded.Dependent` and `Flip` from
+    `Data.Relation.Rewriting.Dependent`.
+  * `RedSN` is a wrapper-free Girard-Tait reducibility family over `TTy`,
+    with `NeutralT` classifying saturated combinator applications and
+    `crProps` constructing CR1, CR2, CR3, and a canonical inhabitant by one
+    structural recursion on `TTy`.
+  * Following Sebastián Urciuoli (2023), `redRec` avoids computing normal
+    forms of `n :: TNat`. Instead, `StepOrUnSucc` combines `FullTStep` with
+    syntactic `TSucc` peeling, and `snToAccSOU` lifts `SNT n` into
+    `Acc StepOrUnSucc n` by separating outer `Acc` recursion from inner
+    structural recursion on `TTerm` (`accSOUFromSteps`).
+  * `sysTStronglyNormalizes :: HasSysT t ty -> SNT t` proves strong
+    normalization for every closed System T term of any type.
+    `fundRedSNOpen` and `openSysTStronglyNormalizes` prove strong
+    normalization (`SNTOpen`) for open combinators (`HasTOpen`) via
+    simultaneous substitution (`substTO`).
+  * `DHCore.Dep.Hilbert.SystemTCompile` exposes `CompiledSN`,
+    `compiledStronglyNormalizes`, `compileSystemTSN` (Layer 1), and
+    `compileSystemTExtSN` (Layer 2) so every compiled term carries a full
+    `SNT` witness.
 * **Compact combinator code generation (`absTO`, `drop2ZTO`, `appZOpt`,
   `recStepOptTO`):**
   * Adding verified `K`-shortcuts and $\eta$-contraction via `dropZeroTO` to
@@ -2255,6 +2285,12 @@ MicroHs, `{S, K}`, and Barker Iota.
   I"*, Journal of Symbolic Logic 32(2):198-212, 1967 (reducibility method).
 * David A. Turner, *"Another Algorithm for Bracket Abstraction"*, Journal of
   Symbolic Logic 44(2):267-270, 1979 (optimized SK bracket abstraction).
+* Jean-Yves Girard, Yves Lafont, and Paul Taylor, *"Proofs and Types"*,
+  Chapter 7 (Strong Normalisation for System T), Cambridge University Press,
+  1989 (reducibility candidates CR1-CR3).
+* Sebastián Urciuoli, *"A Formal Proof of the Strong Normalization Theorem for
+  System T in Agda"*, LSFA 2022 / EPTCS 376, 2023, pp. 81-99,
+  arXiv:2303.13258 (constructive accessibility-based SN proof for System T).
 
 ## Slice 9f: Graded multiplicities, directed `SubMultCo`, and `TypedUsageOk` (2026-12-07)
 

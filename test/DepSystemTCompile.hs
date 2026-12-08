@@ -23,9 +23,11 @@ Tests cover:
   * Layer 2 ('recognizeClosedSystemTExt' / 'compileSystemTExt'): @double@,
     curried @DepPlus.plus@, nested primitive-recursive @mul@, and retained
     @ECaseR@ primitive recursion (@DepTag.deep@), verifying exact 'evalSysT',
-    fuel-free 'sysTNormalizes' / 'HaltsNat', erased 'RAdeq' ('RIsNumeral' /
-    'EnumAdeq' / 'WrapVal'), and full verified lowering to Scott lambda,
-    MicroHs, @{S, K}@, and Barker Iota.
+    fuel-free 'sysTNormalizes' / 'HaltsNat', full strong normalization ('SNT'
+    / 'SNTOpen' / 'compileSystemTSN' / 'compileSystemTExtSN' under 'FullTStep'
+    including non-WHNF interior redexes and 'whnfStepsToFullSteps' paths),
+    erased 'RAdeq' ('RIsNumeral' / 'EnumAdeq' / 'WrapVal'), and full verified
+    lowering to Scott lambda, MicroHs, @{S, K}@, and Barker Iota.
   * Fail-closed negative controls (both Layer 1 and Layer 2 return 'Nothing'):
     @Omega@ via negative newtype and negative datatype (no @Y_Tromp@),
     'efixInhabitsVoid', non-'Nat' 'EFix', Soundness Guard #1 cyclic wrappers,
@@ -41,8 +43,10 @@ import DHCore.Dep.Comb.Iota (IotaHeadStepsTo)
 import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (RStepsTo, eraseTerm (..))
 import DHCore.Dep.Hilbert.BetaSyntax (TTerm)
+import qualified DHCore.Dep.Hilbert.BetaSyntax as BS
 import DHCore.Dep.Hilbert.SystemT (
     HaltsNat (..),
+    HasSysT (..),
     IsNumeral (..),
     SystemTProbeResult (..),
     TWhnfStepsTo (..),
@@ -54,33 +58,49 @@ import DHCore.Dep.Hilbert.SystemTCompile (
     CompiledMhsResult (..),
     CompiledNatResult (..),
     CompiledSKResult (..),
+    CompiledSN (..),
     CompiledSysT (..),
     EnumAdeq (..),
+    FullTOpenStep (..),
+    FullTStep (..),
+    HasTOpen (..),
     MatchAdeq (..),
     NatAdeq (..),
     RAdeq,
     RIsNumeral (..),
     RecognizedLogicalSysT (..),
     RecognizedSysTSig (..),
+    SNT,
+    SNTOpen,
     SysTDeclDesc (..),
     SysTTyDesc (..),
     SystemTProbeResultWrapper (..),
+    TOpen (..),
     WrapVal (..),
     checkSysTSig,
     compileSystemT,
     compileSystemTExt,
+    compileSystemTExtSN,
     compileSystemTExtToIota,
+    compileSystemTSN,
     compileSystemTToIota,
     compileSystemTToLam,
     compileSystemTToMhs,
     compileSystemTToSK,
     compiledHaltsNat,
+    compiledStronglyNormalizes,
     embedLayer1ToExt,
     lookupDeclDesc,
+    openSysTStronglyNormalizes,
     recognizeClosedSystemT,
     recognizeClosedSystemTExt,
     recognizeLogicalSystemT,
+    snAppR,
+    snStep,
+    snSteps,
+    sysTStronglyNormalizes,
     unwrapR (..),
+    whnfStepsToFullSteps,
  )
 import DHCore.Dep.Logical (
     checkLogicalSig,
@@ -99,7 +119,7 @@ import DHCore.Dep.Logical (
     wfVoidSig,
  )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Is (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
@@ -113,7 +133,8 @@ import DHCore.Dep.Syntax (
     tConApp,
  )
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Relation.Rewriting.Dependent (Flip (..), Star (..))
+import Data.Relation.WellFounded.Dependent (Acc (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -167,6 +188,62 @@ combStepsLen (StarStep _ rest) = 1 + combStepsLen rest
 iotaStepsLen :: IotaHeadStepsTo a b -> Int
 iotaStepsLen StarRefl = 0
 iotaStepsLen (StarStep _ rest) = 1 + iotaStepsLen rest
+
+forceSNOpenStep :: SNTOpen a -> FullTOpenStep a b -> SNTOpen b
+forceSNOpenStep (Acc prev) st = prev (MkFlip st)
+
+forceNumeralSN :: SNT u -> IsNumeral u n -> Bool
+forceNumeralSN sn (NumZero st) = case snSteps sn (whnfStepsToFullSteps st) of
+    Acc _ -> True
+forceNumeralSN sn (NumSucc st rest) =
+    let snSuccTerm = snSteps sn (whnfStepsToFullSteps st)
+     in forceNumeralSN (snAppR snSuccTerm) rest
+
+checkCompiledLayer1SN :: Sig -> Expr -> Bool
+checkCompiledLayer1SN sig e = case checkClosed sig e of
+    Nothing -> False
+    Just (Checked ws ty dh) -> case recognizeClosedSystemT sig e ty ws dh of
+        Nothing -> False
+        Just (MkRecognizedLogicalSysT dl frag) ->
+            case compileSystemTSN sig e ty dl frag of
+                MkCompiledSN _ _ _ _ _ _ (Acc _) -> True
+
+checkCompiledLayer1NatSN :: Sig -> Expr -> Int -> Bool
+checkCompiledLayer1NatSN sig e wantN = case checkClosed sig e of
+    Nothing -> False
+    Just (Checked ws ty dh) -> case recognizeClosedSystemT sig e ty ws dh of
+        Nothing -> False
+        Just (MkRecognizedLogicalSysT dl frag) ->
+            let cs = compileSystemT sig e ty dl frag
+                snOk = case (compileSystemTSN sig e ty dl frag, compiledStronglyNormalizes cs) of
+                    (MkCompiledSN _ _ _ _ _ _ (Acc _), MkCompiledSN _ _ _ _ _ _ (Acc _)) -> True
+             in snOk && case compiledHaltsNat cs of
+                    Just (MkCompiledNatResult _ tt Refl hNat (MkHaltsNat (Is nHalt) numHalt) _) ->
+                        natToInt nHalt == wantN && forceNumeralSN (sysTStronglyNormalizes tt BS.TNat hNat) numHalt
+                    Nothing -> False
+
+checkCompiledLayer2SN :: Sig -> Expr -> Bool
+checkCompiledLayer2SN sig e = case checkClosed sig e of
+    Nothing -> False
+    Just (Checked ws ty dh) -> case recognizeClosedSystemTExt sig e ty ws dh of
+        Nothing -> False
+        Just extFrag ->
+            case compileSystemTExtSN sig e ty dh extFrag of
+                MkCompiledSN _ _ _ _ _ _ (Acc _) -> True
+
+checkCompiledLayer2NatSN :: Sig -> Expr -> Int -> Bool
+checkCompiledLayer2NatSN sig e wantN = case checkClosed sig e of
+    Nothing -> False
+    Just (Checked ws ty dh) -> case recognizeClosedSystemTExt sig e ty ws dh of
+        Nothing -> False
+        Just extFrag ->
+            let cs = compileSystemTExt sig e ty dh extFrag
+                snOk = case compileSystemTExtSN sig e ty dh extFrag of
+                    MkCompiledSN _ _ _ _ _ _ (Acc _) -> True
+             in snOk && case compiledHaltsNat cs of
+                    Just (MkCompiledNatResult _ tt Refl hNat (MkHaltsNat (Is nHalt) numHalt) _) ->
+                        natToInt nHalt == wantN && forceNumeralSN (sysTStronglyNormalizes tt BS.TNat hNat) numHalt
+                    Nothing -> False
 
 forceAdeqInner :: foreach (inner :: SysTTyDesc) (u :: TTerm) (r :: RTerm) -> Int -> RAdeq inner u r -> Bool
 forceAdeqInner (TDNat _) _ _ wantN (MkNatAdeq (Is nAd) numAd rNumAd) =
@@ -817,5 +894,173 @@ systemTCompileTests =
                 Just ls -> case recognizeLogicalSystemT sigRich (EApp (EApp retagE (natE 0)) (EApp tagE (natE 0))) ty (mkLogicalWfSig sigRich ws ls) dh of
                     Just _ -> True
                     Nothing -> False
+        )
+    ,
+        ( "Strong normalization (SNT): steps non-WHNF interior redexes under TSucc, in discarded TK arg, and inside all TRec args"
+        , let okUnderSucc =
+                case snStep
+                    ( sysTStronglyNormalizes
+                        (BS.TApp BS.TSucc (BS.TApp (BS.TApp BS.TK BS.TZ) (BS.TApp BS.TSucc BS.TZ)))
+                        BS.TNat
+                        ( HTApp
+                            (Is BS.TNat)
+                            HTSucc
+                            ( HTApp
+                                (Is BS.TNat)
+                                (HTApp (Is BS.TNat) (HTK (Is BS.TNat) (Is BS.TNat)) HTZ)
+                                (HTApp (Is BS.TNat) HTSucc HTZ)
+                            )
+                        )
+                    )
+                    (FTStepAppR FTStepK) of
+                    Acc _ -> True
+
+              okDisc =
+                case snStep
+                    ( snStep
+                        ( snStep
+                            ( snStep
+                                ( sysTStronglyNormalizes
+                                    (BS.TApp (BS.TApp BS.TK BS.TZ) (BS.TApp (BS.TApp (BS.TApp BS.TRec BS.TZ) (BS.TApp BS.TK BS.TSucc)) (BS.TApp BS.TSucc BS.TZ)))
+                                    BS.TNat
+                                    ( HTApp
+                                        (Is BS.TNat)
+                                        (HTApp (Is BS.TNat) (HTK (Is BS.TNat) (Is BS.TNat)) HTZ)
+                                        ( HTApp
+                                            (Is BS.TNat)
+                                            ( HTApp
+                                                (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat)))
+                                                (HTApp (Is BS.TNat) (HTRec (Is BS.TNat)) HTZ)
+                                                (HTApp (Is (BS.TArr BS.TNat BS.TNat)) (HTK (Is (BS.TArr BS.TNat BS.TNat)) (Is BS.TNat)) HTSucc)
+                                            )
+                                            (HTApp (Is BS.TNat) HTSucc HTZ)
+                                        )
+                                    )
+                                )
+                                (FTStepAppR FTStepRecS)
+                            )
+                            (FTStepAppR (FTStepAppL FTStepK))
+                        )
+                        (FTStepAppR (FTStepAppR FTStepRecZ))
+                    )
+                    FTStepK of
+                    Acc _ -> True
+
+              okRecInterior =
+                case snStep
+                    ( snStep
+                        ( snStep
+                            ( snStep
+                                ( snStep
+                                    ( snStep
+                                        ( sysTStronglyNormalizes
+                                            ( BS.TApp
+                                                ( BS.TApp
+                                                    (BS.TApp BS.TRec (BS.TApp (BS.TApp BS.TK BS.TZ) BS.TZ))
+                                                    (BS.TApp (BS.TApp BS.TK (BS.TApp BS.TK BS.TSucc)) BS.TZ)
+                                                )
+                                                (BS.TApp BS.TSucc (BS.TApp (BS.TApp BS.TK BS.TZ) BS.TZ))
+                                            )
+                                            BS.TNat
+                                            ( HTApp
+                                                (Is BS.TNat)
+                                                ( HTApp
+                                                    (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat)))
+                                                    ( HTApp
+                                                        (Is BS.TNat)
+                                                        (HTRec (Is BS.TNat))
+                                                        (HTApp (Is BS.TNat) (HTApp (Is BS.TNat) (HTK (Is BS.TNat) (Is BS.TNat)) HTZ) HTZ)
+                                                    )
+                                                    ( HTApp
+                                                        (Is BS.TNat)
+                                                        ( HTApp
+                                                            (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat)))
+                                                            (HTK (Is (BS.TArr BS.TNat (BS.TArr BS.TNat BS.TNat))) (Is BS.TNat))
+                                                            (HTApp (Is (BS.TArr BS.TNat BS.TNat)) (HTK (Is (BS.TArr BS.TNat BS.TNat)) (Is BS.TNat)) HTSucc)
+                                                        )
+                                                        HTZ
+                                                    )
+                                                )
+                                                ( HTApp
+                                                    (Is BS.TNat)
+                                                    HTSucc
+                                                    (HTApp (Is BS.TNat) (HTApp (Is BS.TNat) (HTK (Is BS.TNat) (Is BS.TNat)) HTZ) HTZ)
+                                                )
+                                            )
+                                        )
+                                        (FTStepAppL (FTStepAppL (FTStepAppR FTStepK)))
+                                    )
+                                    (FTStepAppL (FTStepAppR FTStepK))
+                                )
+                                (FTStepAppR (FTStepAppR FTStepK))
+                            )
+                            FTStepRecS
+                        )
+                        (FTStepAppL FTStepK)
+                    )
+                    (FTStepAppR FTStepRecZ) of
+                    Acc _ -> True
+           in okUnderSucc && okDisc && okRecInterior
+        )
+    ,
+        ( "Strong normalization (SNTOpen): open System T term with free variables steps along interior and outer full paths"
+        , let okInnerThenOuter =
+                case forceSNOpenStep
+                    ( forceSNOpenStep
+                        ( openSysTStronglyNormalizes
+                            [BS.TNat, BS.TNat]
+                            (TOApp (TOApp TOK (TOVar Zero)) (TOApp (TOApp TOK TOZ) (TOVar (Succ Zero))))
+                            BS.TNat
+                            ( HTOApp
+                                (Is BS.TNat)
+                                (Is BS.TNat)
+                                (HTOApp (Is BS.TNat) (Is (BS.TArr BS.TNat BS.TNat)) (HTOK (Is BS.TNat) (Is BS.TNat)) (HTOVar (Is BS.TNat) LHere))
+                                ( HTOApp
+                                    (Is BS.TNat)
+                                    (Is BS.TNat)
+                                    (HTOApp (Is BS.TNat) (Is (BS.TArr BS.TNat BS.TNat)) (HTOK (Is BS.TNat) (Is BS.TNat)) HTOZ)
+                                    (HTOVar (Is BS.TNat) (LThere LHere))
+                                )
+                            )
+                        )
+                        (FTOStepAppR FTOStepK)
+                    )
+                    FTOStepK of
+                    Acc _ -> True
+              okOuterDirect =
+                case forceSNOpenStep
+                    ( openSysTStronglyNormalizes
+                        [BS.TNat, BS.TNat]
+                        (TOApp (TOApp TOK (TOVar Zero)) (TOApp (TOApp TOK TOZ) (TOVar (Succ Zero))))
+                        BS.TNat
+                        ( HTOApp
+                            (Is BS.TNat)
+                            (Is BS.TNat)
+                            (HTOApp (Is BS.TNat) (Is (BS.TArr BS.TNat BS.TNat)) (HTOK (Is BS.TNat) (Is BS.TNat)) (HTOVar (Is BS.TNat) LHere))
+                            ( HTOApp
+                                (Is BS.TNat)
+                                (Is BS.TNat)
+                                (HTOApp (Is BS.TNat) (Is (BS.TArr BS.TNat BS.TNat)) (HTOK (Is BS.TNat) (Is BS.TNat)) HTOZ)
+                                (HTOVar (Is BS.TNat) (LThere LHere))
+                            )
+                        )
+                    )
+                    FTOStepK of
+                    Acc _ -> True
+           in okInnerThenOuter && okOuterDirect
+        )
+    ,
+        ( "Strong normalization (compileSystemTSN / compileSystemTExtSN): Layer 1 + Layer 2 functions and full whnfStepsToFullSteps paths"
+        , checkCompiledLayer1SN sigRich isZeroE
+            && checkCompiledLayer1SN sigRich tagE
+            && checkCompiledLayer1SN sigRich applyTwiceE
+            && checkCompiledLayer1NatSN sigRich tagTwoE 1
+            && checkCompiledLayer1NatSN sigRich twiceOneE 1
+            && checkCompiledLayer2SN sigRich doubleE
+            && checkCompiledLayer2SN sigRich plusE
+            && checkCompiledLayer2SN sigRich deepE
+            && checkCompiledLayer2NatSN sigRich (EApp doubleE (natE 2)) 4
+            && checkCompiledLayer2NatSN sigRich (EApp (EApp plusE (natE 2)) (natE 1)) 3
+            && checkCompiledLayer2NatSN sigRich (EApp deepE (natE 1)) 1
         )
     ]
