@@ -561,9 +561,10 @@ yet.
 The compiler translates a System T term @t@ to the lambda term
 @eraseTTermToLam t@ (Scott numerals), and then to the @{S, K}@ program
 @lowerToSK (compileOpt (eraseTTermToLam t))@. 'compileSystemTToSK' emits
-@lowerToSK (compileOpt (natToScottBoolLam t))@, which is the same program
-applied to two Scott booleans, at 'TNat' only. The bridge connects the
-program to the image of 'realizeSysT':
+@lowerToSK (compileOpt (natToScottBoolLam t))@, at 'TNat' only. The lambda
+term 'natToScottBoolLam' applies @eraseTTermToLam t@ to two arguments,
+@\a b. a@ and @\m a b. b@. The bridge connects the program to the image
+of 'realizeSysT':
 
   @CombConv (lowerToSK (compileOpt (eraseTTermToLam t))) (IMG t)@, with
   @IMG t = tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t@.
@@ -574,11 +575,13 @@ restriction to 'TNat' or to the probe.
 1. The compiled constants. 'compileOpt' maps the lambda form of each
    constant to a realizer of 'mhsSysT': 'TK' and 'TZ' to @K@, 'TS' to @S@,
    'TSucc' to @J@, and 'TRec' to 'recMhs' (@Y F@ with
-   @F = B (S' B P) (B (S S))@). 'compileOpen' gives the same terms, except
-   @B K (C I)@ for 'TSucc'. 'improveT' rewrites it to @J@ (@B K@ to @Z@,
-   @C I@ to @U@, @Z U@ to @J@). After 'lowerToSK' the two forms are equal,
-   because the passes replace @J@ by @Z U@, @Z@ by @B K@ and @U@ by @C I@.
-   Thus the instance with the compiled lambda constants is 'skSysT'.
+   @F = B (S' B P) (B (S S))@). Thus the instance with the compiled lambda
+   constants is 'skSysT'. Without 'improveT', 'compileOpen' gives
+   @B K (C I)@ for 'TSucc', and 'improveT' rewrites it to @J@ (@B K@ to
+   @Z@, @C I@ to @U@, @Z U@ to @J@). After 'lowerToSK', the five
+   'compileOpen' forms are equal to the five constants of 'skSysT'. For
+   'TSucc' this is so because the passes replace @J@ by @Z U@, @Z@ by
+   @B K@ and @U@ by @C I@.
 
 2. 'compileOpt' and application. 'compileOpen' maps @LApp a b@ to the
    'CApp' of the two parts. Each pass of 'lowerToSK' maps 'CApp' to 'CApp'.
@@ -607,8 +610,9 @@ restriction to 'TNat' or to the probe.
    The bridge does not use this form at each node. By induction on @t@,
    @lowerToSK (compileOpen (eraseTTermToLam t))@ is equal to @IMG t@: point
    1 gives the leaves, and the homomorphisms give 'TApp'. One use of c at
-   the root then gives the bridge. With the probe wrapper, the same root
-   step gives @IMG t@ applied to the two lowered Scott booleans.
+   the root then gives the bridge. For 'natToScottBoolLam', the same root
+   step gives a conversion to @IMG t@ applied to the lowered 'compileOpen'
+   forms of the two arguments.
 
 3. No reduction under a binder. Combinator terms have no binders. The
    recursor laws are head reductions at variable arguments ('recMhsStepsZ',
