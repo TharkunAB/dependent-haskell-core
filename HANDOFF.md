@@ -2,40 +2,38 @@
 
 ## Right now
 
-- **Status (2026-12-08 04:34):** `hiVersion 89` (`c3eae3df34`, GHC `10.1.20261206`, `../dependent-libraries@5b2231f`) is live (`./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / `#15450`, `0` regressions). `team/system-t-sn` (`d3c2aa3`, Urciuoli 2023 System T Strong Normalization) is merged & pushed. Now executing **Merge #23 (`team/pcc-superopt`)** as the **sole active branch** on live `hiVersion 89`.
-- **Active branch:** `team/pcc-superopt` (Priority #5 — rebasing onto `main`, adapting `Mult` patterns, running totality + full gate on live `c3eae3df34` / `hiVersion 89` to produce the warm `hiVersion 89` `_build/` cache).
+- **Status (2026-12-08 07:25):** **Merge #23 (`team/pcc-superopt`, `7ccf64c`, Priority #5 Proof-Carrying Superoptimization + `hiVersion 89` `RawWithheld` update)** is merged & pushed on live `f70e121ca1` (`hiVersion 89`, `218` modules `17,896/17,896` `0/0/0`, `1,119/1,119`, `366s` full gate, warm `hiVersion 89` `_build/` synced). Now executing **Merge #24 (`team/adopt-u1-u7`)** as the **sole active branch**.
+- **Active branch:** `team/adopt-u1-u7` (`U1`–`U7` Phase 1 + Phase 2: rebasing onto Merge #23, seeding warm `hiVersion 89` `_build/`, completing Phase 2 `Context` `NatTable` `CtxCache`, `Dep/Desc`/`Indexed/Desc` `U4`, `Sized` `ExtOrd -> NatInf`, totality + full gate).
 - **Exact remaining sequence (strictly one active branch at a time, push `origin/main` after each merge):**
-  1. Land & push **Merge #23** (`team/pcc-superopt`, Priority #5) on `hiVersion 89`, sync warm `_build/`.
-  2. Land & push **Merge #24** (`team/adopt-u1-u7`, `U1`–`U7` Phase 1 + Phase 2: rebase onto Merge #23, apply Phase 2 `Context`/`Desc`/`Sized`, totality + full gate on `hiVersion 89`).
-  3. Land & push **Merge #25** (**Elevate `-XLogicalTypes` (`%L`/`%P` `TerminationMode`) and `-XSizedTypes` (`Size`/`ExtSize`) into Dependent Core `Syntax.hs`, `.ohs`, and `DepImport.hs`**, unifying with `LogicalHasType`/`Sized`/`SystemDE` and reusing System T Strong Normalization `SystemTCompileSN`).
-  4. **Stop and hand the baton back cleanly** with **Priority #4** (`Linear` <-> `Substructural` + tiered `ζ`/`κ`/`ρ`/`ι` batches) and **Slice `9c`** (Form A `patternArgs`) next-up in this handoff.
+  1. Land & push **Merge #24** (`team/adopt-u1-u7`, `U1`–`U7` Phase 1 + Phase 2) on `f70e121ca1` (`hiVersion 89`).
+  2. Land & push **Merge #25** (**Elevate `-XLogicalTypes` (`%L`/`%P` `TerminationMode`) and `-XSizedTypes` (`Size`/`ExtSize`) into Dependent Core `Syntax.hs`, `.ohs`, and `DepImport.hs`**, unifying with `LogicalHasType`/`Sized`/`SystemDE` and reusing System T Strong Normalization `SystemTCompileSN`).
+  3. **Stop and hand the baton back cleanly** with **Priority #4** (`Linear` <-> `Substructural` + tiered `ζ`/`κ`/`ρ`/`ι` batches) and **Slice `9c`** (Form A `patternArgs`) next-up in this handoff.
 
 ## In flight (update this section at each integration)
 
-`origin/main` is at `d3c2aa3` (plus this handoff update):
+`origin/main` is at `7ccf64c` (plus this handoff update):
 
 - **Core & Slices landed on `main`:**
   - **Slice `9b` complete (`2ef0779`, `924bcfa`):** `KCo`, unified `CoAllD`/`RCoAllD`, `CoLam`/`CoCLam`/`CoFix`/`CoLet`/`CoAbsurd`, and `.ohs` v8 (`Surface/*` lossless `.ohs v8 <-> .dhs`).
   - **Slice `9f` Phases 1, 2a, and 2b (`47d4fd9`, `48ad72d`, `2b85207`):** standalone `DHCore.Dep.Linear.*` (`Mult`, `Usage`, `Preserve`, `CallByNeed`, `ScopedSelector`, `Consistency`), graded multiplicities across Dependent Core (`TMultiplicity`/`TMult*`/`EMult*`, non-symmetric `SubMultCo`/`ESubMult`, `LetIndexOk`, `DHCore.Dep.Linear.Bridge`, `.ohs` v9, lossless `.dhs` multiplicities, `DepImport` multiplicity + directed `SubMultProv` translation), `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` layered over `HasType`), `--check-linear`, `mutateLinear`, `importer/examples/DepLinear.hs` (45/45 at `-O0`/`-O1`/`-O2`), real `dependent-linear` verification (`114/0` at `-O0`, `87/0` at `-O2`, fail-closed `coerceSubMult`), lazy binder-shift proof transport in `Desc.hs`/`Indexed/Desc.hs`/`Syntax/DescLaws.hs`, and `hiVersion 88` `DepImport.hs` `trRetVis` compatibility.
   - **Slices `10a-1`, `10a-2`, and `10b` (`e0bd73f`, `99ff9d7`):** `DHCore.Dep.Logical.*`, `DHCore.Dep.Sized.*`, and `DHCore.Dep.SystemDE.*`, plus cross-subsystem call-by-need composition proofs with `DHCore.Dep.Linear`.
-  - **Performance & tooling (`3b37c3d`, `a42c51e`, `c1f2e94`, `3ed760d`, `ecc70d5`, `9441f01`, `9296a9f`):** `-O2` gate parallelization and warm `_build` seeding, 4-rule general cast fusion, importer and kernel fast paths (`FreshTyFlag`, direct `Eq`, `NatTable`, `evalFast`), live `../dependent-libraries` default with zero `DEPENDENT_*` overrides, and `Opt_EraseTotalProofs` disabled during zero-trust Core extraction.
-  - **Combinators, PCC, and proof-carrying certificates (`3e649ee`, `e027c2d`, `d319072`, `0403426`, `503ee30`, `c5f1527`, `39689e7`, `a90d56f`, `d3c2aa3`):**
+  - **Performance & tooling (`3b37c3d`, `a42c51e`, `c1f2e94`, `3ed760d`, `ecc70d5`, `9441f01`, `9296a9f`, `7ccf64c`):** `-O2` gate parallelization and warm `_build` seeding, 4-rule general cast fusion, importer and kernel fast paths (`FreshTyFlag`, direct `Eq`, `NatTable`, `evalFast`), live `../dependent-libraries` default with zero `DEPENDENT_*` overrides, `Opt_EraseTotalProofs` disabled during zero-trust Core extraction, and `RawWithheld` updated for `hiVersion 89`'s CSE withholding barrier.
+  - **Combinators, PCC, and proof-carrying certificates (`3e649ee`, `e027c2d`, `d319072`, `0403426`, `503ee30`, `c5f1527`, `39689e7`, `a90d56f`, `d3c2aa3`, `18a4ccc..7544a46`):**
     - Substructural Hilbert bases `ζ / κ / ρ / ι`, BLC, self-evaluating identity-framed binary bitstreams (`I_basis payload`), and standalone `scripts/render-htree.hs` SVG renderer.
     - Verified WHNF-preserving substructural abstraction (`DHCore.Dep.Hilbert.Substructural{Syntax,}`) wired live into `BLC.hs` (`containsYTromp` deleted).
     - Typed System T fragment compiler (`DHCore.Dep.Hilbert.SystemTCompile{Syntax,Core,SN,}`) wired live into `dhcore-comb --cert=system-t` (`10/10` `DepTag.ohs` verified, negative controls fail closed) with full **Strong Normalization** (`SNT = Acc (Flip FullTStep)`, `SNTOpen`, `sysTStronglyNormalizes`, `compileSystemTSN`/`compileSystemTExtSN`) following Sebastián Urciuoli (2023, EPTCS 376 / arXiv:2303.13258).
     - Flat DAG LF checker (`DHCore.Dep.Hilbert.LFDag{Syntax,}`) and linear single-pass reflection theorem (`DHCore.Dep.Hilbert.LFReflect*`) wired into `--cert=lf`.
     - Self-bootstrapping unmodified `checkLFDag` compiled to `.blc` (`1,992 B` verified / `858 B` host), `.iota` (rendered to valid H-tree SVG), and `.comb`, executed live in `evalBLC` and external MicroHs `eval.c` on Hilbert, Core `id`, and real `DepTag.isZero` (`90 ms` valid, `70 ms` tamper).
+    - **Priority #5 Proof-Carrying Superoptimization (`DHCore.Dep.Superopt.{Syntax,Core,Lower}`, `Superopt`, orthogonal `dhcore-comb --superopt`, `18a4ccc..7544a46`):** GADT dead-branch pruning, contextual/phantom-rebox/case-of-case specialization, termination-guarded proof erasure (`keepBottomDiverges`/`efixReflDiverges` counterexamples), typed `ECaseR -> RCase` stripping, monotonic `hoistCommonL`, and `--superopt --cert=lf` reflection — shrinking verified `checkLFDag.blc` **`1,992 B -> 1,205 B` (`-39.5%`)** (`checkLFDagBits.blc` `2,188 B -> 1,346 B`, `DepTag.keep` `ι` `721 -> 125 b` `-82.7%`, live `evalBLC` + MicroHs `eval.c` PASS).
 - **Branch-only research snapshot:** `origin/team/hilbert-cert` (`68c5e0b`, Track 2 Busy Beaver) stays branch-only.
 
 Active branches and next work, in planned merge order on `hiVersion 89`:
 
-1. **Proof-carrying superoptimization (`team/pcc-superopt`, Priority #5 — ACTIVE NOW):**
-   Strictly additive `DHCore.Dep.Superopt.{Syntax,Core,Lower}` + `Superopt` + orthogonal `dhcore-comb --superopt` flag (GADT dead-branch pruning, contextual/phantom-rebox/case-of-case specialization, termination-guarded proof erasure with explicit in-kernel `keepBottomDiverges`/`efixReflDiverges` counterexamples, typed `ECaseR -> RCase` stripping, monotonic `hoistCommonL`, and `--superopt --cert=lf` reflection). Rebasing onto `main` + `c3eae3df34` (`hiVersion 89`) now.
-2. **Upstream `dependent-libraries` `U1`–`U7` adoption (`team/adopt-u1-u7` — NEXT):**
-   Phase 1 (`004a8b2..e4d60f1`, 26 disjoint files) verified green; next to rebase onto Merge #23, apply Phase 2 (`Context` `NatTable` `CtxCache`, `Dep/Desc` & `Indexed/Desc` `U4`, `Sized` `ExtOrd -> NatInf`), and gate on `hiVersion 89`.
-3. **Elevate `-XLogicalTypes` + `-XSizedTypes` into Dependent Core (`Merge #25` — AFTER #24):**
+1. **Upstream `dependent-libraries` `U1`–`U7` adoption (`team/adopt-u1-u7` — ACTIVE NOW, Merge #24):**
+   Phase 1 (`004a8b2..e4d60f1`, 26 disjoint files) verified green; rebasing onto Merge #23, seeding warm `hiVersion 89` `_build/`, completing Phase 2 (`Context` `NatTable` `CtxCache`, `Dep/Desc` & `Indexed/Desc` `U4`, `Sized` `ExtOrd -> NatInf`), and gating on `f70e121ca1` (`hiVersion 89`).
+2. **Elevate `-XLogicalTypes` + `-XSizedTypes` into Dependent Core (`Merge #25` — NEXT AFTER #24):**
    Elevate `%L`/`%P` `TerminationMode` and `Size`/`ExtSize` into Dependent Core `Syntax.hs`, `.ohs`, and `DepImport.hs`, unifying with `LogicalHasType`/`Sized`/`SystemDE` and reusing System T Strong Normalization (`SystemTCompileSN`).
-4. **Queued for next session (after Merge #25 & baton return):**
+3. **Queued for next session (after Merge #25 & baton return):**
    - **Priority #4:** Certify `Substructural` classification against `DHCore.Dep.Linear` plus tiered `ζ / κ / ρ / ι` supercombinator batch decomposition with `Linear` boundary-ownership (`Mult = One`) certificates.
    - **Slice `9c`:** Form A `patternArgs` type families (next exclusive `Syntax.hs` baton).
    - **Simplification & perf cleanups:** Split `importer/DHCore/DepImport.hs` + `wave1` scheduling (`R1`), resolve 10 public facade export collisions (`R4`), and deduplicate `Sized/NbE` & `SystemDE/Typing` (`R6`).
@@ -44,9 +42,9 @@ Active branches and next work, in planned merge order on `hiVersion 89`:
 
 ## Current checkpoint
 
-- **Compiler:** Live promoted compiler is `c3eae3df34` (GHC `10.1.20261206`, `hiVersion 89` — unified `SizeSummary`, `%L` totality synergy, Tier-A fixes, zero `dhcore` importer changes required; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions).
+- **Compiler:** Live promoted compiler is `f70e121ca1` (`.hi`-free atop `c3eae3df34`, GHC `10.1.20261206`, `hiVersion 89` — unified `SizeSummary`, `%L` totality synergy, `Walk.hs`/`SizeSummary.hs` partial-app fix, and `CoreTidy` `LogicalCheckCache` memoization; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions).
 - **Sibling libraries:** `../dependent-libraries` at `5b2231f` (`dependent-base-0.1.4.0`, `dependent-math-0.4.0.1`, `dependent-containers-0.5.0.1`, `dependent-transformers-0.3.0.1`, `dependent-mtl-0.3.0.1`).
-- **Kernel & gate counts on `d3c2aa3`:** `214` kernel modules, `17,664/17,664` total (`100.00%`, `0` unknown, `0` partial, `0` assumed); `1,105/1,105` kernel tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`); `445s` full gate PASS (`DepLinear.hs` 45/45 + `--check-linear`, `DepIndexAlias` `7.73s` `-O0`, `TestOhsLink` v9, live MicroHs `eval.c` + self-bootstrapping `checkLFDag`); `2,476/0` live self-host (`2,012` mutated rejected); `0 TyVarTrap`; `0 libHSghc` on all standalone host binaries. All tooling in `scripts/` runs in pure Haskell via `runhaskell -package-env=-` using GHC boot packages only (`0` code generators).
+- **Kernel & gate counts on `7ccf64c`:** `218` kernel modules, `17,896/17,896` total (`100.00%`, `0` unknown, `0` partial, `0` assumed; `11,010/11,010` source-named); `1,119/1,119` kernel tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`); `366s` full gate PASS (`DepLinear.hs` 45/45 + `--check-linear`, `DepIndexAlias` `7.73s` `-O0`, `TestOhsLink` v9, live MicroHs `eval.c` + superoptimized self-bootstrapping `checkLFDag` `1,992 B -> 1,205 B`); `2,476/0` live self-host (`2,012` mutated rejected); `0 TyVarTrap`; `0 libHSghc` on all 5 standalone host binaries. All tooling in `scripts/` runs in pure Haskell via `runhaskell -package-env=-` using GHC boot packages only (`0` code generators).
 
 The full gate (`scripts/check.sh full`) passes cleanly:
 779/779 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
