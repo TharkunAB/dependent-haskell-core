@@ -150,9 +150,11 @@ obstacles are present, and each one alone gives the unknown verdict:
 
 The repro "repros/KripkeHoDescentNotTracked.hs" shows each obstacle alone
 ('walkA', 'idMuC'), and a total form without both ('idMuC2', 'idPosC2').
-Slice 13b-3 does not need such a map: "DHCore.Dep.Logical.NbE" converts
-the fields one at a time ('toInterpPos', 'fromInterpPos') by recursion on
-the 'PosCode', as 'mapInterpPosK' does here. With these shapes, no
+Slice 13b-3 does not need such a map. "DHCore.Dep.Logical.NbE" converts
+one field at a time ('toInterpPos', 'fromInterpPos'). The conversion
+recurses on a 'DeclBoundPosCode' witness for the code, and it does not
+change the @self@ position. 'mapInterpPosK' here recurses on the
+'PosCode' in the same way. With these shapes, no
 function can re-enter 'MuDataK' at 'IPSelfK' below an 'IPArrK' by
 recursion on the value. Monotonicity does not need this, because the
 monotonicity of a function predicate is a composition of weakenings.
