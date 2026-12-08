@@ -26,8 +26,13 @@ module DHCore.Dep.Logical.Wk (
     wkEsAt (..),
     wkArgsAt (..),
     wkEntryAt (..),
+
+    -- * Typed weakenings
+    WkOk (..),
+    wkOkWk (..),
 ) where
 
+import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (
     Arg,
     Co,
@@ -48,6 +53,7 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (Entry, shiftEntry (..))
 import DHCore.Type (shiftVar (..))
+import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
@@ -64,7 +70,7 @@ The template is logrel-mltt (Abel, Öhman and Vezzosi, "Decidability of
 conversion for type theory in type theory", POPL 2018):
 
   * 'Wk' and 'compWk' are @Wk@ and @_•_@ in Definition/Untyped.agda.
-  * The planned 'WkOk' is @_∷_⊆_@ with @_•ₜ_@ in
+  * 'WkOk' is @_∷_⊆_@, and the planned 'compWkOk' is @_•ₜ_@, in
     Definition/Typed/Weakening.agda.
   * The Kripke clause is the @[F]@/@[G]@ fields of @_⊩¹B⟨_⟩_@ and the
     function clause of @_⊩¹Π_∷_/_@ in Definition/LogicalRelation.agda.
@@ -161,19 +167,23 @@ composition law needs no substitution law.
 
 Decision 2: two typed relations, a public one and a chain for the folds
 ----------------------------------------------------------------------
-Planned. The public relation is logrel-mltt @_∷_⊆_@ with its three
+'WkOk' is defined below. 'WkChain' and the structure lemmas are planned.
+The public relation is logrel-mltt @_∷_⊆_@ with its three
 constructors:
 
   type WkOk :: Wk -> List Entry -> List Entry -> Type
   data WkOk w g' g where
       WkOkId :: WkOk WkId g g
-      WkOkStep :: foreach (en :: Entry) -> WkOk w g' g ->
+      WkOkStep :: forall g w g'. foreach (en :: Entry) -> WkOk w g' g ->
           WkOk (WkStep w) (en : g') g
       WkOkLift :: WkOk w g' g ->
           WkOk (WkLift w) (wkEntryAt w Zero en : g') (en : g)
 
 @WkOk w g' g@ is logrel-mltt @w ∷ g' ⊆ g@. 'WkOkStep' keeps the new entry,
-so that the target context is a function of the source context.
+so that the target context is a function of the source context. The
+compiler requires the explicit @forall@ of 'WkOkStep': the erased
+quantifiers of a constructor with a retained field start with the
+datatype parameters that the result does not refine (here @g@).
 
 The second relation is a chain of 'Insert's at a cutoff:
 
@@ -401,3 +411,18 @@ wkEntryAt :: Wk -> Nat -> Entry -> Entry
 wkEntryAt WkId _ en = en
 wkEntryAt (WkStep w) c en = shiftEntry c (wkEntryAt w c en)
 wkEntryAt (WkLift w) c en = wkEntryAt w (Succ c) en
+
+{- | A typed weakening: @WkOk w g' g@ is logrel-mltt @w ∷ g' ⊆ g@. See
+Note [Weakenings as one type], decision 2.
+-}
+type WkOk :: Wk -> List Entry -> List Entry -> Type
+data WkOk w g' g where
+    WkOkId :: WkOk WkId g g
+    WkOkStep :: forall g w g'. foreach (en :: Entry) -> WkOk w g' g -> WkOk (WkStep w) (en : g') g
+    WkOkLift :: WkOk w g' g -> WkOk (WkLift w) (wkEntryAt w Zero en : g') (en : g)
+
+-- | The weakening of a 'WkOk' derivation.
+wkOkWk :: WkOk w g' g -> Is w
+wkOkWk WkOkId = Is WkId
+wkOkWk (WkOkStep _ wo) = case wkOkWk wo of Is w -> Is (WkStep w)
+wkOkWk (WkOkLift wo) = case wkOkWk wo of Is w -> Is (WkLift w)
