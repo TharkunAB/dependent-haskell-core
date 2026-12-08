@@ -14,11 +14,14 @@ kernel's combinators):
 module DepRealizability (
     realizabilityTests,
     skkIdentity,
+    kZeroRealizesNat,
 ) where
 
 import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra (..), combTermIsCombinatoryAlgebra)
-import DHCore.Dep.Comb.Confluence (CombStepsTo, combConvToProbe)
+import DHCore.Dep.Comb.Confluence (CombConv (..), CombStep (..), CombStepsTo, combConvToProbe)
+import DHCore.Dep.Comb.Realizability (NatReal (..), Realizes, realizesConv)
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
+import DHCore.Dep.Hilbert.BetaSyntax (TTy (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -34,6 +37,17 @@ skkIdentity ::
     foreach (x :: a) ->
     eqv (app (app (app s k) k) x) x
 skkIdentity k ca x = caTrans ca (caS ca k k x) (caK ca @(app k x) x)
+
+-- | @K K p0@ realizes 'TNat' over Scott numerals (@K@, @J@): it converts to the numeral @K@.
+kZeroRealizesNat :: Realizes (CComb CK) (CComb CJ) TNat (CApp (CApp (CComb CK) (CComb CK)) (CProbe Zero))
+kZeroRealizesNat =
+    realizesConv
+        @(CComb CK)
+        @(CComb CJ)
+        TNat
+        (CApp (CApp (CComb CK) (CComb CK)) (CProbe Zero))
+        (CCFwd (CComb CK) CStepK CCRefl)
+        (MkNatReal Zero CCRefl)
 
 -- | Number of steps in a combinator reduction path.
 stepsLen :: CombStepsTo a b -> Nat

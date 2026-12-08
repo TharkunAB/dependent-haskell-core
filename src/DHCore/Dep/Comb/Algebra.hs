@@ -67,7 +67,7 @@ types. Thus the record carries its equivalence @eqv@ and states every law
 up to @eqv@. A predicate on the carrier must then be closed under @eqv@
 before it can serve as a set of realizers.
 
-Planned signatures (this module):
+Signatures (this module):
 
   * @IsCombinatoryAlgebra a app k s eqv@: a law record. It follows the
     style of @IsOrderedMonoid@ in @Data.Lattice.Order.Dependent@
