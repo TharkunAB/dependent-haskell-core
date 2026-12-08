@@ -2144,13 +2144,13 @@ Rules for the whole slice:
    checker must reject. Acceptance: the checker accepts the probe with 0
    unknown, 0 partial and 0 assumed, and rejects the control. A wrong
    verdict or a hang is a COMPILER finding with a repro in `repros/`.
-3. **13b-3 Open-term normalization** (T7; new modules under
+3. **13b-3 Open-term normalization** (new modules under
    `DHCore.Dep.Logical`). A Kripke logical relation over `Wk`, with
    neutral terms, reflection and reification, and a fundamental theorem
    for open logical contexts. Acceptance: every term with a
    `LogicalHasType` derivation in a well-formed logical context reduces
    to a value or to a neutral term.
-4. **13b-4 Substitutions between contexts** (T3 and T6). A judgment
+4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
    theorem for `LogicalHasType`. The untyped parallel substitution and
@@ -2165,7 +2165,7 @@ Rules for the whole slice:
    conditions follow graded-type-theory's list. Then call Pass C1
    (`eraseProofCase`) with open termination witnesses.
 
-### Slice 13c: realizability over our combinators (T8)
+### Slice 13c: realizability over our combinators
 
 1. **13c-1 The term model** (new `DHCore.Dep.Comb.Algebra`). A record of
    a combinatory algebra with its own equivalence relation (the K and S
