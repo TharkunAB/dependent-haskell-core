@@ -2148,12 +2148,17 @@ Rules for the whole slice:
    `DHCore.Dep.Hilbert.SystemTConfluence`):
    `fullTOpenLocalConfl :: LocalConfluent FullTOpenStep`, then confluence
    on strongly normalizing terms through `newmanAcc` (dependent-math) and
-   `SNTOpen`.
-4. **Girard's paradox** (new `DHCore.Dep.Logical.Girard`): a record `Pi`
-   with `pi`, `lam`, `app` and `beta` (as in mathlib's
-   `Counterexample.girard`) and `girard :: Pi -> Void`. It documents why
-   the logical fragment is stratified. If a compiler limit blocks it,
-   record it in FINDINGS and drop the item.
+   `SNTOpen`, and for well-typed open terms
+   (`fullTOpenTypedConfluent`, through `openSysTStronglyNormalizes`).
+4. **Girard's paradox** (new `DHCore.Dep.Logical.Girard`). It documents
+   why the logical fragment is stratified. Status: `girardCore` proves the
+   core of Hurkens' argument (as in mathlib's `Counterexample.girard`):
+   no `tau :: Set (Set u) -> u` and `sigma :: u -> Set (Set u)` satisfy
+   the Girard law (stated with `Iff`, which is weaker than equality). The
+   instance with `pi`, `lam`, `app` and `beta` is missing: `app` has a
+   `foreach` type, and a `foreach` inside the argument kind of a family is
+   not supported yet (GHC-43582, `repros/RetainedQuantInFamilyArg.hs`).
+   Add the instance when the fork supports that position.
 5. **Binder order for Slice 9c**: compare the capture order of
    `patternArgs` with the telescope order of `VecSubstOk` and with
    `substParamsList (revTys ts)` in `CoFamily`. Write the result into
@@ -2223,8 +2228,16 @@ Rules for the whole slice:
    program of a `CompiledSysT` realizes its type, at every type. Also:
    each `FullTStep` maps to a `CombConv` of the images. `RedSN` itself is
    not an instance, because it is not closed under backward conversion.
-   **13c-2b** (decided after 13c-2): show that the literal output of
-   `compileSystemTToSK` is convertible to that image.
+   **13c-2b**: the literal output of `compileSystemTToSK` is the
+   isZero probe over the lambda translation `eraseTTermToLam` (Scott
+   numerals, type `TNat` only), so it is not convertible to that image.
+   Instead: an `IsSysTAlgebra` instance whose constants are the compiled
+   lambda constants (`lowerToSK (compileOpt (eraseTTermToLam TK))`, and
+   so on), and a bridge from `lowerToSK (compileOpt (eraseTTermToLam t))`
+   to the image of `t` over that instance, up to `CombConv`. A design
+   note comes first: does `compileOpt` commute with application up to
+   `CombConv` after lowering, and do the recursor laws need reduction
+   under a binder?
 3. **13c-3 Soundness of the logical fragment**. Acceptance: each closed
    `LogicalHasType` derivation that the System T compiler accepts has a
    realizer.

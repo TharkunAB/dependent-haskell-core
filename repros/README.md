@@ -9,8 +9,9 @@ to their recorded diagnostics. `RetainedSortedDesc/` (computed-result form
 `Con :: foreach (o :: Op) -> Args (arity o) -> Tm (sortOf o)`) now compiles
 at `-O0` and `-O2` with `-dcore-lint -dstg-lint` (`B1`), closing the last
 Dependent Haskell repro in this directory. Only `DepMatchApp` (stock GHC
-`#15450`) still reproduces. Earlier revision-specific results are noted in
-the table.
+`#15450`) still reproduced on that revision. Later revisions added new
+repros; the table gives the status of each. Earlier revision-specific
+results are noted in the table.
 
 | Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
