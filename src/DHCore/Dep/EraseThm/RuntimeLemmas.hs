@@ -4,8 +4,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Runtime shift and substitution laws, transported generically from
-"DHCore.Dep.Desc1". See Note [Single-sorted Desc1 transport] in
-"DHCore.Dep.Desc1".
+"Data.Syntax.DeBruijn.Dependent".
 -}
 module DHCore.Dep.EraseThm.RuntimeLemmas (
     substShiftRTerm (..),
@@ -20,21 +19,7 @@ module DHCore.Dep.EraseThm.RuntimeLemmas (
     substSubstRTerms (..),
 ) where
 
-import DHCore.Arith (LE (..))
-import DHCore.Dep.Desc1 (
-    Arg1 (..),
-    Tm1 (..),
-    shiftInst1,
-    shiftShift1,
-    shiftSubst1,
-    shiftTm1 (..),
-    shiftTms1 (..),
-    substShift1,
-    substSubst1,
-    substTm1 (..),
-    substTms1 (..),
-    substVar1 (..),
- )
+import DHCore.Arith (LE (..), shiftVarShiftVarE)
 import DHCore.Dep.EraseThm.Runtime (
     RTerm (..),
     shiftRTerm (..),
@@ -46,8 +31,24 @@ import DHCore.Dep.EraseThm.Runtime (
 import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.Syntax (SlotTag)
 import DHCore.Type (thick (..))
+import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:) (Refl))
+import Data.Syntax.DeBruijn.Dependent (
+    Arg (..),
+    Tm (..),
+    Tm1,
+    shiftInstTm,
+    shiftSubstTm,
+    shiftTm (..),
+    shiftTms (..),
+    singleRepl (..),
+    substShiftTm,
+    substSubstTm,
+    substTm (..),
+    substTms (..),
+    substVar (..),
+ )
+import Data.Type.Equality (sym, (:~:) (Refl))
 import GHC.List (List)
 
 -- | Constructor tags with static payloads for 'RTerm'.
@@ -69,7 +70,7 @@ data RTag
 
 -- | Embed 'RTerm' into the generic single-sorted representation 'Tm1'.
 toDescR :: RTerm -> Tm1 RTag
-toDescR (RVar x) = DVar x
+toDescR (RVar x) = DVar FZ x
 toDescR (RLam b) = DCon TRLam [AUnder (AOne (toDescR b))]
 toDescR (RApp f e) = DCon TRApp [AOne (toDescR f), AOne (toDescR e)]
 toDescR (RBox b) = DCon TRBox [AUnder (AOne (toDescR b))]
@@ -91,7 +92,7 @@ toDescRs (t : ts) = toDescR t : toDescRs ts
 
 -- | Left inverse of 'toDescR' (returns 'RAbsurd' on ill-shaped 'Tm1' values).
 fromDescR :: Tm1 RTag -> RTerm
-fromDescR (DVar x) = RVar x
+fromDescR (DVar FZ x) = RVar x
 fromDescR (DCon TRLam [AUnder (AOne b)]) = RLam (fromDescR b)
 fromDescR (DCon TRApp [AOne f, AOne e]) = RApp (fromDescR f) (fromDescR e)
 fromDescR (DCon TRBox [AUnder (AOne b)]) = RBox (fromDescR b)
@@ -140,7 +141,7 @@ toDescRInj a b eq = case fromToR a of
     Refl -> case fromToR b of
         Refl -> case eq of Refl -> Refl
 
-toShiftR :: foreach (c :: Nat) (t :: RTerm) -> toDescR (shiftRTerm c t) :~: shiftTm1 c (toDescR t)
+toShiftR :: foreach (c :: Nat) (t :: RTerm) -> toDescR (shiftRTerm c t) :~: shiftTm c (toDescR t)
 toShiftR _ (RVar _) = Refl
 toShiftR c (RLam b) = case toShiftR (Succ c) b of Refl -> Refl
 toShiftR c (RApp f e) = case toShiftR c f of Refl -> case toShiftR c e of Refl -> Refl
@@ -158,15 +159,15 @@ toShiftR c (RLet e b) = case toShiftR c e of Refl -> case toShiftR (Succ c) b of
 toShiftR c (RFix e) = case toShiftR (Succ c) e of Refl -> Refl
 toShiftR _ RAbsurd = Refl
 
-toShiftRs :: foreach (c :: Nat) (ts :: List RTerm) -> toDescRs (shiftRTerms c ts) :~: shiftTms1 c (toDescRs ts)
+toShiftRs :: foreach (c :: Nat) (ts :: List RTerm) -> toDescRs (shiftRTerms c ts) :~: shiftTms c (toDescRs ts)
 toShiftRs _ [] = Refl
 toShiftRs c (t : ts) = case toShiftR c t of Refl -> case toShiftRs c ts of Refl -> Refl
 
-toSubstRVar :: foreach (s :: RTerm) (m :: Maybe Nat) -> toDescR (substRVar s m) :~: substVar1 (toDescR s) m
+toSubstRVar :: foreach (s :: RTerm) (m :: Maybe Nat) -> toDescR (substRVar s m) :~: substVar FZ (singleRepl (toDescR s)) m
 toSubstRVar _ Nothing = Refl
 toSubstRVar _ (Just _) = Refl
 
-toSubstR :: foreach (c :: Nat) (s :: RTerm) (t :: RTerm) -> toDescR (substRTerm c s t) :~: substTm1 c (toDescR s) (toDescR t)
+toSubstR :: foreach (c :: Nat) (s :: RTerm) (t :: RTerm) -> toDescR (substRTerm c s t) :~: substTm c (singleRepl (toDescR s)) (toDescR t)
 toSubstR c s (RVar x) = toSubstRVar s (thick c x)
 toSubstR c s (RLam b) = case toShiftR Zero s of
     Refl -> case toSubstR (Succ c) (shiftRTerm Zero s) b of Refl -> Refl
@@ -192,12 +193,12 @@ toSubstR c s (RFix e) = case toShiftR Zero s of
     Refl -> case toSubstR (Succ c) (shiftRTerm Zero s) e of Refl -> Refl
 toSubstR _ _ RAbsurd = Refl
 
-toSubstRs :: foreach (c :: Nat) (s :: RTerm) (ts :: List RTerm) -> toDescRs (substRTerms c s ts) :~: substTms1 c (toDescR s) (toDescRs ts)
+toSubstRs :: foreach (c :: Nat) (s :: RTerm) (ts :: List RTerm) -> toDescRs (substRTerms c s ts) :~: substTms c (singleRepl (toDescR s)) (toDescRs ts)
 toSubstRs _ _ [] = Refl
 toSubstRs c s (t : ts) = case toSubstR c s t of Refl -> case toSubstRs c s ts of Refl -> Refl
 
 -- ---------------------------------------------------------------------------
--- Transported commutation laws (all proved generically in DHCore.Dep.Desc1)
+-- Transported commutation laws (proved generically in Data.Syntax.DeBruijn.Dependent)
 -- ---------------------------------------------------------------------------
 
 -- | A substitution at a fresh variable cancels a shift.
@@ -206,7 +207,7 @@ substShiftRTerm c s t =
     toDescRInj (substRTerm c s (shiftRTerm c t)) t $
         case toSubstR c s (shiftRTerm c t) of
             Refl -> case toShiftR c t of
-                Refl -> substShift1 c (toDescR s) (toDescR t)
+                Refl -> substShiftTm c (singleRepl (toDescR s)) (toDescR t)
 
 -- | 'substShiftRTerm' on each term of a list.
 substShiftRTerms :: foreach (c :: Nat) (s :: RTerm) (t :: List RTerm) -> substRTerms c s (shiftRTerms c t) :~: t
@@ -214,37 +215,28 @@ substShiftRTerms _ _ [] = Refl
 substShiftRTerms c s (x : xs) = case substShiftRTerm c s x of
     Refl -> case substShiftRTerms c s xs of Refl -> Refl
 
-fromShift2R :: forall (a :: Nat) (b :: Nat). foreach (t :: RTerm) -> fromDescR (shiftTm1 a (shiftTm1 b (toDescR t))) :~: shiftRTerm a (shiftRTerm b t)
-fromShift2R (RVar _) = Refl
-fromShift2R (RLam x) = case fromShift2R @(Succ a) @(Succ b) x of Refl -> Refl
-fromShift2R (RApp f e) = case fromShift2R @a @b f of Refl -> case fromShift2R @a @b e of Refl -> Refl
-fromShift2R (RBox x) = case fromShift2R @(Succ a) @(Succ b) x of Refl -> Refl
-fromShift2R (RUnbox e) = case fromShift2R @a @b e of Refl -> Refl
-fromShift2R (RCoLam x) = case fromShift2R @(Succ a) @(Succ b) x of Refl -> Refl
-fromShift2R (RCoApp e) = case fromShift2R @a @b e of Refl -> Refl
-fromShift2R (RCon _ _ _ es) = case fromShift2Rs @a @b es of Refl -> Refl
-fromShift2R (RCase e alts) = case fromShift2R @a @b e of Refl -> case fromShift2Rs @a @b alts of Refl -> Refl
-fromShift2R (RCaseR e alts) = case fromShift2R @a @b e of Refl -> case fromShift2Rs @a @b alts of Refl -> Refl
-fromShift2R (RCaseLit e _ arms def) = case fromShift2R @a @b e of
-    Refl -> case fromShift2Rs @(Succ a) @(Succ b) arms of Refl -> case fromShift2R @(Succ a) @(Succ b) def of Refl -> Refl
-fromShift2R (RLit _) = Refl
-fromShift2R (RLet e x) = case fromShift2R @a @b e of Refl -> case fromShift2R @(Succ a) @(Succ b) x of Refl -> Refl
-fromShift2R (RFix e) = case fromShift2R @(Succ a) @(Succ b) e of Refl -> Refl
-fromShift2R RAbsurd = Refl
-
-fromShift2Rs :: forall (a :: Nat) (b :: Nat). foreach (ts :: List RTerm) -> fromDescRs (shiftTms1 a (shiftTms1 b (toDescRs ts))) :~: shiftRTerms a (shiftRTerms b ts)
-fromShift2Rs [] = Refl
-fromShift2Rs (t : ts) = case fromShift2R @a @b t of Refl -> case fromShift2Rs @a @b ts of Refl -> Refl
-
 -- | Two shifts commute: for @i <= c@.
 shiftShiftRTerm ::
     forall (i :: Nat) (c :: Nat).
     LE i c ->
     foreach (t :: RTerm) ->
     shiftRTerm (Succ c) (shiftRTerm i t) :~: shiftRTerm i (shiftRTerm c t)
-shiftShiftRTerm le t = case fromShift2R @(Succ c) @i t of
-    Refl -> case fromShift2R @i @c t of
-        Refl -> case shiftShift1 le (toDescR t) of Refl -> Refl
+shiftShiftRTerm le (RVar x) = case shiftVarShiftVarE le x of Refl -> Refl
+shiftShiftRTerm le (RLam x) = case shiftShiftRTerm (LESucc le) x of Refl -> Refl
+shiftShiftRTerm le (RApp f e) = case shiftShiftRTerm le f of Refl -> case shiftShiftRTerm le e of Refl -> Refl
+shiftShiftRTerm le (RBox x) = case shiftShiftRTerm (LESucc le) x of Refl -> Refl
+shiftShiftRTerm le (RUnbox e) = case shiftShiftRTerm le e of Refl -> Refl
+shiftShiftRTerm le (RCoLam x) = case shiftShiftRTerm (LESucc le) x of Refl -> Refl
+shiftShiftRTerm le (RCoApp e) = case shiftShiftRTerm le e of Refl -> Refl
+shiftShiftRTerm le (RCon _ _ _ es) = case shiftShiftRTerms le es of Refl -> Refl
+shiftShiftRTerm le (RCase e alts) = case shiftShiftRTerm le e of Refl -> case shiftShiftRTerms le alts of Refl -> Refl
+shiftShiftRTerm le (RCaseR e alts) = case shiftShiftRTerm le e of Refl -> case shiftShiftRTerms le alts of Refl -> Refl
+shiftShiftRTerm le (RCaseLit e _ arms def) = case shiftShiftRTerm le e of
+    Refl -> case shiftShiftRTerms (LESucc le) arms of Refl -> case shiftShiftRTerm (LESucc le) def of Refl -> Refl
+shiftShiftRTerm _ (RLit _) = Refl
+shiftShiftRTerm le (RLet e x) = case shiftShiftRTerm le e of Refl -> case shiftShiftRTerm (LESucc le) x of Refl -> Refl
+shiftShiftRTerm le (RFix e) = case shiftShiftRTerm (LESucc le) e of Refl -> Refl
+shiftShiftRTerm _ RAbsurd = Refl
 
 -- | 'shiftShiftRTerm' on each term of a list.
 shiftShiftRTerms ::
@@ -269,7 +261,7 @@ shiftSubstRTerm i c le s t =
                 Refl -> case toShiftR i t of
                     Refl -> case toShiftR i (substRTerm c s t) of
                         Refl -> case toSubstR c s t of
-                            Refl -> shiftSubst1 i c le (toDescR s) (toDescR t)
+                            Refl -> sym (shiftSubstTm i c le (singleRepl (toDescR s)) (toDescR t))
 
 -- | 'shiftSubstRTerm' on each term of a list.
 shiftSubstRTerms ::
@@ -294,7 +286,7 @@ shiftInstRTerm j c le t b =
                 Refl -> case toSubstR j (shiftRTerm c t) (shiftRTerm (Succ c) b) of
                     Refl -> case toShiftR c t of
                         Refl -> case toShiftR (Succ c) b of
-                            Refl -> shiftInst1 j c le (toDescR t) (toDescR b)
+                            Refl -> shiftInstTm j c le (singleRepl (toDescR t)) (toDescR b)
 
 -- | 'shiftInstRTerm' on each term of a list.
 shiftInstRTerms ::
@@ -320,7 +312,7 @@ substSubstRTerm j c le s t b =
                     Refl -> case toSubstR c s t of
                         Refl -> case toSubstR (Succ c) (shiftRTerm j s) b of
                             Refl -> case toShiftR j s of
-                                Refl -> substSubst1 j c le (toDescR s) (toDescR t) (toDescR b)
+                                Refl -> substSubstTm j c le (singleRepl (toDescR t)) (singleRepl (toDescR s)) (toDescR b)
 
 -- | 'substSubstRTerm' on each term of a list.
 substSubstRTerms ::
