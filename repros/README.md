@@ -12,9 +12,6 @@ Dependent Haskell repro in this directory. Only `DepMatchApp` (stock GHC
 `#15450`) still reproduced on that revision. Later revisions added new
 repros; the table gives the status of each. Earlier revision-specific
 results are noted in the table.
-`#15450`) still reproduces. Earlier revision-specific results are noted in
-the table. Two later repros reproduce on `f70e121ca1`:
-`WrapperOfImportUnderMatch/` and `ConstantInWrapperUnderMatch/`.
 
 | Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
