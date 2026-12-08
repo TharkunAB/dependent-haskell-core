@@ -12,6 +12,9 @@ Dependent Haskell repro in this directory. Only `DepMatchApp` (stock GHC
 `#15450`) still reproduced on that revision. Later revisions added new
 repros; the table gives the status of each. Earlier revision-specific
 results are noted in the table.
+`#15450`) still reproduces. Earlier revision-specific results are noted in
+the table. Two later repros reproduce on `f70e121ca1`:
+`WrapperOfImportUnderMatch/` and `ConstantInWrapperUnderMatch/`.
 
 | Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
@@ -66,3 +69,4 @@ results are noted in the table.
 | `RetainedQuantInFamilyArg.hs` | limitation | reproduces on `f70e121ca1` | A `foreach` inside the argument type of a type family (`type Apply :: (foreach (y :: Type) -> y -> y) -> Type`) is rejected (GHC-43582, "Retained quantification is not supported in this type position yet"). The same applies to a higher-order parameter. |
 | `TypeAppFunctionVarInType.hs` | limitation (stock GHC) | reproduces on `f70e121ca1` and on GHC 9.14.1 | A visible type application of a type family pattern variable with a higher-rank kind (`Use g n = g n @Bool`, with `g :: Bool -> forall (y :: Type). Type`) is rejected (GHC-20967, "Cannot apply function of kind 'k0' to visible kind argument 'Bool'"). Stock GHC gives the same error. |
 | `WrapperOfImportUnderMatch/` | limitation (source tables) | reproduces (`f70e121ca1`) | A non-recursive wrapper `wrap t = pick A t` around an imported recursive function reduces in a type of its own module at top level, but not under the given equality of a `foreach` match (GHC-05617, "Could not deduce 'wrap A ~ A' from the context: t ~ A"). With `pick A t` written out, or with `pick` in the same module, the match compiles. |
+| `ConstantInWrapperUnderMatch/` | limitation (source tables) | reproduces (`f70e121ca1`) | A non-recursive wrapper whose right-hand side mentions a top-level constant (`wrapC t = pick c t`) reduces in a type at top level, but not under the given equality of a `foreach` match (GHC-05617, "Could not deduce 'wrapC A ~ A' from the context: t ~ A"), in its own module and in a module that imports it. The same wrapper without the constant (`wrapA t = pick A t`) reduces under the match. |

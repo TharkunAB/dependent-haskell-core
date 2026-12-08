@@ -115,6 +115,10 @@ check UninterpTableIfaceApplyPanic "applyTypeToArgs" UninterpTableIfaceApplyPani
   --make -O1 Client.hs
 check WrapperOfImportUnderMatch "GHC-05617" WrapperOfImportUnderMatch \
   --make -O0 -dynamic-too Local.hs
+check ConstantInWrapperUnderMatch-Client "GHC-05617" ConstantInWrapperUnderMatch \
+  --make -O0 -dynamic-too Client.hs
+check ConstantInWrapperUnderMatch-Local "GHC-05617" ConstantInWrapperUnderMatch \
+  -O0 -dynamic-too -c Local.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
