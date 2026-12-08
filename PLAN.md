@@ -2187,7 +2187,12 @@ Rules for the whole slice:
    existing shift laws give the laws `wkId` and `wkComp`. A typed relation
    `WkOk` relates a weakening to two logical contexts. Acceptance: the
    laws, and weakening of `LogicalHasType` (and the logical judgments it
-   uses) along `WkOk`.
+   uses) along `WkOk`. Status: `Wk`, `compWk`, the action and `WkOk` are
+   in `DHCore.Dep.Logical.Wk`. `WkOk` (logrel-mltt `_∷_⊆_`) is the public
+   relation; an internal `WkChain` (a chain of `Insert`s) carries the
+   typed theorems, each a fold of a single-insert lemma. The single-insert
+   layer for the five logical judgments is done
+   (`DHCore.Dep.Logical.Weaken`). The laws and the folds remain.
 2. **13b-2 Totality probe** (before the proofs of 13b-1; it needs only
    the `WkOk` declaration and the syntax action). A
    standalone module with a context-indexed reducibility predicate whose
@@ -2196,6 +2201,11 @@ Rules for the whole slice:
    checker must reject. Acceptance: the checker accepts the probe with 0
    unknown, 0 partial and 0 assumed, and rejects the control. A wrong
    verdict or a hang is a COMPILER finding with a repro in `repros/`.
+   Status: done (`DHCore.Dep.Logical.KripkeProbe`, control
+   `repros/KripkeNonPositive/`). The checker accepts the shape. It does
+   not track higher-order descent through a wrapper field or a callback
+   (`repros/KripkeHoDescentNotTracked.hs`), so the probe has no deep map
+   over the predicate environment; the closed NbE has none either.
 3. **13b-3 Open-term normalization** (new modules under
    `DHCore.Dep.Logical`). A Kripke logical relation over `Wk`, with
    neutral terms, reflection and reification, and a fundamental theorem
@@ -2208,8 +2218,16 @@ Rules for the whole slice:
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
-   theorem for `LogicalHasType`. The untyped parallel substitution and
-   its laws go generically in a new module over `DHCore.Dep.Desc`.
+   theorem for `LogicalHasType`. The untyped action is the iterated
+   single substitution of `CloseSub` (one action per sort), with the
+   target length as a parameter; its laws come by induction on the list
+   from the single-variable laws. A generic parallel action over
+   `DHCore.Dep.Desc` was considered: on current estimates it adds as many
+   lines as it removes (600 to 900 added; about 455 removed in `NbE.hs`
+   and about 270 constructor commutations in 13b-3), and `Entry` and
+   `Arg` are not in `Desc`. Revisit it if the commutation of weakening
+   with closing in 13b-3 grows well past 150 lines. Status: the
+   single-variable layer is done (`DHCore.Dep.Logical.SubstTyping`).
    `CloseSub` (`DHCore.Dep.Logical.NbE`) is the instance with an empty
    target context for the kernel and kind-level judgments. It is not the
    instance for `LogicalHasType`: its term replacements carry a kernel
@@ -2251,13 +2269,16 @@ Rules for the whole slice:
    Instead: an `IsSysTAlgebra` instance whose constants are the compiled
    lambda constants (`lowerToSK (compileOpt (eraseTTermToLam TK))`, and
    so on), and a bridge from `lowerToSK (compileOpt (eraseTTermToLam t))`
-   to the image of `t` over that instance, up to `CombConv`. A design
-   note comes first: does `compileOpt` commute with application up to
-   `CombConv` after lowering, and do the recursor laws need reduction
-   under a binder?
+   to the image of `t` over that instance, up to `CombConv`. Status:
+   done. The compiled constants are the MicroHs realizers by equality,
+   so the instance is `skSysT`; `compileOpt` commutes with application up
+   to `CombConv` after lowering (`improveTSoundSK`); `compiledBridge` and
+   `compiledLamRealizes` hold at every type, with no reduction under a
+   binder.
 3. **13c-3 Soundness of the logical fragment**. Acceptance: each closed
    `LogicalHasType` derivation that the System T compiler accepts has a
-   realizer.
+   realizer. Status: done (`logicalRealizes`, the composition of
+   `compileSystemT` and `compiledRealizes`).
 
 The topos as a category (assemblies, then the tripos-to-topos
 construction) is not part of this slice.
