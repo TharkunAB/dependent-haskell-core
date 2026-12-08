@@ -30,11 +30,25 @@ module DHCore.Dep.Comb.Realizability (
 
     -- * The pure {S, K} instance
     skSysT,
+
+    -- * The fundamental theorem
+    tToComb (..),
+    realizeK,
+    realizeS,
+    realizeSucc,
+    realizeRecAt,
+    realizeRec,
+    realizeSysT,
+
+    -- * Compiled System T programs in {S, K}
+    tToSKBasis,
+    CompiledRealizer (..),
+    compiledRealizes,
 ) where
 
-import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra, combTermIsCombinatoryAlgebra)
+import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra (..), combTermIsCombinatoryAlgebra)
 import DHCore.Dep.Comb.Confluence (
-    CombConv,
+    CombConv (..),
     CombStep (..),
     CombStepsTo,
     combConvAppL,
@@ -43,9 +57,16 @@ import DHCore.Dep.Comb.Confluence (
     combJoinToConv,
     combStarToConv,
  )
-import DHCore.Dep.Comb.Elim (lowerToSKJoin)
+import DHCore.Dep.Comb.Elim (BasisSK, InBasis (..), MemOp (..), lowerToSKBasis, lowerToSKJoin)
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..), psubstComb (..))
-import DHCore.Dep.Hilbert.BetaSyntax (TTy (..))
+import DHCore.Dep.EraseThm.Step (eraseTerm (..))
+import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
+import DHCore.Dep.Hilbert.SystemT (HasSysT (..))
+import DHCore.Dep.Hilbert.SystemTCompile (CompiledSysT (..))
+import DHCore.Dep.Hilbert.SystemTCompileCore (RAdeq)
+import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc, descToTTy (..))
+import DHCore.Dep.Sig (Is (..), Sig)
+import DHCore.Dep.Syntax (Expr, Ty)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -87,7 +108,7 @@ normalizing, but @TK TZ omega@ itself is not: its argument loops. The
 link to 'RedSN' is that the translation of System T terms maps each
 'FullTStep' to a 'CombConv'.
 
-Signatures (planned for Slice 13c-2):
+Signatures (this module):
 
   * @numeralC :: CombTerm -> CombTerm -> Nat -> CombTerm@
   * @NatReal z sc c@: @c@ converts to @numeralC z sc n@ for some @n@.
@@ -98,13 +119,19 @@ Signatures (planned for Slice 13c-2):
     the two recursor laws up to 'CombConv'.
   * @tToComb :: CombTerm -> CombTerm -> CombTerm -> CombTerm -> CombTerm
       -> TTerm -> CombTerm@
-  * @realizeSysT :: IsSysTAlgebra k s z sc r -> HasSysT t ty
+  * @realizeSysT :: foreach k s z sc r -> IsSysTAlgebra k s z sc r
+      -> foreach t ty -> HasSysT t ty
       -> Realizes z sc ty (tToComb k s z sc r t)@
   * @mhsSysT@ (MicroHs basis, recursor @Y F@) and @skSysT@ (pure
     @{S, K}@, through 'lowerToSKJoin' and 'combConvPsubst').
-  * @compiledRealizes :: CompiledSysT sig e ty -> CompiledRealizer sig e ty@
-  * @tToCombFullStep :: IsSysTAlgebra k s z sc r -> FullTStep a b
-      -> CombConv (tToComb k s z sc r a) (tToComb k s z sc r b)@
+  * @tToSKBasis :: foreach t -> InBasis BasisSK (image of t)@: the
+    @{S, K}@ image contains only @S@ and @K@.
+  * @compiledRealizes :: CompiledSysT sig e ty -> CompiledRealizer sig e ty@.
+    A 'CompiledRealizer' keeps the System T program @tt@ of the compiled
+    Core term @e@, its typing, the adequacy relation 'RAdeq' to the erased
+    @e@, the basis proof, and the proof that the @{S, K}@ image of @tt@
+    realizes its type. See Note [Lowering the recursor laws to {S, K}] for
+    the form of the image.
 -}
 
 -- | The numeral @sc (sc (... (sc z)))@ with @n@ applications of @sc@.
@@ -242,7 +269,12 @@ The @{S, K}@ realizers are the MicroHs realizers after 'lowerToSK'. 'K'
 and 'S' do not change. The successor is @lowerToSK J@ and the recursor is
 @lowerToSK (Y F)@. The types write these as applications of 'lowerToSK'.
 A nullary name for them does not unfold when the type checker compares it
-with a constructor application, so a named constant would not work.
+with a constructor application, so a named constant would not work. For
+the same reason the types write the @{S, K}@ image of a System T term @t@
+as the full application
+@tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t@.
+A wrapper function for it gets no source table, so it does not reduce in
+types, also when another module imports it.
 
 The recursor laws move to @{S, K}@ in three steps. First, state the
 MicroHs law at the variables @CVar 0@, @CVar 1@ and @CVar 2@
@@ -300,3 +332,148 @@ skSysT =
         , staRecZ = skRecZ
         , staRecS = skRecS
         }
+
+-- | Translate a System T term into combinators over the realizers @k@, @s@, @z@, @sc@ and @r@.
+tToComb :: CombTerm -> CombTerm -> CombTerm -> CombTerm -> CombTerm -> TTerm -> CombTerm
+tToComb _ s _ _ _ TS = s
+tToComb k _ _ _ _ TK = k
+tToComb _ _ z _ _ TZ = z
+tToComb _ _ _ sc _ TSucc = sc
+tToComb _ _ _ _ r TRec = r
+tToComb k s z sc r (TApp f a) = CApp (tToComb k s z sc r f) (tToComb k s z sc r a)
+
+-- | @k@ realizes @a -> b -> a@.
+realizeK ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTy) (b :: TTy) ->
+    Realizes z sc (TArr a (TArr b a)) k
+realizeK k _ z sc _ alg a _ =
+    \x rx y _ -> realizesConv @z @sc a (CApp (CApp k x) y) (caK (staComb alg) @y x) rx
+
+-- | @s@ realizes @(a -> b -> c) -> (a -> b) -> a -> c@.
+realizeS ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTy) (b :: TTy) (c :: TTy) ->
+    Realizes z sc (TArr (TArr a (TArr b c)) (TArr (TArr a b) (TArr a c))) s
+realizeS _ s z sc _ alg _ _ c =
+    \x rx y ry w rw ->
+        realizesConv @z @sc c (CApp (CApp (CApp s x) y) w) (caS (staComb alg) x y w) (rx w rw (CApp y w) (ry w rw))
+
+-- | @sc@ realizes @Nat -> Nat@.
+realizeSucc ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    Realizes z sc (TArr TNat TNat) sc
+realizeSucc _ _ _ sc _ alg = \_ (MkNatReal n conv) -> MkNatReal (Succ n) (caAppR (staComb alg) sc conv)
+
+-- | The recursor at a numeral, by induction on the numeral.
+realizeRecAt ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTy) (x :: CombTerm) ->
+    Realizes z sc a x ->
+    foreach (f :: CombTerm) ->
+    Realizes z sc (TArr TNat (TArr a a)) f ->
+    foreach (n :: Nat) ->
+    Realizes z sc a (CApp (CApp (CApp r x) f) (numeralC z sc n))
+realizeRecAt _ _ z sc r alg a x rx f _ Zero =
+    realizesConv @z @sc a (CApp (CApp (CApp r x) f) z) (staRecZ alg x f) rx
+realizeRecAt k s z sc r alg a x rx f rf (Succ n) =
+    realizesConv
+        @z
+        @sc
+        a
+        (CApp (CApp (CApp r x) f) (CApp sc (numeralC z sc n)))
+        (staRecS alg x f (numeralC z sc n))
+        ( rf
+            (numeralC z sc n)
+            (MkNatReal n CCRefl)
+            (CApp (CApp (CApp r x) f) (numeralC z sc n))
+            (realizeRecAt k s z sc r alg a x rx f rf n)
+        )
+
+-- | @r@ realizes @a -> (Nat -> a -> a) -> Nat -> a@.
+realizeRec ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (a :: TTy) ->
+    Realizes z sc (TArr a (TArr (TArr TNat (TArr a a)) (TArr TNat a))) r
+realizeRec k s z sc r alg a =
+    \x rx f rf n (MkNatReal m conv) ->
+        realizesConv
+            @z
+            @sc
+            a
+            (CApp (CApp (CApp r x) f) n)
+            (caAppR (staComb alg) (CApp (CApp r x) f) conv)
+            (realizeRecAt k s z sc r alg a x rx f rf m)
+
+{- | Fundamental theorem: the translation of a well-typed System T term
+realizes its type. See Note [Realizability over the combinator term model].
+-}
+realizeSysT ::
+    foreach (k :: CombTerm) (s :: CombTerm) (z :: CombTerm) (sc :: CombTerm) (r :: CombTerm) ->
+    IsSysTAlgebra k s z sc r ->
+    foreach (t :: TTerm) (ty :: TTy) ->
+    HasSysT t ty ->
+    Realizes z sc ty (tToComb k s z sc r t)
+realizeSysT k s z sc r alg TS _ (HTS (Is a) (Is b) (Is c)) = realizeS k s z sc r alg a b c
+realizeSysT k s z sc r alg TK _ (HTK (Is a) (Is b)) = realizeK k s z sc r alg a b
+realizeSysT _ _ _ _ _ _ TZ _ HTZ = MkNatReal Zero CCRefl
+realizeSysT k s z sc r alg TSucc _ HTSucc = realizeSucc k s z sc r alg
+realizeSysT k s z sc r alg TRec _ (HTRec (Is a)) = realizeRec k s z sc r alg a
+realizeSysT k s z sc r alg (TApp f e) b (HTApp (Is a) hf he) =
+    realizeSysT k s z sc r alg f (TArr a b) hf (tToComb k s z sc r e) (realizeSysT k s z sc r alg e a he)
+
+{- | The pure @{S, K}@ image of a System T term (the translation over the
+realizers of 'skSysT') contains only @S@ and @K@.
+-}
+tToSKBasis ::
+    foreach (t :: TTerm) ->
+    InBasis BasisSK (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) t)
+tToSKBasis TS = IBComb MemHere
+tToSKBasis TK = IBComb (MemThere MemHere)
+tToSKBasis TZ = IBComb (MemThere MemHere)
+tToSKBasis TSucc = lowerToSKBasis (CComb CJ)
+tToSKBasis TRec = lowerToSKBasis recMhs
+tToSKBasis (TApp f a) = IBApp (tToSKBasis f) (tToSKBasis a)
+
+{- | A compiled System T program together with its pure @{S, K}@ image, which
+realizes the System T type of the program.
+-}
+type CompiledRealizer :: Sig -> Expr -> Ty -> Type
+data CompiledRealizer sig e ty where
+    MkCompiledRealizer ::
+        foreach (desc :: SysTTyDesc) (tt :: TTerm) ->
+        HasSysT tt (descToTTy desc) ->
+        RAdeq desc tt (eraseTerm e) ->
+        InBasis BasisSK (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt) ->
+        Realizes
+            (CComb CK)
+            (lowerToSK (CComb CJ))
+            (descToTTy desc)
+            (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt) ->
+        CompiledRealizer sig e ty
+
+-- | The @{S, K}@ image of every compiled System T program realizes its type.
+compiledRealizes :: CompiledSysT sig e ty -> CompiledRealizer sig e ty
+compiledRealizes (MkCompiledSysT _ desc tt _ hSys ad) =
+    MkCompiledRealizer
+        desc
+        tt
+        hSys
+        ad
+        (tToSKBasis tt)
+        ( realizeSysT
+            (CComb CK)
+            (CComb CS)
+            (CComb CK)
+            (lowerToSK (CComb CJ))
+            (lowerToSK recMhs)
+            skSysT
+            tt
+            (descToTTy desc)
+            hSys
+        )

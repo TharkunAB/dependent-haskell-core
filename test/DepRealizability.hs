@@ -18,11 +18,29 @@ module DepRealizability (
     kZeroRealizesNat,
 ) where
 
+import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb.Algebra (IsCombinatoryAlgebra (..), combTermIsCombinatoryAlgebra)
 import DHCore.Dep.Comb.Confluence (CombConv (..), CombStep (..), CombStepsTo, combConvToProbe)
-import DHCore.Dep.Comb.Realizability (NatReal (..), Realizes, realizesConv)
-import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
-import DHCore.Dep.Hilbert.BetaSyntax (TTy (..))
+import DHCore.Dep.Comb.Realizability (
+    CompiledRealizer (..),
+    NatReal (..),
+    Realizes,
+    compiledRealizes,
+    numeralC (..),
+    realizeSysT,
+    realizesConv,
+    recMhs (..),
+    skSysT,
+    tToComb (..),
+ )
+import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), lowerToSK (..))
+import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
+import DHCore.Dep.Hilbert.SystemT (tAddTyped)
+import DHCore.Dep.Hilbert.SystemTCompile (compileSystemTExt, recognizeClosedSystemTExt)
+import DHCore.Dep.Hilbert.SystemTCompileSyntax (descToTTy (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (TCon, TMultMany, TTm))
+import qualified DHCore.Dep.Syntax as S
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -61,8 +79,146 @@ testSkkTermModel =
     stepsLen (combConvToProbe (skkIdentity (CComb CK) combTermIsCombinatoryAlgebra (CProbe Zero)))
         == Succ (Succ Zero)
 
+--------------------------------------------------------------------------------
+-- Slice 13c-2: realizers of System T types in pure {S, K}
+--------------------------------------------------------------------------------
+
+natToInt :: Nat -> Int
+natToInt Zero = 0
+natToInt (Succ n) = 1 + natToInt n
+
+{- | Apply a realizer over the @{S, K}@ numerals to numeral arguments, and
+read back the numeral that it realizes. Only first-order types
+@Nat -> ... -> Nat@ are read back.
+-}
+applyRealizer ::
+    foreach (ty :: TTy) (c :: CombTerm) ->
+    Realizes (CComb CK) (lowerToSK (CComb CJ)) ty c ->
+    List Nat ->
+    Maybe Int
+applyRealizer TNat _ (MkNatReal n _) [] = Just (natToInt n)
+applyRealizer TNat _ _ (_ : _) = Nothing
+applyRealizer (TArr TNat b) c real (m : ms) =
+    applyRealizer
+        b
+        (CApp c (numeralC (CComb CK) (lowerToSK (CComb CJ)) m))
+        (real (numeralC (CComb CK) (lowerToSK (CComb CJ)) m) (MkNatReal m CCRefl))
+        ms
+applyRealizer (TArr TNat _) _ _ [] = Nothing
+applyRealizer (TArr (TArr _ _) _) _ _ _ = Nothing
+
+-- | The @{S, K}@ realizer of System T addition @C TRec (K TSucc)@ adds 2 and 3.
+testSkAddRealizer :: Bool
+testSkAddRealizer =
+    applyRealizer
+        (TArr TNat (TArr TNat TNat))
+        ( tToComb
+            (CComb CK)
+            (CComb CS)
+            (CComb CK)
+            (lowerToSK (CComb CJ))
+            (lowerToSK recMhs)
+            ( TApp
+                ( TApp
+                    (TApp (TApp TS (TApp (TApp (TApp (TApp TS (TApp TK TS)) TK) (TApp (TApp TS (TApp TK TS)) TK)) TS)) (TApp TK TK))
+                    TRec
+                )
+                (TApp TK TSucc)
+            )
+        )
+        ( realizeSysT
+            (CComb CK)
+            (CComb CS)
+            (CComb CK)
+            (lowerToSK (CComb CJ))
+            (lowerToSK recMhs)
+            skSysT
+            ( TApp
+                ( TApp
+                    (TApp (TApp TS (TApp (TApp (TApp (TApp TS (TApp TK TS)) TK) (TApp (TApp TS (TApp TK TS)) TK)) TS)) (TApp TK TK))
+                    TRec
+                )
+                (TApp TK TSucc)
+            )
+            (TArr TNat (TArr TNat TNat))
+            tAddTyped
+        )
+        [Succ (Succ Zero), Succ (Succ (Succ Zero))]
+        == Just 5
+
+-- | Signature with one declaration: @data Nat = Z | S Nat@.
+natSigR :: Sig
+natSigR = [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]]
+
+natTyR :: Ty
+natTyR = TCon Zero
+
+arrR :: Ty -> Ty -> Ty
+arrR = S.TArr ModeP (TTm (EMatch Unmatchable)) TMultMany
+
+zR :: Expr
+zR = ECon Zero Zero [] [] [] [] []
+
+sR :: Expr -> Expr
+sR x = ECon Zero (Succ Zero) [] [TagTm] [] [] [x]
+
+natR :: Int -> Expr
+natR k
+    | k <= 0 = zR
+    | otherwise = sR (natR (k - 1))
+
+-- | Curried @plus :: Nat -> Nat -> Nat@ by primitive recursion on the first argument.
+plusR :: Expr
+plusR =
+    EFix
+        (arrR natTyR (arrR natTyR natTyR))
+        ( ELam
+            ModeP
+            TMultMany
+            natTyR
+            ( ECase
+                TMultMany
+                (EVar Zero)
+                (arrR natTyR natTyR)
+                [ ELam ModeP TMultMany natTyR (EVar Zero)
+                , ELam
+                    ModeP
+                    TMultMany
+                    natTyR
+                    (ELam ModeP TMultMany natTyR (sR (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))))
+                ]
+            )
+        )
+
+{- | Check and compile a closed Core program, take the @{S, K}@ image of the
+compiled System T program, and run its realizer on numeral arguments.
+-}
+realizedCore :: Sig -> Expr -> List Nat -> Maybe Int
+realizedCore sig e args = case checkClosed sig e of
+    Nothing -> Nothing
+    Just (Checked ws ty dh) -> case recognizeClosedSystemTExt sig e ty ws dh of
+        Nothing -> Nothing
+        Just extFrag -> case compiledRealizes (compileSystemTExt sig e ty dh extFrag) of
+            MkCompiledRealizer desc tt _ _ _ real ->
+                applyRealizer
+                    (descToTTy desc)
+                    (tToComb (CComb CK) (CComb CS) (CComb CK) (lowerToSK (CComb CJ)) (lowerToSK recMhs) tt)
+                    real
+                    args
+
+-- | The compiled closed program @plus 2 3@ has an @{S, K}@ image that realizes the numeral 5.
+testCompiledPlusClosed :: Bool
+testCompiledPlusClosed = realizedCore natSigR (EApp (EApp plusR (natR 2)) (natR 3)) [] == Just 5
+
+-- | The compiled function @plus@ has an @{S, K}@ image that realizes @Nat -> Nat -> Nat@.
+testCompiledPlusFunction :: Bool
+testCompiledPlusFunction = realizedCore natSigR plusR [Succ (Succ Zero), Succ (Succ (Succ Zero))] == Just 5
+
 -- | All Slice 13c realizability tests.
 realizabilityTests :: List (Tuple2 String Bool)
 realizabilityTests =
     [ ("13c-1 term model: S K K p0 converts to p0 through the generic combinatory-algebra laws", testSkkTermModel)
+    , ("13c-2 {S, K} realizer of System T addition maps 2 and 3 to 5", testSkAddRealizer)
+    , ("13c-2 compiled Core plus 2 3: the {S, K} image realizes 5", testCompiledPlusClosed)
+    , ("13c-2 compiled Core plus: the {S, K} image realizes Nat -> Nat -> Nat (2 + 3 = 5)", testCompiledPlusFunction)
     ]
