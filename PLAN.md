@@ -2169,7 +2169,8 @@ Rules for the whole slice:
    `WkOk` relates a weakening to two logical contexts. Acceptance: the
    laws, and weakening of `LogicalHasType` (and the logical judgments it
    uses) along `WkOk`.
-2. **13b-2 Totality probe** (before any change that depends on it). A
+2. **13b-2 Totality probe** (before the proofs of 13b-1; it needs only
+   the `WkOk` declaration and the syntax action). A
    standalone module with a context-indexed reducibility predicate whose
    arrow clause quantifies over `WkOk`, in the form that 13b-3 needs.
    Next to it, a negative control: a non-positive variant that the
@@ -2181,7 +2182,10 @@ Rules for the whole slice:
    neutral terms, reflection and reification, and a fundamental theorem
    for open logical contexts. Acceptance: every term with a
    `LogicalHasType` derivation in a well-formed logical context reduces
-   to a value or to a neutral term.
+   to a value or to a neutral term. First restriction: contexts without
+   type variables of kind `KType` (`skel0` gives them no skeleton of their
+   own). The extension (a neutral skeleton, or candidates for type
+   variables) is a follow-up.
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
