@@ -1341,7 +1341,16 @@ importer's reversal gives `v` a kind that mentions an inner binder, which
 
 So the smallest change for 9c is to number the captures right to left in
 `patternArgs` (the RHS numbering changes with it) and to remove the
-reversals and the refusals in the importer. Then `vecSubstKindThm`
+reversals and the refusals in the importer. An audit of the importer
+found these sites, all with this one cause: the reversals
+`binders = reverse captures`, `slotEnv = reverse ...` and
+`ksWithSlots ++ reverse slotKs` in `trFamilyRule`, and
+`args ++ reverse slotArgs` in the `CoFamily` translation; `trFamilyRule`
+also builds `rhsEnv` in the other order than `slotEnv`. The refusals are
+"type family slot kind depends on an earlier slot" (with its
+`isClosedKind` test), "type family parameter kind depends on a declaration
+slot" and "type family branch capture kind depends on a declaration
+slot". Then `vecSubstKindThm`
 applies to dependent slot kinds without an adapter at the telescope
 level. This changes the meaning of family equations in `.ohs`. Decided
 (2026-12-09): make this change in 9c. The project is the only consumer of
