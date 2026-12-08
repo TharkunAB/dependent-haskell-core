@@ -184,9 +184,11 @@ Signatures (this module):
     @{S, K}@ image contains only @S@ and @K@.
   * @compiledRealizes :: CompiledSysT sig e ty -> CompiledRealizer sig e ty@.
     A 'CompiledRealizer' keeps the System T program @tt@ of the compiled
-    Core term @e@, its typing, the adequacy relation 'RAdeq' to the erased
-    @e@, the basis proof, and the proof that the @{S, K}@ image of @tt@
-    realizes its type. See Note [Lowering the recursor laws to {S, K}] for
+    Core term @e@, the role table and the skeleton equation that tie the
+    System T type to the Core type, the typing of @tt@, the adequacy
+    relation 'RAdeq' to the erased @e@, the basis proof, the proof that the
+    @{S, K}@ image of @tt@ realizes its type, and the proof that the
+    compiled lambda program of @tt@ realizes its type. See Note [Lowering the recursor laws to {S, K}] for
     the form of the image.
   * @tToCombFullStep :: foreach k s z sc r -> IsSysTAlgebra k s z sc r
       -> foreach a -> FullTStep a b
@@ -628,9 +630,10 @@ restriction to 'TNat' or to the probe.
    constant to a realizer of 'mhsSysT': 'TK' and 'TZ' to @K@, 'TS' to @S@,
    'TSucc' to @J@, and 'TRec' to 'recMhs' (@Y F@ with
    @F = B (S' B P) (B (S S))@). These are syntactic equalities, not only
-   conversions: bracket abstraction of the step of 'TRec' gives exactly
-   'recStepMhs', 'improveT' does not change it, and 'improveTOp' keeps the
-   head @Y@ because 'recStepMhs' is not @K x@. Thus the instance with the
+   conversions. The type checker proves them by 'Refl' ('compiledK' to
+   'compiledRec'). For 'TRec', it also proves that @lowerToSK@ of the
+   'compileOpen' form is @lowerToSK recMhs@ (the 'TRec' case of
+   'tToCombImage'). Thus the instance with the
    compiled lambda constants is 'skSysT'. Without 'improveT', 'compileOpen' gives
    @B K (C I)@ for 'TSucc', and 'improveT' rewrites it to @J@ (@B K@ to
    @Z@, @C I@ to @U@, @Z U@ to @J@). After 'lowerToSK', the five
