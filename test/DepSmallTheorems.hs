@@ -12,6 +12,7 @@ module DepSmallTheorems (
 
 import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
+import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -20,6 +21,7 @@ smallTheoremTests :: List (Tuple2 String Bool)
 smallTheoremTests =
     [ ("K is not convertible to S (combKNotConvS) and a lone combinator does not step (combNoStep)", testNontrivial)
     , ("K, W and Peirce's law are underivable in the closed BCI, BCK, BCIW and SK tiers (resource-semantics models)", testFiniteModels)
+    , ("open System T reduction is locally confluent and confluent on strongly normalizing and well-typed terms", testSystemTConfluence)
     ]
 
 -- | The proofs are in the types, so the test only references them.
@@ -34,3 +36,8 @@ testNontrivial = case (combNoStepRef, combKNotConvSRef) of
 testFiniteModels :: Bool
 testFiniteModels = case (noBCIDerivK, noBCIDerivW, noBCKDerivW, noBCIWDerivK, noPeirceSK) of
     (_, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testSystemTConfluence :: Bool
+testSystemTConfluence = case (fullTOpenLocalConfl, fullTOpenConfluentSN, fullTOpenTypedConfluent) of
+    (_, _, _) -> True
