@@ -108,7 +108,7 @@ checkVisibility flags = do
             _ -> fail "diverging: a cast returned a function before it evaluated its operand"
         _ -> fail "diverging: the kernel rejected the cast"
     reject "wrongDomainRole" "retained function requires a nominal coercion from its domain:" (Core.Cast identity (piCo req spec (R.MCo rep) rep))
-    reject "wrongNominalVisibility" "incompatible nominal retained function visibility or role:" (Core.Cast identity (R.SubCo (piCo req spec R.MRefl (R.Refl boolTy))))
+    reject "wrongNominalVisibility" "incompatible nominal retained function visibility, mode, or role:" (Core.Cast identity (R.SubCo (piCo req spec R.MRefl (R.Refl boolTy))))
     putStrLn "PASS retained visibility, specificity, application, divergence and malformed domain controls"
 
 -- | The kernel drops arrow multiplicities. Check the compiler's exact relaxation evidence.

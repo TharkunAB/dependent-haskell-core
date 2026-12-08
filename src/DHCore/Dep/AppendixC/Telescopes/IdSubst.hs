@@ -41,6 +41,8 @@ import DHCore.Dep.Syntax (
     substParamsRArgD (..),
     substParamsRArgsD (..),
     substParamsRCoD (..),
+    substParamsSizeOrdD (..),
+    substParamsSizeSubD (..),
     substParamsSubMultCoD (..),
     tyArgs (..),
  )
@@ -111,6 +113,32 @@ substParamsIdTy _ _ I.TMultiplicity = Refl
 substParamsIdTy _ _ I.TMultOne = Refl
 substParamsIdTy _ _ I.TMultMany = Refl
 substParamsIdTy d p (I.TMultMul x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy _ _ I.TSize = Refl
+substParamsIdTy _ _ I.TExtSize = Refl
+substParamsIdTy _ _ I.TSize0 = Refl
+substParamsIdTy d p (I.TSizeUp x0) = case substParamsIdTy d p x0 of
+    Refl -> Refl
+substParamsIdTy d p (I.TSizeMax x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy d p (I.TSizeFin x0) = case substParamsIdTy d p x0 of
+    Refl -> Refl
+substParamsIdTy _ _ I.TSizeInfty = Refl
+substParamsIdTy d p (I.TSizeLt _ x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy d p (I.TSizeLe _ x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy d p (I.TSizeSub x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy d p (I.TDelayed _ x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> Refl
+substParamsIdTy d p (I.TSizeArr x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
 substParamsIdTy d p (I.THidden x0) = case substParamsIdE d p x0 of
@@ -239,6 +267,48 @@ substParamsIdCo d p (I.CoMultMul x0 x1) = case substParamsIdCo d p x0 of
 substParamsIdCo d p (I.CoSelMult x0) = case substParamsIdCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoSelMultR x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeUp x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeUpDom x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeMax x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoSizeFin x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeFinDom x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeLt _ x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoSizeLe _ x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoSizeOrdL x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeOrdR x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeSub x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoSizeSubL x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeSubR x0) = case substParamsIdCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoDelayed _ x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoDelayedSize x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoDelayedFn x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeArr x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdCo d p x1 of
+        Refl -> Refl
+substParamsIdCo d p (I.CoSizeArrDom x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
+substParamsIdCo d p (I.CoSizeArrCod x0) = case substParamsIdCo d p x0 of
     Refl -> Refl
 substParamsIdCo d p (I.CoArr _ x0 x1 x2 x3) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdCo d p x1 of
@@ -443,6 +513,11 @@ substParamsIdRCo d p (I.RCoField _ _ x2 x3 x4 x5) = case substParamsIdTys d p x2
         Refl -> case substParamsIdEs d p x4 of
             Refl -> case substParamsIdRCo d p x5 of
                 Refl -> Refl
+substParamsIdRCo d p (I.RCoSizeArr x0 x1) = case substParamsIdCo d p x0 of
+    Refl -> case substParamsIdRCo d p x1 of
+        Refl -> Refl
+substParamsIdRCo d p (I.RCoSizeArrCod x0) = case substParamsIdRCo d p x0 of
+    Refl -> Refl
 
 -- | Identity parameter substitution on a scoped role argument.
 substParamsIdRArg ::
@@ -455,6 +530,111 @@ substParamsIdRArg d p (I.RARep x0) = case substParamsIdRCo d p x0 of
 substParamsIdRArg d p (I.RAPhant x0 x1) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> Refl
+substParamsIdRArg d p (I.RASizeOrd x0) = case substParamsIdSizeOrd d p x0 of
+    Refl -> Refl
+substParamsIdRArg d p (I.RASizeSub x0) = case substParamsIdSizeSub d p x0 of
+    Refl -> Refl
+
+-- | Identity parameter substitution on scoped size ordering evidence.
+substParamsIdSizeOrd ::
+    foreach (d :: Nat) (p :: Nat) (ev :: I.SizeOrdEv (I.Bounds d (addNat d p))) ->
+    substParamsSizeOrdD d (idVarsPrefix (addNat d p) []) (I.forgetSizeOrd ev) :~: I.forgetSizeOrd ev
+substParamsIdSizeOrd d _ (I.SOrdVar i) = case ltNatFin d i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdCast ev c1 c2) = case substParamsIdSizeOrd d p ev of
+    Refl -> case substParamsIdCo d p c1 of
+        Refl -> case substParamsIdCo d p c2 of
+            Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdReflLe _ i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdZeroLe i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdUpLt i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdTransLe _ e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdTransLt _ e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdTransLtLe _ e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdTransLeLt _ e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdLtToLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdUpMonoLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdUpMonoLt e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdLtUp e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdUpLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdMaxL i j) = case substParamsIdTy d p i of
+    Refl -> case substParamsIdTy d p j of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdMaxR i j) = case substParamsIdTy d p i of
+    Refl -> case substParamsIdTy d p j of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdMaxLubLe e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdMaxLubLt _ e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdFinInf i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdLeInf i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdExtZeroLe i) = case substParamsIdTy d p i of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdFinMonoLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdFinUnpackLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdFinLt e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdFinUnpackLt e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdExtLtToLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdExtUpLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdExtLtToUpLe e) = case substParamsIdSizeOrd d p e of
+    Refl -> Refl
+substParamsIdSizeOrd d p (I.SOrdExtMaxLubLe e1 e2) = case substParamsIdSizeOrd d p e1 of
+    Refl -> case substParamsIdSizeOrd d p e2 of
+        Refl -> Refl
+
+-- | Identity parameter substitution on scoped size subtyping evidence.
+substParamsIdSizeSub ::
+    foreach (d :: Nat) (p :: Nat) (sc :: I.SizeSubEv (I.Bounds d (addNat d p))) ->
+    substParamsSizeSubD d (idVarsPrefix (addNat d p) []) (I.forgetSizeSub sc) :~: I.forgetSizeSub sc
+substParamsIdSizeSub d _ (I.SSubVar i) = case ltNatFin d i of
+    Refl -> Refl
+substParamsIdSizeSub d p (I.SubCast ev co) = case substParamsIdSizeSub d p ev of
+    Refl -> case substParamsIdCo d p co of
+        Refl -> Refl
+substParamsIdSizeSub d p (I.SubRefl t) = case substParamsIdTy d p t of
+    Refl -> Refl
+substParamsIdSizeSub d p (I.SubTrans s1 s2) = case substParamsIdSizeSub d p s1 of
+    Refl -> case substParamsIdSizeSub d p s2 of
+        Refl -> Refl
+substParamsIdSizeSub d p (I.SubFun _ mf mp s1 s2) = case substParamsIdTy d p mf of
+    Refl -> case substParamsIdTy d p mp of
+        Refl -> case substParamsIdSizeSub d p s1 of
+            Refl -> case substParamsIdSizeSub d p s2 of
+                Refl -> Refl
+substParamsIdSizeSub d p (I.SubDelay _ i j f g le pw) = case substParamsIdTy d p i of
+    Refl -> case substParamsIdTy d p j of
+        Refl -> case substParamsIdTy d p f of
+            Refl -> case substParamsIdTy d p g of
+                Refl -> case substParamsIdSizeOrd d p le of
+                    Refl -> case substParamsIdSizeSub (Succ (Succ d)) p pw of
+                        Refl -> Refl
 
 -- | Identity parameter substitution on a list of scoped role arguments.
 substParamsIdRArgs ::
@@ -505,6 +685,15 @@ substParamsIdE _ _ I.EMultMany = Refl
 substParamsIdE d p (I.EMultMul x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdE d p x1 of
         Refl -> Refl
+substParamsIdE _ _ I.ESize0 = Refl
+substParamsIdE d p (I.ESizeUp x0) = case substParamsIdE d p x0 of
+    Refl -> Refl
+substParamsIdE d p (I.ESizeMax x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdE d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.ESizeFin x0) = case substParamsIdE d p x0 of
+    Refl -> Refl
+substParamsIdE _ _ I.ESizeInfty = Refl
 substParamsIdE d p (I.ELam _ x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> case substParamsIdE (Succ d) p x2 of
@@ -584,6 +773,30 @@ substParamsIdE d p (I.ECastR x0 x1) = case substParamsIdE d p x0 of
         Refl -> Refl
 substParamsIdE d p (I.ESubMult x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdSubMultCo d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.ESizeOrdLam x0 x1) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdE (Succ d) p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.ESizeSubLam x0 x1 x2) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> case substParamsIdE (Succ d) p x2 of
+            Refl -> Refl
+substParamsIdE d p (I.ESizeOrdApp x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdSizeOrd d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.ESizeSubApp x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdSizeSub d p x1 of
+        Refl -> Refl
+substParamsIdE d p (I.EDelay _ x0 x1 x2) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdTy d p x1 of
+        Refl -> case substParamsIdE d p x2 of
+            Refl -> Refl
+substParamsIdE d p (I.EForce x0 x1 x2) = case substParamsIdTy d p x0 of
+    Refl -> case substParamsIdSizeOrd d p x1 of
+        Refl -> case substParamsIdE d p x2 of
+            Refl -> Refl
+substParamsIdE d p (I.ECoerceSize x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdSizeSub d p x1 of
         Refl -> Refl
 substParamsIdE d p (I.ECon _ _ x2 _ x4 x5 x6) = case substParamsIdTys d p x2 of
     Refl -> case substParamsIdTys d p x4 of

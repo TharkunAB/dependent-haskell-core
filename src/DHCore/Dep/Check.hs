@@ -67,6 +67,7 @@ import DHCore.Dep.Check.FieldKinds (repProjection)
 import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, funMultKind, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kcoEnd, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
 import DHCore.Dep.Context (Insert (InsZ), Relax (RSame), coEnds, coEndsArgs, kcoEnds, rcoEnds, kindOfD, relaxAll, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
+import DHCore.Dep.AppendixC.Strengthen (kindStrengthenShiftEq)
 import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.LocalContext
 import DHCore.Dep.Regularity
@@ -3046,21 +3047,21 @@ synthScoped sig cr g wg (I.ESizeOrdLam p body) =
     isSizeOrdPredDec (I.forgetTy p) >>=? \isp ->
         checkFiniteKind sig cr g wg p (KUnboxed ZeroBitRep) >>=? \kp ->
             synthScoped sig cr (ESizeOrd (I.forgetTy p) : g) (ExtendCtx (SizeOrdEntry isp kp) wg) body >>=? \(TypedSynth rb db sort) -> case sort of
-                LiftedResult _ ->
+                LiftedResult krb ->
                     let r = lowerTy rb
                      in eqTy rb (shiftTy Zero r) >>=? \Refl ->
-                            checkKindWithContext sig cr g wg r KType >>=? \kr ->
-                                Just (TypedSynth (TSizeArr (I.forgetTy p) r) (TySizeOrdLam isp kp (Is r) kr db) (LiftedResult (KSizeArr kp kr)))
+                            let kr = kindStrengthenShiftEq sig Zero g r KType InsZ krb
+                             in Just (TypedSynth (TSizeArr (I.forgetTy p) r) (TySizeOrdLam isp kp (Is r) kr db) (LiftedResult (KSizeArr kp kr)))
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ESizeSubLam a b body) =
     checkFiniteKind sig cr g wg a KType >>=? \ka ->
         checkFiniteKind sig cr g wg b KType >>=? \kb ->
             synthScoped sig cr (ESizeSub (I.forgetTy a) (I.forgetTy b) : g) (ExtendCtx (SizeSubEntry ka kb) wg) body >>=? \(TypedSynth rb db sort) -> case sort of
-                LiftedResult _ ->
+                LiftedResult krb ->
                     let r = lowerTy rb
                      in eqTy rb (shiftTy Zero r) >>=? \Refl ->
-                            checkKindWithContext sig cr g wg r KType >>=? \kr ->
-                                Just (TypedSynth (TSizeArr (TSizeSub (I.forgetTy a) (I.forgetTy b)) r) (TySizeSubLam ka kb (Is r) kr db) (LiftedResult (KSizeArr (KSizeSub ka kb) kr)))
+                            let kr = kindStrengthenShiftEq sig Zero g r KType InsZ krb
+                             in Just (TypedSynth (TSizeArr (TSizeSub (I.forgetTy a) (I.forgetTy b)) r) (TySizeSubLam ka kb (Is r) kr db) (LiftedResult (KSizeArr (KSizeSub ka kb) kr)))
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ESizeOrdApp f ev) =
     synthScoped sig cr g wg f >>=? \(TypedSynth tf df kf) -> case tf of
