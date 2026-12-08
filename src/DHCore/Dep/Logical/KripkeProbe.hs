@@ -47,7 +47,6 @@ module DHCore.Dep.Logical.KripkeProbe (
     reify1K (..),
     mapInterpPosK (..),
     mapInterpFieldsK (..),
-    mapInterpMuK (..),
 ) where
 
 import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..), declBases (..), declCodes (..), instOpenSkels (..), skel0 (..))
@@ -123,7 +122,7 @@ Simplifications. They do not change the recursion structure:
     contexts without type variables.
 
 Verdicts on compiler f70e121ca1 (-ddump-totality). The checker finds no
-non-positive datatype. Each function is total, except 'mapInterpMuK':
+non-positive datatype. Each function is total:
 
   * 'monoRedArrK' composes the weakenings. It does not recurse.
   * 'monoMuDataK', 'monoInterpFieldsK' and 'monoInterpPosK' recurse through
@@ -137,21 +136,26 @@ non-positive datatype. Each function is total, except 'mapInterpMuK':
     Note [Higher-order structural subterms and Acc] in
     GHC.Tc.Gen.Totality.Subterm).
   * 'mapInterpPosK' and 'mapInterpFieldsK' recurse on the 'PosCode'.
-  * 'mapInterpMuK' is unknown ("recursion does not decrease"). It passes
-    itself as the @self@ callback, and 'mapInterpPosK' applies the callback
-    under the lambda of 'mapRedArrK'. Two obstacles are present, and each
-    one alone gives the unknown verdict. First, the field of 'RedArrK'
-    returns the parameter @pb@, so the result of the field is not a
-    structural subterm. Second, the checker does not track a callback
-    that a map applies under a lambda. The repro
-    "repros/KripkeHoDescentNotTracked.hs" shows each obstacle alone
-    ('walkA', 'idMuC'), and a total form without both ('idMuC2',
-    'idPosC2').
 
-With these shapes, no function can re-enter 'MuDataK' at 'IPSelfK' below
-an 'IPArrK' by recursion on the value. Monotonicity does not need this,
-because the monotonicity of a function predicate is a composition of
-weakenings.
+The module has no map that changes the environment of a whole 'MuDataK'
+value. Such a map recurses into 'MuDataK' at 'IPSelfK' below an 'IPArrK',
+and the checker reports it unknown ("recursion does not decrease"). Two
+obstacles are present, and each one alone gives the unknown verdict:
+
+  * The field of 'RedArrK' returns the parameter @pb@, so the result of
+    the field is not a structural subterm.
+  * The map passes itself as the @self@ callback, and 'mapInterpPosK'
+    applies the callback under the lambda of 'mapRedArrK'. The checker
+    does not track a callback that a map applies under a lambda.
+
+The repro "repros/KripkeHoDescentNotTracked.hs" shows each obstacle alone
+('walkA', 'idMuC'), and a total form without both ('idMuC2', 'idPosC2').
+Slice 13b-3 does not need such a map: "DHCore.Dep.Logical.NbE" converts
+the fields one at a time ('toInterpPos', 'fromInterpPos') by recursion on
+the 'PosCode', as 'mapInterpPosK' does here. With these shapes, no
+function can re-enter 'MuDataK' at 'IPSelfK' below an 'IPArrK' by
+recursion on the value. Monotonicity does not need this, because the
+monotonicity of a function predicate is a composition of weakenings.
 -}
 
 {- | The laws of weakening that the probe uses. They are not proved yet.
@@ -549,16 +553,3 @@ mapInterpFieldsK ::
 mapInterpFieldsK _ _ _ [] IFNilK = IFNilK
 mapInterpFieldsK fwd bwd h (c : cs) (IFConsK p ps) =
     IFConsK (mapInterpPosK fwd bwd h c p) (mapInterpFieldsK fwd bwd h cs ps)
-
-{- | Change the environment of a 'MuDataK' with callbacks in both
-directions. The @self@ callback is 'mapInterpMuK' itself, so the
-recursion re-enters 'MuDataK' at 'IPSelfK', also under 'IPArrK'.
--}
-mapInterpMuK ::
-    (forall (n :: Nat) (g0 :: List Entry) (e0 :: Expr). Is n -> AtK sig env1 n g0 e0 -> AtK sig env2 n g0 e0) ->
-    (forall (n :: Nat) (g0 :: List Entry) (e0 :: Expr). Is n -> AtK sig env2 n g0 e0 -> AtK sig env1 n g0 e0) ->
-    MuDataK sig rt d env1 codes g e ->
-    MuDataK sig rt d env2 codes g e
-mapInterpMuK fwd bwd (MkMuDataK j ts ord xs kos es conCodes lc st ifs) =
-    MkMuDataK j ts ord xs kos es conCodes lc st (mapInterpFieldsK fwd bwd (\x -> mapInterpMuK fwd bwd x) conCodes ifs)
-mapInterpMuK _ _ (MuNeK ne st) = MuNeK ne st

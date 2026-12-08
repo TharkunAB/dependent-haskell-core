@@ -22,8 +22,9 @@ All five functions terminate: each recursive call is on a strict subterm
 in the order of strictly positive inductive types, where @f x@ is a
 subterm of @C f@ (Abel and Altenkirch, JFP 2002). The wrapper and the
 callback forms are the shapes of a Kripke logical relation that keeps the
-function predicate in one datatype with predicate parameters (Slice
-13b-2, @mapInterpMuK@ in @DHCore.Dep.Logical.KripkeProbe@).
+function predicate in one datatype with predicate parameters: a map that
+changes the predicate environment of a whole data value (Slice 13b-2,
+@DHCore.Dep.Logical.KripkeProbe@, which omits the map for this reason).
 
 GHC.Tc.Gen.Totality.Subterm, Note [Higher-order structural subterms and
 Acc], requires the declared field type to return a datatype in the same
