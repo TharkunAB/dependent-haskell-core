@@ -15,6 +15,17 @@ constructors.
 module DHCore.Dep.Fresh (
     module DHCore.Dep.Fresh,
     Neq (..),
+    Thicked (..),
+    ThickNeq (..),
+    adjacentShiftVar,
+    invNeqSucc,
+    neqDec,
+    neqShift,
+    neqShifted,
+    neqThick,
+    thickNeq,
+    thickNeqSucc,
+    thickNeqZero,
 ) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
@@ -115,11 +126,21 @@ import DHCore.Dep.Syntax.DescLaws (
     toSubstTys,
  )
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
-import Data.Decision (Dec (..), absurd)
+import Data.Decision (absurd)
 import Data.Kind (Type)
-import Data.List.Thinning.Dependent (shiftVarMonoLtE)
+import Data.List.Thinning.Dependent (
+    ThickNeq (..),
+    Thicked (..),
+    adjacentShiftVar,
+    neqShift,
+    neqShifted,
+    neqThick,
+    thickNeq,
+    thickNeqSucc,
+    thickNeqZero,
+ )
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
-import Data.Nat.Order.Dependent (Neq (..), decNeq, invLTSucc, ltZeroSucc)
+import Data.Nat.Order.Dependent (Neq (..), invNeqSucc, ltZeroSucc, neqDec)
 import qualified Data.Nat.Order.Dependent as Ord
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -129,76 +150,9 @@ import GHC.List (List)
 neqIrrefl :: Neq x x -> a
 neqIrrefl p = absurd (Ord.neqIrrefl p)
 
--- | A shift keeps two variables different.
-neqShift :: foreach (c :: Nat) -> Neq x y -> Neq (shiftVar c x) (shiftVar c y)
-neqShift c (NeqLt p) = NeqLt (shiftVarMonoLtE c p)
-neqShift c (NeqGt p) = NeqGt (shiftVarMonoLtE c p)
-
--- | The result of 'thick' at another variable.
-type Thicked :: Nat -> Nat -> Type
-data Thicked c y where
-    Thicked :: thick c y :~: Just z -> Thicked c y
-
--- | A shift at @c@ moves every variable away from @c@.
-neqShifted :: foreach (c :: Nat) (y :: Nat) -> Neq c (shiftVar c y)
-neqShifted Zero _ = NeqLt ltZeroSucc
-neqShifted (Succ _) Zero = NeqGt ltZeroSucc
-neqShifted (Succ c) (Succ y) = case neqShifted c y of
-    NeqLt p -> NeqLt (LESucc p)
-    NeqGt p -> NeqGt (LESucc p)
-
--- | 'thick' keeps a variable that is not the cutoff.
-neqThick :: Neq c y -> Thicked c y
-neqThick (NeqLt (LESucc LEZero)) = Thicked Refl
-neqThick (NeqLt (LESucc (LESucc p))) = case neqThick (NeqLt (LESucc p)) of
-    Thicked Refl -> Thicked Refl
-neqThick (NeqGt (LESucc LEZero)) = Thicked Refl
-neqThick (NeqGt (LESucc (LESucc p))) = case neqThick (NeqGt (LESucc p)) of
-    Thicked Refl -> Thicked Refl
-
--- | Decide whether two variables are different.
-neqDec :: foreach (x :: Nat) (y :: Nat) -> Maybe (Neq x y)
-neqDec x y = case decNeq x y of
-    Yes n -> Just n
-    No _ -> Nothing
-
 -- | Two different variables, one level down.
 neqPred :: Neq (Succ x) (Succ y) -> Neq x y
-neqPred (NeqLt p) = NeqLt (invLTSucc p)
-neqPred (NeqGt p) = NeqGt (invLTSucc p)
-
-{- | The result of 'thick' at a variable different from @x@: the substituted
-variable, or a variable different from @x@.
--}
-type ThickNeq :: Nat -> Maybe Nat -> Type
-data ThickNeq x r where
-    TNNothing :: ThickNeq x Nothing
-    TNJust :: Neq x z -> ThickNeq x (Just z)
-
--- | 'maybeSucc' never gives the variable zero.
-thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (maybeSucc r)
-thickNeqZero Nothing = TNNothing
-thickNeqZero (Just _) = TNJust (NeqLt ltZeroSucc)
-
--- | 'ThickNeq' one level up.
-thickNeqSucc :: ThickNeq x r -> ThickNeq (Succ x) (maybeSucc r)
-thickNeqSucc TNNothing = TNNothing
-thickNeqSucc (TNJust (NeqLt p)) = TNJust (NeqLt (LESucc p))
-thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LESucc p))
-
--- | A substitution at @c@ above @x@ keeps a variable different from @x@.
-thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> LTNat x c -> Neq x y -> ThickNeq x (thick c y)
-thickNeq Zero _ lt _ = case lt of {}
-thickNeq (Succ _) Zero _ n = TNJust n
-thickNeq (Succ c) (Succ y) (LESucc LEZero) _ = thickNeqZero (thick c y)
-thickNeq (Succ c) (Succ y) (LESucc (LESucc lt)) n = thickNeqSucc (thickNeq c y (LESucc lt) (neqPred n))
-
--- | Shifting at two adjacent cutoffs agrees on a variable distinct from @c@.
-adjacentShiftVar :: Neq c y -> shiftVar (Succ c) y :~: shiftVar c y
-adjacentShiftVar (NeqLt (LESucc LEZero)) = Refl
-adjacentShiftVar (NeqLt (LESucc (LESucc p))) = case adjacentShiftVar (NeqLt (LESucc p)) of Refl -> Refl
-adjacentShiftVar (NeqGt (LESucc LEZero)) = Refl
-adjacentShiftVar (NeqGt (LESucc (LESucc p))) = case adjacentShiftVar (NeqGt (LESucc p)) of Refl -> Refl
+neqPred = invNeqSucc
 
 {- Note [Freshness wrappers]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

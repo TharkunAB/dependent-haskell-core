@@ -89,16 +89,10 @@ import DHCore.Dep.Desc (Arg4 (..), Repl4 (..), Tm4 (..), VarSort (..), shiftRepl
 import DHCore.Dep.Prim (PrimLit, PrimTy, UnliftedRep, eqPrimLit, eqPrimTy, eqUnliftedRep)
 import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Syntax
-import DHCore.Type (decEqNat)
-import Data.Decision (Dec (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-
-eqNatM :: foreach (a :: Nat) (b :: Nat) -> Maybe (a :~: b)
-eqNatM x y = case decEqNat x y of
-    Yes Refl -> Just Refl
-    No _ -> Nothing
 
 -- | Syntactic equality of retained binder visibility flags.
 eqRetVis :: foreach (a :: RetVis) (b :: RetVis) -> Maybe (a :~: b)
@@ -321,11 +315,11 @@ eqSynTag (STPi x0) (STPi y0) =
 eqSynTag STCoArr STCoArr = Just Refl
 eqSynTag STCoArrR STCoArrR = Just Refl
 eqSynTag (STCon x0) (STCon y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag (STFam x0) (STFam y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag (STPrim x0) (STPrim y0) =
@@ -336,8 +330,8 @@ eqSynTag STApp STApp = Just Refl
 eqSynTag STCast STCast = Just Refl
 eqSynTag STCApp STCApp = Just Refl
 eqSynTag (STPro x0 x1) (STPro y0 y1) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
@@ -346,17 +340,17 @@ eqSynTag SCoRefl SCoRefl = Just Refl
 eqSynTag SCoSym SCoSym = Just Refl
 eqSynTag SCoTrans SCoTrans = Just Refl
 eqSynTag (SCoCon x0) (SCoCon y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag (SCoFamily x0 x1) (SCoFamily y0 y1) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
 eqSynTag (SCoFamilyCong x0) (SCoFamilyCong y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SCoApp SCoApp = Just Refl
@@ -364,22 +358,22 @@ eqSynTag SCoCApp SCoCApp = Just Refl
 eqSynTag SCoAppL SCoAppL = Just Refl
 eqSynTag SCoAppR SCoAppR = Just Refl
 eqSynTag (SCoPro x0 x1) (SCoPro y0 y1) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
 eqSynTag SCoStep SCoStep = Just Refl
 eqSynTag (SCoNth x0) (SCoNth y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SCoCall SCoCall = Just Refl
 eqSynTag SCoCase SCoCase = Just Refl
 eqSynTag SCoCaseR SCoCaseR = Just Refl
 eqSynTag (SCoFieldR x0 x1) (SCoFieldR y0 y1) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
@@ -443,7 +437,7 @@ eqSynTag SRCoSym SRCoSym = Just Refl
 eqSynTag SRCoTrans SRCoTrans = Just Refl
 eqSynTag SRCoSub SRCoSub = Just Refl
 eqSynTag (SRCoNew x0) (SRCoNew y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SRCoArr SRCoArr = Just Refl
@@ -466,7 +460,7 @@ eqSynTag (SRCoPiD x0 x1) (SRCoPiD y0 y1) =
             Nothing -> Nothing
         Nothing -> Nothing
 eqSynTag (SRCoCon x0) (SRCoCon y0) =
-    case eqNatM x0 y0 of
+    case eqNatMaybe x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SRCoApp SRCoApp = Just Refl
@@ -484,8 +478,8 @@ eqSynTag SRCoRCoArrL SRCoRCoArrL = Just Refl
 eqSynTag SRCoRCoArrR SRCoRCoArrR = Just Refl
 eqSynTag SRCoRCoInst SRCoRCoInst = Just Refl
 eqSynTag (SRCoField x0 x1) (SRCoField y0 y1) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
@@ -532,8 +526,8 @@ eqSynTag SECast SECast = Just Refl
 eqSynTag SECastR SECastR = Just Refl
 eqSynTag SESubMult SESubMult = Just Refl
 eqSynTag (SECon x0 x1 x2) (SECon y0 y1 y2) =
-    case eqNatM x0 y0 of
-        Just Refl -> case eqNatM x1 y1 of
+    case eqNatMaybe x0 y0 of
+        Just Refl -> case eqNatMaybe x1 y1 of
             Just Refl -> case eqTags x2 y2 of
                 Just Refl -> Just Refl
                 Nothing -> Nothing

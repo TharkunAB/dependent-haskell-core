@@ -9,7 +9,7 @@ a failure carries no refutation. See Note [A sound checker].
 -}
 module DHCore.Dep.Check (
     Found (..),
-    lookupAt (..),
+    lookupAt,
     FoundEntry (..),
     lookupEntry (..),
     CheckRoles (NoRoles, WithRoles),
@@ -82,7 +82,7 @@ import DHCore.Dep.Prim (eqPrimTy (..), eqUnliftedRep, litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (Found (..), MultProd (..), NatTable (..), buildFoundTable, caseFieldMult (..), caseFieldMultOk, galtTy (..), instSlotAt (..), lookupAt (..), lookupNT, mapNT, shiftSlotPis (..), slotOrder (..), typeRetKindDec (..))
+import DHCore.Dep.Sig (Found (..), MultProd (..), NatTable (..), buildFoundTable, caseFieldMult (..), caseFieldMultOk, galtTy (..), instSlotAt (..), lookupAt, lookupNT, lookupNTWith, mapNT, shiftSlotPis (..), slotOrder (..), typeRetKindDec (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax hiding (instKind)
@@ -194,8 +194,8 @@ lookupDeclEntry sig _ d =
 
 -- | Look up a declaration from the cached signature table when available.
 lookupDecl :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (d :: Nat) -> Maybe (Found sig d)
-lookupDecl _ (InSignature _ tbl _) d = lookupNT tbl d >>=? \(SigEntry decl l _ _ _) -> Just (Found decl l)
-lookupDecl _ (DuringValidation tbl _ _) d = lookupNT tbl d >>=? \(SigEntry decl l _ _ _) -> Just (Found decl l)
+lookupDecl _ (InSignature _ tbl _) d = lookupNTWith tbl d Nothing (\(SigEntry decl l _ _ _) -> Just (Found decl l))
+lookupDecl _ (DuringValidation tbl _ _) d = lookupNTWith tbl d Nothing (\(SigEntry decl l _ _ _) -> Just (Found decl l))
 lookupDecl sig _ d = lookupAt sig d
 
 -- | Infer the least sound role table for checking expressions in a well-formed signature.

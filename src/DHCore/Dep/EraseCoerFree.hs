@@ -21,7 +21,7 @@ module DHCore.Dep.EraseCoerFree (
     coerUnusedTy,
 ) where
 
-import DHCore.Arith (LE (..), invLTSucc, ltZeroSucc)
+import DHCore.Arith (LE (..), invNeqSucc, ltZeroSucc, neqShiftBelow, neqSucc, neqThickBelow, neqThickShiftSucc)
 import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Erase (conArgsUOrd (..), eraseE (..), eraseEs (..), eraseKind (..), eraseTy (..), eraseTys (..))
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
@@ -68,56 +68,6 @@ of 'EUnpack', 'EObservedCase', 'EUnpackNested', 'EUnpackCase', and
 'EUnpackPack'), and deduce @substU c u (shiftU (Succ c) t) :~: t@ in
 'substShiftSuccNoVar'.
 -}
-
--- | Lift inequality of natural numbers under 'Succ'.
-neqSucc :: Neq a b -> Neq (Succ a) (Succ b)
-neqSucc (NeqLt lt) = NeqLt (LESucc lt)
-neqSucc (NeqGt gt) = NeqGt (LESucc gt)
-
--- | Strip one 'Succ' from an inequality of natural numbers.
-invNeqSucc :: Neq (Succ a) (Succ b) -> Neq a b
-invNeqSucc (NeqLt lt) = NeqLt (invLTSucc lt)
-invNeqSucc (NeqGt gt) = NeqGt (invLTSucc gt)
-
--- | If @c /= x@, shifting at @Succ c@ and thickening at @c@ recovers @Just x@.
-neqThickShiftSucc :: foreach (c :: Nat) (x :: Nat) -> Neq c x -> thick c (shiftVar (Succ c) x) :~: Just x
-neqThickShiftSucc Zero Zero p = neqIrrefl p
-neqThickShiftSucc Zero (Succ _) _ = Refl
-neqThickShiftSucc (Succ _) Zero _ = Refl
-neqThickShiftSucc (Succ c) (Succ x) p = case neqThickShiftSucc c x (invNeqSucc p) of Refl -> Refl
-
--- | Shifting at @i <= c@ preserves inequality with the shifted target @Succ c@.
-neqShiftBelow :: foreach (i :: Nat) (c :: Nat) (x :: Nat) -> LE i c -> Neq c x -> Neq (Succ c) (shiftVar i x)
-neqShiftBelow Zero _ _ LEZero p = neqSucc p
-neqShiftBelow (Succ _) (Succ _) Zero (LESucc _) _ = NeqGt ltZeroSucc
-neqShiftBelow (Succ i) (Succ c) (Succ x) (LESucc le) p = neqSucc (neqShiftBelow i c x le (invNeqSucc p))
-
--- | Helper for 'neqThickBelow' matching an explicit @thick i x@ result.
-neqThickBelowSucc ::
-    foreach (i :: Nat) (c :: Nat) (x :: Nat) (y :: Nat) (m :: Maybe Nat) ->
-    LE i c ->
-    Neq (Succ c) x ->
-    thick i x :~: m ->
-    thick (Succ i) (Succ x) :~: Just y ->
-    Neq (Succ c) y
-neqThickBelowSucc _ _ _ _ Nothing _ _ eq1 eq2 = case eq1 of
-    Refl -> case eq2 of {}
-neqThickBelowSucc i c x _ (Just y') le p eq1 eq2 = case eq1 of
-    Refl -> case eq2 of
-        Refl -> neqSucc (neqThickBelow i c x y' le p eq1)
-
--- | Thickening at @i <= c@ preserves inequality with @c@.
-neqThickBelow ::
-    foreach (i :: Nat) (c :: Nat) (x :: Nat) (y :: Nat) ->
-    LE i c ->
-    Neq (Succ c) x ->
-    thick i x :~: Just y ->
-    Neq c y
-neqThickBelow Zero _ Zero _ LEZero _ eq = case eq of {}
-neqThickBelow Zero _ (Succ _) _ LEZero p Refl = invNeqSucc p
-neqThickBelow (Succ _) (Succ _) Zero _ (LESucc _) _ Refl = NeqGt ltZeroSucc
-neqThickBelow (Succ i) (Succ c) (Succ x) y (LESucc le) p eq =
-    neqThickBelowSucc i c x y (thick i x) le (invNeqSucc p) Refl eq
 
 -- | Witness that de Bruijn index @c@ does not occur free in an erased term.
 type NoVarU :: Nat -> U -> Type

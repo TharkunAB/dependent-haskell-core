@@ -332,7 +332,8 @@ import DHCore.Dep.Untyped (
     uConApp (..),
  )
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), eqNat (..))
+import Data.Nat.Dependent.Properties (eqNatLTFalse, eqNatRefl)
 import Data.Nat.Order.Dependent (leRefl)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -769,12 +770,6 @@ openSkelUWith _ _ _ _ (UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Su
     OSMult
 openSkelUWith _ _ _ _ _ = OSMatch
 
--- | Boolean equality on 'Nat'.
-natEqBool :: Nat -> Nat -> Bool
-natEqBool Zero Zero = True
-natEqBool (Succ m) (Succ n) = natEqBool m n
-natEqBool _ _ = False
-
 -- | Boolean disjunction.
 orBool :: Bool -> Bool -> Bool
 orBool True _ = True
@@ -794,7 +789,7 @@ mentionsDeclTy d (TPi _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b
 mentionsDeclTy d (TAll _ _ b) = mentionsDeclTy d b
 mentionsDeclTy d (TCoArr _ _ b) = mentionsDeclTy d b
 mentionsDeclTy d (TCoArrR _ _ b) = mentionsDeclTy d b
-mentionsDeclTy d (TCon d') = natEqBool d d'
+mentionsDeclTy d (TCon d') = eqNat d' d
 mentionsDeclTy d (TApp f a) = orBool (mentionsDeclTy d f) (mentionsDeclTy d a)
 mentionsDeclTy _ (TFam _ _) = False
 mentionsDeclTy _ (TExists _ _ _) = False
@@ -871,7 +866,7 @@ compilePosTySelf sig rt d env bases t False =
 -- | Dispatch 'compilePosTy' on 'tConSpine t'.
 compilePosTySpine :: Sig -> RoleTable -> Nat -> KeptParamEnv -> List OpenSkel -> Ty -> ConSpine -> PosCompileRes
 compilePosTySpine sig rt d env bases t (IsConSpine d' _) =
-    compilePosTySelf sig rt d env bases t (natEqBool d' d)
+    compilePosTySelf sig rt d env bases t (eqNat d' d)
 compilePosTySpine sig rt d env bases (TArr _ _ a b) NoConSpine =
     wrapPosArr (lenOpenSkels bases) (compilePosTy sig rt d env (appendOpenSkels bases [openSkelUWith sig rt d env (eraseTy a)]) b)
 compilePosTySpine sig rt d env bases (TPi _ _ a b) NoConSpine =
@@ -5091,16 +5086,6 @@ liftDBCC :: ExtendsOpen xs ys -> DeclBoundConCodes xs css -> DeclBoundConCodes y
 liftDBCC _ DBCCNil = DBCCNil
 liftDBCC ext (DBCCCons cs css) = DBCCCons (liftDBPCs ext cs) (liftDBCC ext css)
 
--- | @natEqBool d d :~: True@.
-natEqBoolRefl :: foreach (d :: Nat) -> natEqBool d d :~: True
-natEqBoolRefl Zero = Refl
-natEqBoolRefl (Succ d) = natEqBoolRefl d
-
--- | @LTNat d' d@ implies @natEqBool d d' :~: False@.
-natEqBoolLtFalse :: foreach (d' :: Nat) (d :: Nat) -> LTNat d' d -> natEqBool d d' :~: False
-natEqBoolLtFalse Zero (Succ _) _ = Refl
-natEqBoolLtFalse (Succ d') (Succ d) (LESucc lt) = natEqBoolLtFalse d' d lt
-
 -- | A declaration-bounded type below @d@ does not syntactically mention @d@.
 declBoundNotMentions ::
     foreach (d :: Nat) (t :: Ty) ->
@@ -5122,7 +5107,7 @@ declBoundNotMentions d (TPi _ _ a b) (DBPi _ da db) =
 declBoundNotMentions d (TAll _ (KTy _) b) (DBAllIdx _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCoArr _ _ b) (DBCoArr _ _ db) = declBoundNotMentions d b db
 declBoundNotMentions d (TCoArrR _ _ b) (DBCoArrR _ _ db) = declBoundNotMentions d b db
-declBoundNotMentions d (TCon d') (DBCon lt) = natEqBoolLtFalse d' d lt
+declBoundNotMentions d (TCon d') (DBCon lt) = eqNatLTFalse d' d lt
 declBoundNotMentions d (TApp f a) (DBApp df da) =
     case declBoundNotMentions d f df of
         Refl -> declBoundNotMentions d a da
@@ -5148,7 +5133,7 @@ strictPosNoMentionsBound _ _ (SPBase dt) _ = dt
 strictPosNoMentionsBound d t (SPSelf eqSp _) eqF =
     case extractConSpineTys t eqSp of
         Is ts -> case tConSpineSound t eqSp of
-            Refl -> case mentionsDeclApply d (TCon d) ts (natEqBoolRefl d) of
+            Refl -> case mentionsDeclApply d (TCon d) ts (eqNatRefl d) of
                 eqT -> case eqT of Refl -> case eqF of {}
 strictPosNoMentionsBound d (TArr _ _ a b) (SPArr dmf dmp da spb) eqF =
     case declBoundNotMentions d a da of
@@ -5210,7 +5195,7 @@ compilePosTyBoundedBool sig rt ls d env bases t denv dbases spt True Refl =
     case spt of
         SPBase dt -> case declBoundNotMentions d t dt of {}
         SPSelf eqSp _ -> case eqSp of
-            Refl -> case natEqBoolRefl d of
+            Refl -> case eqNatRefl d of
                 Refl -> CompilePosBounded (Is bases) (extendsOpenRefl bases) dbases DBPCSelf
         SPArr _ _ da spb -> case t of
             TArr _ _ a b ->
@@ -5941,7 +5926,7 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
     case spt of
         SPBase dt -> case declBoundNotMentions d t dt of {}
         SPSelf eqSp usa -> case eqSp of
-            Refl -> case natEqBoolRefl d of
+            Refl -> case eqNatRefl d of
                 Refl ->
                     let eqPos :: compilePosTy sig rt d kenv bases t :~: MkPosCompileRes bases PCSelf
                         eqPos = Refl

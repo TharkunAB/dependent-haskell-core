@@ -181,6 +181,7 @@ import DHCore.Dep.Sized.Variance (
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..))
+import Data.Nat.Dependent.Properties (eqNatRefl)
 import Data.Nat.Order.Dependent (
     LE (..),
     LTNat,
@@ -1229,11 +1230,6 @@ mkRedAtLeArr SL1 norm fn = R1LeArr norm fn
 ltNeq :: LTNat a b -> eqNat b a :~: False
 ltNeq (LESucc LEZero) = Refl
 ltNeq (LESucc (LESucc p)) = ltNeq (LESucc p)
-
--- | Reflexivity of boolean 'eqNat'.
-eqNatRefl :: foreach (n :: Nat) -> eqNat n n :~: True
-eqNatRefl Zero = Refl
-eqNatRefl (Succ n) = eqNatRefl n
 
 -- | A non-recursive 'PosSTy' below @bound@ never mentions @bound@.
 posNoSelf :: PosSTy sig bound sizeDepth arity t -> mentionsDecl bound t :~: False

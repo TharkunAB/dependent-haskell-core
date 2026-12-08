@@ -50,7 +50,8 @@ import DHCore.Dep.Syntax.Desc (
     toDescSubMultCo (..),
     toDescSubMultCoInj,
  )
-import Data.Nat.Dependent (Nat (..), eqNat (..))
+import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -63,19 +64,6 @@ directly on 'Kind', 'Ty', and 'Expr' with boolean-reflected 'eqNatMaybe'
 eliminates that allocation while keeping coercion equality on the generic
 "DHCore.Dep.Desc" path.
 -}
-
--- | Soundness of Boolean natural-number equality.
-eqNatSound :: foreach (x :: Nat) (y :: Nat) -> eqNat x y :~: True -> x :~: y
-eqNatSound Zero Zero Refl = Refl
-eqNatSound (Succ x) (Succ y) eq = case eqNatSound x y eq of Refl -> Refl
-
-eqNatMaybeFrom :: foreach (x :: Nat) (y :: Nat) (b :: Bool) -> eqNat x y :~: b -> Maybe (x :~: y)
-eqNatMaybeFrom x y True eq = Just (eqNatSound x y eq)
-eqNatMaybeFrom _ _ False _ = Nothing
-
--- | Syntactic equality of natural numbers without intermediate 'Maybe' allocation.
-eqNatMaybe :: foreach (x :: Nat) (y :: Nat) -> Maybe (x :~: y)
-eqNatMaybe x y = eqNatMaybeFrom x y (eqNat x y) Refl
 
 -- | Syntactic equality of existential visibility flags.
 eqExistsFlag :: foreach (a :: ExistsFlag) (b :: ExistsFlag) -> Maybe (a :~: b)
