@@ -1343,8 +1343,10 @@ So the smallest change for 9c is to number the captures right to left in
 `patternArgs` (the RHS numbering changes with it) and to remove the
 reversals and the refusals in the importer. Then `vecSubstKindThm`
 applies to dependent slot kinds without an adapter at the telescope
-level. This changes the meaning of family equations in `.ohs`, so it needs
-a QUESTION before 9c starts. Not yet checked: whether `Hit` and
+level. This changes the meaning of family equations in `.ohs`. Decided
+(2026-12-09): make this change in 9c. The project is the only consumer of
+`.ohs`, so old files are regenerated and no compatibility path is kept.
+Not yet checked: whether `Hit` and
 `cohEvidence` need an adapter for capture entries. Also, PLAN.md gives
 the 309 self-host skips under two reasons (the census table above says
 "not an algebraic datatype: `TYPE`"; "Free type variables in types" in
