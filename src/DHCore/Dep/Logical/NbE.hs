@@ -27,6 +27,12 @@ module DHCore.Dep.Logical.NbE (
     CanonicalPrim (..),
     LogicalNF (..),
 
+    -- * Weakening of the logical kind judgments
+    logicalWfIdxWk (..),
+    logicalKArgsWk (..),
+    logicalKindWk (..),
+    logicalRuntimeWk (..),
+
     -- * Semantic domain (Level 0 and Level 1)
     At,
     MatchVal (..),
