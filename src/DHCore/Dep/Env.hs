@@ -46,6 +46,7 @@ import DHCore.Dep.Syntax (
     Kind (..),
     MatchFlag (..),
     RArg (..),
+    TermMode (..),
     Ty (..),
     cohEvidence (..),
     reflect (..),

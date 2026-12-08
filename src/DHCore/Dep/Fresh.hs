@@ -291,14 +291,14 @@ fTyTMultMul fr0 fr1 = case freshTyView fr0 of
             FreshTy (TMultMul a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4)))
 
 -- | Construct 'FreshTy' for 'TArr'.
-fTyTArr :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x a2 -> FreshTy x a3 -> FreshTy x (TArr a0 a1 a2 a3)
-fTyTArr fr0 fr1 fr2 fr3 = case freshTyView fr0 of
+fTyTArr :: foreach (tm :: TermMode) -> FreshTy x a0 -> FreshTy x a1 -> FreshTy x a2 -> FreshTy x a3 -> FreshTy x (TArr tm a0 a1 a2 a3)
+fTyTArr tm fr0 fr1 fr2 fr3 = case freshTyView fr0 of
     FreshTyView a0 p0 -> case freshTyView fr1 of
         FreshTyView a1 p1 -> case freshTyView fr2 of
             FreshTyView a2 p2 -> case freshTyView fr3 of
                 FreshTyView a3 p3 ->
                     FreshTy
-                        (TArr a0 a1 a2 a3)
+                        (TArr tm a0 a1 a2 a3)
                         (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrOne4 p2) (FrArgsCons4 (FrOne4 p3) FrArgsNil4)))))
 
 -- | Construct 'FreshTy' for 'TExists'.
@@ -347,9 +347,9 @@ fEEMatch :: foreach (m :: MatchFlag) -> FreshE x (EMatch m)
 fEEMatch m = FreshE (EMatch m) (FrCon4 FrArgsNil4)
 
 -- | Construct 'FreshE' for 'ETLam'.
-fEETLam :: FreshK x a0 -> FreshE (Succ x) a1 -> FreshE x (ETLam a0 a1)
-fEETLam (FreshK a0 p0) (FreshE a1 p1) =
-    FreshE (ETLam a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4)))
+fEETLam :: foreach (tm :: TermMode) -> FreshK x a0 -> FreshE (Succ x) a1 -> FreshE x (ETLam tm a0 a1)
+fEETLam tm (FreshK a0 p0) (FreshE a1 p1) =
+    FreshE (ETLam tm a0 a1) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4)))
 
 -- | Construct 'FreshE' for 'ETApp'.
 fEETApp :: FreshE x a0 -> FreshTy x a1 -> FreshE x (ETApp a0 a1)
@@ -788,10 +788,10 @@ freshFlagTy _ TMultOne = True
 freshFlagTy _ TMultMany = True
 freshFlagTy x (TMultMul a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagTy x a1)
 freshFlagTy x (THidden a0) = freshFlagE x a0
-freshFlagTy x (TArr a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy x a3)))
-freshFlagTy x (TAll a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagTy (Succ x) a2))
+freshFlagTy x (TArr _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy x a3)))
+freshFlagTy x (TAll _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagTy (Succ x) a2))
 freshFlagTy x (TExists _ a1 a2) = freshBoth (freshFlagK x a1) (freshFlagTy (Succ x) a2)
-freshFlagTy x (TPi _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy (Succ x) a3))
+freshFlagTy x (TPi _ _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy (Succ x) a3))
 freshFlagTy x (TCoArr a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagTy (Succ x) a2))
 freshFlagTy x (TCoArrR a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagTy (Succ x) a2))
 freshFlagTy _ (TCon _) = True
@@ -834,12 +834,12 @@ freshFlagCo x (CoKindDom a0) = freshFlagKCo x a0
 freshFlagCo x (CoMultMul a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
 freshFlagCo x (CoSelMult a0) = freshFlagCo x a0
 freshFlagCo x (CoSelMultR a0) = freshFlagRCo x a0
-freshFlagCo x (CoArr a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshBoth (freshFlagCo x a2) (freshFlagCo x a3)))
-freshFlagCo x (CoAll a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagCo (Succ x) a2))
-freshFlagCo x (CoAllD a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagKCo x a1) (freshFlagCo (Succ x) a2))
+freshFlagCo x (CoArr _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshBoth (freshFlagCo x a2) (freshFlagCo x a3)))
+freshFlagCo x (CoAll _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagCo (Succ x) a2))
+freshFlagCo x (CoAllD _ a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagKCo x a1) (freshFlagCo (Succ x) a2))
 freshFlagCo x (CoExists _ a1) = freshFlagCo x a1
-freshFlagCo x (CoPi _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagTy x a3) (freshFlagCo (Succ x) a4))
-freshFlagCo x (CoPiD _ _ a2 a3 a4) = freshBoth (freshFlagCo x a2) (freshBoth (freshFlagCo x a3) (freshFlagCo (Succ x) a4))
+freshFlagCo x (CoPi _ _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagTy x a3) (freshFlagCo (Succ x) a4))
+freshFlagCo x (CoPiD _ _ _ a2 a3 a4) = freshBoth (freshFlagCo x a2) (freshBoth (freshFlagCo x a3) (freshFlagCo (Succ x) a4))
 freshFlagCo x (CoCoArr a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo (Succ x) a2))
 freshFlagCo x (CoPiDom a0) = freshFlagCo x a0
 freshFlagCo x (CoDom a0) = freshFlagCo x a0
@@ -849,9 +849,9 @@ freshFlagCo x (CoInstR a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
 freshFlagCo x (CoCoInst a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo x a2))
 freshFlagCo x (CoGRefl a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagCo x a1)
 freshFlagCo x (CoGReflFun a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagKCo x a1)
-freshFlagCo x (CoLam a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo (Succ x) a2))
-freshFlagCo x (CoLamR _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagCo x a3) (freshFlagCo (Succ x) a4))
-freshFlagCo x (CoTLam a0 a1) = freshBoth (freshFlagKCo x a0) (freshFlagCo (Succ x) a1)
+freshFlagCo x (CoLam _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo (Succ x) a2))
+freshFlagCo x (CoLamR _ _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagCo x a3) (freshFlagCo (Succ x) a4))
+freshFlagCo x (CoTLam _ a0 a1) = freshBoth (freshFlagKCo x a0) (freshFlagCo (Succ x) a1)
 freshFlagCo x (CoCoLam a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo (Succ x) a2))
 freshFlagCo x (CoFix a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo (Succ x) a1)
 freshFlagCo x (CoLet a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshBoth (freshFlagCo x a2) (freshFlagCo (Succ x) a3)))
@@ -882,12 +882,12 @@ freshFlagRCo x (RCoSym a0) = freshFlagRCo x a0
 freshFlagRCo x (RCoTrans a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagRCo x a1)
 freshFlagRCo x (RCoSub a0) = freshFlagCo x a0
 freshFlagRCo x (RCoNew _ a1) = freshFlagTys x a1
-freshFlagRCo x (RCoArr a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshBoth (freshFlagRCo x a2) (freshFlagRCo x a3)))
-freshFlagRCo x (RCoAll a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagRCo (Succ x) a2))
-freshFlagRCo x (RCoAllD a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagKCo x a1) (freshFlagRCo (Succ x) a2))
+freshFlagRCo x (RCoArr _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagCo x a1) (freshBoth (freshFlagRCo x a2) (freshFlagRCo x a3)))
+freshFlagRCo x (RCoAll _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagRCo (Succ x) a2))
+freshFlagRCo x (RCoAllD _ a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagKCo x a1) (freshFlagRCo (Succ x) a2))
 freshFlagRCo x (RCoExists _ a1) = freshFlagRCo x a1
-freshFlagRCo x (RCoPi _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagTy x a3) (freshFlagRCo (Succ x) a4))
-freshFlagRCo x (RCoPiD _ _ a2 a3 a4) = freshBoth (freshFlagCo x a2) (freshBoth (freshFlagCo x a3) (freshFlagRCo (Succ x) a4))
+freshFlagRCo x (RCoPi _ _ _ a2 a3 a4) = freshBoth (freshFlagTy x a2) (freshBoth (freshFlagTy x a3) (freshFlagRCo (Succ x) a4))
+freshFlagRCo x (RCoPiD _ _ _ a2 a3 a4) = freshBoth (freshFlagCo x a2) (freshBoth (freshFlagCo x a3) (freshFlagRCo (Succ x) a4))
 freshFlagRCo x (RCoCon _ a1) = freshFlagRArgs x a1
 freshFlagRCo x (RCoApp a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagCo x a1)
 freshFlagRCo x (RCoDom a0) = freshFlagRCo x a0
@@ -919,10 +919,10 @@ freshFlagRArgs x (a : as) = freshBoth (freshFlagRArg x a) (freshFlagRArgs x as)
 -- | The free-variable test for 'SubMultCo'.
 freshFlagSubMultCo :: Nat -> SubMultCo -> Bool
 freshFlagSubMultCo x (SMCoRefl a0) = freshFlagTy x a0
-freshFlagSubMultCo x (SMCoOne a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy x a3)))
-freshFlagSubMultCo x (SMCoArr a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagSubMultCo x a2) (freshFlagSubMultCo x a3)))
-freshFlagSubMultCo x (SMCoAll a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagSubMultCo (Succ x) a2))
-freshFlagSubMultCo x (SMCoPi _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagSubMultCo (Succ x) a3))
+freshFlagSubMultCo x (SMCoOne _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagTy x a3)))
+freshFlagSubMultCo x (SMCoArr _ a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagSubMultCo x a2) (freshFlagSubMultCo x a3)))
+freshFlagSubMultCo x (SMCoAll _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagSubMultCo (Succ x) a2))
+freshFlagSubMultCo x (SMCoPi _ _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagSubMultCo (Succ x) a3))
 freshFlagSubMultCo x (SMCoTrans a0 a1) = freshBoth (freshFlagSubMultCo x a0) (freshFlagSubMultCo x a1)
 
 -- | The free-variable test for 'Expr'.
@@ -932,10 +932,10 @@ freshFlagE _ (EMatch _) = True
 freshFlagE _ EMultOne = True
 freshFlagE _ EMultMany = True
 freshFlagE x (EMultMul a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
-freshFlagE x (ELam a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
-freshFlagE x (ELamR _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ x) a3))
+freshFlagE x (ELam _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
+freshFlagE x (ELamR _ _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ x) a3))
 freshFlagE x (EApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
-freshFlagE x (ETLam a0 a1) = freshBoth (freshFlagK x a0) (freshFlagE (Succ x) a1)
+freshFlagE x (ETLam _ a0 a1) = freshBoth (freshFlagK x a0) (freshFlagE (Succ x) a1)
 freshFlagE x (ETApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagTy x a1)
 freshFlagE x (ECoLam a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
 freshFlagE x (ECoLamR a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
@@ -997,10 +997,10 @@ freshFlagToDescTy _ TMultOne = Refl
 freshFlagToDescTy _ TMultMany = Refl
 freshFlagToDescTy x (TMultMul a0 a1) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
 freshFlagToDescTy x (THidden a0) = case freshFlagToDescE x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a0)) of Refl -> Refl
-freshFlagToDescTy x (TArr a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)))) of Refl -> Refl
-freshFlagToDescTy x (TAll a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescTy (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescTy a2))) of Refl -> Refl
+freshFlagToDescTy x (TArr _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)))) of Refl -> Refl
+freshFlagToDescTy x (TAll _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescTy (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescTy a2))) of Refl -> Refl
 freshFlagToDescTy x (TExists _ a1 a2) = case freshFlagToDescK x a1 of Refl -> case freshFlagToDescTy (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> Refl
-freshFlagToDescTy x (TPi _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescTy a3))) of Refl -> Refl
+freshFlagToDescTy x (TPi _ _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescTy a3))) of Refl -> Refl
 freshFlagToDescTy x (TCoArr a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescTy a2))) of Refl -> Refl
 freshFlagToDescTy x (TCoArrR a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescTy a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescTy a2))) of Refl -> Refl
 freshFlagToDescTy _ (TCon _) = Refl
@@ -1041,12 +1041,12 @@ freshFlagToDescCo x (CoKindDom a0) = case freshFlagToDescKCo x a0 of Refl -> cas
 freshFlagToDescCo x (CoMultMul a0 a1) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
 freshFlagToDescCo x (CoSelMult a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl
 freshFlagToDescCo x (CoSelMultR a0) = case freshFlagToDescRCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a0)) of Refl -> Refl
-freshFlagToDescCo x (CoArr a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3)))) of Refl -> Refl
-freshFlagToDescCo x (CoAll a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
-freshFlagToDescCo x (CoAllD a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescKCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
+freshFlagToDescCo x (CoArr _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 x (toDescCo a3)))) of Refl -> Refl
+freshFlagToDescCo x (CoAll _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
+freshFlagToDescCo x (CoAllD _ a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescKCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
 freshFlagToDescCo x (CoExists _ a1) = case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> Refl
-freshFlagToDescCo x (CoPi _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
-freshFlagToDescCo x (CoPiD _ _ a2 a3 a4) = case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
+freshFlagToDescCo x (CoPi _ _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
+freshFlagToDescCo x (CoPiD _ _ _ a2 a3 a4) = case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
 freshFlagToDescCo x (CoCoArr a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
 freshFlagToDescCo x (CoPiDom a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl
 freshFlagToDescCo x (CoDom a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl
@@ -1056,9 +1056,9 @@ freshFlagToDescCo x (CoInstR a0 a1) = case freshFlagToDescCo x a0 of Refl -> cas
 freshFlagToDescCo x (CoCoInst a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo x a2 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 x (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 x (toDescCo a2))) of Refl -> Refl
 freshFlagToDescCo x (CoGRefl a0 a1) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
 freshFlagToDescCo x (CoGReflFun a0 a1) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescKCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescKCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshFlag4 x (toDescKCo a1)) of Refl -> Refl
-freshFlagToDescCo x (CoLam a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
-freshFlagToDescCo x (CoLamR _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
-freshFlagToDescCo x (CoTLam a0 a1) = case freshFlagToDescKCo x a0 of Refl -> case freshFlagToDescCo (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a0)) (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> Refl
+freshFlagToDescCo x (CoLam _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
+freshFlagToDescCo x (CoLamR _ _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescCo a4))) of Refl -> Refl
+freshFlagToDescCo x (CoTLam _ a0 a1) = case freshFlagToDescKCo x a0 of Refl -> case freshFlagToDescCo (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a0)) (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> Refl
 freshFlagToDescCo x (CoCoLam a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshFlag4 (Succ x) (toDescCo a2))) of Refl -> Refl
 freshFlagToDescCo x (CoFix a0 a1) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescCo (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshFlag4 (Succ x) (toDescCo a1)) of Refl -> Refl
 freshFlagToDescCo x (CoLet a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshFlag4 (Succ x) (toDescCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 (Succ x) (toDescCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescCo a2)) (freshFlag4 (Succ x) (toDescCo a3)))) of Refl -> Refl
@@ -1086,12 +1086,12 @@ freshFlagToDescRCo x (RCoSym a0) = case freshFlagToDescRCo x a0 of Refl -> case 
 freshFlagToDescRCo x (RCoTrans a0 a1) = case freshFlagToDescRCo x a0 of Refl -> case freshFlagToDescRCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a0)) (freshFlag4 x (toDescRCo a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoSub a0) = case freshFlagToDescCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a0)) of Refl -> Refl
 freshFlagToDescRCo x (RCoNew _ a1) = case freshFlagToDescTys x a1 of Refl -> case freshBoth4True (freshFlagList4 x (toDescTys a1)) of Refl -> Refl
-freshFlagToDescRCo x (RCoArr a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescRCo x a2 of Refl -> case freshFlagToDescRCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3)))) of Refl -> Refl
-freshFlagToDescRCo x (RCoAll a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescRCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescRCo a2))) of Refl -> Refl
-freshFlagToDescRCo x (RCoAllD a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescKCo x a1 of Refl -> case freshFlagToDescRCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescRCo a2))) of Refl -> Refl
+freshFlagToDescRCo x (RCoArr _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshFlagToDescRCo x a2 of Refl -> case freshFlagToDescRCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescCo a1)) (freshBoth4 (freshFlag4 x (toDescRCo a2)) (freshFlag4 x (toDescRCo a3)))) of Refl -> Refl
+freshFlagToDescRCo x (RCoAll _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescRCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescRCo a2))) of Refl -> Refl
+freshFlagToDescRCo x (RCoAllD _ a0 a1 a2) = case freshFlagToDescCo x a0 of Refl -> case freshFlagToDescKCo x a1 of Refl -> case freshFlagToDescRCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescRCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a0)) (freshBoth4 (freshFlag4 x (toDescKCo a1)) (freshFlag4 (Succ x) (toDescRCo a2))) of Refl -> Refl
 freshFlagToDescRCo x (RCoExists _ a1) = case freshFlagToDescRCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a1)) of Refl -> Refl
-freshFlagToDescRCo x (RCoPi _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshFlagToDescRCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescRCo a4))) of Refl -> Refl
-freshFlagToDescRCo x (RCoPiD _ _ a2 a3 a4) = case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescRCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescRCo a4))) of Refl -> Refl
+freshFlagToDescRCo x (RCoPi _ _ _ a2 a3 a4) = case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshFlagToDescRCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshBoth4 (freshFlag4 x (toDescTy a3)) (freshFlag4 (Succ x) (toDescRCo a4))) of Refl -> Refl
+freshFlagToDescRCo x (RCoPiD _ _ _ a2 a3 a4) = case freshFlagToDescCo x a2 of Refl -> case freshFlagToDescCo x a3 of Refl -> case freshFlagToDescRCo (Succ x) a4 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescRCo a4)) of Refl -> case freshBothEq (freshFlag4 x (toDescCo a2)) (freshBoth4 (freshFlag4 x (toDescCo a3)) (freshFlag4 (Succ x) (toDescRCo a4))) of Refl -> Refl
 freshFlagToDescRCo x (RCoCon _ a1) = case freshFlagToDescRArgs x a1 of Refl -> case freshBoth4True (freshFlagList4 x (toDescRArgs a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoApp a0 a1) = case freshFlagToDescRCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoDom a0) = case freshFlagToDescRCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a0)) of Refl -> Refl
@@ -1120,10 +1120,10 @@ freshFlagToDescRArgs x (a : as) = case freshFlagToDescRArg x a of Refl -> case f
 
 freshFlagToDescSubMultCo :: foreach (x :: Nat) (t :: SubMultCo) -> freshFlagSubMultCo x t :~: freshFlag4 x (toDescSubMultCo t)
 freshFlagToDescSubMultCo x (SMCoRefl a0) = case freshFlagToDescTy x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a0)) of Refl -> Refl
-freshFlagToDescSubMultCo x (SMCoOne a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)))) of Refl -> Refl
-freshFlagToDescSubMultCo x (SMCoArr a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescSubMultCo x a2 of Refl -> case freshFlagToDescSubMultCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3)))) of Refl -> Refl
-freshFlagToDescSubMultCo x (SMCoAll a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescSubMultCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescSubMultCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescSubMultCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescSubMultCo a2))) of Refl -> Refl
-freshFlagToDescSubMultCo x (SMCoPi _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescSubMultCo (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescSubMultCo a3))) of Refl -> Refl
+freshFlagToDescSubMultCo x (SMCoOne _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescTy x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 x (toDescTy a3)))) of Refl -> Refl
+freshFlagToDescSubMultCo x (SMCoArr _ a0 a1 a2 a3) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescSubMultCo x a2 of Refl -> case freshFlagToDescSubMultCo x a3 of Refl -> case freshBoth4True (freshFlag4 x (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3))) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescSubMultCo a2)) (freshFlag4 x (toDescSubMultCo a3)))) of Refl -> Refl
+freshFlagToDescSubMultCo x (SMCoAll _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescK x a1 of Refl -> case freshFlagToDescSubMultCo (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescSubMultCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescSubMultCo a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescK a1)) (freshFlag4 (Succ x) (toDescSubMultCo a2))) of Refl -> Refl
+freshFlagToDescSubMultCo x (SMCoPi _ _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescSubMultCo (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescSubMultCo a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescSubMultCo a3))) of Refl -> Refl
 freshFlagToDescSubMultCo x (SMCoTrans a0 a1) = case freshFlagToDescSubMultCo x a0 of Refl -> case freshFlagToDescSubMultCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescSubMultCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescSubMultCo a0)) (freshFlag4 x (toDescSubMultCo a1)) of Refl -> Refl
 
 freshFlagToDescE :: foreach (x :: Nat) (t :: Expr) -> freshFlagE x t :~: freshFlag4 x (toDescE t)
@@ -1132,10 +1132,10 @@ freshFlagToDescE _ (EMatch _) = Refl
 freshFlagToDescE _ EMultOne = Refl
 freshFlagToDescE _ EMultMany = Refl
 freshFlagToDescE x (EMultMul a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
-freshFlagToDescE x (ELam a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
-freshFlagToDescE x (ELamR _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescE (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3))) of Refl -> Refl
+freshFlagToDescE x (ELam _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
+freshFlagToDescE x (ELamR _ _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescE (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3))) of Refl -> Refl
 freshFlagToDescE x (EApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
-freshFlagToDescE x (ETLam a0 a1) = case freshFlagToDescK x a0 of Refl -> case freshFlagToDescE (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a0)) (freshFlag4 (Succ x) (toDescE a1)) of Refl -> Refl
+freshFlagToDescE x (ETLam _ a0 a1) = case freshFlagToDescK x a0 of Refl -> case freshFlagToDescE (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a0)) (freshFlag4 (Succ x) (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ETApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
 freshFlagToDescE x (ECoLam a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
 freshFlagToDescE x (ECoLamR a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
@@ -1393,10 +1393,10 @@ data TypeUnusedE x e where
     TUMultOne :: TypeUnusedE x EMultOne
     TUMultMany :: TypeUnusedE x EMultMany
     TUMultMul :: TypeUnusedE x p -> TypeUnusedE x q -> TypeUnusedE x (EMultMul p q)
-    TULam :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELam mp a b)
-    TULamR :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELamR vis mp a b)
+    TULam :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELam tm mp a b)
+    TULamR :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELamR tm vis mp a b)
     TUApp :: TypeUnusedE x f -> TypeUnusedE x a -> TypeUnusedE x (EApp f a)
-    TUTLam :: FreshK x k -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ETLam k b)
+    TUTLam :: FreshK x k -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ETLam tm k b)
     TUTApp :: TypeUnusedE x e -> FreshTy x t -> TypeUnusedE x (ETApp e t)
     TUCoLam :: FreshTy x t1 -> FreshTy x t2 -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ECoLam t1 t2 b)
     TUCoLamR :: FreshTy x t1 -> FreshTy x t2 -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ECoLamR t1 t2 b)
@@ -1441,13 +1441,13 @@ freshToTypeUnusedEGo EMultOne _ = TUMultOne
 freshToTypeUnusedEGo EMultMany _ = TUMultMany
 freshToTypeUnusedEGo (EMultMul p q) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUMultMul (freshToTypeUnusedEGo p p0) (freshToTypeUnusedEGo q p1)
-freshToTypeUnusedEGo (ELam pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))) =
+freshToTypeUnusedEGo (ELam _ pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))) =
     TULam (FreshTy pi p0) (FreshTy a p1) (freshToTypeUnusedEGo b p2)
-freshToTypeUnusedEGo (ELamR _ pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))) =
+freshToTypeUnusedEGo (ELamR _ _ pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))) =
     TULamR (FreshTy pi p0) (FreshTy a p1) (freshToTypeUnusedEGo b p2)
 freshToTypeUnusedEGo (EApp f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUApp (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
-freshToTypeUnusedEGo (ETLam k b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) =
+freshToTypeUnusedEGo (ETLam _ k b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) =
     TUTLam (FreshK k p0) (freshToTypeUnusedEGo b p1)
 freshToTypeUnusedEGo (ETApp e t) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUTApp (freshToTypeUnusedEGo e p0) (FreshTy t p1)
@@ -1589,19 +1589,19 @@ typeUnusedSubstAbove _ _ EMultOne _ _ TUMultOne = TUMultOne
 typeUnusedSubstAbove _ _ EMultMany _ _ TUMultMany = TUMultMany
 typeUnusedSubstAbove c s (EMultMul p q) lt fr (TUMultMul pp pq) =
     TUMultMul (typeUnusedSubstAbove c s p lt fr pp) (typeUnusedSubstAbove c s q lt fr pq)
-typeUnusedSubstAbove c s (ELam pi a b) lt fr (TULam ppi pa pb) =
+typeUnusedSubstAbove c s (ELam _ pi a b) lt fr (TULam ppi pa pb) =
     TULam
         (freshSubstTy c pi lt fr ppi)
         (freshSubstTy c a lt fr pa)
         (typeUnusedSubstAbove (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) pb)
-typeUnusedSubstAbove c s (ELamR _ pi a b) lt fr (TULamR ppi pa pb) =
+typeUnusedSubstAbove c s (ELamR _ _ pi a b) lt fr (TULamR ppi pa pb) =
     TULamR
         (freshSubstTy c pi lt fr ppi)
         (freshSubstTy c a lt fr pa)
         (typeUnusedSubstAbove (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) pb)
 typeUnusedSubstAbove c s (EApp f a) lt fr (TUApp pf pa) =
     TUApp (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
-typeUnusedSubstAbove c s (ETLam k b) lt fr (TUTLam pk pb) =
+typeUnusedSubstAbove c s (ETLam _ k b) lt fr (TUTLam pk pb) =
     TUTLam
         (freshSubstK c k lt fr pk)
         (typeUnusedSubstAbove (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) pb)
@@ -1766,17 +1766,17 @@ typeUnusedAdjustAt _ _ EMultOne _ TUMultOne = TUMultOne
 typeUnusedAdjustAt _ _ EMultMany _ TUMultMany = TUMultMany
 typeUnusedAdjustAt c co (EMultMul p q) fco (TUMultMul pp pq) =
     TUMultMul (typeUnusedAdjustAt c co p fco pp) (typeUnusedAdjustAt c co q fco pq)
-typeUnusedAdjustAt c co (ELam pi a b) fco (TULam ppi pa pb) =
+typeUnusedAdjustAt c co (ELam _ pi a b) fco (TULam ppi pa pb) =
     case substShiftAdjTy c (termRepl (ECast (EVar c) co)) pi ppi of
         Refl -> case substShiftAdjTy c (termRepl (ECast (EVar c) co)) a pa of
             Refl -> TULam ppi pa (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) b (freshShiftCo Zero fco) pb)
-typeUnusedAdjustAt c co (ELamR _ pi a b) fco (TULamR ppi pa pb) =
+typeUnusedAdjustAt c co (ELamR _ _ pi a b) fco (TULamR ppi pa pb) =
     case substShiftAdjTy c (termRepl (ECast (EVar c) co)) pi ppi of
         Refl -> case substShiftAdjTy c (termRepl (ECast (EVar c) co)) a pa of
             Refl -> TULamR ppi pa (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) b (freshShiftCo Zero fco) pb)
 typeUnusedAdjustAt c co (EApp f a) fco (TUApp pf pa) =
     TUApp (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
-typeUnusedAdjustAt c co (ETLam k b) fco (TUTLam pk pb) =
+typeUnusedAdjustAt c co (ETLam _ k b) fco (TUTLam pk pb) =
     case substShiftAdjK c (termRepl (ECast (EVar c) co)) k pk of
         Refl -> TUTLam pk (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) b (freshShiftCo Zero fco) pb)
 typeUnusedAdjustAt c co (ETApp e t) fco (TUTApp pe pt) =
@@ -1933,17 +1933,17 @@ typeUnusedEDec _ EMultOne = Just TUMultOne
 typeUnusedEDec _ EMultMany = Just TUMultMany
 typeUnusedEDec x (EMultMul p q) =
     typeUnusedEDec x p >>=? \pp -> typeUnusedEDec x q >>=? \pq -> Just (TUMultMul pp pq)
-typeUnusedEDec x (ELam pi a b) =
+typeUnusedEDec x (ELam _ pi a b) =
     freshDecTy x pi >>=? \ppi ->
         freshDecTy x a >>=? \pa ->
             typeUnusedEDec (Succ x) b >>=? \pb -> Just (TULam ppi pa pb)
-typeUnusedEDec x (ELamR _ pi a b) =
+typeUnusedEDec x (ELamR _ _ pi a b) =
     freshDecTy x pi >>=? \ppi ->
         freshDecTy x a >>=? \pa ->
             typeUnusedEDec (Succ x) b >>=? \pb -> Just (TULamR ppi pa pb)
 typeUnusedEDec x (EApp f a) =
     typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUApp pf pa)
-typeUnusedEDec x (ETLam k b) =
+typeUnusedEDec x (ETLam _ k b) =
     freshDecK x k >>=? \pk -> typeUnusedEDec (Succ x) b >>=? \pb -> Just (TUTLam pk pb)
 typeUnusedEDec x (ETApp e t) =
     typeUnusedEDec x e >>=? \pe -> freshDecTy x t >>=? \pt -> Just (TUTApp pe pt)

@@ -82,6 +82,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     tConApp (..),
  )
@@ -159,12 +160,12 @@ type LogicalTestSig =
             ]
         ]
     , MkNewDecl [] (TCon (Succ Zero))
-    , MkNewDecl [KType] (TArr Unm TMultMany (TVar Zero) (TVar Zero))
+    , MkNewDecl [KType] (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero))
     , MkDecl [] [MkCon [SPrimField PInt]]
     , MkDecl
         [KType]
         [ MkCon [SField TMultMany (TVar Zero)]
-        , MkCon [SField TMultMany (TArr Unm TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
+        , MkCon [SField TMultMany (TArr ModeP Unm TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
         ]
     , MkDecl [KTy (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
     , MkNewDecl [KTy (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
@@ -200,7 +201,7 @@ sigMutualCyclicNewtype = [MkNewDecl [] (TCon n1), MkNewDecl [] (TCon n0)]
 sigDoubleNegData :: Sig
 sigDoubleNegData =
     [ MkDecl [] []
-    , MkDecl [] [MkCon [SField TMultMany (TArr unm TMultMany (TArr unm TMultMany (TCon n1) (TCon n0)) (TCon n0))]]
+    , MkDecl [] [MkCon [SField TMultMany (TArr ModeP unm TMultMany (TArr ModeP unm TMultMany (TCon n1) (TCon n0)) (TCon n0))]]
     ]
 
 -- | Negative control: impredicative existential @data ExBad where MkExBad :: forall (b :: Type). (b ~ ExBad) => (b -> Void) -> ExBad@.
@@ -212,7 +213,7 @@ sigExKTypeBad =
         [ MkCon
             [ SEx KType
             , SEq (MkEqn (TVar n0) (TCon n1))
-            , SField TMultMany (TArr unm TMultMany (TVar n1) (TCon n0))
+            , SField TMultMany (TArr ModeP unm TMultMany (TVar n1) (TCon n0))
             ]
         ]
     ]
@@ -237,7 +238,7 @@ sigWithRecNewtype :: Sig
 sigWithRecNewtype =
     [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkNewDecl [] (TArr unm TMultMany (TCon n2) (TCon n1))
+    , MkNewDecl [] (TArr ModeP unm TMultMany (TCon n2) (TCon n1))
     ]
 
 -- | Built test signature carrying its retained 'Sig', equality to 'LogicalTestSig', and 'LogicalWfSig'.
@@ -268,12 +269,12 @@ buildLogicalTestSig =
                     ]
                 ]
             , MkNewDecl [] (TCon (Succ Zero))
-            , MkNewDecl [KType] (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+            , MkNewDecl [KType] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
             , MkDecl [] [MkCon [SPrimField PInt]]
             , MkDecl
                 [KType]
                 [ MkCon [SField TMultMany (TVar Zero)]
-                , MkCon [SField TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
+                , MkCon [SField TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon (Succ Zero)) (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) [TVar Zero]))]
                 ]
             , MkDecl [KTy (TCon (Succ Zero))] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
             , MkNewDecl [KTy (TCon (Succ Zero))] (tConApp (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) [TVar Zero])
@@ -337,16 +338,16 @@ lVec = LThere (LThere (LThere LHere))
 lAge :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ Zero)))) (MkNewDecl [] NatTy)
 lAge = LThere (LThere (LThere (LThere LHere)))
 
-lEndo :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) (MkNewDecl [KType] (TArr Unm TMultMany (TVar Zero) (TVar Zero)))
+lEndo :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ Zero))))) (MkNewDecl [KType] (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero)))
 lEndo = LThere (LThere (LThere (LThere (LThere LHere))))
 
 lBoxInt :: Lookup LogicalTestSig (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (MkDecl [] [MkCon [SPrimField PInt]])
 lBoxInt = LThere (LThere (LThere (LThere (LThere (LThere LHere)))))
 
 -- | Level-1 polymorphic identity: @/\(a :: Type). \(x :: a). x@.
-type IdPolyE = ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))
+type IdPolyE = ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
 
-type IdPolyTy = TAll Unm KType (TArr Unm TMultMany (TVar Zero) (TVar Zero))
+type IdPolyTy = TAll ModeP Unm KType (TArr ModeP Unm TMultMany (TVar Zero) (TVar Zero))
 
 dIdPoly :: LogicalHasType LogicalTestSig g L1 IdPolyE IdPolyTy
 dIdPoly =
@@ -370,15 +371,15 @@ testPolyIdNorm = case buildLogicalTestSig of
                     (LTyTAppType dIdPoly (LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil))
                     (LTyCon lNat LHere LKArgsNil LSlotsNil)
             okEmbed = derivSize (logicalToHasType sig dApp) /= 0
-            okNorm = case logicalNormalize sig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okNorm = case logicalNormalize sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NormalizesTo v st _ -> v == ECon n1 n0 [] [] [] [] [] && stepLen st == n2
-            okRun = case logicalNormalizeRuntime sig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okRun = case logicalNormalizeRuntime sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 RNormalizes rv rsteps _ -> rv == RCon n2 n0 [] [] && stepLen rsteps == n2
-            okNeed = case logicalNormalizeNeed sig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okNeed = case logicalNormalizeNeed sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) _ _ _) -> flatten ans == RCon n2 n0 [] []
-            okCanon = case logicalCanonicalData sig (Succ Zero) [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]] [] (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) lws lNat dApp of
+            okCanon = case logicalCanonicalData sig (Succ Zero) [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]] [] (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) lws lNat dApp of
                 CanonicalData j _ _ _ _ _ _ -> j == n0
-            okReify = case reifyClosed sig (EApp (ETApp (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
+            okReify = case reifyClosed sig (EApp (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TCon (Succ Zero))) (ECon (Succ Zero) Zero [] [] [] [] [])) (TCon (Succ Zero)) lws dApp of
                 NFValue v _ _ dv -> v == ECon n1 n0 [] [] [] [] [] && derivSize dv /= 0
          in okEmbed && okNorm && okRun && okNeed && okCanon && okReify
 
@@ -414,7 +415,7 @@ testLetPolyNorm = case buildLogicalTestSig of
                                 NeedNormalizes _ _ _ (NeedCompleteResult (Is ans) _ _ _) ->
                                     flatten ans == RCon n2 n1 [TagTm] [RCon n2 n0 [] []]
          in go
-                (ELet TMultMany (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam KType (ELam TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) (TCon (Succ Zero))) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [ECon (Succ Zero) Zero [] [] [] [] []])))
+                (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) (TCon (Succ Zero))) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [ECon (Succ Zero) Zero [] [] [] [] []])))
                 dLet
 
 -- | Test 3: Level-0 retained lambda 'ELamR' + retained case 'ECaseR' (@isZeroR (S Z) -> False@).
@@ -432,6 +433,7 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                     []
                     L0
                     ( ELamR
+                        ModeP
                         Required
                         TMultMany
                         NatTy
@@ -442,11 +444,11 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                             (CoRefl (TVar Zero))
                             BoolTy
                             [ ECoLam (TVar Zero) ProZ TrueE
-                            , ELamR Required TMultMany NatTy (ECoLam (TVar (Succ Zero)) (ProS (TVar Zero)) FalseE)
+                            , ELamR ModeP Required TMultMany NatTy (ECoLam (TVar (Succ Zero)) (ProS (TVar Zero)) FalseE)
                             ]
                         )
                     )
-                    (TArr Unm TMultMany NatTy BoolTy)
+                    (TArr ModeP Unm TMultMany NatTy BoolTy)
             dIsZero =
                 LTyLamR
                     KMultMany
@@ -486,6 +488,7 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                 []
                 ( EApp
                     ( ELamR
+                        ModeP
                         Required
                         TMultMany
                         (TCon (Succ Zero))
@@ -496,7 +499,7 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                             (CoRefl (TVar Zero))
                             (TCon (Succ (Succ Zero)))
                             [ ECoLam (TVar Zero) (TPro (Succ Zero) Zero [] []) (ECon (Succ (Succ Zero)) Zero [] [] [] [] [])
-                            , ELamR Required TMultMany (TCon (Succ Zero)) (ECoLam (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]) (ECon (Succ (Succ Zero)) (Succ Zero) [] [] [] [] []))
+                            , ELamR ModeP Required TMultMany (TCon (Succ Zero)) (ECoLam (TVar (Succ Zero)) (TPro (Succ Zero) (Succ Zero) [] [TVar Zero]) (ECon (Succ (Succ Zero)) (Succ Zero) [] [] [] [] []))
                             ]
                         )
                     )
@@ -579,7 +582,7 @@ testGadtHeadVec = case buildLogicalTestSig of
                                             (LTyVar (EThere EHere) (LLiftedResult kBool))
                                             (fTyTCon (Succ (Succ Zero)))
                                         )
-                                        (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTApp (fTyTApp (fTyTCon (Succ (Succ (Succ Zero)))) (fTyTCon (Succ (Succ Zero)))) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc))) (fTyTCon (Succ (Succ Zero))))
+                                        (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTApp (fTyTApp (fTyTCon (Succ (Succ (Succ Zero)))) (fTyTCon (Succ (Succ Zero)))) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc))) (fTyTCon (Succ (Succ Zero))))
                                     )
                                 )
                             )
@@ -606,11 +609,12 @@ testGadtHeadVec = case buildLogicalTestSig of
                     (TCon (Succ (Succ Zero)))
                     [ ECoLam (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []]) (TPro (Succ Zero) Zero [] []) (EAbsurd (TCon (Succ (Succ Zero))) (CoVar Zero))
                     , ETLam
+                        ModeP
                         (KTy (TCon (Succ Zero)))
                         ( ECoLam
                             (TPro (Succ Zero) (Succ Zero) [] [TPro (Succ Zero) Zero [] []])
                             (TPro (Succ Zero) (Succ Zero) [] [TVar Zero])
-                            (ELam TMultMany (TCon (Succ (Succ Zero))) (ELam TMultMany (tConApp (Succ (Succ (Succ Zero))) [TCon (Succ (Succ Zero)), TVar (Succ (Succ Zero))]) (EVar (Succ Zero))))
+                            (ELam ModeP TMultMany (TCon (Succ (Succ Zero))) (ELam ModeP TMultMany (tConApp (Succ (Succ (Succ Zero))) [TCon (Succ (Succ Zero)), TVar (Succ (Succ Zero))]) (EVar (Succ Zero))))
                         )
                     ]
                 )
@@ -680,7 +684,7 @@ testHigherOrderNewtypeEndo = case buildLogicalTestSig of
             kNat = LKConApp (Is (Succ Zero)) (Is []) lNat LKArgsNil
             kEndoNat :: LogicalKind LogicalTestSig [] L0 EndoNatTy KType
             kEndoNat = LKConApp (Is (Succ (Succ (Succ (Succ (Succ Zero)))))) (Is [TCon (Succ Zero)]) lEndo (LKArgsType kNat LKArgsNil)
-            dSuccLam :: LogicalHasType LogicalTestSig [] L0 (ELam TMultMany NatTy (SuccE (EVar Zero))) (TArr Unm TMultMany NatTy NatTy)
+            dSuccLam :: LogicalHasType LogicalTestSig [] L0 (ELam ModeP TMultMany NatTy (SuccE (EVar Zero))) (TArr ModeP Unm TMultMany NatTy NatTy)
             dSuccLam =
                 LTyLam
                     KMultMany
@@ -698,7 +702,7 @@ testHigherOrderNewtypeEndo = case buildLogicalTestSig of
                 []
                 ( EApp
                     ( ECastR
-                        (ECastR (ELam TMultMany (TCon (Succ Zero)) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [EVar Zero])) (RCoSym (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) [TCon (Succ Zero)])))
+                        (ECastR (ELam ModeP TMultMany (TCon (Succ Zero)) (ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [EVar Zero])) (RCoSym (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) [TCon (Succ Zero)])))
                         (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) [TCon (Succ Zero)])
                     )
                     (ECon (Succ Zero) Zero [] [] [] [] [])
@@ -771,7 +775,7 @@ testStrictPrimFieldCon = case buildLogicalTestSig of
                     LogicalTestSig
                     []
                     L0
-                    (ECon (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero [] [TagPrim] [] [] [EApp (ELam TMultMany TMatchability (ELit (LInt (Nonnegative (B1 (B1 BZero)))))) (EMatch Matchable)])
+                    (ECon (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero [] [TagPrim] [] [] [EApp (ELam ModeP TMultMany TMatchability (ELit (LInt (Nonnegative (B1 (B1 BZero)))))) (EMatch Matchable)])
                     BoxIntTy
             dCon = LTyCon lBoxInt LHere LKArgsNil (LSlotsPrim dField LSlotsNil)
          in case logicalCanonicalData
@@ -780,7 +784,7 @@ testStrictPrimFieldCon = case buildLogicalTestSig of
                 []
                 [MkCon [SPrimField PInt]]
                 []
-                (ECon (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero [] [TagPrim] [] [] [EApp (ELam TMultMany TMatchability (ELit (LInt (Nonnegative (B1 (B1 BZero)))))) (EMatch Matchable)])
+                (ECon (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero [] [TagPrim] [] [] [EApp (ELam ModeP TMultMany TMatchability (ELit (LInt (Nonnegative (B1 (B1 BZero)))))) (EMatch Matchable)])
                 lws
                 lBoxInt
                 dCon of
@@ -824,7 +828,7 @@ logicalTests =
     , ("logical positivity rejects higher-kinded datatype parameter", not (isLogicalSig sigHigherKindParam))
     , ("logical NbE normalizes Level-1 polymorphic id @Nat Z (typed, erased, call-by-need, canonical, reified)", testPolyIdNorm)
     , ("logical NbE normalizes Level-1 let-polymorphism let id = /\\a.\\x.x in id @Nat (S Z)", testLetPolyNorm)
-    , ("logical NbE normalizes Level-0 retained TPi + ECaseR isZeroR (S Z) -> False", testRetainedCaseRNorm)
+    , ("logical NbE normalizes Level-0 retained TPi ModeP + ECaseR isZeroR (S Z) -> False", testRetainedCaseRNorm)
     , ("logical NbE normalizes GADT Vec headVec with EAbsurd in VNil branch", testGadtHeadVec)
     , ("logical NbE normalizes vacuous ECoLam over inconsistent equation (Z ~ S Z) => Void", testVacuousCoLam)
     , ("logical NbE normalizes acyclic newtype Age wrap/unwrap (2 typed steps, 0 erased steps)", testAcyclicNewtypeAge)

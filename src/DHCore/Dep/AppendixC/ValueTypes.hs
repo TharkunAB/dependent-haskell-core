@@ -100,6 +100,7 @@ import DHCore.Dep.Syntax (
     RetVis,
     SlotTag,
     SubMultCo,
+    TermMode (..),
     Ty (..),
     applyTyArgs (..),
     isAtomSubMult (..),
@@ -152,9 +153,9 @@ binder is 'Required'.
 -- | Canonical value type forms of the second kernel (Pico Lemma C.76).
 type ValueTy :: Sig -> Ty -> Type
 data ValueTy sig t where
-    VTArr :: ValueTy sig (TArr mf mp a b)
-    VTPi :: ValueTy sig (TPi vis mp a b)
-    VTAll :: ValueTy sig (TAll mf k b)
+    VTArr :: ValueTy sig (TArr tm mf mp a b)
+    VTPi :: ValueTy sig (TPi tm vis mp a b)
+    VTAll :: ValueTy sig (TAll tm mf k b)
     VTCoArr :: ValueTy sig (TCoArr t1 t2 b)
     VTCoArrR :: ValueTy sig (TCoArrR t1 t2 b)
     VTExists :: ValueTy sig (TExists flag k b)
@@ -166,9 +167,9 @@ data ValueTy sig t where
 -- | Bare (uncast) values: 'Value' excluding 'VCastR', matching Pico's @v@.
 type BareValue :: Sig -> List Entry -> Expr -> Type
 data BareValue sig g e where
-    BVLam :: BareValue sig g (ELam mp a b)
-    BVLamR :: BareValue sig g (ELamR vis mp a b)
-    BVTLam :: BareValue sig g (ETLam k b)
+    BVLam :: BareValue sig g (ELam tm mp a b)
+    BVLamR :: BareValue sig g (ELamR tm vis mp a b)
+    BVTLam :: BareValue sig g (ETLam tm k b)
     BVCoLam :: BareValue sig g (ECoLam t1 t2 b)
     BVCoLamR :: BareValue sig g (ECoLamR t1 t2 b)
     BVLit :: BareValue sig g (ELit l)
@@ -219,13 +220,13 @@ bareValueType ::
     BareValue sig g v ->
     HasType sig g v a ->
     ValueTy sig a
-bareValueType _ _ (ELam _ _ _) BVLam (TyLam _ _ _ _) = VTArr
-bareValueType sig g (ELamR vis mp a e) BVLamR (TyLamR _ _ _ de) =
+bareValueType _ _ (ELam _ _ _ _) BVLam (TyLam _ _ _ _) = VTArr
+bareValueType sig g (ELamR tm vis mp a e) BVLamR (TyLamR _ _ _ de) =
     case typeOfD sig (ERet a : g) e de of
-        Is b -> case retFunView vis mp a b of
+        Is b -> case retFunView tm vis mp a b of
             RequiredUnused _ -> VTArr
             KeptRetained -> VTPi
-bareValueType _ _ (ETLam _ _) BVTLam (TyTLam _ _ _) = VTAll
+bareValueType _ _ (ETLam _ _ _) BVTLam (TyTLam _ _ _) = VTAll
 bareValueType _ _ (ECoLam _ _ _) BVCoLam (TyCoLam _ _ _ _) = VTCoArr
 bareValueType _ _ (ECoLamR _ _ _) BVCoLamR (TyCoLamR _ _ _ _) = VTCoArrR
 bareValueType _ _ (ELit _) BVLit TyLit = VTPrim
@@ -308,15 +309,15 @@ valueTypeJoinRep sig rt g v ws lr nc val d = case valueType sig g v val d of
 
 -- | Single-declaration signature containing a zero-parameter newtype over functions.
 type NewtypeFnSig =
-    [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+    [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
 
 -- | A lambda wrapped in a newtype cast (type level).
 type NewtypeFnVal =
-    ECastR (ELam TMultMany TMatchability (EVar Zero)) (RCoSym (RCoNew Zero []))
+    ECastR (ELam ModeP TMultMany TMatchability (EVar Zero)) (RCoSym (RCoNew Zero []))
 
 -- | A lambda wrapped in a newtype cast (term level).
 newtypeFnVal :: Expr
-newtypeFnVal = ECastR (ELam TMultMany TMatchability (EVar Zero)) (RCoSym (RCoNew Zero []))
+newtypeFnVal = ECastR (ELam ModeP TMultMany TMatchability (EVar Zero)) (RCoSym (RCoNew Zero []))
 
 -- | 'newtypeFnVal' is a 'Value' in 'NewtypeFnSig'.
 newtypeFnIsValue :: Value NewtypeFnSig [] NewtypeFnVal
@@ -351,11 +352,11 @@ newtypeFnNotValueTy (VTData (Is d) (Is ts) ld) = case ts of
 -- | Two 'ValueTy' types share a compatible representational head.
 type ValueTySameHead :: Ty -> Ty -> Type
 data ValueTySameHead t1 t2 where
-    SHArrArr :: ValueTySameHead (TArr mf1 mp1 a1 b1) (TArr mf2 mp2 a2 b2)
-    SHArrPi :: ValueTySameHead (TArr mf1 mp1 a1 b1) (TPi vis mp2 a2 b2)
-    SHPiArr :: ValueTySameHead (TPi vis mp1 a1 b1) (TArr mf2 mp2 a2 b2)
-    SHPiPi :: ValueTySameHead (TPi v1 mp1 a1 b1) (TPi v2 mp2 a2 b2)
-    SHAll :: SameKindTag k1 k2 -> ValueTySameHead (TAll mf1 k1 b1) (TAll mf2 k2 b2)
+    SHArrArr :: ValueTySameHead (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
+    SHArrPi :: ValueTySameHead (TArr tm1 mf1 mp1 a1 b1) (TPi tm2 vis mp2 a2 b2)
+    SHPiArr :: ValueTySameHead (TPi tm1 vis mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
+    SHPiPi :: ValueTySameHead (TPi tm1 v1 mp1 a1 b1) (TPi tm2 v2 mp2 a2 b2)
+    SHAll :: SameKindTag k1 k2 -> ValueTySameHead (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2)
     SHCoArr :: ValueTySameHead (TCoArr a1 b1 c1) (TCoArr a2 b2 c2)
     SHCoArrR :: ValueTySameHead (TCoArrR a1 b1 c1) (TCoArrR a2 b2 c2)
     SHExists :: ValueTySameHead (TExists f1 k1 b1) (TExists f2 k2 b2)
@@ -377,11 +378,11 @@ valueTyRepConsistent ::
 valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d of
     Is2 u1 u2 -> case vt1 of
         VTArr -> case u1 of
-            TArr _ _ a1 b1 -> case vt2 of
+            TArr _ _ _ a1 b1 -> case vt2 of
                 VTArr -> SHArrArr
                 VTPi -> SHArrPi
                 VTAll -> case u2 of
-                    TAll _ k2 c2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 c2 ws lr nc d
+                    TAll _ _ k2 c2 -> rOpenArrNotAll sig rt g rco a1 b1 k2 c2 ws lr nc d
                 VTCoArr -> case u2 of
                     TCoArr x1 x2 c2 -> rOpenArrNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
                 VTCoArrR -> case u2 of
@@ -392,11 +393,11 @@ valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d 
                 VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuArr
                 VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPArr
         VTPi -> case u1 of
-            TPi _ _ a1 b1 -> case vt2 of
+            TPi _ _ _ a1 b1 -> case vt2 of
                 VTArr -> SHPiArr
                 VTPi -> SHPiPi
                 VTAll -> case u2 of
-                    TAll _ k2 c2 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 c2 a1 b1 ws lr nc (RCSym d)
+                    TAll _ _ k2 c2 -> rOpenAllNotPi sig rt g (RCoSym rco) k2 c2 a1 b1 ws lr nc (RCSym d)
                 VTCoArr -> case u2 of
                     TCoArr x1 x2 c2 -> rOpenPiNotCoArr sig rt g rco a1 b1 x1 x2 c2 ws lr nc d
                 VTCoArrR -> case u2 of
@@ -407,11 +408,11 @@ valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d 
                 VTMultiplicity -> rOpenMultNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMuPi
                 VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPPi
         VTAll -> case u1 of
-            TAll _ k1 b1 -> case vt2 of
+            TAll _ _ k1 b1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotAll sig rt g (RCoSym rco) a2 b2 k1 b1 ws lr nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ a2 b2 -> rOpenAllNotPi sig rt g rco k1 b1 a2 b2 ws lr nc d
+                    TPi _ _ _ a2 b2 -> rOpenAllNotPi sig rt g rco k1 b1 a2 b2 ws lr nc d
                 VTAll -> SHAll (rOpenAllSameKind sig rt g rco ws lr nc d)
                 VTCoArr -> case u2 of
                     TCoArr x1 x2 c2 -> rOpenAllNotCoArr sig rt g rco k1 b1 x1 x2 c2 ws lr nc d
@@ -425,11 +426,11 @@ valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d 
         VTCoArr -> case u1 of
             TCoArr x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ a2 b2 -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArr sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTAll -> case u2 of
-                    TAll _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TAll _ _ k2 b2 -> rOpenAllNotCoArr sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTCoArr -> SHCoArr
                 VTCoArrR -> rOpenCoArrRoles sig rt g rco ws lr nc d
                 VTExists -> rOpenExistsNotCoArr sig rt g (RCoSym rco) ws lr nc (RCSym d)
@@ -440,11 +441,11 @@ valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d 
         VTCoArrR -> case u1 of
             TCoArrR x1 x2 c1 -> case vt2 of
                 VTArr -> case u2 of
-                    TArr _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TArr _ _ _ a2 b2 -> rOpenArrNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTPi -> case u2 of
-                    TPi _ _ a2 b2 -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TPi _ _ _ a2 b2 -> rOpenPiNotCoArrR sig rt g (RCoSym rco) a2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTAll -> case u2 of
-                    TAll _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
+                    TAll _ _ k2 b2 -> rOpenAllNotCoArrR sig rt g (RCoSym rco) k2 b2 x1 x2 c1 ws lr nc (RCSym d)
                 VTCoArr -> rOpenCoArrRoles sig rt g (RCoSym rco) ws lr nc (RCSym d)
                 VTCoArrR -> SHCoArrR
                 VTExists -> rOpenExistsNotCoArrR sig rt g (RCoSym rco) ws lr nc (RCSym d)
@@ -466,11 +467,11 @@ valueTyRepConsistent sig rt g rco ws lr nc vt1 vt2 d = case rcoEnds sig g rco d 
             VTPrim -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPExists
         VTData (Is d1) (Is ts1) ld1 -> case vt2 of
             VTArr -> case u2 of
-                TArr _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
+                TArr _ _ _ a2 b2 -> rOpenDataNotArr sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
             VTPi -> case u2 of
-                TPi _ _ a2 b2 -> rOpenDataNotPi sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
+                TPi _ _ _ a2 b2 -> rOpenDataNotPi sig rt g rco d1 ts1 a2 b2 ws lr nc ld1 d
             VTAll -> case u2 of
-                TAll _ k2 b2 -> rOpenDataNotAll sig rt g rco d1 ts1 k2 b2 ws lr nc ld1 d
+                TAll _ _ k2 b2 -> rOpenDataNotAll sig rt g rco d1 ts1 k2 b2 ws lr nc ld1 d
             VTCoArr -> case u2 of
                 TCoArr x1 x2 c2 -> rOpenDataNotCoArr sig rt g rco d1 ts1 x1 x2 c2 ws lr nc ld1 d
             VTCoArrR -> case u2 of

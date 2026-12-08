@@ -9,5 +9,5 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 
-wrong :: RCoHas sig g (RCoPiD Required Required (CoRefl TMultMany) (RCoNew Zero []) (RCoRefl TMatchability)) a b -> Bool
+wrong :: RCoHas sig g (RCoPiD ModeP Required Required (CoRefl TMultMany) (RCoNew Zero []) (RCoRefl TMatchability)) a b -> Bool
 wrong _ = False

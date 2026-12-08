@@ -48,7 +48,7 @@ openNestedArms w arms = case typeAt w of
 
 -- | Project the marker that records the two known package kinds.
 packageMarker :: forall {d :: Nat} {n :: Nat}. foreach (k1 :: Kind (Bounds d n)) (k2 :: Kind (Bounds d n)) (pkg :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> ImageRCo (Bounds d n) (R.PackKindCo (forgetK k1) (forgetK k2) (forgetE pkg) (forgetRCo co))
-packageMarker k1 k2 pkg co = ImageRCo (Is (RCoPackPush (TAll (TTm (EMatch R.Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch R.Unmatchable)) k2 TMatchability) pkg co)) Refl
+packageMarker k1 k2 pkg co = ImageRCo (Is (RCoPackPush (TAll R.ModeP (TTm (EMatch R.Unmatchable)) k1 TMatchability) (TAll R.ModeP (TTm (EMatch R.Unmatchable)) k2 TMatchability) pkg co)) Refl
 
 -- | Transport a concrete package. The field type uses the adjusted target witness.
 data Pushed (s :: Scope) (rawWitness :: R.Ty) (rawField :: R.Expr) where

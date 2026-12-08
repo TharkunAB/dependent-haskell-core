@@ -170,12 +170,12 @@ data Eq2 x y u v where
     Eq2 :: x :~: y -> u :~: v -> Eq2 x y u v
 
 -- | A function-type view determines the domain and body uniquely.
-funViewUnique :: FunView t mp1 a1 b1 -> FunView t mp2 a2 b2 -> Eq2 a1 a2 b1 b2
+funViewUnique :: FunView t tm1 mp1 a1 b1 -> FunView t tm2 mp2 a2 b2 -> Eq2 a1 a2 b1 b2
 funViewUnique OrdinaryFun OrdinaryFun = Eq2 Refl Refl
 funViewUnique RetainedFun RetainedFun = Eq2 Refl Refl
 
 -- | A function-type view determines the multiplicity uniquely.
-funViewMultUnique :: FunView t mp1 a1 b1 -> FunView t mp2 a2 b2 -> mp1 :~: mp2
+funViewMultUnique :: FunView t tm1 mp1 a1 b1 -> FunView t tm2 mp2 a2 b2 -> mp1 :~: mp2
 funViewMultUnique OrdinaryFun OrdinaryFun = Refl
 funViewMultUnique RetainedFun RetainedFun = Refl
 
@@ -786,9 +786,9 @@ stepTarget :: forall e'. foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> S
 stepTarget sig g e st = case st of
     SConField s -> case e of
         ECon d i ts ord xs kos es -> case fieldTarget sig g es s of Is fs -> Is (ECon d i ts ord xs kos fs)
-    SBeta -> case e of EApp (ELam _ _ b) arg -> Is (substE Zero (termRepl arg) b)
-    SBetaR -> case e of EApp (ELamR _ _ _ b) arg -> Is (substE Zero (termRepl arg) b)
-    STBeta -> case e of ETApp (ETLam _ b) t -> Is (substE Zero (typeRepl t) b)
+    SBeta -> case e of EApp (ELam _ _ _ b) arg -> Is (substE Zero (termRepl arg) b)
+    SBetaR -> case e of EApp (ELamR _ _ _ _ b) arg -> Is (substE Zero (termRepl arg) b)
+    STBeta -> case e of ETApp (ETLam _ _ b) t -> Is (substE Zero (typeRepl t) b)
     SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> Is (substE Zero (coerRepl co) b)
     SCoBetaR -> case e of ECoAppR (ECoLamR _ _ b) co -> Is (substE Zero (repRepl co) b)
     SAppL st' -> case e of
@@ -842,9 +842,9 @@ stepTarget sig g e st = case st of
         ESubMult e0 sc -> case stepTarget sig g e0 st' of
             Is e' -> Is (ESubMult e' sc)
     SSubMultAppOne _ -> case e of EApp (ESubMult v _) arg -> Is (EApp v arg)
-    SSubMultAppArr _ -> case e of EApp (ESubMult v (SMCoArr _ _ sc1 sc2)) arg -> Is (ESubMult (EApp v (ESubMult arg sc1)) sc2)
-    SSubMultTApp _ -> case e of ETApp (ESubMult v (SMCoAll _ _ sc)) t -> Is (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc))
-    SSubMultAppPi _ -> case e of EApp (ESubMult v (SMCoPi _ _ _ sc)) arg -> Is (ESubMult (EApp v arg) (substSubMultCo Zero (termRepl arg) sc))
+    SSubMultAppArr _ -> case e of EApp (ESubMult v (SMCoArr _ _ _ sc1 sc2)) arg -> Is (ESubMult (EApp v (ESubMult arg sc1)) sc2)
+    SSubMultTApp _ -> case e of ETApp (ESubMult v (SMCoAll _ _ _ sc)) t -> Is (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc))
+    SSubMultAppPi _ -> case e of EApp (ESubMult v (SMCoPi _ _ _ _ sc)) arg -> Is (ESubMult (EApp v arg) (substSubMultCo Zero (termRepl arg) sc))
     SCastCon _ _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SPush ld lc _ dco eq -> case e of
         ECast (ECon d j _ _ xs kos es) co -> case lookupVal sig ld of

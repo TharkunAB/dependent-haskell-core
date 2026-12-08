@@ -26,8 +26,8 @@ run sig = case wfSig sig of
             index = TVar Zero
             k = KType
             open = [EType k]
-            allN = CoAll unmatchableTy k (CoRefl index)
-            allR = RCoAll unmatchableTy k (RCoRefl index)
+            allN = CoAll ModeP unmatchableTy k (CoRefl index)
+            allR = RCoAll ModeP unmatchableTy k (RCoRefl index)
             app = CoApp (CoCon Zero []) (CoRefl index)
             target = TApp (TCon Zero) index
             bad = TApp TMatchability TMatchability
@@ -36,15 +36,15 @@ run sig = case wfSig sig of
             outer = RCoTrans phantom (RCoSym phantom)
             unit = Just (TApp (TCon Zero) good, KType)
             both t = Just (t, t)
-            fun = TArr unmatchableTy TMultMany good good
-            body = TArr (TVar Zero) TMultMany good good
+            fun = TArr ModeP unmatchableTy TMultMany good good
+            body = TArr ModeP (TVar Zero) TMultMany good good
             a2 = TApp (TCon Zero) good
             dg = [ECoer good a2]
             dc = CoVar Zero
             rbody = instTm (shiftTy (Succ Zero) body) (ECast (EVar Zero) (CoSym (shiftCo Zero dc)))
-            piN = CoPiD Specified Inferred (CoRefl TMultMany) dc (CoRefl body)
-            piR = RCoPiD Dictionary Dictionary (CoRefl TMultMany) dc (RCoRefl body)
-            primFun = TArr unmatchableTy TMultMany good (TPrim PInt)
+            piN = CoPiD ModeP Specified Inferred (CoRefl TMultMany) dc (CoRefl body)
+            piR = RCoPiD ModeP Dictionary Dictionary (CoRefl TMultMany) dc (RCoRefl body)
+            primFun = TArr ModeP unmatchableTy TMultMany good (TPrim PInt)
             pInt = Just (TPrim PInt, KUnboxed IntRep)
             matchable = [EType (KFun matchableTy KType KType)]
             unmatchable = [EType (KFun unmatchableTy KType KType)]
@@ -53,32 +53,32 @@ run sig = case wfSig sig of
             indexCtx = [EType (KTy good)]
             primIndexCtx = [EType (KTy (TPrim PInt))]
             variable = EVar Zero
-            piSource = RCoRefl (TPi Specified TMultMany good body)
-            indexSource = RCoRefl (TAll unmatchableTy (KTy good) body)
-            primSource = RCoRefl (TAll unmatchableTy (KTy (TPrim PInt)) index)
+            piSource = RCoRefl (TPi ModeP Specified TMultMany good body)
+            indexSource = RCoRefl (TAll ModeP unmatchableTy (KTy good) body)
+            primSource = RCoRefl (TAll ModeP unmatchableTy (KTy (TPrim PInt)) index)
             appBody = TApp index good
-            funSource = RCoRefl (TAll unmatchableTy (KFun matchableTy KType KType) appBody)
+            funSource = RCoRefl (TAll ModeP unmatchableTy (KFun matchableTy KType KType) appBody)
             checkedType t = RCoSub (CoAppR (CoApp (CoRefl (TCon Zero)) (CoRefl t)))
             rvar = RCoVar Zero
-            nomBody = TArr (TTm (ECast (EMatch Matchable) dc)) TMultMany good good
-            repBody = TArr (TTm (ECastR (EMatch Matchable) rvar)) TMultMany good good
+            nomBody = TArr ModeP (TTm (ECast (EMatch Matchable) dc)) TMultMany good good
+            repBody = TArr ModeP (TTm (ECastR (EMatch Matchable) rvar)) TMultMany good good
             nomBinder = checkedType (TCoArr good good nomBody)
             nomBinderN = CoAppR (CoApp (CoRefl (TCon Zero)) (CoRefl (TCoArr good good nomBody)))
             repBinder = checkedType (TCoArrR good good repBody)
             outerR = RCoVar (Succ Zero)
             primCtx make b = ECoerR (make (TPrim PInt) b) (make (TPrim PChar) b)
-            primAll a = TAll unmatchableTy (KTy a)
+            primAll a = TAll ModeP unmatchableTy (KTy a)
             byIndex b = [EType (KTy (TPrim PChar)), primCtx primAll b]
             castFlag = TTm (ECast (EMatch Matchable) (CoRefl good))
-            uncheckedBody = TArr castFlag TMultMany good good
-            needsCheck = RCoInstR (RCoRefl (TPi Specified TMultMany good uncheckedBody)) variable
+            uncheckedBody = TArr ModeP castFlag TMultMany good good
+            needsCheck = RCoInstR (RCoRefl (TPi ModeP Specified TMultMany good uncheckedBody)) variable
             known k e = Just (e, k)
             storedAll c = case nom sig roles ws [] c of
                 Just (Just (_, KType), Just (_, KType)) -> True
                 _ -> False
          in [ ("nominal forall instantiation preserves the open argument", nom sig roles ws open (CoInst allN (CoRefl index)) == both (Just (index, k)))
-            , ("nominal forall instantiation separates coercion-variable endpoints", nom sig roles ws dg (CoInst (CoRefl (TAll unmatchableTy KType (TVar Zero))) dc) == Just (known KType good, known KType a2))
-            , ("nominal retained instantiation recovers the dependent kind from a relevant term variable", nom sig roles ws termCtx (CoInstR (CoRefl (TPi Specified TMultMany good body)) (CoRefl index)) == both (known KType (instTy body index)))
+            , ("nominal forall instantiation separates coercion-variable endpoints", nom sig roles ws dg (CoInst (CoRefl (TAll ModeP unmatchableTy KType (TVar Zero))) dc) == Just (known KType good, known KType a2))
+            , ("nominal retained instantiation recovers the dependent kind from a relevant term variable", nom sig roles ws termCtx (CoInstR (CoRefl (TPi ModeP Specified TMultMany good body)) (CoRefl index)) == both (known KType (instTy body index)))
             , ("nominal coercion instantiation preserves different evidence coercions", nom sig roles ws [ECoer good good] (CoCoInst nomBinderN dc (CoRefl good)) == Just (known KType (instCo nomBody dc), known KType (instCo nomBody (CoRefl good))))
             , ("nominal independent coercion instantiation skips malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == both (known KType index))
             , ("representational forall instantiation preserves the open argument", rep sig roles ws open (RCoInst allR index) == both (Just (index, k)))
@@ -91,13 +91,13 @@ run sig = case wfSig sig of
             , ("phantom application exposes only its kinded endpoint", rep sig roles ws [] phantom == Just (unit, Nothing))
             , ("symmetry demands the opposite endpoint", rep sig roles ws [] (RCoSym phantom) == Just (Nothing, unit))
             , ("transitivity skips an ill-kinded intermediate", rep sig roles ws [] outer == both unit)
-            , ("stored forall function body supplies both checked endpoints", storedAll (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoRefl KType) (KCoRefl KType)) (CoRefl good)))
-            , ("stored forall index domain supplies both checked endpoints", storedAll (CoAllD (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoRefl good)) (KCoRefl KType)) (CoRefl good)))
-            , ("stored forall function flag supplies both checked endpoints", storedAll (CoAllD (CoRefl unmatchableTy) (KCoTy (CoRefl good)) (CoRefl good)))
-            , ("an unused required product has ordinary lifted kinding", nom sig roles ws [] (CoPi Required Required TMultMany good (CoRefl good)) == both (known KType fun))
-            , ("a used required product retains its dependent body", rep sig roles ws [] (RCoPi Required Required TMultMany good (RCoRefl body)) == both (known KType (TPi Required TMultMany good body)))
-            , ("nominal PiD types its right body in the changed domain", nom sig roles ws dg piN == Just (known KType (TPi Specified TMultMany good body), known KType (TPi Inferred TMultMany a2 rbody)))
-            , ("representational dictionary PiD types its changed right domain", rep sig roles ws dg piR == Just (known KType (TPi Dictionary TMultMany good body), known KType (TPi Dictionary TMultMany a2 rbody)))
+            , ("stored forall function body supplies both checked endpoints", storedAll (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoRefl KType) (KCoRefl KType)) (CoRefl good)))
+            , ("stored forall index domain supplies both checked endpoints", storedAll (CoAllD ModeP (CoRefl unmatchableTy) (KCoFunK (CoRefl matchableTy) (KCoTy (CoRefl good)) (KCoRefl KType)) (CoRefl good)))
+            , ("stored forall function flag supplies both checked endpoints", storedAll (CoAllD ModeP (CoRefl unmatchableTy) (KCoTy (CoRefl good)) (CoRefl good)))
+            , ("an unused required product has ordinary lifted kinding", nom sig roles ws [] (CoPi ModeP Required Required TMultMany good (CoRefl good)) == both (known KType fun))
+            , ("a used required product retains its dependent body", rep sig roles ws [] (RCoPi ModeP Required Required TMultMany good (RCoRefl body)) == both (known KType (TPi ModeP Required TMultMany good body)))
+            , ("nominal PiD types its right body in the changed domain", nom sig roles ws dg piN == Just (known KType (TPi ModeP Specified TMultMany good body), known KType (TPi ModeP Inferred TMultMany a2 rbody)))
+            , ("representational dictionary PiD types its changed right domain", rep sig roles ws dg piR == Just (known KType (TPi ModeP Dictionary TMultMany good body), known KType (TPi ModeP Dictionary TMultMany a2 rbody)))
             , ("dependent PiD domains retain different endpoint types", nom sig roles ws dg (CoPiDom piN) == Just (known KType good, known KType a2))
             , ("common representational domains retain different endpoint types", rep sig roles ws dg (RCoFunDom piR) == Just (known KType good, known KType a2))
             , ("nominal primitive arrow codomain has its unboxed kind", nom sig roles ws [] (CoCod (CoRefl primFun)) == both pInt)
@@ -130,7 +130,7 @@ run sig = case wfSig sig of
                     _ -> False
                 )
             , ("a reflexive proof can lack endpoint kinding", nom sig roles ws [] (CoRefl bad) == both Nothing)
-            , ("an ill-kinded forall body cannot justify instantiated kinding", nom sig roles ws [] (CoInst (CoAll unmatchableTy k (CoRefl bad)) (CoRefl good)) == both Nothing)
+            , ("an ill-kinded forall body cannot justify instantiated kinding", nom sig roles ws [] (CoInst (CoAll ModeP unmatchableTy k (CoRefl bad)) (CoRefl good)) == both Nothing)
             ]
 
 type Results = Maybe (Maybe (Ty, Kind), Maybe (Ty, Kind))
@@ -171,22 +171,22 @@ rawRejected sig ws g c d expected = case (rcoSynth sig (checkRolesOf sig ws) g c
     _ -> False
 
 badOrdinary :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badOrdinary sig ws = rawRejected sig ws [ETerm (TApp TMatchability TMatchability)] (RCoFunInst (RCoRefl (TArr TMatchability TMultMany (TApp TMatchability TMatchability) (TPrim PInt))) (EVar Zero)) (RCFunInst OrdinaryFun OrdinaryFun RCRefl (TyVar EHere)) (Just (Just ((TPrim PInt), KUnboxed IntRep), Just ((TPrim PInt), KUnboxed IntRep)))
+badOrdinary sig ws = rawRejected sig ws [ETerm (TApp TMatchability TMatchability)] (RCoFunInst (RCoRefl (TArr ModeP TMatchability TMultMany (TApp TMatchability TMatchability) (TPrim PInt))) (EVar Zero)) (RCFunInst OrdinaryFun OrdinaryFun RCRefl (TyVar EHere)) (Just (Just ((TPrim PInt), KUnboxed IntRep), Just ((TPrim PInt), KUnboxed IntRep)))
 
 badUnused :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badUnused sig ws = rawRejected sig ws [ECoerR (TAll (TTm (EMatch Unmatchable)) (KTy (TApp TMatchability TMatchability)) TMatchability) (TAll (TTm (EMatch Unmatchable)) (KTy TMatchability) TMatchability)] (RCoInstK (RCoVar Zero) (TTm (EMatch Matchable))) (RCInstK (RCVar EHere) (KTm TyMatch Refl)) (Just (Just (TMatchability, KType), Just (TMatchability, KType)))
+badUnused sig ws = rawRejected sig ws [ECoerR (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TApp TMatchability TMatchability)) TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMatchability) TMatchability)] (RCoInstK (RCoVar Zero) (TTm (EMatch Matchable))) (RCInstK (RCVar EHere) (KTm TyMatch Refl)) (Just (Just (TMatchability, KType), Just (TMatchability, KType)))
 
 badUsed :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badUsed sig ws = rawRejected sig ws [ECoerR (TAll (TTm (EMatch Unmatchable)) (KTy (TApp TMatchability TMatchability)) (TVar Zero)) (TAll (TTm (EMatch Unmatchable)) (KTy TMatchability) (TVar Zero))] (RCoInstK (RCoVar Zero) (TTm (EMatch Matchable))) (RCInstK (RCVar EHere) (KTm TyMatch Refl)) (Just (Nothing, Just ((TTm (EMatch Matchable)), KTy TMatchability)))
+badUsed sig ws = rawRejected sig ws [ECoerR (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TApp TMatchability TMatchability)) (TVar Zero)) (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMatchability) (TVar Zero))] (RCoInstK (RCoVar Zero) (TTm (EMatch Matchable))) (RCInstK (RCVar EHere) (KTm TyMatch Refl)) (Just (Nothing, Just ((TTm (EMatch Matchable)), KTy TMatchability)))
 
 badIndex :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badIndex sig ws = rawRejected sig ws [EType (KTy (TPrim PChar)), ECoerR (TAll (TTm (EMatch Unmatchable)) (KTy (TPrim PInt)) (TVar Zero)) (TAll (TTm (EMatch Unmatchable)) (KTy (TPrim PChar)) (TVar Zero))] (RCoInstK (RCoVar (Succ Zero)) (TVar Zero)) (RCInstK (RCVar (EThere EHere)) (KVarT EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
+badIndex sig ws = rawRejected sig ws [EType (KTy (TPrim PChar)), ECoerR (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TPrim PInt)) (TVar Zero)) (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TPrim PChar)) (TVar Zero))] (RCoInstK (RCoVar (Succ Zero)) (TVar Zero)) (RCInstK (RCVar (EThere EHere)) (KVarT EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
 
 badRet :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badRet sig ws = rawRejected sig ws [ETerm (TPrim PChar), ECoerR (TPi Specified TMultMany (TPrim PInt) (TVar Zero)) (TPi Specified TMultMany (TPrim PChar) (TVar Zero))] (RCoInstR (RCoVar (Succ Zero)) (EVar Zero)) (RCInstR (RCVar (EThere EHere)) (TyVar EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
+badRet sig ws = rawRejected sig ws [ETerm (TPrim PChar), ECoerR (TPi ModeP Specified TMultMany (TPrim PInt) (TVar Zero)) (TPi ModeP Specified TMultMany (TPrim PChar) (TVar Zero))] (RCoInstR (RCoVar (Succ Zero)) (EVar Zero)) (RCInstR (RCVar (EThere EHere)) (TyVar EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
 
 badCommon :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badCommon sig ws = rawRejected sig ws [ETerm (TPrim PChar), ECoerR (TPi Specified TMultMany (TPrim PInt) (TVar Zero)) (TPi Specified TMultMany (TPrim PChar) (TVar Zero))] (RCoFunInst (RCoVar (Succ Zero)) (EVar Zero)) (RCFunInst RetainedFun RetainedFun (RCVar (EThere EHere)) (TyVar EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
+badCommon sig ws = rawRejected sig ws [ETerm (TPrim PChar), ECoerR (TPi ModeP Specified TMultMany (TPrim PInt) (TVar Zero)) (TPi ModeP Specified TMultMany (TPrim PChar) (TVar Zero))] (RCoFunInst (RCoVar (Succ Zero)) (EVar Zero)) (RCFunInst RetainedFun RetainedFun (RCVar (EThere EHere)) (TyVar EHere)) (Just (Nothing, Just ((TVar Zero), KTy (TPrim PChar))))
 
 -- | Demand both endpoints of a call or reduction at the kind of a promoted Box.
 reflectionControls :: [(String, Bool)]
@@ -196,7 +196,7 @@ reflectionControls =
         open = [EType (KTy TMatchability)]
         box e = ECon Zero Zero [] [TagTm] [] [] [e]
         reduct = box (EVar Zero)
-        source ty = EApp (ELam TMultMany ty (box (EVar one))) (EMatch Matchable)
+        source ty = EApp (ELam ModeP TMultMany ty (box (EVar one))) (EMatch Matchable)
         step = CoStep (source TMatchability) reduct
         demand co = CoApp (CoRefl (TCon one)) co
         verifies g co = case coSynth sig NoRoles g (demand co) of
@@ -217,7 +217,7 @@ unreflectionControls =
         sig = [MkDecl [] [MkCon [SField TMultMany TMatchability]], MkDecl [KTy boxed] []]
         g = [EType (KTy TMatchability)]
         box f = TPro Zero Zero [] [f]
-        argument t = CoCall (ELam TMultMany boxed (EVar Zero)) [CoRefl t]
+        argument t = CoCall (ELam ModeP TMultMany boxed (EVar Zero)) [CoRefl t]
         verifies co = case coSynth sig NoRoles g co of
             Just (CoSynth _ _ (CApp _ _ l r)) -> kindSize l > 0 && kindSize r > 0
             _ -> False

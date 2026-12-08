@@ -204,14 +204,14 @@ funFields :: VisibilityClass -> U -> U -> U -> U -> List U
 funFields vis mf pi a b = UVisibility vis : UNom mf : UNom pi : a : UBind b : []
 
 -- | Encode a function with a scoped result at a rigid head.
-funNode :: VisibilityClass -> U -> U -> U -> U -> U
-funNode vis mf pi a b = UNode (Succ Zero) Zero (funFields vis mf pi a b)
+funNode :: TermMode -> VisibilityClass -> U -> U -> U -> U -> U
+funNode tm vis mf pi a b = UNode (Succ Zero) (termModeTag tm) (funFields vis mf pi a b)
 
--- | The function node contains the same five fields for every visibility.
+-- | The function node contains the same five fields for every visibility and mode.
 funNodeFields ::
-    foreach (vis :: VisibilityClass) (mf :: U) (pi :: U) (a :: U) (b :: U) ->
-    funNode vis mf pi a b :~: UNode (Succ Zero) Zero (UVisibility vis : UNom mf : UNom pi : a : UBind b : [])
-funNodeFields _ _ _ _ _ = Refl
+    foreach (tm :: TermMode) (vis :: VisibilityClass) (mf :: U) (pi :: U) (a :: U) (b :: U) ->
+    funNode tm vis mf pi a b :~: UNode (Succ Zero) (termModeTag tm) (UVisibility vis : UNom mf : UNom pi : a : UBind b : [])
+funNodeFields _ _ _ _ _ _ = Refl
 
 -- | The erasure of a type. See Note [Erased terms].
 eraseTy :: Ty -> U
@@ -221,10 +221,10 @@ eraseTy TMultOne = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))
 eraseTy TMultMany = UNode (Succ (Succ (Succ Zero))) Zero []
 eraseTy (TMultMul p q) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) Zero [UNom (eraseTy p), UNom (eraseTy q)]
 eraseTy (TVar x) = UVar x
-eraseTy (TArr m pi a b) = UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (eraseTy m), UNom (eraseTy pi), eraseTy a, UBind (shiftU Zero (eraseTy b))]
-eraseTy (TAll m k b) = UNode (Succ (Succ Zero)) Zero [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)]
+eraseTy (TArr tm m pi a b) = UNode (Succ Zero) (termModeTag tm) [UVisibility VisibleClass, UNom (eraseTy m), UNom (eraseTy pi), eraseTy a, UBind (shiftU Zero (eraseTy b))]
+eraseTy (TAll tm m k b) = UNode (Succ (Succ Zero)) (termModeTag tm) [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)]
 eraseTy (TExists flag k b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (existsFlagTag flag) [eraseKind k, UBind (eraseTy b)]
-eraseTy (TPi vis pi a b) = UNode (Succ Zero) Zero [UVisibility (retClass vis), UNom (UCon Zero (Succ Zero) []), UNom (eraseTy pi), eraseTy a, UBind (eraseTy b)]
+eraseTy (TPi tm vis pi a b) = UNode (Succ Zero) (termModeTag tm) [UVisibility (retClass vis), UNom (UCon Zero (Succ Zero) []), UNom (eraseTy pi), eraseTy a, UBind (eraseTy b)]
 eraseTy (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
 eraseTy (TCoArrR t1 t2 b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) Zero [eraseTy t1, eraseTy t2, UBind (eraseTy b)]
 eraseTy (TPrim p) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (primTypeTag p) []
@@ -264,10 +264,10 @@ eraseE EMultOne = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))
 eraseE EMultMany = UNode (Succ (Succ (Succ Zero))) Zero []
 eraseE (EMultMul p q) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) Zero [UNom (eraseE p), UNom (eraseE q)]
 eraseE (EVar x) = UVar x
-eraseE (ELam _ _ b) = ULam (eraseE b)
-eraseE (ELamR _ _ _ b) = ULam (eraseE b)
+eraseE (ELam _ _ _ b) = ULam (eraseE b)
+eraseE (ELamR _ _ _ _ b) = ULam (eraseE b)
 eraseE (EApp f a) = UApp (eraseE f) (eraseE a)
-eraseE (ETLam _ b) = ULam (eraseE b)
+eraseE (ETLam _ _ b) = ULam (eraseE b)
 eraseE (ETApp e t) = UApp (eraseE e) (eraseTy t)
 eraseE (ECoLam _ _ b) = ULam (eraseE b)
 eraseE (ECoLamR _ _ b) = ULam (eraseE b)
@@ -334,10 +334,10 @@ eraseReflect (EMultMul p q) = case eraseReflect p of
         Refl -> Refl
 eraseReflect (EVar _) = Refl
 eraseReflect (ECon d i ts ord xs kos es) = eraseReflectCon d i ts ord xs kos es
-eraseReflect (ELam _ _ _) = Refl
-eraseReflect (ELamR _ _ _ _) = Refl
+eraseReflect (ELam _ _ _ _) = Refl
+eraseReflect (ELamR _ _ _ _ _) = Refl
 eraseReflect (EApp _ _) = Refl
-eraseReflect (ETLam _ _) = Refl
+eraseReflect (ETLam _ _ _) = Refl
 eraseReflect (ETApp _ _) = Refl
 eraseReflect (ECoLam _ _ _) = Refl
 eraseReflect (ECoLamR _ _ _) = Refl
@@ -436,11 +436,11 @@ eraseUnreflect (TVar _) = Refl
 eraseUnreflect (TPro _ _ _ fs) = case conArgsUOrdTagsTmTys fs of
     Refl -> Refl
 eraseUnreflect (TTm _) = Refl
-eraseUnreflect (TArr _ _ _ _) = Refl
-eraseUnreflect (TAll _ _ _) = Refl
+eraseUnreflect (TArr _ _ _ _ _) = Refl
+eraseUnreflect (TAll _ _ _ _) = Refl
 eraseUnreflect (THidden _) = Refl
 eraseUnreflect (TExists _ _ _) = Refl
-eraseUnreflect (TPi _ _ _ _) = Refl
+eraseUnreflect (TPi _ _ _ _ _) = Refl
 eraseUnreflect (TCoArr _ _ _) = Refl
 eraseUnreflect (TCoArrR _ _ _) = Refl
 eraseUnreflect (TPrim _) = Refl
@@ -491,20 +491,20 @@ eraseShiftTy c (TMultMul p q) = case eraseShiftTy c p of
     Refl -> case eraseShiftTy c q of
         Refl -> Refl
 eraseShiftTy _ (TVar _) = Refl
-eraseShiftTy c (TArr m pi a b) = case eraseShiftTy c m of
+eraseShiftTy c (TArr _ m pi a b) = case eraseShiftTy c m of
     Refl -> case eraseShiftTy c pi of
         Refl -> case eraseShiftTy c a of
             Refl -> case eraseShiftTy c b of
                 Refl -> case shiftShiftU (LEZero :: LE Zero c) (eraseTy b) of
                     Refl -> Refl
-eraseShiftTy c (TAll m k b) = case eraseShiftTy c m of
+eraseShiftTy c (TAll _ m k b) = case eraseShiftTy c m of
     Refl -> case eraseShiftKind c k of
         Refl -> case eraseShiftTy (Succ c) b of
             Refl -> Refl
 eraseShiftTy c (TExists _ k b) = case eraseShiftKind c k of
     Refl -> case eraseShiftTy (Succ c) b of
         Refl -> Refl
-eraseShiftTy c (TPi _ pi a b) = case eraseShiftTy c pi of
+eraseShiftTy c (TPi _ _ pi a b) = case eraseShiftTy c pi of
     Refl -> case eraseShiftTy c a of
         Refl -> case eraseShiftTy (Succ c) b of
             Refl -> Refl
@@ -546,14 +546,14 @@ eraseShiftE c (EMultMul p q) = case eraseShiftE c p of
     Refl -> case eraseShiftE c q of
         Refl -> Refl
 eraseShiftE _ (EVar _) = Refl
-eraseShiftE c (ELam _ _ b) = case eraseShiftE (Succ c) b of
+eraseShiftE c (ELam _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
-eraseShiftE c (ELamR _ _ _ b) = case eraseShiftE (Succ c) b of
+eraseShiftE c (ELamR _ _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
 eraseShiftE c (EApp f a) = case eraseShiftE c f of
     Refl -> case eraseShiftE c a of
         Refl -> Refl
-eraseShiftE c (ETLam _ b) = case eraseShiftE (Succ c) b of
+eraseShiftE c (ETLam _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
 eraseShiftE c (ETApp e t) = case eraseShiftE c e of
     Refl -> case eraseShiftTy c t of
@@ -692,13 +692,13 @@ eraseSubstTy c k0 e0 (TMultMul p q) = case eraseSubstTy c k0 e0 p of
     Refl -> case eraseSubstTy c k0 e0 q of
         Refl -> Refl
 eraseSubstTy c k0 e0 (TVar x) = eraseVarTy k0 e0 (thick c x)
-eraseSubstTy c k0 e0 (TArr m pi a b) = case eraseSubstTy c k0 e0 m of
+eraseSubstTy c k0 e0 (TArr _ m pi a b) = case eraseSubstTy c k0 e0 m of
     Refl -> case eraseSubstTy c k0 e0 pi of
         Refl -> case eraseSubstTy c k0 e0 a of
             Refl -> case eraseSubstTy c k0 e0 b of
                 Refl -> case shiftSubstU Zero c LEZero (eraseE e0) (eraseTy b) of
                     Refl -> Refl
-eraseSubstTy c k0 e0 (TAll m k b) = case eraseSubstTy c k0 e0 m of
+eraseSubstTy c k0 e0 (TAll _ m k b) = case eraseSubstTy c k0 e0 m of
     Refl -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case eraseSubstKind c k0 e0 k of
             Refl -> case eraseSubstTy (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) b of
@@ -709,7 +709,7 @@ eraseSubstTy c k0 e0 (TExists _ k b) = case shiftCohEvidence Zero k0 e0 of
         Refl -> case eraseSubstTy (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) b of
             Refl -> case eraseShiftE Zero e0 of
                 Refl -> Refl
-eraseSubstTy c k0 e0 (TPi _ pi a b) = case shiftCohEvidence Zero k0 e0 of
+eraseSubstTy c k0 e0 (TPi _ _ pi a b) = case shiftCohEvidence Zero k0 e0 of
     Refl -> case eraseSubstTy c k0 e0 pi of
         Refl -> case eraseSubstTy c k0 e0 a of
             Refl -> case eraseSubstTy (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) b of
@@ -768,14 +768,14 @@ eraseSubstE c k0 e0 (EMultMul p q) = case eraseSubstE c k0 e0 p of
     Refl -> case eraseSubstE c k0 e0 q of
         Refl -> Refl
 eraseSubstE c k0 e0 (EVar x) = eraseVarE k0 e0 (thick c x)
-eraseSubstE c k0 e0 (ELam _ _ b) = case underE c k0 e0 b of
+eraseSubstE c k0 e0 (ELam _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
-eraseSubstE c k0 e0 (ELamR _ _ _ b) = case underE c k0 e0 b of
+eraseSubstE c k0 e0 (ELamR _ _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
 eraseSubstE c k0 e0 (EApp f a) = case eraseSubstE c k0 e0 f of
     Refl -> case eraseSubstE c k0 e0 a of
         Refl -> Refl
-eraseSubstE c k0 e0 (ETLam _ b) = case underE c k0 e0 b of
+eraseSubstE c k0 e0 (ETLam _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
 eraseSubstE c k0 e0 (ETApp e t) = case eraseSubstE c k0 e0 e of
     Refl -> case eraseSubstTy c k0 e0 t of
@@ -982,13 +982,13 @@ eraseSubstParamsD d ts (TMultMul p q) = case eraseSubstParamsD d ts p of
     Refl -> case eraseSubstParamsD d ts q of
         Refl -> Refl
 eraseSubstParamsD _ ts (TVar p) = eraseArgAt ts p
-eraseSubstParamsD d ts (TArr m pi a b) = case eraseSubstParamsD d ts m of
+eraseSubstParamsD d ts (TArr _ m pi a b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsD d ts pi of
         Refl -> case eraseSubstParamsD d ts a of
             Refl -> case eraseSubstParamsD d ts b of
                 Refl -> case paramsWeakenU (eraseArgs ts) (eraseTy b) of
                     Refl -> Refl
-eraseSubstParamsD d ts (TAll m k b) = case eraseSubstParamsD d ts m of
+eraseSubstParamsD d ts (TAll _ m k b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsKindD d ts k of
         Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
             Refl -> case eraseShiftArgs Zero ts of
@@ -997,7 +997,7 @@ eraseSubstParamsD d ts (TExists _ k b) = case eraseSubstParamsKindD d ts k of
     Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
         Refl -> case eraseShiftArgs Zero ts of
             Refl -> Refl
-eraseSubstParamsD d ts (TPi _ pi a b) = case eraseSubstParamsD d ts pi of
+eraseSubstParamsD d ts (TPi _ _ pi a b) = case eraseSubstParamsD d ts pi of
     Refl -> case eraseSubstParamsD d ts a of
         Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
             Refl -> case eraseShiftArgs Zero ts of
@@ -1047,16 +1047,16 @@ eraseSubstParamsED d ts (EMultMul p q) = case eraseSubstParamsED d ts p of
         Refl -> Refl
 eraseSubstParamsED _ ts (EVar p) = case eraseUnreflect (argTy (argAt ts p)) of
     Refl -> eraseArgAt ts p
-eraseSubstParamsED d ts (ELam _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+eraseSubstParamsED d ts (ELam _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
     Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
-eraseSubstParamsED d ts (ELamR _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+eraseSubstParamsED d ts (ELamR _ _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
     Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (EApp f a) = case eraseSubstParamsED d ts f of
     Refl -> case eraseSubstParamsED d ts a of
         Refl -> Refl
-eraseSubstParamsED d ts (ETLam _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+eraseSubstParamsED d ts (ETLam _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
     Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (ETApp e t) = case eraseSubstParamsED d ts e of
@@ -1569,7 +1569,7 @@ eraseApplyOrd (TagCo : ord) f xs (RARep k : kos) es = eraseApplyOrd ord (ECoAppR
 eraseApplyOrd (TagCo : ord) f xs (RAPhant t _ : kos) es = eraseApplyOrd ord (ECoAppR f (RCoRefl t)) xs kos es
 eraseApplyOrd (TagCo : _) _ _ [] _ = Refl
 eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
-eraseApplyOrd (TagPrim : ord) f xs kos (e : es) = case eraseShiftE Zero e of Refl -> eraseApplyOrd ord (EApp f (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es
+eraseApplyOrd (TagPrim : ord) f xs kos (e : es) = case eraseShiftE Zero e of Refl -> eraseApplyOrd ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 eraseApplyOrd (TagTm : _) _ _ _ [] = Refl
 eraseApplyOrd (TagPrim : _) _ _ _ [] = Refl
 

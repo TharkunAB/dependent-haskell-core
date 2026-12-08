@@ -38,12 +38,12 @@ lowerKind sig g a b ka kb =
 
 -- | Normalize an unused required binder to an ordinary arrow.
 retainedKind ::
-    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
     HasKind sig g mp (KTy TMultiplicity) ->
     HasKind sig g a KType ->
     HasKind sig (ERet a : g) b KType ->
-    HasKind sig g (mkRetFun vis mp a b) KType
-retainedKind sig g vis mp a b kmp ka kb = case retFunView vis mp a b of
+    HasKind sig g (mkRetFun tm vis mp a b) KType
+retainedKind sig g tm vis mp a b kmp ka kb = case retFunView tm vis mp a b of
     RequiredUnused fresh -> case lowerFresh b fresh of
         Refl -> KArr (KTm TyMatch Refl) kmp ka (lowerKind sig g a (lowerTy b) ka kb)
     KeptRetained -> KPi Refl kmp ka kb
@@ -96,13 +96,13 @@ castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b d1 d2 kb =
             wk
 
 -- | Ordinary and retained functions both have a lifted domain.
-domainKind :: FunView t mp a b -> HasKind sig g t k -> HasKind sig g a KType
+domainKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g a KType
 domainKind OrdinaryFun (KArr _ _ a _) = a
 domainKind OrdinaryFun (KArrPrim _ _ a) = a
 domainKind RetainedFun (KPi _ _ a _) = a
 
 -- | Ordinary and retained functions both have a well-kinded multiplicity.
-multKind :: FunView t mp a b -> HasKind sig g t k -> HasKind sig g mp (KTy TMultiplicity)
+multKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g mp (KTy TMultiplicity)
 multKind OrdinaryFun (KArr _ mp _ _) = mp
 multKind OrdinaryFun (KArrPrim _ mp _) = mp
 multKind RetainedFun (KPi _ mp _ _) = mp

@@ -14,6 +14,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     reflect,
     shiftEN,
@@ -42,7 +43,7 @@ ix i = iterate Succ Zero !! i
 -- | Close a body over one earlier row (2-slot transparent closure or 1-slot ELet).
 wrapRow :: Expr -> (String, Ty, Expr, Bool) -> Expr
 wrapRow body (_, ty, rhs, True) =
-    ECoApp (EApp (ELamR Specified TMultMany ty (ECoLam (TVar Zero) (shiftTy Zero (reflect rhs)) body)) rhs) (CoRefl (reflect rhs))
+    ECoApp (EApp (ELamR ModeP Specified TMultMany ty (ECoLam (TVar Zero) (shiftTy Zero (reflect rhs)) body)) rhs) (CoRefl (reflect rhs))
 wrapRow body (_, ty, rhs, False) =
     ELet TMultMany ty rhs body
 
@@ -56,7 +57,7 @@ shiftArg e = case e of
 -- | Rewrite @h@ to @h'@ in a single-hole context using @co : h ~ h'@.
 cong :: Ty -> (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr -> Co -> [Co]
 cong hTy inner outer h h' co =
-    let w = ELamR Specified TMultMany hTy (inner (EVar Zero))
+    let w = ELamR ModeP Specified TMultMany hTy (inner (EVar Zero))
      in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
 
 -- | Take kernel steps until @stop@ holds (bounded to avoid non-termination).
@@ -144,7 +145,7 @@ run lib out file = do
                             ([rg], [ra]) -> pure (rg, ra)
                             _ -> fail "missing transparent a+b or a row"
                         (natD, boolD) <- case aTy of
-                            TArr _ _ (TCon nd) (TCon bd) -> pure (nd, bd)
+                            TArr _ _ _ (TCon nd) (TCon bd) -> pure (nd, bd)
                             _ -> fail ("unexpected type of a: " ++ show aTy)
                         let gV = valIx kg
                             aV = valIx ka

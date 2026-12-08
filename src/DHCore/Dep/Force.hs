@@ -643,6 +643,9 @@ apartSize (ApartLit Refl (Left Refl)) = 1
 apartSize (ApartLit Refl (Right Refl)) = 1
 apartSize (ApartMatch n) = 1 + neqSize n
 apartSize (ApartArrMatch n) = 1 + neqSize n
+apartSize (ApartArrMode n) = 1 + neqSize n
+apartSize (ApartAllMode n) = 1 + neqSize n
+apartSize (ApartPiMode n) = 1 + neqSize n
 apartSize (ApartPro n) = 1 + neqSize n
 apartSize (ApartCon n) = 1 + neqSize n
 apartSize (ApartHead h1 h2 n) = 1 + tyHeadSize h1 + tyHeadSize h2 + neqSize n
@@ -738,7 +741,7 @@ leSize LEZero = 1
 leSize (LESucc p) = 1 + leSize p
 
 -- | Force a function endpoint view.
-funViewSize :: FunView t mp a b -> Int
+funViewSize :: FunView t tm mp a b -> Int
 funViewSize OrdinaryFun = 1
 funViewSize RetainedFun = 1
 

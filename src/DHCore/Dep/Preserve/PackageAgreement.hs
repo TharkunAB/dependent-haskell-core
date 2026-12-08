@@ -37,7 +37,7 @@ packageAgreement sig rt f k b h k' b' j =
 markerJoin ::
     foreach (sig :: Sig) (rt :: RoleTable) (k :: Kind) (k' :: Kind) ->
     PackageAgreement sig rt f k b h k' b' ->
-    JoinRep sig rt (eraseTy (TAll (TTm (EMatch Unmatchable)) k TMatchability)) (eraseTy (TAll (TTm (EMatch Unmatchable)) k' TMatchability))
+    JoinRep sig rt (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability)) (eraseTy (TAll ModeP (TTm (EMatch Unmatchable)) k' TMatchability))
 markerJoin sig rt k k' (PackageAgreement _ jk _) =
     joinRepNodeSucc
         sig

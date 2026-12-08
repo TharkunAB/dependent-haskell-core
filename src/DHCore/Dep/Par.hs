@@ -170,7 +170,7 @@ import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), KCo (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), TermMode (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), coerRepl (..), cohEvidence (..), reflect (..), repRepl (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
@@ -454,22 +454,23 @@ parNomBranchAt (Just (Succ i)) (_ : as) (PNCons _ qs) p = parNomBranchAt (Just i
 
 -- | A nominal function step keeps visibility and reduces matchability and multiplicity nominally.
 parNomFun ::
+    foreach (tm :: TermMode) ->
     ParNom sig m1 m2 ->
     ParNom sig pi1 pi2 ->
     ParNom sig a1 a2 ->
     ParNom sig b1 b2 ->
-    ParNom sig (funNode vis m1 pi1 a1 b1) (funNode vis m2 pi2 a2 b2)
-parNomFun pm ppi pa pb = PNNode (PNCons PNVisibility (PNCons (PNNom pm) (PNCons (PNNom ppi) (PNCons pa (PNCons (PNBind pb) PNNil)))))
+    ParNom sig (funNode tm vis m1 pi1 a1 b1) (funNode tm vis m2 pi2 a2 b2)
+parNomFun _ pm ppi pa pb = PNNode (PNCons PNVisibility (PNCons (PNNom pm) (PNCons (PNNom ppi) (PNCons pa (PNCons (PNBind pb) PNNil)))))
 
 -- | A representational function step can change the visibility class and reduces matchability and multiplicity nominally.
 parRepFun ::
-    foreach (vis2 :: VisibilityClass) ->
+    foreach (tm :: TermMode) (vis2 :: VisibilityClass) ->
     ParNom sig m1 m2 ->
     ParNom sig pi1 pi2 ->
     ParRep sig rt a1 a2 ->
     ParRep sig rt b1 b2 ->
-    ParRep sig rt (funNode vis1 m1 pi1 a1 b1) (funNode vis2 m2 pi2 a2 b2)
-parRepFun vis2 pm ppi pa pb = PRNodeSucc (PRCons (PRVisibility (Is vis2)) (PRCons (PRNom pm) (PRCons (PRNom ppi) (PRCons pa (PRCons (PRBind pb) PRNil)))))
+    ParRep sig rt (funNode tm vis1 m1 pi1 a1 b1) (funNode tm vis2 m2 pi2 a2 b2)
+parRepFun _ vis2 pm ppi pa pb = PRNodeSucc (PRCons (PRVisibility (Is vis2)) (PRCons (PRNom pm) (PRCons (PRNom ppi) (PRCons pa (PRCons (PRBind pb) PRNil)))))
 
 -- | Nominal reduction preserves the visibility class at every step.
 visibilityNomStar :: ParNomStar sig (UVisibility a) u -> UVisibility a :~: u
@@ -1896,13 +1897,13 @@ stepParNom :: forall g e'. foreach (sig :: Sig) (e :: Expr) -> Step sig g e e' -
 stepParNom sig e st = case st of
     SConField change -> case e of ECon _ _ _ ord xs kos es -> PNCon (fieldPar sig ord xs kos es change)
     SBeta -> case e of
-        EApp (ELam _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
+        EApp (ELam _ _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
     SBetaR -> case e of
-        EApp (ELamR vis _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
+        EApp (ELamR _ _ _ _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
     STBeta -> case e of
-        ETApp (ETLam _ b) t -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect t) b of
+        ETApp (ETLam _ _ b) t -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect t) b of
             Refl -> case eraseUnreflect t of
                 Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseTy t))
     SCoBeta -> case e of
@@ -1954,7 +1955,7 @@ stepParNom sig e st = case st of
             Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
     SObservedCast _ _ -> case e of
         EObservedCase schema@(TExists _ k2 _) p cur@(ECastR pkg@(EPack (TExists _ k1 _) w x) co) _ arms ->
-            let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+            let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseOpenArms (adjustPackWitness k2 w mark) (EObservedField schema p cur) arms of Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
     SObservedFieldScrut st -> case e of EObservedField _ q _ -> PNOpen (stepParNom sig q st) PNVar
@@ -1967,7 +1968,7 @@ stepParNom sig e st = case st of
             Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
     SNestedCast _ _ -> case e of
         EUnpackNested (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
-            let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+            let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseOuterDemand (adjustPackWitness k2 w mark) (eraseE payload) arms of
                         Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
@@ -1978,7 +1979,7 @@ stepParNom sig e st = case st of
             Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
     SOpenCaseCast _ _ -> case e of
         EUnpackCase (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
-            let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+            let mark = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseDemandArms (adjustPackWitness k2 w mark) (eraseE payload) arms of
                         Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
@@ -2756,19 +2757,20 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
     RTVar l ge -> case t of
         TVar p -> parRoleArgsNth sig rt rs bs p RNom sl l ge pras
     RTArr rm rpi ra rb -> case t of
-        TArr m mp a b -> case parRoleArgsTarget sig rt rs bs pras of
+        TArr tm m mp a b -> case parRoleArgsTarget sig rt rs bs pras of
             Is cs -> case paramsWeakenU bs (eraseTy b) of
                 Refl -> case paramsWeakenU cs (eraseTy b) of
                     Refl ->
                         PRoleNom
                             ( parNomFun
+                                tm
                                 (unPRoleNom (parRoleSubstParams sig rt rs bs sl m RNom rm pras))
                                 (unPRoleNom (parRoleSubstParams sig rt rs bs sl mp RNom rpi pras))
                                 (unPRoleNom (parRoleSubstParams sig rt rs bs sl a RNom ra pras))
                                 (parNomShift Zero (substParamsU bs (eraseTy b)) (unPRoleNom (parRoleSubstParams sig rt rs bs sl b RNom rb pras)))
                             )
     RTAll rm rk rb -> case t of
-        TAll m k b -> case sameLenUShift Zero rs bs of
+        TAll _ m k b -> case sameLenUShift Zero rs bs of
             Refl ->
                 let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
                  in PRoleNom
@@ -2799,11 +2801,12 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
                             )
                         )
     RTPi rpi ra rb -> case t of
-        TPi vis mp a b -> case sameLenUShift Zero rs bs of
+        TPi tm vis mp a b -> case sameLenUShift Zero rs bs of
             Refl ->
                 let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
                  in PRoleNom
                         ( parNomFun
+                            tm
                             (PNCon PNNil)
                             (unPRoleNom (parRoleSubstParams sig rt rs bs sl mp RNom rpi pras))
                             (unPRoleNom (parRoleSubstParams sig rt rs bs sl a RNom ra pras))
@@ -2893,12 +2896,13 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
     RTVar l ge -> case t of
         TVar p -> parRoleArgsNth sig rt rs bs p RRep sl l ge pras
     RTArr rm rpi ra rb -> case t of
-        TArr m mp a b -> case parRoleArgsTarget sig rt rs bs pras of
+        TArr tm m mp a b -> case parRoleArgsTarget sig rt rs bs pras of
             Is cs -> case paramsWeakenU bs (eraseTy b) of
                 Refl -> case paramsWeakenU cs (eraseTy b) of
                     Refl ->
                         PRoleRep
                             ( parRepFun
+                                tm
                                 VisibleClass
                                 (unPRoleNom (parRoleSubstParams sig rt rs bs sl m RNom rm pras))
                                 (unPRoleNom (parRoleSubstParams sig rt rs bs sl mp RNom rpi pras))
@@ -2906,7 +2910,7 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                                 (parRepShift sig rt Zero (substParamsU bs (eraseTy b)) (unPRoleRep (parRoleSubstParams sig rt rs bs sl b RRep rb pras)))
                             )
     RTAll rm rk rb -> case t of
-        TAll m k b -> case sameLenUShift Zero rs bs of
+        TAll _ m k b -> case sameLenUShift Zero rs bs of
             Refl ->
                 let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
                  in PRoleRep
@@ -2937,11 +2941,12 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                             )
                         )
     RTPi rpi ra rb -> case t of
-        TPi vis mp a b -> case sameLenUShift Zero rs bs of
+        TPi tm vis mp a b -> case sameLenUShift Zero rs bs of
             Refl ->
                 let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
                  in PRoleRep
                         ( parRepFun
+                            tm
                             (retClass vis)
                             (PNCon PNNil)
                             (unPRoleNom (parRoleSubstParams sig rt rs bs sl mp RNom rpi pras))
@@ -3164,11 +3169,11 @@ parRoleSubstParamsE sig rt rs bs sl (EMultMul p q) (REMultMul rp rq) pras =
 parRoleSubstParamsE _ _ _ _ _ (ELit _) RELit _ = PNLit
 parRoleSubstParamsE sig rt rs bs sl (EVar p) (REVar l ge) pras =
     unPRoleNom (parRoleArgsNth sig rt rs bs p RNom sl l ge pras)
-parRoleSubstParamsE sig rt rs bs sl (ELam _ _ b) (RELam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ELam _ _ _ b) (RELam rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
-parRoleSubstParamsE sig rt rs bs sl (ELamR vis _ _ b) (RELamR rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ELamR _ _ _ _ b) (RELamR rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
@@ -3176,7 +3181,7 @@ parRoleSubstParamsE sig rt rs bs sl (EApp f a) (REApp rf ra) pras =
     PNApp
         (parRoleSubstParamsE sig rt rs bs sl f rf pras)
         (parRoleSubstParamsE sig rt rs bs sl a ra pras)
-parRoleSubstParamsE sig rt rs bs sl (ETLam _ b) (RETLam rb) pras = case sameLenUShift Zero rs bs of
+parRoleSubstParamsE sig rt rs bs sl (ETLam _ _ b) (RETLam rb) pras = case sameLenUShift Zero rs bs of
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')

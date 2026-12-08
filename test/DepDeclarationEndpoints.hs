@@ -60,7 +60,7 @@ newtypeResult cyclic = [MkNewDecl [] rep, MkDecl [KTy TMatchability] []]
     ax = RCoNew Zero []
     roundTrip = RCoTrans (RCoSym ax) ax
     sel = if cyclic then RCoApp (RCoCod roundTrip) (CoRefl TMatchability) else RCoDom roundTrip
-    rep = TArr unmatchableTy TMultMany TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
+    rep = TArr ModeP unmatchableTy TMultMany TMatchability (con tag [TTm (ECastR (EMatch Matchable) sel)])
 
 -- | Each equation use replaces a variable head by the next rigid argument.
 specialized :: Int -> Int -> [Decl]
@@ -117,5 +117,5 @@ declarationEndpointTests =
             ++ [ ("closed checking validates a family argument containing a let", closedArgument id (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
                , ("a projected family application retains its computed argument", closedArgument (\c -> CoNth Zero (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
                , ("the last constructor argument retains its computed family input", closedArgument (\c -> CoAppR (CoCon box [c])) (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))
-               , ("closed checking rejects a family argument with the wrong sort", not (closedArgument id (TTm (ETLam KType (EMatch Matchable)))))
+               , ("closed checking rejects a family argument with the wrong sort", not (closedArgument id (TTm (ETLam ModeP KType (EMatch Matchable)))))
                ]

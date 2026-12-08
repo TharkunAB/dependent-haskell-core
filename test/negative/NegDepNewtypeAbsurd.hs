@@ -6,7 +6,7 @@
 module NegDepNewtypeAbsurd where
 
 import DHCore.Dep.Fresh (Neq (..))
-import DHCore.Dep.Syntax (Expr (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), RCo (..), TermMode (..), Ty (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)

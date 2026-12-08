@@ -37,28 +37,28 @@ reduce d n sig (EApp f x) = case f of
     ELam{} -> reduceBinder (EApp f x)
     ELamR{} -> reduceBinder (EApp f x)
     ESubMult v sc -> case sc of
-        SMCoOne _ _ _ _ -> case value sig v of
+        SMCoOne _ _ _ _ _ -> case value sig v of
             Just vv -> Just (Reduced (EApp v x) (SSubMultAppOne vv))
             Nothing -> appLeft d n sig f x
-        SMCoArr _ _ sc1 sc2 -> case value sig v of
+        SMCoArr _ _ _ sc1 sc2 -> case value sig v of
             Just vv -> Just (Reduced (ESubMult (EApp v (ESubMult x sc1)) sc2) (SSubMultAppArr vv))
             Nothing -> appLeft d n sig f x
-        SMCoPi _ _ _ scBody -> case value sig v of
+        SMCoPi _ _ _ _ scBody -> case value sig v of
             Just vv -> case termAt x of
                 At repl eq -> Just (instantiateSubMult (EApp v x) repl scBody eq (SSubMultAppPi vv))
             Nothing -> appLeft d n sig f x
         _ -> appLeft d n sig f x
     ECastR v co -> case v of
-        ELam mp a b -> Just (Reduced (ECastR (EApp (ELam mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRApp)
-        ELamR vis mp a b -> Just (Reduced (ECastR (EApp (ELamR vis mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRAppR)
+        ELam tm mp a b -> Just (Reduced (ECastR (EApp (ELam tm mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRApp)
+        ELamR tm vis mp a b -> Just (Reduced (ECastR (EApp (ELamR tm vis mp a b) (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) SPushRAppR)
         ESubMult inner sc -> case sc of
-            SMCoOne _ _ _ _ -> case value sig inner of
+            SMCoOne _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMOne vv))
                 Nothing -> appLeft d n sig f x
-            SMCoArr _ _ _ _ -> case value sig inner of
+            SMCoArr _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMArr vv))
                 Nothing -> appLeft d n sig f x
-            SMCoPi _ _ _ _ -> case value sig inner of
+            SMCoPi _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMPi vv))
                 Nothing -> appLeft d n sig f x
             _ -> appLeft d n sig f x
@@ -67,7 +67,7 @@ reduce d n sig (EApp f x) = case f of
 reduce d n sig (ETApp f t) = case f of
     ETLam{} -> reduceBinder (ETApp f t)
     ESubMult v sc -> case sc of
-        SMCoAll _ _ scBody -> case value sig v of
+        SMCoAll _ _ _ scBody -> case value sig v of
             Just vv -> case typeAt t of
                 At repl eq -> Just (instantiateSubMult (ETApp v t) repl scBody eq (SSubMultTApp vv))
             Nothing -> typeLeft d n sig f t
@@ -131,25 +131,25 @@ reduce d n sig (ECast v co) = case v of
     EMultMany -> Just (Reduced (ECastR EMultMany (RCoSub co)) SCastMultMany)
     EMultMul p q -> Just (Reduced (ECastR (EMultMul p q) (RCoSub co)) SCastMultMul)
     ELit l -> Just (Reduced (ECastR (ELit l) (RCoSub co)) SCastLit)
-    ELam mp a b -> Just (Reduced (ECastR (ELam mp a b) (RCoSub co)) (SCastLam LVLam))
-    ELamR vis mp a b -> Just (Reduced (ECastR (ELamR vis mp a b) (RCoSub co)) (SCastLam LVLamR))
-    ETLam k b -> Just (Reduced (ECastR (ETLam k b) (RCoSub co)) (SCastLam LVTLam))
+    ELam tm mp a b -> Just (Reduced (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
+    ELamR tm vis mp a b -> Just (Reduced (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))
+    ETLam tm k b -> Just (Reduced (ECastR (ETLam tm k b) (RCoSub co)) (SCastLam LVTLam))
     ECoLam t u b -> Just (Reduced (ECastR (ECoLam t u b) (RCoSub co)) (SCastLam LVCoLam))
     ECoLamR t u b -> Just (Reduced (ECastR (ECoLamR t u b) (RCoSub co)) (SCastLam LVCoLamR))
     EPack t w b -> case value sig b of
         Just val -> Just (Reduced (ECastR (EPack t w b) (RCoSub co)) (SCastPack val))
         Nothing -> castCong d n sig v co
     ESubMult inner sc -> case sc of
-        SMCoOne _ _ _ _ -> case value sig inner of
+        SMCoOne _ _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
-        SMCoArr _ _ _ _ -> case value sig inner of
+        SMCoArr _ _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
-        SMCoAll _ _ _ -> case value sig inner of
+        SMCoAll _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
-        SMCoPi _ _ _ _ -> case value sig inner of
+        SMCoPi _ _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
         _ -> castCong d n sig v co
@@ -173,16 +173,16 @@ reduce d n sig (ECastR v co) = case v of
 reduce d n sig (ESubMult v sc) = case sc of
     SMCoRefl _ -> Just (Reduced v SSubMultRefl)
     SMCoTrans c1 c2 -> Just (Reduced (ESubMult (ESubMult v c1) c2) SSubMultTrans)
-    SMCoOne _ _ _ _ -> do
+    SMCoOne _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-    SMCoArr _ _ _ _ -> do
+    SMCoArr _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-    SMCoAll _ _ _ -> do
+    SMCoAll _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-    SMCoPi _ _ _ _ -> do
+    SMCoPi _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
 reduce _ _ _ (ELet mp a x b) = reduceBinder (ELet mp a x b)

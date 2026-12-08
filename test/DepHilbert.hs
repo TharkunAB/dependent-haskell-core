@@ -310,7 +310,7 @@ import DHCore.Dep.Hilbert.SystemT (
  )
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Nat.Dependent (Nat (..), plus)
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -641,19 +641,21 @@ sE :: Expr -> Expr
 sE x = ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [x]
 
 idBoolE :: Expr
-idBoolE = ELam TMultMany boolTy (EVar Zero)
+idBoolE = ELam ModeP TMultMany boolTy (EVar Zero)
 
 notE :: Expr
-notE = ELam TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
+notE = ELam ModeP TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
 
 plusE :: Expr
 plusE =
     EFix
-        (TArr unmatchTy TMultMany natTy (TArr unmatchTy TMultMany natTy natTy))
+        (TArr ModeP unmatchTy TMultMany natTy (TArr ModeP unmatchTy TMultMany natTy natTy))
         ( ELam
+            ModeP
             TMultMany
             natTy
             ( ELam
+                ModeP
                 TMultMany
                 natTy
                 ( ECase
@@ -661,7 +663,7 @@ plusE =
                     (EVar (Succ Zero))
                     natTy
                     [ EVar Zero
-                    , ELam TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
+                    , ELam ModeP TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
                     ]
                 )
             )

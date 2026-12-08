@@ -150,7 +150,7 @@ import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Decision (Iff (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..))
@@ -245,17 +245,19 @@ sE :: Expr -> Expr
 sE x = ECon (Succ Zero) (Succ Zero) [] [TagTm] [] [] [x]
 
 notE :: Expr
-notE = ELam TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
+notE = ELam ModeP TMultMany boolTy (ECase TMultMany (EVar Zero) boolTy [trueE, falseE])
 
 -- | @plus = fix (\p x y. case x of { Z -> y; S n -> S (p n y) })@.
 plusE :: Expr
 plusE =
     EFix
-        (TArr unmatchTy TMultMany natTy (TArr unmatchTy TMultMany natTy natTy))
+        (TArr ModeP unmatchTy TMultMany natTy (TArr ModeP unmatchTy TMultMany natTy natTy))
         ( ELam
+            ModeP
             TMultMany
             natTy
             ( ELam
+                ModeP
                 TMultMany
                 natTy
                 ( ECase
@@ -263,7 +265,7 @@ plusE =
                     (EVar (Succ Zero))
                     natTy
                     [ EVar Zero
-                    , ELam TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
+                    , ELam ModeP TMultMany natTy (sE (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)) (EVar (Succ Zero))))
                     ]
                 )
             )
@@ -529,16 +531,16 @@ testNeedSharedThunkToMhsAndIota =
         shCon = SHLet (SHLet SHCon)
      in case checkClosed
             [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
-            (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] []))) of
+            (EApp (ELam ModeP TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] []))) of
             Just (Checked ws _ ht) ->
                 case checkPure
-                    (eraseTerm (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))) of
+                    (eraseTerm (EApp (ELam ModeP TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))) of
                     Just pe ->
                         let mhsHs =
                                 needToMhsCon
                                     [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                                     ws
-                                    (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                    (EApp (ELam ModeP TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RCon (Succ Zero) (Succ Zero) [] [])))
                                     (Succ Zero)
                                     (Succ Zero)
@@ -554,7 +556,7 @@ testNeedSharedThunkToMhsAndIota =
                                 needToIotaCon
                                     [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
                                     ws
-                                    (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                    (EApp (ELam ModeP TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RLet (RCon (Succ Zero) (Succ Zero) [] []) (RCon (Succ Zero) (Succ Zero) [] [])))
                                     (Succ Zero)
                                     (Succ Zero)
@@ -571,7 +573,7 @@ testNeedSharedThunkToMhsAndIota =
                                 && pureIotaLeaves
                                     ( compileIotaPure
                                         [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
-                                        (EApp (ELam TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
+                                        (EApp (ELam ModeP TMultMany (TCon Zero) (ECase TMultMany (EVar Zero) (TCon Zero) [ECon Zero Zero [] [] [] [] [], EVar Zero])) (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) (ECon Zero (Succ Zero) [] [] [] [] [])))
                                     )
                                     /= Zero
                     Nothing -> False
@@ -725,7 +727,7 @@ testPeanoNatIotaReadback =
                             && pureIotaLeaves (compileIotaPure sig e0) /= Zero
                 Nothing -> False
             Nothing -> False
-        add2One = EApp (ELam TMultMany natTy (sE (sE (EVar Zero)))) (sE zE)
+        add2One = EApp (ELam ModeP TMultMany natTy (sE (sE (EVar Zero)))) (sE zE)
         fixOne = EFix natTy (sE zE)
      in runNat3
             [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]]
@@ -839,7 +841,7 @@ testCheckedDefsVerifiedBridge =
             Nothing -> False
             Just ws ->
                 let cr = checkedRolesOf sig ws
-                    notTy = TArr unmatchTy TMultMany boolTy boolTy
+                    notTy = TArr ModeP unmatchTy TMultMany boolTy boolTy
                     bodyTrue = EApp (EVar (Succ Zero)) falseE
                     bodyFalse = EApp (EVar (Succ (Succ Zero))) (EVar Zero)
                  in case (I.elaborateTy Zero Zero notTy, I.elaborateE Zero Zero notE) of

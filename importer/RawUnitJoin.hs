@@ -7,7 +7,7 @@ module RawUnitJoin (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import DHCore.Dep.Syntax (Expr (..))
+import DHCore.Dep.Syntax (Expr (..), TermMode (..))
 import DHCore.DepImport
 import DHCore.DepStep (stepExpr)
 import Data.List (isInfixOf)
@@ -96,7 +96,7 @@ probe flags = do
     lint conditional
     (_, scoped) <- checked (term (bind (Core.Var outer) (jump unit)))
     case scoped of
-        ELam _ outerTy (ELet _ bound (EVar 0) (EVar 0)) | outerTy == bound -> pure ()
+        ELam _ _ outerTy (ELet _ bound (EVar 0) (EVar 0)) | outerTy == bound -> pure ()
         _ -> fail ("bad join scope: " ++ show scoped)
     (sf, f) <- checked (Core.App conditional (bit False))
     (st, t) <- checked (Core.App conditional (bit True))
@@ -302,7 +302,7 @@ checkDeadJoins flags = do
                 Just errs -> fail (label ++ ": Core Lint rejected dead join: " ++ showSDocUnsafe (vcat (foldr (:) [] errs)))
             (sig, ty, out) <- translate expr
             case (ty, out) of
-                (Right expected, Right e@(ELam _ _ (ELet _ _ _ _)))
+                (Right expected, Right e@(ELam _ _ _ (ELet _ _ _ _)))
                     | Just (Checked _ actual _) <- checkClosed sig e
                     , actual == expected ->
                         pure ()
@@ -350,7 +350,7 @@ checkDeadJoins flags = do
     let illTypedDead = Core.Lam x (Core.Let (Core.NonRec deadZero unitVal) (Core.Var x))
     (sigBad, _, outBad) <- translate illTypedDead
     case outBad of
-        Right e@(ELam _ _ (ELet _ _ _ _)) -> case checkClosed sigBad e of
+        Right e@(ELam _ _ _ (ELet _ _ _ _)) -> case checkClosed sigBad e of
             Nothing -> pure ()
             Just _ -> fail "deadIllTyped: the kernel accepted an ill-typed dead join RHS"
         _ -> fail ("deadIllTyped: expected ELet to reach the kernel, got " ++ show outBad)

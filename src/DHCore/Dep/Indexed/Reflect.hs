@@ -23,10 +23,10 @@ unreflect (TMultMul p q) = EMultMul (unreflect p) (unreflect q)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (R.tagsTmTys (forgetTys fs)) [] [] (unreflects fs)
 unreflect (TTm e) = e
-unreflect (TArr mf pi a b) = ETy (TArr mf pi a b)
-unreflect (TAll mf k b) = ETy (TAll mf k b)
+unreflect (TArr tm mf pi a b) = ETy (TArr tm mf pi a b)
+unreflect (TAll tm mf k b) = ETy (TAll tm mf k b)
 unreflect (TExists flag k b) = ETy (TExists flag k b)
-unreflect (TPi vis pi a b) = ETy (TPi vis pi a b)
+unreflect (TPi tm vis pi a b) = ETy (TPi tm vis pi a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
 unreflect (TFam f args) = ETy (TFam f args)
@@ -51,10 +51,10 @@ forgetUnreflect (TMultMul p q) = case forgetUnreflect p of Refl -> case forgetUn
 forgetUnreflect (TVar x) = Refl
 forgetUnreflect (TPro d i ts fs) = case forgetUnreflects fs of Refl -> Refl
 forgetUnreflect (TTm e) = Refl
-forgetUnreflect (TArr mf pi a b) = Refl
-forgetUnreflect (TAll mf k b) = Refl
+forgetUnreflect (TArr tm mf pi a b) = Refl
+forgetUnreflect (TAll tm mf k b) = Refl
 forgetUnreflect (TExists flag k b) = Refl
-forgetUnreflect (TPi vis pi a b) = Refl
+forgetUnreflect (TPi tm vis pi a b) = Refl
 forgetUnreflect (TCoArr t1 t2 b) = Refl
 forgetUnreflect (TCoArrR t1 t2 b) = Refl
 forgetUnreflect (TFam _ _) = Refl
@@ -73,4 +73,4 @@ data UnitAt (s :: Scope) where
     UnitAt :: foreach (t :: Ty s) -> forgetTy t :~: R.unitBody -> UnitAt s
 
 unitAt :: forall {d :: Nat} {n :: Nat}. UnitAt (Bounds d n)
-unitAt = UnitAt (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))) Refl
+unitAt = UnitAt (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))) Refl

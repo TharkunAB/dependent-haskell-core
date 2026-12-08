@@ -23,7 +23,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), unmatchableTy)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), unmatchableTy)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -39,27 +39,27 @@ isNothing (Just _) = False
 
 -- | Linear swap expression @\p -> case p of MkLPair x y -> MkLPair y x@.
 swapExpr :: Expr
-swapExpr = ELam TMultOne pairTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultOne natTy (ELam TMultOne natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))])
+swapExpr = ELam ModeP TMultOne pairTy (ECase TMultOne (EVar Zero) pairTy [ELam ModeP TMultOne natTy (ELam ModeP TMultOne natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))])
 
 -- | Unrestricted payload duplication from linear @Ur@.
 urDupExpr :: Expr
-urDupExpr = ELam TMultOne urTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultMany natTy (mkPairE (EVar Zero) (EVar Zero))])
+urDupExpr = ELam ModeP TMultOne urTy (ECase TMultOne (EVar Zero) pairTy [ELam ModeP TMultMany natTy (mkPairE (EVar Zero) (EVar Zero))])
 
 -- | Unrestricted payload drop from linear @Ur@.
 urDropExpr :: Expr
-urDropExpr = ELam TMultOne urTy (ECase TMultOne (EVar Zero) unitTy [ELam TMultMany natTy mkUnitE])
+urDropExpr = ELam ModeP TMultOne urTy (ECase TMultOne (EVar Zero) unitTy [ELam ModeP TMultMany natTy mkUnitE])
 
 -- | Linear @LVec@ cons expression.
 lvecConsExpr :: Expr
-lvecConsExpr = ELam TMultOne natTy (ELam TMultOne lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero)))
+lvecConsExpr = ELam ModeP TMultOne natTy (ELam ModeP TMultOne lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero)))
 
 -- | Multiplicity-polymorphic application @\f x -> f x@.
 polyAppExpr :: Expr
-polyAppExpr = ELam TMultOne (TArr (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
+polyAppExpr = ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero)))
 
 -- | Linear @Region@ consumer @\r -> case r of MkRegion n -> n@.
 regionUseExpr :: Expr
-regionUseExpr = ELam TMultOne regionTy (ECase TMultOne (EVar Zero) natTy [ELam TMultOne natTy (EVar Zero)])
+regionUseExpr = ELam ModeP TMultOne regionTy (ECase TMultOne (EVar Zero) natTy [ELam ModeP TMultOne natTy (EVar Zero)])
 
 -- | Force call-by-name usage preservation on @(\x -> x) Z --> Z@.
 testCbnUsageStep :: Bool
@@ -154,7 +154,7 @@ phase1Sig =
     , MkDecl [] [MkCon [SField TMultOne (TCon (Succ Zero)), SField TMultOne (TCon (Succ Zero))]]
     , MkDecl [] [MkCon [SField TMultMany (TCon (Succ Zero))]]
     , MkDecl [KTy (TCon (Succ Zero))] [MkCon []]
-    , MkNewDecl [] (TArr unmatchableTy TMultOne (TCon (Succ Zero)) (TCon (Succ Zero)))
+    , MkNewDecl [] (TArr ModeP unmatchableTy TMultOne (TCon (Succ Zero)) (TCon (Succ Zero)))
     ]
 
 -- | Phase 1 bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk checks.
@@ -171,12 +171,12 @@ testPhase1KernelAndBridge =
         rtOk = case tyToMultMultToTy (MMul MOne (MVar Zero)) of
             Refl -> tyToMult (multToTy MMany) == Just MMany
         -- 2. checkLinearClosed accepts linear swap, Ur dup, linear ESubMult weakening, and LTrans newtype
-        swapE = ELam TMultOne pairT (ECase TMultOne (EVar Zero) pairT [ELam TMultOne natT (ELam TMultOne natT (mkPair (EVar Zero) (EVar (Succ Zero))))])
-        urDupE = ELam TMultOne urT (ECase TMultOne (EVar Zero) pairT [ELam TMultMany natT (mkPair (EVar Zero) (EVar Zero))])
-        badDupE = ELam TMultOne natT (mkPair (EVar Zero) (EVar Zero))
-        badDropE = ELam TMultOne natT zE
-        linIdE = ELam TMultOne natT (EVar Zero)
-        weakenE = ESubMult linIdE (SMCoOne unmatchableTy TMultMany natT natT)
+        swapE = ELam ModeP TMultOne pairT (ECase TMultOne (EVar Zero) pairT [ELam ModeP TMultOne natT (ELam ModeP TMultOne natT (mkPair (EVar Zero) (EVar (Succ Zero))))])
+        urDupE = ELam ModeP TMultOne urT (ECase TMultOne (EVar Zero) pairT [ELam ModeP TMultMany natT (mkPair (EVar Zero) (EVar Zero))])
+        badDupE = ELam ModeP TMultOne natT (mkPair (EVar Zero) (EVar Zero))
+        badDropE = ELam ModeP TMultOne natT zE
+        linIdE = ELam ModeP TMultOne natT (EVar Zero)
+        weakenE = ESubMult linIdE (SMCoOne ModeP unmatchableTy TMultMany natT natT)
         ltransWrapE = ECastR linIdE (RCoSym (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) []))
         hasJust :: Maybe a -> Bool
         hasJust (Just _) = True
@@ -184,11 +184,11 @@ testPhase1KernelAndBridge =
         hasNothing :: Maybe a -> Bool
         hasNothing Nothing = True
         hasNothing (Just _) = False
-        swapT = TArr unmatchableTy TMultOne pairT pairT
-        urDupT = TArr unmatchableTy TMultOne urT pairT
-        weakenT = TArr unmatchableTy TMultMany natT natT
-        badDupT = TArr unmatchableTy TMultOne natT pairT
-        badDropT = TArr unmatchableTy TMultOne natT natT
+        swapT = TArr ModeP unmatchableTy TMultOne pairT pairT
+        urDupT = TArr ModeP unmatchableTy TMultOne urT pairT
+        weakenT = TArr ModeP unmatchableTy TMultMany natT natT
+        badDupT = TArr ModeP unmatchableTy TMultOne natT pairT
+        badDropT = TArr ModeP unmatchableTy TMultOne natT natT
         fuel = Succ (Succ (Succ (Succ Zero)))
         bridgePosOk =
             hasJust (checkClosed phase1Sig swapE)
@@ -206,7 +206,7 @@ testPhase1KernelAndBridge =
                 && hasJust (checkClosed phase1Sig badDropE)
                 && hasNothing (checkLinearClosed fuel phase1Sig badDropE badDropT)
         -- 3. CORE.md 3.1/3.2 LetIndexOk in TyLet: MOne let-bound TermVarTy rejected; MMany accepted; unused MOne accepted
-        letIdxTagE = EApp (ELam TMultMany (tagT (TVar Zero)) zE) (ECon (Succ (Succ (Succ (Succ Zero)))) Zero [TVar Zero] [] [] [] [])
+        letIdxTagE = EApp (ELam ModeP TMultMany (tagT (TVar Zero)) zE) (ECon (Succ (Succ (Succ (Succ Zero)))) Zero [TVar Zero] [] [] [] [])
         letIdxBad = ELet TMultOne natT zE letIdxTagE
         letIdxMany = ELet TMultMany natT zE letIdxTagE
         letIdxUnused = ELet TMultOne natT zE (EVar Zero)
@@ -215,7 +215,7 @@ testPhase1KernelAndBridge =
                 && hasJust (checkClosed phase1Sig letIdxMany)
                 && hasJust (checkClosed phase1Sig letIdxUnused)
         -- 4. CoSelMult and CoSelMultR accept valid arrow equalities and reject non-arrow equalities
-        arr1 = TArr unmatchableTy TMultOne natT natT
+        arr1 = TArr ModeP unmatchableTy TMultOne natT natT
         selNomOk =
             hasJust
                 ( checkClosed
@@ -223,7 +223,7 @@ testPhase1KernelAndBridge =
                     ( ECoLam
                         arr1
                         arr1
-                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
         selRepOk =
@@ -233,7 +233,7 @@ testPhase1KernelAndBridge =
                     ( ECoLamR
                         arr1
                         arr1
-                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMultR (RCoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMultR (RCoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
         selBadRejected =
@@ -243,7 +243,7 @@ testPhase1KernelAndBridge =
                     ( ECoLam
                         natT
                         natT
-                        (ELam TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
+                        (ELam ModeP TMultMany (TCoArr TMultOne TMultOne natT) (ECast (EVar Zero) (CoCoArr (CoSelMult (CoVar (Succ Zero))) (CoRefl TMultOne) (CoRefl natT))))
                     )
                 )
      in rtOk && bridgePosOk && bridgeNegOk && letIdxOk && selNomOk && selRepOk && selBadRejected
@@ -262,18 +262,19 @@ testTypedUsage =
         mkPolyPairUr a b = ECon dPoly Zero [urT, urT] [TagTm, TagTm] [] [] [a, b]
         dupPolyUrE =
             ELam
+                ModeP
                 TMultOne
                 urT
                 ( ECase
                     TMultOne
                     (EVar Zero)
                     polyPairUrT
-                    [ELam TMultMany natT (mkPolyPairUr (mkUrE (EVar Zero)) (mkUrE (EVar Zero)))]
+                    [ELam ModeP TMultMany natT (mkPolyPairUr (mkUrE (EVar Zero)) (mkUrE (EVar Zero)))]
                 )
-        badDupPolyE = ELam TMultOne urT (mkPolyPairUr (EVar Zero) (EVar Zero))
+        badDupPolyE = ELam ModeP TMultOne urT (mkPolyPairUr (EVar Zero) (EVar Zero))
         zE = ECon (Succ Zero) Zero [] [] [] [] []
-        badDropE = ELam TMultOne natT zE
-        weakenE = ESubMult (ELam TMultOne natT (EVar Zero)) (SMCoOne unmatchableTy TMultMany natT natT)
+        badDropE = ELam ModeP TMultOne natT zE
+        weakenE = ESubMult (ELam ModeP TMultOne natT (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany natT natT)
         acceptsLinear :: foreach (e :: Expr) -> Bool
         acceptsLinear e = case checkClosed sig e of
             Just (Checked _ _ d) -> case checkTypedUsageClosed sig e d of
@@ -306,7 +307,7 @@ linearTests =
     , ("linear usage: uScale Many UBot == UZero (lazy call-by-name safety)", uScale MMany UBot == UZero && uScale MOne UBot == UBot)
     , ("linear usage: reject UZero <= uOne and uOne <= UZero", isNothing (checkSubUsage UZero uOne) && isNothing (checkSubUsage uOne UZero))
     , ("linear usage: accept UZero <= uMany and UBot <= uOne", isJust (checkSubUsage UZero uMany) && isJust (checkSubUsage UBot uOne))
-    , ("linear checker: accept linear id", isJust (checkUsageClosed linTestSig (ELam TMultOne natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat))))
+    , ("linear checker: accept linear id", isJust (checkUsageClosed linTestSig (ELam ModeP TMultOne natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat))))
     , ("linear checker: accept linear pair swap", isJust (checkUsageClosed linTestSig swapExpr (LArr MOne (LCon dPair) (LCon dPair))))
     , ("linear checker: accept Ur dup and drop under linear Ur", isJust (checkUsageClosed linTestSig urDupExpr (LArr MOne (LCon dUr) (LCon dPair))) && isJust (checkUsageClosed linTestSig urDropExpr (LArr MOne (LCon dUr) (LCon dUnit))))
     , ("linear checker: accept linear LVec cons", isJust (checkUsageClosed linTestSig lvecConsExpr (LArr MOne (LCon dNat) (LArr MOne (LCon dLVec) (LCon dLVec)))))

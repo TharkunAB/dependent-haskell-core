@@ -1470,16 +1470,16 @@ eraseUsageOk lsig (EMultMul p q) (UMultMul dp dq) = case (eraseUsageOk lsig p dp
         EraseUsageResult (addCtx dp' dq') (NUMultMul dpD dqD) (subCtxAdd subP subQ)
 eraseUsageOk _ (ELit _) (ULit (Is env)) = case zeroCtxErase env of
     Refl -> EraseUsageResult (zeroCtx env) (NULit (Is (eraseLEnv env))) (subCtxRefl (zeroCtx env))
-eraseUsageOk lsig (ELam _ _ b) (ULam d sub0) = case eraseUsageOk lsig b d of
+eraseUsageOk lsig (ELam _ _ _ b) (ULam d sub0) = case eraseUsageOk lsig b d of
     EraseUsageResult dRes_ d' (SCCons _ u0 h0 subB) -> case dRes_ of
         _ : db' -> EraseUsageResult db' (NULam d' (subUsageTrans u0 h0 sub0)) subB
-eraseUsageOk lsig (ELamR _ _ _ b) (ULamR d sub0) = case eraseUsageOk lsig b d of
+eraseUsageOk lsig (ELamR _ _ _ _ b) (ULamR d sub0) = case eraseUsageOk lsig b d of
     EraseUsageResult dRes_ d' (SCCons _ u0 h0 subB) -> case dRes_ of
         _ : db' -> EraseUsageResult db' (NULam d' (subUsageTrans u0 h0 sub0)) subB
 eraseUsageOk lsig (EApp f arg) (UApp (Is pm) df da) = case (eraseUsageOk lsig f df, eraseUsageOk lsig arg da) of
     (EraseUsageResult df' dfD subF, EraseUsageResult da' daD subA) ->
         EraseUsageResult (addCtx df' (scaleCtx pm da')) (NUApp (Is pm) dfD daD) (subCtxAdd subF (subCtxScaleBF pm pm (needUsageOkBF daD) SMRefl subA))
-eraseUsageOk lsig (ETLam _ b) (UTLam d sub0) = case eraseUsageOk lsig b d of
+eraseUsageOk lsig (ETLam _ _ b) (UTLam d sub0) = case eraseUsageOk lsig b d of
     EraseUsageResult dRes_ d' (SCCons _ u0 h0 subB) -> case dRes_ of
         _ : db' -> EraseUsageResult db' (NUBox d' (subUsageTrans u0 h0 sub0)) subB
 eraseUsageOk lsig (ETApp e _) (UTApp d) = case eraseUsageOk lsig e d of

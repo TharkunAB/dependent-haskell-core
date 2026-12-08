@@ -108,6 +108,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     Repl (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     adjustPackWitness (..),
     coerRepl (..),
@@ -1734,7 +1735,7 @@ ulamAt ::
     foreach (t :: Ty) ->
     UsageOk lsig (LETerm a : env) b r (d0 : delta) ->
     SubUsage d0 (UMult pm) ->
-    UsageOk lsig env (ELam TMultMany t b) (LArr pm a r) delta
+    UsageOk lsig env (ELam ModeP TMultMany t b) (LArr pm a r) delta
 ulamAt _ d sub = ULam d sub
 
 -- | Helper: applying constructor arguments in telescope order ('applyOrd') preserves 'UsageOk'.
@@ -2219,7 +2220,7 @@ usageStep sig e st d = case st of
                         TExists _ k1 _ -> case d of
                             UObservedCase (Is q) (Is d0) ld dorig (UCastR (UPack de)) da _ -> case (sameLenR (usageOkLen de), sameLenR (usageOkLen dorig)) of
                                 (Is deltaE, Is deltaOrig) ->
-                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
+                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
                                         wRepl = typeRepl w2
                                         obsRepl = termRepl (EObservedField schema orig cur)
                                      in case altsUsageSubstIrrel (Succ Zero) (shiftRepl Zero wRepl) (LThere LHere) da of
@@ -2264,7 +2265,7 @@ usageStep sig e st d = case st of
                         TExists _ k1 _ -> case d of
                             UUnpackNested (Is q) ld (UCastR (UPack de)) da sub0 _ -> case sameLenR (usageOkLen de) of
                                 Is deltaE ->
-                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
+                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
                                      in case altsUsageSubstIrrel (Succ Zero) (shiftRepl Zero (typeRepl w2)) (LThere LHere) da of
                                             AltsSubstResult dRes_ daD (SCCons _ u0 h0 subA) -> case dRes_ of
                                                 _ : da' ->
@@ -2291,7 +2292,7 @@ usageStep sig e st d = case st of
                         TExists _ k1 _ -> case d of
                             UUnpackCase (Is q) ld (UCastR (UPack de)) da _ -> case sameLenR (usageOkLen de) of
                                 Is deltaE ->
-                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
+                                    let w2 = adjustPackWitness k2 w (RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co)
                                      in case altsUsageSubstIrrel Zero (typeRepl w2) LHere da of
                                             AltsSubstResult da' daD subA ->
                                                 UsageStepResult (addCtx (scaleCtx q deltaE) da') (UCase (Is q) ld (UCastR de) daD) (subCtxAdd (subCtxRefl (scaleCtx q deltaE)) subA)

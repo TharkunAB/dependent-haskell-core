@@ -5,7 +5,7 @@
 -- A representational cast cannot supply a nominal coercion to 'TyCast'.
 module NegDepBadCastR where
 
-import DHCore.Dep.Syntax (Expr (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), RCo (..), TermMode (..), Ty (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 

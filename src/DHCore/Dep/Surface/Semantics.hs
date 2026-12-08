@@ -202,6 +202,7 @@ import DHCore.Dep.Syntax (
     RCo (RCoNew, RCoSym),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     allTagTmLen (..),
     cohEvidence (..),
@@ -1248,7 +1249,7 @@ resolveExprWithRuntime sigEnv sc (SELam smp nm sa sb) = case resolveTy sigEnv sc
         ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
             ElabErr err -> ElabErr err
             ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
-                Refl -> ElabOk (MkResolvedExprWithRuntime (ELam mp a b) Refl)
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELam ModeP mp a b) Refl)
 resolveExprWithRuntime sigEnv sc (SELamR vis smp nm sa sb) = case resolveTy sigEnv sc smp of
     ElabErr err -> ElabErr err
     ElabOk mp -> case resolveTy sigEnv sc sa of
@@ -1256,7 +1257,7 @@ resolveExprWithRuntime sigEnv sc (SELamR vis smp nm sa sb) = case resolveTy sigE
         ElabOk a -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
             ElabErr err -> ElabErr err
             ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
-                Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR vis mp a b) Refl)
+                Refl -> ElabOk (MkResolvedExprWithRuntime (ELamR ModeP vis mp a b) Refl)
 resolveExprWithRuntime sigEnv sc (SEApp sf sa) = case resolveExprWithRuntime sigEnv sc sf of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime f eqF) -> case resolveExprWithRuntime sigEnv sc sa of
@@ -1269,7 +1270,7 @@ resolveExprWithRuntime sigEnv sc (SETLam nm sk sb) = case resolveKind sigEnv sc 
     ElabOk k -> case resolveExprWithRuntime sigEnv (pushName nm sc) sb of
         ElabErr err -> ElabErr err
         ElabOk (MkResolvedExprWithRuntime b eqB) -> case eqB of
-            Refl -> ElabOk (MkResolvedExprWithRuntime (ETLam k b) Refl)
+            Refl -> ElabOk (MkResolvedExprWithRuntime (ETLam ModeP k b) Refl)
 resolveExprWithRuntime sigEnv sc (SETApp se st) = case resolveExprWithRuntime sigEnv sc se of
     ElabErr err -> ElabErr err
     ElabOk (MkResolvedExprWithRuntime e eqE) -> case resolveTy sigEnv sc st of
@@ -4903,7 +4904,7 @@ closeCheckedDefsErased ::
     ClosedTermErased sig (closeDefsRTerm drs (eraseTerm body))
 closeCheckedDefsErased _ [] [] CDMNil body r d = MkClosedTermErased body r d Refl
 closeCheckedDefsErased sig (_ : g) (DROpaque _ : drs) (CDMOpaque (Is a) (Is e) de rest) body r d =
-    let s = cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
+    let s = cohEvidence (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
      in case eraseSubst Zero s body of
             Refl ->
                 closeCheckedDefsErased
@@ -4915,8 +4916,8 @@ closeCheckedDefsErased sig (_ : g) (DROpaque _ : drs) (CDMOpaque (Is a) (Is e) d
                     (substTy Zero s r)
                     (closeStepDef sig g a e body de d)
 closeCheckedDefsErased sig (_ : _ : g) (DRTrans _ : drs) (CDMTrans (Is a) (Is e) de rest) body r d =
-    let s1 = cohEvidence (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))) (shiftE Zero e)
-        s2 = cohEvidence (RANom (CoRefl (reflect e))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    let s1 = cohEvidence (shiftRArg Zero (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))) (shiftE Zero e)
+        s2 = cohEvidence (RANom (CoRefl (reflect e))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
      in case eraseSubst Zero s2 (substE (Succ Zero) s1 body) of
             Refl -> case eraseSubst (Succ Zero) s1 body of
                 Refl -> case eraseShift Zero e of

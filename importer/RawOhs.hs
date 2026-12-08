@@ -22,6 +22,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     reflect,
     shiftEN,
@@ -88,7 +89,7 @@ context under a binder of type @hTy@, and @outer@ gives it in the scope.
 -}
 cong :: Ty -> (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr -> Co -> [Co]
 cong hTy inner outer h h' co =
-    let w = ELamR Specified TMultMany hTy (inner (EVar n0))
+    let w = ELamR ModeP Specified TMultMany hTy (inner (EVar n0))
      in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
 
 {- | The chain from @f arg@ to its reduct, for a member @f@ of a transparent
@@ -117,15 +118,15 @@ transparentGroupSample =
         boolTy = TCon (ix 1)
         grpTy = TCon (ix 2)
         isTrue b = tConApp (ix 3) [b]
-        arrTy = TArr unmatchableTy TMultMany natTy boolTy
+        arrTy = TArr ModeP unmatchableTy TMultMany natTy boolTy
         zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
         succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
         boolE i = ECon (ix 1) (ix i) [] [] [] [] []
         trueTy = TPro (ix 1) (ix 1) [] []
         -- Member j of the group value t (a case with one alternative).
-        proj j t = ECase TMultMany t arrTy [ELam TMultMany arrTy (ELam TMultMany arrTy (EVar (ix (1 - j))))]
+        proj j t = ECase TMultMany t arrTy [ELam ModeP TMultMany arrTy (ELam ModeP TMultMany arrTy (EVar (ix (1 - j))))]
         -- The members inside the fixed point; index 0 is the group.
-        member z other = ELam TMultMany natTy (ECase TMultMany (EVar (ix 0)) boolTy [z, ELam TMultMany natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
+        member z other = ELam ModeP TMultMany natTy (ECase TMultMany (EVar (ix 0)) boolTy [z, ELam ModeP TMultMany natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
         fixE = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 1) 1, member (boolE 0) 0])
         sig :: Sig
         sig =
@@ -176,8 +177,8 @@ transparentGroupSample =
                 "stepTwo"
                 (GKBinding modName "stepTwo")
                 OhsVerified
-                (Just (TPi Required TMultMany natTy (TArr unmatchableTy TMultMany (evenAt (EVar (ix 0))) (evenAt (succE (succE (EVar (ix 0))))))))
-                (Just (ELamR Required TMultMany natTy (ELam TMultMany (isTrue (reflect (EApp (EVar (ix 5)) (EVar (ix 0))))) (ECast (EVar (ix 0)) (CoCon (ix 3) [CoSym kStep])))))
+                (Just (TPi ModeP Required TMultMany natTy (TArr ModeP unmatchableTy TMultMany (evenAt (EVar (ix 0))) (evenAt (succE (succE (EVar (ix 0))))))))
+                (Just (ELamR ModeP Required TMultMany natTy (ELam ModeP TMultMany (isTrue (reflect (EApp (EVar (ix 5)) (EVar (ix 0))))) (ECast (EVar (ix 0)) (CoCon (ix 3) [CoSym kStep])))))
                 ""
                 zeroFingerprint
                 Nothing
@@ -252,7 +253,7 @@ evenControl up down = do
         ECase mp (EVar gi) ty alts | gi == ix gV -> Right (\t -> ECase mp t ty alts)
         other -> Left ("evenN is not a projection of the group row: " ++ show other)
     (natD, boolD) <- case fTy of
-        TArr _ _ (TCon a) (TCon b) -> Right (a, b)
+        TArr _ _ _ (TCon a) (TCon b) -> Right (a, b)
         _ -> Left ("unexpected type of evenN: " ++ show fTy)
     isTrueD <- case fourTy of
         TApp (TCon d) _ -> Right d
@@ -427,9 +428,9 @@ checkTransparentAssumptions = do
         fail "localAssumptions missed CoVar at index 0"
     unless (localAssumptions natTy (Just (ECastR (EVar n1) (RCoVar (Succ n1)))) past == bRoot) $
         fail "localAssumptions missed RCoVar at index 2"
-    unless (localAssumptions natTy (Just (ELam TMultMany natTy (EVar n0))) past == Set.empty) $
+    unless (localAssumptions natTy (Just (ELam ModeP TMultMany natTy (EVar n0))) past == Set.empty) $
         fail "localAssumptions captured bound EVar Zero"
-    unless (localAssumptions natTy (Just (ELam TMultMany natTy (EVar n1))) past == aRoot) $
+    unless (localAssumptions natTy (Just (ELam ModeP TMultMany natTy (EVar n1))) past == aRoot) $
         fail "localAssumptions missed free EVar under ELam"
     env0 <- either fail pure (initCheckedEnv False False True sig)
     env1 <- case extendAssumedInEnv env0 "assumedNat" natTy "opaque" of

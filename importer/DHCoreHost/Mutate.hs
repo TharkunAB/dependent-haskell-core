@@ -28,6 +28,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SubMultCo (..),
+    TermMode (..),
     Ty (..),
     shiftE,
     shiftTy,
@@ -72,12 +73,12 @@ isReflKernelCo rvs co = case co of
     CoMultMul c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoSelMult c -> isReflKernelCo rvs c
     CoSelMultR r -> isReflKernelRCo rvs r
-    CoArr _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo rvs c2
-    CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
-    CoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelCo (map Succ rvs) c
+    CoArr _ _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoAll _ _ _ c -> isReflKernelCo (map Succ rvs) c
+    CoAllD _ cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelCo (map Succ rvs) c
     CoExists _ c -> isReflKernelCo rvs c
-    CoPi vl vr _ _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
-    CoPiD vl vr cpi c1 c2 -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
+    CoPi _ vl vr _ _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
+    CoPiD _ vl vr cpi c1 c2 -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
     CoCoArr e1 e2 b -> isReflKernelCo rvs e1 && isReflKernelCo rvs e2 && isReflKernelCo (map Succ rvs) b
     CoPiDom c -> isReflKernelCo rvs c
     CoNth _ c -> isReflKernelCo rvs c
@@ -89,7 +90,7 @@ isReflKernelCo rvs co = case co of
     CoGRefl _ _ -> False
     CoGReflFun _ _ -> False
     CoKindDom k -> isReflKernelKCo rvs k
-    CoTLam kco cb -> isReflKernelKCo rvs kco && isReflKernelCo (map Succ rvs) cb
+    CoTLam _ kco cb -> isReflKernelKCo rvs kco && isReflKernelCo (map Succ rvs) cb
     CoAbsurd dr c1 c2 -> isReflKernelCo rvs dr && c1 == c2
     _ -> False
 
@@ -103,12 +104,12 @@ isReflKernelRCo rvs rco = case rco of
     RCoSub c -> isReflKernelCo rvs c
     RCoSym c -> isReflKernelRCo rvs c
     RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
-    RCoArr _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
-    RCoAll _ _ c -> isReflKernelRCo (map Succ rvs) c
-    RCoAllD cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelRCo (map Succ rvs) c
+    RCoArr _ _ cpi c1 c2 -> isReflKernelCo rvs cpi && isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
+    RCoAll _ _ _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoAllD _ cm k c -> isReflKernelCo rvs cm && isReflKernelKCo rvs k && isReflKernelRCo (map Succ rvs) c
     RCoExists _ c -> isReflKernelRCo rvs c
-    RCoPi vl vr _ _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
-    RCoPiD vl vr cpi c r -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r
+    RCoPi _ vl vr _ _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
+    RCoPiD _ vl vr cpi c r -> vl == vr && isReflKernelCo rvs cpi && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r
     RCoCon _ rargs -> all isReflRArg rargs
     RCoApp r c -> isReflKernelRCo rvs r && isReflKernelCo rvs c
     RCoDom c -> isReflKernelRCo rvs c
@@ -134,10 +135,10 @@ isReflKernelRCo rvs rco = case rco of
 isReflKernelSubMultCo :: SubMultCo -> Bool
 isReflKernelSubMultCo = \case
     SMCoRefl _ -> True
-    SMCoOne _ w _ _ -> w == TMultOne
-    SMCoArr _ _ sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
-    SMCoAll _ _ sc -> isReflKernelSubMultCo sc
-    SMCoPi _ _ _ sc -> isReflKernelSubMultCo sc
+    SMCoOne _ _ w _ _ -> w == TMultOne
+    SMCoArr _ _ _ sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
+    SMCoAll _ _ _ sc -> isReflKernelSubMultCo sc
+    SMCoPi _ _ _ _ sc -> isReflKernelSubMultCo sc
     SMCoTrans sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
 
 {- | Change the first non-reflexive cast, coercion application or lambda, in
@@ -166,18 +167,18 @@ mutate = go []
         ECoAppR f co
             | isReflKernelRCo rvs co -> (\f' -> ECoAppR f' co) <$> go rvs f
             | otherwise -> Just (ECoAppR f (RCoSym co))
-        ELam mp _ b -> Just (ELam mp (TAll unmatchableTy KType (TVar Zero)) b)
+        ELam tm mp _ b -> Just (ELam tm mp (TAll ModeP unmatchableTy KType (TVar Zero)) b)
         EMatch _ -> Nothing
         EMultOne -> Nothing
         EMultMany -> Nothing
         EMultMul p q -> ((\p' -> EMultMul p' q) <$> go rvs p) <|> (EMultMul p <$> go rvs q)
         EVar _ -> Nothing
-        ELamR Specified mp a (ECoLam (TVar Zero) rhs body) ->
-            ((\body' -> ELamR Specified mp a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
-                <|> Just (ELamR Specified mp (TAll unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
-        ELamR vis mp _ b -> Just (ELamR vis mp (TAll unmatchableTy KType (TVar Zero)) b)
+        ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body) ->
+            ((\body' -> ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
+                <|> Just (ELamR tm Specified mp (TAll ModeP unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
+        ELamR tm vis mp _ b -> Just (ELamR tm vis mp (TAll ModeP unmatchableTy KType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
-        ETLam k b -> ETLam k <$> go (map Succ rvs) b
+        ETLam tm k b -> ETLam tm k <$> go (map Succ rvs) b
         ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
         ECoLam t1 t2 b ->
             let rvs' = if t1 == t2 then Zero : map Succ rvs else map Succ rvs
@@ -232,12 +233,12 @@ mutateLinear = go
   where
     dupZero a b = ELet TMultMany (shiftTy Zero a) (EVar Zero) (shiftE Zero b)
     go expr = case expr of
-        ELam TMultOne a b -> Just (ELam TMultOne a (dupZero a b))
-        ELam mp a b -> ELam mp a <$> go b
+        ELam tm TMultOne a b -> Just (ELam tm TMultOne a (dupZero a b))
+        ELam tm mp a b -> ELam tm mp a <$> go b
         ELet TMultOne a e b -> Just (ELet TMultOne a e (dupZero a b))
         ELet mp a e b -> (\e' -> ELet mp a e' b) <$> go e <|> ELet mp a e <$> go b
-        ELamR vis mp a b -> ELamR vis mp a <$> go b
-        ETLam k b -> ETLam k <$> go b
+        ELamR tm vis mp a b -> ELamR tm vis mp a <$> go b
+        ETLam tm k b -> ETLam tm k <$> go b
         ECoLam t1 t2 b -> ECoLam t1 t2 <$> go b
         ECoLamR t1 t2 b -> ECoLamR t1 t2 <$> go b
         EFix a e -> EFix a <$> go e
@@ -295,10 +296,10 @@ prettyTy t = case t of
     TPrim PFloat -> "Float#"
     TPrim PDouble -> "Double#"
     TPrim PByteArray -> "ByteArray#"
-    TArr m mp a b -> "(" ++ prettyTy a ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
-    TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
+    TArr _ m mp a b -> "(" ++ prettyTy a ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
+    TAll _ m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
-    TPi vis mp a b -> "(foreach " ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
+    TPi _ vis mp a b -> "(foreach " ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"

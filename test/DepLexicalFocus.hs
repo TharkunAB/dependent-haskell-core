@@ -127,12 +127,12 @@ testCastHeadNonlinear = case wfSig [] of
 -- 2. Strict constructor field preceded by a silent cast on a primitive literal.
 
 type WTy = TPrim PWord
-type ThunkW = TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability WTy
+type ThunkW = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability WTy
 type SchemaW = TExists ExplicitExists KType ThunkW
 type Lit0 = ELit (LWord BZero)
-type LamLit0 = ELam TMultMany TMatchability Lit0
+type LamLit0 = ELam ModeP TMultMany TMatchability Lit0
 type ProdW = ELet TMultMany ThunkW LamLit0 (EPack SchemaW TMatchability (EVar N0))
-type ArmW = ELam TMultMany ThunkW (ELam TMultMany ThunkW (EMatch Matchable))
+type ArmW = ELam ModeP TMultMany ThunkW (ELam ModeP TMultMany ThunkW (EMatch Matchable))
 type ConW = ECon N0 N0 [] [TagPrim, TagPrim] [] [] [ECastR Lit0 (RCoRefl WTy), EApp (EVar N0) (EMatch Matchable)]
 type BodyW = ECase TMultMany ConW TMatchability [ArmW]
 
@@ -143,13 +143,13 @@ scopeW :: Scope SigWordPair [] ProdW BodyW TMatchability
 scopeW =
     Scope
         (Is KType)
-        (Is (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)))
+        (Is (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)))
         ( TyLet
             KMultMany
             kThunkW
             (TyLam KMultMany KMatchability (TyLit :: HasType SigWordPair [ETerm TMatchability] Lit0 WTy) (fTyTPrim PWord))
             (TyPack (KExists WfKType kThunkW) KMatchability (TyVar EHere))
-            (fTyTExists ExplicitExists fKKType (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)))
+            (fTyTExists ExplicitExists fKKType (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)))
             LetIndexMany
         )
         ( TyCase
@@ -172,7 +172,7 @@ scopeW =
                     KMultMany
                     kThunkW
                     (TyLam KMultMany kThunkW (TyMatch :: HasType SigWordPair [ETerm ThunkW, ETerm ThunkW, ETerm ThunkW, EType KType] (EMatch Matchable) TMatchability) fTyTMatchability)
-                    (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)) fTyTMatchability)
+                    (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany (fTyTArr ModeP (fTyTTm (fEEMatch Unmatchable)) fTyTMultMany fTyTMatchability (fTyTPrim PWord)) fTyTMatchability)
                 )
                 AltsNil
             )
@@ -185,12 +185,12 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
     Just ws ->
         case stepSingleFrame
             [MkDecl [] [MkCon [SPrimField PWord, SPrimField PWord]]]
-            (ELet TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
+            (ELet TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam ModeP TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
             ( ECase
                 TMultMany
                 (ECon Zero Zero [] [TagPrim, TagPrim] [] [] [ECastR (ELit (LWord BZero)) (RCoRefl (TPrim PWord)), EApp (EVar Zero) (EMatch Matchable)])
                 TMatchability
-                [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
+                [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
             )
             TMatchability
             ws
@@ -208,7 +208,7 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
                                         k
                                         a
                                         TMatchability
-                                        (ELet TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
+                                        (ELet TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam ModeP TMultMany TMatchability (ELit (LWord BZero))) (EPack (TExists ExplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord))) TMatchability (EVar Zero)))
                                         cur
                                         q
                                         ws
@@ -223,7 +223,7 @@ testStrictFieldCast = case wfSig [MkDecl [] [MkCon [SPrimField PWord, SPrimField
                                                             TMultMany
                                                             (ECon Zero Zero [] [TagPrim, TagPrim] [] [] [ELit (LWord BZero), ELit (LWord BZero)])
                                                             TMatchability
-                                                            [ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
+                                                            [ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (ELam ModeP TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim PWord)) (EMatch Matchable))]
                                                         )
                                         _ -> False
                     _ -> False
@@ -523,7 +523,7 @@ testMultiFrameChainFocus = case wfSig [] of
 
 -- 9. Polymorphic KTy callback consumer evaluated lazily through open BodyStep and DirectFocus.
 
-type CallbackBody = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMultMany TMatchability (EVar N0))) (TVar N1)) (EVar N0)
+type CallbackBody = EApp (ETApp (ETLam ModeP (KTy TMatchability) (ELam ModeP TMultMany TMatchability (EVar N0))) (TVar N1)) (EVar N0)
 
 nestedCallback :: Nested [] [] TMatchability [OuterStep] CallbackBody
 nestedCallback =
@@ -555,7 +555,7 @@ testPolymorphicKTyCallback = case wfSig [] of
                     TMatchability
                     (EMatch Matchable)
                     (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EVar Zero))
-            bodyE = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMultMany TMatchability (EVar Zero))) (TVar (Succ Zero))) (EVar Zero)
+            bodyE = EApp (ETApp (ETLam ModeP (KTy TMatchability) (ELam ModeP TMultMany TMatchability (EVar Zero))) (TVar (Succ Zero))) (EVar Zero)
             fuel = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
          in case runMachine [] TMatchability (closeFrames [outerE] (eraseTerm bodyE)) fuel ws (Plain (Is [outerE]) (Is bodyE) nestedCallback) of
                 Just (Succ (Succ (Succ Zero)), _, finalRt) -> finalRt == eraseTerm (EMatch Matchable)

@@ -31,7 +31,7 @@ generalKind ::
     WfKinds sig ps ks -> HasKind sig (paramCtxAcc ps ks) t KType -> Scheme sig ps
 generalKind _ [] t WfKindsNil h = Scheme t h
 generalKind ps (k : ks) t (WfKindsCons wk _ rest) h = case generalKind (EType k : ps) ks t rest h of
-    Scheme body hb -> Scheme (TAll (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk hb)
+    Scheme body hb -> Scheme (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk hb)
 
 -- | Weaken a closed type without changing its syntax.
 raiseClosed ::
@@ -53,7 +53,7 @@ applyTypes ::
         (want :: Ty) ->
     KArgs sig g ts ks env -> HasKind sig g schema KType -> Maybe (HasKind sig g want KType)
 applyTypes _ _ [] [] _ t want KArgsNil h = eqTy t want >>=? \Refl -> Just h
-applyTypes sig g (t : ts) (k : ks) env (TAll _ dom body) want (KArgsCons kt tailArgs) (KAll _ _ h) =
+applyTypes sig g (t : ts) (k : ks) env (TAll _ _ dom body) want (KArgsCons kt tailArgs) (KAll _ _ h) =
     eqKind (substParamsKind env k) dom >>=? \Refl ->
         applyTypes
             sig

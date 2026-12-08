@@ -1128,10 +1128,10 @@ stripTopSubMult ::
     HasType sig g (ESubMult x sc) r ->
     TopSubMult sig g x sc r
 stripTopSubMult _ _ _ (SMCoRefl _) (TySubMult dx SMRefl) = TopSubMultNone dx (NCSStep Refl SSubMultRefl NCSRefl)
-stripTopSubMult _ _ _ sc@(SMCoOne _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
-stripTopSubMult _ _ _ sc@(SMCoArr _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
-stripTopSubMult _ _ _ sc@(SMCoAll _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
-stripTopSubMult _ _ _ sc@(SMCoPi _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoOne _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoArr _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoAll _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoPi _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
 stripTopSubMult sig g x (SMCoTrans c1 c2) (TySubMult dx (SMTrans dc1 dc2)) =
     case stripTopSubMult sig g (ESubMult x c1) c2 (TySubMult (TySubMult dx dc1) dc2) of
         TopSubMultNone d1 ncs2 -> case stripTopSubMult sig g x c1 d1 of
@@ -1168,13 +1168,13 @@ liftStepsSubMult (SMCoRefl _) (LiftedExprSteps q' rq' ss eq) =
 liftStepsSubMult (SMCoTrans c1 c2) l =
     case liftStepsSubMult c2 (liftStepsSubMult c1 l) of
         LiftedExprSteps q' rq' ss eq -> LiftedExprSteps q' rq' (StarStep SSubMultTrans ss) eq
-liftStepsSubMult sc@(SMCoOne _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoOne _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
-liftStepsSubMult sc@(SMCoArr _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoArr _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
-liftStepsSubMult sc@(SMCoAll _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoAll _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
-liftStepsSubMult sc@(SMCoPi _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoPi _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
 
 -- | Lift a focus-step trace through a left-nested list of 'SubMultCo' wrappers.
@@ -1728,7 +1728,7 @@ checkedWitness ::
     CheckedWitness sig k w
 checkedWitness _ _ _ _ (EPack _ w _) _ (TyPack _ kw _) (BareWitness _) = CheckedWitness (Is w) kw
 checkedWitness sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
-    let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
+    let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
      in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt dc of
             (kw, _) -> CheckedWitness (Is (adjustPackWitness k w marker)) kw
 

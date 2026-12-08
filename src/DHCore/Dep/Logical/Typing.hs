@@ -243,28 +243,28 @@ data LogicalKind sig g lvl t k where
         HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
-        LogicalKind sig g L0 (TArr mf mp a (TPrim p)) KType
+        LogicalKind sig g L0 (TArr tm mf mp a (TPrim p)) KType
     LKArr ::
         HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig g lvl b KType ->
-        LogicalKind sig g lvl (TArr mf mp a b) KType
+        LogicalKind sig g lvl (TArr tm mf mp a b) KType
     LKPi ::
-        mkRetFun vis mp a b :~: TPi vis mp a b ->
+        mkRetFun tm vis mp a b :~: TPi tm vis mp a b ->
         HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) lvl b KType ->
-        LogicalKind sig g lvl (TPi vis mp a b) KType
+        LogicalKind sig g lvl (TPi tm vis mp a b) KType
     LKAllIdx ::
         HasKind sig g mf (KTy TMatchability) ->
         LogicalWfIdxKind sig g k ->
         LogicalKind sig (EType k : g) lvl b KType ->
-        LogicalKind sig g lvl (TAll mf k b) KType
+        LogicalKind sig g lvl (TAll tm mf k b) KType
     LKAllType ::
         HasKind sig g mf (KTy TMatchability) ->
         LogicalKind sig (EType KType : g) L1 b KType ->
-        LogicalKind sig g L1 (TAll mf KType b) KType
+        LogicalKind sig g L1 (TAll tm mf KType b) KType
     LKCoArr ::
         HasKind sig g t1 k ->
         HasKind sig g t2 k ->
@@ -431,36 +431,36 @@ data LogicalHasType sig g lvl e a where
         LogicalKind sig g L0 a KType ->
         LogicalHasType sig (ETerm a : g) lvl e b ->
         FreshTy Zero b ->
-        LogicalHasType sig g lvl (ELam mp a e) (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        LogicalHasType sig g lvl (ELam tm mp a e) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
     LTyLamR ::
         HasKind sig g mp (KTy TMultiplicity) ->
         LogicalKind sig g L0 a KType ->
         LogicalKind sig (ERet a : g) lvl b KType ->
         LogicalHasType sig (ERet a : g) lvl e b ->
-        LogicalHasType sig g lvl (ELamR vis mp a e) (mkRetFun vis mp a b)
+        LogicalHasType sig g lvl (ELamR tm vis mp a e) (mkRetFun tm vis mp a b)
     LTyApp ::
-        LogicalHasType sig g lvl f (TArr mf mp a b) ->
+        LogicalHasType sig g lvl f (TArr tm mf mp a b) ->
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g lvl (EApp f e) b
     LTyAppR ::
-        LogicalHasType sig g lvl f (TPi vis mp a b) ->
+        LogicalHasType sig g lvl f (TPi tm vis mp a b) ->
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g lvl (EApp f e) (instTm b e)
     LTyTLamIdx ::
         LogicalWfIdxKind sig g k ->
         LogicalKind sig (EType k : g) lvl b KType ->
         LogicalHasType sig (EType k : g) lvl e b ->
-        LogicalHasType sig g lvl (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
+        LogicalHasType sig g lvl (ETLam tm k e) (TAll tm (TTm (EMatch Unmatchable)) k b)
     LTyTAppIdx ::
-        LogicalHasType sig g lvl e (TAll mf (KTy a) b) ->
+        LogicalHasType sig g lvl e (TAll tm mf (KTy a) b) ->
         HasKind sig g t (KTy a) ->
         LogicalHasType sig g lvl (ETApp e t) (instTy b t)
     LTyTLamType ::
         LogicalKind sig (EType KType : g) L1 b KType ->
         LogicalHasType sig (EType KType : g) L1 e b ->
-        LogicalHasType sig g L1 (ETLam KType e) (TAll (TTm (EMatch Unmatchable)) KType b)
+        LogicalHasType sig g L1 (ETLam tm KType e) (TAll tm (TTm (EMatch Unmatchable)) KType b)
     LTyTAppType ::
-        LogicalHasType sig g L1 e (TAll mf KType b) ->
+        LogicalHasType sig g L1 e (TAll tm mf KType b) ->
         LogicalKind sig g L0 t KType ->
         LogicalHasType sig g L1 (ETApp e t) (instTy b t)
     LTyCoLam ::

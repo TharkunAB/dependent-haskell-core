@@ -201,6 +201,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     Repl (..),
     RetVis (..),
+    TermMode (..),
     Ty (..),
     shiftArgs (..),
  )
@@ -580,7 +581,7 @@ reflectJudgeRule _ _ _ JKArr _ _ _ cur0 =
                                                     case popHasKind x0 x3 KType Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TArr x1 TMultMany x2 x3) KType s0 (supTArr s1 s2 s3) supKType (KArr p0 KMultMany p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TArr ModeP x1 TMultMany x2 x3) KType s0 (supTArr s1 s2 s3) supKType (KArr p0 KMultMany p1 p2)))
 reflectJudgeRule _ _ _ JKAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -603,7 +604,7 @@ reflectJudgeRule _ _ _ JKAll _ _ _ cur0 =
                                                     case popHasKind ((EType x2) : x0) x3 KType Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TAll x1 x2 x3) KType s0 (supTAll s1 s2 s3) supKType (KAll p0 p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TAll ModeP x1 x2 x3) KType s0 (supTAll s1 s2 s3) supKType (KAll p0 p1 p2)))
 reflectJudgeRule _ _ _ JKPi _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -617,7 +618,7 @@ reflectJudgeRule _ _ _ JKPi _ _ _ cur0 =
                             case popTy cur3 of
                                 PopTyPi res -> res
                                 PopTyOk x3 _ s3 _ cur4 ->
-                                    case popMkRetFun x1 x2 x3 (TPi x1 TMultMany x2 x3) s2 s3 (supTPi x1 s2 s3) Refl cur4 of
+                                    case popMkRetFun x1 x2 x3 (TPi ModeP x1 TMultMany x2 x3) s2 s3 (supTPi x1 s2 s3) Refl cur4 of
                                         PopPremPi res -> res
                                         PopPremOk _ _ p0 cur5 ->
                                             case popHasKind x0 x2 KType Refl cur5 of
@@ -626,7 +627,7 @@ reflectJudgeRule _ _ _ JKPi _ _ _ cur0 =
                                                     case popHasKind ((ERet x2) : x0) x3 KType Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TPi x1 TMultMany x2 x3) KType s0 (supTPi x1 s2 s3) supKType (KPi p0 KMultMany p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasKind (RVHasKind x0 (TPi ModeP x1 TMultMany x2 x3) KType s0 (supTPi x1 s2 s3) supKType (KPi p0 KMultMany p1 p2)))
 reflectJudgeRule _ _ _ JKCoArr _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -788,7 +789,7 @@ reflectJudgeRule _ _ _ JKApp _ _ _ cur0 =
                                                                                                             case popReflect x6 x7 s6 s7 Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p4 cur14 ->
-                                                                                                                    case popSubstKind Zero (Repl x7 (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur14 of
+                                                                                                                    case popSubstKind Zero (Repl x7 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur14 of
                                                                                                                         PopPremPi res -> res
                                                                                                                         PopPremOk _ _ p5 cur15 ->
                                                                                                                             case p3 of
@@ -1272,7 +1273,7 @@ reflectJudgeRule _ _ _ JCArr _ _ _ cur0 =
                                                                                     case popCoHas x0 x3 x6 x7 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            finishCursor NPApp Refl cur11 (RV4 FCoHas (RVCoHas x0 (CoArr x1 (CoRefl TMultMany) x2 x3) (TArr x1 TMultMany x4 x6) (TArr x1 TMultMany x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 CRefl p1 p2)))
+                                                                                            finishCursor NPApp Refl cur11 (RV4 FCoHas (RVCoHas x0 (CoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 CRefl p1 p2)))
 reflectJudgeRule _ _ _ JCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1301,7 +1302,7 @@ reflectJudgeRule _ _ _ JCAll _ _ _ cur0 =
                                                                     case popCoHas ((EType x2) : x0) x3 x4 x5 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p2 cur9 ->
-                                                                            finishCursor NPApp Refl cur9 (RV4 FCoHas (RVCoHas x0 (CoAll x1 x2 x3) (TAll x1 x2 x4) (TAll x1 x2 x5) s0 (supCoAll s1 s2 s3) (supTAll s1 s2 s4) (supTAll s1 s2 s5) (CAll p0 p1 p2)))
+                                                                            finishCursor NPApp Refl cur9 (RV4 FCoHas (RVCoHas x0 (CoAll ModeP x1 x2 x3) (TAll ModeP x1 x2 x4) (TAll ModeP x1 x2 x5) s0 (supCoAll s1 s2 s3) (supTAll s1 s2 s4) (supTAll s1 s2 s5) (CAll p0 p1 p2)))
 reflectJudgeRule _ _ _ JRCRefl _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1476,7 +1477,7 @@ reflectJudgeRule _ _ _ JRCArr _ _ _ cur0 =
                                                                                     case popRCoHas x0 x3 x6 x7 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            finishCursor NPApp Refl cur11 (RV4 FRCoHas (RVRCoHas x0 (RCoArr x1 (CoRefl TMultMany) x2 x3) (TArr x1 TMultMany x4 x6) (TArr x1 TMultMany x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 CRefl p1 p2)))
+                                                                                            finishCursor NPApp Refl cur11 (RV4 FRCoHas (RVRCoHas x0 (RCoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 CRefl p1 p2)))
 reflectJudgeRule _ _ _ JRCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1505,7 +1506,7 @@ reflectJudgeRule _ _ _ JRCAll _ _ _ cur0 =
                                                                     case popRCoHas ((EType x2) : x0) x3 x4 x5 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p2 cur9 ->
-                                                                            finishCursor NPApp Refl cur9 (RV4 FRCoHas (RVRCoHas x0 (RCoAll x1 x2 x3) (TAll x1 x2 x4) (TAll x1 x2 x5) s0 (supRCoAll s1 s2 s3) (supTAll s1 s2 s4) (supTAll s1 s2 s5) (RCAll p0 p1 p2)))
+                                                                            finishCursor NPApp Refl cur9 (RV4 FRCoHas (RVRCoHas x0 (RCoAll ModeP x1 x2 x3) (TAll ModeP x1 x2 x4) (TAll ModeP x1 x2 x5) s0 (supRCoAll s1 s2 s3) (supTAll s1 s2 s4) (supTAll s1 s2 s5) (RCAll p0 p1 p2)))
 reflectJudgeRule _ _ _ JSlotsNil _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1935,12 +1936,12 @@ reflectJudgeRule _ _ _ JTyLam _ _ _ cur0 =
                                                             case popFreshFlagTy Zero x3 True s3 Refl cur7 of
                                                                 PopPremPi res -> res
                                                                 PopPremOk _ _ p2 cur8 ->
-                                                                    case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x3 x4 supLowerRepl s3 s4 Refl cur8 of
+                                                                    case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x3 x4 supLowerRepl s3 s4 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p3 cur9 ->
                                                                             case p3 of
                                                                                 Refl ->
-                                                                                    finishCursor NPApp Refl cur9 (RV3 FHasType (RVHasType x0 (ELam TMultMany x1 x2) (TArr (TTm (EMatch Unmatchable)) TMultMany x1 x4) s0 (supELam s1 s2) (supTArr supUnmatchableTy s1 s4) (TyLam KMultMany p0 p1 (FreshTyFlag Zero x3 p2))))
+                                                                                    finishCursor NPApp Refl cur9 (RV3 FHasType (RVHasType x0 (ELam ModeP TMultMany x1 x2) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany x1 x4) s0 (supELam s1 s2) (supTArr supUnmatchableTy s1 s4) (TyLam KMultMany p0 p1 (FreshTyFlag Zero x3 p2))))
 reflectJudgeRule _ _ _ JTyLamR _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1974,7 +1975,7 @@ reflectJudgeRule _ _ _ JTyLamR _ _ _ cur0 =
                                                                                 PopPremOk _ _ p3 cur10 ->
                                                                                     case p3 of
                                                                                         Refl ->
-                                                                                            finishCursor NPApp Refl cur10 (RV3 FHasType (RVHasType x0 (ELamR x1 TMultMany x2 x3) x5 s0 (supELamR x1 s2 s3) s5 (TyLamR KMultMany p0 p1 p2)))
+                                                                                            finishCursor NPApp Refl cur10 (RV3 FHasType (RVHasType x0 (ELamR ModeP x1 TMultMany x2 x3) x5 s0 (supELamR x1 s2 s3) s5 (TyLamR KMultMany p0 p1 p2)))
 reflectJudgeRule _ _ _ JTyApp _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1994,7 +1995,7 @@ reflectJudgeRule _ _ _ JTyApp _ _ _ cur0 =
                                             case popTy cur5 of
                                                 PopTyPi res -> res
                                                 PopTyOk x5 _ s5 _ cur6 ->
-                                                    case popHasType x0 x1 (TArr x3 TMultMany x4 x5) Refl cur6 of
+                                                    case popHasType x0 x1 (TArr ModeP x3 TMultMany x4 x5) Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p0 cur7 ->
                                                             case popHasType x0 x2 x4 Refl cur7 of
@@ -2026,7 +2027,7 @@ reflectJudgeRule _ _ _ JTyAppR _ _ _ cur0 =
                                                             case popTy cur7 of
                                                                 PopTyPi res -> res
                                                                 PopTyOk x7 _ s7 _ cur8 ->
-                                                                    case popHasType x0 x1 (TPi x3 TMultMany x4 x5) Refl cur8 of
+                                                                    case popHasType x0 x1 (TPi ModeP x3 TMultMany x4 x5) Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p0 cur9 ->
                                                                             case popHasType x0 x2 x4 Refl cur9 of
@@ -2035,7 +2036,7 @@ reflectJudgeRule _ _ _ JTyAppR _ _ _ cur0 =
                                                                                     case popReflect x2 x6 s2 s6 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            case popSubstTy Zero (Repl x6 (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x2) x5 x7 (supRepl s6 (supRANom (supCoRefl supUnitBody)) s2) s5 s7 Refl cur11 of
+                                                                                            case popSubstTy Zero (Repl x6 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x2) x5 x7 (supRepl s6 (supRANom (supCoRefl supUnitBody)) s2) s5 s7 Refl cur11 of
                                                                                                 PopPremPi res -> res
                                                                                                 PopPremOk _ _ p3 cur12 ->
                                                                                                     case p2 of
@@ -2065,7 +2066,7 @@ reflectJudgeRule _ _ _ JTyTLam _ _ _ cur0 =
                                                     case popHasType ((EType x1) : x0) x2 x3 Refl cur6 of
                                                         PopPremPi res -> res
                                                         PopPremOk _ _ p2 cur7 ->
-                                                            finishCursor NPApp Refl cur7 (RV3 FHasType (RVHasType x0 (ETLam x1 x2) (TAll (TTm (EMatch Unmatchable)) x1 x3) s0 (supETLam s1 s2) (supTAll supUnmatchableTy s1 s3) (TyTLam p0 p1 p2)))
+                                                            finishCursor NPApp Refl cur7 (RV3 FHasType (RVHasType x0 (ETLam ModeP x1 x2) (TAll ModeP (TTm (EMatch Unmatchable)) x1 x3) s0 (supETLam s1 s2) (supTAll supUnmatchableTy s1 s3) (TyTLam p0 p1 p2)))
 reflectJudgeRule _ _ _ JTyTApp _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -2094,7 +2095,7 @@ reflectJudgeRule _ _ _ JTyTApp _ _ _ cur0 =
                                                                     case popTy cur8 of
                                                                         PopTyPi res -> res
                                                                         PopTyOk x8 _ s8 _ cur9 ->
-                                                                            case popHasType x0 x1 (TAll x3 x4 x5) Refl cur9 of
+                                                                            case popHasType x0 x1 (TAll ModeP x3 x4 x5) Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p0 cur10 ->
                                                                                     case popHasKind x0 x2 x4 Refl cur10 of
@@ -2106,7 +2107,7 @@ reflectJudgeRule _ _ _ JTyTApp _ _ _ cur0 =
                                                                                                     case popReflect x6 x7 s6 s7 Refl cur12 of
                                                                                                         PopPremPi res -> res
                                                                                                         PopPremOk _ _ p3 cur13 ->
-                                                                                                            case popSubstTy Zero (Repl x7 (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur13 of
+                                                                                                            case popSubstTy Zero (Repl x7 (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x6) x5 x8 (supRepl s7 (supRANom (supCoRefl supUnitBody)) s6) s5 s8 Refl cur13 of
                                                                                                                 PopPremPi res -> res
                                                                                                                 PopPremOk _ _ p4 cur14 ->
                                                                                                                     case p2 of
@@ -2208,7 +2209,7 @@ reflectJudgeRule _ _ _ JTyCoApp _ _ _ cur0 =
                                                                     case popCoHas x0 x2 x3 x4 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p1 cur9 ->
-                                                                            case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom x2) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRANom s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
+                                                                            case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom x2) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRANom s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p2 cur10 ->
                                                                                     case p2 of
@@ -2242,7 +2243,7 @@ reflectJudgeRule _ _ _ JTyCoAppR _ _ _ cur0 =
                                                                     case popRCoHas x0 x2 x3 x4 Refl cur8 of
                                                                         PopPremPi res -> res
                                                                         PopPremOk _ _ p1 cur9 ->
-                                                                            case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep x2) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRARep s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
+                                                                            case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep x2) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x5 x6 (supRepl supUnitBody (supRARep s2) (supETy supUnitBody)) s5 s6 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p2 cur10 ->
                                                                                     case p2 of
@@ -2554,7 +2555,7 @@ reflectJudgeRule _ _ _ JTyLet _ _ _ cur0 =
                                                                             case popFreshFlagTy Zero x4 True s4 Refl cur9 of
                                                                                 PopPremPi res -> res
                                                                                 PopPremOk _ _ p3 cur10 ->
-                                                                                    case popSubstTy Zero (Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x4 x5 supLowerRepl s4 s5 Refl cur10 of
+                                                                                    case popSubstTy Zero (Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) x4 x5 supLowerRepl s4 s5 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p4 cur11 ->
                                                                                             case p4 of
@@ -2803,8 +2804,8 @@ coreDagIdJudgment :: CoreJudgment
 coreDagIdJudgment =
     CJHasType
         []
-        (ELam TMultMany (TCon Zero) (EVar Zero))
-        (TArr (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
+        (ELam ModeP TMultMany (TCon Zero) (EVar Zero))
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero))
 
 addNat2 :: Nat -> Nat -> Nat
 addNat2 a b = plus a b

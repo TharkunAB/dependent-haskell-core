@@ -79,9 +79,9 @@ observedAgain =
         end = EPack sch w x
         other = EPack sch unmatchableTy (ECon Zero Zero [unmatchableTy] [TagTm] [] [] [EMatch Matchable])
         original = ELet TMultMany sch end (EVar Zero)
-        arm = ELam TMultMany TMatchability (EPack sch (TVar 2) (EVar 1))
+        arm = ELam ModeP TMultMany TMatchability (EPack sch (TVar 2) (EVar 1))
         src = EObservedCase sch original original sch [arm]
-        wrongArm = ELam TMultMany TMatchability (EPack sch unmatchableTy (EVar 1))
+        wrongArm = ELam ModeP TMultMany TMatchability (EPack sch unmatchableTy (EVar 1))
         at fuel = case checkClosed sg src of
             Just (Checked ws _ de) -> case eval sg ws fuel src de of
                 OutOfFuel e _ d | derivSize d > 0 -> Just e

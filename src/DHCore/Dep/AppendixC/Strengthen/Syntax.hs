@@ -141,6 +141,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     Repl (..),
     SubMultCo (..),
+    TermMode (..),
     Ty (..),
     cohEvidence (..),
     shiftCo (..),
@@ -576,9 +577,9 @@ rigidHeadUnshift c (TApp f _) (RigidApp h) = RigidApp (rigidHeadUnshift c f h)
 
 -- | 'TyHead' strengthens past a shift.
 tyHeadUnshift :: foreach (c :: Nat) (t :: Ty) -> TyHead (shiftTy c t) h -> TyHead t h
-tyHeadUnshift _ (TArr _ _ _ _) THArr = THArr
-tyHeadUnshift _ (TAll _ _ _) THAll = THAll
-tyHeadUnshift _ (TPi _ _ _ _) THPi = THPi
+tyHeadUnshift _ (TArr _ _ _ _ _) THArr = THArr
+tyHeadUnshift _ (TAll _ _ _ _) THAll = THAll
+tyHeadUnshift _ (TPi _ _ _ _ _) THPi = THPi
 tyHeadUnshift _ (TCoArr _ _ _) THCoArr = THCoArr
 tyHeadUnshift _ (TCoArrR _ _ _) THCoArrR = THCoArrR
 tyHeadUnshift _ (TCon _) THCon = THCon
@@ -596,14 +597,17 @@ tyHeadUnshift _ (TExists _ _ _) THExists = THExists
 apartStrengthen :: foreach (c :: Nat) (t1 :: Ty) (t2 :: Ty) -> Apart (shiftTy c t1) (shiftTy c t2) -> Apart t1 t2
 apartStrengthen _ (TTm (ELit _)) (TTm (ELit _)) (ApartLit same order) = ApartLit same order
 apartStrengthen _ (TTm (EMatch _)) (TTm (EMatch _)) (ApartMatch n) = ApartMatch n
-apartStrengthen _ (TArr (TTm (EMatch _)) _ _ _) (TArr (TTm (EMatch _)) _ _ _) (ApartArrMatch n) = ApartArrMatch n
+apartStrengthen _ (TArr _ (TTm (EMatch _)) _ _ _) (TArr _ (TTm (EMatch _)) _ _ _) (ApartArrMatch n) = ApartArrMatch n
+apartStrengthen _ (TArr _ _ _ _ _) (TArr _ _ _ _ _) (ApartArrMode n) = ApartArrMode n
+apartStrengthen _ (TAll _ _ _ _) (TAll _ _ _ _) (ApartAllMode n) = ApartAllMode n
+apartStrengthen _ (TPi _ _ _ _ _) (TPi _ _ _ _ _) (ApartPiMode n) = ApartPiMode n
 apartStrengthen _ (TPro _ _ _ _) (TPro _ _ _ _) (ApartPro n) = ApartPro n
 apartStrengthen _ (TCon _) (TCon _) (ApartCon n) = ApartCon n
 apartStrengthen c t1 t2 (ApartHead h1 h2 n) = ApartHead (tyHeadUnshift c t1 h1) (tyHeadUnshift c t2 h2) n
 
 -- | Outcome of strengthening a 'FunView' past a shift.
-type FunViewUnshift :: Nat -> Ty -> Ty -> Ty -> Ty -> Type
-data FunViewUnshift c t mp' a' b' where
+type FunViewUnshift :: Nat -> Ty -> TermMode -> Ty -> Ty -> Ty -> Type
+data FunViewUnshift c t tm mp' a' b' where
     FunViewUnshift ::
         Is mp ->
         Is a ->
@@ -611,14 +615,14 @@ data FunViewUnshift c t mp' a' b' where
         mp' :~: shiftTy c mp ->
         a' :~: shiftTy c a ->
         b' :~: shiftTy (Succ c) b ->
-        FunView t mp a b ->
-        FunViewUnshift c t mp' a' b'
+        FunView t tm mp a b ->
+        FunViewUnshift c t tm mp' a' b'
 
 -- | Invert @FunView (shiftTy c t) mp' a' b'@.
-funViewUnshift :: foreach (c :: Nat) (t :: Ty) -> FunView (shiftTy c t) mp' a' b' -> FunViewUnshift c t mp' a' b'
-funViewUnshift c (TArr _ mp a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
+funViewUnshift :: foreach (c :: Nat) (t :: Ty) -> FunView (shiftTy c t) tm mp' a' b' -> FunViewUnshift c t tm mp' a' b'
+funViewUnshift c (TArr _ _ mp a b) OrdinaryFun = case shiftShiftTy (LEZero :: LE Zero c) b of
     Refl -> FunViewUnshift (Is mp) (Is a) (Is (shiftTy Zero b)) Refl Refl Refl OrdinaryFun
-funViewUnshift _ (TPi _ mp a b) RetainedFun = FunViewUnshift (Is mp) (Is a) (Is b) Refl Refl Refl RetainedFun
+funViewUnshift _ (TPi _ _ mp a b) RetainedFun = FunViewUnshift (Is mp) (Is a) (Is b) Refl Refl Refl RetainedFun
 
 -- | Strengthen a family branch selection past a shift.
 selectedStrengthen ::

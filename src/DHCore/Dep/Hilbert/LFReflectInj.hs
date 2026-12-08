@@ -204,6 +204,7 @@ import DHCore.Dep.Syntax (
     Repl (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     matchableTy (..),
     unitBody (..),
@@ -694,13 +695,13 @@ supTVar x = case supNat x of Refl -> Refl
 supTMatchability :: SupTy TMatchability
 supTMatchability = Refl
 
-supTArr :: SupTy mf -> SupTy a -> SupTy b -> SupTy (TArr mf TMultMany a b)
+supTArr :: SupTy mf -> SupTy a -> SupTy b -> SupTy (TArr ModeP mf TMultMany a b)
 supTArr Refl Refl Refl = Refl
 
-supTAll :: SupTy mf -> SupKind k -> SupTy b -> SupTy (TAll mf k b)
+supTAll :: SupTy mf -> SupKind k -> SupTy b -> SupTy (TAll ModeP mf k b)
 supTAll Refl Refl Refl = Refl
 
-supTPi :: foreach (v :: RetVis) -> SupTy a -> SupTy b -> SupTy (TPi v TMultMany a b)
+supTPi :: foreach (v :: RetVis) -> SupTy a -> SupTy b -> SupTy (TPi ModeP v TMultMany a b)
 supTPi v Refl Refl = case supRetVis v of Refl -> Refl
 
 supTCoArr :: SupTy t1 -> SupTy t2 -> SupTy b -> SupTy (TCoArr t1 t2 b)
@@ -751,10 +752,10 @@ supCoPro d i Refl Refl = case supNat d of Refl -> case supNat i of Refl -> Refl
 supCoNth :: foreach (k :: Nat) -> SupCo c -> SupCo (CoNth k c)
 supCoNth k Refl = case supNat k of Refl -> Refl
 
-supCoArr :: SupTy mf -> SupCo c1 -> SupCo c2 -> SupCo (CoArr mf (CoRefl TMultMany) c1 c2)
+supCoArr :: SupTy mf -> SupCo c1 -> SupCo c2 -> SupCo (CoArr ModeP mf (CoRefl TMultMany) c1 c2)
 supCoArr Refl Refl Refl = Refl
 
-supCoAll :: SupTy mf -> SupKind k -> SupCo c -> SupCo (CoAll mf k c)
+supCoAll :: SupTy mf -> SupKind k -> SupCo c -> SupCo (CoAll ModeP mf k c)
 supCoAll Refl Refl Refl = Refl
 
 supCosNil :: SupCos []
@@ -781,10 +782,10 @@ supRCoSub Refl = Refl
 supRCoNew :: foreach (d :: Nat) -> SupTys ts -> SupRCo (RCoNew d ts)
 supRCoNew d Refl = case supNat d of Refl -> Refl
 
-supRCoArr :: SupTy mf -> SupRCo r1 -> SupRCo r2 -> SupRCo (RCoArr mf (CoRefl TMultMany) r1 r2)
+supRCoArr :: SupTy mf -> SupRCo r1 -> SupRCo r2 -> SupRCo (RCoArr ModeP mf (CoRefl TMultMany) r1 r2)
 supRCoArr Refl Refl Refl = Refl
 
-supRCoAll :: SupTy mf -> SupKind k -> SupRCo r -> SupRCo (RCoAll mf k r)
+supRCoAll :: SupTy mf -> SupKind k -> SupRCo r -> SupRCo (RCoAll ModeP mf k r)
 supRCoAll Refl Refl Refl = Refl
 
 supRANom :: SupCo c -> SupRArg (RANom c)
@@ -808,16 +809,16 @@ supEVar x = case supNat x of Refl -> Refl
 supEMatch :: foreach (m :: MatchFlag) -> SupExpr (EMatch m)
 supEMatch m = case supMatchFlag m of Refl -> Refl
 
-supELam :: SupTy a -> SupExpr b -> SupExpr (ELam TMultMany a b)
+supELam :: SupTy a -> SupExpr b -> SupExpr (ELam ModeP TMultMany a b)
 supELam Refl Refl = Refl
 
-supELamR :: foreach (v :: RetVis) -> SupTy a -> SupExpr b -> SupExpr (ELamR v TMultMany a b)
+supELamR :: foreach (v :: RetVis) -> SupTy a -> SupExpr b -> SupExpr (ELamR ModeP v TMultMany a b)
 supELamR v Refl Refl = case supRetVis v of Refl -> Refl
 
 supEApp :: SupExpr f -> SupExpr a -> SupExpr (EApp f a)
 supEApp Refl Refl = Refl
 
-supETLam :: SupKind k -> SupExpr b -> SupExpr (ETLam k b)
+supETLam :: SupKind k -> SupExpr b -> SupExpr (ETLam ModeP k b)
 supETLam Refl Refl = Refl
 
 supETApp :: SupExpr e -> SupTy t -> SupExpr (ETApp e t)
@@ -946,7 +947,7 @@ supMkNewDecl Refl Refl = Refl
 
 type MatchableTy = TTm (EMatch Matchable)
 type UnmatchableTy = TTm (EMatch Unmatchable)
-type UnitBodyTy = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+type UnitBodyTy = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
 
 supMatchableTy :: SupTy MatchableTy
 supMatchableTy = Refl
@@ -987,10 +988,10 @@ viewFieldMult (TVar _) _ = FMVUnsup Refl
 viewFieldMult TMatchability _ = FMVUnsup Refl
 viewFieldMult TMultiplicity _ = FMVUnsup Refl
 viewFieldMult (TMultMul _ _) _ = FMVUnsup Refl
-viewFieldMult (TArr _ _ _ _) _ = FMVUnsup Refl
-viewFieldMult (TAll _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TArr _ _ _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TAll _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TExists _ _ _) _ = FMVUnsup Refl
-viewFieldMult (TPi _ _ _ _) _ = FMVUnsup Refl
+viewFieldMult (TPi _ _ _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TCoArr _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TCoArrR _ _ _) _ = FMVUnsup Refl
 viewFieldMult (TCon _) _ = FMVUnsup Refl
@@ -1015,10 +1016,10 @@ viewMultMany TMatchability _ = MMVUnsup Refl
 viewMultMany TMultiplicity _ = MMVUnsup Refl
 viewMultMany TMultOne _ = MMVUnsup Refl
 viewMultMany (TMultMul _ _) _ = MMVUnsup Refl
-viewMultMany (TArr _ _ _ _) _ = MMVUnsup Refl
-viewMultMany (TAll _ _ _) _ = MMVUnsup Refl
+viewMultMany (TArr _ _ _ _ _) _ = MMVUnsup Refl
+viewMultMany (TAll _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TExists _ _ _) _ = MMVUnsup Refl
-viewMultMany (TPi _ _ _ _) _ = MMVUnsup Refl
+viewMultMany (TPi _ _ _ _ _) _ = MMVUnsup Refl
 viewMultMany (TCoArr _ _ _) _ = MMVUnsup Refl
 viewMultMany (TCoArrR _ _ _) _ = MMVUnsup Refl
 viewMultMany (TCon _) _ = MMVUnsup Refl
@@ -1063,12 +1064,12 @@ viewCoReflMultMany (CoKindDom _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoMultMul _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSelMult _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoSelMultR _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoArr _ _ _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoAll _ _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoAllD _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoArr _ _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoAll _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoAllD _ _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoExists _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoPi _ _ _ _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoPiD _ _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoPi _ _ _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoPiD _ _ _ _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoCoArr _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoPiDom _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoDom _) _ = CRMMVUnsup Refl
@@ -1078,9 +1079,9 @@ viewCoReflMultMany (CoInstR _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoCoInst _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoGRefl _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoGReflFun _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoLam _ _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoLamR _ _ _ _ _) _ = CRMMVUnsup Refl
-viewCoReflMultMany (CoTLam _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoLam _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoLamR _ _ _ _ _ _) _ = CRMMVUnsup Refl
+viewCoReflMultMany (CoTLam _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoCoLam _ _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoFix _ _) _ = CRMMVUnsup Refl
 viewCoReflMultMany (CoLet _ _ _ _) _ = CRMMVUnsup Refl
@@ -1140,7 +1141,8 @@ decodeEncodeKindsOnly (k : ks) _ eq =
 decodeEncodeTyOnly :: foreach (t :: Ty) (t' :: Ty) -> decodeTy (encodeTy t) :~: Just t' -> t :~: t'
 decodeEncodeTyOnly (TVar x) _ eq = case supNat x of Refl -> justInj eq
 decodeEncodeTyOnly TMatchability _ eq = justInj eq
-decodeEncodeTyOnly (TArr mf mp a b) _ eq =
+decodeEncodeTyOnly (TArr ModeL _ _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TArr ModeP mf mp a b) _ eq =
     case viewMultMany mp (loApp3 STArr (encodeTy mf) (encodeTy a) (encodeTy b)) of
         MMVUnsup eqU -> case eqU of Refl -> case eq of {}
         MMVMany Refl ->
@@ -1163,7 +1165,8 @@ decodeEncodeTyOnly (TArr mf mp a b) _ eq =
                                                                 case decodeEncodeTyOnly a a1 eq2 of
                                                                     Refl ->
                                                                         case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
-decodeEncodeTyOnly (TAll mf k b) _ eq =
+decodeEncodeTyOnly (TAll ModeL _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TAll ModeP mf k b) _ eq =
     case isMaybe (decodeTy (encodeTy mf)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
         IsJust mf1 eq1 -> case eq1 of
@@ -1183,7 +1186,8 @@ decodeEncodeTyOnly (TAll mf k b) _ eq =
                                                         case decodeEncodeKindOnly k k1 eq2 of
                                                             Refl ->
                                                                 case decodeEncodeTyOnly b b1 eq3 of Refl -> Refl
-decodeEncodeTyOnly (TPi vis mp a b) _ eq =
+decodeEncodeTyOnly (TPi ModeL _ _ _ _) _ eq = case eq of {}
+decodeEncodeTyOnly (TPi ModeP vis mp a b) _ eq =
     case viewMultMany mp (loApp3 STPi (encodeRetVis vis) (encodeTy a) (encodeTy b)) of
         MMVUnsup eqU -> case eqU of Refl -> case eq of {}
         MMVMany Refl ->
@@ -1395,7 +1399,8 @@ decodeEncodeCoOnly (CoNth k c) _ eq =
                         case justInj eq of
                             Refl ->
                                 case decodeEncodeCoOnly c c1 eq1 of Refl -> Refl
-decodeEncodeCoOnly (CoArr mf cpi c1 c2) _ eq =
+decodeEncodeCoOnly (CoArr ModeL _ _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoArr ModeP mf cpi c1 c2) _ eq =
     case viewCoReflMultMany cpi (loApp3 SCoArr (encodeTy mf) (encodeCo c1) (encodeCo c2)) of
         CRMMVUnsup eqU -> case eqU of Refl -> case eq of {}
         CRMMVMany Refl ->
@@ -1418,7 +1423,8 @@ decodeEncodeCoOnly (CoArr mf cpi c1 c2) _ eq =
                                                                 case decodeEncodeCoOnly c1 a1 eq2 of
                                                                     Refl ->
                                                                         case decodeEncodeCoOnly c2 a2 eq3 of Refl -> Refl
-decodeEncodeCoOnly (CoAll mf k c) _ eq =
+decodeEncodeCoOnly (CoAll ModeL _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoAll ModeP mf k c) _ eq =
     case isMaybe (decodeTy (encodeTy mf)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
         IsJust mf1 eq1 -> case eq1 of
@@ -1454,10 +1460,10 @@ decodeEncodeCoOnly (CoKindDom _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoMultMul _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSelMult _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoSelMultR _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoAllD _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoAllD _ _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoExists _ _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoPi _ _ _ _ _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoPiD _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoPi _ _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoPiD _ _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoCoArr _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoPiDom _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoDom _) _ eq = case eq of {}
@@ -1467,9 +1473,9 @@ decodeEncodeCoOnly (CoInstR _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoCoInst _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoGRefl _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoGReflFun _ _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoLam _ _ _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoLamR _ _ _ _ _) _ eq = case eq of {}
-decodeEncodeCoOnly (CoTLam _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoLam _ _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoLamR _ _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeCoOnly (CoTLam _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoCoLam _ _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoFix _ _) _ eq = case eq of {}
 decodeEncodeCoOnly (CoLet _ _ _ _) _ eq = case eq of {}
@@ -1542,7 +1548,8 @@ decodeEncodeRCoOnly (RCoNew d ts) _ eq =
                         case justInj eq of
                             Refl ->
                                 case decodeEncodeTysOnly ts ts1 eq1 of Refl -> Refl
-decodeEncodeRCoOnly (RCoArr mf cpi r1 r2) _ eq =
+decodeEncodeRCoOnly (RCoArr ModeL _ _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoArr ModeP mf cpi r1 r2) _ eq =
     case viewCoReflMultMany cpi (loApp3 SRCoArr (encodeTy mf) (encodeRCo r1) (encodeRCo r2)) of
         CRMMVUnsup eqU -> case eqU of Refl -> case eq of {}
         CRMMVMany Refl ->
@@ -1565,7 +1572,8 @@ decodeEncodeRCoOnly (RCoArr mf cpi r1 r2) _ eq =
                                                                 case decodeEncodeRCoOnly r1 a1 eq2 of
                                                                     Refl ->
                                                                         case decodeEncodeRCoOnly r2 a2 eq3 of Refl -> Refl
-decodeEncodeRCoOnly (RCoAll mf k r) _ eq =
+decodeEncodeRCoOnly (RCoAll ModeL _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoAll ModeP mf k r) _ eq =
     case isMaybe (decodeTy (encodeTy mf)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
         IsJust mf1 eq1 -> case eq1 of
@@ -1587,10 +1595,10 @@ decodeEncodeRCoOnly (RCoAll mf k r) _ eq =
                                                                 case decodeEncodeRCoOnly r r1 eq3 of Refl -> Refl
 decodeEncodeRCoOnly (RCoPackPush _ _ _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoReplay _ _ _ _) _ eq = case eq of {}
-decodeEncodeRCoOnly (RCoAllD _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoAllD _ _ _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoExists _ _) _ eq = case eq of {}
-decodeEncodeRCoOnly (RCoPi _ _ _ _ _) _ eq = case eq of {}
-decodeEncodeRCoOnly (RCoPiD _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoPi _ _ _ _ _ _) _ eq = case eq of {}
+decodeEncodeRCoOnly (RCoPiD _ _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoCon _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoApp _ _) _ eq = case eq of {}
 decodeEncodeRCoOnly (RCoDom _) _ eq = case eq of {}
@@ -1660,7 +1668,8 @@ decodeEncodeRArgsOnly (a : as) _ eq =
 decodeEncodeExprOnly :: foreach (e :: Expr) (e' :: Expr) -> decodeExpr (encodeExpr e) :~: Just e' -> e :~: e'
 decodeEncodeExprOnly (EVar x) _ eq = case supNat x of Refl -> justInj eq
 decodeEncodeExprOnly (EMatch m) _ eq = case supMatchFlag m of Refl -> justInj eq
-decodeEncodeExprOnly (ELam mp a b) _ eq =
+decodeEncodeExprOnly (ELam ModeL _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ELam ModeP mp a b) _ eq =
     case viewMultMany mp (loApp2 SELam (encodeTy a) (encodeExpr b)) of
         MMVUnsup eqU -> case eqU of Refl -> case eq of {}
         MMVMany Refl ->
@@ -1677,7 +1686,8 @@ decodeEncodeExprOnly (ELam mp a b) _ eq =
                                             case decodeEncodeTyOnly a a1 eq1 of
                                                 Refl ->
                                                     case decodeEncodeExprOnly b b1 eq2 of Refl -> Refl
-decodeEncodeExprOnly (ELamR vis mp a b) _ eq =
+decodeEncodeExprOnly (ELamR ModeL _ _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ELamR ModeP vis mp a b) _ eq =
     case viewMultMany mp (loApp3 SELamR (encodeRetVis vis) (encodeTy a) (encodeExpr b)) of
         MMVUnsup eqU -> case eqU of Refl -> case eq of {}
         MMVMany Refl ->
@@ -1710,7 +1720,8 @@ decodeEncodeExprOnly (EApp f a) _ eq =
                                     case decodeEncodeExprOnly f f1 eq1 of
                                         Refl ->
                                             case decodeEncodeExprOnly a a1 eq2 of Refl -> Refl
-decodeEncodeExprOnly (ETLam k b) _ eq =
+decodeEncodeExprOnly (ETLam ModeL _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (ETLam ModeP k b) _ eq =
     case isMaybe (decodeKind (encodeKind k)) of
         IsNothing eq1 -> case eq1 of Refl -> case eq of {}
         IsJust k1 eq1 -> case eq1 of

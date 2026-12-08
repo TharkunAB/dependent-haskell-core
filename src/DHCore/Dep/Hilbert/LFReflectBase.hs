@@ -363,6 +363,7 @@ import DHCore.Dep.Syntax (
     Repl (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     allTagTmLen (..),
     altTy (..),
@@ -910,7 +911,7 @@ data RVApp4 sig f x1 x2 x3 x4 where
     RVSubstParamsListD :: foreach (d :: Nat) (env :: List Arg) (ts :: List Ty) (r :: List Ty) -> substParamsListD d env ts :~: r -> RVApp4 sig FSubstParamsListD (encodeNat d) (encodeArgs env) (encodeTys ts) (encodeTys r)
     RVSubstParamsED :: foreach (d :: Nat) (env :: List Arg) (e :: Expr) (r :: Expr) -> substParamsED d env e :~: r -> RVApp4 sig FSubstParamsED (encodeNat d) (encodeArgs env) (encodeExpr e) (encodeExpr r)
     RVSubstParamsEsD :: foreach (d :: Nat) (env :: List Arg) (es :: List Expr) (r :: List Expr) -> substParamsEsD d env es :~: r -> RVApp4 sig FSubstParamsEsD (encodeNat d) (encodeArgs env) (encodeExprs es) (encodeExprs r)
-    RVMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> mkRetFun vis TMultMany a b :~: r -> RVApp4 sig FMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r)
+    RVMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> mkRetFun ModeP vis TMultMany a b :~: r -> RVApp4 sig FMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r)
     RVGaltTy :: foreach (ss :: List Slot) (env :: List Arg) (r :: Ty) (out :: Ty) -> galtTy ss (slotManyMults ss) env r :~: out -> RVApp4 sig FGaltTy (encodeSlots ss) (encodeArgs env) (encodeTy r) (encodeTy out)
 
 type RVApp5 :: Sig -> CoreFam -> LFObj -> LFObj -> LFObj -> LFObj -> LFObj -> Type
@@ -2905,7 +2906,7 @@ popRelCtx g r s_g s_r eqDom cur = case stepCursor cur of
                                     Refl ->
                                         PopPremOk u sp1 pf cur1
 
-popMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> SupTy a -> SupTy b -> SupTy r -> substListFam Zero lfEnv cdom :~: famMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (mkRetFun vis TMultMany a b :~: r) sig cn ctape ccod lfEnv csp cfsp cout
+popMkRetFun :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) (r :: Ty) -> SupTy a -> SupTy b -> SupTy r -> substListFam Zero lfEnv cdom :~: famMkRetFun (encodeRetVis vis) (encodeTy a) (encodeTy b) (encodeTy r) -> CheckCursor sig cn ctape (LFPi cdom ccod) lfEnv csp cfsp cout -> PopPremRes (mkRetFun ModeP vis TMultMany a b :~: r) sig cn ctape ccod lfEnv csp cfsp cout
 popMkRetFun vis a b r s_a s_b s_r eqDom cur = case stepCursor cur of
     StepDonePi res -> PopPremPi res
     StepArg u sp1 rv _ _ cur1 -> case eqDom of

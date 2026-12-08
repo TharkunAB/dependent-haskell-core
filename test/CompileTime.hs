@@ -105,7 +105,7 @@ depCaseNewtypeRejected ::
             D.TMultMany
             (D.ECastR (D.ECon 0 0 [] [] [] [] []) (D.RCoSym (D.RCoNew 1 [])))
             (D.TCon 0)
-            [D.ELam D.TMultMany (D.TCon 0) (D.EVar 0)]
+            [D.ELam D.ModeP D.TMultMany (D.TCon 0) (D.EVar 0)]
         )
         :~: False
 depCaseNewtypeRejected = Refl

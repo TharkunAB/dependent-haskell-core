@@ -6,7 +6,7 @@ module RawPrimitiveIndex (main) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Prim (PrimTy (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), TermMode (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (find, isPrefixOf)
@@ -79,7 +79,7 @@ checkIndices platform = do
         accepts target kind lit p value = do
             (sig, ty, rhs) <- translate target kind lit
             case rhs of
-                Right term@(ETApp (ETLam (KTy (TPrim p')) _) (TTm (ELit n)))
+                Right term@(ETApp (ETLam ModeP (KTy (TPrim p')) _) (TTm (ELit n)))
                     | p' == p, value == n, Just (Checked _ actual _) <- checkClosed sig term, ty == actual -> pure ()
                 _ -> fail ("index: wrong typed literal " ++ show rhs)
         literal value expected = do
@@ -87,7 +87,7 @@ checkIndices platform = do
                 term = Core.Lam argument (Core.Lit value)
                 v = mkSysLocal (fsLit "scalar") top manyDataConTy (exprType term)
             case importBindsFor platform emptyExtEnv [Core.NonRec v term] of
-                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ _ (ELit n))) _])
+                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ _ _ (ELit n))) _])
                     | expected == n, Just (Checked _ actual _) <- checkClosed sig e, actual == ty -> pure ()
                 _ -> fail "floating literal did not preserve its bits"
         rejects target kind lit reason = do
@@ -142,7 +142,7 @@ dropAlternative _ e = e
 
 -- | Count only the generated impossible branches in these unary functions.
 absurdArms :: Expr -> Int
-absurdArms (ELam _ _ e) = absurdArms e
+absurdArms (ELam _ _ _ e) = absurdArms e
 absurdArms (ELet _ _ _ e) = absurdArms e
 absurdArms (ECase _ _ _ arms) = sum (map absurdArms arms)
 absurdArms (ECoLam _ _ e) = absurdArms e

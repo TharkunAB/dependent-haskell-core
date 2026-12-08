@@ -324,31 +324,31 @@ data TypedUsageOk sig g e a delta where
         MultOfTy (lenCtx g) mp pm ->
         TypedUsageOk sig (ETerm a : g) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        TypedUsageOk sig g (ELam mp a b) (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy r)) delta
+        TypedUsageOk sig g (ELam tm mp a b) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy r)) delta
     TUOLamR ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
         TypedUsageOk sig (ERet a : g) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        TypedUsageOk sig g (ELamR vis mp a b) (mkRetFun vis mp a r) delta
+        TypedUsageOk sig g (ELamR tm vis mp a b) (mkRetFun tm vis mp a r) delta
     TUOApp ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
-        TypedUsageOk sig g f (TArr mf mp a b) df ->
+        TypedUsageOk sig g f (TArr tm mf mp a b) df ->
         TypedUsageOk sig g e a de ->
         TypedUsageOk sig g (EApp f e) b (addCtx df (scaleCtx pm de))
     TUOAppR ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
-        TypedUsageOk sig g f (TPi vis mp a b) df ->
+        TypedUsageOk sig g f (TPi tm vis mp a b) df ->
         TypedUsageOk sig g e a de ->
         TypedUsageOk sig g (EApp f e) (instTm b e) (addCtx df (scaleCtx pm de))
     TUOTLam ::
         TypedUsageOk sig (EType k : g) b r (d0 : delta) ->
         SubUsage d0 UZero ->
-        TypedUsageOk sig g (ETLam k b) (TAll (TTm (EMatch Unmatchable)) k r) delta
+        TypedUsageOk sig g (ETLam tm k b) (TAll tm (TTm (EMatch Unmatchable)) k r) delta
     TUOTApp ::
-        TypedUsageOk sig g e (TAll mf k b) delta ->
+        TypedUsageOk sig g e (TAll tm mf k b) delta ->
         TypedUsageOk sig g (ETApp e t) (instTy b t) delta
     TUOCoLam ::
         TypedUsageOk sig (ECoer t1 t2 : g) b r (d0 : delta) ->
@@ -707,15 +707,15 @@ data IsAbsurdBranch (sig :: Sig) (g :: List Entry) (e :: Expr) (a :: Ty) where
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
         IsAbsurdBranch sig (ETerm a : g) body b ->
-        IsAbsurdBranch sig g (ELam mp a body) (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))
+        IsAbsurdBranch sig g (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))
     ABLamR ::
         Is pm ->
         MultOfTy (lenCtx g) mp pm ->
         IsAbsurdBranch sig (ERet a : g) body b ->
-        IsAbsurdBranch sig g (ELamR vis mp a body) (mkRetFun vis mp a b)
+        IsAbsurdBranch sig g (ELamR tm vis mp a body) (mkRetFun tm vis mp a b)
     ABTLam ::
         IsAbsurdBranch sig (EType k : g) body b ->
-        IsAbsurdBranch sig g (ETLam k body) (TAll (TTm (EMatch Unmatchable)) k b)
+        IsAbsurdBranch sig g (ETLam tm k body) (TAll tm (TTm (EMatch Unmatchable)) k b)
     ABCoLam ::
         IsAbsurdBranch sig (ECoer t1 t2 : g) body b ->
         IsAbsurdBranch sig g (ECoLam t1 t2 body) (TCoArr t1 t2 b)
@@ -743,19 +743,19 @@ instantiateAbsurd ::
     SameLen g delta ->
     TypedUsageOk sig g e a delta
 instantiateAbsurd _ _ _ (ABAbsurd c ap) bf sl = TUOAbsurd c ap bf sl
-instantiateAbsurd g (ELam _ a body) delta (ABLams (Is pm) eq ab) bf sl =
+instantiateAbsurd g (ELam _ _ a body) delta (ABLams (Is pm) eq ab) bf sl =
     TUOLam
         (Is pm)
         eq
         (instantiateAbsurd (ETerm a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SLCons (ETerm a) (UMult pm) sl))
         (SUMult SMRefl)
-instantiateAbsurd g (ELamR _ _ a body) delta (ABLamR (Is pm) eq ab) bf sl =
+instantiateAbsurd g (ELamR _ _ _ a body) delta (ABLamR (Is pm) eq ab) bf sl =
     TUOLamR
         (Is pm)
         eq
         (instantiateAbsurd (ERet a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SLCons (ERet a) (UMult pm) sl))
         (SUMult SMRefl)
-instantiateAbsurd g (ETLam k body) delta (ABTLam ab) bf sl =
+instantiateAbsurd g (ETLam _ k body) delta (ABTLam ab) bf sl =
     TUOTLam
         (instantiateAbsurd (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SLCons (EType k) UZero sl))
         SUZero
@@ -1078,16 +1078,16 @@ checkTypedUsageRes sig g e d = case e of
             Nothing -> Nothing
     ELit l -> case d of
         TyLit -> Just (URConcrete (Is (TPrim (litType l))) (zeroCtx g) (TUOLit (Is g)))
-    ELam mp a body -> case d of
+    ELam tm mp a body -> case d of
         TyLam _ _ db _ -> case parseMultAt (lenCtx g) mp of
             Just (ParsedMult pm eq) -> case checkTypedUsageRes sig (ETerm a : g) body db of
                 Just (URAbsurd (Is b) ab) ->
-                    Just (URAbsurd (Is (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b))) (ABLams (Is pm) eq ab))
+                    Just (URAbsurd (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b))) (ABLams (Is pm) eq ab))
                 Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 (UMult pm) of
                     Just sub ->
                         Just
                             ( URConcrete
-                                (Is (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b)))
+                                (Is (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)))
                                 db'
                                 (TUOLam (Is pm) eq uB sub)
                             )
@@ -1095,13 +1095,13 @@ checkTypedUsageRes sig g e d = case e of
                 Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
                 Nothing -> Nothing
             Nothing -> Nothing
-    ELamR vis mp a body -> case d of
+    ELamR tm vis mp a body -> case d of
         TyLamR _ _ _ db -> case parseMultAt (lenCtx g) mp of
             Just (ParsedMult pm eq) -> case checkTypedUsageRes sig (ERet a : g) body db of
                 Just (URAbsurd (Is b) ab) ->
-                    Just (URAbsurd (Is (mkRetFun vis mp a b)) (ABLamR (Is pm) eq ab))
+                    Just (URAbsurd (Is (mkRetFun tm vis mp a b)) (ABLamR (Is pm) eq ab))
                 Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 (UMult pm) of
-                    Just sub -> Just (URConcrete (Is (mkRetFun vis mp a b)) db' (TUOLamR (Is pm) eq uB sub))
+                    Just sub -> Just (URConcrete (Is (mkRetFun tm vis mp a b)) db' (TUOLamR (Is pm) eq uB sub))
                     Nothing -> Nothing
                 Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
                 Nothing -> Nothing
@@ -1129,11 +1129,11 @@ checkTypedUsageRes sig g e d = case e of
                             Nothing -> Nothing
                         Nothing -> Nothing
             Nothing -> Nothing
-    ETLam k body -> case d of
+    ETLam tm k body -> case d of
         TyTLam _ _ db -> case checkTypedUsageRes sig (EType k : g) body db of
-            Just (URAbsurd (Is b) ab) -> Just (URAbsurd (Is (TAll (TTm (EMatch Unmatchable)) k b)) (ABTLam ab))
+            Just (URAbsurd (Is b) ab) -> Just (URAbsurd (Is (TAll tm (TTm (EMatch Unmatchable)) k b)) (ABTLam ab))
             Just (URConcrete (Is b) (d0 : db') uB) -> case checkSubUsage d0 UZero of
-                Just sub -> Just (URConcrete (Is (TAll (TTm (EMatch Unmatchable)) k b)) db' (TUOTLam uB sub))
+                Just sub -> Just (URConcrete (Is (TAll tm (TTm (EMatch Unmatchable)) k b)) db' (TUOTLam uB sub))
                 Nothing -> Nothing
             Just (URConcrete _ [] uB) -> case typedUsageLen uB of {}
             Nothing -> Nothing

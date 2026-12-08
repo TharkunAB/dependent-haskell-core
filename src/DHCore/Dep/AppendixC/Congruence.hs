@@ -78,6 +78,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     Repl (..),
     RetVis (..),
+    TermMode (..),
     Ty (..),
     applyArgs (..),
     caseTerm (..),
@@ -387,7 +388,7 @@ data LiftTy sig c g t where
         LiftTy sig c g mp ->
         LiftTy sig c g a ->
         LiftTy sig c g b ->
-        LiftTy sig c g (TArr mf mp a b)
+        LiftTy sig c g (TArr tm mf mp a b)
     LTMultMul ::
         LiftTy sig c g p ->
         LiftTy sig c g q ->
@@ -398,7 +399,7 @@ data LiftTy sig c g t where
         WfKind sig g k ->
         FreshK c k ->
         LiftTy sig (Succ c) (EType k : g) b ->
-        LiftTy sig c g (TAll mf k b)
+        LiftTy sig c g (TAll tm mf k b)
     LTAllFunFlag ::
         Is r ->
         FreshTy c mf ->
@@ -406,18 +407,18 @@ data LiftTy sig c g t where
         FreshK (Succ c) b ->
         FreshTy c r ->
         HasKind sig g r KType ->
-        HasKind sig g (TAll mf (KFun m a b) (shiftTy Zero r)) KType ->
+        HasKind sig g (TAll tm mf (KFun m a b) (shiftTy Zero r)) KType ->
         LiftTy sig c g m ->
-        LiftTy sig c g (TAll mf (KFun m a b) (shiftTy Zero r))
+        LiftTy sig c g (TAll tm mf (KFun m a b) (shiftTy Zero r))
     LTAllIndexDom ::
         Is r ->
         FreshTy c mf ->
         FreshTy c m ->
         FreshTy c r ->
         HasKind sig g r KType ->
-        HasKind sig g (TAll mf (KFun m (KTy a) KType) (shiftTy Zero r)) KType ->
+        HasKind sig g (TAll tm mf (KFun m (KTy a) KType) (shiftTy Zero r)) KType ->
         LiftTy sig c g a ->
-        LiftTy sig c g (TAll mf (KFun m (KTy a) KType) (shiftTy Zero r))
+        LiftTy sig c g (TAll tm mf (KFun m (KTy a) KType) (shiftTy Zero r))
     LTExists ::
         WfKind sig g k ->
         FreshK c k ->
@@ -425,14 +426,14 @@ data LiftTy sig c g t where
         LiftTy sig (Succ c) (EType k : g) b ->
         LiftTy sig c g (TExists flag k b)
     LTPi ::
-        mkRetFun vis mp a b :~: TPi vis mp a b ->
+        mkRetFun tm vis mp a b :~: TPi tm vis mp a b ->
         HasKind sig g mp (KTy TMultiplicity) ->
         FreshTy c mp ->
         HasKind sig g a KType ->
         FreshTy c a ->
         HasKind sig (ERet a : g) b KType ->
         LiftTy sig (Succ c) (ERet a : g) b ->
-        LiftTy sig c g (TPi vis mp a b)
+        LiftTy sig c g (TPi tm vis mp a b)
     LTPro ::
         Is d ->
         Is i ->
@@ -481,7 +482,7 @@ data LiftTy sig c g t where
         HasKind sig (EType k : relCtx g) r KType ->
         HasType sig (EType k : relCtx g) (unreflect body) r ->
         LiftTy sig (Succ c) (EType k : g) body ->
-        LiftTy sig c g (TTm (ETLam k (unreflect body)))
+        LiftTy sig c g (TTm (ETLam tm k (unreflect body)))
     LTAbsurd ::
         Is r ->
         Is co ->
@@ -559,14 +560,14 @@ liftCo sig c g g' s1 s2 gamma (TApp f a) env@(LiftEnv _ _ sub1 sub2 _) (LTApp (I
                             (kindSubst sig c g g' dummyCoArg (unreflect s1) (TApp f a) sub1 kfa)
                             (kindSubst sig c g g' dummyCoArg (unreflect s2) (TApp f a) sub2 kfa)
                         )
-liftCo sig c g g' s1 s2 gamma (TArr mf mp a b) env@(LiftEnv _ _ sub1 _ _) (LTArr kmf frMf lmp la lb) =
+liftCo sig c g g' s1 s2 gamma (TArr tm mf mp a b) env@(LiftEnv _ _ sub1 _ _) (LTArr kmf frMf lmp la lb) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mf frMf of
         Refl -> case liftCo sig c g g' s1 s2 gamma mp env lmp of
             LiftedCo (Is emp) dmp -> case liftCo sig c g g' s1 s2 gamma a env la of
                 LiftedCo (Is ea) da -> case liftCo sig c g g' s1 s2 gamma b env lb of
                     LiftedCo (Is eb) db ->
                         LiftedCo
-                            (Is (CoArr (substTy c (typeRepl s1) mf) emp ea eb))
+                            (Is (CoArr tm (substTy c (typeRepl s1) mf) emp ea eb))
                             ( CArr
                                 (kindSubst sig c g g' dummyCoArg (unreflect s1) mf sub1 kmf)
                                 dmp
@@ -577,7 +578,7 @@ liftCo sig c g g' s1 s2 gamma (TMultMul p q) env (LTMultMul lp lq) =
     case liftCo sig c g g' s1 s2 gamma p env lp of
         LiftedCo (Is ep) dp -> case liftCo sig c g g' s1 s2 gamma q env lq of
             LiftedCo (Is eq) dq -> LiftedCo (Is (CoMultMul ep eq)) (CMultMul dp dq)
-liftCo sig c g g' s1 s2 gamma (TAll mf k b) env@(LiftEnv _ _ sub1 _ _) (LTAll kmf frMf wk frK lb) =
+liftCo sig c g g' s1 s2 gamma (TAll tm mf k b) env@(LiftEnv _ _ sub1 _ _) (LTAll kmf frMf wk frK lb) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mf frMf of
         Refl -> case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
             Refl -> case shiftTypeRepl Zero s1 of
@@ -596,13 +597,13 @@ liftCo sig c g g' s1 s2 gamma (TAll mf k b) env@(LiftEnv _ _ sub1 _ _) (LTAll km
                             lb of
                             LiftedCo (Is eb) db ->
                                 LiftedCo
-                                    (Is (CoAll (substTy c (typeRepl s1) mf) (substKind c (typeRepl s1) k) eb))
+                                    (Is (CoAll tm (substTy c (typeRepl s1) mf) (substKind c (typeRepl s1) k) eb))
                                     ( CAll
                                         (kindSubst sig c g g' dummyCoArg (unreflect s1) mf sub1 kmf)
                                         (wfKindSubst sig c g g' dummyCoArg (unreflect s1) k sub1 wk)
                                         db
                                     )
-liftCo sig c g g' s1 s2 gamma (TAll mf (KFun m a b) _) env@(LiftEnv _ _ sub1 sub2 _) (LTAllFunFlag (Is r) frMf frA frB frR _ kAll lm) =
+liftCo sig c g g' s1 s2 gamma (TAll tm mf (KFun m a b) _) env@(LiftEnv _ _ sub1 sub2 _) (LTAllFunFlag (Is r) frMf frA frB frR _ kAll lm) =
     case shiftSubstTy Zero c LEZero (typeRepl s1) r of
         Refl -> case shiftSubstTy Zero c LEZero (typeRepl s2) r of
             Refl -> case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mf frMf of
@@ -617,17 +618,17 @@ liftCo sig c g g' s1 s2 gamma (TAll mf (KFun m a b) _) env@(LiftEnv _ _ sub1 sub
                                         b' = substKind (Succ c) (shiftRepl Zero (typeRepl s1)) b
                                         r' = substTy c (typeRepl s1) r
                                         kco = KCoFunK em (KCoRefl a') (KCoRefl b')
-                                        co = CoAllD (CoRefl mf') kco (CoRefl (shiftTy Zero r'))
-                                     in case kindSubst sig c g g' dummyCoArg (unreflect s1) (TAll mf (KFun m a b) (shiftTy Zero r)) sub1 kAll of
+                                        co = CoAllD tm (CoRefl mf') kco (CoRefl (shiftTy Zero r'))
+                                     in case kindSubst sig c g g' dummyCoArg (unreflect s1) (TAll tm mf (KFun m a b) (shiftTy Zero r)) sub1 kAll of
                                             KAll kmf1 wk1@(WfKFun km1 wka wkb trk) kb1 ->
-                                                case kindSubst sig c g g' dummyCoArg (unreflect s2) (TAll mf (KFun m a b) (shiftTy Zero r)) sub2 kAll of
+                                                case kindSubst sig c g g' dummyCoArg (unreflect s2) (TAll tm mf (KFun m a b) (shiftTy Zero r)) sub2 kAll of
                                                     KAll _ wk2@(WfKFun km2 _ _ _) _ ->
                                                         case shiftShiftTy (LEZero :: LE Zero Zero) r' of
                                                             Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m1' a' b') kco)) (shiftTy Zero r') of
                                                                 Refl ->
                                                                     let dkco = KCFun (sameKindTagRefl a') dm km1 km2 KCRefl wka wka wkb wkb trk trk KCRefl
                                                                      in LiftedCo (Is co) (CAllD SKFun CRefl kmf1 kmf1 dkco wk1 wk2 kb1 kb1 CRefl)
-liftCo sig c g g' s1 s2 gamma (TAll mf (KFun m (KTy a) KType) _) env@(LiftEnv _ _ sub1 sub2 _) (LTAllIndexDom (Is r) frMf frM frR _ kAll la) =
+liftCo sig c g g' s1 s2 gamma (TAll tm mf (KFun m (KTy a) KType) _) env@(LiftEnv _ _ sub1 sub2 _) (LTAllIndexDom (Is r) frMf frM frR _ kAll la) =
     case shiftSubstTy Zero c LEZero (typeRepl s1) r of
         Refl -> case shiftSubstTy Zero c LEZero (typeRepl s2) r of
             Refl -> case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mf frMf of
@@ -640,10 +641,10 @@ liftCo sig c g g' s1 s2 gamma (TAll mf (KFun m (KTy a) KType) _) env@(LiftEnv _ 
                                     a1' = substTy c (typeRepl s1) a
                                     r' = substTy c (typeRepl s1) r
                                     kco = KCoFunK (CoRefl m') (KCoTy ea) (KCoRefl KType)
-                                    co = CoAllD (CoRefl mf') kco (CoRefl (shiftTy Zero r'))
-                                 in case kindSubst sig c g g' dummyCoArg (unreflect s1) (TAll mf (KFun m (KTy a) KType) (shiftTy Zero r)) sub1 kAll of
+                                    co = CoAllD tm (CoRefl mf') kco (CoRefl (shiftTy Zero r'))
+                                 in case kindSubst sig c g g' dummyCoArg (unreflect s1) (TAll tm mf (KFun m (KTy a) KType) (shiftTy Zero r)) sub1 kAll of
                                         KAll kmf1 wk1@(WfKFun km1 wka1 WfKType TRKType) kb1 ->
-                                            case kindSubst sig c g g' dummyCoArg (unreflect s2) (TAll mf (KFun m (KTy a) KType) (shiftTy Zero r)) sub2 kAll of
+                                            case kindSubst sig c g g' dummyCoArg (unreflect s2) (TAll tm mf (KFun m (KTy a) KType) (shiftTy Zero r)) sub2 kAll of
                                                 KAll _ wk2@(WfKFun _ wka2 _ _) _ ->
                                                     case shiftShiftTy (LEZero :: LE Zero Zero) r' of
                                                         Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m' (KTy a1') KType) kco)) (shiftTy Zero r') of
@@ -673,13 +674,13 @@ liftCo sig c g g' s1 s2 gamma (TExists flag k b) env@(LiftEnv _ _ sub1 sub2 _) (
                                         kb1 = kindSubst sig (Succ c) (EType k : g) (EType (substKind c (typeRepl s1) k) : g') dummyCoArg (unreflect (shiftTy Zero s1)) b sub1' kb
                                         kb2 = kindSubst sig (Succ c) (EType k : g) (EType (substKind c (typeRepl s1) k) : g') dummyCoArg (unreflect (shiftTy Zero s2)) b sub2' kb
                                      in LiftedCo
-                                            (Is (CoExists flag (CoAll (TTm (EMatch Unmatchable)) (substKind c (typeRepl s1) k) eb)))
+                                            (Is (CoExists flag (CoAll ModeP (TTm (EMatch Unmatchable)) (substKind c (typeRepl s1) k) eb)))
                                             ( CExists
                                                 (CAll (KTm TyMatch Refl) wk' db)
                                                 (KAll (KTm TyMatch Refl) wk' kb1)
                                                 (KAll (KTm TyMatch Refl) wk' kb2)
                                             )
-liftCo sig c g g' s1 s2 gamma (TPi vis mp a b) env@(LiftEnv _ _ sub1 sub2 _) (LTPi eqPi kmp frMp ka frA kb lb) =
+liftCo sig c g g' s1 s2 gamma (TPi tm vis mp a b) env@(LiftEnv _ _ sub1 sub2 _) (LTPi eqPi kmp frMp ka frA kb lb) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) mp frMp of
         Refl -> case freshSubstEqTy c (typeRepl s1) (typeRepl s2) a frA of
             Refl -> case shiftTypeRepl Zero s1 of
@@ -699,15 +700,15 @@ liftCo sig c g g' s1 s2 gamma (TPi vis mp a b) env@(LiftEnv _ _ sub1 sub2 _) (LT
                                     env'
                                     lb of
                                     LiftedCo (Is eb) db -> case eqPi of
-                                        Refl -> case substRetFun c (typeRepl s1) vis mp a b of
-                                            Refl -> case substRetFun c (typeRepl s2) vis mp a b of
+                                        Refl -> case substRetFun c (typeRepl s1) tm vis mp a b of
+                                            Refl -> case substRetFun c (typeRepl s2) tm vis mp a b of
                                                 Refl ->
                                                     let kmp' = kindSubst sig c g g' dummyCoArg (unreflect s1) mp sub1 kmp
                                                         ka' = kindSubst sig c g g' dummyCoArg (unreflect s1) a sub1 ka
                                                         kb1 = kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (typeRepl s1) a) : g') dummyCoArg (unreflect (shiftTy Zero s1)) b sub1' kb
                                                         kb2 = kindSubst sig (Succ c) (ERet a : g) (ERet (substTy c (typeRepl s1) a) : g') dummyCoArg (unreflect (shiftTy Zero s2)) b sub2' kb
                                                      in LiftedCo
-                                                            (Is (CoPi vis vis (substTy c (typeRepl s1) mp) (substTy c (typeRepl s1) a) eb))
+                                                            (Is (CoPi tm vis vis (substTy c (typeRepl s1) mp) (substTy c (typeRepl s1) a) eb))
                                                             (CPi (sameRetVisRefl vis) kmp' ka' kb1 kb2 db)
 liftCo sig c g g' s1 s2 gamma _ env (LTPro (Is d) (Is i) (Is ts) (Is fs) frTs lfs) =
     case freshSubstEqTys c (typeRepl s1) (typeRepl s2) ts frTs of
@@ -758,7 +759,7 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCaseR (Is q) 
                                                         dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub1) dcase
                                                         dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (retainedCaseTerm q i k r scrut alts) (relSub g g' sub2) dcase
                                                      in LiftedCo (Is (CoCaseR q' ei k1 k2 er es ea)) (CCaseR di dr ds da dc1 dc2)
-liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTTLam (Is k) (Is body) (Is r) wk frK kr dbody lbody) =
+liftCo sig c g g' s1 s2 gamma (TTm (ETLam tm _ _)) env@(LiftEnv _ _ sub1 sub2 _) (LTTLam (Is k) (Is body) (Is r) wk frK kr dbody lbody) =
     case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
         Refl -> case shiftTypeRepl Zero s1 of
             Refl -> case shiftTypeRepl Zero s2 of
@@ -789,7 +790,7 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTTLam (Is k) (Is
                                                             kr2 = kindSubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) r (under sig c (relCtx g') (relSub g g' sub2)) kr
                                                             du2 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub2)) dbody
                                                          in LiftedCo
-                                                                (Is (CoTLam (KCoRefl k') eb))
+                                                                (Is (CoTLam tm (KCoRefl k') eb))
                                                                 (CTLam (sameKindTagRefl k') KCRefl wk' wk' db kr1 du1 kr2 du2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTAbsurd (Is r) (Is co) kr dco ap lr) =
     case liftCo sig c g g' s1 s2 gamma r env lr of

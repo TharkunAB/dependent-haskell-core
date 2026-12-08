@@ -66,8 +66,8 @@ premise of a representational existential congruence.
 transportScoped ::
     foreach (sig :: Sig) (k1 :: Kind) (k2 :: Kind) (b2 :: Ty) (co :: RCo) (w :: Ty) (e :: Expr) ->
     WfSig sig ->
-    RCoHas sig [] co (TAll (TTm (EMatch Unmatchable)) k1 b1) (TAll (TTm (EMatch Unmatchable)) k2 b2) ->
-    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
+    RCoHas sig [] co (TAll ModeP (TTm (EMatch Unmatchable)) k1 b1) (TAll ModeP (TTm (EMatch Unmatchable)) k2 b2) ->
+    HasKind sig [] (TAll ModeP (TTm (EMatch Unmatchable)) k2 b2) KType ->
     HasKind sig [] w k1 ->
     HasType sig [] e (instTy b1 w) ->
     PackageView sig k2 b2 e
@@ -97,15 +97,15 @@ transportFunFlag ::
     WfSig sig ->
     CoHas sig [] flagCo m1 m2 ->
     HasKind sig [] r KType ->
-    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) (KFun m1 a b) (shiftTy Zero r)) KType ->
-    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) (KFun m2 a b) (shiftTy Zero r)) KType ->
+    HasKind sig [] (TAll ModeP (TTm (EMatch Unmatchable)) (KFun m1 a b) (shiftTy Zero r)) KType ->
+    HasKind sig [] (TAll ModeP (TTm (EMatch Unmatchable)) (KFun m2 a b) (shiftTy Zero r)) KType ->
     HasKind sig [] w (KFun m1 a b) ->
     HasType sig [] e r ->
     PackageView sig (KFun m2 a b) (shiftTy Zero r) e
 transportFunFlag sig m1 m2 flagCo a b r w e ws df _ (KAll kmf wk1@(WfKFun km1 wka wkb trk) kb1) kh@(KAll _ wk2@(WfKFun km2 _ _ _) _) kw de =
     let kco = KCoFunK flagCo (KCoRefl a) (KCoRefl b)
         dkco = KCFun (sameKindTagRefl a) df km1 km2 KCRefl wka wka wkb wkb trk trk KCRefl
-        co = CoAllD (CoRefl (TTm (EMatch Unmatchable))) kco (CoRefl (shiftTy Zero r))
+        co = CoAllD ModeP (CoRefl (TTm (EMatch Unmatchable))) kco (CoRefl (shiftTy Zero r))
      in case substShiftTy Zero (typeRepl w) r of
             Refl -> case shiftShiftTy (LEZero :: LE Zero Zero) r of
                 Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m1 a b) kco)) (shiftTy Zero r) of
@@ -161,7 +161,7 @@ transportNewRep ::
     HasKind sig [] s1 KType ->
     HasKind sig [] s2 KType ->
     RCoHas sig [] param s1 s2 ->
-    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType ->
+    HasKind sig [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType ->
     HasKind sig [] w KType ->
     HasType sig [] e (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w) ->
     Tuple2
@@ -183,7 +183,7 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kw pa
             RCTrans
                 (RCSym (RCNew decl (KArgsCons k1 KArgsNil)))
                 (RCTrans (RCCon rs ln (RCoArgsRep dc RCoArgsNil)) (RCNew decl (KArgsCons k2 KArgsNil)))
-        scoped = RCoAll (TTm (EMatch Unmatchable)) KType (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
+        scoped = RCoAll ModeP (TTm (EMatch Unmatchable)) KType (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
         scopedProof =
             RCAll
                 (KTm TyMatch Refl)
@@ -242,7 +242,7 @@ pushedPackageTypingOpen ::
     Tuple2 (HasKind sig g (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig g (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
 pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) target@(KExists wk kb) dc =
     let pkg = EPack (TExists f k1 b1) w e
-        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
         dm = RCPackKind v dp target dc
         w2 = adjustPackWitness k2 w marker
         kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
@@ -260,7 +260,7 @@ pushedPackageTyping ::
     Tuple2 (HasKind sig [] (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig [] (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
 pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc =
     let pkg = EPack (TExists f k1 b1) w e
-        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
         dm = RCPackKind v dp target dc
      in case inferLeastRoles sig ws of
             HasLeastRoles rt lr ->

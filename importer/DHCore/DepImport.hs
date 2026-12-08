@@ -40,7 +40,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -719,7 +719,7 @@ projectGroup table tys j =
   where
     n = length tys
     go _ [] = EVar (nat (n - 1 - j))
-    go k (t : ts) = ELam TMultMany (shiftTyN k t) (go (k + 1) ts)
+    go k (t : ts) = ELam ModeP TMultMany (shiftTyN k t) (go (k + 1) ts)
 
 -- | Inline a mutually recursive group and project member @j@.
 inlineGroup :: [Bnd] -> Int -> [(Id, Ty)] -> [(Id, Core.CoreExpr)] -> Int -> M Expr
@@ -897,10 +897,10 @@ shiftByTy _ _ TMultOne = TMultOne
 shiftByTy _ _ TMultMany = TMultMany
 shiftByTy k c (TMultMul p q) = TMultMul (shiftByTy k c p) (shiftByTy k c q)
 shiftByTy k c (TVar x) = TVar (shiftVarBy k c x)
-shiftByTy k c (TArr mf mp a b) = TArr (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k c b)
-shiftByTy k c (TAll mf ka b) = TAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByTy k (c + 1) b)
+shiftByTy k c (TArr tm mf mp a b) = TArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k c b)
+shiftByTy k c (TAll tm mf ka b) = TAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftByTy k (c + 1) b)
 shiftByTy k c (TExists flag ka b) = TExists flag (shiftByKind k c ka) (shiftByTy k (c + 1) b)
-shiftByTy k c (TPi vis mp a b) = TPi vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k (c + 1) b)
+shiftByTy k c (TPi tm vis mp a b) = TPi tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k (c + 1) b)
 shiftByTy k c (TCoArr t1 t2 b) = TCoArr (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
 shiftByTy k c (TCoArrR t1 t2 b) = TCoArrR (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
 shiftByTy k c (THidden p) = THidden (shiftByE k c p)
@@ -949,12 +949,12 @@ shiftByCo k c (CoKindDom kco) = CoKindDom (shiftByKCo k c kco)
 shiftByCo k c (CoMultMul c1 c2) = CoMultMul (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoSelMult co) = CoSelMult (shiftByCo k c co)
 shiftByCo k c (CoSelMultR rco) = CoSelMultR (shiftByRCo k c rco)
-shiftByCo k c (CoArr mf cpi c1 c2) = CoArr (shiftByTy k c mf) (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByCo k c c2)
-shiftByCo k c (CoAll mf ka co) = CoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByCo k (c + 1) co)
-shiftByCo k c (CoAllD cm kco co) = CoAllD (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoArr tm mf cpi c1 c2) = CoArr tm (shiftByTy k c mf) (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoAll tm mf ka co) = CoAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoAllD tm cm kco co) = CoAllD tm (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByCo k (c + 1) co)
 shiftByCo k c (CoExists flag co) = CoExists flag (shiftByCo k c co)
-shiftByCo k c (CoPi vl vr mp a co) = CoPi vl vr (shiftByTy k c mp) (shiftByTy k c a) (shiftByCo k (c + 1) co)
-shiftByCo k c (CoPiD vl vr cpi c1 c2) = CoPiD vl vr (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByCo k (c + 1) c2)
+shiftByCo k c (CoPi tm vl vr mp a co) = CoPi tm vl vr (shiftByTy k c mp) (shiftByTy k c a) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoPiD tm vl vr cpi c1 c2) = CoPiD tm vl vr (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByCo k (c + 1) c2)
 shiftByCo k c (CoCoArr e1 e2 b) = CoCoArr (shiftByCo k c e1) (shiftByCo k c e2) (shiftByCo k (c + 1) b)
 shiftByCo k c (CoPiDom co) = CoPiDom (shiftByCo k c co)
 shiftByCo k c (CoDom co) = CoDom (shiftByCo k c co)
@@ -964,9 +964,9 @@ shiftByCo k c (CoInstR co arg) = CoInstR (shiftByCo k c co) (shiftByCo k c arg)
 shiftByCo k c (CoCoInst co c1 c2) = CoCoInst (shiftByCo k c co) (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoGReflFun t kco) = CoGReflFun (shiftByTy k c t) (shiftByKCo k c kco)
 shiftByCo k c (CoGRefl t co) = CoGRefl (shiftByTy k c t) (shiftByCo k c co)
-shiftByCo k c (CoLam mp ca cb) = CoLam (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
-shiftByCo k c (CoLamR vl vr mp ca cb) = CoLamR vl vr (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
-shiftByCo k c (CoTLam kco cb) = CoTLam (shiftByKCo k c kco) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoLam tm mp ca cb) = CoLam tm (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoLamR tm vl vr mp ca cb) = CoLamR tm vl vr (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoTLam tm kco cb) = CoTLam tm (shiftByKCo k c kco) (shiftByCo k (c + 1) cb)
 shiftByCo k c (CoCoLam e1 e2 cb) = CoCoLam (shiftByCo k c e1) (shiftByCo k c e2) (shiftByCo k (c + 1) cb)
 shiftByCo k c (CoFix ca cb) = CoFix (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
 shiftByCo k c (CoLet mp ca ce cb) = CoLet (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k c ce) (shiftByCo k (c + 1) cb)
@@ -980,14 +980,14 @@ shiftByRCo k c (RCoSym r) = RCoSym (shiftByRCo k c r)
 shiftByRCo k c (RCoTrans r1 r2) = RCoTrans (shiftByRCo k c r1) (shiftByRCo k c r2)
 shiftByRCo k c (RCoSub co) = RCoSub (shiftByCo k c co)
 shiftByRCo k c (RCoNew d ts) = RCoNew d (map (shiftByTy k c) ts)
-shiftByRCo k c (RCoArr mf cpi r1 r2) = RCoArr (shiftByTy k c mf) (shiftByCo k c cpi) (shiftByRCo k c r1) (shiftByRCo k c r2)
-shiftByRCo k c (RCoAll mf ka r) = RCoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByRCo k (c + 1) r)
-shiftByRCo k c (RCoAllD cm kco r) = RCoAllD (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoArr tm mf cpi r1 r2) = RCoArr tm (shiftByTy k c mf) (shiftByCo k c cpi) (shiftByRCo k c r1) (shiftByRCo k c r2)
+shiftByRCo k c (RCoAll tm mf ka r) = RCoAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoAllD tm cm kco r) = RCoAllD tm (shiftByCo k c cm) (shiftByKCo k c kco) (shiftByRCo k (c + 1) r)
 shiftByRCo k c (RCoReplay a b orig cur) = RCoReplay (shiftByTy k c a) (shiftByTy k c b) (shiftByE k c orig) (shiftByE k c cur)
 shiftByRCo k c (RCoPackPush l r p co) = RCoPackPush (shiftByTy k c l) (shiftByTy k c r) (shiftByE k c p) (shiftByRCo k c co)
 shiftByRCo k c (RCoExists flag r) = RCoExists flag (shiftByRCo k c r)
-shiftByRCo k c (RCoPi vl vr mp a r) = RCoPi vl vr (shiftByTy k c mp) (shiftByTy k c a) (shiftByRCo k (c + 1) r)
-shiftByRCo k c (RCoPiD vl vr cpi c1 r2) = RCoPiD vl vr (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByRCo k (c + 1) r2)
+shiftByRCo k c (RCoPi tm vl vr mp a r) = RCoPi tm vl vr (shiftByTy k c mp) (shiftByTy k c a) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (shiftByCo k c cpi) (shiftByCo k c c1) (shiftByRCo k (c + 1) r2)
 shiftByRCo k c (RCoCon d rargs) = RCoCon d (map (shiftByRArg k c) rargs)
 shiftByRCo k c (RCoApp r co) = RCoApp (shiftByRCo k c r) (shiftByCo k c co)
 shiftByRCo k c (RCoDom r) = RCoDom (shiftByRCo k c r)
@@ -1014,10 +1014,10 @@ shiftByRArg k c (RAPhant t1 t2) = RAPhant (shiftByTy k c t1) (shiftByTy k c t2)
 -- | Shift a directed sub-multiplicity witness by @k@ binders at cutoff @c@.
 shiftBySubMultCo :: Int -> Int -> SubMultCo -> SubMultCo
 shiftBySubMultCo k c (SMCoRefl t) = SMCoRefl (shiftByTy k c t)
-shiftBySubMultCo k c (SMCoOne mf w a b) = SMCoOne (shiftByTy k c mf) (shiftByTy k c w) (shiftByTy k c a) (shiftByTy k c b)
-shiftBySubMultCo k c (SMCoArr mf mp sc1 sc2) = SMCoArr (shiftByTy k c mf) (shiftByTy k c mp) (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)
-shiftBySubMultCo k c (SMCoAll mf ka sc) = SMCoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftBySubMultCo k (c + 1) sc)
-shiftBySubMultCo k c (SMCoPi vis mp a sc) = SMCoPi vis (shiftByTy k c mp) (shiftByTy k c a) (shiftBySubMultCo k (c + 1) sc)
+shiftBySubMultCo k c (SMCoOne tm mf w a b) = SMCoOne tm (shiftByTy k c mf) (shiftByTy k c w) (shiftByTy k c a) (shiftByTy k c b)
+shiftBySubMultCo k c (SMCoArr tm mf mp sc1 sc2) = SMCoArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)
+shiftBySubMultCo k c (SMCoAll tm mf ka sc) = SMCoAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftBySubMultCo k (c + 1) sc)
+shiftBySubMultCo k c (SMCoPi tm vis mp a sc) = SMCoPi tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftBySubMultCo k (c + 1) sc)
 shiftBySubMultCo k c (SMCoTrans sc1 sc2) = SMCoTrans (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)
 
 -- | Shift an expression by @k@ binders at cutoff @c@.
@@ -1027,10 +1027,10 @@ shiftByE _ _ EMultOne = EMultOne
 shiftByE _ _ EMultMany = EMultMany
 shiftByE k c (EMultMul e1 e2) = EMultMul (shiftByE k c e1) (shiftByE k c e2)
 shiftByE k c (EVar x) = EVar (shiftVarBy k c x)
-shiftByE k c (ELam mp a b) = ELam (shiftByTy k c mp) (shiftByTy k c a) (shiftByE k (c + 1) b)
-shiftByE k c (ELamR vis mp a b) = ELamR vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByE k (c + 1) b)
+shiftByE k c (ELam tm mp a b) = ELam tm (shiftByTy k c mp) (shiftByTy k c a) (shiftByE k (c + 1) b)
+shiftByE k c (ELamR tm vis mp a b) = ELamR tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByE k (c + 1) b)
 shiftByE k c (EApp f e) = EApp (shiftByE k c f) (shiftByE k c e)
-shiftByE k c (ETLam ka b) = ETLam (shiftByKind k c ka) (shiftByE k (c + 1) b)
+shiftByE k c (ETLam tm ka b) = ETLam tm (shiftByKind k c ka) (shiftByE k (c + 1) b)
 shiftByE k c (ETApp e t) = ETApp (shiftByE k c e) (shiftByTy k c t)
 shiftByE k c (ECoLam t1 t2 b) = ECoLam (shiftByTy k c t1) (shiftByTy k c t2) (shiftByE k (c + 1) b)
 shiftByE k c (ECoLamR t1 t2 b) = ECoLamR (shiftByTy k c t1) (shiftByTy k c t2) (shiftByE k (c + 1) b)
@@ -1066,7 +1066,7 @@ chainTrans = foldr1 CoTrans
 wrapAppLams :: [(Ty, Expr)] -> Expr -> Expr
 wrapAppLams [] body = body
 wrapAppLams deps body =
-    let lam = foldr (\(t, _) acc -> ELamR Specified TMultMany t acc) body deps
+    let lam = foldr (\(t, _) acc -> ELamR ModeP Specified TMultMany t acc) body deps
      in foldl EApp lam (map snd deps)
 
 -- | Take @n@ deterministic kernel steps from an expression and return their chain coercion.
@@ -1131,8 +1131,8 @@ exprCoRuleTyCons = exprCoTyCons False
 -- | Closed fixed-point combinator for a single-recursive shared helper.
 mkSingleFixCombinator :: Ty -> (Ty, Expr)
 mkSingleFixCombinator ty =
-    let openTy = TPi Specified TMultMany ty (shiftTy Zero ty)
-        fixComb = ELamR Specified TMultMany openTy (EFix ty (EApp (EVar (Succ Zero)) (EVar Zero)))
+    let openTy = TPi ModeP Specified TMultMany ty (shiftTy Zero ty)
+        fixComb = ELamR ModeP Specified TMultMany openTy (EFix ty (EApp (EVar (Succ Zero)) (EVar Zero)))
      in (openTy, fixComb)
 
 -- | Curried method types and closed fixed-point combinator for a computational recursive group.
@@ -1144,7 +1144,7 @@ mkGroupCombinator d tys depTys = (mCurriedTys, mkGroup)
     groupTy = TCon (nat d)
     tags = map (const TagTm) tys
     mCurriedTys =
-        [ foldr (\dt acc -> TPi Specified TMultMany dt (shiftTy Zero acc)) (TPi Specified TMultMany groupTy (shiftTy Zero t)) depTys
+        [ foldr (\dt acc -> TPi ModeP Specified TMultMany dt (shiftTy Zero acc)) (TPi ModeP Specified TMultMany groupTy (shiftTy Zero t)) depTys
         | t <- tys
         ]
     fixBody =
@@ -1163,7 +1163,7 @@ mkGroupCombinator d tys depTys = (mCurriedTys, mkGroup)
                 | j <- [0 .. n - 1]
                 ]
             )
-    mkGroup = foldr (ELamR Specified TMultMany) (foldr (ELamR Specified TMultMany) fixBody depTys) mCurriedTys
+    mkGroup = foldr (ELamR ModeP Specified TMultMany) (foldr (ELamR ModeP Specified TMultMany) fixBody depTys) mCurriedTys
 
 {- | Translate one open group method body with only the group members it actually
 references in scope as 'BVar's, unpacking only those members once at entry.
@@ -1178,9 +1178,9 @@ trOpenGroupMethod groupTy ids tys depTys depEnv rhsCore = do
         usedBnds = reverse [BVar (ids !! k) | k <- usedIdxs]
         usedTys = [tys !! k | k <- usedIdxs]
     rhs <- trExpr (usedBnds ++ (BAnon : depEnv)) rhsCore
-    let innerLam = foldr (ELamR Specified TMultMany) rhs usedTys
+    let innerLam = foldr (ELamR ModeP Specified TMultMany) rhs usedTys
         applied = foldl EApp innerLam [projectGroup (EVar Zero) tys k | k <- usedIdxs]
-        openMethod = foldr (ELamR Specified TMultMany) (ELamR Specified TMultMany groupTy applied) depTys
+        openMethod = foldr (ELamR ModeP Specified TMultMany) (ELamR ModeP Specified TMultMany groupTy applied) depTys
     pure (openMethod, usedIdxs)
 
 -- | Collect source-table function names referenced by user datatype/newtype declarations mentioned in @tcs@.
@@ -1433,7 +1433,7 @@ buildSharedSingle outerEnv f rhs isRec = withSeen (idName f) $ do
         if isRec
             then do
                 body <- trBinderRhs (BVar f : depEnv) f rhs
-                let openLam = ELamR Specified TMultMany ty body
+                let openLam = ELamR ModeP Specified TMultMany ty body
                     openClosed = wrapAppLams depPairs openLam
                     (_, fixComb) = mkSingleFixCombinator ty
                     closedE = EApp fixComb openClosed
@@ -1918,9 +1918,9 @@ withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
                         TMultMany
                         (EVar Zero)
                         (tysUnderFix !! k)
-                        [foldr (\(j, t) acc -> ELam TMultMany (shiftTyN j t) acc) rhs (zip [0 ..] tysUnderFix)]
+                        [foldr (\(j, t) acc -> ELam ModeP TMultMany (shiftTyN j t) acc) rhs (zip [0 ..] tysUnderFix)]
                 | otherwise =
-                    let innerLam = foldr (\(j, t) acc -> ELamR Specified TMultMany (shiftTyN (n + j) t) acc) (shiftByE n n rhs) (zip [0 ..] tysUnderFix)
+                    let innerLam = foldr (\(j, t) acc -> ELamR ModeP Specified TMultMany (shiftTyN (n + j) t) acc) (shiftByE n n rhs) (zip [0 ..] tysUnderFix)
                         castArgs =
                             [ let raw = EVar (nat (n - 1 - j))
                                   coJ = cosUnderFix !! j
@@ -1937,7 +1937,7 @@ withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
                             TMultMany
                             (EVar Zero)
                             (fieldTysUnderFix !! k)
-                            [foldr (\(j, t) acc -> ELam TMultMany (shiftTyN j t) acc) castRes (zip [0 ..] fieldTysUnderFix)]
+                            [foldr (\(j, t) acc -> ELam ModeP TMultMany (shiftTyN j t) acc) castRes (zip [0 ..] fieldTysUnderFix)]
         rawRhss <- mapM (trExpr rhsEnv . snd) pairs
         let rhss = zipWith mkUnpacked [0 ..] rawRhss
             groupBody = EFix groupTyAtEnv (ECon (nat d) Zero (map (shiftTy Zero) typeArgs) tags [] [] rhss)
@@ -2034,7 +2034,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                     openIdx = d2a - 1 - openLvl
                     openEqIdx = d2a - 1 - openEqLvl
                     vOpen = EVar (nat openIdx)
-                    openTy = TPi Specified TMultMany fTy (shiftTy Zero fTy)
+                    openTy = TPi ModeP Specified TMultMany fTy (shiftTy Zero fTy)
                     openDef2a = shiftEN (openEqIdx + 2) openDef0
                     instFix2a = shiftEN (eqIdx2a + 2) fixDef0
                     fixAtOpen = EFix fTy (EApp (EVar (nat (openIdx + 1))) (EVar Zero))
@@ -2046,7 +2046,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                         Nothing -> pure st
                         Just (cOpenBeta, openLam2a) ->
                             let cOpenEq = if openDepCount == 0 then CoVar (nat openEqIdx) else CoTrans (CoVar (nat openEqIdx)) cOpenBeta
-                                lamM = ELamR Specified TMultMany openTy (EApp (EVar Zero) (shiftE Zero vF))
+                                lamM = ELamR ModeP Specified TMultMany openTy (EApp (EVar Zero) (shiftE Zero vF))
                                 cM1 = CoSym (CoStep (EApp lamM vOpen) (EApp vOpen vF))
                                 cM2 = CoCall lamM [cOpenEq]
                                 cM3 = CoStep (EApp lamM openLam2a) (EApp openLam2a vF)
@@ -2082,10 +2082,10 @@ buildWrapperLayers env0 neededAxioms ordered = do
                                     mIdx = d2a - 1 - mVLvl
                                     mEqIdx = d2a - 1 - mEqLvl
                                     vM = EVar (nat mIdx)
-                                    mTy = TPi Specified TMultMany groupTy (shiftTy Zero (tys !! j))
-                                    mCurriedTy = foldr (\dt acc -> TPi Specified TMultMany dt (shiftTy Zero acc)) mTy depTys
+                                    mTy = TPi ModeP Specified TMultMany groupTy (shiftTy Zero (tys !! j))
+                                    mCurriedTy = foldr (\dt acc -> TPi ModeP Specified TMultMany dt (shiftTy Zero acc)) mTy depTys
                                     projAt e = projectGroup e tys j
-                                    projLam = ELamR Specified TMultMany groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
+                                    projLam = ELamR ModeP Specified TMultMany groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
                                     cGFix = CoVar (nat gFixIdx2a)
                                     cF0 = CoVar (nat fEqIdx)
                                     cP1 = CoSym (CoStep (EApp projLam vG) (projAt vG))
@@ -2098,6 +2098,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                                             let cP5 = CoCall appliedM [CoSym cGFix]
                                                 lamApply =
                                                     ELamR
+                                                        ModeP
                                                         Specified
                                                         TMultMany
                                                         mCurriedTy
@@ -2146,7 +2147,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                 (openTy, fixComb) = mkSingleFixCombinator ty
             (depVars, depTys, depLvls) <- lookupDepVars (length env) wMap (sdDeps sd)
             let openAtVars = wrapAppLams (zip depTys depVars) openLam
-                openLamClosed = foldr (ELamR Specified TMultMany) openLam depTys
+                openLamClosed = foldr (ELamR ModeP Specified TMultMany) openLam depTys
                 openLvl = length env
                 openEqLvl = openLvl + 1
                 (env1, lam1, app1) = pushValAndEq env curLam curApp BAnon BAnon openTy openAtVars openClosed
@@ -2200,7 +2201,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
          in (envF, lamF, appF, Map.insert gKey (reverse revFLvls) fMap)
 
     pushValAndEq curEnv curLam curApp valBnd eqBnd ty defAtVars defClosed =
-        let lam' inner = curLam (ELamR Specified TMultMany ty (ECoLam (TVar Zero) (reflect (shiftE Zero defAtVars)) inner))
+        let lam' inner = curLam (ELamR ModeP Specified TMultMany ty (ECoLam (TVar Zero) (reflect (shiftE Zero defAtVars)) inner))
             app' fn = ECoApp (EApp (curApp fn) defClosed) (CoRefl (reflect defClosed))
          in (eqBnd : valBnd : curEnv, lam', app')
 
@@ -2252,12 +2253,12 @@ peelApplied = go []
   where
     isPrim (TPrim _) = True
     isPrim _ = False
-    go acc (TAll _ kTy bTy) (ETLam kE body)
-        | kTy == kE = go (AppTyArg kTy : acc) bTy body
-    go acc (TArr _ mpTy aTy bTy) (ELam mpE aE body)
-        | mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) (shiftTy Zero bTy) body
-    go acc (TPi _ mpTy aTy bTy) (ELamR _ mpE aE body)
-        | mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) bTy body
+    go acc (TAll tmTy _ kTy bTy) (ETLam tmE kE body)
+        | tmTy == tmE && kTy == kE = go (AppTyArg kTy : acc) bTy body
+    go acc (TArr tmTy _ mpTy aTy bTy) (ELam tmE mpE aE body)
+        | tmTy == tmE && mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) (shiftTy Zero bTy) body
+    go acc (TPi tmTy _ mpTy aTy bTy) (ELamR tmE _ mpE aE body)
+        | tmTy == tmE && mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) bTy body
     go acc ty e = (reverse acc, ty, e)
 
 -- | Stage 2c: bind one universally quantified pre-applied equality per eligible 'BSharedUnfold'.
@@ -2290,7 +2291,7 @@ pushAppliedEqs env2a env2b = do
                                         step acc (k, AppTyArg _) = ETApp acc (TVar (nat (m + offset - 1 - k)))
                                         step acc (k, AppTmArg _) = EApp acc (EVar (nat (m + offset - 1 - k)))
                                     lhsCall = applyArgsAt 0 fAtBody
-                                    wrap = ELamR Specified TMultMany fTyAtBody (applyArgsAt 1 (EVar Zero))
+                                    wrap = ELamR ModeP Specified TMultMany fTyAtBody (applyArgsAt 1 (EVar Zero))
                                     reduceChain 0 cur = ([], cur)
                                     reduceChain fuel cur = case stepExpr sig cur of
                                         Nothing -> ([], cur)
@@ -2313,9 +2314,9 @@ pushAppliedEqs env2a env2b = do
                                                                   ]
                                                                     ++ cSteps
                                                                 )
-                                                        t1 = foldr (TAll unmatchableTy) (tConApp (nat proxyD) [resTy, TTm lhsCall]) argKinds
-                                                        t2 = foldr (TAll unmatchableTy) (tConApp (nat proxyD) [resTy, reflect finalBody]) argKinds
-                                                        proof = foldr (CoAll unmatchableTy) (CoCon (nat proxyD) [CoRefl resTy, cBody]) argKinds
+                                                        t1 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, TTm lhsCall]) argKinds
+                                                        t2 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, reflect finalBody]) argKinds
+                                                        proof = foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl resTy, cBody]) argKinds
                                                         r = length curEnv - length env2b
                                                         fLvl = length env2b - 1 - fIdx2b
                                                         lam' inner = curLam (ECoLam (shiftTyN r t1) (shiftTyN r t2) inner)
@@ -2346,7 +2347,7 @@ sharedToClosedCo env eqIdx recipe = case recipe of
             gEqIdx = curDepth - 1 - (gLvl + 1)
             vG = EVar (nat gIdx)
             groupTy = TCon (nat d)
-            projLam = ELamR Specified TMultMany groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
+            projLam = ELamR ModeP Specified TMultMany groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
         (cG, closedG) <- case env !! gEqIdx of
             BSharedEq gr@EqGroup{} -> do
                 c <- sharedToClosedCo env gEqIdx gr
@@ -2417,33 +2418,33 @@ trTyBridge envC envO eqs t
             else case t of
                 R.FunTy af m mult a r
                     | isKernelArrFlag af a ->
-                        CoArr <$> trMatchFlag envO m <*> trTyBridge envC envO eqs mult <*> trTyBridge envC envO eqs a <*> trTyBridge envC envO eqs r
+                        CoArr ModeP <$> trMatchFlag envO m <*> trTyBridge envC envO eqs mult <*> trTyBridge envC envO eqs a <*> trTyBridge envC envO eqs r
                 R.DepFunTy vis b body -> do
                     cMult <- trTyBridge envC envO eqs (Var.idMult b)
                     cDom <- trTyBridge envC envO eqs (idType b)
                     cBod <- trTyBridge (BVar b : envC) (BVar b : envO) (shiftEqs eqs) body
                     let v = trRetVis vis
                     case (cMult, cDom) of
-                        (CoRefl mp, CoRefl a) -> pure (CoPi v v mp a cBod)
-                        _ -> pure (CoPiD v v cMult cDom cBod)
+                        (CoRefl mp, CoRefl a) -> pure (CoPi ModeP v v mp a cBod)
+                        _ -> pure (CoPiD ModeP v v cMult cDom cBod)
                 R.DepDictTy b body -> do
                     cMult <- trTyBridge envC envO eqs (Var.idMult b)
                     cDom <- trTyBridge envC envO eqs (idType b)
                     cBod <- trTyBridge (BVar b : envC) (BVar b : envO) (shiftEqs eqs) body
                     case (cMult, cDom) of
-                        (CoRefl mp, CoRefl a) -> pure (CoPi Dictionary Dictionary mp a cBod)
-                        _ -> pure (CoPiD Dictionary Dictionary cMult cDom cBod)
+                        (CoRefl mp, CoRefl a) -> pure (CoPi ModeP Dictionary Dictionary mp a cBod)
+                        _ -> pure (CoPiD ModeP Dictionary Dictionary cMult cDom cBod)
                 R.ForAllTy m (Bndr tv _) body | not (isCoVar tv) -> do
                     kC <- trKind envC (tyVarKind tv)
                     kO <- trKind envO (tyVarKind tv)
                     unless (kC == kO) $ failM "varying kind in wrapper type bridge"
-                    CoAll <$> trMatchFlag envO m <*> pure kO <*> trTyBridge (BVar tv : envC) (BVar tv : envO) (shiftEqs eqs) body
+                    CoAll ModeP <$> trMatchFlag envO m <*> pure kO <*> trTyBridge (BVar tv : envC) (BVar tv : envO) (shiftEqs eqs) body
                 R.ExistsTy flag tv body -> do
                     kC <- trKind envC (tyVarKind tv)
                     kO <- trKind envO (tyVarKind tv)
                     unless (kC == kO) $ failM "varying existential kind in wrapper type bridge"
                     cBod <- trTyBridge (BVar tv : envC) (BVar tv : envO) (shiftEqs eqs) body
-                    pure (CoExists (trExistsFlag flag) (CoAll unmatchableTy kO cBod))
+                    pure (CoExists (trExistsFlag flag) (CoAll ModeP unmatchableTy kO cBod))
                 R.TyConApp tc args -> do
                     mf <- sourceFun envO tc
                     case mf of
@@ -2507,7 +2508,7 @@ trTyBridge envC envO eqs t
                     closedArgs = [recipeClosed r | (_, r, _) <- used]
                     varArgs = [EVar (nat (eqIdx + 1)) | (eqIdx, _, _) <- used]
                 eLamBody <- tyExpr lamEnv termTy
-                let lam = foldr (ELamR Specified TMultMany) eLamBody argTys
+                let lam = foldr (ELamR ModeP Specified TMultMany) eLamBody argTys
                 sig <- currentSig
                 (cBetaL, redL) <- maybe (failM "wrapper bridge left beta failed") pure (betaChain sig (foldl EApp lam closedArgs) (length used))
                 (cBetaR, redR) <- maybe (failM "wrapper bridge right beta failed") pure (betaChain sig (foldl EApp lam varArgs) (length used))
@@ -2595,26 +2596,26 @@ replaceGroupMembersCo sig env ty0
                 case find (\(valIdx, _, _, _) -> valIdx + depth == natToInt x) eqMembers of
                     Just (_, coAt, _, projAt) -> Just (coAt depth, reflect (projAt depth))
                     Nothing -> Just (CoRefl t, t)
-            TArr m mp a b -> do
+            TArr tm m mp a b -> do
                 guard (allFreshTy depth m)
                 (cmp, mp') <- go depth mp
                 (ca, a') <- go depth a
                 (cb, b') <- go depth b
-                pure (CoArr m cmp ca cb, TArr m mp' a' b')
-            TAll m k b -> do
+                pure (CoArr tm m cmp ca cb, TArr tm m mp' a' b')
+            TAll tm m k b -> do
                 guard (allFreshTy depth m && allFreshK depth k)
                 (cb, b') <- go (depth + 1) b
-                pure (CoAll m k cb, TAll m k b')
+                pure (CoAll tm m k cb, TAll tm m k b')
             TExists flag k b -> do
                 guard (allFreshK depth k)
                 (cb, b') <- go (depth + 1) b
-                pure (CoExists flag (CoAll unmatchableTy k cb), TExists flag k b')
-            TPi vis mp a b -> do
+                pure (CoExists flag (CoAll ModeP unmatchableTy k cb), TExists flag k b')
+            TPi tm vis mp a b -> do
                 (cmp, mp') <- go depth mp
                 (ca, a') <- go depth a
                 (cb, b') <- go (depth + 1) b
-                let c = if mp' == mp && a' == a then CoPi vis vis mp a cb else CoPiD vis vis cmp ca cb
-                pure (c, TPi vis mp' a' b')
+                let c = if mp' == mp && a' == a then CoPi tm vis vis mp a cb else CoPiD tm vis vis cmp ca cb
+                pure (c, TPi tm vis mp' a' b')
             TMultMul p q -> do
                 (cp, p') <- go depth p
                 (cq, q') <- go depth q
@@ -2645,7 +2646,7 @@ replaceGroupMembersCo sig env ty0
                     else do
                         let m = length used
                             eAbs = foldl (\acc (r, (vIdx, _, _, _)) -> replaceVarE (vIdx + m) (m - 1 - r) acc) (shiftEN m e) (zip [0 ..] used)
-                            lam = foldr (\(r, (_, _, fTy, _)) acc -> ELamR Specified TMultMany (shiftTyN r fTy) acc) eAbs (zip [0 ..] used)
+                            lam = foldr (\(r, (_, _, fTy, _)) acc -> ELamR ModeP Specified TMultMany (shiftTyN r fTy) acc) eAbs (zip [0 ..] used)
                             lhsCall = foldl EApp lam [EVar (nat vIdx) | (vIdx, _, _, _) <- used]
                             rhsCall = foldl EApp lam [proj | (_, _, _, proj) <- used]
                         (cL, redL) <- betaChain sig lhsCall m
@@ -2686,7 +2687,7 @@ unfoldGroupMember sig env body = case body of
             let cEqG = CoVar (nat (k - 1))
                 unrolledFix = substE Zero (termRepl gBody) bodyLam
                 unrolledVar = substE Zero (termRepl gVar) bodyLam
-                w = ELamR Specified TMultMany a bodyLam
+                w = ELamR ModeP Specified TMultMany a bodyLam
                 -- g ~ the group body, with each recursive call through g.
                 cRec =
                     chainTrans
@@ -2697,7 +2698,7 @@ unfoldGroupMember sig env body = case body of
                         , CoStep (EApp w gVar) unrolledVar
                         ]
                 proj t = ECase q t ty alts
-                pw = ELamR Specified TMultMany a (ECase (shiftTyN 1 q) (EVar Zero) (shiftTyN 1 ty) (map (shiftEN 1) alts))
+                pw = ELamR ModeP Specified TMultMany a (ECase (shiftTyN 1 q) (EVar Zero) (shiftTyN 1 ty) (map (shiftEN 1) alts))
                 cProj = chainTrans [CoSym (CoStep (EApp pw gVar) body), CoCall pw [cRec], CoStep (EApp pw unrolledVar) (proj unrolledVar)]
             fields <- case unrolledVar of
                 ECon _ _ _ _ _ _ es -> Just es
@@ -2755,7 +2756,7 @@ resolveTransparentPure sig env fTy fVar startVal = go (Set.singleton startVal)
         EFix a bodyLam ->
             let unrolledFix = substE Zero (termRepl curBody) bodyLam
                 unrolledVar = substE Zero (termRepl fVar) bodyLam
-                w = ELamR Specified TMultMany a bodyLam
+                w = ELamR ModeP Specified TMultMany a bodyLam
                 cRec =
                     chainTrans
                         [ cSoFar
@@ -2829,7 +2830,7 @@ unfoldTransparentHead sig env e = case splitAppSpine e of
         let valIdx = natToInt idx
         (fTy', rhsInEnv, cUnfold) <- lookupHeadEq valIdx fVar
         let wrapBody = rebuildAppSpine (EVar Zero) (map shiftFrameOne frames)
-            wrap = ELamR Specified TMultMany fTy' wrapBody
+            wrap = ELamR ModeP Specified TMultMany fTy' wrapBody
         guard (stepExpr sig (EApp wrap fVar) == Just e)
         unfoldedExpr <- stepExpr sig (EApp wrap rhsInEnv)
         let cHead =
@@ -2986,7 +2987,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                 (fTy', rhsInEnv, cUnfold) <- resolveTransparent sig env fTy fVar valIdx body cEq
                 lhsExpr <- applyCallArgsKernelTy env upTy fVar args
                 wrapBody <- applyCallArgsKernelTy (BAnon : env) (shiftTy Zero upTy) (EVar Zero) args
-                let wrap = ELamR Specified TMultMany fTy' wrapBody
+                let wrap = ELamR ModeP Specified TMultMany fTy' wrapBody
                 unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
                 case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
                     <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
@@ -3040,7 +3041,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                             Nothing -> failM "no pre-proved shared unfolding in scope"
                     lhsExpr <- applyCallArgs env (idType f) fExpr args
                     wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
-                    let wrap = ELamR Specified TMultMany fTy wrapBody
+                    let wrap = ELamR ModeP Specified TMultMany fTy wrapBody
                     unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
                     case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
                         <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
@@ -3202,10 +3203,10 @@ inlineExternalGroup root pairs = do
         Nothing -> mapM (trExpr [BGroup d members] . snd) pairs
         Just owner -> zipWithM (sharedMethod owner [BGroup d members]) tys pairs
     let record = TCon (nat d)
-        methods = map (TArr unmatchableTy TMultMany record) tys
+        methods = map (TArr ModeP unmatchableTy TMultMany record) tys
         tags = map (const TagTm) tys
     m <- allocSynthDecl ("ext-methods:" ++ extMod ++ ":" ++ occKey) (MkDecl [] [MkCon (map (SField TMultMany) methods)])
-    let methodTable = ECon (nat m) 0 [] tags [] [] (map (ELam TMultMany record) rhss)
+    let methodTable = ECon (nat m) 0 [] tags [] [] (map (ELam ModeP TMultMany record) rhss)
         applyMethod j = EApp (projectGroup (EVar Zero) methods j) (EVar (Succ Zero))
         fields = ECon (nat d) 0 [] tags [] [] (map applyMethod [0 .. length tys - 1])
         tuple = EFix record (ELet TMultMany (TCon (nat m)) methodTable fields)
@@ -3458,7 +3459,7 @@ typeCoRuleTyCons t = case t of
 
 -- | Whether a translated kind has no free variables.
 isClosedKind :: Kind -> Bool
-isClosedKind k = isJust (I.elaborateTy Zero Zero (TAll unmatchableTy k TMatchability))
+isClosedKind k = isJust (I.elaborateTy Zero Zero (TAll ModeP unmatchableTy k TMatchability))
 
 -- | Parameter kinds of any kernel declaration.
 declParamKinds :: Decl -> [Kind]
@@ -3499,13 +3500,13 @@ lookupUpSlotTc env tc
 applyCallArgsKernelTy :: [Bnd] -> Ty -> Expr -> [R.Type] -> M Expr
 applyCallArgsKernelTy _ _ acc [] = pure acc
 applyCallArgsKernelTy env fTy acc (arg : rest) = case fTy of
-    TAll _ _ body -> do
+    TAll _ _ _ body -> do
         t' <- trTy env arg
         applyCallArgsKernelTy env body (ETApp acc t') rest
-    TPi _ _ _ body -> do
+    TPi _ _ _ _ body -> do
         e' <- tyExpr env arg
         applyCallArgsKernelTy env body (EApp acc e') rest
-    TArr _ _ _ body -> do
+    TArr _ _ _ _ body -> do
         e' <- tyExpr env arg
         applyCallArgsKernelTy env body (EApp acc e') rest
     _ -> failM "unexpected kernel type in upstream slot call"
@@ -3514,7 +3515,7 @@ applyCallArgsKernelTy env fTy acc (arg : rest) = case fTy of
 trCallCoKernelTy :: [Bnd] -> R.Coercion -> Expr -> Ty -> [R.Coercion] -> M Co
 trCallCoKernelTy env whole = go
   where
-    go acc (TAll _ _ body) (c : rest) = do
+    go acc (TAll _ _ _ body) (c : rest) = do
         unless (isReflCo c) $
             failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
         let Pair l _ = coercionKind c
@@ -3580,10 +3581,10 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpApp rt d t req rs = case t of
         TVar x -> (Nothing, bumpVar d (natToInt x) req rs)
-        TArr m mp a b -> (Nothing, bumpTy rt d mp D.RNom (bumpTy rt d m D.RNom (bumpTy rt d b req (bumpTy rt d a req rs))))
-        TAll m k b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt (d + 1) b req (bumpKind rt d k rs)))
+        TArr _ m mp a b -> (Nothing, bumpTy rt d mp D.RNom (bumpTy rt d m D.RNom (bumpTy rt d b req (bumpTy rt d a req rs))))
+        TAll _ m k b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt (d + 1) b req (bumpKind rt d k rs)))
         TExists _ k b -> (Nothing, bumpTy rt (d + 1) b req (bumpKind rt d k rs))
-        TPi _ mp a b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs)))
+        TPi _ _ mp a b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs)))
         TCoArr t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs)))
         TCoArrR t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
         TMatchability -> (Nothing, rs)
@@ -3612,10 +3613,10 @@ inferSigRoles sig = go (map initDecl sig)
         EMultMany -> rs
         EMultMul e1 e2 -> bumpExpr rt d e2 (bumpExpr rt d e1 rs)
         EVar x -> bumpVar d (natToInt x) D.RNom rs
-        ELam _ _ b -> bumpExpr rt (d + 1) b rs
-        ELamR _ _ _ b -> bumpExpr rt (d + 1) b rs
+        ELam _ _ _ b -> bumpExpr rt (d + 1) b rs
+        ELamR _ _ _ _ b -> bumpExpr rt (d + 1) b rs
         EApp f a -> bumpExpr rt d a (bumpExpr rt d f rs)
-        ETLam _ b -> bumpExpr rt (d + 1) b rs
+        ETLam _ _ b -> bumpExpr rt (d + 1) b rs
         ETApp e t -> bumpTy rt d t D.RNom (bumpExpr rt d e rs)
         ECoLam _ _ b -> bumpExpr rt (d + 1) b rs
         ECoLamR _ _ b -> bumpExpr rt (d + 1) b rs
@@ -4259,7 +4260,7 @@ trTy' env t = case t of
     R.TyVarTy v -> var v
     R.TermVarTy x -> termVar x
     R.FunTy af m mult a r
-        | isKernelArrFlag af a -> TArr <$> trMatchFlag env m <*> trMultTy env mult <*> trLiftedTy env a <*> trTy env r
+        | isKernelArrFlag af a -> TArr ModeP <$> trMatchFlag env m <*> trMultTy env mult <*> trLiftedTy env a <*> trTy env r
         | (af == R.FTF_C_T || af == R.FTF_C_C)
         , Just (l, rt) <- eqSides a -> do
             flag <- trMatchFlag env m
@@ -4276,11 +4277,11 @@ trTy' env t = case t of
     R.DepDictTy b body -> do
         unless (isNativeClassDictionaryId b && typeKind body `eqType` liftedTypeKind) $
             failM ("invalid dependent dictionary binder: " ++ pp b)
-        TPi Dictionary <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trLiftedTy (BVar b : env) body
+        TPi ModeP Dictionary <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trLiftedTy (BVar b : env) body
     R.ClassAppTy{} -> callTy env t
     R.DepFunTy vis b body -> do
         checkRetType vis b body
-        mkRetFun (trRetVis vis) <$> trMultTy env (Var.idMult b) <*> trLiftedTy env (idType b) <*> trLiftedTy (BVar b : env) body
+        mkRetFun ModeP (trRetVis vis) <$> trMultTy env (Var.idMult b) <*> trLiftedTy env (idType b) <*> trLiftedTy (BVar b : env) body
     R.ExistsTy flag v body -> TExists (trExistsFlag flag) <$> trKind env (tyVarKind v) <*> trTy (BVar v : env) body
     R.ForAllTy m (Bndr v _) body
         | isCoVar v
@@ -4300,7 +4301,7 @@ trTy' env t = case t of
         flag <- trMatchFlag env m
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind env (tyVarKind v)
-        TAll flag k <$> trTy (BVar v : env) body
+        TAll ModeP flag k <$> trTy (BVar v : env) body
     R.TyConApp tc [] | Just p <- primitiveType tc -> pure (TPrim p)
     R.TyConApp tc args -> do
         mf <- sourceFun env tc
@@ -4983,7 +4984,7 @@ trRetDomain env vr b d body co = do
     expected <- trTy env target
     mp <- trMultTy env (Var.idMult b)
     let argument = ECast (EVar Zero) (CoSym (shiftCo Zero domain))
-        raw = mkRetFun (trRetVis vr) mp a (instTm (shiftTy (Succ Zero) rightBody) argument)
+        raw = mkRetFun ModeP (trRetVis vr) mp a (instTm (shiftTy (Succ Zero) rightBody) argument)
     if raw == expected
         then pure (domain, Nothing)
         else case bridgeCastTy raw expected of
@@ -5229,8 +5230,8 @@ trCo' env co = case co of
             nArg <- trCo env cArg
             nRes <- trCo env cRes
             pure $ case (cpi, nArg, nRes) of
-                (CoRefl mp, CoRefl a, CoRefl b) -> CoRefl (TArr flag mp a b)
-                _ -> CoArr flag cpi nArg nRes
+                (CoRefl mp, CoRefl a, CoRefl b) -> CoRefl (TArr ModeP flag mp a b)
+                _ -> CoArr ModeP flag cpi nArg nRes
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , isJust (eqSides (let Pair l _ = coercionKind cArg in l)) -> do
@@ -5296,10 +5297,10 @@ trCo' env co = case co of
         mp <- trMultTy env (Var.idMult b)
         c <- trCo (BVar b : env) body
         case dom of
-            R.MRefl -> CoPi (trRetVis vl) (trRetVis vr) mp <$> trLiftedTy env (idType b) <*> pure c
+            R.MRefl -> CoPi ModeP (trRetVis vl) (trRetVis vr) mp <$> trLiftedTy env (idType b) <*> pure c
             R.MCo d -> do
                 (domain, bridge) <- trRetDomain env vr b d body co
-                let raw = CoPiD (trRetVis vl) (trRetVis vr) (CoRefl mp) domain c
+                let raw = CoPiD ModeP (trRetVis vl) (trRetVis vr) (CoRefl mp) domain c
                 pure (maybe raw (CoTrans raw) bridge)
     {- Note [Validating reflexive coercion shortcuts]
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5319,8 +5320,8 @@ trCo' env co = case co of
                 case (cm, kco) of
                     (CoRefl flag, KCoRefl k) ->
                         pure $ case body of
-                            CoRefl b -> CoRefl (TAll flag k b)
-                            _ -> CoAll flag k body
+                            CoRefl b -> CoRefl (TAll ModeP flag k b)
+                            _ -> CoAll ModeP flag k body
                     _ -> do
                         let Pair _ target = coercionKind co
                             Pair _ m2Ghc = coercionKind ma
@@ -5332,8 +5333,8 @@ trCo' env co = case co of
                             R.MCo kc -> trKind env (let Pair _ kr = coercionKind kc in kr)
                         b2 <- trLiftedTy (BVar tv : env) b2Ghc
                         expected <- trLiftedTy env target
-                        let raw = CoAllD cm kco body
-                            rawR = TAll m2 k2 (adjustAllBody k1 kco b2)
+                        let raw = CoAllD ModeP cm kco body
+                            rawR = TAll ModeP m2 k2 (adjustAllBody k1 kco b2)
                         if rawR == expected
                             then pure raw
                             else case bridgeCastTy rawR expected of
@@ -5566,13 +5567,13 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
                 rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
                 cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
-                let cA = foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
+                let cA = foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
                     scoped = BGroup d members : env
                 leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
                 rightB <- trTy scoped r
                 case joinCall sig leftB rightB of
                     Just cB0 ->
-                        let cB = CoInst (CoAll unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
+                        let cB = CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
                          in pure (Just (CoTrans cA cB))
                     Nothing | apart -> pure Nothing
                     Nothing -> failM "no open reduction for shared group method"
@@ -5602,7 +5603,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     (front, entry, inner) <- case body of
                         ELet _ methodTy methodTable@(ECon md mi ts tags xs kos bodies) fields -> do
                             j <- maybe (failM "method missing from its table") pure (elemIndex f (map fst members))
-                            let tys = map (TArr unmatchableTy TMultMany t . snd) members
+                            let tys = map (TArr ModeP unmatchableTy TMultMany t . snd) members
                                 select tab = projectGroup tab tys j
                                 symbolic = EFix t (ELet TMultMany methodTy (EVar (Succ Zero)) fields)
                                 start = ECase (shiftTy Zero q) symbolic (shiftTy Zero field) (map (shiftE Zero) alts)
@@ -5618,9 +5619,9 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                             inputField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (select values) selfArg) args
                             targetField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (params !! j) selfArg) args
                             selected <- maybe (failM "method table projection did not reduce") pure (joinCall sig inputField targetField)
-                            let abstractFields = foldr (CoAll unmatchableTy . KTy) selected tys
+                            let abstractFields = foldr (CoAll ModeP unmatchableTy . KTy) selected tys
                                 instanceFields = foldl (\acc t -> CoInst acc (CoRefl t)) abstractFields (map reflect bodies)
-                            pure (CoInst (CoAll unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable)), Just instanceFields, EApp (bodies !! j) (EVar Zero))
+                            pure (CoInst (CoAll ModeP unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable)), Just instanceFields, EApp (bodies !! j) (EVar Zero))
                         _ -> do
                             (small, _) <- maybe (failM "fixed point did not step") pure (stepTy sig t1)
                             pure (small, Nothing, open)
@@ -5628,7 +5629,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     case joinCall sig left right of
                         Just c -> do
                             let calculation = maybe c (\p -> CoTrans p c) entry
-                            pure (Just (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (CoRefl (reflect table)))))
+                            pure (Just (CoTrans front (CoInst (CoAll ModeP unmatchableTy (KTy t) calculation) (CoRefl (reflect table)))))
                         Nothing | apart -> pure Nothing
                         Nothing -> failM "no open reduction for method"
                 _ -> failM "not a fixed-point projection"
@@ -5905,23 +5906,23 @@ bridgeCastTy t1 t2
     (base2, ss2) = stripFunCastTys t2
 bridgeCastTy (TMultMul p1 q1) (TMultMul p2 q2) =
     CoMultMul <$> bridgeCastTy p1 p2 <*> bridgeCastTy q1 q2
-bridgeCastTy (TArr m1 mp1 a1 b1) (TArr m2 mp2 a2 b2)
-    | m1 == m2 = CoArr m1 <$> bridgeCastTy mp1 mp2 <*> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
-bridgeCastTy (TPi vl mp1 a1 b1) (TPi vr mp2 a2 b2)
+bridgeCastTy (TArr ModeP m1 mp1 a1 b1) (TArr ModeP m2 mp2 a2 b2)
+    | m1 == m2 = CoArr ModeP m1 <$> bridgeCastTy mp1 mp2 <*> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
+bridgeCastTy (TPi ModeP vl mp1 a1 b1) (TPi ModeP vr mp2 a2 b2)
     | isJust (sameRetVis vl vr) =
         if mp1 == mp2 && a1 == a2
-            then CoPi vl vr mp1 a1 <$> bridgeCastTy b1 b2
+            then CoPi ModeP vl vr mp1 a1 <$> bridgeCastTy b1 b2
             else do
                 cpi <- bridgeCastTy mp1 mp2
                 ca <- bridgeCastTy a1 a2
                 let b2At1 = instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (shiftCo Zero ca))
                 cb <- bridgeCastTy b1 b2At1
-                let cPiD = CoPiD vl vr cpi ca cb
+                let cPiD = CoPiD ModeP vl vr cpi ca cb
                     b2After = instTm (shiftTy (Succ Zero) b2At1) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
                 cFix <- bridgeCastTy b2After b2
-                pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi vr vr mp2 a2 cFix))
-bridgeCastTy (TAll m1 k1 b1) (TAll m2 k2 b2)
-    | m1 == m2 && k1 == k2 = CoAll m1 k1 <$> bridgeCastTy b1 b2
+                pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi ModeP vr vr mp2 a2 cFix))
+bridgeCastTy (TAll ModeP m1 k1 b1) (TAll ModeP m2 k2 b2)
+    | m1 == m2 && k1 == k2 = CoAll ModeP m1 k1 <$> bridgeCastTy b1 b2
     | otherwise = do
         cm <- bridgeCastTy m1 m2
         kco <- bridgeCastKind k1 k2
@@ -5929,12 +5930,12 @@ bridgeCastTy (TAll m1 k1 b1) (TAll m2 k2 b2)
                 KCoRefl _ -> b2
                 _ -> instTy (shiftTy (Succ Zero) b2) (castKindVar k2 (KCoSym kco))
         cb <- bridgeCastTy b1 b2At1
-        let cAll = CoAllD cm kco cb
+        let cAll = CoAllD ModeP cm kco cb
             b2After = adjustAllBody k1 kco b2At1
         cFix <- bridgeCastTy b2After b2
-        pure (if b2After == b2 then cAll else CoTrans cAll (CoAll m2 k2 cFix))
+        pure (if b2After == b2 then cAll else CoTrans cAll (CoAll ModeP m2 k2 cFix))
 bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
-    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll unmatchableTy k1 <$> bridgeCastTy b1 b2
+    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll ModeP unmatchableTy k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TFam f1 as1) (TFam f2 as2)
     | f1 == f2 && length as1 == length as2 =
         CoFamilyCong f1 <$> zipWithM bridgeCastTy as1 as2
@@ -6196,7 +6197,7 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
             , isValidSubMultArrow curEnv l r
             , R.FunTy R.FTF_T_T lm _ la lb <- coreFullView l
             , R.FunTy R.FTF_T_T _ rmult _ _ <- coreFullView r ->
-                SMCoOne <$> trMatchFlag curEnv lm <*> trMultTy curEnv rmult <*> trLiftedTy curEnv la <*> trTy curEnv lb
+                SMCoOne ModeP <$> trMatchFlag curEnv lm <*> trMultTy curEnv rmult <*> trLiftedTy curEnv la <*> trTy curEnv lb
         R.FunCo _ af1 af2 ma mult cArg cRes
             | isKernelArrCo af1 af2 cArg -> do
                 checkFunCoFlags af1 af2 cArg cRes
@@ -6211,12 +6212,12 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                         bTy <- trTy curEnv bSrc
                         scArg <- go curEnv (not p) cArg
                         scRes <- go curEnv p cRes
-                        pure (SMCoTrans (SMCoOne flag w aTy bTy) (SMCoArr flag w scArg scRes))
+                        pure (SMCoTrans (SMCoOne ModeP flag w aTy bTy) (SMCoArr ModeP flag w scArg scRes))
                     Nothing -> do
                         cpi <- trMultCo curEnv mult
                         case cpi of
                             CoRefl mp ->
-                                SMCoArr flag mp <$> go curEnv (not p) cArg <*> go curEnv p cRes
+                                SMCoArr ModeP flag mp <$> go curEnv (not p) cArg <*> go curEnv p cRes
                             _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
         R.ForAllCo tv _ _ ma R.MRefl bodyCo
             | not (isCoVar tv) -> do
@@ -6224,14 +6225,14 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                 case cm of
                     CoRefl flag -> do
                         k <- trKind curEnv (tyVarKind tv)
-                        SMCoAll flag k <$> go (BVar tv : curEnv) p bodyCo
+                        SMCoAll ModeP flag k <$> go (BVar tv : curEnv) p bodyCo
                     _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
         R.DepFunCo vl vr b R.MRefl bodyCo
             | Var.eqDepFunVis vl vr -> do
                 checkRetBinder b bodyCo
                 mp <- trMultTy curEnv (Var.idMult b)
                 a <- trLiftedTy curEnv (idType b)
-                SMCoPi (trRetVis vl) mp a <$> go (BVar b : curEnv) p bodyCo
+                SMCoPi ModeP (trRetVis vl) mp a <$> go (BVar b : curEnv) p bodyCo
         _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
 
     subMultRelaxTarget :: [Bnd] -> Bool -> R.Coercion -> M (Maybe Ty)
@@ -6352,24 +6353,24 @@ trDirectedCast env e co = case co of
 bridgeSubMultTy :: Ty -> Ty -> Maybe SubMultCo
 bridgeSubMultTy t1 t2
     | t1 == t2 = Just (SMCoRefl t1)
-bridgeSubMultTy (TArr mf1 mp1 a1 b1) (TArr mf2 mp2 a2 b2)
-    | mf1 == mf2 =
+bridgeSubMultTy (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
+    | tm1 == tm2 && mf1 == mf2 =
         if mp1 == mp2
-            then SMCoArr mf1 mp1 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
+            then SMCoArr tm1 mf1 mp1 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
             else case mp1 of
                 TMultOne -> do
-                    let step1 = SMCoOne mf1 mp2 a1 b1
+                    let step1 = SMCoOne tm1 mf1 mp2 a1 b1
                     if a1 == a2 && b1 == b2
                         then Just step1
                         else do
-                            step2 <- SMCoArr mf1 mp2 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
+                            step2 <- SMCoArr tm1 mf1 mp2 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
                             Just (SMCoTrans step1 step2)
                 _ -> Nothing
-bridgeSubMultTy (TAll mf1 k1 b1) (TAll mf2 k2 b2)
-    | mf1 == mf2 && k1 == k2 = SMCoAll mf1 k1 <$> bridgeSubMultTy b1 b2
-bridgeSubMultTy (TPi v1 mp1 a1 b1) (TPi v2 mp2 a2 b2)
-    | isJust (sameRetVis v1 v2) && mp1 == mp2 && a1 == a2 =
-        SMCoPi v1 mp1 a1 <$> bridgeSubMultTy b1 b2
+bridgeSubMultTy (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2)
+    | tm1 == tm2 && mf1 == mf2 && k1 == k2 = SMCoAll tm1 mf1 k1 <$> bridgeSubMultTy b1 b2
+bridgeSubMultTy (TPi tm1 v1 mp1 a1 b1) (TPi tm2 v2 mp2 a2 b2)
+    | tm1 == tm2 && isJust (sameRetVis v1 v2) && mp1 == mp2 && a1 == a2 =
+        SMCoPi tm1 v1 mp1 a1 <$> bridgeSubMultTy b1 b2
 bridgeSubMultTy _ _ = Nothing
 
 {- | Insert a checked 'ESubMult' witness when GHC omits an explicit @SubMultProv@
@@ -6442,8 +6443,8 @@ trRCo' env co = case co of
             rArg <- trRCo env cArg
             rRes <- trRCo env cRes
             pure $ case (cpi, rArg, rRes) of
-                (CoRefl mp, RCoRefl a, RCoRefl b) -> RCoRefl (TArr flag mp a b)
-                _ -> RCoArr flag cpi rArg rRes
+                (CoRefl mp, RCoRefl a, RCoRefl b) -> RCoRefl (TArr ModeP flag mp a b)
+                _ -> RCoArr ModeP flag cpi rArg rRes
     R.ForAllCo tv _ _ ma kindCo bodyCo
         | not (isCoVar tv) -> do
             unless (coercionRole bodyCo == R.Representational) $
@@ -6454,8 +6455,8 @@ trRCo' env co = case co of
             case (cm, kco) of
                 (CoRefl flag, KCoRefl k) ->
                     pure $ case body of
-                        RCoRefl b -> RCoRefl (TAll flag k b)
-                        _ -> RCoAll flag k body
+                        RCoRefl b -> RCoRefl (TAll ModeP flag k b)
+                        _ -> RCoAll ModeP flag k body
                 _ -> do
                     let Pair _ target = coercionKind co
                         Pair _ m2Ghc = coercionKind ma
@@ -6467,8 +6468,8 @@ trRCo' env co = case co of
                         R.MCo kc -> trKind env (let Pair _ kr = coercionKind kc in kr)
                     b2 <- trLiftedTy (BVar tv : env) b2Ghc
                     expected <- trLiftedTy env target
-                    let raw = RCoAllD cm kco body
-                        rawR = TAll m2 k2 (adjustAllBody k1 kco b2)
+                    let raw = RCoAllD ModeP cm kco body
+                        rawR = TAll ModeP m2 k2 (adjustAllBody k1 kco b2)
                     if rawR == expected
                         then pure raw
                         else case bridgeCastTy rawR expected of
@@ -6481,10 +6482,10 @@ trRCo' env co = case co of
         mp <- trMultTy env (Var.idMult b)
         r <- trRCo (BVar b : env) body
         case dom of
-            R.MRefl -> RCoPi (trRetVis vl) (trRetVis vr) mp <$> trLiftedTy env (idType b) <*> pure r
+            R.MRefl -> RCoPi ModeP (trRetVis vl) (trRetVis vr) mp <$> trLiftedTy env (idType b) <*> pure r
             R.MCo d -> do
                 (domain, bridge) <- trRetDomain env vr b d body co
-                let raw = RCoPiD (trRetVis vl) (trRetVis vr) (CoRefl mp) domain r
+                let raw = RCoPiD ModeP (trRetVis vl) (trRetVis vr) (CoRefl mp) domain r
                 pure (maybe raw (RCoTrans raw . RCoSub) bridge)
     R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
     R.TyConAppCo R.Representational tc [c1, c2] | tc `hasKey` multMulTyConKey -> RCoSub <$> (CoMultMul <$> trMultCo env c1 <*> trMultCo env c2)
@@ -6764,7 +6765,7 @@ trExpr env expr = case expr of
     Core.Lam b body
         | isTyVar b -> do
             k <- trKind env (tyVarKind b)
-            ETLam k <$> trExpr (BVar b : env) body
+            ETLam ModeP k <$> trExpr (BVar b : env) body
         | isCoVar b
         , Just (R.Representational, t1, t2) <- getEqPredTys_maybe (varType b) ->
             ECoLamR <$> trLiftedTy env t1 <*> trLiftedTy env t2 <*> trExpr (BVar b : env) body
@@ -6775,10 +6776,10 @@ trExpr env expr = case expr of
                 ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
             Nothing -> failM ("non-nominal coercion lambda: " ++ pp b)
         | isNativeClassDictionaryId b && isRetained b body ->
-            ELamR Dictionary <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
+            ELamR ModeP Dictionary <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
         | isRetained b body ->
-            ELamR Required <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
-        | otherwise -> ELam <$> trMultTy env (Var.idMult b) <*> trLiftedTy env (idType b) <*> trExpr (BVar b : env) body
+            ELamR ModeP Required <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
+        | otherwise -> ELam ModeP <$> trMultTy env (Var.idMult b) <*> trLiftedTy env (idType b) <*> trExpr (BVar b : env) body
     -- GHC names a visible package before opening it. Inline the alias when
     -- its only occurrence is the scrutinee. Check the binder types too.
     Core.Let (Core.NonRec b pkg@(Core.Pack declared _ _)) (Core.Unpack w p (Core.Var scrut) body)
@@ -7553,9 +7554,9 @@ applyCoreArgs env funTy acc args = do
                     adjusted = maybe rightProof (\leftProof -> CoTrans leftProof rightProof) prefix
                 pure (ECoApp f adjusted, Just (instCo body adjusted))
             (Just (TCoArrR _ _ body), ECoAppR _ evidence, _) -> pure (plain, Just (instRCo body evidence))
-            (Just (TAll _ _ body), ETApp _ t, _) -> pure (plain, Just (instTy body t))
-            (Just (TPi _ _ _ body), EApp _ e, _) -> pure (plain, Just (instTm body e))
-            (Just (TArr _ _ _ body), EApp{}, _) -> pure (plain, Just body)
+            (Just (TAll _ _ _ body), ETApp _ t, _) -> pure (plain, Just (instTy body t))
+            (Just (TPi _ _ _ _ body), EApp _ e, _) -> pure (plain, Just (instTm body e))
+            (Just (TArr _ _ _ _ body), EApp{}, _) -> pure (plain, Just body)
             _ -> pure (plain, Nothing)
         go result applied rest
     bridge l r
@@ -7656,7 +7657,7 @@ classOpApp env cls sel tyArgs rest = do
                 subst = TySubst.zipTvSubst givenTvs tyArgs
                 eta e [] = classOpApp e cls sel (tyArgs ++ map R.TyVarTy missing) []
                 eta e (tv : tvs) =
-                    ETLam <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
+                    ETLam ModeP <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
             eta env missing
         else do
             unless (length tyArgs == length selTvs) $
@@ -7689,7 +7690,7 @@ classOpApp env cls sel tyArgs rest = do
                         argEnv1 = Syn.tyArgs (revTys ts1)
                         ty = galtTy slots (slotFieldPis TMultMany slots argEnv1) argEnv1 ret1
                     alt <- selAlt dc slots ty (length slots - 1 - valIdx)
-                    pure (ELam TMultMany dictTy (ECase TMultMany (EVar 0) ret1 [alt]))
+                    pure (ELam ModeP TMultMany dictTy (ECase TMultMany (EVar 0) ret1 [alt]))
                 dict : more
                     | not (isTyOrCoArg dict) -> do
                         dict' <- trExpr env dict
@@ -7706,11 +7707,11 @@ classOpApp env cls sel tyArgs rest = do
 -- | Single-alternative lambda spine selecting slot @idx@ (measured from the innermost binder).
 selAlt :: DataCon -> [Slot] -> Ty -> Int -> M Expr
 selAlt _ [] _ idx = pure (EVar (nat idx))
-selAlt dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) idx = ETLam kd <$> selAlt dc ss b idx
+selAlt dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) idx = ETLam ModeP kd <$> selAlt dc ss b idx
 selAlt dc (SEq _ : ss) (TCoArr t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SEqR _ : ss) (TCoArrR t1 t2 b) idx = ECoLamR t1 t2 <$> selAlt dc ss b idx
-selAlt dc (SField _ _ : ss) (TArr (TTm (EMatch Unmatchable)) mp a b) idx = ELam mp a <$> selAlt dc ss (shiftTy 0 b) idx
-selAlt dc (SField _ _ : ss) (TPi Required mp a b) idx = ELamR Required mp a <$> selAlt dc ss b idx
+selAlt dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) idx = ELam ModeP mp a <$> selAlt dc ss (shiftTy 0 b) idx
+selAlt dc (SField _ _ : ss) (TPi ModeP Required mp a b) idx = ELamR ModeP Required mp a <$> selAlt dc ss b idx
 selAlt dc _ _ _ = failM ("importer bug: class selector alternative does not match class: " ++ pp dc)
 
 -- | Single-alternative lambda spine binding slot @target@ to @b@ and translating @rhs@.
@@ -7720,11 +7721,11 @@ selBindAlt env dc (s : ss) ty target b rhs =
     let env' = (if target == 0 then BVar b else BAnon) : env
         next = selBindAlt env' dc ss
      in case (s, ty) of
-            (SEx _, TAll (TTm (EMatch Unmatchable)) kd t) -> ETLam kd <$> next t (target - 1) b rhs
+            (SEx _, TAll ModeP (TTm (EMatch Unmatchable)) kd t) -> ETLam ModeP kd <$> next t (target - 1) b rhs
             (SEq _, TCoArr t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
             (SEqR _, TCoArrR t1 t2 t) -> ECoLamR t1 t2 <$> next t (target - 1) b rhs
-            (SField _ _, TArr (TTm (EMatch Unmatchable)) mp a t) -> ELam mp a <$> next (shiftTy 0 t) (target - 1) b rhs
-            (SField _ _, TPi Required mp a t) -> ELamR Required mp a <$> next t (target - 1) b rhs
+            (SField _ _, TArr ModeP (TTm (EMatch Unmatchable)) mp a t) -> ELam ModeP mp a <$> next (shiftTy 0 t) (target - 1) b rhs
+            (SField _ _, TPi ModeP Required mp a t) -> ELamR ModeP Required mp a <$> next t (target - 1) b rhs
             _ -> failM ("importer bug: equality selector alternative does not match class: " ++ pp dc)
 
 {- | Translate an application of a constructor worker: the parameter types
@@ -7768,7 +7769,7 @@ workerApp env dc tyArgs args
                     subst = TySubst.zipTvSubst givenTvs tyArgs
                     eta e [] = workerApp e dc (tyArgs ++ map R.TyVarTy missing) []
                     eta e (tv : tvs) =
-                        ETLam <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
+                        ETLam ModeP <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
                 eta env missing
             else do
                 unless (length tyArgs == length allTvs) $
@@ -7813,10 +7814,10 @@ newtypeConApp env dc tyArgs args = do
             mp <- case dataConOrigArgTys dc of
                 [scaled] -> trMultTy tyEnv (TySubst.substTy (TySubst.zipTvSubst tvs allGhcTys) (R.scaledMult scaled))
                 _ -> pure TMultMany
-            pure (ELam mp repTy (ECastR (EVar 0) (RCoSym (RCoNew (nat d) (map (shiftTy 0) tsShifted)))))
+            pure (ELam ModeP mp repTy (ECastR (EVar 0) (RCoSym (RCoNew (nat d) (map (shiftTy 0) tsShifted)))))
         _ -> failM ("newtype constructor with too many arguments: " ++ pp dc)
     let eta _ [] = pure body
-        eta e (tv : rest) = ETLam <$> trKind e (TySubst.substTy kSubst (tyVarKind tv)) <*> eta (BVar tv : e) rest
+        eta e (tv : rest) = ETLam ModeP <$> trKind e (TySubst.substTy kSubst (tyVarKind tv)) <*> eta (BVar tv : e) rest
     eta env missingTvs
 
 -- | Bridge cast-proof differences on either endpoint of a nominal coercion argument.
@@ -7931,7 +7932,7 @@ wrapperApp env dc tyArgs args
         let (givenTvs, missing) = splitAt (length tyArgs) (dataConUserTyVars dc)
             subst = TySubst.zipTvSubst givenTvs tyArgs
             eta e [] = wrapperApp e dc (tyArgs ++ map R.TyVarTy missing) []
-            eta e (tv : tvs) = ETLam <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
+            eta e (tv : tvs) = ETLam ModeP <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
         eta env missing
     | otherwise = do
         let (univ, exs, eqSpec, theta, _, _) = dataConFullSig dc
@@ -8066,11 +8067,11 @@ binder.
 -}
 teleLams :: DataCon -> [Slot] -> Ty -> Expr -> M Expr
 teleLams _ [] _ e = pure e
-teleLams dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) e = ETLam kd <$> teleLams dc ss b e
+teleLams dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) e = ETLam ModeP kd <$> teleLams dc ss b e
 teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
 teleLams dc (SEqR _ : ss) (TCoArrR t1 t2 b) e = ECoLamR t1 t2 <$> teleLams dc ss b e
-teleLams dc (SField _ _ : ss) (TArr (TTm (EMatch Unmatchable)) mp a b) e = ELam mp a <$> teleLams dc ss (shiftTy 0 b) e
-teleLams dc (SField _ _ : ss) (TPi Required mp a b) e = ELamR Required mp a <$> teleLams dc ss b e
+teleLams dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) e = ELam ModeP mp a <$> teleLams dc ss (shiftTy 0 b) e
+teleLams dc (SField _ _ : ss) (TPi ModeP Required mp a b) e = ELamR ModeP Required mp a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
 -- | Compute the telescope-scoped field multiplicities of a constructor match with scrutinee multiplicity @q@.
@@ -8302,7 +8303,7 @@ altLams :: [Bnd] -> DataCon -> Ty -> [Arg] -> [Slot] -> [Var] -> R.Type -> Core.
 altLams env _ _ _ [] [] resTy rhs _ = trExprAt env resTy rhs
 altLams env dc q argEnv (SEx _ : slots) (x : xs) resTy rhs liftedRes
     | isTyVar x =
-        ETLam
+        ETLam ModeP
             <$> trKind env (tyVarKind x)
             <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
 altLams env dc q argEnv (SEq _ : slots) (x : xs) resTy rhs liftedRes
@@ -8324,13 +8325,13 @@ altLams env dc q argEnv (SPrimField p : slots) (x : xs) resTy rhs liftedRes
     | not (isTyVar x || isCoVar x) = do
         t <- trTy env (varType x)
         unless (t == TPrim p) $ failM ("wrong primitive field binder: " ++ pp x)
-        ELam TMultMany (TArr unmatchableTy TMultMany TMatchability (TPrim p))
+        ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim p))
             <$> altLams (BPrimVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
 altLams env dc q argEnv (SField fieldPi _ : slots) (x : xs) resTy rhs liftedRes
     | not (isTyVar x || isCoVar x) =
         let mp = caseFieldMult q (substParamsD Zero argEnv fieldPi)
             useRet = slotsMention Zero slots || ((not (null slots) || liftedRes) && varUsedInTypes x xs rhs)
-            mkLam = if useRet then ELamR Required mp else ELam mp
+            mkLam = if useRet then ELamR ModeP Required mp else ELam ModeP mp
          in mkLam
                 <$> trTy env (varType x)
                 <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
@@ -8343,12 +8344,12 @@ slots of the constructor and the type @ty@ of the alternative
 -}
 defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
 defaultAlt env _ [] _ k = k env
-defaultAlt env dc (SEx _ : slots) (TAll (TTm (EMatch Unmatchable)) kd b) k = ETLam kd <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SEx _ : slots) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) k = ETLam ModeP kd <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SField _ _ : slots) (TArr (TTm (EMatch Unmatchable)) mp a b) k = ELam mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
-defaultAlt env dc (SField _ _ : slots) (TPi Required mp a b) k = ELamR Required mp a <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SPrimField _ : slots) (TArr (TTm (EMatch Unmatchable)) mp a b) k = ELam mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
+defaultAlt env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
+defaultAlt env dc (SField _ _ : slots) (TPi ModeP Required mp a b) k = ELamR ModeP Required mp a <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SPrimField _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
 defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
 {- | An omitted alternative: binders along the telescope, up to the first
@@ -8365,7 +8366,7 @@ absurdAlt env0 dc slots ty = do
     go sig env0 eqs0 slots ty
   where
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
-    go sig curEnv eqs (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) = ETLam kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
+    go sig curEnv eqs (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) = ETLam ModeP kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
@@ -8373,9 +8374,9 @@ absurdAlt env0 dc slots ty = do
          in case findApartCo eqs' <|> findApartCallCo sig env' eqs' of
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
                 Nothing -> ECoLam t1 t2 <$> go sig env' eqs' ss b
-    go sig curEnv eqs (SField _ _ : ss) (TArr (TTm (EMatch Unmatchable)) mp a b) = ELam mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs (SField _ _ : ss) (TPi Required mp a b) = ELamR Required mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
-    go sig curEnv eqs (SPrimField _ : ss) (TArr (TTm (EMatch Unmatchable)) mp a b) = ELam mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go sig curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go sig curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) = ELamR ModeP Required mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
+    go sig curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go sig curEnv eqs [] r = case findApartCo eqs <|> findApartCallCo sig curEnv eqs of
         Just co -> pure (EAbsurd r co)
         Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
@@ -8439,7 +8440,7 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
         _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
         _ -> []
-    decomp (TArr _ mp1 a1 b1, TArr _ mp2 a2 b2, c) =
+    decomp (TArr _ _ mp1 a1 b1, TArr _ _ mp2 a2 b2, c) =
         [(mp1, mp2, CoSelMult c), (a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     direct edges = case [f c | (a, b, c) <- edges, Just f <- [apartCo a b]] of
@@ -8495,7 +8496,7 @@ findApartCallCo sig curEnv eqs0
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
         _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
         _ -> []
-    decomp (TArr _ mp1 a1 b1, TArr _ mp2 a2 b2, c) =
+    decomp (TArr _ _ mp1 a1 b1, TArr _ _ mp2 a2 b2, c) =
         [(mp1, mp2, CoSelMult c), (a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     edges0 = base ++ concatMap decomp base
@@ -8568,9 +8569,9 @@ exprSizeGt limit e0 = go [e0] (limit + 1)
     go [] _ = False
     go (e : rest) n = case e of
         EApp f x -> go (f : x : rest) (n - 1)
-        ELam _ _ b -> go (b : rest) (n - 1)
-        ELamR _ _ _ b -> go (b : rest) (n - 1)
-        ETLam _ b -> go (b : rest) (n - 1)
+        ELam _ _ _ b -> go (b : rest) (n - 1)
+        ELamR _ _ _ _ b -> go (b : rest) (n - 1)
+        ETLam _ _ b -> go (b : rest) (n - 1)
         ETApp f _ -> go (f : rest) (n - 1)
         ECoLam _ _ b -> go (b : rest) (n - 1)
         ECoLamR _ _ b -> go (b : rest) (n - 1)
@@ -8592,11 +8593,11 @@ before weak-head reduction so 'CoStep' chains do not duplicate closed recursive 
 -}
 whnfCoAbstracting :: Sig -> Int -> Expr -> Maybe (Co, Ty)
 whnfCoAbstracting sig fuel e = case splitCallArgs e of
-    (h@(ELamR _ _ domTy _), a0 : rest)
+    (h@(ELamR _ _ _ domTy _), a0 : rest)
         | exprSizeGt 40 a0
         , reflect a0 == TTm a0 ->
             tryAbstract h domTy a0 rest
-    (h@(ELam _ domTy _), a0 : rest)
+    (h@(ELam _ _ domTy _), a0 : rest)
         | exprSizeGt 40 a0
         , reflect a0 == TTm a0 ->
             tryAbstract h domTy a0 rest
@@ -8610,7 +8611,7 @@ whnfCoAbstracting sig fuel e = case splitCallArgs e of
          in case whnfCo sig fuel symE of
                 (Just cSym, nfSym)
                     | hasOuterHead (reflect nfSym) ->
-                        let c = CoInst (CoAll unmatchableTy (KTy domTy) cSym) (CoRefl (TTm a0))
+                        let c = CoInst (CoAll ModeP unmatchableTy (KTy domTy) cSym) (CoRefl (TTm a0))
                             nfTy = substTy Zero (typeRepl (TTm a0)) (reflect nfSym)
                          in Just (c, nfTy)
                 _ -> fallback
@@ -8634,7 +8635,7 @@ apartCo (TApp f1 a1) (TApp f2 a2)
         Just g -> Just (g . CoAppL)
         Nothing -> (. CoAppR) <$> apartCo a1 a2
     | otherwise = Nothing
-apartCo t1@(TArr _ mp1 a1 b1) t2@(TArr _ mp2 a2 b2)
+apartCo t1@(TArr _ _ mp1 a1 b1) t2@(TArr _ _ mp2 a2 b2)
     | Just _ <- apartDec t1 t2 = Just id
     | otherwise = case apartCo mp1 mp2 of
         Just f -> Just (f . CoSelMult)
@@ -8748,7 +8749,7 @@ trCaseR env scrut b resTy alts = do
                                 tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
                                 proTy = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
                                 rShifted = iterate (shiftTy 0) r !! (k + 1)
-                                wrapFields body = foldr (\(mp, f) acc -> ELamR Required mp f acc) body (zip pis fs)
+                                wrapFields body = foldr (\(mp, f) acc -> ELamR ModeP Required mp f acc) body (zip pis fs)
                             case apartInScope k lhs proTy of
                                 Just apartCo -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted apartCo)))
                                 Nothing -> case defaultRhss of
@@ -8765,8 +8766,8 @@ trCaseR env scrut b resTy alts = do
 -- | Retained lambdas over the fields of an alternative of a retained match.
 retainedLams :: [Bnd] -> [Ty] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
 retainedLams env _ [] k = k env
-retainedLams env (mp : mps) (x : xs) k = ELamR Required mp <$> trTy env (varType x) <*> retainedLams (BVar x : env) mps xs k
-retainedLams env [] (x : xs) k = ELamR Required TMultMany <$> trTy env (varType x) <*> retainedLams (BVar x : env) [] xs k
+retainedLams env (mp : mps) (x : xs) k = ELamR ModeP Required mp <$> trTy env (varType x) <*> retainedLams (BVar x : env) mps xs k
+retainedLams env [] (x : xs) k = ELamR ModeP Required TMultMany <$> trTy env (varType x) <*> retainedLams (BVar x : env) [] xs k
 
 {- Note [Native index alias alternatives]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -8839,7 +8840,7 @@ trCaseAlias env scrut b resTy alts = case partition isDefaultAlt alts of
             body' <- case rest of
                 [] -> trExpr innerEnv defRhs
                 _ -> trExpr innerEnv (Core.Case (Core.Var b) b resTy (Core.Alt Core.DEFAULT [] defRhs : rest))
-            pure (ECoApp (EApp (ELamR Required q bTy (ECoLam (TVar Zero) (shiftTy Zero idx') body')) scrut') coProof)
+            pure (ECoApp (EApp (ELamR ModeP Required q bTy (ECoLam (TVar Zero) (shiftTy Zero idx') body')) scrut') coProof)
     _ -> failM ("invalid DEFAULT alternative binders: " ++ pp b)
   where
     isDefaultAlt (Core.Alt Core.DEFAULT _ _) = True
@@ -9613,7 +9614,7 @@ trScopedSelector named initial = case Core.collectBinders rhs of
                         case Kernel.wfSig sig of
                             Just ws -> case certifySelector (nat 32) sig (Kernel.checkedRolesOf sig ws) ctx input orig output packed frame result of
                                 Just (Certified (D.Is outer) _ _ _ _ _ _) ->
-                                    pure (Just (foldl (flip (ELam TMultMany)) (ELet TMultMany input orig (shiftE Zero outer)) domains))
+                                    pure (Just (foldl (flip (ELam ModeP TMultMany)) (ELet TMultMany input orig (shiftE Zero outer)) domains))
                                 _ -> failM "scoped selector: the kernel rejects the producer, observer, or finite local trace"
                             _ -> failM "scoped selector: invalid declaration signature"
                 _ -> pure Nothing

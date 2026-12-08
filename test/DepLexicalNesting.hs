@@ -39,11 +39,11 @@ type K = KTy Flag
 type Schema = TExists ExplicitExists K Flag
 type M = EMatch Matchable
 type Witness = TTm M
-type Result = TArr (TTm (EMatch Unmatchable)) TMultMany Flag Flag
+type Result = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany Flag Flag
 type Outer = EPack Schema Witness (ELet TMultMany Flag M M)
 type Loop = EFix Schema (EVar Zero)
 type Inner = EPack Schema (TVar One) (ELet TMultMany Flag (EVar Zero) (EVar Zero))
-type Closure = ELam TMultMany Flag (ECaseMatch (EVar One) Flag (EVar One) (EVar Three))
+type Closure = ELam ModeP TMultMany Flag (ECaseMatch (EVar One) Flag (EVar One) (EVar Three))
 
 {- | The inner witness uses the outer witness and its field uses the outer field.
 The result lambda captures both fields.

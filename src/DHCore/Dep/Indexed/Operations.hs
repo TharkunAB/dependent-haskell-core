@@ -259,10 +259,10 @@ reflect (EMatch x0) = TTm (EMatch x0)
 reflect EMultOne = TMultOne
 reflect EMultMany = TMultMany
 reflect (EMultMul x0 x1) = TMultMul (reflect x0) (reflect x1)
-reflect (ELam x0 x1 x2) = TTm (ELam x0 x1 x2)
-reflect (ELamR x0 x1 x2 x3) = TTm (ELamR x0 x1 x2 x3)
+reflect (ELam x0 x1 x2 x3) = TTm (ELam x0 x1 x2 x3)
+reflect (ELamR x0 x1 x2 x3 x4) = TTm (ELamR x0 x1 x2 x3 x4)
 reflect (EApp x0 x1) = TTm (EApp x0 x1)
-reflect (ETLam x0 x1) = TTm (ETLam x0 x1)
+reflect (ETLam x0 x1 x2) = TTm (ETLam x0 x1 x2)
 reflect (ETApp x0 x1) = TTm (ETApp x0 x1)
 reflect (ECoLam x0 x1 x2) = TTm (ECoLam x0 x1 x2)
 reflect (ECoLamR x0 x1 x2) = TTm (ECoLamR x0 x1 x2)
@@ -324,10 +324,10 @@ forgetReflect (EMatch _) = Refl
 forgetReflect EMultOne = Refl
 forgetReflect EMultMany = Refl
 forgetReflect (EMultMul x0 x1) = case forgetReflect x0 of Refl -> case forgetReflect x1 of Refl -> Refl
-forgetReflect (ELam _ _ _) = Refl
-forgetReflect (ELamR _ _ _ _) = Refl
+forgetReflect (ELam _ _ _ _) = Refl
+forgetReflect (ELamR _ _ _ _ _) = Refl
 forgetReflect (EApp _ _) = Refl
-forgetReflect (ETLam _ _) = Refl
+forgetReflect (ETLam _ _ _) = Refl
 forgetReflect (ETApp _ _) = Refl
 forgetReflect (ECoLam _ _ _) = Refl
 forgetReflect (ECoLamR _ _ _) = Refl
@@ -392,8 +392,8 @@ forgetReplaceTy _ (Just _) = Refl
 -- | Replace a removed Co variable, or keep its adjusted position.
 replaceCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> Co (Bounds d n)
 replaceCo (Replacement _ (RANom k) _) Nothing = k
-replaceCo (Replacement _ (RARep _) _) Nothing = CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
-replaceCo (Replacement _ (RAPhant _ _) _) Nothing = CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
+replaceCo (Replacement _ (RARep _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
+replaceCo (Replacement _ (RAPhant _ _) _) Nothing = CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ)))
 replaceCo _ (Just i) = CoVar i
 
 -- | The bounded replacement agrees with its raw variable equation.
@@ -410,7 +410,7 @@ forgetReplaceCo _ (Just _) = Refl
 replaceRCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> RCo (Bounds d n)
 replaceRCo (Replacement _ (RANom k) _) Nothing = RCoSub k
 replaceRCo (Replacement _ (RARep r) _) Nothing = r
-replaceRCo (Replacement _ (RAPhant _ _) _) Nothing = RCoSub (CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))))
+replaceRCo (Replacement _ (RAPhant _ _) _) Nothing = RCoSub (CoRefl (TAll R.ModeP (TTm (EMatch R.Unmatchable)) KType (TArr R.ModeP (TTm (EMatch R.Unmatchable)) TMultMany (TVar FZ) (TVar FZ))))
 replaceRCo _ (Just i) = RCoVar i
 
 -- | The bounded replacement agrees with its raw variable equation.

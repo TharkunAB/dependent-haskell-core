@@ -76,9 +76,9 @@ nominalUses sig g (CoSelMultR c) (CSelMultR v1 v2 h) = mapUses (funMultKind v1) 
 nominalUses sig g (CoDom c) (CDom v1 v2 h) = mapUses (funDomain v1) (funDomain v2) (nominalUses sig g c h)
 nominalUses sig g (CoPiDom c) (CPiDom h) = mapUses (funDomain RetainedFun) (funDomain RetainedFun) (nominalUses sig g c h)
 nominalUses sig g (CoCod c) (CCod h) = case coEnds sig g c h of
-    Is2 (TArr _ _ _ a) (TArr _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (nominalUses sig g c h)
+    Is2 (TArr _ _ _ _ a) (TArr _ _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (nominalUses sig g c h)
 nominalUses sig g (CoKindDom (KCoAllDom c)) (CKindDom (KCAllDom h)) = case rcoEnds sig g c h of
-    Is2 (TAll _ (KTy a) _) (TAll _ (KTy b) _) -> mapUses (indexDomain a) (indexDomain b) (reprUses sig g c h)
+    Is2 (TAll _ _ (KTy a) _) (TAll _ _ (KTy b) _) -> mapUses (indexDomain a) (indexDomain b) (reprUses sig g c h)
 nominalUses sig g (CoKindDom (KCoTy c)) (CKindDom (KCTy _ _ h)) = nominalUses sig g c h
 nominalUses _ _ _ _ = Uses Nothing Nothing
 
@@ -93,7 +93,7 @@ reprUses sig g (RCoDom c) (RCDom h) = mapUses (funDomain OrdinaryFun) (funDomain
 reprUses sig g (RCoPiDom c) (RCPiDom h) = mapUses (funDomain RetainedFun) (funDomain RetainedFun) (reprUses sig g c h)
 reprUses sig g (RCoFunDom c) (RCFunDom v1 v2 h) = mapUses (funDomain v1) (funDomain v2) (reprUses sig g c h)
 reprUses sig g (RCoCod c) (RCCod h) = case rcoEnds sig g c h of
-    Is2 (TArr _ _ _ a) (TArr _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (reprUses sig g c h)
+    Is2 (TArr _ _ _ _ a) (TArr _ _ _ _ b) -> mapUses (arrCodomain a) (arrCodomain b) (reprUses sig g c h)
 reprUses _ _ _ _ = Uses Nothing Nothing
 
 -- | Transport each recovered whole-type proof through the actual typed selector.

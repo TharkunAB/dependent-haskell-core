@@ -8,7 +8,7 @@ import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkedRolesOf, coSynth, rcoSynth, synth, wfSig)
 import DHCore.Dep.Prim (PrimTy (..))
-import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
+import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), TermMode (..), Ty (..))
 import DHCore.Dep.Typing (Entry (ECoer, ECoerR), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import DHCoreHost.Prim (bigNatLit, doubleBits, floatBits, intLit, wordLit)
@@ -70,7 +70,7 @@ checkCasts flags = do
         Nothing -> pure ()
     (sig, ty, out) <- translate "sameRep" reflRhs
     case (ty, out) of
-        (Right expected, Right e@(ELam _ _ (ECastR (ELit l) (RCoRefl (TPrim PInt))))) | l == intLit (-7) ->
+        (Right expected, Right e@(ELam _ _ _ (ECastR (ELit l) (RCoRefl (TPrim PInt))))) | l == intLit (-7) ->
             case checkClosed sig e of
                 Just (Checked _ actual (TyLam _ _ (TyCastRPrim TyLit RCRefl) _)) | actual == expected -> pure ()
                 _ -> fail "sameRep: the kernel rejected the checked Int# cast"
@@ -81,7 +81,7 @@ checkCasts flags = do
         boxedId = mkSysLocal (fsLit "boxed") boxed manyDataConTy (exprType boxedRhs)
         leafId = mkSysLocal (fsLit "leaf") top manyDataConTy (exprType reflRhs)
     case importBinds [Core.NonRec boxedId boxedRhs, Core.NonRec leafId reflRhs] of
-        Right (Imported s [Binding _ (Right boxedTy) (Right box@(ELam _ _ (ECon _ _ _ [TagPrim] _ _ [ELit l]))) _, Binding _ (Right expected) (Right leaf) _])
+        Right (Imported s [Binding _ (Right boxedTy) (Right box@(ELam _ _ _ (ECon _ _ _ [TagPrim] _ _ [ELit l]))) _, Binding _ (Right expected) (Right leaf) _])
             | l == intLit (-7)
             , Just (Checked _ actualBox _) <- checkClosed s box
             , actualBox == boxedTy
@@ -101,7 +101,7 @@ checkCasts flags = do
         Nothing -> pure ()
     (bsig, bty, expr) <- translate "forceMagnitude" (rhs forceMagnitude)
     case (bty, expr) of
-        (Right ty0, Right ex@(ELam _ _ (ECaseLit (ELit l) (TPrim PByteArray) [] [] (EVar Zero))))
+        (Right ty0, Right ex@(ELam _ _ _ (ECaseLit (ELit l) (TPrim PByteArray) [] [] (EVar Zero))))
             | l == bigNatLit (fromInteger n), Just (Checked _ t _) <- checkClosed bsig ex, t == ty0 -> pure ()
         _ -> fail ("forceMagnitude: unexpected translation " ++ show (bty, expr))
     reject "negativeMagnitude" "negative BigNat# literal" (rhs (Core.Lit (LitNumber LitNumBigNat (-1))))
@@ -146,12 +146,12 @@ checkCasts flags = do
         fail "floatingLitAlt: expected GHC Core Lint to reject floating-point literal alternatives"
     (fsig, fty, fexpr) <- translate "floatDefault" fDefault
     case (fty, fexpr) of
-        (Right ty0, Right ex@(ELam _ _ (ECaseLit (ELit l) (TPrim PFloat) [] [] (EVar Zero))))
+        (Right ty0, Right ex@(ELam _ _ _ (ECaseLit (ELit l) (TPrim PFloat) [] [] (EVar Zero))))
             | l == floatBits (castFloatToWord32 1.5), Just (Checked _ t _) <- checkClosed fsig ex, t == ty0 -> pure ()
         _ -> fail ("floatDefault: unexpected translation " ++ show (fty, fexpr))
     (dsig, dty, dexpr) <- translate "doubleDefault" dDefault
     case (dty, dexpr) of
-        (Right ty0, Right ex@(ELam _ _ (ECaseLit (ELit l) (TPrim PDouble) [] [] (EVar Zero))))
+        (Right ty0, Right ex@(ELam _ _ _ (ECaseLit (ELit l) (TPrim PDouble) [] [] (EVar Zero))))
             | l == doubleBits (castDoubleToWord64 2.5), Just (Checked _ t _) <- checkClosed dsig ex, t == ty0 -> pure ()
         _ -> fail ("doubleDefault: unexpected translation " ++ show (dty, dexpr))
     reject "floatLitAlt" "floating-point scrutinee with literal alternatives (GHC.Core.Lint, #9238)" fLitAlt

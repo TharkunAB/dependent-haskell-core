@@ -49,6 +49,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     SlotTag (..),
     SubMultCo (..),
+    TermMode (..),
     Ty (..),
     shiftTy (..),
     substParams (..),
@@ -101,10 +102,10 @@ tyToMult (TVar x) = Just (MVar x)
 tyToMult (TMultMul p q) = liftMultMul (tyToMult p) (tyToMult q)
 tyToMult TMatchability = Nothing
 tyToMult TMultiplicity = Nothing
-tyToMult (TArr _ _ _ _) = Nothing
-tyToMult (TAll _ _ _) = Nothing
+tyToMult (TArr _ _ _ _ _) = Nothing
+tyToMult (TAll _ _ _ _) = Nothing
 tyToMult (TExists _ _ _) = Nothing
-tyToMult (TPi _ _ _ _) = Nothing
+tyToMult (TPi _ _ _ _ _) = Nothing
 tyToMult (TCoArr _ _ _) = Nothing
 tyToMult (TCoArrR _ _ _) = Nothing
 tyToMult (TCon _) = Nothing
@@ -165,19 +166,19 @@ tyToMultAt _ _ = Nothing
 -- | Syntactic left endpoint of a 'SubMultCo'.
 subMultCoLhs :: SubMultCo -> Ty
 subMultCoLhs (SMCoRefl t) = t
-subMultCoLhs (SMCoOne mf _ a b) = TArr mf TMultOne a b
-subMultCoLhs (SMCoArr mf mp sc1 sc2) = TArr mf mp (subMultCoRhs sc1) (subMultCoLhs sc2)
-subMultCoLhs (SMCoAll mf k sc) = TAll mf k (subMultCoLhs sc)
-subMultCoLhs (SMCoPi vis mp a sc) = TPi vis mp a (subMultCoLhs sc)
+subMultCoLhs (SMCoOne tm mf _ a b) = TArr tm mf TMultOne a b
+subMultCoLhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (subMultCoRhs sc1) (subMultCoLhs sc2)
+subMultCoLhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoLhs sc)
+subMultCoLhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoLhs sc)
 subMultCoLhs (SMCoTrans sc1 _) = subMultCoLhs sc1
 
 -- | Syntactic right endpoint of a 'SubMultCo'.
 subMultCoRhs :: SubMultCo -> Ty
 subMultCoRhs (SMCoRefl t) = t
-subMultCoRhs (SMCoOne mf w a b) = TArr mf w a b
-subMultCoRhs (SMCoArr mf mp sc1 sc2) = TArr mf mp (subMultCoLhs sc1) (subMultCoRhs sc2)
-subMultCoRhs (SMCoAll mf k sc) = TAll mf k (subMultCoRhs sc)
-subMultCoRhs (SMCoPi vis mp a sc) = TPi vis mp a (subMultCoRhs sc)
+subMultCoRhs (SMCoOne tm mf w a b) = TArr tm mf w a b
+subMultCoRhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (subMultCoLhs sc1) (subMultCoRhs sc2)
+subMultCoRhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoRhs sc)
+subMultCoRhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoRhs sc)
 subMultCoRhs (SMCoTrans _ sc2) = subMultCoRhs sc2
 
 -- ---------------------------------------------------------------------------
@@ -207,21 +208,21 @@ eraseMultTy fuel sig depth t = case t of
     TCApp _ _ -> Just LBase
     TPro _ _ _ _ -> Just LBase
     TTm _ -> Just LBase
-    TArr _ mp a b -> case tyToMultAt depth mp of
+    TArr _ _ mp a b -> case tyToMultAt depth mp of
         Just m -> case eraseMultTy fuel sig depth a of
             Just la -> case eraseMultTy fuel sig depth b of
                 Just lb -> Just (LArr m la lb)
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
-    TPi _ mp a b -> case tyToMultAt depth mp of
+    TPi _ _ mp a b -> case tyToMultAt depth mp of
         Just m -> case eraseMultTy fuel sig depth a of
             Just la -> case eraseMultTy fuel sig (Succ depth) b of
                 Just lb -> Just (LArr m la lb)
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
-    TAll _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
+    TAll _ _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
         Just lb -> Just (LAll lb)
         Nothing -> Nothing
     TExists _ _ b -> case eraseMultTy fuel sig (Succ depth) b of
@@ -315,7 +316,7 @@ checkSubLTy ::
 checkSubLTy _ _ _ (SMCoRefl _) a b = case eqLTy a b of
     Just Refl -> Just SLTCRefl
     Nothing -> Nothing
-checkSubLTy _ _ depth (SMCoOne _ wTy _ _) a b = case a of
+checkSubLTy _ _ depth (SMCoOne _ _ wTy _ _) a b = case a of
     LArr MOne a1 b1 -> case b of
         LArr w a2 b2 -> case tyToMultAt depth wTy of
             Just w' -> case eqMult w w' of
@@ -328,7 +329,7 @@ checkSubLTy _ _ depth (SMCoOne _ wTy _ _) a b = case a of
             Nothing -> Nothing
         _ -> Nothing
     _ -> Nothing
-checkSubLTy fuel sig depth (SMCoArr _ mpTy sc1 sc2) a b = case a of
+checkSubLTy fuel sig depth (SMCoArr _ _ mpTy sc1 sc2) a b = case a of
     LArr m1 a1 b1 -> case b of
         LArr m2 a2 b2 -> case tyToMultAt depth mpTy of
             Just m' -> case eqMult m1 m2 of
@@ -343,14 +344,14 @@ checkSubLTy fuel sig depth (SMCoArr _ mpTy sc1 sc2) a b = case a of
             Nothing -> Nothing
         _ -> Nothing
     _ -> Nothing
-checkSubLTy fuel sig depth (SMCoAll _ _ sc) a b = case a of
+checkSubLTy fuel sig depth (SMCoAll _ _ _ sc) a b = case a of
     LAll b1 -> case b of
         LAll b2 -> case checkSubLTy fuel sig (Succ depth) sc b1 b2 of
             Just s -> Just (SLTCAll s)
             Nothing -> Nothing
         _ -> Nothing
     _ -> Nothing
-checkSubLTy fuel sig depth (SMCoPi _ mpTy _ sc) a b = case a of
+checkSubLTy fuel sig depth (SMCoPi _ _ mpTy _ sc) a b = case a of
     LArr m1 a1 b1 -> case b of
         LArr m2 a2 b2 -> case tyToMultAt depth mpTy of
             Just m' -> case eqMult m1 m2 of
@@ -674,7 +675,7 @@ checkLinearExpr fuel sig depth lsig env e a = case e of
     ELit _ -> case a of
         LBase -> Just (CheckedUsage (zeroCtx env) (ULit (Is env)))
         _ -> Nothing
-    ELam mp _ b -> case a of
+    ELam _ mp _ b -> case a of
         LArr pm dom r -> case tyToMultAt depth mp of
             Just mp' -> case eqMult pm mp' of
                 Just Refl -> case checkLinearExpr fuel sig (Succ depth) lsig (LETerm dom : env) b r of
@@ -685,7 +686,7 @@ checkLinearExpr fuel sig depth lsig env e a = case e of
                 Nothing -> Nothing
             Nothing -> Nothing
         _ -> Nothing
-    ELamR _ mp _ b -> case a of
+    ELamR _ _ mp _ b -> case a of
         LArr pm dom r -> case tyToMultAt depth mp of
             Just mp' -> case eqMult pm mp' of
                 Just Refl -> case checkLinearExpr fuel sig (Succ depth) lsig (LETerm dom : env) b r of
@@ -703,7 +704,7 @@ checkLinearExpr fuel sig depth lsig env e a = case e of
                 Nothing -> Nothing
             Nothing -> Nothing
         _ -> Nothing
-    ETLam _ b -> case a of
+    ETLam _ _ b -> case a of
         LAll r -> case checkLinearExpr fuel sig (Succ depth) lsig (LEIrrel : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 UZero of
                 Just sub -> Just (CheckedUsage db (UTLam d sub))

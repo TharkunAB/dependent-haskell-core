@@ -181,6 +181,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     lowerTy (..),
     revTys (..),
@@ -346,15 +347,15 @@ data ClosedSuperoptResult sig e ty where
 -- ---------------------------------------------------------------------------
 
 retFunSameKept ::
-    forall mp a b mp' a' b' r.
-    RetFunView Required mp a b (TPi Required mp' a' b') ->
+    forall tm mp a b mp' a' b' r.
+    RetFunView tm Required mp a b (TPi tm Required mp' a' b') ->
     (mp :~: mp' -> a :~: a' -> b :~: b' -> r) ->
     r
 retFunSameKept KeptRetained k = k Refl Refl Refl
 
 retFunSameUnused ::
-    forall mp a b mp' a' b' r.
-    RetFunView Required mp a b (TArr (TTm (EMatch Unmatchable)) mp' a' b') ->
+    forall tm mp a b mp' a' b' r.
+    RetFunView tm Required mp a b (TArr tm (TTm (EMatch Unmatchable)) mp' a' b') ->
     (mp :~: mp' -> a :~: a' -> FreshTy Zero b -> lowerTy b :~: b' -> r) ->
     r
 retFunSameUnused (RequiredUnused fr) k = k Refl Refl fr Refl
@@ -378,9 +379,9 @@ pruneDeadAlt sig g alt slots pis env r ap d = case ap of
     ApartEqSkipEx rest -> case slots of
         SEx _ : restSlots -> case d of
             TyTLam wk kb db -> case alt of
-                ETLam k body ->
+                ETLam tm k body ->
                     case pruneDeadAlt sig (EType k : g) body restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) rest db of
-                        MkSuperoptCore body' db' -> MkSuperoptCore (ETLam k body') (TyTLam wk kb db')
+                        MkSuperoptCore body' db' -> MkSuperoptCore (ETLam tm k body') (TyTLam wk kb db')
             _ -> MkSuperoptCore alt d
     ApartEqSkipEq rest -> case slots of
         SEq (MkEqn _ _) : restSlots -> case d of
@@ -404,60 +405,60 @@ pruneDeadAlt sig g alt slots pis env r ap d = case ap of
              in case pis of
                     altPi : restPis ->
                         let bodyTy = galtTy restSlots restPis env' (shiftTy Zero r)
-                         in case retFunView Required altPi argTy bodyTy of
+                         in case retFunView ModeP Required altPi argTy bodyTy of
                                 KeptRetained -> case d of
                                     TyLamR kmp ka kb db -> case alt of
-                                        ELamR Required mp a body -> case typeOfD sig (ERet a : g) body db of
-                                            Is bTy -> retFunSameKept (retFunView Required mp a bTy) $ \Refl Refl Refl ->
+                                        ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
+                                            Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
                                                 case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
-                                                    MkSuperoptCore body' db' -> MkSuperoptCore (ELamR Required mp a body') (TyLamR kmp ka kb db')
+                                                    MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
                                 RequiredUnused frSlots -> case d of
                                     TyLam kmp ka db frB -> case alt of
-                                        ELam mp a body -> case typeOfD sig (ETerm a : g) body db of
+                                        ELam ModeP mp a body -> case typeOfD sig (ETerm a : g) body db of
                                             Is bTy -> case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyTy frSlots of
                                                     Refl ->
                                                         case pruneDeadAlt sig (ETerm a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
-                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam mp a body') (TyLam kmp ka db' frSlots)
+                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp ka db' frSlots)
                                     TyLamR kmp ka kb db -> case alt of
-                                        ELamR Required mp a body -> case typeOfD sig (ERet a : g) body db of
-                                            Is bTy -> retFunSameUnused (retFunView Required mp a bTy) $ \Refl Refl frB Refl ->
+                                        ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
+                                            Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                                 case lowerFresh bTy frB of
                                                     Refl -> case lowerFresh bodyTy frSlots of
                                                         Refl ->
                                                             case pruneDeadAlt sig (ERet a : g) body restSlots restPis env' (shiftTy Zero r) rest db of
-                                                                MkSuperoptCore body' db' -> MkSuperoptCore (ELamR Required mp a body') (TyLamR kmp ka kb db')
+                                                                MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
                     [] ->
                         let bodyTy = galtTy restSlots [] env' (shiftTy Zero r)
-                         in case retFunView Required TMultMany argTy bodyTy of
+                         in case retFunView ModeP Required TMultMany argTy bodyTy of
                                 KeptRetained -> case d of
                                     TyLamR kmp ka kb db -> case alt of
-                                        ELamR Required mp a body -> case typeOfD sig (ERet a : g) body db of
-                                            Is bTy -> retFunSameKept (retFunView Required mp a bTy) $ \Refl Refl Refl ->
+                                        ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
+                                            Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
                                                 case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero r) rest db of
-                                                    MkSuperoptCore body' db' -> MkSuperoptCore (ELamR Required mp a body') (TyLamR kmp ka kb db')
+                                                    MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
                                 RequiredUnused frSlots -> case d of
                                     TyLam kmp ka db frB -> case alt of
-                                        ELam mp a body -> case typeOfD sig (ETerm a : g) body db of
+                                        ELam ModeP mp a body -> case typeOfD sig (ETerm a : g) body db of
                                             Is bTy -> case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyTy frSlots of
                                                     Refl ->
                                                         case pruneDeadAlt sig (ETerm a : g) body restSlots [] env' (shiftTy Zero r) rest db of
-                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam mp a body') (TyLam kmp ka db' frSlots)
+                                                            MkSuperoptCore body' db' -> MkSuperoptCore (ELam ModeP mp a body') (TyLam kmp ka db' frSlots)
                                     TyLamR kmp ka kb db -> case alt of
-                                        ELamR Required mp a body -> case typeOfD sig (ERet a : g) body db of
-                                            Is bTy -> retFunSameUnused (retFunView Required mp a bTy) $ \Refl Refl frB Refl ->
+                                        ELamR ModeP Required mp a body -> case typeOfD sig (ERet a : g) body db of
+                                            Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                                 case lowerFresh bTy frB of
                                                     Refl -> case lowerFresh bodyTy frSlots of
                                                         Refl ->
                                                             case pruneDeadAlt sig (ERet a : g) body restSlots [] env' (shiftTy Zero r) rest db of
-                                                                MkSuperoptCore body' db' -> MkSuperoptCore (ELamR Required mp a body') (TyLamR kmp ka kb db')
+                                                                MkSuperoptCore body' db' -> MkSuperoptCore (ELamR ModeP Required mp a body') (TyLamR kmp ka kb db')
                                         _ -> MkSuperoptCore alt d
                                     _ -> MkSuperoptCore alt d
 
@@ -883,11 +884,11 @@ collectBranchTargets _ _ = Nothing
 
 peelSlots :: List Slot -> Expr -> Maybe Expr
 peelSlots [] e = Just e
-peelSlots (SEx _ : slots) (ETLam _ b) = peelSlots slots b
+peelSlots (SEx _ : slots) (ETLam _ _ b) = peelSlots slots b
 peelSlots (SEq _ : slots) (ECoLam _ _ b) = peelSlots slots b
 peelSlots (SEqR _ : slots) (ECoLamR _ _ b) = peelSlots slots b
-peelSlots (SField _ _ : slots) (ELam _ _ b) = peelSlots slots b
-peelSlots (SField _ _ : slots) (ELamR _ _ _ b) = peelSlots slots b
+peelSlots (SField _ _ : slots) (ELam _ _ _ b) = peelSlots slots b
+peelSlots (SField _ _ : slots) (ELamR _ _ _ _ b) = peelSlots slots b
 peelSlots _ _ = Nothing
 
 -- | Guardrail #4: reject fusion if any non-trivial outer branch would be duplicated.
@@ -927,13 +928,13 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
              in case specKnownCase sig g ws wrapped (TyCase kqOut dAlt ldOut kaOut (LiftedResult kRet) outAltsOk) of
                     MkSuperoptCore b' db' -> Just (MkFusedAlt b' db' kRet)
     SEx _ : restSlots -> case alt of
-        ETLam k b -> case dAlt of
+        ETLam ModeP k b -> case dAlt of
             TyTLam wk _ db ->
                 let g' = EType k : g
                  in case shiftTConApp Zero dOut tsOut of
                         Refl -> case consVal sig ldOut of
                             Is csOut -> case fuseOneAlt sig g' ws b restSlots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ETLam k b') (TyTLam wk kb' db') (KAll (KTm TyMatch Refl) wk kb'))
+                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ETLam ModeP k b') (TyTLam wk kb' db') (KAll (KTm TyMatch Refl) wk kb'))
                                 Nothing -> Nothing
         _ -> Nothing
     SField _ f : restSlots ->
@@ -943,19 +944,19 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                 altPi : restPis ->
                     let bodyInTy = galtTy restSlots restPis env' (shiftTy Zero (tConApp dOut tsOut))
                         bodyOutTy = galtTy restSlots restPis env' (shiftTy Zero rOut)
-                     in case retFunView Required altPi argTy bodyInTy of
+                     in case retFunView ModeP Required altPi argTy bodyInTy of
                             KeptRetained -> case alt of
-                                ELamR Required mp a b -> case dAlt of
+                                ELamR ModeP Required mp a b -> case dAlt of
                                     TyLamR kmp ka _ db -> case typeOfD sig (ERet a : g) b db of
-                                        Is bTy -> retFunSameKept (retFunView Required mp a bTy) $ \Refl Refl Refl ->
+                                        Is bTy -> retFunSameKept (retFunView ModeP Required mp a bTy) $ \Refl Refl Refl ->
                                             case shiftTConApp Zero dOut tsOut of
                                                 Refl -> case consVal sig ldOut of
                                                     Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                        Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g Required mp a bodyOutTy kmp ka kb'))
+                                                        Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
                                                         Nothing -> Nothing
                                 _ -> Nothing
                             RequiredUnused frSlots -> case alt of
-                                ELam mp a b -> case dAlt of
+                                ELam ModeP mp a b -> case dAlt of
                                     TyLam kmp ka db frB -> case typeOfD sig (ETerm a : g) b db of
                                         Is bTy -> case lowerFresh bTy frB of
                                             Refl -> case lowerFresh bodyInTy frSlots of
@@ -964,20 +965,20 @@ fuseOneAlt sig g ws alt slots pis env qOut dOut ksOut tsOut rOut outAlts dAlt kq
                                                      in case shiftTConApp Zero dOut tsOut of
                                                             Refl -> case consVal sig ldOut of
                                                                 Is csOut -> case fuseOneAlt sig g' ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                                    Just (MkFusedAlt b' db' kb') -> case retFunView Required mp a bodyOutTy of
+                                                                    Just (MkFusedAlt b' db' kb') -> case retFunView ModeP Required mp a bodyOutTy of
                                                                         RequiredUnused frOut ->
-                                                                            Just (MkFusedAlt (ELam mp a b') (TyLam kmp ka db' frOut) (lambdaResult sig g mp a bodyOutTy kmp ka frOut (LiftedResult kb')))
+                                                                            Just (MkFusedAlt (ELam ModeP mp a b') (TyLam kmp ka db' frOut) (lambdaResult sig g ModeP mp a bodyOutTy kmp ka frOut (LiftedResult kb')))
                                                                         KeptRetained -> Nothing
                                                                     Nothing -> Nothing
-                                ELamR Required mp a b -> case dAlt of
+                                ELamR ModeP Required mp a b -> case dAlt of
                                     TyLamR kmp ka _ db -> case typeOfD sig (ERet a : g) b db of
-                                        Is bTy -> retFunSameUnused (retFunView Required mp a bTy) $ \Refl Refl frB Refl ->
+                                        Is bTy -> retFunSameUnused (retFunView ModeP Required mp a bTy) $ \Refl Refl frB Refl ->
                                             case lowerFresh bTy frB of
                                                 Refl -> case lowerFresh bodyInTy frSlots of
                                                     Refl -> case shiftTConApp Zero dOut tsOut of
                                                         Refl -> case consVal sig ldOut of
                                                             Is csOut -> case fuseOneAlt sig (ERet a : g) ws b restSlots restPis env' (shiftTy Zero qOut) dOut ksOut (shiftTys Zero tsOut) (shiftTy Zero rOut) (shiftEs Zero outAlts) db (kindWk sig Zero g qOut InsZ kqOut) ldOut (kargsWk1 sig Zero g tsOut ksOut [] InsZ kaOut) (kindWk sig Zero g rOut InsZ kRet) (altsWk1 sig Zero g qOut outAlts csOut tsOut rOut InsZ outAltsOk) of
-                                                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g Required mp a bodyOutTy kmp ka kb'))
+                                                                Just (MkFusedAlt b' db' kb') -> Just (MkFusedAlt (ELamR ModeP Required mp a b') (TyLamR kmp ka kb' db') (retainedResult sig g ModeP Required mp a bodyOutTy kmp ka kb'))
                                                                 Nothing -> Nothing
                                 _ -> Nothing
                 [] -> Nothing
@@ -1371,15 +1372,15 @@ superoptCoreWithOpts ::
     HasType sig g e ty ->
     SuperoptCoreResult sig g e ty
 superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
-    ELam mp a body -> case d of
+    ELam tm mp a body -> case d of
         TyLam kmp ka db fr -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ELam mp a body') (TyLam kmp ka db' fr)
-    ELamR vis mp a body -> case d of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ELam tm mp a body') (TyLam kmp ka db' fr)
+    ELamR tm vis mp a body -> case d of
         TyLamR kmp ka kb db -> case superoptCoreWithOpts usePhantom sig (ERet a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ELamR vis mp a body') (TyLamR kmp ka kb db')
-    ETLam k body -> case d of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ELamR tm vis mp a body') (TyLamR kmp ka kb db')
+    ETLam tm k body -> case d of
         TyTLam wk kb db -> case superoptCoreWithOpts usePhantom sig (EType k : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ETLam k body') (TyTLam wk kb db')
+            MkSuperoptCore body' db' -> MkSuperoptCore (ETLam tm k body') (TyTLam wk kb db')
     ECoLam l r body -> case d of
         TyCoLam kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoer l r : g) rt ws rs body db of
             MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l r body') (TyCoLam kl krt kb db')

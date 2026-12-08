@@ -173,10 +173,10 @@ noTopETy (EMatch _) = True
 noTopETy EMultOne = True
 noTopETy EMultMany = True
 noTopETy (EMultMul _ _) = True
-noTopETy (ELam _ _ _) = True
-noTopETy (ELamR _ _ _ _) = True
+noTopETy (ELam _ _ _ _) = True
+noTopETy (ELamR _ _ _ _ _) = True
 noTopETy (EApp _ _) = True
-noTopETy (ETLam _ _) = True
+noTopETy (ETLam _ _ _) = True
 noTopETy (ETApp _ _) = True
 noTopETy (ECoLam _ _ _) = True
 noTopETy (ECoLamR _ _ _) = True
@@ -211,10 +211,10 @@ checkNoTopETy (EMatch _) = Just Refl
 checkNoTopETy EMultOne = Just Refl
 checkNoTopETy EMultMany = Just Refl
 checkNoTopETy (EMultMul _ _) = Just Refl
-checkNoTopETy (ELam _ _ _) = Just Refl
-checkNoTopETy (ELamR _ _ _ _) = Just Refl
+checkNoTopETy (ELam _ _ _ _) = Just Refl
+checkNoTopETy (ELamR _ _ _ _ _) = Just Refl
 checkNoTopETy (EApp _ _) = Just Refl
-checkNoTopETy (ETLam _ _) = Just Refl
+checkNoTopETy (ETLam _ _ _) = Just Refl
 checkNoTopETy (ETApp _ _) = Just Refl
 checkNoTopETy (ECoLam _ _ _) = Just Refl
 checkNoTopETy (ECoLamR _ _ _) = Just Refl
@@ -249,10 +249,10 @@ noTopETyShift _ (EMatch _) _ = Refl
 noTopETyShift _ EMultOne _ = Refl
 noTopETyShift _ EMultMany _ = Refl
 noTopETyShift _ (EMultMul _ _) _ = Refl
-noTopETyShift _ (ELam _ _ _) _ = Refl
-noTopETyShift _ (ELamR _ _ _ _) _ = Refl
+noTopETyShift _ (ELam _ _ _ _) _ = Refl
+noTopETyShift _ (ELamR _ _ _ _ _) _ = Refl
 noTopETyShift _ (EApp _ _) _ = Refl
-noTopETyShift _ (ETLam _ _) _ = Refl
+noTopETyShift _ (ETLam _ _ _) _ = Refl
 noTopETyShift _ (ETApp _ _) _ = Refl
 noTopETyShift _ (ECoLam _ _ _) _ = Refl
 noTopETyShift _ (ECoLamR _ _ _) _ = Refl
@@ -296,17 +296,17 @@ data DeclBoundTy bound t where
         DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TArr mf mp a b)
+        DeclBoundTy bound (TArr tm mf mp a b)
     DBPi ::
         DeclBoundTy bound mp ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TPi vis mp a b)
+        DeclBoundTy bound (TPi tm vis mp a b)
     DBAllIdx ::
         DeclBoundTy bound mf ->
         DeclBoundTy bound a ->
         DeclBoundTy bound b ->
-        DeclBoundTy bound (TAll mf (KTy a) b)
+        DeclBoundTy bound (TAll tm mf (KTy a) b)
     DBCoArr ::
         DeclBoundTy bound t1 ->
         DeclBoundTy bound t2 ->
@@ -375,7 +375,7 @@ checkDeclBoundTy bound (TMultMul p q) = case checkDeclBoundTy bound p of
         Nothing -> Nothing
         Just dq -> Just (DBMultMul dp dq)
 checkDeclBoundTy _ (TPrim _) = Just DBPrim
-checkDeclBoundTy bound (TArr mf mp a b) = case checkDeclBoundTy bound mf of
+checkDeclBoundTy bound (TArr _ mf mp a b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound mp of
         Nothing -> Nothing
@@ -384,24 +384,24 @@ checkDeclBoundTy bound (TArr mf mp a b) = case checkDeclBoundTy bound mf of
             Just da -> case checkDeclBoundTy bound b of
                 Nothing -> Nothing
                 Just db -> Just (DBArr dmf dmp da db)
-checkDeclBoundTy bound (TPi _ mp a b) = case checkDeclBoundTy bound mp of
+checkDeclBoundTy bound (TPi _ _ mp a b) = case checkDeclBoundTy bound mp of
     Nothing -> Nothing
     Just dmp -> case checkDeclBoundTy bound a of
         Nothing -> Nothing
         Just da -> case checkDeclBoundTy bound b of
             Nothing -> Nothing
             Just db -> Just (DBPi dmp da db)
-checkDeclBoundTy bound (TAll mf (KTy a) b) = case checkDeclBoundTy bound mf of
+checkDeclBoundTy bound (TAll _ mf (KTy a) b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound a of
         Nothing -> Nothing
         Just da -> case checkDeclBoundTy bound b of
             Nothing -> Nothing
             Just db -> Just (DBAllIdx dmf da db)
-checkDeclBoundTy _ (TAll _ KType _) = Nothing
-checkDeclBoundTy _ (TAll _ (KUnboxed _) _) = Nothing
-checkDeclBoundTy _ (TAll _ (KFun _ _ _) _) = Nothing
-checkDeclBoundTy _ (TAll _ (KCoFun _ _ _) _) = Nothing
+checkDeclBoundTy _ (TAll _ _ KType _) = Nothing
+checkDeclBoundTy _ (TAll _ _ (KUnboxed _) _) = Nothing
+checkDeclBoundTy _ (TAll _ _ (KFun _ _ _) _) = Nothing
+checkDeclBoundTy _ (TAll _ _ (KCoFun _ _ _) _) = Nothing
 checkDeclBoundTy bound (TCoArr t1 t2 b) = case checkDeclBoundTy bound t1 of
     Nothing -> Nothing
     Just d1 -> case checkDeclBoundTy bound t2 of
@@ -499,17 +499,17 @@ data StrictPosTy d ks penv t where
         DeclBoundTy d mp ->
         DeclBoundTy d a ->
         StrictPosTy d ks penv b ->
-        StrictPosTy d ks penv (TArr mf mp a b)
+        StrictPosTy d ks penv (TArr tm mf mp a b)
     SPPi ::
         DeclBoundTy d mp ->
         DeclBoundTy d a ->
         StrictPosTy d ks (Nothing : penv) b ->
-        StrictPosTy d ks penv (TPi vis mp a b)
+        StrictPosTy d ks penv (TPi tm vis mp a b)
     SPAllIdx ::
         DeclBoundTy d mf ->
         DeclBoundTy d a ->
         StrictPosTy d ks (Nothing : penv) b ->
-        StrictPosTy d ks penv (TAll mf (KTy a) b)
+        StrictPosTy d ks penv (TAll tm mf (KTy a) b)
     SPCoArr ::
         DeclBoundTy d t1 ->
         DeclBoundTy d t2 ->
@@ -653,7 +653,7 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
     Nothing -> case checkSelfSpine d ks penv t (tConSpine t) Refl of
         Just sp -> Just sp
         Nothing -> case t of
-            TArr mf mp a b -> case checkDeclBoundTy d mf of
+            TArr _ mf mp a b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
                 Just dmf -> case checkDeclBoundTy d mp of
                     Nothing -> Nothing
@@ -662,14 +662,14 @@ checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
                         Just da -> case checkStrictPosTy d ks penv b of
                             Nothing -> Nothing
                             Just spb -> Just (SPArr dmf dmp da spb)
-            TPi _ mp a b -> case checkDeclBoundTy d mp of
+            TPi _ _ mp a b -> case checkDeclBoundTy d mp of
                 Nothing -> Nothing
                 Just dmp -> case checkDeclBoundTy d a of
                     Nothing -> Nothing
                     Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
                         Nothing -> Nothing
                         Just spb -> Just (SPPi dmp da spb)
-            TAll mf (KTy a) b -> case checkDeclBoundTy d mf of
+            TAll _ mf (KTy a) b -> case checkDeclBoundTy d mf of
                 Nothing -> Nothing
                 Just dmf -> case checkDeclBoundTy d a of
                     Nothing -> Nothing

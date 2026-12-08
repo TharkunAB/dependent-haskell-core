@@ -743,7 +743,7 @@ witnessKind ::
     WitnessKind sig k w
 witnessKind _ _ _ _ (EPack _ w _) _ (TyPack _ kw _) (BareWitness _) = WitnessKind (Is w) kw
 witnessKind sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
-    let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
+    let marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
      in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt dc of
             (kw, _) -> WitnessKind (Is (adjustPackWitness k w marker)) kw
 

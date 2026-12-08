@@ -13,6 +13,7 @@ module DHCore.Dep.Eq (
     eqKind,
     eqMatchFlag (..),
     eqRetVis (..),
+    eqTermMode (..),
     eqTags,
     eqTy,
     eqTys,
@@ -35,6 +36,7 @@ import DHCore.Dep.Syntax.Desc (
     eqRetVis (..),
     eqSynTag,
     eqTags (..),
+    eqTermMode (..),
     toDescCo (..),
     toDescCoInj,
     toDescCos (..),
@@ -119,11 +121,13 @@ eqTy (TApp f1 a1) (TApp f2 a2) = case eqTy f1 f2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TArr m1 p1 a1 b1) (TArr m2 p2 a2 b2) = case eqTy m1 m2 of
-    Just Refl -> case eqTy p1 p2 of
-        Just Refl -> case eqTy a1 a2 of
-            Just Refl -> case eqTy b1 b2 of
-                Just Refl -> Just Refl
+eqTy (TArr tm1 m1 p1 a1 b1) (TArr tm2 m2 p2 a2 b2) = case eqTermMode tm1 tm2 of
+    Just Refl -> case eqTy m1 m2 of
+        Just Refl -> case eqTy p1 p2 of
+            Just Refl -> case eqTy a1 a2 of
+                Just Refl -> case eqTy b1 b2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
@@ -137,10 +141,12 @@ eqTy (TMultMul p1 q1) (TMultMul p2 q2) = case eqTy p1 p2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TAll m1 k1 b1) (TAll m2 k2 b2) = case eqTy m1 m2 of
-    Just Refl -> case eqKind k1 k2 of
-        Just Refl -> case eqTy b1 b2 of
-            Just Refl -> Just Refl
+eqTy (TAll tm1 m1 k1 b1) (TAll tm2 m2 k2 b2) = case eqTermMode tm1 tm2 of
+    Just Refl -> case eqTy m1 m2 of
+        Just Refl -> case eqKind k1 k2 of
+            Just Refl -> case eqTy b1 b2 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -151,11 +157,13 @@ eqTy (TExists f1 k1 b1) (TExists f2 k2 b2) = case eqExistsFlag f1 f2 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TPi v1 p1 a1 b1) (TPi v2 p2 a2 b2) = case eqRetVis v1 v2 of
-    Just Refl -> case eqTy p1 p2 of
-        Just Refl -> case eqTy a1 a2 of
-            Just Refl -> case eqTy b1 b2 of
-                Just Refl -> Just Refl
+eqTy (TPi tm1 v1 p1 a1 b1) (TPi tm2 v2 p2 a2 b2) = case eqTermMode tm1 tm2 of
+    Just Refl -> case eqRetVis v1 v2 of
+        Just Refl -> case eqTy p1 p2 of
+            Just Refl -> case eqTy a1 a2 of
+                Just Refl -> case eqTy b1 b2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
@@ -276,18 +284,22 @@ eqE (EMultMul p1 q1) (EMultMul p2 q2) = case eqE p1 p2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ELam p1 a1 b1) (ELam p2 a2 b2) = case eqTy p1 p2 of
-    Just Refl -> case eqTy a1 a2 of
-        Just Refl -> case eqE b1 b2 of
-            Just Refl -> Just Refl
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-eqE (ELamR v1 p1 a1 b1) (ELamR v2 p2 a2 b2) = case eqRetVis v1 v2 of
+eqE (ELam tm1 p1 a1 b1) (ELam tm2 p2 a2 b2) = case eqTermMode tm1 tm2 of
     Just Refl -> case eqTy p1 p2 of
         Just Refl -> case eqTy a1 a2 of
             Just Refl -> case eqE b1 b2 of
                 Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ELamR tm1 v1 p1 a1 b1) (ELamR tm2 v2 p2 a2 b2) = case eqTermMode tm1 tm2 of
+    Just Refl -> case eqRetVis v1 v2 of
+        Just Refl -> case eqTy p1 p2 of
+            Just Refl -> case eqTy a1 a2 of
+                Just Refl -> case eqE b1 b2 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
@@ -297,9 +309,11 @@ eqE (EApp f1 x1) (EApp f2 x2) = case eqE f1 f2 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ETLam k1 b1) (ETLam k2 b2) = case eqKind k1 k2 of
-    Just Refl -> case eqE b1 b2 of
-        Just Refl -> Just Refl
+eqE (ETLam tm1 k1 b1) (ETLam tm2 k2 b2) = case eqTermMode tm1 tm2 of
+    Just Refl -> case eqKind k1 k2 of
+        Just Refl -> case eqE b1 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqE (ETApp f1 t1) (ETApp f2 t2) = case eqE f1 f2 of

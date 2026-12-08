@@ -5,7 +5,7 @@
 -- A representational coercion cannot use 'RCoArgsRep' at a nominal ('RNom') parameter.
 module NegDepBadRole where
 
-import DHCore.Dep.Syntax (RArg (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (RArg (..), RCo (..), TermMode (..), Ty (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 

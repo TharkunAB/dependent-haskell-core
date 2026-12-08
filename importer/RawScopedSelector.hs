@@ -40,7 +40,7 @@ main = do
         Imported sig bindings <- either fail pure (importBindsFor platform emptyExtEnv groups)
         forM_ ["directSelector", "composedSelector"] $ \name -> do
             case find ((== name) . bindingName) bindings of
-                Just (Binding _ (Right (TArr _ _ b@(TCon tag) (TArr _ _ hidden result))) (Right f) _) | b == result -> do
+                Just (Binding _ (Right (TArr _ _ _ b@(TCon tag) (TArr _ _ _ hidden result))) (Right f) _) | b == result -> do
                     forM_ (selectorTests sig b hidden) $ \(label, passed) -> unless passed (fail label)
                     forM_ [Zero, Succ Zero] $ \i -> do
                         let input = ECon tag i [] [] [] [] []

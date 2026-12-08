@@ -19,7 +19,7 @@ import GHC.List (List)
 
 -- | Test the result-producing subterm for an internal observed cast.
 sourceResultForm :: Expr -> Bool
-sourceResultForm (ELam _ _ e) = sourceResultForm e
+sourceResultForm (ELam _ _ _ e) = sourceResultForm e
 sourceResultForm (EApp f _) = sourceResultForm f
 sourceResultForm (ETApp f _) = sourceResultForm f
 sourceResultForm (EUnpack _ _ _ _ body) = sourceResultForm body
@@ -45,14 +45,14 @@ sourceRuntime _ _ EMultOne _ _ TyMultOne = LiftedResult KMultiplicity
 sourceRuntime _ _ EMultMany _ _ TyMultMany = LiftedResult KMultiplicity
 sourceRuntime _ _ (EMultMul _ _) _ _ (TyMultMul _ _) = LiftedResult KMultiplicity
 sourceRuntime _ _ (ELit _) _ _ TyLit = PrimitiveResult
-sourceRuntime sig g (ELam mp a e) wg ok (TyLam kpi ka de fresh) = case typeOfD sig (ETerm a : g) e de of
-    Is b -> LiftedResult (lambdaResult sig g mp a b kpi ka fresh (sourceRuntime sig (ETerm a : g) e (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok de))
-sourceRuntime sig g (ELamR vis mp a e) _ _ (TyLamR kpi ka kb de) = case typeOfD sig (ERet a : g) e de of
-    Is b -> LiftedResult (retainedResult sig g vis mp a b kpi ka kb)
+sourceRuntime sig g (ELam tm mp a e) wg ok (TyLam kpi ka de fresh) = case typeOfD sig (ETerm a : g) e de of
+    Is b -> LiftedResult (lambdaResult sig g tm mp a b kpi ka fresh (sourceRuntime sig (ETerm a : g) e (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok de))
+sourceRuntime sig g (ELamR tm vis mp a e) _ _ (TyLamR kpi ka kb de) = case typeOfD sig (ERet a : g) e de of
+    Is b -> LiftedResult (retainedResult sig g tm vis mp a b kpi ka kb)
 sourceRuntime sig g (EApp f _) wg ok (TyApp df _) = appResult (sourceRuntime sig g f wg ok df)
 sourceRuntime sig g (EApp f e) wg ok (TyAppR df de) = case piParts (typeOfD sig g f df) of
     PiParts _ _ a b -> LiftedResult (appRetResult sig g a b e de (sourceRuntime sig g f wg ok df))
-sourceRuntime _ _ (ETLam _ _) _ _ (TyTLam wk kb _) = LiftedResult (KAll (KTm TyMatch Refl) wk kb)
+sourceRuntime _ _ (ETLam _ _ _) _ _ (TyTLam wk kb _) = LiftedResult (KAll (KTm TyMatch Refl) wk kb)
 sourceRuntime sig g (ETApp e t) wg ok (TyTApp de kt) = case allParts (typeOfD sig g e de) of
     AllParts _ k b -> LiftedResult (appTypeResult sig g k b t kt (sourceRuntime sig g e wg ok de))
 sourceRuntime _ _ (ECoLam _ _ _) _ _ (TyCoLam k1 k2 kb _) = LiftedResult (KCoArr k1 k2 kb)

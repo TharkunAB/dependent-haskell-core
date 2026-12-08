@@ -91,6 +91,7 @@ import DHCore.Dep.Syntax (
     RCo,
     Repl,
     RetVis,
+    TermMode (..),
     Ty (..),
     coerRepl (..),
     instCo (..),
@@ -170,9 +171,9 @@ data ExprArg
 
 -- | One binder in an expression-level quantifier telescope.
 data ExprTeleEntry
-    = ETeleAll Ty Kind
-    | ETelePi RetVis Ty Ty
-    | ETeleArr Ty Ty Ty
+    = ETeleAll TermMode Ty Kind
+    | ETelePi TermMode RetVis Ty Ty
+    | ETeleArr TermMode Ty Ty Ty
     | ETeleCo Ty Ty
     | ETeleRCo Ty Ty
     deriving (Eq, Show)
@@ -208,9 +209,9 @@ lenExprArgs (_ : as) = Succ (lenExprArgs as)
 
 -- | Wrap a result type in a single expression telescope binder.
 wrapExprTeleEntry :: ExprTeleEntry -> Ty -> Ty
-wrapExprTeleEntry (ETeleAll mf k) r = TAll mf k r
-wrapExprTeleEntry (ETelePi vis mp a) r = TPi vis mp a r
-wrapExprTeleEntry (ETeleArr mf mp a) r = TArr mf mp a r
+wrapExprTeleEntry (ETeleAll tm mf k) r = TAll tm mf k r
+wrapExprTeleEntry (ETelePi tm vis mp a) r = TPi tm vis mp a r
+wrapExprTeleEntry (ETeleArr tm mf mp a) r = TArr tm mf mp a r
 wrapExprTeleEntry (ETeleCo l rt) r = TCoArr l rt r
 wrapExprTeleEntry (ETeleRCo l rt) r = TCoArrR l rt r
 
@@ -231,25 +232,25 @@ lenExprTele (_ : ds) = Succ (lenExprTele ds)
 
 -- | Substitute at position @c@ into a single expression telescope binder.
 substExprTeleEntry :: Nat -> Repl -> ExprTeleEntry -> ExprTeleEntry
-substExprTeleEntry c s (ETeleAll mf k) = ETeleAll (substTy c s mf) (substKind c s k)
-substExprTeleEntry c s (ETelePi vis mp a) = ETelePi vis (substTy c s mp) (substTy c s a)
-substExprTeleEntry c s (ETeleArr mf mp a) = ETeleArr (substTy c s mf) (substTy c s mp) (substTy c s a)
+substExprTeleEntry c s (ETeleAll tm mf k) = ETeleAll tm (substTy c s mf) (substKind c s k)
+substExprTeleEntry c s (ETelePi tm vis mp a) = ETelePi tm vis (substTy c s mp) (substTy c s a)
+substExprTeleEntry c s (ETeleArr tm mf mp a) = ETeleArr tm (substTy c s mf) (substTy c s mp) (substTy c s a)
 substExprTeleEntry c s (ETeleCo l rt) = ETeleCo (substTy c s l) (substTy c s rt)
 substExprTeleEntry c s (ETeleRCo l rt) = ETeleRCo (substTy c s l) (substTy c s rt)
 
 -- | Advance substitution depth across an expression telescope binder ('ETeleArr' binds no variable).
 exprEntryStepNat :: ExprTeleEntry -> Nat -> Nat
-exprEntryStepNat (ETeleAll _ _) c = Succ c
-exprEntryStepNat (ETelePi _ _ _) c = Succ c
-exprEntryStepNat (ETeleArr _ _ _) c = c
+exprEntryStepNat (ETeleAll _ _ _) c = Succ c
+exprEntryStepNat (ETelePi _ _ _ _) c = Succ c
+exprEntryStepNat (ETeleArr _ _ _ _) c = c
 exprEntryStepNat (ETeleCo _ _) c = Succ c
 exprEntryStepNat (ETeleRCo _ _) c = Succ c
 
 -- | Shift a replacement across an expression telescope binder ('ETeleArr' binds no variable).
 exprEntryStepRepl :: ExprTeleEntry -> Repl -> Repl
-exprEntryStepRepl (ETeleAll _ _) s = shiftRepl Zero s
-exprEntryStepRepl (ETelePi _ _ _) s = shiftRepl Zero s
-exprEntryStepRepl (ETeleArr _ _ _) s = s
+exprEntryStepRepl (ETeleAll _ _ _) s = shiftRepl Zero s
+exprEntryStepRepl (ETelePi _ _ _ _) s = shiftRepl Zero s
+exprEntryStepRepl (ETeleArr _ _ _ _) s = s
 exprEntryStepRepl (ETeleCo _ _) s = shiftRepl Zero s
 exprEntryStepRepl (ETeleRCo _ _) s = shiftRepl Zero s
 
@@ -270,9 +271,9 @@ substWrapExprTeleEntry ::
     foreach (c :: Nat) (s :: Repl) (d :: ExprTeleEntry) (r :: Ty) ->
     substTy c s (wrapExprTeleEntry d r)
         :~: wrapExprTeleEntry (substExprTeleEntry c s d) (substTy (exprEntryStepNat d c) (exprEntryStepRepl d s) r)
-substWrapExprTeleEntry _ _ (ETeleAll _ _) _ = Refl
-substWrapExprTeleEntry _ _ (ETelePi _ _ _) _ = Refl
-substWrapExprTeleEntry _ _ (ETeleArr _ _ _) _ = Refl
+substWrapExprTeleEntry _ _ (ETeleAll _ _ _) _ = Refl
+substWrapExprTeleEntry _ _ (ETelePi _ _ _ _) _ = Refl
+substWrapExprTeleEntry _ _ (ETeleArr _ _ _ _) _ = Refl
 substWrapExprTeleEntry _ _ (ETeleCo _ _) _ = Refl
 substWrapExprTeleEntry _ _ (ETeleRCo _ _) _ = Refl
 
@@ -304,17 +305,17 @@ exprArgRepl (EARCo rco) = repRepl rco
 
 -- | Advance a tail telescope after consuming binder @d@ with argument @a@.
 stepTeleWithArg :: ExprTeleEntry -> ExprArg -> List ExprTeleEntry -> List ExprTeleEntry
-stepTeleWithArg (ETeleAll _ _) a ds = substExprTele Zero (exprArgRepl a) ds
-stepTeleWithArg (ETelePi _ _ _) a ds = substExprTele Zero (exprArgRepl a) ds
-stepTeleWithArg (ETeleArr _ _ _) _ ds = ds
+stepTeleWithArg (ETeleAll _ _ _) a ds = substExprTele Zero (exprArgRepl a) ds
+stepTeleWithArg (ETelePi _ _ _ _) a ds = substExprTele Zero (exprArgRepl a) ds
+stepTeleWithArg (ETeleArr _ _ _ _) _ ds = ds
 stepTeleWithArg (ETeleCo _ _) a ds = substExprTele Zero (exprArgRepl a) ds
 stepTeleWithArg (ETeleRCo _ _) a ds = substExprTele Zero (exprArgRepl a) ds
 
 -- | Advance a result type after consuming binder @d@ with argument @a@.
 stepBodyWithArg :: ExprTeleEntry -> ExprArg -> List ExprTeleEntry -> Ty -> Ty
-stepBodyWithArg (ETeleAll _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
-stepBodyWithArg (ETelePi _ _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
-stepBodyWithArg (ETeleArr _ _ _) _ _ r = r
+stepBodyWithArg (ETeleAll _ _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
+stepBodyWithArg (ETelePi _ _ _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
+stepBodyWithArg (ETeleArr _ _ _ _) _ _ r = r
 stepBodyWithArg (ETeleCo _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
 stepBodyWithArg (ETeleRCo _ _) a ds r = substExprTeleBody Zero (exprArgRepl a) ds r
 
@@ -336,15 +337,15 @@ data ExprTeleVecOk sig g args ds where
     ETVAll ::
         HasKind sig g t k ->
         ExprTeleVecOk sig g args (substExprTele Zero (typeRepl t) ds) ->
-        ExprTeleVecOk sig g (EATy t : args) (ETeleAll mf k : ds)
+        ExprTeleVecOk sig g (EATy t : args) (ETeleAll tm mf k : ds)
     ETVPi ::
         HasType sig g e a ->
         ExprTeleVecOk sig g args (substExprTele Zero (termRepl e) ds) ->
-        ExprTeleVecOk sig g (EATM e : args) (ETelePi vis mp a : ds)
+        ExprTeleVecOk sig g (EATM e : args) (ETelePi tm vis mp a : ds)
     ETVArr ::
         HasType sig g e a ->
         ExprTeleVecOk sig g args ds ->
-        ExprTeleVecOk sig g (EATM e : args) (ETeleArr mf mp a : ds)
+        ExprTeleVecOk sig g (EATM e : args) (ETeleArr tm mf mp a : ds)
     ETVCo ::
         CoHas sig g co l rt ->
         ExprTeleVecOk sig g args (substExprTele Zero (coerRepl co) ds) ->
@@ -401,7 +402,7 @@ exprTeleApp sig g f ds r args hf ok = case ok of
     ETVNil -> hf
     ETVAll ht rest -> case args of
         EATy t : args' -> case ds of
-            ETeleAll _ _ : ds' ->
+            ETeleAll _ _ _ : ds' ->
                 case substExprTeleTy Zero (typeRepl t) ds' r of
                     Refl ->
                         exprTeleApp
@@ -415,7 +416,7 @@ exprTeleApp sig g f ds r args hf ok = case ok of
                             rest
     ETVPi he rest -> case args of
         EATM e : args' -> case ds of
-            ETelePi _ _ _ : ds' ->
+            ETelePi _ _ _ _ : ds' ->
                 case substExprTeleTy Zero (termRepl e) ds' r of
                     Refl ->
                         exprTeleApp
@@ -429,7 +430,7 @@ exprTeleApp sig g f ds r args hf ok = case ok of
                             rest
     ETVArr he rest -> case args of
         EATM e : args' -> case ds of
-            ETeleArr _ _ _ : ds' ->
+            ETeleArr _ _ _ _ : ds' ->
                 exprTeleApp sig g (EApp f e) ds' r args' (TyApp hf he) rest
     ETVCo hc rest -> case args of
         EACo co : args' -> case ds of
@@ -479,13 +480,13 @@ type AppStep :: Sig -> List Entry -> Expr -> ExprArg -> Ty -> Ty -> Type
 data AppStep sig g f a tHead tOut where
     StepTApp ::
         HasKind sig g t k ->
-        AppStep sig g f (EATy t) (TAll mf k b) (instTy b t)
+        AppStep sig g f (EATy t) (TAll tm mf k b) (instTy b t)
     StepApp ::
         HasType sig g e a ->
-        AppStep sig g f (EATM e) (TArr mf mp a b) b
+        AppStep sig g f (EATM e) (TArr tm mf mp a b) b
     StepAppR ::
         HasType sig g e a ->
-        AppStep sig g f (EATM e) (TPi vis mp a b) (instTm b e)
+        AppStep sig g f (EATM e) (TPi tm vis mp a b) (instTm b e)
     StepCoApp ::
         CoHas sig g co l rt ->
         AppStep sig g f (EACo co) (TCoArr l rt b) (instCo b co)
@@ -585,7 +586,7 @@ appChainToTeleVec _ _ _ (_ : _) [] _ _ eq = case eq of {}
 appChainToTeleVec sig g f (a : as) (d : ds) r0 (ASCCons step rest) eq =
     case eq of
         Refl -> case d of
-            ETeleAll _ _ -> case step of
+            ETeleAll _ _ _ -> case step of
                 StepTApp ht -> case a of
                     EATy t ->
                         case substExprTeleTy Zero (typeRepl t) ds r0 of
@@ -602,7 +603,7 @@ appChainToTeleVec sig g f (a : as) (d : ds) r0 (ASCCons step rest) eq =
                                         Refl of
                                         MkAppSpineKnownInv okRest eqR ->
                                             MkAppSpineKnownInv (ETVAll ht okRest) eqR
-            ETelePi _ _ _ -> case step of
+            ETelePi _ _ _ _ -> case step of
                 StepAppR he -> case a of
                     EATM e ->
                         case substExprTeleTy Zero (termRepl e) ds r0 of
@@ -619,7 +620,7 @@ appChainToTeleVec sig g f (a : as) (d : ds) r0 (ASCCons step rest) eq =
                                         Refl of
                                         MkAppSpineKnownInv okRest eqR ->
                                             MkAppSpineKnownInv (ETVPi he okRest) eqR
-            ETeleArr _ _ _ -> case step of
+            ETeleArr _ _ _ _ -> case step of
                 StepApp he -> case a of
                     EATM e ->
                         case appChainToTeleVec sig g (EApp f e) as ds r0 rest Refl of
@@ -692,7 +693,7 @@ data AppSpineUnrestrictedInv sig g f args0 args1 r where
 
 -- | Well-formed context binding @f : forall (a : Type). a@ (thesis page 92).
 c30Ctx :: List Entry
-c30Ctx = [ETerm (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))]
+c30Ctx = [ETerm (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero))]
 
 -- | Head expression @f@ (index 0 in 'c30Ctx').
 c30Head :: Expr
@@ -700,7 +701,7 @@ c30Head = EVar Zero
 
 -- | Function type @Matchability -> Matchability@ instantiating @a@.
 c30ArgTy :: Ty
-c30ArgTy = TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability
+c30ArgTy = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability
 
 -- | Two-argument spine @[EATy (Matchability -> Matchability), EATM Matchable]@.
 c30Args :: List ExprArg
@@ -714,7 +715,7 @@ c30CtxWf =
         EmptyCtx
 
 -- | @f : forall (a : Type). a@ in 'c30Ctx'.
-c30HeadTyped :: HasType [] c30Ctx c30Head (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))
+c30HeadTyped :: HasType [] c30Ctx c30Head (TAll ModeP (TTm (EMatch Unmatchable)) KType (TVar Zero))
 c30HeadTyped = TyVar EHere
 
 -- | @(f {Matchability -> Matchability}) Matchable : Matchability@ is well typed in 'c30Ctx'.
@@ -730,16 +731,16 @@ c30UnrestrictedFalse (MkAppSpineUnrestrictedInv ds hf ok _) =
     case ds of
         [] -> case ok of {}
         d1 : ds1 -> case d1 of
-            ETeleAll _ _ -> case ds1 of
+            ETeleAll _ _ _ -> case ds1 of
                 [] -> case ok of
                     ETVAll _ ok2 -> case ok2 of {}
                 d2 : _ -> case d2 of
-                    ETeleAll _ _ -> case tyUnique c30HeadTyped hf of {}
-                    ETelePi _ _ _ -> case tyUnique c30HeadTyped hf of {}
-                    ETeleArr _ _ _ -> case tyUnique c30HeadTyped hf of {}
+                    ETeleAll _ _ _ -> case tyUnique c30HeadTyped hf of {}
+                    ETelePi _ _ _ _ -> case tyUnique c30HeadTyped hf of {}
+                    ETeleArr _ _ _ _ -> case tyUnique c30HeadTyped hf of {}
                     ETeleCo _ _ -> case tyUnique c30HeadTyped hf of {}
                     ETeleRCo _ _ -> case tyUnique c30HeadTyped hf of {}
-            ETelePi _ _ _ -> case ok of {}
-            ETeleArr _ _ _ -> case ok of {}
+            ETelePi _ _ _ _ -> case ok of {}
+            ETeleArr _ _ _ _ -> case ok of {}
             ETeleCo _ _ -> case ok of {}
             ETeleRCo _ _ -> case ok of {}

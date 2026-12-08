@@ -286,17 +286,17 @@ indexed by a kernel 'SubMultCo'. See Note [No symmetry on SubMult].
 type SubLTy :: SubMultCo -> LTy -> LTy -> Type
 data SubLTy sc a b where
     SLTCRefl :: SubLTy (SMCoRefl t) a a
-    SLTCOne :: SubMult MOne w -> SubLTy (SMCoOne mf wTy aTy bTy) (LArr MOne a b) (LArr w a b)
+    SLTCOne :: SubMult MOne w -> SubLTy (SMCoOne tm mf wTy aTy bTy) (LArr MOne a b) (LArr w a b)
     SLTCArr ::
         SubLTy sc1 a2 a1 ->
         SubLTy sc2 b1 b2 ->
-        SubLTy (SMCoArr mf mp sc1 sc2) (LArr m a1 b1) (LArr m a2 b2)
+        SubLTy (SMCoArr tm mf mp sc1 sc2) (LArr m a1 b1) (LArr m a2 b2)
     SLTCAll ::
         SubLTy sc b1 b2 ->
-        SubLTy (SMCoAll mf k sc) (LAll b1) (LAll b2)
+        SubLTy (SMCoAll tm mf k sc) (LAll b1) (LAll b2)
     SLTCPi ::
         SubLTy sc b1 b2 ->
-        SubLTy (SMCoPi vis mp aTy sc) (LArr m a b1) (LArr m a b2)
+        SubLTy (SMCoPi tm vis mp aTy sc) (LArr m a b1) (LArr m a b2)
     SLTCTrans ::
         Is mid ->
         SubLTy sc1 a mid ->
@@ -999,11 +999,11 @@ data UsageOk lsig env e a delta where
     ULam ::
         UsageOk lsig (LETerm a : env) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        UsageOk lsig env (ELam mp ty b) (LArr pm a r) delta
+        UsageOk lsig env (ELam tm mp ty b) (LArr pm a r) delta
     ULamR ::
         UsageOk lsig (LETerm a : env) b r (d0 : delta) ->
         SubUsage d0 (UMult pm) ->
-        UsageOk lsig env (ELamR vis mp ty b) (LArr pm a r) delta
+        UsageOk lsig env (ELamR tm vis mp ty b) (LArr pm a r) delta
     UApp ::
         Is pm ->
         UsageOk lsig env f (LArr pm a r) df ->
@@ -1012,7 +1012,7 @@ data UsageOk lsig env e a delta where
     UTLam ::
         UsageOk lsig (LEIrrel : env) b r (d0 : delta) ->
         SubUsage d0 UZero ->
-        UsageOk lsig env (ETLam k b) (LAll r) delta
+        UsageOk lsig env (ETLam tm k b) (LAll r) delta
     UTApp ::
         UsageOk lsig env e (LAll r) delta ->
         UsageOk lsig env (ETApp e ty) r delta
@@ -1530,14 +1530,14 @@ checkUsageOk lsig env e a = case e of
     ELit _ -> case a of
         LBase -> Just (CheckedUsage (zeroCtx env) (ULit (Is env)))
         _ -> Nothing
-    ELam _ _ b -> case a of
+    ELam _ _ _ b -> case a of
         LArr pm dom r -> case checkUsageOk lsig (LETerm dom : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 (UMult pm) of
                 Just sub -> Just (CheckedUsage db (ULam d sub))
                 Nothing -> Nothing
             _ -> Nothing
         _ -> Nothing
-    ELamR _ _ _ b -> case a of
+    ELamR _ _ _ _ b -> case a of
         LArr pm dom r -> case checkUsageOk lsig (LETerm dom : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 (UMult pm) of
                 Just sub -> Just (CheckedUsage db (ULamR d sub))
@@ -1551,7 +1551,7 @@ checkUsageOk lsig env e a = case e of
                 Nothing -> Nothing
             Nothing -> Nothing
         _ -> Nothing
-    ETLam _ b -> case a of
+    ETLam _ _ b -> case a of
         LAll r -> case checkUsageOk lsig (LEIrrel : env) b r of
             Just (CheckedUsage (d0 : db) d) -> case checkSubUsage d0 UZero of
                 Just sub -> Just (CheckedUsage db (UTLam d sub))

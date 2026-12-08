@@ -117,29 +117,29 @@ checkCoherence flags = do
     reject "changedCodomain" "unsupported kind coercion:" (termAt [] (mkScoped (changeKind (R.Refl liftedTypeKind) badK) constRep))
     c <- check "constant" constant
     fapp <- check "applied" term
-    let scopedProof (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
+    let scopedProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
         scopedProof _ = False
         appliedProof (D.RCoSub (D.CoTrans c1 _)) = appliedProof (D.RCoSub c1)
         appliedProof (D.RCoSub (D.CoApp (D.CoGReflFun _ (D.KCoAllDom gamma)) D.CoRefl{})) = scopedProof gamma
         appliedProof _ = False
-        hasCast p (D.ETLam _ rhs) = hasCast p rhs
+        hasCast p (D.ETLam _ _ rhs) = hasCast p rhs
         hasCast p (D.ECoLam _ _ rhs) = hasCast p rhs
         hasCast p (D.ECoLamR _ _ rhs) = hasCast p rhs
-        hasCast p (D.ELam _ _ rhs) = hasCast p rhs
+        hasCast p (D.ELam _ _ _ rhs) = hasCast p rhs
         hasCast p (D.ECastR _ evidence) = p evidence
         hasCast _ _ = False
-        depProof (D.RCoTrans (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _) = True
-        depProof (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
+        depProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _) = True
+        depProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
         depProof _ = False
-        nominalProof (D.RCoSub (D.CoTrans (D.CoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _)) = True
-        nominalProof (D.RCoSub (D.CoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _)) = True
+        nominalProof (D.RCoSub (D.CoTrans (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _)) = True
+        nominalProof (D.RCoSub (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _)) = True
         nominalProof _ = False
-        representationalProof (D.RCoTrans (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ D.RCoVar{})) _) = True
-        representationalProof (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ D.RCoVar{})) = True
+        representationalProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ _ D.RCoVar{})) _) = True
+        representationalProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ _ D.RCoVar{})) = True
         representationalProof _ = False
-        indexProof (D.RCoAllD _ (D.KCoFunK (D.CoRefl _) (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
+        indexProof (D.RCoAllD _ _ (D.KCoFunK (D.CoRefl _) (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
         indexProof _ = False
-        indexAndFlagProof (D.RCoAllD _ (D.KCoFunK D.CoVar{} (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
+        indexAndFlagProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
         indexAndFlagProof _ = False
     unless (hasCast indexProof index && hasCast indexAndFlagProof indexAndFlag) (fail "the nominal index domain evidence was lost")
     unless (hasCast nominalProof nom && hasCast representationalProof rep) (fail "the imported composition lost its nominal or representational body")
@@ -164,7 +164,7 @@ checkNominalBinder flags = do
         headType = exprType witness
         usedForall (R.ForAllTy _ (Bndr v _) t) = isCoVar v || usedForall t
         usedForall _ = False
-        hasBinder (D.ETLam _ body) = hasBinder body
+        hasBinder (D.ETLam _ _ body) = hasBinder body
         hasBinder (D.ECoLam _ _ (D.ECoLam (D.TTm (D.ECast _ (D.CoVar _))) _ _)) = True
         hasBinder _ = False
     unless (usedForall headType) (fail "expected a used nominal coercion forall")

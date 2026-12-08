@@ -6,7 +6,7 @@ module RawMatch (main) where
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), Ty (..), matchableTy, reflect, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..), matchableTy, reflect, unmatchableTy, unreflect)
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -66,9 +66,9 @@ checkProjections flags = do
         imported label declared e = case importBinds [Core.NonRec (mkSysLocal (fsLit label) utop manyDataConTy declared) e] of
             Right (Imported sig [Binding _ (Right ty) translated _]) -> pure (sig, ty, translated)
             _ -> fail (label ++ ": missing binding or declared type")
-        contains side (ETLam _ e) = contains side e
+        contains side (ETLam _ _ e) = contains side e
         contains side (ECoLam _ _ e) = contains side e
-        contains side (ELam _ _ e) = contains side e
+        contains side (ELam _ _ _ e) = contains side e
         contains CLeft (ECastR _ (RCoSub (CoApp (CoAppL (CoVar _)) _))) = True
         contains CRight (ECastR _ (RCoSub (CoAppR (CoVar _)))) = True
         contains _ _ = False
@@ -103,7 +103,7 @@ checkProjections flags = do
         Just errors -> fail (showSDocUnsafe (vcat (foldr (:) [] errors)))
         Nothing -> pure ()
     case importBinds [Core.NonRec top openFlag] of
-        Right (Imported sig [Binding _ (Right t@(TAll _ (KTy TMatchability) (TAll _ (KFun (TVar Zero) KType KType) _))) (Right e) _]) ->
+        Right (Imported sig [Binding _ (Right t@(TAll _ _ (KTy TMatchability) (TAll _ _ (KFun (TVar Zero) KType KType) _))) (Right e) _]) ->
             case checkClosed sig e of
                 Just (Checked _ actual _) | actual == t -> pure ()
                 _ -> fail "the kernel rejected a scoped matchability operand"
@@ -121,7 +121,7 @@ checkProjections flags = do
                 Nothing -> pure ()
             (sig, t, translated) <- imported label (exprType term) term
             case (t, translated) of
-                (TArr arrow _ dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
+                (TArr ModeP arrow _ dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
                     case checkClosed sig expr of
                         Just (Checked _ actual _) | actual == t -> pure ()
                         _ -> fail (label ++ ": kernel rejected the identity")
@@ -130,8 +130,8 @@ checkProjections flags = do
         underFlags (mTy, expected) = do
             let arrow = R.mkVisFunTyMany mTy boolTy boolTy
                 quantified = R.ForAllTy mTy (Var.Bndr a Var.coreTyLamForAllTyFlag) (R.TyVarTy a)
-            keep "arrowFlag" arrow (\t -> case t of TArr m' _ _ _ -> m' == expected; _ -> False)
-            keep "forallFlag" quantified (\t -> case t of TAll m' KType _ -> m' == expected; _ -> False)
+            keep "arrowFlag" arrow (\t -> case t of TArr ModeP m' _ _ _ -> m' == expected; _ -> False)
+            keep "forallFlag" quantified (\t -> case t of TAll ModeP m' KType _ -> m' == expected; _ -> False)
     mapM_ underFlags [(matchableDataConTy, matchableTy), (unmatchableDataConTy, unmatchableTy)]
     let literal (dc, flag) = do
             let term = Core.Var (dataConWorkId dc)
@@ -178,7 +178,7 @@ checkProjections flags = do
                 _ -> fail (label ++ ": expected case rejection: " ++ show translated)
     (_, withDefault) <- checkedCase "covered" covered
     case withDefault of
-        ELam _ TMatchability (ECaseMatch (EVar Zero) _ (ELam _ _ (EMatch Matchable)) (ELam _ _ (EMatch Unmatchable))) -> pure ()
+        ELam _ _ TMatchability (ECaseMatch (EVar Zero) _ (ELam _ _ _ (EMatch Matchable)) (ELam _ _ _ (EMatch Unmatchable))) -> pure ()
         _ -> fail "the default arm lost its case binder under a lambda"
     (caseSig, strict) <- checkedCase "strictDefault" defaultOnly
     let loop = EApp strict (EFix TMatchability (EVar Zero))

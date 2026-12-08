@@ -22,7 +22,7 @@ import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), Ty (..), tConApp)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

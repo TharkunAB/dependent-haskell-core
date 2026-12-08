@@ -188,10 +188,10 @@ shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
 -- | A shift moves into the canonical expression of a type.
 shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
 shiftUnreflect _ (TVar _) = Refl
-shiftUnreflect _ (TArr _ _ _ _) = Refl
-shiftUnreflect _ (TAll _ _ _) = Refl
+shiftUnreflect _ (TArr _ _ _ _ _) = Refl
+shiftUnreflect _ (TAll _ _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
-shiftUnreflect _ (TPi _ _ _ _) = Refl
+shiftUnreflect _ (TPi _ _ _ _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
 shiftUnreflect _ (TCoArrR _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
@@ -245,10 +245,10 @@ substUnreflect ::
     unreflect (reflect e0) :~: e0 ->
     substE c (cohEvidence k0 e0) (unreflect t) :~: unreflect (substTy c (cohEvidence k0 e0) t)
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
-substUnreflect _ _ _ (TArr _ _ _ _) _ = Refl
-substUnreflect _ _ _ (TAll _ _ _) _ = Refl
+substUnreflect _ _ _ (TArr _ _ _ _ _) _ = Refl
+substUnreflect _ _ _ (TAll _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
-substUnreflect _ _ _ (TPi _ _ _ _) _ = Refl
+substUnreflect _ _ _ (TPi _ _ _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArrR _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
@@ -754,10 +754,10 @@ substParamsUnreflectD ::
     foreach (d :: Nat) (ts :: List Arg) (u :: Ty) ->
     substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)
 substParamsUnreflectD _ _ (TVar _) = Refl
-substParamsUnreflectD _ _ (TArr _ _ _ _) = Refl
-substParamsUnreflectD _ _ (TAll _ _ _) = Refl
+substParamsUnreflectD _ _ (TArr _ _ _ _ _) = Refl
+substParamsUnreflectD _ _ (TAll _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
-substParamsUnreflectD _ _ (TPi _ _ _ _) = Refl
+substParamsUnreflectD _ _ (TPi _ _ _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArrR _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl

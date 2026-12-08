@@ -29,6 +29,8 @@ module DHCore.Dep.Syntax (
     kArr (..),
     ExistsFlag (..),
     RetVis (..),
+    TermMode (..),
+    termModeTag (..),
     existsFlagTag (..),
     Ty (..),
     unitBody (..),
@@ -360,6 +362,18 @@ matchFlagTag Unmatchable = Succ Zero
 data RetVis = Required | Specified | Inferred | Dictionary
     deriving (Eq, Show)
 
+-- | Termination mode of a binder or function arrow ('ModeP' programmatic, 'ModeL' logical).
+data TermMode = ModeP | ModeL
+    deriving (Eq, Show)
+
+{- | Distinguish the two termination modes in consistency erasure.
+Keep this call in optimized Core so GHC can check the equations for 'DHCore.Dep.Erase.eraseTy'.
+-}
+{-# NOINLINE termModeTag #-}
+termModeTag :: TermMode -> Nat
+termModeTag ModeP = Zero
+termModeTag ModeL = Succ Zero
+
 -- | The source mode of an erased existential. GHC compares it in type equality.
 data ExistsFlag = ExplicitExists | ImplicitExists
     deriving (Eq, Show)
@@ -421,16 +435,16 @@ data Ty
       TMultMany
     | -- | Multiplicity product @MultMul p q :: Multiplicity@.
       TMultMul Ty Ty
-    | -- | An ordinary function type: matchability, multiplicity, domain, codomain.
-      TArr Ty Ty Ty Ty
-    | -- | An erased universal type (@forall@). The body binds index 0.
-      TAll Ty Kind Ty
+    | -- | An ordinary function type: termination mode, matchability, multiplicity, domain, codomain.
+      TArr TermMode Ty Ty Ty Ty
+    | -- | An erased universal type (@forall@): termination mode, matchability, kind, body. The body binds index 0.
+      TAll TermMode Ty Kind Ty
     | -- | An erased existential. The witness binds index 0 in the payload type.
       TExists ExistsFlag Kind Ty
-    | {- | A dependent function type (@foreach@): visibility, multiplicity,
-      domain, codomain. The body binds index 0, a retained term variable.
+    | {- | A dependent function type (@foreach@): termination mode, visibility,
+      multiplicity, domain, codomain. The body binds index 0, a retained term variable.
       -}
-      TPi RetVis Ty Ty Ty
+      TPi TermMode RetVis Ty Ty Ty
     | -- | A function of a coercion for @t1 ~ t2@. The body binds index 0.
       TCoArr Ty Ty Ty
     | TCoArrR Ty Ty Ty
@@ -466,7 +480,7 @@ Used both as the dummy body of 'SEx' ('KAll') slot types and as the closed junk
 type for coercion/lower replacements and out-of-range 'argAt'.
 -}
 unitBody :: Ty
-unitBody = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+unitBody = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
 
 -- | Apply a type to a list of argument types, from left to right.
 applyTyArgs :: Ty -> List Ty -> Ty
@@ -498,10 +512,10 @@ tConSpineAcc TMultOne _ = NoConSpine
 tConSpineAcc TMultMany _ = NoConSpine
 tConSpineAcc (TMultMul _ _) _ = NoConSpine
 tConSpineAcc (TVar _) _ = NoConSpine
-tConSpineAcc (TArr _ _ _ _) _ = NoConSpine
-tConSpineAcc (TAll _ _ _) _ = NoConSpine
+tConSpineAcc (TArr _ _ _ _ _) _ = NoConSpine
+tConSpineAcc (TAll _ _ _ _) _ = NoConSpine
 tConSpineAcc (TExists _ _ _) _ = NoConSpine
-tConSpineAcc (TPi _ _ _ _) _ = NoConSpine
+tConSpineAcc (TPi _ _ _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArrR _ _ _) _ = NoConSpine
 tConSpineAcc (TCast _ _) _ = IsCastSpine
@@ -571,20 +585,20 @@ data Co
       CoSelMult Co
     | -- | Nominal multiplicity projection of a representational function coercion (GHC @SelCo (SelFun SelMult)@).
       CoSelMultR RCo
-    | -- | Nominal congruence of an ordinary arrow: matchability, multiplicity, domain, codomain.
-      CoArr Ty Co Co Co
-    | -- | Nominal congruence under a universal quantifier (fixed kind and flag).
-      CoAll Ty Kind Co
+    | -- | Nominal congruence of an ordinary arrow: termination mode, matchability, multiplicity, domain, codomain.
+      CoArr TermMode Ty Co Co Co
+    | -- | Nominal congruence under a universal quantifier (fixed mode, kind and flag).
+      CoAll TermMode Ty Kind Co
     | {- | Nominal congruence under a universal quantifier with varying matchability
       flag and kind coercion (Pico @Co_PiTy@ / GHC non-reflexive @ForAllCo@).
       -}
-      CoAllD Co KCo Co
+      CoAllD TermMode Co KCo Co
     | -- | Convert the endpoints of a nominal universal coercion to existential types.
       CoExists ExistsFlag Co
-    | -- | Nominal congruence under a dependent function binder (fixed multiplicity and domain).
-      CoPi RetVis RetVis Ty Ty Co
+    | -- | Nominal congruence under a dependent function binder (fixed mode, multiplicity and domain).
+      CoPi TermMode RetVis RetVis Ty Ty Co
     | -- | Nominal congruence under a dependent function binder (varying multiplicity and domain).
-      CoPiD RetVis RetVis Co Co Co
+      CoPiD TermMode RetVis RetVis Co Co Co
     | {- | Nominal congruence under a nominal coercion binder (Pico @Co_PiCo@).
       The third argument binds index 0 and must be almost devoid of index 0.
       -}
@@ -609,11 +623,11 @@ data Co
     | -- | Nominal coherence of a witness at a converted higher kind.
       CoGReflFun Ty KCo
     | -- | Nominal congruence under an ordinary lambda (Pico @Co_Lam@ for 'ELam').
-      CoLam Ty Co Co
+      CoLam TermMode Ty Co Co
     | -- | Nominal congruence under a retained lambda (Pico @Co_Lam@ at @ρ = Rel@ for 'ELamR').
-      CoLamR RetVis RetVis Ty Co Co
+      CoLamR TermMode RetVis RetVis Ty Co Co
     | -- | Nominal congruence under a type lambda (Pico @Co_Lam@ at @ρ = Irrel@ for 'ETLam').
-      CoTLam KCo Co
+      CoTLam TermMode KCo Co
     | {- | Nominal congruence under a nominal coercion lambda (Pico @Co_CLam@ for 'ECoLam').
       The third argument binds index 0 and must be almost devoid of index 0.
       -}
@@ -664,20 +678,20 @@ data RCo
       RCoSub Co
     | -- | Newtype axiom: @TCon d ts ~R substParams ts rep@.
       RCoNew Nat (List Ty)
-    | -- | Congruence of an ordinary arrow: matchability, nominal multiplicity coercion, domain, codomain.
-      RCoArr Ty Co RCo RCo
-    | -- | Congruence under a universal quantifier (fixed kind and flag).
-      RCoAll Ty Kind RCo
+    | -- | Congruence of an ordinary arrow: termination mode, matchability, nominal multiplicity coercion, domain, codomain.
+      RCoArr TermMode Ty Co RCo RCo
+    | -- | Congruence under a universal quantifier (fixed mode, kind and flag).
+      RCoAll TermMode Ty Kind RCo
     | {- | Representational congruence under a universal quantifier with varying
       matchability flag and kind coercion.
       -}
-      RCoAllD Co KCo RCo
+      RCoAllD TermMode Co KCo RCo
     | -- | Convert the endpoints of a representational universal coercion to existential types.
       RCoExists ExistsFlag RCo
-    | -- | Congruence under a dependent function binder (fixed multiplicity and domain).
-      RCoPi RetVis RetVis Ty Ty RCo
+    | -- | Congruence under a dependent function binder (fixed mode, multiplicity and domain).
+      RCoPi TermMode RetVis RetVis Ty Ty RCo
     | -- | Congruence under a dependent function binder (varying nominal multiplicity and domain).
-      RCoPiD RetVis RetVis Co Co RCo
+      RCoPiD TermMode RetVis RetVis Co Co RCo
     | -- | Congruence of a type constructor at its parameter roles (full or partial prefix).
       RCoCon Nat (List RArg)
     | -- | Homogeneous curried representational type-application congruence (nominal argument).
@@ -715,14 +729,14 @@ so that symmetry can never invert @TMultOne <: TMultMany@. See Note
 data SubMultCo
     = -- | Reflexive sub-multiplicity cast.
       SMCoRefl Ty
-    | -- | One-way weakening: @TArr mf TMultOne a b <: TArr mf w a b@.
-      SMCoOne Ty Ty Ty Ty
+    | -- | One-way weakening: @TArr mode mf TMultOne a b <: TArr mode mf w a b@.
+      SMCoOne TermMode Ty Ty Ty Ty
     | -- | Arrow congruence: contravariant domain, covariant codomain.
-      SMCoArr Ty Ty SubMultCo SubMultCo
+      SMCoArr TermMode Ty Ty SubMultCo SubMultCo
     | -- | Congruence under a universal quantifier. The body binds index 0.
-      SMCoAll Ty Kind SubMultCo
+      SMCoAll TermMode Ty Kind SubMultCo
     | -- | Congruence under a dependent function binder. The body binds index 0.
-      SMCoPi RetVis Ty Ty SubMultCo
+      SMCoPi TermMode RetVis Ty Ty SubMultCo
     | -- | Directed transitivity.
       SMCoTrans SubMultCo SubMultCo
     deriving (Eq, Show)
@@ -730,10 +744,10 @@ data SubMultCo
 -- | True when a 'SubMultCo' is a single-head atomic coercion (neither reflexive nor transitive).
 isAtomSubMult :: SubMultCo -> Bool
 isAtomSubMult (SMCoRefl _) = False
-isAtomSubMult (SMCoOne _ _ _ _) = True
-isAtomSubMult (SMCoArr _ _ _ _) = True
-isAtomSubMult (SMCoAll _ _ _) = True
-isAtomSubMult (SMCoPi _ _ _ _) = True
+isAtomSubMult (SMCoOne _ _ _ _ _) = True
+isAtomSubMult (SMCoArr _ _ _ _ _) = True
+isAtomSubMult (SMCoAll _ _ _ _) = True
+isAtomSubMult (SMCoPi _ _ _ _ _) = True
 isAtomSubMult (SMCoTrans _ _) = False
 
 -- | One argument of 'RCoCon', tagged by its role.
@@ -777,13 +791,13 @@ data Expr
       EMultMany
     | -- | Multiplicity product expression (@p * q@).
       EMultMul Expr Expr
-    | -- | An ordinary lambda: multiplicity, domain type, body. The variable cannot occur in types.
-      ELam Ty Ty Expr
-    | -- | A retained lambda (@foreach@): visibility, multiplicity, domain type, body.
-      ELamR RetVis Ty Ty Expr
+    | -- | An ordinary lambda: termination mode, multiplicity, domain type, body. The variable cannot occur in types.
+      ELam TermMode Ty Ty Expr
+    | -- | A retained lambda (@foreach@): termination mode, visibility, multiplicity, domain type, body.
+      ELamR TermMode RetVis Ty Ty Expr
     | EApp Expr Expr
-    | -- | A type lambda with the kind of its variable.
-      ETLam Kind Expr
+    | -- | A type lambda with termination mode and the kind of its variable.
+      ETLam TermMode Kind Expr
     | ETApp Expr Ty
     | -- | A coercion lambda for @t1 ~ t2@.
       ECoLam Ty Ty Expr
@@ -865,14 +879,14 @@ replTy (Repl t _ _) = t
 -- | Read nominal evidence. A well-typed nominal occurrence must select 'RANom'.
 replCo :: Repl -> Co
 replCo (Repl _ (RANom k) _) = k
-replCo (Repl _ (RARep _) _) = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-replCo (Repl _ (RAPhant _ _) _) = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+replCo (Repl _ (RARep _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+replCo (Repl _ (RAPhant _ _) _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 
 -- | Only the representational projection can recover a representational witness.
 replRCo :: Repl -> RCo
 replRCo (Repl _ (RANom k) _) = RCoSub k
 replRCo (Repl _ (RARep r) _) = r
-replRCo (Repl _ (RAPhant _ _) _) = RCoSub (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+replRCo (Repl _ (RAPhant _ _) _) = RCoSub (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 
 -- | The replacement for expression positions.
 replE :: Repl -> Expr
@@ -891,7 +905,7 @@ type, its 'reflect' at type positions, and a dummy coercion. See Note [Type
 variables in expressions].
 -}
 typeRepl :: Ty -> Repl
-typeRepl t = Repl (reflect (unreflect t)) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)
+typeRepl t = Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)
 
 {- | Coherent replacements: the 'reflect' of an expression at type
 positions. 'termRepl', 'typeRepl' and 'coerRepl' have this form, by
@@ -906,7 +920,7 @@ cohEvidence k e = Repl (reflect e) k e
 
 -- | The three replacements for one representational coercion binder.
 repRepl :: RCo -> Repl
-repRepl r = Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep r) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+repRepl r = Repl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (RARep r) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 
 -- | Weaken the evidence for each binder crossed by a parameter substitution.
 shiftEvidenceN :: Nat -> RArg -> RArg
@@ -915,7 +929,7 @@ shiftEvidenceN (Succ n) k = shiftRArg Zero (shiftEvidenceN n k)
 
 -- | The replacements for a term variable: its 'reflect' and the expression.
 termRepl :: Expr -> Repl
-termRepl e = Repl (reflect e) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
+termRepl e = Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e
 
 -- | Open the witness under the payload binder, then substitute the payload.
 openPackBody :: Ty -> Expr -> Expr -> Expr
@@ -930,9 +944,9 @@ openPackArms w later arms = substEs Zero (termRepl later) (substEs (Succ Zero) (
 coerRepl :: Co -> Repl
 coerRepl k =
     Repl
-        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
         (RANom k)
-        (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+        (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 
 -- | Make a gap for a new variable at position @c@ in a kind.
 shiftKind :: Nat -> Kind -> Kind
@@ -958,10 +972,10 @@ shiftTy _ TMultOne = TMultOne
 shiftTy _ TMultMany = TMultMany
 shiftTy c (TMultMul p q) = TMultMul (shiftTy c p) (shiftTy c q)
 shiftTy c (TVar x) = TVar (shiftVar c x)
-shiftTy c (TArr mf pi a b) = TArr (shiftTy c mf) (shiftTy c pi) (shiftTy c a) (shiftTy c b)
-shiftTy c (TAll mf k b) = TAll (shiftTy c mf) (shiftKind c k) (shiftTy (Succ c) b)
+shiftTy c (TArr tm mf pi a b) = TArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c a) (shiftTy c b)
+shiftTy c (TAll tm mf k b) = TAll tm (shiftTy c mf) (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
-shiftTy c (TPi vis pi a b) = TPi vis (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)
+shiftTy c (TPi tm vis pi a b) = TPi tm vis (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCoArrR t1 t2 b) = TCoArrR (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (THidden p) = THidden (shiftE c p)
@@ -995,11 +1009,11 @@ substTy _ _ TMultOne = TMultOne
 substTy _ _ TMultMany = TMultMany
 substTy c s (TMultMul p q) = TMultMul (substTy c s p) (substTy c s q)
 substTy c s (TVar x) = substVar s (thick c x)
-substTy c s (TArr mf pi a b) = TArr (substTy c s mf) (substTy c s pi) (substTy c s a) (substTy c s b)
-substTy c s (TAll mf k b) = TAll (substTy c s mf) (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TArr tm mf pi a b) = TArr tm (substTy c s mf) (substTy c s pi) (substTy c s a) (substTy c s b)
+substTy c s (TAll tm mf k b) = TAll tm (substTy c s mf) (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TExists flag k b) = TExists flag (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
-substTy c s (TPi vis pi a b) =
-    TPi vis (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TPi tm vis pi a b) =
+    TPi tm vis (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCoArr t1 t2 b) =
     TCoArr
         (substTy c s t1)
@@ -1029,11 +1043,11 @@ substTys c s (t : ts) = substTy c s t : substTys c s ts
 with the type @s@ for index 0, with the replacements of 'typeRepl'.
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b t = substTy Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) b
+instTy b t = substTy Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) b
 
 -- | Instantiate the bound type variable of a kind with a type.
 instKind :: Kind -> Ty -> Kind
-instKind k t = substKind Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) k
+instKind k t = substKind Zero (Repl (reflect (unreflect t)) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect t)) k
 
 -- | Instantiate the bound coercion variable of a kind with a nominal coercion.
 instKindCo :: Kind -> Co -> Kind
@@ -1041,9 +1055,9 @@ instKindCo k co =
     substKind
         Zero
         ( Repl
-            (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
             (RANom co)
-            (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
         )
         k
 
@@ -1120,9 +1134,9 @@ lowerTy b =
     substTy
         Zero
         ( Repl
-            (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
-            (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
-            (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+            (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
         )
         b
 
@@ -1132,9 +1146,9 @@ instCo b k =
     substTy
         Zero
         ( Repl
-            (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+            (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
             (RANom k)
-            (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
         )
         b
 
@@ -1154,7 +1168,7 @@ instTmSubMultCo sc e = substSubMultCo Zero (termRepl e) sc
 'reflect' at type positions, and the expression in expressions.
 -}
 instTm :: Ty -> Expr -> Ty
-instTm b e = substTy Zero (Repl (reflect e) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e) b
+instTm b e = substTy Zero (Repl (reflect e) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e) b
 
 -- | Make a gap for a new variable at position @c@ in a coercion.
 shiftCo :: Nat -> Co -> Co
@@ -1182,12 +1196,12 @@ shiftCo c (CoKindDom kco) = CoKindDom (shiftKCo c kco)
 shiftCo c (CoMultMul c1 c2) = CoMultMul (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoSelMult co) = CoSelMult (shiftCo c co)
 shiftCo c (CoSelMultR rco) = CoSelMultR (shiftRCo c rco)
-shiftCo c (CoArr mf cpi c1 c2) = CoArr (shiftTy c mf) (shiftCo c cpi) (shiftCo c c1) (shiftCo c c2)
-shiftCo c (CoAll mf k co) = CoAll (shiftTy c mf) (shiftKind c k) (shiftCo (Succ c) co)
-shiftCo c (CoAllD cm kco cb) = CoAllD (shiftCo c cm) (shiftKCo c kco) (shiftCo (Succ c) cb)
+shiftCo c (CoArr tm mf cpi c1 c2) = CoArr tm (shiftTy c mf) (shiftCo c cpi) (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoAll tm mf k co) = CoAll tm (shiftTy c mf) (shiftKind c k) (shiftCo (Succ c) co)
+shiftCo c (CoAllD tm cm kco cb) = CoAllD tm (shiftCo c cm) (shiftKCo c kco) (shiftCo (Succ c) cb)
 shiftCo c (CoExists flag co) = CoExists flag (shiftCo c co)
-shiftCo c (CoPi vl vr pi a co) = CoPi vl vr (shiftTy c pi) (shiftTy c a) (shiftCo (Succ c) co)
-shiftCo c (CoPiD vl vr cpi c1 c2) = CoPiD vl vr (shiftCo c cpi) (shiftCo c c1) (shiftCo (Succ c) c2)
+shiftCo c (CoPi tm vl vr pi a co) = CoPi tm vl vr (shiftTy c pi) (shiftTy c a) (shiftCo (Succ c) co)
+shiftCo c (CoPiD tm vl vr cpi c1 c2) = CoPiD tm vl vr (shiftCo c cpi) (shiftCo c c1) (shiftCo (Succ c) c2)
 shiftCo c (CoCoArr e1 e2 b) = CoCoArr (shiftCo c e1) (shiftCo c e2) (shiftCo (Succ c) b)
 shiftCo c (CoPiDom co) = CoPiDom (shiftCo c co)
 shiftCo c (CoDom co) = CoDom (shiftCo c co)
@@ -1197,9 +1211,9 @@ shiftCo c (CoInstR co arg) = CoInstR (shiftCo c co) (shiftCo c arg)
 shiftCo c (CoCoInst co c1 c2) = CoCoInst (shiftCo c co) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoGReflFun t kco) = CoGReflFun (shiftTy c t) (shiftKCo c kco)
 shiftCo c (CoGRefl t co) = CoGRefl (shiftTy c t) (shiftCo c co)
-shiftCo c (CoLam pi ca cb) = CoLam (shiftTy c pi) (shiftCo c ca) (shiftCo (Succ c) cb)
-shiftCo c (CoLamR vl vr pi ca cb) = CoLamR vl vr (shiftTy c pi) (shiftCo c ca) (shiftCo (Succ c) cb)
-shiftCo c (CoTLam kco cb) = CoTLam (shiftKCo c kco) (shiftCo (Succ c) cb)
+shiftCo c (CoLam tm pi ca cb) = CoLam tm (shiftTy c pi) (shiftCo c ca) (shiftCo (Succ c) cb)
+shiftCo c (CoLamR tm vl vr pi ca cb) = CoLamR tm vl vr (shiftTy c pi) (shiftCo c ca) (shiftCo (Succ c) cb)
+shiftCo c (CoTLam tm kco cb) = CoTLam tm (shiftKCo c kco) (shiftCo (Succ c) cb)
 shiftCo c (CoCoLam e1 e2 cb) = CoCoLam (shiftCo c e1) (shiftCo c e2) (shiftCo (Succ c) cb)
 shiftCo c (CoFix ca cb) = CoFix (shiftCo c ca) (shiftCo (Succ c) cb)
 shiftCo c (CoLet pi ca ce cb) = CoLet (shiftTy c pi) (shiftCo c ca) (shiftCo c ce) (shiftCo (Succ c) cb)
@@ -1241,12 +1255,12 @@ substCo c s (CoKindDom kco) = CoKindDom (substKCo c s kco)
 substCo c s (CoMultMul c1 c2) = CoMultMul (substCo c s c1) (substCo c s c2)
 substCo c s (CoSelMult co) = CoSelMult (substCo c s co)
 substCo c s (CoSelMultR rco) = CoSelMultR (substRCo c s rco)
-substCo c s (CoArr mf cpi c1 c2) = CoArr (substTy c s mf) (substCo c s cpi) (substCo c s c1) (substCo c s c2)
-substCo c s (CoAll mf k co) = CoAll (substTy c s mf) (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
-substCo c s (CoAllD cm kco cb) = CoAllD (substCo c s cm) (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoArr tm mf cpi c1 c2) = CoArr tm (substTy c s mf) (substCo c s cpi) (substCo c s c1) (substCo c s c2)
+substCo c s (CoAll tm mf k co) = CoAll tm (substTy c s mf) (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoAllD tm cm kco cb) = CoAllD tm (substCo c s cm) (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoExists flag co) = CoExists flag (substCo c s co)
-substCo c s (CoPi vl vr pi a co) = CoPi vl vr (substTy c s pi) (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
-substCo c s (CoPiD vl vr cpi c1 c2) = CoPiD vl vr (substCo c s cpi) (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
+substCo c s (CoPi tm vl vr pi a co) = CoPi tm vl vr (substTy c s pi) (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoPiD tm vl vr cpi c1 c2) = CoPiD tm vl vr (substCo c s cpi) (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
 substCo c s (CoCoArr e1 e2 b) = CoCoArr (substCo c s e1) (substCo c s e2) (substCo (Succ c) (shiftRepl Zero s) b)
 substCo c s (CoPiDom co) = CoPiDom (substCo c s co)
 substCo c s (CoDom co) = CoDom (substCo c s co)
@@ -1256,9 +1270,9 @@ substCo c s (CoInstR co arg) = CoInstR (substCo c s co) (substCo c s arg)
 substCo c s (CoCoInst co c1 c2) = CoCoInst (substCo c s co) (substCo c s c1) (substCo c s c2)
 substCo c s (CoGReflFun t kco) = CoGReflFun (substTy c s t) (substKCo c s kco)
 substCo c s (CoGRefl t co) = CoGRefl (substTy c s t) (substCo c s co)
-substCo c s (CoLam pi ca cb) = CoLam (substTy c s pi) (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
-substCo c s (CoLamR vl vr pi ca cb) = CoLamR vl vr (substTy c s pi) (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
-substCo c s (CoTLam kco cb) = CoTLam (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoLam tm pi ca cb) = CoLam tm (substTy c s pi) (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoLamR tm vl vr pi ca cb) = CoLamR tm vl vr (substTy c s pi) (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
+substCo c s (CoTLam tm kco cb) = CoTLam tm (substKCo c s kco) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoCoLam e1 e2 cb) = CoCoLam (substCo c s e1) (substCo c s e2) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoFix ca cb) = CoFix (substCo c s ca) (substCo (Succ c) (shiftRepl Zero s) cb)
 substCo c s (CoLet pi ca ce cb) = CoLet (substTy c s pi) (substCo c s ca) (substCo c s ce) (substCo (Succ c) (shiftRepl Zero s) cb)
@@ -1297,14 +1311,14 @@ shiftRCo c (RCoSym r) = RCoSym (shiftRCo c r)
 shiftRCo c (RCoTrans r1 r2) = RCoTrans (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
-shiftRCo c (RCoArr mf cpi r1 r2) = RCoArr (shiftTy c mf) (shiftCo c cpi) (shiftRCo c r1) (shiftRCo c r2)
-shiftRCo c (RCoAll mf k r) = RCoAll (shiftTy c mf) (shiftKind c k) (shiftRCo (Succ c) r)
-shiftRCo c (RCoAllD cm kco r) = RCoAllD (shiftCo c cm) (shiftKCo c kco) (shiftRCo (Succ c) r)
+shiftRCo c (RCoArr tm mf cpi r1 r2) = RCoArr tm (shiftTy c mf) (shiftCo c cpi) (shiftRCo c r1) (shiftRCo c r2)
+shiftRCo c (RCoAll tm mf k r) = RCoAll tm (shiftTy c mf) (shiftKind c k) (shiftRCo (Succ c) r)
+shiftRCo c (RCoAllD tm cm kco r) = RCoAllD tm (shiftCo c cm) (shiftKCo c kco) (shiftRCo (Succ c) r)
 shiftRCo c (RCoReplay a b orig cur) = RCoReplay (shiftTy c a) (shiftTy c b) (shiftE c orig) (shiftE c cur)
 shiftRCo c (RCoPackPush l r p co) = RCoPackPush (shiftTy c l) (shiftTy c r) (shiftE c p) (shiftRCo c co)
 shiftRCo c (RCoExists flag r) = RCoExists flag (shiftRCo c r)
-shiftRCo c (RCoPi vl vr pi a r) = RCoPi vl vr (shiftTy c pi) (shiftTy c a) (shiftRCo (Succ c) r)
-shiftRCo c (RCoPiD vl vr cpi c1 r2) = RCoPiD vl vr (shiftCo c cpi) (shiftCo c c1) (shiftRCo (Succ c) r2)
+shiftRCo c (RCoPi tm vl vr pi a r) = RCoPi tm vl vr (shiftTy c pi) (shiftTy c a) (shiftRCo (Succ c) r)
+shiftRCo c (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (shiftCo c cpi) (shiftCo c c1) (shiftRCo (Succ c) r2)
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
 shiftRCo c (RCoApp r co) = RCoApp (shiftRCo c r) (shiftCo c co)
 shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
@@ -1346,14 +1360,14 @@ substRCo c s (RCoSym r) = RCoSym (substRCo c s r)
 substRCo c s (RCoTrans r1 r2) = RCoTrans (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
-substRCo c s (RCoArr mf cpi r1 r2) = RCoArr (substTy c s mf) (substCo c s cpi) (substRCo c s r1) (substRCo c s r2)
-substRCo c s (RCoAll mf k r) = RCoAll (substTy c s mf) (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
-substRCo c s (RCoAllD cm kco r) = RCoAllD (substCo c s cm) (substKCo c s kco) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoArr tm mf cpi r1 r2) = RCoArr tm (substTy c s mf) (substCo c s cpi) (substRCo c s r1) (substRCo c s r2)
+substRCo c s (RCoAll tm mf k r) = RCoAll tm (substTy c s mf) (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoAllD tm cm kco r) = RCoAllD tm (substCo c s cm) (substKCo c s kco) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoReplay a b orig cur) = RCoReplay (substTy c s a) (substTy c s b) (substE c s orig) (substE c s cur)
 substRCo c s (RCoPackPush l r p co) = RCoPackPush (substTy c s l) (substTy c s r) (substE c s p) (substRCo c s co)
 substRCo c s (RCoExists flag r) = RCoExists flag (substRCo c s r)
-substRCo c s (RCoPi vl vr pi a r) = RCoPi vl vr (substTy c s pi) (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
-substRCo c s (RCoPiD vl vr cpi c1 r2) = RCoPiD vl vr (substCo c s cpi) (substCo c s c1) (substRCo (Succ c) (shiftRepl Zero s) r2)
+substRCo c s (RCoPi tm vl vr pi a r) = RCoPi tm vl vr (substTy c s pi) (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (substCo c s cpi) (substCo c s c1) (substRCo (Succ c) (shiftRepl Zero s) r2)
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
 substRCo c s (RCoApp r co) = RCoApp (substRCo c s r) (substCo c s co)
 substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
@@ -1385,19 +1399,19 @@ substRArgs c s (a : as) = substRArg c s a : substRArgs c s as
 -- | Make a gap for a new variable at position @c@ in a 'SubMultCo'.
 shiftSubMultCo :: Nat -> SubMultCo -> SubMultCo
 shiftSubMultCo c (SMCoRefl t) = SMCoRefl (shiftTy c t)
-shiftSubMultCo c (SMCoOne mf w a b) = SMCoOne (shiftTy c mf) (shiftTy c w) (shiftTy c a) (shiftTy c b)
-shiftSubMultCo c (SMCoArr mf pi sc1 sc2) = SMCoArr (shiftTy c mf) (shiftTy c pi) (shiftSubMultCo c sc1) (shiftSubMultCo c sc2)
-shiftSubMultCo c (SMCoAll mf k sc) = SMCoAll (shiftTy c mf) (shiftKind c k) (shiftSubMultCo (Succ c) sc)
-shiftSubMultCo c (SMCoPi vis pi a sc) = SMCoPi vis (shiftTy c pi) (shiftTy c a) (shiftSubMultCo (Succ c) sc)
+shiftSubMultCo c (SMCoOne tm mf w a b) = SMCoOne tm (shiftTy c mf) (shiftTy c w) (shiftTy c a) (shiftTy c b)
+shiftSubMultCo c (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (shiftTy c mf) (shiftTy c pi) (shiftSubMultCo c sc1) (shiftSubMultCo c sc2)
+shiftSubMultCo c (SMCoAll tm mf k sc) = SMCoAll tm (shiftTy c mf) (shiftKind c k) (shiftSubMultCo (Succ c) sc)
+shiftSubMultCo c (SMCoPi tm vis pi a sc) = SMCoPi tm vis (shiftTy c pi) (shiftTy c a) (shiftSubMultCo (Succ c) sc)
 shiftSubMultCo c (SMCoTrans c1 c2) = SMCoTrans (shiftSubMultCo c c1) (shiftSubMultCo c c2)
 
 -- | 'substTy' for a 'SubMultCo'.
 substSubMultCo :: Nat -> Repl -> SubMultCo -> SubMultCo
 substSubMultCo c s (SMCoRefl t) = SMCoRefl (substTy c s t)
-substSubMultCo c s (SMCoOne mf w a b) = SMCoOne (substTy c s mf) (substTy c s w) (substTy c s a) (substTy c s b)
-substSubMultCo c s (SMCoArr mf pi sc1 sc2) = SMCoArr (substTy c s mf) (substTy c s pi) (substSubMultCo c s sc1) (substSubMultCo c s sc2)
-substSubMultCo c s (SMCoAll mf k sc) = SMCoAll (substTy c s mf) (substKind c s k) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
-substSubMultCo c s (SMCoPi vis pi a sc) = SMCoPi vis (substTy c s pi) (substTy c s a) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
+substSubMultCo c s (SMCoOne tm mf w a b) = SMCoOne tm (substTy c s mf) (substTy c s w) (substTy c s a) (substTy c s b)
+substSubMultCo c s (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (substTy c s mf) (substTy c s pi) (substSubMultCo c s sc1) (substSubMultCo c s sc2)
+substSubMultCo c s (SMCoAll tm mf k sc) = SMCoAll tm (substTy c s mf) (substKind c s k) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
+substSubMultCo c s (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substTy c s pi) (substTy c s a) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
 substSubMultCo c s (SMCoTrans c1 c2) = SMCoTrans (substSubMultCo c s c1) (substSubMultCo c s c2)
 
 -- | Make a gap for a new variable at position @c@ in an expression.
@@ -1407,10 +1421,10 @@ shiftE _ EMultOne = EMultOne
 shiftE _ EMultMany = EMultMany
 shiftE c (EMultMul p q) = EMultMul (shiftE c p) (shiftE c q)
 shiftE c (EVar x) = EVar (shiftVar c x)
-shiftE c (ELam pi a b) = ELam (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
-shiftE c (ELamR vis pi a b) = ELamR vis (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
+shiftE c (ELam tm pi a b) = ELam tm (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
+shiftE c (ELamR tm vis pi a b) = ELamR tm vis (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (EApp f e) = EApp (shiftE c f) (shiftE c e)
-shiftE c (ETLam k b) = ETLam (shiftKind c k) (shiftE (Succ c) b)
+shiftE c (ETLam tm k b) = ETLam tm (shiftKind c k) (shiftE (Succ c) b)
 shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoLamR t1 t2 b) = ECoLamR (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
@@ -1456,13 +1470,13 @@ substE _ _ EMultOne = EMultOne
 substE _ _ EMultMany = EMultMany
 substE c s (EMultMul p q) = EMultMul (substE c s p) (substE c s q)
 substE c s (EVar x) = substEVar s (thick c x)
-substE c s (ELam pi a b) =
-    ELam (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
-substE c s (ELamR vis pi a b) =
-    ELamR vis (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ELam tm pi a b) =
+    ELam tm (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ELamR tm vis pi a b) =
+    ELamR tm vis (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EApp f e) = EApp (substE c s f) (substE c s e)
-substE c s (ETLam k b) =
-    ETLam (substKind c s k) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ETLam tm k b) =
+    ETLam tm (substKind c s k) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ETApp e t) = ETApp (substE c s e) (substTy c s t)
 substE c s (ECoLam t1 t2 b) =
     ECoLam
@@ -1531,10 +1545,10 @@ reflect EMultMany = TMultMany
 reflect (EMultMul p q) = TMultMul (reflect p) (reflect q)
 reflect (EVar x) = TVar x
 reflect (ECon d i ts ord xs kos es) = reflectCon d i ts ord xs kos es
-reflect (ELam pi a b) = TTm (ELam pi a b)
-reflect (ELamR vis pi a b) = TTm (ELamR vis pi a b)
+reflect (ELam tm pi a b) = TTm (ELam tm pi a b)
+reflect (ELamR tm vis pi a b) = TTm (ELamR tm vis pi a b)
 reflect (EApp f e) = TTm (EApp f e)
-reflect (ETLam k b) = TTm (ETLam k b)
+reflect (ETLam tm k b) = TTm (ETLam tm k b)
 reflect (ETApp e t) = TTm (ETApp e t)
 reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (ECoLamR t1 t2 b) = TTm (ECoLamR t1 t2 b)
@@ -1603,10 +1617,10 @@ unreflect (TMultMul p q) = EMultMul (unreflect p) (unreflect q)
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
 unreflect (TTm e) = e
-unreflect (TArr mf pi a b) = ETy (TArr mf pi a b)
-unreflect (TAll mf k b) = ETy (TAll mf k b)
+unreflect (TArr tm mf pi a b) = ETy (TArr tm mf pi a b)
+unreflect (TAll tm mf k b) = ETy (TAll tm mf k b)
 unreflect (TExists flag k b) = ETy (TExists flag k b)
-unreflect (TPi vis pi a b) = ETy (TPi vis pi a b)
+unreflect (TPi tm vis pi a b) = ETy (TPi tm vis pi a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
 unreflect (THidden p) = ETy (THidden p)
@@ -1626,7 +1640,7 @@ unreflects (t : ts) = unreflect t : unreflects ts
 'unitBody'; the typing rules use 'nthTy' only on lists of the right length.
 -}
 nthTy :: List Ty -> Nat -> Ty
-nthTy [] _ = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+nthTy [] _ = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
@@ -1643,11 +1657,11 @@ data Arg
 -- | The type of an entry. A coercion entry gives 'unitBody' as junk.
 argTy :: Arg -> Ty
 argTy (ArgTy t) = t
-argTy (ArgCo _) = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+argTy (ArgCo _) = TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
 
 -- | The coercion of an entry. A type entry gives closed reflexive junk.
 argCo :: Arg -> Co
-argCo (ArgTy _) = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+argCo (ArgTy _) = CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 argCo (ArgCo co) = co
 
 {- | The entry at position @x@ of an environment. A position out of range
@@ -1655,7 +1669,7 @@ gives a type entry with 'unitBody' junk, so both projections give the same
 junk as for a wrong entry.
 -}
 argAt :: List Arg -> Nat -> Arg
-argAt [] _ = ArgTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+argAt [] _ = ArgTy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
 argAt (a : _) Zero = a
 argAt (_ : as) (Succ x) = argAt as x
 
@@ -1786,10 +1800,10 @@ substParamsD _ _ TMultOne = TMultOne
 substParamsD _ _ TMultMany = TMultMany
 substParamsD d ts (TMultMul p q) = TMultMul (substParamsD d ts p) (substParamsD d ts q)
 substParamsD _ ts (TVar x) = argTy (argAt ts x)
-substParamsD d ts (TArr mf pi a b) = TArr (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts a) (substParamsD d ts b)
-substParamsD d ts (TAll mf k b) = TAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
+substParamsD d ts (TArr tm mf pi a b) = TArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts a) (substParamsD d ts b)
+substParamsD d ts (TAll tm mf k b) = TAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TExists flag k b) = TExists flag (substParamsKindD d ts k) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
-substParamsD d ts (TPi vis pi a b) = TPi vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
+substParamsD d ts (TPi tm vis pi a b) = TPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TCoArr t1 t2 b) =
     TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsD d ts (TCoArrR t1 t2 b) =
@@ -1836,12 +1850,12 @@ substParamsCoD d ts (CoKindDom kco) = CoKindDom (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoMultMul c1 c2) = CoMultMul (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoSelMult co) = CoSelMult (substParamsCoD d ts co)
 substParamsCoD d ts (CoSelMultR rco) = CoSelMultR (substParamsRCoD d ts rco)
-substParamsCoD d ts (CoArr mf cpi c1 c2) = CoArr (substParamsD d ts mf) (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
-substParamsCoD d ts (CoAll mf k co) = CoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
-substParamsCoD d ts (CoAllD cm kco cb) = CoAllD (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoArr tm mf cpi c1 c2) = CoArr tm (substParamsD d ts mf) (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoAll tm mf k co) = CoAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
+substParamsCoD d ts (CoAllD tm cm kco cb) = CoAllD tm (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoExists flag co) = CoExists flag (substParamsCoD d ts co)
-substParamsCoD d ts (CoPi vl vr pi a co) = CoPi vl vr (substParamsD d ts pi) (substParamsD d ts a) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
-substParamsCoD d ts (CoPiD vl vr cpi c1 c2) = CoPiD vl vr (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) c2)
+substParamsCoD d ts (CoPi tm vl vr pi a co) = CoPi tm vl vr (substParamsD d ts pi) (substParamsD d ts a) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) co)
+substParamsCoD d ts (CoPiD tm vl vr cpi c1 c2) = CoPiD tm vl vr (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) c2)
 substParamsCoD d ts (CoCoArr e1 e2 b) = CoCoArr (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b)
 substParamsCoD d ts (CoPiDom co) = CoPiDom (substParamsCoD d ts co)
 substParamsCoD d ts (CoDom co) = CoDom (substParamsCoD d ts co)
@@ -1851,9 +1865,9 @@ substParamsCoD d ts (CoInstR co arg) = CoInstR (substParamsCoD d ts co) (substPa
 substParamsCoD d ts (CoCoInst co c1 c2) = CoCoInst (substParamsCoD d ts co) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoGReflFun t kco) = CoGReflFun (substParamsD d ts t) (substParamsKCoD d ts kco)
 substParamsCoD d ts (CoGRefl t co) = CoGRefl (substParamsD d ts t) (substParamsCoD d ts co)
-substParamsCoD d ts (CoLam pi ca cb) = CoLam (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
-substParamsCoD d ts (CoLamR vl vr pi ca cb) = CoLamR vl vr (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
-substParamsCoD d ts (CoTLam kco cb) = CoTLam (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoLam tm pi ca cb) = CoLam tm (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoLamR tm vl vr pi ca cb) = CoLamR tm vl vr (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
+substParamsCoD d ts (CoTLam tm kco cb) = CoTLam tm (substParamsKCoD d ts kco) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoCoLam e1 e2 cb) = CoCoLam (substParamsCoD d ts e1) (substParamsCoD d ts e2) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoFix ca cb) = CoFix (substParamsCoD d ts ca) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
 substParamsCoD d ts (CoLet pi ca ce cb) = CoLet (substParamsD d ts pi) (substParamsCoD d ts ca) (substParamsCoD d ts ce) (substParamsCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) cb)
@@ -1884,14 +1898,14 @@ substParamsRCoD d ts (RCoSym r) = RCoSym (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoTrans r1 r2) = RCoTrans (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
 substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
-substParamsRCoD d ts (RCoArr mf cpi r1 r2) = RCoArr (substParamsD d ts mf) (substParamsCoD d ts cpi) (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
-substParamsRCoD d ts (RCoAll mf k r) = RCoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
-substParamsRCoD d ts (RCoAllD cm kco r) = RCoAllD (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
+substParamsRCoD d ts (RCoArr tm mf cpi r1 r2) = RCoArr tm (substParamsD d ts mf) (substParamsCoD d ts cpi) (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
+substParamsRCoD d ts (RCoAll tm mf k r) = RCoAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
+substParamsRCoD d ts (RCoAllD tm cm kco r) = RCoAllD tm (substParamsCoD d ts cm) (substParamsKCoD d ts kco) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
 substParamsRCoD d ts (RCoReplay a b orig cur) = RCoReplay (substParamsD d ts a) (substParamsD d ts b) (substParamsED d ts orig) (substParamsED d ts cur)
 substParamsRCoD d ts (RCoPackPush l r p co) = RCoPackPush (substParamsD d ts l) (substParamsD d ts r) (substParamsED d ts p) (substParamsRCoD d ts co)
 substParamsRCoD d ts (RCoExists flag r) = RCoExists flag (substParamsRCoD d ts r)
-substParamsRCoD d ts (RCoPi vl vr pi a r) = RCoPi vl vr (substParamsD d ts pi) (substParamsD d ts a) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
-substParamsRCoD d ts (RCoPiD vl vr cpi c1 r2) = RCoPiD vl vr (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r2)
+substParamsRCoD d ts (RCoPi tm vl vr pi a r) = RCoPi tm vl vr (substParamsD d ts pi) (substParamsD d ts a) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r)
+substParamsRCoD d ts (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (substParamsCoD d ts cpi) (substParamsCoD d ts c1) (substParamsRCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) r2)
 substParamsRCoD d ts (RCoCon d0 rargs) = RCoCon d0 (substParamsRArgsD d ts rargs)
 substParamsRCoD d ts (RCoApp r co) = RCoApp (substParamsRCoD d ts r) (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoDom r) = RCoDom (substParamsRCoD d ts r)
@@ -1924,10 +1938,10 @@ substParamsRArgsD d ts (a : as) = substParamsRArgD d ts a : substParamsRArgsD d 
 -- | 'substParamsD' on a 'SubMultCo'.
 substParamsSubMultCoD :: Nat -> List Arg -> SubMultCo -> SubMultCo
 substParamsSubMultCoD d ts (SMCoRefl t) = SMCoRefl (substParamsD d ts t)
-substParamsSubMultCoD d ts (SMCoOne mf w a b) = SMCoOne (substParamsD d ts mf) (substParamsD d ts w) (substParamsD d ts a) (substParamsD d ts b)
-substParamsSubMultCoD d ts (SMCoArr mf pi sc1 sc2) = SMCoArr (substParamsD d ts mf) (substParamsD d ts pi) (substParamsSubMultCoD d ts sc1) (substParamsSubMultCoD d ts sc2)
-substParamsSubMultCoD d ts (SMCoAll mf k sc) = SMCoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
-substParamsSubMultCoD d ts (SMCoPi vis pi a sc) = SMCoPi vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
+substParamsSubMultCoD d ts (SMCoOne tm mf w a b) = SMCoOne tm (substParamsD d ts mf) (substParamsD d ts w) (substParamsD d ts a) (substParamsD d ts b)
+substParamsSubMultCoD d ts (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsSubMultCoD d ts sc1) (substParamsSubMultCoD d ts sc2)
+substParamsSubMultCoD d ts (SMCoAll tm mf k sc) = SMCoAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
+substParamsSubMultCoD d ts (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
 substParamsSubMultCoD d ts (SMCoTrans c1 c2) = SMCoTrans (substParamsSubMultCoD d ts c1) (substParamsSubMultCoD d ts c2)
 
 -- | 'substParamsD' on an expression.
@@ -1937,10 +1951,10 @@ substParamsED _ _ EMultOne = EMultOne
 substParamsED _ _ EMultMany = EMultMany
 substParamsED d ts (EMultMul p q) = EMultMul (substParamsED d ts p) (substParamsED d ts q)
 substParamsED _ ts (EVar x) = unreflect (argTy (argAt ts x))
-substParamsED d ts (ELam pi a e) = ELam (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
-substParamsED d ts (ELamR vis pi a e) = ELamR vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
+substParamsED d ts (ELam tm pi a e) = ELam tm (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
+substParamsED d ts (ELamR tm vis pi a e) = ELamR tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (EApp f a) = EApp (substParamsED d ts f) (substParamsED d ts a)
-substParamsED d ts (ETLam k e) = ETLam (substParamsKindD d ts k) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
+substParamsED d ts (ETLam tm k e) = ETLam tm (substParamsKindD d ts k) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ETApp e t) = ETApp (substParamsED d ts e) (substParamsD d ts t)
 substParamsED d ts (ECoLam t1 t2 e) =
     ECoLam (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
@@ -2100,6 +2114,7 @@ altTy :: List Ty -> List Ty -> List Arg -> Ty -> Nat -> Nat -> List Ty -> Ty -> 
 altTy [] [] _ i d j ts r acc = TCoArr i (TPro d j ts (revTys acc)) (shiftTy Zero r)
 altTy (altPi : pis) (f : fs) env i d j ts r acc =
     TPi
+        ModeP
         Required
         altPi
         (substParamsD Zero env f)
@@ -2121,7 +2136,7 @@ retainedCaseTerm :: Ty -> Ty -> Co -> Ty -> Ty -> List Ty -> Expr
 retainedCaseTerm q i k result scrut alts = ECaseR q i (unreflect scrut) k result (unreflects alts)
 
 -- | A universal whose only variable component is its binder kind.
-type PackMarker k = TAll (TTm (EMatch Unmatchable)) k TMatchability
+type PackMarker k = TAll ModeP (TTm (EMatch Unmatchable)) k TMatchability
 
 -- | Carry the known package and its coercion through witness-kind conversion.
 type PackKindCo k1 k2 package co = RCoPackPush (PackMarker k1) (PackMarker k2) package co

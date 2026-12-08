@@ -8,7 +8,7 @@ import DHCore.Dep.Prim (Binary (..))
 import DHCore.Dep.ScopedSelector.Demand
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), PrimLit (..), SlotTag (..), Ty (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), PrimLit (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Nat.Dependent (Nat (..))
 
 firstDemandTests :: [(String, Bool)]
@@ -21,7 +21,7 @@ firstDemandTests =
         )
     ,
         ( "package supplies the lambda used for beta"
-        , case first [EPack (TExists ImplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) TMatchability (ELam TMultMany TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
+        , case first [EPack (TExists ImplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)) TMatchability (ELam ModeP TMultMany TMatchability (EVar Zero))] (RApp (RVar Zero) RAbsurd) RSBeta of
             FirstDemand (InApp Variable) (Head Innermost RVLam) -> True
             _ -> False
         )

@@ -64,13 +64,13 @@ openBody t x body st = case typeAt t of
 -- | Reduce a binder or observe a flag in its finite evaluation context.
 reduceBinder :: forall {d :: Nat} {n :: Nat} sig g. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (forgetE e))
 reduceBinder (EApp f x) = case f of
-    ELam _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBeta)
-    ELamR _ _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBetaR)
+    ELam _ _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBeta)
+    ELamR _ _ _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBetaR)
     _ -> do
         Reduced target st <- reduceBinder f
         pure (Reduced (EApp target x) (SAppL st))
 reduceBinder (ETApp f t) = case f of
-    ETLam _ body -> case typeAt t of At r eq -> Just (instantiate r body eq STBeta)
+    ETLam _ _ body -> case typeAt t of At r eq -> Just (instantiate r body eq STBeta)
     _ -> do
         Reduced target st <- reduceBinder f
         pure (Reduced (ETApp target t) (STAppL st))
@@ -95,16 +95,16 @@ reduceBinder (EPack schema witness e) = do
     pure (Reduced (EPack schema witness target) (SPackCong st))
 reduceBinder (ESubMult e (SMCoRefl _)) = Just (Reduced e SSubMultRefl)
 reduceBinder (ESubMult e (SMCoTrans c1 c2)) = Just (Reduced (ESubMult (ESubMult e c1) c2) SSubMultTrans)
-reduceBinder (ESubMult e sc@(SMCoOne _ _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoOne _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-reduceBinder (ESubMult e sc@(SMCoArr _ _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoArr _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-reduceBinder (ESubMult e sc@(SMCoAll _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoAll _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-reduceBinder (ESubMult e sc@(SMCoPi _ _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoPi _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
 reduceBinder (ECast e co) = case e of

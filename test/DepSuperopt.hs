@@ -52,6 +52,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     tConApp,
  )
@@ -141,10 +142,13 @@ runBLCCompare sig fuel plan e = case checkClosed sig e of
 headVExpr :: Expr
 headVExpr =
     ETLam
+        ModeP
         KType
         ( ETLam
+            ModeP
             (KTy natTy)
             ( ELam
+                ModeP
                 TMultMany
                 (vecTy (TVar n1) (proS (TVar n0)))
                 ( ECase
@@ -156,11 +160,12 @@ headVExpr =
                         proZ
                         (ELet TMultMany (TVar n3) (EAbsurd (TVar n3) (CoVar n0)) (EVar n0))
                     , ETLam
+                        ModeP
                         (KTy natTy)
                         ( ECoLam
                             (proS (TVar n2))
                             (proS (TVar n0))
-                            (ELam TMultMany (TVar n4) (ELam TMultMany (vecTy (TVar n5) (TVar n2)) (EVar n1)))
+                            (ELam ModeP TMultMany (TVar n4) (ELam ModeP TMultMany (vecTy (TVar n5) (TVar n2)) (EVar n1)))
                         )
                     ]
                 )
@@ -179,17 +184,20 @@ knownMatchExpr = ECaseMatch (EMatch Matchable) boolTy trueE falseE
 retagExpr :: Expr
 retagExpr =
     ETLam
+        ModeP
         (KTy natTy)
         ( ETLam
+            ModeP
             (KTy natTy)
             ( ELam
+                ModeP
                 TMultMany
                 (tagTy (TVar n1))
                 ( ECase
                     TMultMany
                     (EVar n0)
                     (tagTy (TVar n1))
-                    [ELam TMultMany boolTy (ECon n2 n0 [TVar n2] [TagTm] [] [] [EVar n0])]
+                    [ELam ModeP TMultMany boolTy (ECon n2 n0 [TVar n2] [TagTm] [] [] [EVar n0])]
                 )
             )
         )
@@ -198,17 +206,20 @@ retagExpr =
 retagNonIdExpr :: Expr
 retagNonIdExpr =
     ETLam
+        ModeP
         (KTy natTy)
         ( ETLam
+            ModeP
             (KTy natTy)
             ( ELam
+                ModeP
                 TMultMany
                 (tagTy (TVar n1))
                 ( ECase
                     TMultMany
                     (EVar n0)
                     (tagTy (TVar n1))
-                    [ELam TMultMany boolTy (ECon n2 n0 [TVar n2] [TagTm] [] [] [trueE])]
+                    [ELam ModeP TMultMany boolTy (ECon n2 n0 [TVar n2] [TagTm] [] [] [trueE])]
                 )
             )
         )
@@ -217,6 +228,7 @@ retagNonIdExpr =
 fuseMaybeExpr :: Expr
 fuseMaybeExpr =
     ELam
+        ModeP
         TMultMany
         boolTy
         ( ECase
@@ -231,7 +243,7 @@ fuseMaybeExpr =
             )
             boolTy
             [ falseE
-            , ELam TMultMany boolTy (EVar n0)
+            , ELam ModeP TMultMany boolTy (EVar n0)
             ]
         )
 
@@ -239,6 +251,7 @@ fuseMaybeExpr =
 fuseBlowupGuardExpr :: Expr
 fuseBlowupGuardExpr =
     ELam
+        ModeP
         TMultMany
         triTy
         ( ECase
@@ -254,7 +267,7 @@ fuseBlowupGuardExpr =
             )
             boolTy
             [ falseE
-            , ELam TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [trueE, falseE])
+            , ELam ModeP TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [trueE, falseE])
             ]
         )
 
@@ -262,6 +275,7 @@ fuseBlowupGuardExpr =
 caseRUnusedCoExpr :: Expr
 caseRUnusedCoExpr =
     ELamR
+        ModeP
         Required
         TMultMany
         natTy
@@ -272,7 +286,7 @@ caseRUnusedCoExpr =
             (CoRefl (TVar n0))
             boolTy
             [ ECoLam (TVar n0) proZ trueE
-            , ELamR Required TMultMany natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)
+            , ELamR ModeP Required TMultMany natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)
             ]
         )
 
@@ -280,7 +294,7 @@ caseRUnusedCoExpr =
 closedFoldExpr :: Expr
 closedFoldExpr =
     EApp
-        (ELam TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [trueE, falseE]))
+        (ELam ModeP TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [trueE, falseE]))
         falseE
 
 -- | All kernel tests for contextual, proof-carrying superoptimization.
@@ -296,7 +310,7 @@ superoptTests =
     ,
         ( "superopt Pass A: pruneDeadCase collapses bulky dead VNil branch and shrinks BLC bits"
         , case (runCoreOpt superSig n0 headVExpr, runBLCCompare superSig n0 (HPHere []) headVExpr) of
-            (Just (ETLam _ (ETLam _ (ELam _ _ (ECase _ _ _ [ECoLam _ _ (EAbsurd _ (CoVar Zero)), _]))), sz), Just (baseB, optB)) ->
+            (Just (ETLam _ _ (ETLam _ _ (ELam _ _ _ (ECase _ _ _ [ECoLam _ _ (EAbsurd _ (CoVar Zero)), _]))), sz), Just (baseB, optB)) ->
                 sz > 0 && optB < baseB
             _ -> False
         )
@@ -309,27 +323,27 @@ superoptTests =
     ,
         ( "superopt Pass B3: elimPhantomRebox turns Tag phantom rebox into ECastR and shrinks BLC bits"
         , case (runCoreOpt superSig n0 retagExpr, runBLCCompare superSig n0 (HPHere []) retagExpr) of
-            (Just (ETLam _ (ETLam _ (ELam _ _ (ECastR (EVar Zero) _))), sz), Just (baseB, optB)) ->
+            (Just (ETLam _ _ (ETLam _ _ (ELam _ _ _ (ECastR (EVar Zero) _))), sz), Just (baseB, optB)) ->
                 sz > 0 && optB < baseB
             _ -> False
         )
     ,
         ( "superopt Pass B3 Guardrail #3: non-identity Tag rebox is NOT eliminated"
         , case runCoreOpt superSig n0 retagNonIdExpr of
-            Just (ETLam _ (ETLam _ (ELam _ _ (ECase _ _ _ _))), sz) -> sz > 0
+            Just (ETLam _ _ (ETLam _ _ (ELam _ _ _ (ECase _ _ _ _))), sz) -> sz > 0
             _ -> False
         )
     ,
         ( "superopt Pass B4: fuseCaseOfCase fuses nested Maybe case-of-case into single ECase and shrinks BLC bits"
         , case (runCoreOpt superSig n0 fuseMaybeExpr, runBLCCompare superSig n0 (HPHere []) fuseMaybeExpr) of
-            (Just (ELam _ _ (ECase _ (EVar Zero) _ [_, _]), sz), Just (baseB, optB)) ->
+            (Just (ELam _ _ _ (ECase _ (EVar Zero) _ [_, _]), sz), Just (baseB, optB)) ->
                 sz > 0 && optB < baseB
             _ -> False
         )
     ,
         ( "superopt Pass B4 Guardrail #4: rejects fusion when non-trivial outer branch would be duplicated"
         , case runCoreOpt superSig n0 fuseBlowupGuardExpr of
-            Just (ELam _ _ (ECase _ (ECase _ (EVar Zero) _ _) _ _), sz) -> sz > 0
+            Just (ELam _ _ _ (ECase _ (ECase _ (EVar Zero) _ _) _ _), sz) -> sz > 0
             _ -> False
         )
     ,
@@ -364,7 +378,7 @@ superoptTests =
                 TMultMany
                 (ECon n0 n0 [] [] [] [] [])
                 (TCon n1)
-                [ECon n1 n1 [] [] [] [] [], ELam TMultMany (TCon n0) (ECon n1 n1 [] [] [] [] [])]
+                [ECon n1 n1 [] [] [] [] [], ELam ModeP TMultMany (TCon n0) (ECon n1 n1 [] [] [] [] [])]
             ) of
             Just (Checked ws _ d) ->
                 case elimInvariantCase
@@ -373,7 +387,7 @@ superoptTests =
                     TMultMany
                     (ECon n0 n0 [] [] [] [] [])
                     (TCon n1)
-                    [ECon n1 n1 [] [] [] [] [], ELam TMultMany (TCon n0) (ECon n1 n1 [] [] [] [] [])]
+                    [ECon n1 n1 [] [] [] [] [], ELam ModeP TMultMany (TCon n0) (ECon n1 n1 [] [] [] [] [])]
                     d
                     (TermValue (VCon ReadyEnd)) of
                     MkClosedSuperopt eOpt dOpt _ ->

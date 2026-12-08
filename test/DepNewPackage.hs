@@ -54,10 +54,10 @@ probe sig n param = do
                 TMultMany
                 (EVar Zero)
                 (TCon Zero)
-                [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ (Succ Zero))) (EVar (Succ Zero)))]
+                [ELam ModeP TMultMany (TCon Zero) (ELam ModeP TMultMany (TVar (Succ (Succ Zero))) (EVar (Succ Zero)))]
     k1 <- checkKind sig cr [] s1 KType
     k2 <- checkKind sig cr [] s2 KType
-    target <- checkKind sig cr [] (TAll (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType
+    target <- checkKind sig cr [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType
     kw <- checkKind sig cr [] w KType
     de <- check sig cr [] payload (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w)
     dcast <- check sig cr [] cast tgt
@@ -67,20 +67,20 @@ probe sig n param = do
     let replayed = case eval sig ws 80 (EUnpack TMultMany tgt cast (TCon Zero) body) generalOpening of
             Evaluated result _ _ final -> result == z && derivSize final > 0
             OutOfFuel _ _ _ -> False
-    let arms = [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ Zero)) (EVar (Succ Zero)))]
+    let arms = [ELam ModeP TMultMany (TCon Zero) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar (Succ Zero)))]
         demand = EUnpackCase (shiftTy Zero tgt) (EVar Zero) (TCon Zero) (shiftEs (Succ Zero) arms)
         closedDemand = ELet TMultMany tgt cast demand
         loop = EFix tgt (EVar Zero)
-        captured = ELet TMultMany tgt loop (ELam TMultMany (TCon Zero) (shiftE Zero demand))
+        captured = ELet TMultMany tgt loop (ELam ModeP TMultMany (TCon Zero) (shiftE Zero demand))
     dd <- check sig cr [] closedDemand (TCon Zero)
-    suspended <- check sig cr [] captured (TArr unmatchableTy TMultMany (TCon Zero) (TCon Zero))
+    suspended <- check sig cr [] captured (TArr ModeP unmatchableTy TMultMany (TCon Zero) (TCon Zero))
     let observing = case eval sig ws 80 closedDemand dd of
             Evaluated result _ _ final -> result == z && derivSize final > 0 && evalRTerm 80 (eraseTerm closedDemand) == Just (eraseTerm z)
             OutOfFuel _ _ _ -> False
         lazy = case eval sig ws 5 captured suspended of
-            Evaluated closure@(ELam _ _ _) _ _ _ -> evalRTerm 5 (eraseTerm captured) == Just (eraseTerm closure)
+            Evaluated closure@(ELam _ _ _ _) _ _ _ -> evalRTerm 5 (eraseTerm captured) == Just (eraseTerm closure)
             _ -> False
-        badArm = EUnpackCase tgt cast (TCon Zero) [ELam TMultMany (TCon Zero) (ELam TMultMany (TVar (Succ Zero)) (EVar (Succ (Succ Zero))))]
+        badArm = EUnpackCase tgt cast (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar (Succ (Succ Zero))))]
         hidden = case check sig cr [] badArm (TCon Zero) of
             Nothing -> True
             Just _ -> False

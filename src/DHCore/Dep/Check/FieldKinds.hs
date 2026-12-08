@@ -53,13 +53,13 @@ selectType :: foreach (t :: Ty) -> HasKind sig ps t k -> Schema sig ps
 selectType t h = Schema (TCoArr t t TMatchability) (KCoArr h h KMatchability)
 
 typeBinder :: foreach (k :: Kind) -> WfKind sig ps k -> Schema sig (EType k : ps) -> Schema sig ps
-typeBinder k wk (Schema body h) = Schema (TAll (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk h)
+typeBinder k wk (Schema body h) = Schema (TAll ModeP (TTm (EMatch Unmatchable)) k body) (KAll (KTm TyMatch Refl) wk h)
 
 coerBinder :: foreach (l :: Ty) (r :: Ty) -> HasKind sig ps l k1 -> HasKind sig ps r k2 -> Schema sig (ECoer l r : ps) -> Schema sig ps
 coerBinder l r kl kr (Schema body h) = Schema (TCoArr l r body) (KCoArr kl kr h)
 
 termBinder :: foreach (a :: Ty) -> HasKind sig ps a KType -> Schema sig (ERet a : ps) -> Schema sig ps
-termBinder a ka (Schema body h) = Schema (TPi Specified TMultMany a body) (KPi Refl KMultMany ka h)
+termBinder a ka (Schema body h) = Schema (TPi ModeP Specified TMultMany a body) (KPi Refl KMultMany ka h)
 
 -- | Close only the type, nominal equality, and retained term slots before the requested field.
 slotSchema :: foreach (slots :: List Slot) -> SlotAt slots k f r -> WfSlots sig ps slots -> Schema sig ps
@@ -73,7 +73,7 @@ slotSchema (SEx k : slots) sa (WfSlotsEx wk _ rest) = case sa of
         KTy a -> case wk of
             WfKTy ka -> selectType a ka
             WfKPrimIndex -> selectType a KPrim
-    SAExArrHere _ -> selectType (TAll (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
+    SAExArrHere _ -> selectType (TAll ModeP (TTm (EMatch Unmatchable)) k unitBody) (KAll (KTm TyMatch Refl) wk (KAll (KTm TyMatch Refl) WfKType (KArr (KTm TyMatch Refl) KMultMany (KVarT EHere) (KVarT EHere))))
 slotSchema (SEq (MkEqn l r) : slots) sa (WfSlotsEq kl kr _ _ rest) = case sa of
     SAEqL -> selectType l kl
     SAEqR -> selectType r kr
@@ -177,15 +177,15 @@ castWitness g k j x wa wb kx cast = case cast of
             _ -> Nothing
         KFun _ _ _ -> case j of
             KFun _ _ _ -> case l of
-                TAll _ lk _ -> case r of
-                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKFun kx (KCAllDom (RCSub d))))
+                TAll _ _ lk _ -> case r of
+                    TAll _ _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKFun kx (KCAllDom (RCSub d))))
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing
         KCoFun _ _ _ -> case j of
             KCoFun _ _ _ -> case l of
-                TAll _ lk _ -> case r of
-                    TAll _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKCoFun kx (KCAllDom (RCSub d))))
+                TAll _ _ lk _ -> case r of
+                    TAll _ _ rk _ -> eqKind k lk >>=? \Refl -> eqKind j rk >>=? \Refl -> Just (Witness (TCast x (KCoAllDom (RCoSub c))) (KCast SHKCoFun kx (KCAllDom (RCSub d))))
                     _ -> Nothing
                 _ -> Nothing
             _ -> Nothing
@@ -229,7 +229,7 @@ openTerm sig g a b e kb de = kindSubst sig Zero (ERet a : g) g (RANom (replCo (t
 -- | Open the source and destination schemas in lockstep. Each cast uses the proof of its own earlier slot.
 pushPrefix :: foreach (sig :: Sig) (g :: List Entry) (source :: Ty) (dest :: Ty) (want :: Ty) -> HasKind sig g source KType -> HasKind sig g dest KType -> Inputs sig g -> Maybe (FieldKind sig g want)
 pushPrefix _ _ _ (TCoArr t _ _) want _ (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
-pushPrefix sig g (TAll _ s a) (TAll _ d b) want (KAll _ ws hsa) (KAll _ wd hdb) (TypeInput x k kx cast rest) =
+pushPrefix sig g (TAll _ _ s a) (TAll _ _ d b) want (KAll _ ws hsa) (KAll _ wd hdb) (TypeInput x k kx cast rest) =
     eqKind s k >>=? \Refl ->
         castWitness g s d x ws wd kx cast >>=? \(Witness y ky) ->
             pushPrefix sig g (instTy a x) (instTy b y) want (openType sig g s a x hsa kx) (openType sig g d b y hdb ky) rest
@@ -238,7 +238,7 @@ pushPrefix sig g (TCoArr sl sr a) (TCoArr dl dr b) want (KCoArr _ _ hsa) (KCoArr
         eqTy sr r >>=? \Refl ->
             castCoer sl sr dl dr c dc castL castR >>=? \(CoAt c' dc') ->
                 pushPrefix sig g (instCo a c) (instCo b c') want (openCoer sig g sl sr a c hsa dc) (openCoer sig g dl dr b c' hdb dc') rest
-pushPrefix sig g (TPi _ _ s a) (TPi _ _ d b) want (KPi _ _ _ hsa) (KPi _ _ kd hdb) (TermInput e t de cast rest) =
+pushPrefix sig g (TPi _ _ _ s a) (TPi _ _ _ d b) want (KPi _ _ _ hsa) (KPi _ _ kd hdb) (TermInput e t de cast rest) =
     eqTy s t >>=? \Refl ->
         castValue s d e de kd cast >>=? \(ValueAt f df) ->
             pushPrefix sig g (instTm a e) (instTm b f) want (openTerm sig g s a e hsa de) (openTerm sig g d b f hdb df) rest
@@ -246,14 +246,14 @@ pushPrefix _ _ _ _ _ _ _ _ = Nothing
 
 applyPrefix :: foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (want :: Ty) -> HasKind sig g schema KType -> Inputs sig g -> Maybe (FieldKind sig g want)
 applyPrefix _ _ (TCoArr t _ _) want (KCoArr kt _ _) EndInputs = eqTy t want >>=? \Refl -> Just (FieldKind kt)
-applyPrefix sig g (TAll _ dom b) want (KAll _ _ kb) (TypeInput x k kx _ rest) =
+applyPrefix sig g (TAll _ _ dom b) want (KAll _ _ kb) (TypeInput x k kx _ rest) =
     eqKind dom k >>=? \Refl ->
         applyPrefix sig g (instTy b x) want (openType sig g dom b x kb kx) rest
 applyPrefix sig g (TCoArr dl dr b) want (KCoArr _ _ kb) (CoInput c l r dc _ _ rest) =
     eqTy dl l >>=? \Refl ->
         eqTy dr r >>=? \Refl ->
             applyPrefix sig g (instCo b c) want (openCoer sig g dl dr b c kb dc) rest
-applyPrefix sig g (TPi _ _ dom b) want (KPi _ _ _ kb) (TermInput e a de _ rest) =
+applyPrefix sig g (TPi _ _ _ dom b) want (KPi _ _ _ kb) (TermInput e a de _ rest) =
     eqTy dom a >>=? \Refl ->
         applyPrefix sig g (instTm b e) want (openTerm sig g dom b e kb de) rest
 applyPrefix _ _ _ _ _ _ = Nothing

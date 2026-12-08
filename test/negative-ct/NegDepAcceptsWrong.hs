@@ -21,7 +21,7 @@ wrong ::
             D.TMultMany
             (D.ECastR (D.ECon Zero Zero [] [] [] [] []) (D.RCoSym (D.RCoNew (Succ Zero) [])))
             (D.TCon Zero)
-            [D.ELam D.TMultMany (D.TCon Zero) (D.EVar Zero)]
+            [D.ELam D.ModeP D.TMultMany (D.TCon Zero) (D.EVar Zero)]
         )
         :~: True
 wrong = Refl

@@ -25,11 +25,11 @@ shiftReflect c (EMultMul p q) = case shiftReflect c p of
         Refl -> Refl
 shiftReflect _ (EVar _) = Refl
 shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
-shiftReflect _ (ELam _ _ _) = Refl
+shiftReflect _ (ELam _ _ _ _) = Refl
 shiftReflect _ (ELit _) = Refl
-shiftReflect _ (ELamR _ _ _ _) = Refl
+shiftReflect _ (ELamR _ _ _ _ _) = Refl
 shiftReflect _ (EApp _ _) = Refl
-shiftReflect _ (ETLam _ _) = Refl
+shiftReflect _ (ETLam _ _ _) = Refl
 shiftReflect _ (ETApp _ _) = Refl
 shiftReflect _ (ECoLam _ _ _) = Refl
 shiftReflect _ (ECoLamR _ _ _) = Refl

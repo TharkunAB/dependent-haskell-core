@@ -686,17 +686,17 @@ substCastKindVarRepl c s (KCoFun _ _ _) kco = case shiftSubstKCo Zero c LEZero s
 -- | Shifting preserves 'isAtomSubMult'.
 isAtomSubMultShift :: foreach (c :: Nat) (sc :: SubMultCo) -> isAtomSubMult (shiftSubMultCo c sc) :~: isAtomSubMult sc
 isAtomSubMultShift _ (SMCoRefl _) = Refl
-isAtomSubMultShift _ (SMCoOne _ _ _ _) = Refl
-isAtomSubMultShift _ (SMCoArr _ _ _ _) = Refl
-isAtomSubMultShift _ (SMCoAll _ _ _) = Refl
-isAtomSubMultShift _ (SMCoPi _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoOne _ _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoArr _ _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoAll _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoPi _ _ _ _ _) = Refl
 isAtomSubMultShift _ (SMCoTrans _ _) = Refl
 
 -- | Substitution preserves 'isAtomSubMult'.
 isAtomSubMultSubst :: foreach (c :: Nat) (s :: Repl) (sc :: SubMultCo) -> isAtomSubMult (substSubMultCo c s sc) :~: isAtomSubMult sc
 isAtomSubMultSubst _ _ (SMCoRefl _) = Refl
-isAtomSubMultSubst _ _ (SMCoOne _ _ _ _) = Refl
-isAtomSubMultSubst _ _ (SMCoArr _ _ _ _) = Refl
-isAtomSubMultSubst _ _ (SMCoAll _ _ _) = Refl
-isAtomSubMultSubst _ _ (SMCoPi _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoOne _ _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoArr _ _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoAll _ _ _ _) = Refl
+isAtomSubMultSubst _ _ (SMCoPi _ _ _ _ _) = Refl
 isAtomSubMultSubst _ _ (SMCoTrans _ _) = Refl

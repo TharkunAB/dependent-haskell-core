@@ -25,9 +25,9 @@ import GHC.List (List)
 
 -- | A principal elimination chooses the local binder or the actual constructor alternative.
 data Principal sig src dst where
-    Apply :: Principal sig (EApp (ELam mp a b) x) (substE Zero (termRepl x) b)
-    ApplyRetained :: Principal sig (EApp (ELamR v mp a b) x) (substE Zero (termRepl x) b)
-    Instantiate :: Principal sig (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
+    Apply :: Principal sig (EApp (ELam tm mp a b) x) (substE Zero (termRepl x) b)
+    ApplyRetained :: Principal sig (EApp (ELamR tm v mp a b) x) (substE Zero (termRepl x) b)
+    Instantiate :: Principal sig (ETApp (ETLam tm k b) t) (substE Zero (typeRepl t) b)
     ApplyCo :: Principal sig (ECoApp (ECoLam t u b) c) (substE Zero (coerRepl c) b)
     ApplyCoR :: Principal sig (ECoAppR (ECoLamR t u b) c) (substE Zero (repRepl c) b)
     Match ::
@@ -71,9 +71,9 @@ principalStep (OpenReturned _) = SUnpackPack
 
 -- | A ready principal redex has no silent cast to discharge.
 principalWeight :: foreach (e :: Expr) -> Principal sig e u -> headCastWeight e :~: Zero
-principalWeight (EApp (ELam _ _ _) _) Apply = Refl
-principalWeight (EApp (ELamR _ _ _ _) _) ApplyRetained = Refl
-principalWeight (ETApp (ETLam _ _) _) Instantiate = Refl
+principalWeight (EApp (ELam _ _ _ _) _) Apply = Refl
+principalWeight (EApp (ELamR _ _ _ _ _) _) ApplyRetained = Refl
+principalWeight (ETApp (ETLam _ _ _) _) Instantiate = Refl
 principalWeight (ECoApp (ECoLam _ _ _) _) ApplyCo = Refl
 principalWeight (ECoAppR (ECoLamR _ _ _) _) ApplyCoR = Refl
 principalWeight (ECase _ (ECon _ _ _ ord _ _ es) _ _) (Match ready _) = readyWeight ord es ready
@@ -92,20 +92,20 @@ observe sig g ps e (Nested frames de) headRule = case frameContext sig g ps fram
 
 -- | Substitute the actual argument into the local typing derivation.
 reduce :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e r -> Principal sig e u -> HasType sig g u r
-reduce sig g (EApp (ELam _ a body) e) (TyApp (TyLam _ _ db fr) de) Apply =
+reduce sig g (EApp (ELam _ _ a body) e) (TyApp (TyLam _ _ db fr) de) Apply =
     case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fr of
         Refl -> tySubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
-reduce _ _ (EApp (ELam _ _ _) _) (TyAppR df _) Apply = case df of {}
-reduce sig g (EApp (ELamR vis mp a body) e) (TyAppR (TyLamR _ _ _ db) de) ApplyRetained =
+reduce _ _ (EApp (ELam _ _ _ _) _) (TyAppR df _) Apply = case df of {}
+reduce sig g (EApp (ELamR tm vis mp a body) e) (TyAppR (TyLamR _ _ _ db) de) ApplyRetained =
     case typeOfD sig (ERet a : g) body db of
-        Is b -> case retFunView vis mp a b of
+        Is b -> case retFunView tm vis mp a b of
             KeptRetained -> tySubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
-reduce sig g (EApp (ELamR vis mp a body) e) (TyApp (TyLamR _ _ _ db) de) ApplyRetained =
+reduce sig g (EApp (ELamR tm vis mp a body) e) (TyApp (TyLamR _ _ _ db) de) ApplyRetained =
     case typeOfD sig (ERet a : g) body db of
-        Is b -> case retFunView vis mp a b of
+        Is b -> case retFunView tm vis mp a b of
             RequiredUnused fresh -> case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fresh of
                 Refl -> tySubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
-reduce sig g (ETApp (ETLam k body) t) (TyTApp (TyTLam _ _ db) kt) Instantiate =
+reduce sig g (ETApp (ETLam _ k body) t) (TyTApp (TyTLam _ _ db) kt) Instantiate =
     tySubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect t) body (SZ (Is (EType k)) (HitType (Is t) kt)) db
 reduce sig g (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ _ db) dc) ApplyCo =
     tySubst sig Zero (ECoer t1 t2 : g) g (RANom co) (ETy unitBody) body (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dc)) db

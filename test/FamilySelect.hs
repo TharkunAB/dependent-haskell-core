@@ -10,7 +10,7 @@ import DHCore.Dep.Family.Pattern
 import DHCore.Dep.Family.Select
 import DHCore.Dep.Par (ParNom (..), ParsNom (..))
 import DHCore.Dep.Sig (Decl (..), Is (..))
-import DHCore.Dep.Syntax (Kind (..), Ty (..))
+import DHCore.Dep.Syntax (Kind (..), TermMode (..), Ty (..))
 import DHCore.Dep.Untyped
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality.Dependent ((:~:) (Refl))

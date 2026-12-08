@@ -66,6 +66,7 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     SlotTag (..),
     SubMultCo (..),
+    TermMode (..),
     Ty (..),
  )
 import DHCoreHost.Traverse (
@@ -426,6 +427,19 @@ data FRetVis = FRequired | FSpecified | FInferred | FDictionary
 
 instance Data.Binary.Binary FRetVis
 
+data FTermMode = FModeP | FModeL
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FTermMode
+
+toFTermMode :: TermMode -> FTermMode
+toFTermMode ModeP = FModeP
+toFTermMode ModeL = FModeL
+
+fromFTermMode :: FTermMode -> TermMode
+fromFTermMode FModeP = ModeP
+fromFTermMode FModeL = ModeL
+
 data FExistsFlag = FExplicitExists | FImplicitExists
     deriving (Eq, Ord, Generic)
 
@@ -520,10 +534,10 @@ data FlatNode
     | NTMultOne
     | NTMultMany
     | NTMultMul !NodeId !NodeId
-    | NTArr !NodeId !NodeId !NodeId !NodeId
-    | NTAll !NodeId !NodeId !NodeId
+    | NTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NTAll !FTermMode !NodeId !NodeId !NodeId
     | NTExists !FExistsFlag !NodeId !NodeId
-    | NTPi !FRetVis !NodeId !NodeId !NodeId
+    | NTPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NTCoArr !NodeId !NodeId !NodeId
     | NTCoArrR !NodeId !NodeId !NodeId
     | NTCon !Word32
@@ -568,12 +582,12 @@ data FlatNode
     | NCoMultMul !NodeId !NodeId
     | NCoSelMult !NodeId
     | NCoSelMultR !NodeId
-    | NCoArr !NodeId !NodeId !NodeId !NodeId
-    | NCoAll !NodeId !NodeId !NodeId
-    | NCoAllD !NodeId !NodeId !NodeId
+    | NCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NCoAll !FTermMode !NodeId !NodeId !NodeId
+    | NCoAllD !FTermMode !NodeId !NodeId !NodeId
     | NCoExists !FExistsFlag !NodeId
-    | NCoPi !FRetVis !FRetVis !NodeId !NodeId !NodeId
-    | NCoPiD !FRetVis !FRetVis !NodeId !NodeId !NodeId
+    | NCoPi !FTermMode !FRetVis !FRetVis !NodeId !NodeId !NodeId
+    | NCoPiD !FTermMode !FRetVis !FRetVis !NodeId !NodeId !NodeId
     | NCoCoArr !NodeId !NodeId !NodeId
     | NCoPiDom !NodeId
     | NCoDom !NodeId
@@ -583,9 +597,9 @@ data FlatNode
     | NCoGReflFun !NodeId !NodeId
     | NCoInstR !NodeId !NodeId
     | NCoCoInst !NodeId !NodeId !NodeId
-    | NCoLam !NodeId !NodeId !NodeId
-    | NCoLamR !FRetVis !FRetVis !NodeId !NodeId !NodeId
-    | NCoTLam !NodeId !NodeId
+    | NCoLam !FTermMode !NodeId !NodeId !NodeId
+    | NCoLamR !FTermMode !FRetVis !FRetVis !NodeId !NodeId !NodeId
+    | NCoTLam !FTermMode !NodeId !NodeId
     | NCoCoLam !NodeId !NodeId !NodeId
     | NCoFix !NodeId !NodeId
     | NCoLet !NodeId !NodeId !NodeId !NodeId
@@ -599,12 +613,12 @@ data FlatNode
     | NRCoTrans !NodeId !NodeId
     | NRCoSub !NodeId
     | NRCoNew !Word32 ![NodeId]
-    | NRCoArr !NodeId !NodeId !NodeId !NodeId
-    | NRCoAll !NodeId !NodeId !NodeId
-    | NRCoAllD !NodeId !NodeId !NodeId
+    | NRCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NRCoAll !FTermMode !NodeId !NodeId !NodeId
+    | NRCoAllD !FTermMode !NodeId !NodeId !NodeId
     | NRCoExists !FExistsFlag !NodeId
-    | NRCoPi !FRetVis !FRetVis !NodeId !NodeId !NodeId
-    | NRCoPiD !FRetVis !FRetVis !NodeId !NodeId !NodeId
+    | NRCoPi !FTermMode !FRetVis !FRetVis !NodeId !NodeId !NodeId
+    | NRCoPiD !FTermMode !FRetVis !FRetVis !NodeId !NodeId !NodeId
     | NRCoCon !Word32 ![NodeId]
     | NRCoApp !NodeId !NodeId
     | NRCoDom !NodeId
@@ -627,10 +641,10 @@ data FlatNode
     | NRAPhant !NodeId !NodeId
     | -- SubMultCo
       NSMCoRefl !NodeId
-    | NSMCoOne !NodeId !NodeId !NodeId !NodeId
-    | NSMCoArr !NodeId !NodeId !NodeId !NodeId
-    | NSMCoAll !NodeId !NodeId !NodeId
-    | NSMCoPi !FRetVis !NodeId !NodeId !NodeId
+    | NSMCoOne !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NSMCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NSMCoAll !FTermMode !NodeId !NodeId !NodeId
+    | NSMCoPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NSMCoTrans !NodeId !NodeId
     | -- Expr
       NEVar !Word32
@@ -638,10 +652,10 @@ data FlatNode
     | NEMultOne
     | NEMultMany
     | NEMultMul !NodeId !NodeId
-    | NELam !NodeId !NodeId !NodeId
-    | NELamR !FRetVis !NodeId !NodeId !NodeId
+    | NELam !FTermMode !NodeId !NodeId !NodeId
+    | NELamR !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NEApp !NodeId !NodeId
-    | NETLam !NodeId !NodeId
+    | NETLam !FTermMode !NodeId !NodeId
     | NETApp !NodeId !NodeId
     | NECoLam !NodeId !NodeId !NodeId
     | NECoLamR !NodeId !NodeId !NodeId
@@ -870,26 +884,26 @@ internTy ty = case ty of
         p' <- internTy p
         q' <- internTy q
         internNode (NTMultMul p' q')
-    TArr m mp a b -> do
+    TArr tm m mp a b -> do
         m' <- internTy m
         mp' <- internTy mp
         a' <- internTy a
         b' <- internTy b
-        internNode (NTArr m' mp' a' b')
-    TAll m k b -> do
+        internNode (NTArr (toFTermMode tm) m' mp' a' b')
+    TAll tm m k b -> do
         m' <- internTy m
         k' <- internKind k
         b' <- internTy b
-        internNode (NTAll m' k' b')
+        internNode (NTAll (toFTermMode tm) m' k' b')
     TExists f k b -> do
         k' <- internKind k
         b' <- internTy b
         internNode (NTExists (toFExistsFlag f) k' b')
-    TPi vis mp a b -> do
+    TPi tm vis mp a b -> do
         mp' <- internTy mp
         a' <- internTy a
         b' <- internTy b
-        internNode (NTPi (toFRetVis vis) mp' a' b')
+        internNode (NTPi (toFTermMode tm) (toFRetVis vis) mp' a' b')
     TCoArr t1 t2 b -> do
         t1' <- internTy t1
         t2' <- internTy t2
@@ -1014,33 +1028,33 @@ internCo co = case co of
         internNode (NCoMultMul c1' c2')
     CoSelMult c -> internCo c >>= internNode . NCoSelMult
     CoSelMultR r -> internRCo r >>= internNode . NCoSelMultR
-    CoArr m cpi c1 c2 -> do
+    CoArr tm m cpi c1 c2 -> do
         m' <- internTy m
         cpi' <- internCo cpi
         c1' <- internCo c1
         c2' <- internCo c2
-        internNode (NCoArr m' cpi' c1' c2')
-    CoAll m k c -> do
+        internNode (NCoArr (toFTermMode tm) m' cpi' c1' c2')
+    CoAll tm m k c -> do
         m' <- internTy m
         k' <- internKind k
         c' <- internCo c
-        internNode (NCoAll m' k' c')
-    CoAllD cm kco c -> do
+        internNode (NCoAll (toFTermMode tm) m' k' c')
+    CoAllD tm cm kco c -> do
         cm' <- internCo cm
         kco' <- internKCo kco
         c' <- internCo c
-        internNode (NCoAllD cm' kco' c')
+        internNode (NCoAllD (toFTermMode tm) cm' kco' c')
     CoExists f c -> internCo c >>= internNode . NCoExists (toFExistsFlag f)
-    CoPi v1 v2 mp a c -> do
+    CoPi tm v1 v2 mp a c -> do
         mp' <- internTy mp
         a' <- internTy a
         c' <- internCo c
-        internNode (NCoPi (toFRetVis v1) (toFRetVis v2) mp' a' c')
-    CoPiD v1 v2 cpi c1 c2 -> do
+        internNode (NCoPi (toFTermMode tm) (toFRetVis v1) (toFRetVis v2) mp' a' c')
+    CoPiD tm v1 v2 cpi c1 c2 -> do
         cpi' <- internCo cpi
         c1' <- internCo c1
         c2' <- internCo c2
-        internNode (NCoPiD (toFRetVis v1) (toFRetVis v2) cpi' c1' c2')
+        internNode (NCoPiD (toFTermMode tm) (toFRetVis v1) (toFRetVis v2) cpi' c1' c2')
     CoCoArr e1 e2 b -> do
         e1' <- internCo e1
         e2' <- internCo e2
@@ -1070,20 +1084,20 @@ internCo co = case co of
         t' <- internTy t
         kco' <- internKCo kco
         internNode (NCoGReflFun t' kco')
-    CoLam mp ca cb -> do
+    CoLam tm mp ca cb -> do
         mp' <- internTy mp
         ca' <- internCo ca
         cb' <- internCo cb
-        internNode (NCoLam mp' ca' cb')
-    CoLamR vl vr mp ca cb -> do
+        internNode (NCoLam (toFTermMode tm) mp' ca' cb')
+    CoLamR tm vl vr mp ca cb -> do
         mp' <- internTy mp
         ca' <- internCo ca
         cb' <- internCo cb
-        internNode (NCoLamR (toFRetVis vl) (toFRetVis vr) mp' ca' cb')
-    CoTLam kco cb -> do
+        internNode (NCoLamR (toFTermMode tm) (toFRetVis vl) (toFRetVis vr) mp' ca' cb')
+    CoTLam tm kco cb -> do
         kco' <- internKCo kco
         cb' <- internCo cb
-        internNode (NCoTLam kco' cb')
+        internNode (NCoTLam (toFTermMode tm) kco' cb')
     CoCoLam e1 e2 cb -> do
         e1' <- internCo e1
         e2' <- internCo e2
@@ -1128,33 +1142,33 @@ internRCo rco = case rco of
         internNode (NRCoTrans r1' r2')
     RCoSub c -> internCo c >>= internNode . NRCoSub
     RCoNew d ts -> mapM internTy ts >>= internNode . NRCoNew (encodeNat d)
-    RCoArr m cpi r1 r2 -> do
+    RCoArr tm m cpi r1 r2 -> do
         m' <- internTy m
         cpi' <- internCo cpi
         r1' <- internRCo r1
         r2' <- internRCo r2
-        internNode (NRCoArr m' cpi' r1' r2')
-    RCoAll m k r -> do
+        internNode (NRCoArr (toFTermMode tm) m' cpi' r1' r2')
+    RCoAll tm m k r -> do
         m' <- internTy m
         k' <- internKind k
         r' <- internRCo r
-        internNode (NRCoAll m' k' r')
-    RCoAllD cm kco r -> do
+        internNode (NRCoAll (toFTermMode tm) m' k' r')
+    RCoAllD tm cm kco r -> do
         cm' <- internCo cm
         kco' <- internKCo kco
         r' <- internRCo r
-        internNode (NRCoAllD cm' kco' r')
+        internNode (NRCoAllD (toFTermMode tm) cm' kco' r')
     RCoExists f r -> internRCo r >>= internNode . NRCoExists (toFExistsFlag f)
-    RCoPi v1 v2 mp a r -> do
+    RCoPi tm v1 v2 mp a r -> do
         mp' <- internTy mp
         a' <- internTy a
         r' <- internRCo r
-        internNode (NRCoPi (toFRetVis v1) (toFRetVis v2) mp' a' r')
-    RCoPiD v1 v2 cpi c r -> do
+        internNode (NRCoPi (toFTermMode tm) (toFRetVis v1) (toFRetVis v2) mp' a' r')
+    RCoPiD tm v1 v2 cpi c r -> do
         cpi' <- internCo cpi
         c' <- internCo c
         r' <- internRCo r
-        internNode (NRCoPiD (toFRetVis v1) (toFRetVis v2) cpi' c' r')
+        internNode (NRCoPiD (toFTermMode tm) (toFRetVis v1) (toFRetVis v2) cpi' c' r')
     RCoCon d args -> mapM internRArg args >>= internNode . NRCoCon (encodeNat d)
     RCoApp r c -> do
         r' <- internRCo r
@@ -1212,28 +1226,28 @@ internRArg (RAPhant t1 t2) = do
 internSubMultCo :: SubMultCo -> IM NodeId
 internSubMultCo sc = case sc of
     SMCoRefl t -> internTy t >>= internNode . NSMCoRefl
-    SMCoOne mf w a b -> do
+    SMCoOne tm mf w a b -> do
         mf' <- internTy mf
         w' <- internTy w
         a' <- internTy a
         b' <- internTy b
-        internNode (NSMCoOne mf' w' a' b')
-    SMCoArr mf mp sc1 sc2 -> do
+        internNode (NSMCoOne (toFTermMode tm) mf' w' a' b')
+    SMCoArr tm mf mp sc1 sc2 -> do
         mf' <- internTy mf
         mp' <- internTy mp
         sc1' <- internSubMultCo sc1
         sc2' <- internSubMultCo sc2
-        internNode (NSMCoArr mf' mp' sc1' sc2')
-    SMCoAll mf k sc1 -> do
+        internNode (NSMCoArr (toFTermMode tm) mf' mp' sc1' sc2')
+    SMCoAll tm mf k sc1 -> do
         mf' <- internTy mf
         k' <- internKind k
         sc1' <- internSubMultCo sc1
-        internNode (NSMCoAll mf' k' sc1')
-    SMCoPi vis mp a sc1 -> do
+        internNode (NSMCoAll (toFTermMode tm) mf' k' sc1')
+    SMCoPi tm vis mp a sc1 -> do
         mp' <- internTy mp
         a' <- internTy a
         sc1' <- internSubMultCo sc1
-        internNode (NSMCoPi (toFRetVis vis) mp' a' sc1')
+        internNode (NSMCoPi (toFTermMode tm) (toFRetVis vis) mp' a' sc1')
     SMCoTrans sc1 sc2 -> do
         sc1' <- internSubMultCo sc1
         sc2' <- internSubMultCo sc2
@@ -1249,24 +1263,24 @@ internExpr expr = case expr of
         p' <- internExpr p
         q' <- internExpr q
         internNode (NEMultMul p' q')
-    ELam mp a b -> do
+    ELam tm mp a b -> do
         mp' <- internTy mp
         a' <- internTy a
         b' <- internExpr b
-        internNode (NELam mp' a' b')
-    ELamR vis mp a b -> do
+        internNode (NELam (toFTermMode tm) mp' a' b')
+    ELamR tm vis mp a b -> do
         mp' <- internTy mp
         a' <- internTy a
         b' <- internExpr b
-        internNode (NELamR (toFRetVis vis) mp' a' b')
+        internNode (NELamR (toFTermMode tm) (toFRetVis vis) mp' a' b')
     EApp f a -> do
         f' <- internExpr f
         a' <- internExpr a
         internNode (NEApp f' a')
-    ETLam k b -> do
+    ETLam tm k b -> do
         k' <- internKind k
         b' <- internExpr b
-        internNode (NETLam k' b')
+        internNode (NETLam (toFTermMode tm) k' b')
     ETApp e t -> do
         e' <- internExpr e
         t' <- internTy t
@@ -1501,10 +1515,10 @@ decodeTableFast total flatNodes = do
             NTMultOne -> Right (DT TMultOne)
             NTMultMany -> Right (DT TMultMany)
             NTMultMul p q -> (\p' q' -> DT (TMultMul p' q')) <$> getT p <*> getT q
-            NTArr m mp a b -> (\m' mp' a' b' -> DT (TArr m' mp' a' b')) <$> getT m <*> getT mp <*> getT a <*> getT b
-            NTAll m k b -> (\m' k' b' -> DT (TAll m' k' b')) <$> getT m <*> getK k <*> getT b
+            NTArr tm m mp a b -> (\m' mp' a' b' -> DT (TArr (fromFTermMode tm) m' mp' a' b')) <$> getT m <*> getT mp <*> getT a <*> getT b
+            NTAll tm m k b -> (\m' k' b' -> DT (TAll (fromFTermMode tm) m' k' b')) <$> getT m <*> getK k <*> getT b
             NTExists f k b -> (\k' b' -> DT (TExists (fromFExistsFlag f) k' b')) <$> getK k <*> getT b
-            NTPi vis mp a b -> (\mp' a' b' -> DT (TPi (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getT b
+            NTPi tm vis mp a b -> (\mp' a' b' -> DT (TPi (fromFTermMode tm) (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getT b
             NTCoArr t1 t2 b -> (\t1' t2' b' -> DT (TCoArr t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
             NTCoArrR t1 t2 b -> (\t1' t2' b' -> DT (TCoArrR t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
             NTCon d -> Right (DT (TCon (decodeNat d)))
@@ -1560,12 +1574,12 @@ decodeTableFast total flatNodes = do
             NCoMultMul c1 c2 -> (\c1' c2' -> DC (CoMultMul c1' c2')) <$> getC c1 <*> getC c2
             NCoSelMult c -> DC . CoSelMult <$> getC c
             NCoSelMultR r -> DC . CoSelMultR <$> getR r
-            NCoArr m cpi c1 c2 -> (\m' cpi' c1' c2' -> DC (CoArr m' cpi' c1' c2')) <$> getT m <*> getC cpi <*> getC c1 <*> getC c2
-            NCoAll m k c -> (\m' k' c' -> DC (CoAll m' k' c')) <$> getT m <*> getK k <*> getC c
-            NCoAllD cm k c -> (\cm' k' c' -> DC (CoAllD cm' k' c')) <$> getC cm <*> getKC k <*> getC c
+            NCoArr tm m cpi c1 c2 -> (\m' cpi' c1' c2' -> DC (CoArr (fromFTermMode tm) m' cpi' c1' c2')) <$> getT m <*> getC cpi <*> getC c1 <*> getC c2
+            NCoAll tm m k c -> (\m' k' c' -> DC (CoAll (fromFTermMode tm) m' k' c')) <$> getT m <*> getK k <*> getC c
+            NCoAllD tm cm k c -> (\cm' k' c' -> DC (CoAllD (fromFTermMode tm) cm' k' c')) <$> getC cm <*> getKC k <*> getC c
             NCoExists f c -> DC . CoExists (fromFExistsFlag f) <$> getC c
-            NCoPi v1 v2 mp a c -> (\mp' a' c' -> DC (CoPi (fromFRetVis v1) (fromFRetVis v2) mp' a' c')) <$> getT mp <*> getT a <*> getC c
-            NCoPiD v1 v2 cpi c1 c2 -> (\cpi' c1' c2' -> DC (CoPiD (fromFRetVis v1) (fromFRetVis v2) cpi' c1' c2')) <$> getC cpi <*> getC c1 <*> getC c2
+            NCoPi tm v1 v2 mp a c -> (\mp' a' c' -> DC (CoPi (fromFTermMode tm) (fromFRetVis v1) (fromFRetVis v2) mp' a' c')) <$> getT mp <*> getT a <*> getC c
+            NCoPiD tm v1 v2 cpi c1 c2 -> (\cpi' c1' c2' -> DC (CoPiD (fromFTermMode tm) (fromFRetVis v1) (fromFRetVis v2) cpi' c1' c2')) <$> getC cpi <*> getC c1 <*> getC c2
             NCoCoArr e1 e2 b -> (\e1' e2' b' -> DC (CoCoArr e1' e2' b')) <$> getC e1 <*> getC e2 <*> getC b
             NCoPiDom c -> DC . CoPiDom <$> getC c
             NCoDom c -> DC . CoDom <$> getC c
@@ -1575,9 +1589,9 @@ decodeTableFast total flatNodes = do
             NCoGReflFun t k -> (\t' k' -> DC (CoGReflFun t' k')) <$> getT t <*> getKC k
             NCoInstR c arg -> (\c' arg' -> DC (CoInstR c' arg')) <$> getC c <*> getC arg
             NCoCoInst c c1 c2 -> (\c' c1' c2' -> DC (CoCoInst c' c1' c2')) <$> getC c <*> getC c1 <*> getC c2
-            NCoLam mp ca cb -> (\mp' ca' cb' -> DC (CoLam mp' ca' cb')) <$> getT mp <*> getC ca <*> getC cb
-            NCoLamR vl vr mp ca cb -> (\mp' ca' cb' -> DC (CoLamR (fromFRetVis vl) (fromFRetVis vr) mp' ca' cb')) <$> getT mp <*> getC ca <*> getC cb
-            NCoTLam kco cb -> (\kco' cb' -> DC (CoTLam kco' cb')) <$> getKC kco <*> getC cb
+            NCoLam tm mp ca cb -> (\mp' ca' cb' -> DC (CoLam (fromFTermMode tm) mp' ca' cb')) <$> getT mp <*> getC ca <*> getC cb
+            NCoLamR tm vl vr mp ca cb -> (\mp' ca' cb' -> DC (CoLamR (fromFTermMode tm) (fromFRetVis vl) (fromFRetVis vr) mp' ca' cb')) <$> getT mp <*> getC ca <*> getC cb
+            NCoTLam tm kco cb -> (\kco' cb' -> DC (CoTLam (fromFTermMode tm) kco' cb')) <$> getKC kco <*> getC cb
             NCoCoLam e1 e2 cb -> (\e1' e2' cb' -> DC (CoCoLam e1' e2' cb')) <$> getC e1 <*> getC e2 <*> getC cb
             NCoFix ca cb -> (\ca' cb' -> DC (CoFix ca' cb')) <$> getC ca <*> getC cb
             NCoLet mp ca ce cb -> (\mp' ca' ce' cb' -> DC (CoLet mp' ca' ce' cb')) <$> getT mp <*> getC ca <*> getC ce <*> getC cb
@@ -1590,12 +1604,12 @@ decodeTableFast total flatNodes = do
             NRCoTrans r1 r2 -> (\r1' r2' -> DR (RCoTrans r1' r2')) <$> getR r1 <*> getR r2
             NRCoSub c -> DR . RCoSub <$> getC c
             NRCoNew d ts -> DR . RCoNew (decodeNat d) <$> mapM getT ts
-            NRCoArr m cpi r1 r2 -> (\m' cpi' r1' r2' -> DR (RCoArr m' cpi' r1' r2')) <$> getT m <*> getC cpi <*> getR r1 <*> getR r2
-            NRCoAll m k r -> (\m' k' r' -> DR (RCoAll m' k' r')) <$> getT m <*> getK k <*> getR r
-            NRCoAllD cm k r -> (\cm' k' r' -> DR (RCoAllD cm' k' r')) <$> getC cm <*> getKC k <*> getR r
+            NRCoArr tm m cpi r1 r2 -> (\m' cpi' r1' r2' -> DR (RCoArr (fromFTermMode tm) m' cpi' r1' r2')) <$> getT m <*> getC cpi <*> getR r1 <*> getR r2
+            NRCoAll tm m k r -> (\m' k' r' -> DR (RCoAll (fromFTermMode tm) m' k' r')) <$> getT m <*> getK k <*> getR r
+            NRCoAllD tm cm k r -> (\cm' k' r' -> DR (RCoAllD (fromFTermMode tm) cm' k' r')) <$> getC cm <*> getKC k <*> getR r
             NRCoExists f r -> DR . RCoExists (fromFExistsFlag f) <$> getR r
-            NRCoPi v1 v2 mp a r -> (\mp' a' r' -> DR (RCoPi (fromFRetVis v1) (fromFRetVis v2) mp' a' r')) <$> getT mp <*> getT a <*> getR r
-            NRCoPiD v1 v2 cpi c r -> (\cpi' c' r' -> DR (RCoPiD (fromFRetVis v1) (fromFRetVis v2) cpi' c' r')) <$> getC cpi <*> getC c <*> getR r
+            NRCoPi tm v1 v2 mp a r -> (\mp' a' r' -> DR (RCoPi (fromFTermMode tm) (fromFRetVis v1) (fromFRetVis v2) mp' a' r')) <$> getT mp <*> getT a <*> getR r
+            NRCoPiD tm v1 v2 cpi c r -> (\cpi' c' r' -> DR (RCoPiD (fromFTermMode tm) (fromFRetVis v1) (fromFRetVis v2) cpi' c' r')) <$> getC cpi <*> getC c <*> getR r
             NRCoCon d args -> DR . RCoCon (decodeNat d) <$> mapM getA args
             NRCoApp r c -> (\r' c' -> DR (RCoApp r' c')) <$> getR r <*> getC c
             NRCoDom r -> DR . RCoDom <$> getR r
@@ -1621,20 +1635,20 @@ decodeTableFast total flatNodes = do
             NRARep r -> DA . RARep <$> getR r
             NRAPhant t1 t2 -> (\t1' t2' -> DA (RAPhant t1' t2')) <$> getT t1 <*> getT t2
             NSMCoRefl t -> DSM . SMCoRefl <$> getT t
-            NSMCoOne mf w a b -> (\mf' w' a' b' -> DSM (SMCoOne mf' w' a' b')) <$> getT mf <*> getT w <*> getT a <*> getT b
-            NSMCoArr mf mp sc1 sc2 -> (\mf' mp' sc1' sc2' -> DSM (SMCoArr mf' mp' sc1' sc2')) <$> getT mf <*> getT mp <*> getSM sc1 <*> getSM sc2
-            NSMCoAll mf k sc -> (\mf' k' sc' -> DSM (SMCoAll mf' k' sc')) <$> getT mf <*> getK k <*> getSM sc
-            NSMCoPi vis mp a sc -> (\mp' a' sc' -> DSM (SMCoPi (fromFRetVis vis) mp' a' sc')) <$> getT mp <*> getT a <*> getSM sc
+            NSMCoOne tm mf w a b -> (\mf' w' a' b' -> DSM (SMCoOne (fromFTermMode tm) mf' w' a' b')) <$> getT mf <*> getT w <*> getT a <*> getT b
+            NSMCoArr tm mf mp sc1 sc2 -> (\mf' mp' sc1' sc2' -> DSM (SMCoArr (fromFTermMode tm) mf' mp' sc1' sc2')) <$> getT mf <*> getT mp <*> getSM sc1 <*> getSM sc2
+            NSMCoAll tm mf k sc -> (\mf' k' sc' -> DSM (SMCoAll (fromFTermMode tm) mf' k' sc')) <$> getT mf <*> getK k <*> getSM sc
+            NSMCoPi tm vis mp a sc -> (\mp' a' sc' -> DSM (SMCoPi (fromFTermMode tm) (fromFRetVis vis) mp' a' sc')) <$> getT mp <*> getT a <*> getSM sc
             NSMCoTrans sc1 sc2 -> (\sc1' sc2' -> DSM (SMCoTrans sc1' sc2')) <$> getSM sc1 <*> getSM sc2
             NEVar n -> Right (DE (EVar (decodeNat n)))
             NEMatch f -> Right (DE (EMatch (fromFMatchFlag f)))
             NEMultOne -> Right (DE EMultOne)
             NEMultMany -> Right (DE EMultMany)
             NEMultMul p q -> (\p' q' -> DE (EMultMul p' q')) <$> getE p <*> getE q
-            NELam mp a b -> (\mp' a' b' -> DE (ELam mp' a' b')) <$> getT mp <*> getT a <*> getE b
-            NELamR vis mp a b -> (\mp' a' b' -> DE (ELamR (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getE b
+            NELam tm mp a b -> (\mp' a' b' -> DE (ELam (fromFTermMode tm) mp' a' b')) <$> getT mp <*> getT a <*> getE b
+            NELamR tm vis mp a b -> (\mp' a' b' -> DE (ELamR (fromFTermMode tm) (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getE b
             NEApp f a -> (\f' a' -> DE (EApp f' a')) <$> getE f <*> getE a
-            NETLam k b -> (\k' b' -> DE (ETLam k' b')) <$> getK k <*> getE b
+            NETLam tm k b -> (\k' b' -> DE (ETLam (fromFTermMode tm) k' b')) <$> getK k <*> getE b
             NETApp e t -> (\e' t' -> DE (ETApp e' t')) <$> getE e <*> getT t
             NECoLam t1 t2 b -> (\t1' t2' b' -> DE (ECoLam t1' t2' b')) <$> getT t1 <*> getT t2 <*> getE b
             NECoLamR t1 t2 b -> (\t1' t2' b' -> DE (ECoLamR t1' t2' b')) <$> getT t1 <*> getT t2 <*> getE b

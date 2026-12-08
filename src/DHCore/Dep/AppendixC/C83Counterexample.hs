@@ -31,7 +31,7 @@ import DHCore.Dep.EraseThm.Step (
     rValueNoStep,
  )
 import DHCore.Dep.Step (Step (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), TermMode (..), Ty (..))
 import DHCore.Dep.Typing (HasType (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..))
@@ -78,11 +78,11 @@ and 'eraseTerm':
 
 -- | Ill-typed term whose irrelevant type binder occurs at runtime index @1@.
 c83BadExpr :: Expr
-c83BadExpr = ETApp (ETLam KType (ELam TMultMany TMatchability (EVar (Succ Zero)))) (TTm (EMatch Matchable))
+c83BadExpr = ETApp (ETLam ModeP KType (ELam ModeP TMultMany TMatchability (EVar (Succ Zero)))) (TTm (EMatch Matchable))
 
 -- | Reduct of 'c83BadExpr' under untyped 'STBeta'.
 c83BadExpr' :: Expr
-c83BadExpr' = ELam TMultMany TMatchability (EMatch Matchable)
+c83BadExpr' = ELam ModeP TMultMany TMatchability (EMatch Matchable)
 
 -- | Untyped 'STBeta' reduces 'c83BadExpr' to 'c83BadExpr'' in every signature and context.
 c83UntypedStep :: Step sig g c83BadExpr c83BadExpr'

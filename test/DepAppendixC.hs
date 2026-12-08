@@ -31,6 +31,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    TermMode (..),
     Ty (..),
     reflect,
     unreflect,
@@ -153,7 +154,7 @@ testContextLemmas =
                     (Succ Zero)
                     [ETerm (TVar Zero), EType KType]
                     [ETerm TMatchability]
-                    (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                    (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
                     (unreflect TMatchability)
                     (SS (Is Zero) (HitType (Is TMatchability) KMatchability) (SZ (Is (EType KType)) (HitType (Is TMatchability) KMatchability)))
                     wgDep
@@ -169,7 +170,7 @@ testContextLemmas =
                     [ETerm TMatchability, ECoer TMatchability TMatchability]
                     [ETerm TMatchability]
                     (RANom (CoRefl TMatchability))
-                    (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                    (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                     (SS (Is Zero) (HitCoer (Is (CoRefl TMatchability)) CRefl) (SZ (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) CRefl)))
                     wgCo
                 )
@@ -314,10 +315,10 @@ testStrengthen =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 Zero
                 []
-                (ETApp (ETLam KType (EMatch Matchable)) TMatchability)
+                (ETApp (ETLam ModeP KType (EMatch Matchable)) TMatchability)
                 (InsZ :: Insert Zero (EType KType) [] [EType KType])
-                (fEETApp (fEETLam fKKType (fEEMatch Matchable)) fTyTMatchability)
-                (STBeta :: Step AgeSig [EType KType] (ETApp (ETLam KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
+                (fEETApp (fEETLam ModeP fKKType (fEEMatch Matchable)) fTyTMatchability)
+                (STBeta :: Step AgeSig [EType KType] (ETApp (ETLam ModeP KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
                 StrengthenedStep (Is _) (Is e0') Refl Refl STBeta -> e0' == EMatch Matchable
      in tyOk && hkOk && coOk && rcoOk && ctxOk && stOk
 
@@ -325,14 +326,14 @@ testStrengthen =
 testScoping :: Bool
 testScoping =
     let pre11cOk = derivSize unscopedExprTyped > 0 && isNothing (I.elaborateE Zero Zero unscopedExpr)
-        dOpen :: HasType AgeSig [EType KType] (ELam TMultMany (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+        dOpen :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
         dOpen = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         rtOk =
             scopedRTermSize
                 ( eraseTermScoped
                     [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                     [EType KType]
-                    (ELam TMultMany (TVar Zero) (EVar Zero))
+                    (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                     dOpen
                 )
                 == 2
@@ -342,7 +343,7 @@ testScoping =
             case tyScopedU
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [EType KType]
-                (ELam TMultMany (TVar Zero) (EVar Zero))
+                (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                 wg
                 dOpen of
                 TyScopedU se sa -> scopedUSize se > 0 && scopedUSize sa > 0
@@ -365,7 +366,7 @@ testDeterminacy =
         hk1 = KCon LHere
         hk2 = KCon LHere
         kOk = case kindUnique hk1 hk2 of Refl -> True
-        d1, d2 :: HasType AgeSig [EType KType] (ELam TMultMany (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+        d1, d2 :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
         d1 = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         d2 = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         tOk = case tyUnique d1 d2 of Refl -> True
@@ -389,7 +390,7 @@ testOpenEval =
                 io = IOType IONil
                 nc :: NoCoer [EType KType]
                 nc = irrelNoCoer io
-                dOpenId :: HasType AgeSig [EType KType] (ELam TMultMany (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+                dOpenId :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
                 dOpenId = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
                 cfArrOk =
                     case canonicalForms
@@ -398,7 +399,7 @@ testOpenEval =
                         ws
                         nc
                         CHArr
-                        (ELam TMultMany (TVar Zero) (EVar Zero))
+                        (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                         VLam
                         dOpenId of
                         CFArr CanonArrLam -> True
@@ -444,7 +445,7 @@ testOpenEval =
                         [EType KType]
                         ws
                         io
-                        (ELam TMultMany (TVar Zero) (EVar Zero))
+                        (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
                         dOpenId of
                         OSDone VLam -> True
                         _ -> False
@@ -452,8 +453,8 @@ testOpenEval =
                     HasType
                         AgeSig
                         [EType KType]
-                        (ETApp (ETLam KType (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
-                        (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
                 dOpenRedex =
                     TyTApp
                         ( TyTLam
@@ -468,9 +469,9 @@ testOpenEval =
                         [EType KType]
                         ws
                         io
-                        (ETApp (ETLam KType (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex of
-                        OSNext e' STBeta -> e' == ELam TMultMany (TVar Zero) (EVar Zero)
+                        OSNext e' STBeta -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero)
                         _ -> False
                 tdnbOk =
                     case openTypesDoNotBlock
@@ -478,10 +479,10 @@ testOpenEval =
                         [EType KType]
                         ws
                         io
-                        (ETApp (ETLam KType (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         RSUnbox of
-                        OpenReflectOne e' STBeta Refl -> e' == ELam TMultMany (TVar Zero) (EVar Zero)
+                        OpenReflectOne e' STBeta Refl -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero)
                         _ -> False
                 reflOk =
                     case openReflectSteps
@@ -489,17 +490,17 @@ testOpenEval =
                         [EType KType]
                         ws
                         io
-                        (ETApp (ETLam KType (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                        (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         (StarStep RSUnbox StarRefl) of
-                        OpenReflectSteps e' ss Refl -> e' == ELam TMultMany (TVar Zero) (EVar Zero) && starSize ss == 2
+                        OpenReflectSteps e' ss Refl -> e' == ELam ModeP TMultMany (TVar Zero) (EVar Zero) && starSize ss == 2
                 eraseStepsOk =
                     starSize
                         ( openEraseSteps
                             [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                             [EType KType]
                             ws
-                            (ETApp (ETLam KType (ELam TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
+                            (ETApp (ETLam ModeP KType (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                             dOpenRedex
                             (StarStep STBeta StarRefl)
                         )
@@ -710,6 +711,7 @@ testTelescopes =
                 []
                 []
                 []
+                ModeP
                 (TTm (EMatch Unmatchable))
                 KType
                 (TCon Zero)
@@ -720,7 +722,8 @@ testTelescopes =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
                 [TVTy (TCon Zero)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType]
+                ModeP
                 Specified
                 TMultMany
                 (TVar Zero)
@@ -732,7 +735,7 @@ testTelescopes =
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] [])]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero)]
                 (TVar (Succ Zero))
                 (TCon Zero)
                 (CoRefl (TCon Zero))
@@ -746,9 +749,9 @@ testTelescopes =
                 [ECoer (TCon Zero) TMatchability]
                 [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
         tcvMixed =
             TCVAll
                 (CVar EHere)
@@ -764,13 +767,13 @@ testTelescopes =
             teleInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 [ECoer (TCon Zero) TMatchability]
-                (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
                 [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 (TVar (Succ (Succ Zero)))
                 [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 (TVar (Succ (Succ Zero)))
                 CRefl
                 tcvMixed
@@ -778,16 +781,16 @@ testTelescopes =
             teleInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] (TVar (Succ (Succ Zero)))))
-                (reflTeleCoArgs [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))])
+                (CoRefl (teleTy [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] (TVar (Succ (Succ Zero)))))
+                (reflTeleCoArgs [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))])
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
                 (TVar (Succ (Succ Zero)))
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
                 (TVar (Succ (Succ Zero)))
                 CRefl
-                (teleCoVecRefl [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
+                (teleCoVecRefl [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
         dKArgsInst =
             kargsInstCo
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -821,7 +824,7 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (ELam TMultMany TMatchability (EVar Zero))
+                (ELam ModeP TMultMany TMatchability (EVar Zero))
                 BVLam
                 (TyLam KMultMany KMatchability (TyVar EHere) fTyTMatchability) of
                 VTArr -> True
@@ -829,7 +832,7 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (ELamR Required TMultMany TMatchability (EMatch Matchable))
+                (ELamR ModeP Required TMultMany TMatchability (EMatch Matchable))
                 BVLamR
                 (TyLamR KMultMany KMatchability KMatchability TyMatch) of
                 VTArr -> True
@@ -837,7 +840,7 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (ELamR Specified TMultMany TMatchability (EMatch Matchable))
+                (ELamR ModeP Specified TMultMany TMatchability (EMatch Matchable))
                 BVLamR
                 (TyLamR KMultMany KMatchability KMatchability TyMatch) of
                 VTPi -> True
@@ -845,7 +848,7 @@ testValueTypes =
             case bareValueType
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 []
-                (ETLam KType (EMatch Matchable))
+                (ETLam ModeP KType (EMatch Matchable))
                 BVTLam
                 (TyTLam WfKType KMatchability TyMatch) of
                 VTAll -> True
@@ -899,21 +902,21 @@ testValueTypes =
                 VTExists -> True
         castResultOk =
             case valueType
-                [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+                [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
                 []
                 newtypeFnVal
                 newtypeFnIsValue
                 newtypeFnHasType of
                 CoercedFromValueTy (Is t1) _ VTArr dr ->
-                    t1 == TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability && rcoSize dr > 0
+                    t1 == TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability && rcoSize dr > 0
                 IsValueTy _ -> False
         joinRepOk =
-            case wfSig [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] of
+            case wfSig [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] of
                 Nothing -> False
-                Just ws -> case inferLeastRoles [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] ws of
+                Just ws -> case inferLeastRoles [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)] ws of
                     HasLeastRoles rt lr ->
                         case valueTypeJoinRep
-                            [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
+                            [MkNewDecl [] (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)]
                             rt
                             []
                             newtypeFnVal
@@ -995,13 +998,13 @@ testCongruence =
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
+                (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
                 kNat
                 kMatch
                 dGam
                 ltAll of
                 LiftedCo (Is eta) dco ->
-                    eta == CoAll (TTm (EMatch Unmatchable)) KType (CoArr (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
+                    eta == CoAll ModeP (TTm (EMatch Unmatchable)) KType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
                         && coSize dco > 0
         ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (LTysCons LTVarHit LTysNil)
         conOk =
@@ -1077,13 +1080,13 @@ testCongruence =
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
+                (TExists ExplicitExists KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) (TVar Zero)))
                 kNat
                 kMatch
                 dGam
                 ltEx of
                 LiftedCo (Is eta) dco ->
-                    eta == CoExists ExplicitExists (CoAll (TTm (EMatch Unmatchable)) KType (CoArr (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero))))
+                    eta == CoExists ExplicitExists (CoAll ModeP (TTm (EMatch Unmatchable)) KType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero))))
                         && coSize dco > 0
         ltPi =
             LTPi
@@ -1102,13 +1105,13 @@ testCongruence =
                 (TCon Zero)
                 TMatchability
                 (CoVar Zero)
-                (TPi Specified TMultMany TMatchability (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) TMatchability))
+                (TPi ModeP Specified TMultMany TMatchability (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)) TMatchability))
                 kNat
                 kMatch
                 dGam
                 ltPi of
                 LiftedCo (Is eta) dco ->
-                    eta == CoPi Specified Specified TMultMany TMatchability (CoArr (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl TMatchability))
+                    eta == CoPi ModeP Specified Specified TMultMany TMatchability (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl TMatchability))
                         && coSize dco > 0
         ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) fTysNil (LTysCons LTVarHit LTysNil)
         retOk =
@@ -1131,8 +1134,8 @@ testCongruence =
 -- | Force a 'TeleCevOk' derivation tree.
 teleCevSize :: TeleCevOk sig g vs ds -> Int
 teleCevSize TCNil = 1
-teleCevSize (TCSnocAll _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
-teleCevSize (TCSnocPi _ _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
+teleCevSize (TCSnocAll _ _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
+teleCevSize (TCSnocPi _ _ _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
 teleCevSize (TCSnocCo _ _ _ _ _ rest hc) = 1 + teleCevSize rest + coSize hc
 
 -- | Force an 'ExprTeleVecOk' derivation tree.
@@ -1191,7 +1194,7 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 vec3 of
                 Refl -> True
         cev3 =
@@ -1199,14 +1202,14 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 vec3
         lenCevOk =
             case teleCevLen
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 cev3 of
                 Refl -> teleCevSize cev3 > 3
         roundTrip =
@@ -1214,22 +1217,24 @@ testCevAndLengths =
                 []
                 []
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 cev3
         roundTripOk = teleVecSize roundTrip > 3
         directCev =
             teleCevConsAll
                 []
                 []
+                ModeP
                 (TTm (EMatch Unmatchable))
                 KType
                 TMatchability
                 [TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 KMatchability
                 ( teleCevConsPi
                     []
                     []
+                    ModeP
                     Specified
                     TMultMany
                     TMatchability
@@ -1267,9 +1272,9 @@ testCevAndLengths =
                 []
                 [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 coVec of
                 Refl ->
                     case teleCoVecLenR
@@ -1277,9 +1282,9 @@ testCevAndLengths =
                         []
                         [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
                         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
-                        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                         coVec of
                         Refl -> True
      in lenVecOk && lenCevOk && roundTripOk && directOk && coLenOk
@@ -1306,9 +1311,9 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                        , ETelePi Specified TMultMany (TVar Zero)
-                        , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        , ETelePi ModeP Specified TMultMany (TVar Zero)
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                         , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
@@ -1321,9 +1326,9 @@ testAppSpine =
                 , EACo (CoRefl TMatchability)
                 , EARCo (RCoRefl TMatchability)
                 ]
-                [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                , ETelePi Specified TMultMany (TVar Zero)
-                , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                , ETelePi ModeP Specified TMultMany (TVar Zero)
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                 , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
@@ -1334,9 +1339,9 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                        , ETelePi Specified TMultMany (TVar Zero)
-                        , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        , ETelePi ModeP Specified TMultMany (TVar Zero)
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                         , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
@@ -1344,9 +1349,9 @@ testAppSpine =
                     )
                 ]
                 (EVar Zero)
-                [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                , ETelePi Specified TMultMany (TVar Zero)
-                , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                , ETelePi ModeP Specified TMultMany (TVar Zero)
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                 , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
@@ -1365,9 +1370,9 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                        , ETelePi Specified TMultMany (TVar Zero)
-                        , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        , ETelePi ModeP Specified TMultMany (TVar Zero)
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                         , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
@@ -1387,9 +1392,9 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                        , ETelePi Specified TMultMany (TVar Zero)
-                        , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        , ETelePi ModeP Specified TMultMany (TVar Zero)
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                         , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
@@ -1406,9 +1411,9 @@ testAppSpine =
                 []
                 [ ETerm
                     ( exprTeleTy
-                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                        , ETelePi Specified TMultMany (TVar Zero)
-                        , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                        [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                        , ETelePi ModeP Specified TMultMany (TVar Zero)
+                        , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                         , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                         , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                         ]
@@ -1423,9 +1428,9 @@ testAppSpine =
                 , EACo (CoRefl TMatchability)
                 , EARCo (RCoRefl TMatchability)
                 ]
-                [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                , ETelePi Specified TMultMany (TVar Zero)
-                , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                , ETelePi ModeP Specified TMultMany (TVar Zero)
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                 , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
@@ -1458,8 +1463,8 @@ testVecSubst =
             case vecSubstLen
                 []
                 []
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 vs2 of
@@ -1469,8 +1474,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 (KTy (TVar (Succ (Succ Zero))))
@@ -1481,8 +1486,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 (TVar (Succ (Succ Zero)))
@@ -1493,8 +1498,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 (ECast (EVar Zero) (CoVar (Succ Zero)))
@@ -1505,8 +1510,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 (CoVar (Succ Zero))
@@ -1517,8 +1522,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 (RCoSub (CoVar (Succ Zero)))
@@ -1536,8 +1541,8 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
                 vs2
@@ -1547,11 +1552,11 @@ testVecSubst =
                 []
                 []
                 [ETerm (TVar (Succ Zero))]
-                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
-                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                [ MkSubItem (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
                 ]
                 [EType KType, ECoer (TVar Zero) (TVar Zero)]
-                (EApp (ELam TMultMany (TVar (Succ Zero)) (EVar Zero)) (EVar Zero))
+                (EApp (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero)) (EVar Zero))
                 vs2
                 SBeta
         stepOk = case stRes of
@@ -1561,16 +1566,16 @@ testVecSubst =
                 []
                 []
                 [TVTy TMatchability, TVCo (CoRefl TMatchability)]
-                [TeleAll (TTm (EMatch Unmatchable)) KType, TeleCo (TVar Zero) (TVar Zero)]
+                [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TeleCo (TVar Zero) (TVar Zero)]
                 (TVAll KMatchability (TVCoer CRefl TVNil))
         exprBridge =
             exprTeleVecToSubst
                 []
                 []
                 [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)]
-                [ ETeleAll (TTm (EMatch Unmatchable)) KType
-                , ETelePi Specified TMultMany (TVar Zero)
-                , ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
+                [ ETeleAll ModeP (TTm (EMatch Unmatchable)) KType
+                , ETelePi ModeP Specified TMultMany (TVar Zero)
+                , ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero))
                 , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
@@ -1579,8 +1584,8 @@ testVecSubst =
             vecSubstType0
                 []
                 []
-                (exprTeleArgsToSubItems [ETeleAll (TTm (EMatch Unmatchable)) KType, ETelePi Specified TMultMany (TVar Zero), ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))] [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)])
-                (exprTeleToCtxEntries [ETeleAll (TTm (EMatch Unmatchable)) KType, ETelePi Specified TMultMany (TVar Zero), ETeleArr (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))])
+                (exprTeleArgsToSubItems [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))] [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)])
+                (exprTeleToCtxEntries [ETeleAll ModeP (TTm (EMatch Unmatchable)) KType, ETelePi ModeP Specified TMultMany (TVar Zero), ETeleArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))])
                 (EVar (Succ (Succ Zero)))
                 exprBridge
                 (TyVarR (EThere (EThere EHere)))

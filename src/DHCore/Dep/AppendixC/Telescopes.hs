@@ -107,6 +107,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     Repl (..),
     RetVis,
+    TermMode (..),
     Ty (..),
     addNat (..),
     argAt (..),
@@ -321,8 +322,8 @@ idFamilyAppKind sig base f ks ws lf =
 
 -- | One binder in a heterogeneous quantifier telescope.
 data TeleEntry
-    = TeleAll Ty Kind
-    | TelePi RetVis Ty Ty
+    = TeleAll TermMode Ty Kind
+    | TelePi TermMode RetVis Ty Ty
     | TeleCo Ty Ty
     deriving (Eq, Show)
 
@@ -339,8 +340,8 @@ teleValRepl (TVCo co) = coerRepl co
 
 -- | Wrap a result type in a single telescope binder.
 wrapTeleEntry :: TeleEntry -> Ty -> Ty
-wrapTeleEntry (TeleAll mf k) r = TAll mf k r
-wrapTeleEntry (TelePi vis mp a) r = TPi vis mp a r
+wrapTeleEntry (TeleAll tm mf k) r = TAll tm mf k r
+wrapTeleEntry (TelePi tm vis mp a) r = TPi tm vis mp a r
 wrapTeleEntry (TeleCo l rt) r = TCoArr l rt r
 
 -- | Wrap a result type in a telescope of binders (outermost binder first).
@@ -360,8 +361,8 @@ appendTeleVals (v : vs1) vs2 = v : appendTeleVals vs1 vs2
 
 -- | Substitute at position @c@ into a single telescope binder.
 substTeleEntry :: Nat -> Repl -> TeleEntry -> TeleEntry
-substTeleEntry c s (TeleAll mf k) = TeleAll (substTy c s mf) (substKind c s k)
-substTeleEntry c s (TelePi vis mp a) = TelePi vis (substTy c s mp) (substTy c s a)
+substTeleEntry c s (TeleAll tm mf k) = TeleAll tm (substTy c s mf) (substKind c s k)
+substTeleEntry c s (TelePi tm vis mp a) = TelePi tm vis (substTy c s mp) (substTy c s a)
 substTeleEntry c s (TeleCo l rt) = TeleCo (substTy c s l) (substTy c s rt)
 
 -- | Substitute at position @c@ into a quantifier telescope.
@@ -388,8 +389,8 @@ substTeleTail c s (_ : ds1) ds2 = substTeleTail (Succ c) (shiftRepl Zero s) ds1 
 substWrapTeleEntry ::
     foreach (c :: Nat) (s :: Repl) (d :: TeleEntry) (r :: Ty) ->
     substTy c s (wrapTeleEntry d r) :~: wrapTeleEntry (substTeleEntry c s d) (substTy (Succ c) (shiftRepl Zero s) r)
-substWrapTeleEntry _ _ (TeleAll _ _) _ = Refl
-substWrapTeleEntry _ _ (TelePi _ _ _) _ = Refl
+substWrapTeleEntry _ _ (TeleAll _ _ _) _ = Refl
+substWrapTeleEntry _ _ (TelePi _ _ _ _) _ = Refl
 substWrapTeleEntry _ _ (TeleCo _ _) _ = Refl
 
 -- | Commute 'substTy' with 'teleTy'.
@@ -438,11 +439,11 @@ data TeleVecOk sig g vs ds where
     TVAll ::
         HasKind sig g t k ->
         TeleVecOk sig g vs (substTele Zero (typeRepl t) ds) ->
-        TeleVecOk sig g (TVTy t : vs) (TeleAll mf k : ds)
+        TeleVecOk sig g (TVTy t : vs) (TeleAll tm mf k : ds)
     TVPi ::
         HasKind sig g t (KTy a) ->
         TeleVecOk sig g vs (substTele Zero (typeRepl t) ds) ->
-        TeleVecOk sig g (TVTy t : vs) (TelePi vis mp a : ds)
+        TeleVecOk sig g (TVTy t : vs) (TelePi tm vis mp a : ds)
     TVCoer ::
         CoHas sig g co l rt ->
         TeleVecOk sig g vs (substTele Zero (coerRepl co) ds) ->
@@ -458,7 +459,7 @@ teleVecAppend sig g vs1 ds1 vs2 ds2 ok1 ok2 = case ok1 of
     TVNil -> ok2
     TVAll ht rest1 -> case vs1 of
         TVTy t : vs1' -> case ds1 of
-            TeleAll _ _ : ds1' -> case substTeleAppend Zero (typeRepl t) ds1' ds2 of
+            TeleAll _ _ _ : ds1' -> case substTeleAppend Zero (typeRepl t) ds1' ds2 of
                 Refl ->
                     TVAll
                         ht
@@ -474,7 +475,7 @@ teleVecAppend sig g vs1 ds1 vs2 ds2 ok1 ok2 = case ok1 of
                         )
     TVPi ht rest1 -> case vs1 of
         TVTy t : vs1' -> case ds1 of
-            TelePi _ _ _ : ds1' -> case substTeleAppend Zero (typeRepl t) ds1' ds2 of
+            TelePi _ _ _ _ : ds1' -> case substTeleAppend Zero (typeRepl t) ds1' ds2 of
                 Refl ->
                     TVPi
                         ht
@@ -507,17 +508,17 @@ teleVecAppend sig g vs1 ds1 vs2 ds2 ok1 ok2 = case ok1 of
 
 -- | 'substTeleTail' on a singleton 'TeleAll' binder.
 substTeleTailAll ::
-    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (mf :: Ty) (k :: Kind) ->
-    substTeleTail c s ds [TeleAll mf k] :~: [TeleAll (substTeleBody c s ds mf) (substTeleKind c s ds k)]
-substTeleTailAll _ _ [] _ _ = Refl
-substTeleTailAll c s (_ : ds) mf k = substTeleTailAll (Succ c) (shiftRepl Zero s) ds mf k
+    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (tm :: TermMode) (mf :: Ty) (k :: Kind) ->
+    substTeleTail c s ds [TeleAll tm mf k] :~: [TeleAll tm (substTeleBody c s ds mf) (substTeleKind c s ds k)]
+substTeleTailAll _ _ [] _ _ _ = Refl
+substTeleTailAll c s (_ : ds) tm mf k = substTeleTailAll (Succ c) (shiftRepl Zero s) ds tm mf k
 
 -- | 'substTeleTail' on a singleton 'TelePi' binder.
 substTeleTailPi ::
-    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (vis :: RetVis) (mp :: Ty) (a :: Ty) ->
-    substTeleTail c s ds [TelePi vis mp a] :~: [TelePi vis (substTeleBody c s ds mp) (substTeleBody c s ds a)]
-substTeleTailPi _ _ [] _ _ _ = Refl
-substTeleTailPi c s (_ : ds) vis mp a = substTeleTailPi (Succ c) (shiftRepl Zero s) ds vis mp a
+    foreach (c :: Nat) (s :: Repl) (ds :: List TeleEntry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) ->
+    substTeleTail c s ds [TelePi tm vis mp a] :~: [TelePi tm vis (substTeleBody c s ds mp) (substTeleBody c s ds a)]
+substTeleTailPi _ _ [] _ _ _ _ = Refl
+substTeleTailPi c s (_ : ds) tm vis mp a = substTeleTailPi (Succ c) (shiftRepl Zero s) ds tm vis mp a
 
 -- | 'substTeleTail' on a singleton 'TeleCo' binder.
 substTeleTailCo ::
@@ -528,78 +529,84 @@ substTeleTailCo c s (_ : ds) l rt = substTeleTailCo (Succ c) (shiftRepl Zero s) 
 
 -- | 'applyTeleTail' on a singleton 'TeleAll' binder.
 applyTeleTailAll ::
-    foreach (ds :: List TeleEntry) (vs :: List TeleVal) (mf :: Ty) (k :: Kind) ->
+    foreach (ds :: List TeleEntry) (vs :: List TeleVal) (tm :: TermMode) (mf :: Ty) (k :: Kind) ->
     TeleVecOk sig g vs ds ->
-    applyTeleTail ds vs [TeleAll mf k] :~: [TeleAll (applyTeleVals ds vs mf) (applyTeleKind ds vs k)]
-applyTeleTailAll ds vs mf k ok = case ok of
+    applyTeleTail ds vs [TeleAll tm mf k] :~: [TeleAll tm (applyTeleVals ds vs mf) (applyTeleKind ds vs k)]
+applyTeleTailAll ds vs tm mf k ok = case ok of
     TVNil -> Refl
     TVAll _ rest -> case ds of
         _ : ds' -> case vs of
-            TVTy t : vs' -> case substTeleTailAll Zero (typeRepl t) ds' mf k of
+            TVTy t : vs' -> case substTeleTailAll Zero (typeRepl t) ds' tm mf k of
                 Refl ->
                     applyTeleTailAll
                         (substTele Zero (typeRepl t) ds')
                         vs'
+                        tm
                         (substTeleBody Zero (typeRepl t) ds' mf)
                         (substTeleKind Zero (typeRepl t) ds' k)
                         rest
     TVPi _ rest -> case ds of
         _ : ds' -> case vs of
-            TVTy t : vs' -> case substTeleTailAll Zero (typeRepl t) ds' mf k of
+            TVTy t : vs' -> case substTeleTailAll Zero (typeRepl t) ds' tm mf k of
                 Refl ->
                     applyTeleTailAll
                         (substTele Zero (typeRepl t) ds')
                         vs'
+                        tm
                         (substTeleBody Zero (typeRepl t) ds' mf)
                         (substTeleKind Zero (typeRepl t) ds' k)
                         rest
     TVCoer _ rest -> case ds of
         _ : ds' -> case vs of
-            TVCo co : vs' -> case substTeleTailAll Zero (coerRepl co) ds' mf k of
+            TVCo co : vs' -> case substTeleTailAll Zero (coerRepl co) ds' tm mf k of
                 Refl ->
                     applyTeleTailAll
                         (substTele Zero (coerRepl co) ds')
                         vs'
+                        tm
                         (substTeleBody Zero (coerRepl co) ds' mf)
                         (substTeleKind Zero (coerRepl co) ds' k)
                         rest
 
 -- | 'applyTeleTail' on a singleton 'TelePi' binder.
 applyTeleTailPi ::
-    foreach (ds :: List TeleEntry) (vs :: List TeleVal) (vis :: RetVis) (mp :: Ty) (a :: Ty) ->
+    foreach (ds :: List TeleEntry) (vs :: List TeleVal) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) ->
     TeleVecOk sig g vs ds ->
-    applyTeleTail ds vs [TelePi vis mp a] :~: [TelePi vis (applyTeleVals ds vs mp) (applyTeleVals ds vs a)]
-applyTeleTailPi ds vs vis mp a ok = case ok of
+    applyTeleTail ds vs [TelePi tm vis mp a] :~: [TelePi tm vis (applyTeleVals ds vs mp) (applyTeleVals ds vs a)]
+applyTeleTailPi ds vs tm vis mp a ok = case ok of
     TVNil -> Refl
     TVAll _ rest -> case ds of
         _ : ds' -> case vs of
-            TVTy t : vs' -> case substTeleTailPi Zero (typeRepl t) ds' vis mp a of
+            TVTy t : vs' -> case substTeleTailPi Zero (typeRepl t) ds' tm vis mp a of
                 Refl ->
                     applyTeleTailPi
                         (substTele Zero (typeRepl t) ds')
                         vs'
+                        tm
                         vis
                         (substTeleBody Zero (typeRepl t) ds' mp)
                         (substTeleBody Zero (typeRepl t) ds' a)
                         rest
     TVPi _ rest -> case ds of
         _ : ds' -> case vs of
-            TVTy t : vs' -> case substTeleTailPi Zero (typeRepl t) ds' vis mp a of
+            TVTy t : vs' -> case substTeleTailPi Zero (typeRepl t) ds' tm vis mp a of
                 Refl ->
                     applyTeleTailPi
                         (substTele Zero (typeRepl t) ds')
                         vs'
+                        tm
                         vis
                         (substTeleBody Zero (typeRepl t) ds' mp)
                         (substTeleBody Zero (typeRepl t) ds' a)
                         rest
     TVCoer _ rest -> case ds of
         _ : ds' -> case vs of
-            TVCo co : vs' -> case substTeleTailPi Zero (coerRepl co) ds' vis mp a of
+            TVCo co : vs' -> case substTeleTailPi Zero (coerRepl co) ds' tm vis mp a of
                 Refl ->
                     applyTeleTailPi
                         (substTele Zero (coerRepl co) ds')
                         vs'
+                        tm
                         vis
                         (substTeleBody Zero (coerRepl co) ds' mp)
                         (substTeleBody Zero (coerRepl co) ds' a)
@@ -645,23 +652,23 @@ applyTeleTailCo ds vs l rt ok = case ok of
 
 -- | Lemma C.24 (snoc for an irrelevant type binder): append a 'TeleAll' argument on the right.
 teleVecSnocAll ::
-    foreach (sig :: Sig) (g :: List Entry) (vs :: List TeleVal) (ds :: List TeleEntry) (mf :: Ty) (k :: Kind) (t :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (vs :: List TeleVal) (ds :: List TeleEntry) (tm :: TermMode) (mf :: Ty) (k :: Kind) (t :: Ty) ->
     TeleVecOk sig g vs ds ->
     HasKind sig g t (applyTeleKind ds vs k) ->
-    TeleVecOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TeleAll mf k])
-teleVecSnocAll sig g vs ds mf k t ok ht =
-    case applyTeleTailAll ds vs mf k ok of
-        Refl -> teleVecAppend sig g vs ds [TVTy t] [TeleAll mf k] ok (TVAll ht TVNil)
+    TeleVecOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TeleAll tm mf k])
+teleVecSnocAll sig g vs ds tm mf k t ok ht =
+    case applyTeleTailAll ds vs tm mf k ok of
+        Refl -> teleVecAppend sig g vs ds [TVTy t] [TeleAll tm mf k] ok (TVAll ht TVNil)
 
 -- | Lemma C.25 (snoc for a retained binder): append a 'TelePi' argument on the right.
 teleVecSnocPi ::
-    foreach (sig :: Sig) (g :: List Entry) (vs :: List TeleVal) (ds :: List TeleEntry) (vis :: RetVis) (mp :: Ty) (a :: Ty) (t :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (vs :: List TeleVal) (ds :: List TeleEntry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (t :: Ty) ->
     TeleVecOk sig g vs ds ->
     HasKind sig g t (KTy (applyTeleVals ds vs a)) ->
-    TeleVecOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TelePi vis mp a])
-teleVecSnocPi sig g vs ds vis mp a t ok ht =
-    case applyTeleTailPi ds vs vis mp a ok of
-        Refl -> teleVecAppend sig g vs ds [TVTy t] [TelePi vis mp a] ok (TVPi ht TVNil)
+    TeleVecOk sig g (appendTeleVals vs [TVTy t]) (appendTele ds [TelePi tm vis mp a])
+teleVecSnocPi sig g vs ds tm vis mp a t ok ht =
+    case applyTeleTailPi ds vs tm vis mp a ok of
+        Refl -> teleVecAppend sig g vs ds [TVTy t] [TelePi tm vis mp a] ok (TVPi ht TVNil)
 
 -- | Lemma C.26 (snoc for a coercion binder): append a 'TeleCo' argument on the right.
 teleVecSnocCo ::
@@ -702,10 +709,10 @@ appendTeleCoArgs (g0 : gs1) gs2 = g0 : appendTeleCoArgs gs1 gs2
 
 -- | Reflexive coercion-instantiation step for one binder and value.
 reflTeleCoArg :: TeleEntry -> TeleVal -> TeleCoArg
-reflTeleCoArg (TeleAll _ _) (TVTy t) = TCInst (CoRefl t)
-reflTeleCoArg (TeleAll _ _) (TVCo co) = TCCoInst co co
-reflTeleCoArg (TelePi _ _ _) (TVTy t) = TCInstR (CoRefl t)
-reflTeleCoArg (TelePi _ _ _) (TVCo co) = TCCoInst co co
+reflTeleCoArg (TeleAll _ _ _) (TVTy t) = TCInst (CoRefl t)
+reflTeleCoArg (TeleAll _ _ _) (TVCo co) = TCCoInst co co
+reflTeleCoArg (TelePi _ _ _ _) (TVTy t) = TCInstR (CoRefl t)
+reflTeleCoArg (TelePi _ _ _ _) (TVCo co) = TCCoInst co co
 reflTeleCoArg (TeleCo _ _) (TVTy t) = TCInst (CoRefl t)
 reflTeleCoArg (TeleCo _ _) (TVCo co) = TCCoInst co co
 
@@ -727,13 +734,13 @@ data TeleCoVecOk sig g gs vs1 ds1 vs2 ds2 where
         HasKind sig g t1 k1 ->
         HasKind sig g t2 k2 ->
         TeleCoVecOk sig g gs vs1 (substTele Zero (typeRepl t1) ds1) vs2 (substTele Zero (typeRepl t2) ds2) ->
-        TeleCoVecOk sig g (TCInst arg : gs) (TVTy t1 : vs1) (TeleAll mf1 k1 : ds1) (TVTy t2 : vs2) (TeleAll mf2 k2 : ds2)
+        TeleCoVecOk sig g (TCInst arg : gs) (TVTy t1 : vs1) (TeleAll tm1 mf1 k1 : ds1) (TVTy t2 : vs2) (TeleAll tm2 mf2 k2 : ds2)
     TCVPi ::
         CoHas sig g arg t1 t2 ->
         HasKind sig g t1 (KTy a1) ->
         HasKind sig g t2 (KTy a2) ->
         TeleCoVecOk sig g gs vs1 (substTele Zero (typeRepl t1) ds1) vs2 (substTele Zero (typeRepl t2) ds2) ->
-        TeleCoVecOk sig g (TCInstR arg : gs) (TVTy t1 : vs1) (TelePi vl mp1 a1 : ds1) (TVTy t2 : vs2) (TelePi vr mp2 a2 : ds2)
+        TeleCoVecOk sig g (TCInstR arg : gs) (TVTy t1 : vs1) (TelePi tm1 vl mp1 a1 : ds1) (TVTy t2 : vs2) (TelePi tm2 vr mp2 a2 : ds2)
     TCVCoer ::
         CoHas sig g c1 l1 rt1 ->
         CoHas sig g c2 l2 rt2 ->
@@ -758,10 +765,10 @@ teleCoVecRight (TCVCoer _ hc2 rest) = TVCoer hc2 (teleCoVecRight rest)
 reflTeleCoArgSubst ::
     foreach (c :: Nat) (s :: Repl) (d :: TeleEntry) (v :: TeleVal) ->
     reflTeleCoArg (substTeleEntry c s d) v :~: reflTeleCoArg d v
-reflTeleCoArgSubst _ _ (TeleAll _ _) v = case v of
+reflTeleCoArgSubst _ _ (TeleAll _ _ _) v = case v of
     TVTy _ -> Refl
     TVCo _ -> Refl
-reflTeleCoArgSubst _ _ (TelePi _ _ _) v = case v of
+reflTeleCoArgSubst _ _ (TelePi _ _ _ _) v = case v of
     TVTy _ -> Refl
     TVCo _ -> Refl
 reflTeleCoArgSubst _ _ (TeleCo _ _) v = case v of
@@ -787,11 +794,11 @@ teleCoVecRefl ::
 teleCoVecRefl ds vs ok = case ok of
     TVNil -> TCVNil
     TVAll ht rest -> case ds of
-        TeleAll _ _ : ds' -> case vs of
+        TeleAll _ _ _ : ds' -> case vs of
             TVTy t : vs' -> case reflTeleCoArgsSubst Zero (typeRepl t) ds' vs' of
                 Refl -> TCVAll CRefl ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
     TVPi ht rest -> case ds of
-        TelePi _ _ _ : ds' -> case vs of
+        TelePi _ _ _ _ : ds' -> case vs of
             TVTy t : vs' -> case reflTeleCoArgsSubst Zero (typeRepl t) ds' vs' of
                 Refl -> TCVPi CRefl ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
     TVCoer hc rest -> case ds of
@@ -822,9 +829,9 @@ teleCoVecAppend sig g gs1 vs1 ds1 vs2 ds2 gs2 ws1 es1 ws2 es2 ok1 ok2 = case ok1
     TCVAll darg ht1 ht2 rest1 -> case gs1 of
         TCInst _ : gs1' -> case vs1 of
             TVTy t1 : vs1' -> case ds1 of
-                TeleAll _ _ : ds1' -> case vs2 of
+                TeleAll _ _ _ : ds1' -> case vs2 of
                     TVTy t2 : vs2' -> case ds2 of
-                        TeleAll _ _ : ds2' -> case substTeleAppend Zero (typeRepl t1) ds1' es1 of
+                        TeleAll _ _ _ : ds2' -> case substTeleAppend Zero (typeRepl t1) ds1' es1 of
                             Refl -> case substTeleAppend Zero (typeRepl t2) ds2' es2 of
                                 Refl ->
                                     TCVAll
@@ -850,9 +857,9 @@ teleCoVecAppend sig g gs1 vs1 ds1 vs2 ds2 gs2 ws1 es1 ws2 es2 ok1 ok2 = case ok1
     TCVPi darg ht1 ht2 rest1 -> case gs1 of
         TCInstR _ : gs1' -> case vs1 of
             TVTy t1 : vs1' -> case ds1 of
-                TelePi _ _ _ : ds1' -> case vs2 of
+                TelePi _ _ _ _ : ds1' -> case vs2 of
                     TVTy t2 : vs2' -> case ds2 of
-                        TelePi _ _ _ : ds2' -> case substTeleAppend Zero (typeRepl t1) ds1' es1 of
+                        TelePi _ _ _ _ : ds2' -> case substTeleAppend Zero (typeRepl t1) ds1' es1 of
                             Refl -> case substTeleAppend Zero (typeRepl t2) ds2' es2 of
                                 Refl ->
                                     TCVPi
@@ -924,9 +931,9 @@ teleInstCo sig g co gs vs1 ds1 r1 vs2 ds2 r2 dco ok = case ok of
     TCVAll darg ht1 ht2 rest -> case gs of
         TCInst arg : gs' -> case vs1 of
             TVTy t1 : vs1' -> case ds1 of
-                TeleAll _ _ : ds1' -> case vs2 of
+                TeleAll _ _ _ : ds1' -> case vs2 of
                     TVTy t2 : vs2' -> case ds2 of
-                        TeleAll _ _ : ds2' -> case substTeleTy Zero (typeRepl t1) ds1' r1 of
+                        TeleAll _ _ _ : ds2' -> case substTeleTy Zero (typeRepl t1) ds1' r1 of
                             Refl -> case substTeleTy Zero (typeRepl t2) ds2' r2 of
                                 Refl ->
                                     teleInstCo
@@ -945,9 +952,9 @@ teleInstCo sig g co gs vs1 ds1 r1 vs2 ds2 r2 dco ok = case ok of
     TCVPi darg ht1 ht2 rest -> case gs of
         TCInstR arg : gs' -> case vs1 of
             TVTy t1 : vs1' -> case ds1 of
-                TelePi _ _ _ : ds1' -> case vs2 of
+                TelePi _ _ _ _ : ds1' -> case vs2 of
                     TVTy t2 : vs2' -> case ds2 of
-                        TelePi _ _ _ : ds2' -> case substTeleTy Zero (typeRepl t1) ds1' r1 of
+                        TelePi _ _ _ _ : ds2' -> case substTeleTy Zero (typeRepl t1) ds1' r1 of
                             Refl -> case substTeleTy Zero (typeRepl t2) ds2' r2 of
                                 Refl ->
                                     teleInstCo
@@ -993,7 +1000,7 @@ teleInstCo sig g co gs vs1 ds1 r1 vs2 ds2 r2 dco ok = case ok of
 kindsToTeleEnvD :: Nat -> Ty -> List Arg -> List Kind -> List TeleEntry
 kindsToTeleEnvD _ _ _ [] = []
 kindsToTeleEnvD d mf env (k : ks) =
-    TeleAll mf (substParamsKindD d env k)
+    TeleAll ModeP mf (substParamsKindD d env k)
         : kindsToTeleEnvD (Succ d) (shiftTy Zero mf) (ArgTy (TVar Zero) : shiftArgs Zero env) ks
 
 -- | Convert a closed parameter-kind telescope to a 'TeleAll' telescope.

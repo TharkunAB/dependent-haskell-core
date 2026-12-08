@@ -31,16 +31,19 @@ strictFieldTests = mapM report cases
     second = identityCase c PChar
     box = build first second
     ready = build i c
-    constTy p = TArr unmatchableTy TMultMany TMatchability (TPrim p)
+    constTy p = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim p)
     readField n = EApp (EVar n) (EMatch Matchable)
     observe =
         ELam
+            ModeP
             TMultMany
             bit
             ( ELam
+                ModeP
                 TMultMany
                 (constTy PInt)
                 ( ELam
+                    ModeP
                     TMultMany
                     (constTy PChar)
                     ( ECaseLit
@@ -52,8 +55,8 @@ strictFieldTests = mapM report cases
                     )
                 )
             )
-    discard = ELam TMultMany bit (ELam TMultMany (constTy PInt) (ELam TMultMany (constTy PChar) yes))
-    loop p = EApp (EFix (TArr unmatchableTy TMultMany bit (TPrim p)) (EVar 0)) yes
+    discard = ELam ModeP TMultMany bit (ELam ModeP TMultMany (constTy PInt) (ELam ModeP TMultMany (constTy PChar) yes))
+    loop p = EApp (EFix (TArr ModeP unmatchableTy TMultMany bit (TPrim p)) (EVar 0)) yes
     stuck = build i (loop PChar)
     outer = ECase TMultMany stuck bit [discard]
     castInput = build (ECastR i (RCoRefl (TPrim PInt))) c
@@ -74,7 +77,7 @@ strictFieldTests = mapM report cases
     boxedBits p lit =
         let ds = [MkDecl [] [MkCon [SPrimField p]]]
             store x = ECon 0 0 [] [TagPrim] [] [] [x]
-            expression = store (EApp (ELam TMultMany TMatchability (ELit lit)) (EMatch Matchable))
+            expression = store (EApp (ELam ModeP TMultMany TMatchability (ELit lit)) (EMatch Matchable))
             expected = store (ELit lit)
          in case checkClosed ds expression of
                 Just (Checked ws _ t) -> case eval ds ws 5 expression t of

@@ -288,11 +288,11 @@ instSlotAt (SEx (KTy f) : _) Zero env _ _ _ = Just (substParamsD Zero env f)
 instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ _ =
-    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    Just (TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEx (KCoFun t1 t2 k) : _) Zero env _ _ _ =
-    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+    Just (TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KCoFun t1 t2 k)) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
 instSlotAt (SEx (KCoFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
 instSlotAt (SEx (KCoFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
@@ -366,10 +366,10 @@ caseFieldMultOtherOk (TVar _) = MPMul
 caseFieldMultOtherOk TMatchability = MPMul
 caseFieldMultOtherOk TMultiplicity = MPMul
 caseFieldMultOtherOk (TMultMul _ _) = MPMul
-caseFieldMultOtherOk (TArr _ _ _ _) = MPMul
-caseFieldMultOtherOk (TAll _ _ _) = MPMul
+caseFieldMultOtherOk (TArr _ _ _ _ _) = MPMul
+caseFieldMultOtherOk (TAll _ _ _ _) = MPMul
 caseFieldMultOtherOk (TExists _ _ _) = MPMul
-caseFieldMultOtherOk (TPi _ _ _ _) = MPMul
+caseFieldMultOtherOk (TPi _ _ _ _ _) = MPMul
 caseFieldMultOtherOk (TCoArr _ _ _) = MPMul
 caseFieldMultOtherOk (TCoArrR _ _ _) = MPMul
 caseFieldMultOtherOk (TCon _) = MPMul
@@ -390,10 +390,10 @@ caseFieldMultOk (TVar _) q = caseFieldMultOtherOk q
 caseFieldMultOk TMatchability q = caseFieldMultOtherOk q
 caseFieldMultOk TMultiplicity q = caseFieldMultOtherOk q
 caseFieldMultOk (TMultMul _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TArr _ _ _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TAll _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TArr _ _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TAll _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TExists _ _ _) q = caseFieldMultOtherOk q
-caseFieldMultOk (TPi _ _ _ _) q = caseFieldMultOtherOk q
+caseFieldMultOk (TPi _ _ _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TCoArr _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TCoArrR _ _ _) q = caseFieldMultOtherOk q
 caseFieldMultOk (TCon _) q = caseFieldMultOtherOk q
@@ -528,14 +528,14 @@ retained-field binder conses index 0 onto @env@.
 -}
 galtTy :: List Slot -> List Ty -> List Arg -> Ty -> Ty
 galtTy [] _ _ r = r
-galtTy (SEx k : slots) pis env r = TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SEx k : slots) pis env r = TAll ModeP (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) pis env r =
     TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) pis env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots pis (shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SPrimField p : slots) pis env r = TArr (TTm (EMatch Unmatchable)) TMultMany (TArr (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
-galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
-galtTy (SField _ f : slots) [] env r = mkRetFun Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SPrimField p : slots) pis env r = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p)) (galtTy slots pis env r)
+galtTy (SField _ f : slots) (altPi : pis) env r = mkRetFun ModeP Required altPi (substParamsD Zero env f) (galtTy slots pis (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SField _ f : slots) [] env r = mkRetFun ModeP Required TMultMany (substParamsD Zero env f) (galtTy slots [] (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules

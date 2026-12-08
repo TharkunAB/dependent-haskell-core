@@ -40,7 +40,7 @@ openTerm =
             (R.ECoApp (R.EVar 2) (R.CoVar 4))
         )
   where
-    fieldCo = R.CoCaseR R.TMultMany (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.KCoAllDom (R.RCoVar 4)), R.CoKindDom (R.KCoTy (R.CoVar 4)), R.CoAllD (R.CoVar 4) (R.KCoFunK (R.CoVar 4) (R.KCoRefl R.KType) (R.KCoRefl R.KType)) (R.CoRefl (R.TApp (R.TVar 0) (R.TVar 6)))]
+    fieldCo = R.CoCaseR R.TMultMany (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.KCoAllDom (R.RCoVar 4)), R.CoKindDom (R.KCoTy (R.CoVar 4)), R.CoAllD R.ModeP (R.CoVar 4) (R.KCoFunK (R.CoVar 4) (R.KCoRefl R.KType) (R.KCoRefl R.KType)) (R.CoRefl (R.TApp (R.TVar 0) (R.TVar 6)))]
     fieldRCo = R.RCoCon 0 [R.RANom fieldCo, R.RARep (R.RCoSub fieldCo), R.RAPhant (R.TVar 4) (R.TVar 5)]
 
 -- | The cutoff has numerical index one in both finite spaces.

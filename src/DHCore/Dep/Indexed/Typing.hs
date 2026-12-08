@@ -63,7 +63,7 @@ preserveClosed sig _ (I.ELet _ annotation value body) _ result (R.TyLet _ _ valu
     case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
         Is b -> case lowerFresh b fresh of
             Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
-preserveClosed sig _ (I.EApp (I.ELam _ annotation body) value) _ result (R.TyApp (R.TyLam _ _ bodyTyping fresh) valueTyping) SBeta =
+preserveClosed sig _ (I.EApp (I.ELam _ _ annotation body) value) _ result (R.TyApp (R.TyLam _ _ bodyTyping fresh) valueTyping) SBeta =
     case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
         Is b -> case lowerFresh b fresh of
             Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping

@@ -129,6 +129,7 @@ import DHCore.Dep.Syntax (
     RCo (..),
     RetVis (..),
     SlotTag (..),
+    TermMode (..),
     Ty (..),
     tConApp,
  )
@@ -155,7 +156,7 @@ unmatchTy :: Ty
 unmatchTy = TTm (EMatch Unmatchable)
 
 arr :: Ty -> Ty -> Ty
-arr = TArr unmatchTy TMultMany
+arr = TArr ModeP unmatchTy TMultMany
 
 natToInt :: Nat -> Int
 natToInt Zero = 0
@@ -378,40 +379,43 @@ reflNatE idx = ECon n9 n0 [idx, idx] [TagCo] [] [RANom (CoRefl idx)] []
 
 -- | @isZero :: Nat -> Bool@
 isZeroE :: Expr
-isZeroE = ELam TMultMany natTy (ECase TMultMany (EVar n0) boolTy [trueE, ELam TMultMany natTy falseE])
+isZeroE = ELam ModeP TMultMany natTy (ECase TMultMany (EVar n0) boolTy [trueE, ELam ModeP TMultMany natTy falseE])
 
 -- | @tag :: foreach (n :: Nat) -> Tag n@
 tagE :: Expr
-tagE = ELamR Required TMultMany natTy (mkTagE (TVar n0) (EApp isZeroE (EVar n0)))
+tagE = ELamR ModeP Required TMultMany natTy (mkTagE (TVar n0) (EApp isZeroE (EVar n0)))
 
 -- | @tagSucc :: foreach (n :: Nat) -> Tag n -> Tag (S n)@
 tagSuccE :: Expr
 tagSuccE =
     ELamR
+        ModeP
         Required
         TMultMany
         natTy
-        (ELam TMultMany (tagTy (TVar n0)) (mkTagE (TPro n4 n1 [] [TVar n1]) falseE))
+        (ELam ModeP TMultMany (tagTy (TVar n0)) (mkTagE (TPro n4 n1 [] [TVar n1]) falseE))
 
 -- | @keep :: foreach (n :: Nat) -> Tag n -> Tag n@
 keepE :: Expr
-keepE = ELamR Required TMultMany natTy (ELam TMultMany (tagTy (TVar n0)) (EVar n0))
+keepE = ELamR ModeP Required TMultMany natTy (ELam ModeP TMultMany (tagTy (TVar n0)) (EVar n0))
 
 -- | @twice :: foreach (n :: Nat) -> Tag n@
 twiceE :: Expr
-twiceE = ELamR Required TMultMany natTy (EApp (EApp keepE (EVar n0)) (EApp tagE (EVar n0)))
+twiceE = ELamR ModeP Required TMultMany natTy (EApp (EApp keepE (EVar n0)) (EApp tagE (EVar n0)))
 
 -- | @retag :: foreach (n :: Nat) -> Tag n -> Tag n@ (unwraps and re-wraps @Tag@)
 retagE :: Expr
 retagE =
     ELamR
+        ModeP
         Required
         TMultMany
         natTy
         ( ELam
+            ModeP
             TMultMany
             (tagTy (TVar n0))
-            (ECase TMultMany (EVar n0) (tagTy (TVar n1)) [ELam TMultMany boolTy (mkTagE (TVar n2) (EVar n0))])
+            (ECase TMultMany (EVar n0) (tagTy (TVar n1)) [ELam ModeP TMultMany boolTy (mkTagE (TVar n2) (EVar n0))])
         )
 
 -- | @tagTwo :: Tag (S (S Z))@
@@ -424,12 +428,13 @@ twiceOneE = EApp twiceE (natE 1)
 
 -- | @notBool :: Bool -> Bool@
 notBoolE :: Expr
-notBoolE = ELam TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [falseE, trueE])
+notBoolE = ELam ModeP TMultMany boolTy (ECase TMultMany (EVar n0) boolTy [falseE, trueE])
 
 -- | @notR :: foreach (b :: Bool) -> Bool@ using 'ECaseR'.
 notRE :: Expr
 notRE =
     ELamR
+        ModeP
         Required
         TMultMany
         boolTy
@@ -448,6 +453,7 @@ notRE =
 predRE :: Expr
 predRE =
     ELamR
+        ModeP
         Required
         TMultMany
         natTy
@@ -458,17 +464,17 @@ predRE =
             (CoRefl (TVar n0))
             natTy
             [ ECoLam (TVar n0) (TPro n4 n0 [] []) zE
-            , ELamR Required TMultMany natTy (ECoLam (TVar n1) (TPro n4 n1 [] [TVar n0]) (EVar n1))
+            , ELamR ModeP Required TMultMany natTy (ECoLam (TVar n1) (TPro n4 n1 [] [TVar n0]) (EVar n1))
             ]
         )
 
 -- | Higher-order @applyTwice :: (Nat -> Nat) -> Nat -> Nat@.
 applyTwiceE :: Expr
-applyTwiceE = ELam TMultMany (arr natTy natTy) (ELam TMultMany natTy (EApp (EVar n1) (EApp (EVar n1) (EVar n0))))
+applyTwiceE = ELam ModeP TMultMany (arr natTy natTy) (ELam ModeP TMultMany natTy (EApp (EVar n1) (EApp (EVar n1) (EVar n0))))
 
 -- | Erased index quantifier @idxId :: forall (n :: Nat) -> Nat -> Nat@.
 idxIdE :: Expr
-idxIdE = ETLam (KTy natTy) (ELam TMultMany natTy (sE (EVar n0)))
+idxIdE = ETLam ModeP (KTy natTy) (ELam ModeP TMultMany natTy (sE (EVar n0)))
 
 --------------------------------------------------------------------------------
 -- Layer-2 primitive-recursive Nat programs
@@ -480,6 +486,7 @@ doubleE =
     EFix
         (arr natTy natTy)
         ( ELam
+            ModeP
             TMultMany
             natTy
             ( ECase
@@ -487,7 +494,7 @@ doubleE =
                 (EVar n0)
                 natTy
                 [ zE
-                , ELam TMultMany natTy (sE (sE (EApp (EVar n2) (EVar n0))))
+                , ELam ModeP TMultMany natTy (sE (sE (EApp (EVar n2) (EVar n0))))
                 ]
             )
         )
@@ -498,14 +505,15 @@ plusE =
     EFix
         (arr natTy (arr natTy natTy))
         ( ELam
+            ModeP
             TMultMany
             natTy
             ( ECase
                 TMultMany
                 (EVar n0)
                 (arr natTy natTy)
-                [ ELam TMultMany natTy (EVar n0)
-                , ELam TMultMany natTy (ELam TMultMany natTy (sE (EApp (EApp (EVar n3) (EVar n1)) (EVar n0))))
+                [ ELam ModeP TMultMany natTy (EVar n0)
+                , ELam ModeP TMultMany natTy (ELam ModeP TMultMany natTy (sE (EApp (EApp (EVar n3) (EVar n1)) (EVar n0))))
                 ]
             )
         )
@@ -516,14 +524,15 @@ mulE =
     EFix
         (arr natTy (arr natTy natTy))
         ( ELam
+            ModeP
             TMultMany
             natTy
             ( ECase
                 TMultMany
                 (EVar n0)
                 (arr natTy natTy)
-                [ ELam TMultMany natTy zE
-                , ELam TMultMany natTy (ELam TMultMany natTy (EApp (EApp plusE (EVar n0)) (EApp (EApp (EVar n3) (EVar n1)) (EVar n0))))
+                [ ELam ModeP TMultMany natTy zE
+                , ELam ModeP TMultMany natTy (ELam ModeP TMultMany natTy (EApp (EApp plusE (EVar n0)) (EApp (EApp (EVar n3) (EVar n1)) (EVar n0))))
                 ]
             )
         )
@@ -534,8 +543,9 @@ mulE =
 deepE :: Expr
 deepE =
     EFix
-        (TPi Required TMultMany natTy (tagTy (TVar n0)))
+        (TPi ModeP Required TMultMany natTy (tagTy (TVar n0)))
         ( ELamR
+            ModeP
             Required
             TMultMany
             natTy
@@ -547,6 +557,7 @@ deepE =
                 (tagTy (TVar n0))
                 [ ECoLam (TVar n0) (TPro n4 n0 [] []) (mkTagE (TVar n1) trueE)
                 , ELamR
+                    ModeP
                     Required
                     TMultMany
                     natTy
@@ -559,7 +570,7 @@ deepE =
                                 TMultMany
                                 (EApp (EVar n3) (EVar n1))
                                 boolTy
-                                [ELam TMultMany boolTy (EApp notBoolE (EVar n0))]
+                                [ELam ModeP TMultMany boolTy (EApp notBoolE (EVar n0))]
                             )
                         )
                     )
@@ -706,7 +717,7 @@ systemTCompileTests =
                     Nothing -> True
                     Just _ -> False
                 )
-                    && checkRejectedBoth sigMutualWrap (ELam TMultMany (TCon n0) (EVar n0))
+                    && checkRejectedBoth sigMutualWrap (ELam ModeP TMultMany (TCon n0) (EVar n0))
         )
     ,
         ( "Layer 1 recognizes and compiles all 8 DepTag functions (tag, tagSucc, keep, twice, retag, tagTwo, twiceOne, isZero)"
@@ -724,7 +735,7 @@ systemTCompileTests =
         )
     ,
         ( "Layer 1 compiles Void vacuous match, Unit match, and 3-way Ordering switch end-to-end to Iota"
-        , checkLayer1Recognized sigRich (ELam TMultMany voidTy (ECase TMultMany (EVar n0) natTy []))
+        , checkLayer1Recognized sigRich (ELam ModeP TMultMany voidTy (ECase TMultMany (EVar n0) natTy []))
             && checkLayer1Nat sigRich (ECase TMultMany unitE natTy [natE 2]) (TDNat n4) 2
             && checkLayer1Nat sigRich (ECase TMultMany eqE natTy [natE 0, natE 1, natE 2]) (TDNat n4) 1
             && checkLayer1Nat sigRich (ECase TMultMany gtE natTy [natE 0, natE 1, natE 2]) (TDNat n4) 2
@@ -739,12 +750,12 @@ systemTCompileTests =
         ( "Layer 1 compiles acyclic newtypes (Age, TagW via ECastR) and algebraic wrapper over newtype (AgeBox)"
         , checkLayer1Nat sigRich (unAgeE (mkAgeE (natE 3))) (TDNat n4) 3
             && checkLayer1Nat sigRich (unTagWE (TPro n4 n0 [] []) (mkTagWE (TPro n4 n0 [] []) (EApp tagE (natE 0)))) (TDWrap n5 [TagTm] (TDEnum n2 n2 [[], []])) 0
-            && checkLayer1Nat sigRich (ECase TMultMany (mkAgeBoxE (mkAgeE (natE 4))) natTy [ELam TMultMany ageTy (unAgeE (EVar n0))]) (TDNat n4) 4
+            && checkLayer1Nat sigRich (ECase TMultMany (mkAgeBoxE (mkAgeE (natE 4))) natTy [ELam ModeP TMultMany ageTy (unAgeE (EVar n0))]) (TDNat n4) 4
         )
     ,
         ( "Layer 1 compiles ELet, higher-order applyTwice, retained ECaseR (notR/predR), and erased ETLam/ETApp"
         , checkLayer1Nat sigRich (ELet TMultMany natTy (natE 2) (sE (EVar n0))) (TDNat n4) 3
-            && checkLayer1Nat sigRich (EApp (EApp applyTwiceE (ELam TMultMany natTy (sE (EVar n0)))) (natE 1)) (TDNat n4) 3
+            && checkLayer1Nat sigRich (EApp (EApp applyTwiceE (ELam ModeP TMultMany natTy (sE (EVar n0)))) (natE 1)) (TDNat n4) 3
             && checkLayer1Nat sigRich (EApp notRE trueE) (TDEnum n2 n2 [[], []]) 1
             && checkLayer1Nat sigRich (EApp predRE (natE 3)) (TDNat n4) 2
             && checkLayer1Nat sigRich (EApp (ETApp idxIdE (TPro n4 n0 [] [])) (natE 2)) (TDNat n4) 3
@@ -804,12 +815,12 @@ systemTCompileTests =
         )
     ,
         ( "Negative control (Guard #1): terms constructing/eliminating self-recursive Loop rejected by both layers"
-        , checkRejectedBoth sigLoop (ELam TMultMany (TCon n0) (ECon n0 n0 [] [TagTm] [] [] [EVar n0]))
-            && checkRejectedBoth sigLoop (ELam TMultMany (TCon n0) (ECase TMultMany (EVar n0) (TCon n0) [ELam TMultMany (TCon n0) (EVar n0)]))
+        , checkRejectedBoth sigLoop (ELam ModeP TMultMany (TCon n0) (ECon n0 n0 [] [TagTm] [] [] [EVar n0]))
+            && checkRejectedBoth sigLoop (ELam ModeP TMultMany (TCon n0) (ECase TMultMany (EVar n0) (TCon n0) [ELam ModeP TMultMany (TCon n0) (EVar n0)]))
         )
     ,
         ( "Negative control: non-Nat EFix on Bool rejected by both Layer 1 and Layer 2"
-        , checkRejectedBoth sigRich (EFix (arr boolTy boolTy) (ELam TMultMany boolTy (EApp (EVar n1) (EVar n0))))
+        , checkRejectedBoth sigRich (EFix (arr boolTy boolTy) (ELam ModeP TMultMany boolTy (EApp (EVar n1) (EVar n0))))
         )
     ,
         ( "Negative control (Guard #2): f in zero branch rejected by both Layer 1 and Layer 2"
@@ -817,7 +828,7 @@ systemTCompileTests =
             sigRich
             ( EFix
                 (arr natTy natTy)
-                (ELam TMultMany natTy (ECase TMultMany (EVar n0) natTy [EApp (EVar n1) zE, ELam TMultMany natTy zE]))
+                (ELam ModeP TMultMany natTy (ECase TMultMany (EVar n0) natTy [EApp (EVar n1) zE, ELam ModeP TMultMany natTy zE]))
             )
         )
     ,
@@ -827,6 +838,7 @@ systemTCompileTests =
             ( EFix
                 (arr natTy natTy)
                 ( ELam
+                    ModeP
                     TMultMany
                     natTy
                     ( ECase
@@ -834,7 +846,7 @@ systemTCompileTests =
                         (EVar n0)
                         natTy
                         [ zE
-                        , ELam TMultMany natTy (EApp (ELam TMultMany (arr natTy natTy) (EApp (EVar n0) (EVar n1))) (EVar n2))
+                        , ELam ModeP TMultMany natTy (EApp (ELam ModeP TMultMany (arr natTy natTy) (EApp (EVar n0) (EVar n1))) (EVar n2))
                         ]
                     )
                 )
@@ -846,7 +858,7 @@ systemTCompileTests =
             sigRich
             ( EFix
                 (arr natTy natTy)
-                (ELam TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam TMultMany natTy (EApp (EVar n2) (sE (EVar n0)))]))
+                (ELam ModeP TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam ModeP TMultMany natTy (EApp (EVar n2) (sE (EVar n0)))]))
             )
         )
     ,
@@ -855,7 +867,7 @@ systemTCompileTests =
             sigRich
             ( EFix
                 (arr natTy natTy)
-                (ELam TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam TMultMany natTy (EApp (EVar n2) (EVar n1))]))
+                (ELam ModeP TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam ModeP TMultMany natTy (EApp (EVar n2) (EVar n1))]))
             )
         )
     ,
@@ -865,6 +877,7 @@ systemTCompileTests =
             ( EFix
                 (arr natTy natTy)
                 ( ELam
+                    ModeP
                     TMultMany
                     natTy
                     ( ECase
@@ -872,15 +885,15 @@ systemTCompileTests =
                         (EVar n0)
                         natTy
                         [ zE
-                        , ELam TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam TMultMany natTy (sE (EApp (EVar n3) (EVar n0)))])
+                        , ELam ModeP TMultMany natTy (ECase TMultMany (EVar n0) natTy [zE, ELam ModeP TMultMany natTy (sE (EApp (EVar n3) (EVar n0)))])
                         ]
                     )
                 )
             )
         )
     ,
-        ( "Negative control: Level-1 polymorphism (ETLam KType), multi-field Pair, List, and ELit rejected by both layers"
-        , checkRejectedBoth sigRich (ETLam KType (ELam TMultMany (TVar n0) (EVar n0)))
+        ( "Negative control: Level-1 polymorphism (ETLam ModeP KType), multi-field Pair, List, and ELit rejected by both layers"
+        , checkRejectedBoth sigRich (ETLam ModeP KType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
             && checkRejectedBoth sigRich (ELit (LInt (Nonnegative (B1 BZero))))
             && checkRejectedBoth sigPairList (ECon n1 n0 [] [TagTm, TagTm] [] [] [ECon n0 n0 [] [] [] [] [], ECon n0 n0 [] [] [] [] []])
             && checkRejectedBoth sigPairList (ECon n2 n0 [TCon n0] [] [] [] [])

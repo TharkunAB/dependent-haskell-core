@@ -53,18 +53,18 @@ lookupNthMay (LThere l) = case lookupNthMay l of
 -- | Telescope type of constructor slots in 'WfSlots' de Bruijn order.
 slotsPushTy :: List Slot -> Ty
 slotsPushTy [] = TMatchability
-slotsPushTy (SEx k : slots) = TAll (TTm (EMatch Unmatchable)) k (slotsPushTy slots)
+slotsPushTy (SEx k : slots) = TAll ModeP (TTm (EMatch Unmatchable)) k (slotsPushTy slots)
 slotsPushTy (SEq (MkEqn l rt) : slots) = TCoArr l rt (slotsPushTy slots)
-slotsPushTy (SEqR (MkEqn l rt) : slots) = TArr (TTm (EMatch Unmatchable)) TMultMany l (TArr (TTm (EMatch Unmatchable)) TMultMany rt (slotsPushTy slots))
+slotsPushTy (SEqR (MkEqn l rt) : slots) = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany l (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany rt (slotsPushTy slots))
 slotsPushTy (SPrimField _ : slots) = slotsPushTy slots
-slotsPushTy (SField pi f : slots) = TPi Specified pi f (slotsPushTy slots)
+slotsPushTy (SField pi f : slots) = TPi ModeP Specified pi f (slotsPushTy slots)
 
 {- | Closed telescope type of a constructor over its datatype parameters and
 slots, used as the seed for Pico's @build_kpush_co@ (thesis, Figure 5.14).
 -}
 conPushTy :: List Kind -> List Slot -> Ty
 conPushTy [] slots = slotsPushTy slots
-conPushTy (k : ks) slots = TAll (TTm (EMatch Unmatchable)) k (conPushTy ks slots)
+conPushTy (k : ks) slots = TAll ModeP (TTm (EMatch Unmatchable)) k (conPushTy ks slots)
 
 -- | Instantiate a constructor push coercion across universal parameters.
 kpushParams :: List Kind -> Co -> Co -> Nat -> Co
@@ -292,7 +292,7 @@ applySlots (SEqR _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence 
 applySlots (SEq _ : _) f _ [] _ = f
 applySlots (SEqR _ : _) f _ [] _ = f
 applySlots (SField _ _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
-applySlots (SPrimField _ : slots) f xs kos (e : es) = applySlots slots (EApp f (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es
+applySlots (SPrimField _ : slots) f xs kos (e : es) = applySlots slots (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 applySlots (SField _ _ : _) f _ _ [] = f
 applySlots (SPrimField _ : _) f _ _ [] = f
 
@@ -308,6 +308,6 @@ applyOrd (TagTyArr : _) f [] _ _ = f
 applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (applyEvidence f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
-applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam TMultMany TMatchability (shiftE Zero e))) xs kos es
+applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam ModeP TMultMany TMatchability (shiftE Zero e))) xs kos es
 applyOrd (TagTm : _) f _ _ [] = f
 applyOrd (TagPrim : _) f _ _ [] = f

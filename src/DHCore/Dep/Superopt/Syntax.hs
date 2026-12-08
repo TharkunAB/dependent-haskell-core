@@ -81,7 +81,7 @@ import DHCore.Dep.Comb.Lambda (
  )
 import DHCore.Dep.Hilbert.Syntax (andBool (..), orBool (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RetVis (..), Ty (..), tConApp (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RetVis (..), TermMode (..), Ty (..), tConApp (..), termModeTag (..))
 import DHCore.Type (shiftVar (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..))
 import GHC.List (List)
@@ -332,9 +332,9 @@ listLenNat (_ : xs) = Succ (listLenNat xs)
 eqExprBool :: Expr -> Expr -> Bool
 eqExprBool (EVar x) (EVar y) = eqNat x y
 eqExprBool (EApp f1 a1) (EApp f2 a2) = andBool (eqExprBool f1 f2) (eqExprBool a1 a2)
-eqExprBool (ELam _ _ b1) (ELam _ _ b2) = eqExprBool b1 b2
-eqExprBool (ELamR _ _ _ b1) (ELamR _ _ _ b2) = eqExprBool b1 b2
-eqExprBool (ETLam _ b1) (ETLam _ b2) = eqExprBool b1 b2
+eqExprBool (ELam tm1 _ _ b1) (ELam tm2 _ _ b2) = andBool (eqNat (termModeTag tm1) (termModeTag tm2)) (eqExprBool b1 b2)
+eqExprBool (ELamR tm1 _ _ _ b1) (ELamR tm2 _ _ _ b2) = andBool (eqNat (termModeTag tm1) (termModeTag tm2)) (eqExprBool b1 b2)
+eqExprBool (ETLam tm1 _ b1) (ETLam tm2 _ b2) = andBool (eqNat (termModeTag tm1) (termModeTag tm2)) (eqExprBool b1 b2)
 eqExprBool (ECoLam _ _ b1) (ECoLam _ _ b2) = eqExprBool b1 b2
 eqExprBool (ECoLamR _ _ b1) (ECoLamR _ _ b2) = eqExprBool b1 b2
 eqExprBool (ECon d1 i1 _ _ _ _ es1) (ECon d2 i2 _ _ _ _ es2) =
@@ -380,16 +380,16 @@ isIdentityVarSpine _ _ = False
 -- | Peel @n@ outer 'ELam' or 'ELamR' binders from an expression, returning the inner body.
 peelLamRBody :: Nat -> Expr -> Maybe Expr
 peelLamRBody Zero e = Just e
-peelLamRBody (Succ n) (ELam _ _ b) = peelLamRBody n b
-peelLamRBody (Succ n) (ELamR _ _ _ b) = peelLamRBody n b
+peelLamRBody (Succ n) (ELam _ _ _ b) = peelLamRBody n b
+peelLamRBody (Succ n) (ELamR _ _ _ _ b) = peelLamRBody n b
 peelLamRBody (Succ _) _ = Nothing
 
 -- | Strip an outer 'ECoLam' after @n@ 'ELamR' binders if syntactically present.
 stripTrailingCoLam :: Nat -> Expr -> Maybe Expr
 stripTrailingCoLam Zero (ECoLam _ _ b) = Just b
 stripTrailingCoLam Zero _ = Nothing
-stripTrailingCoLam (Succ n) (ELamR vis mp a b) = case stripTrailingCoLam n b of
-    Just b' -> Just (ELamR vis mp a b')
+stripTrailingCoLam (Succ n) (ELamR tm vis mp a b) = case stripTrailingCoLam n b of
+    Just b' -> Just (ELamR tm vis mp a b')
     Nothing -> Nothing
 stripTrailingCoLam (Succ _) _ = Nothing
 
@@ -458,7 +458,7 @@ keepBotCaseExprWith co =
         co
         (TCon (Succ Zero))
         [ ECoLam (TTm keepBotLoop) (TPro Zero Zero [] []) (ECon (Succ Zero) (Succ Zero) [] [] [] [] [])
-        , ELamR Required TMultMany (TCon Zero) (ECoLam (TTm keepBotLoop) (TPro Zero (Succ Zero) [] [TVar Zero]) (ECon (Succ Zero) (Succ Zero) [] [] [] [] []))
+        , ELamR ModeP Required TMultMany (TCon Zero) (ECoLam (TTm keepBotLoop) (TPro Zero (Succ Zero) [] [TVar Zero]) (ECon (Succ Zero) (Succ Zero) [] [] [] [] []))
         ]
 
 -- | Branch-invariant retained match on @keepBotLoop@ returning @True@ in every branch.

@@ -16,10 +16,10 @@ import GHC.List (List)
 
 -- | Recognize whether a finite sub-multiplicity coercion is atomic.
 isAtomSubMultDec :: forall {s}. foreach (sc :: SubMultCo s) -> Maybe (RS.isAtomSubMult (forgetSubMultCo sc) :~: True)
-isAtomSubMultDec (SMCoOne _ _ _ _) = Just Refl
-isAtomSubMultDec (SMCoArr _ _ _ _) = Just Refl
-isAtomSubMultDec (SMCoAll _ _ _) = Just Refl
-isAtomSubMultDec (SMCoPi _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoOne _ _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoArr _ _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoAll _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoPi _ _ _ _ _) = Just Refl
 isAtomSubMultDec (SMCoRefl _) = Nothing
 isAtomSubMultDec (SMCoTrans _ _) = Nothing
 
@@ -30,9 +30,9 @@ value _ EMultOne = Just R.VMultOne
 value _ EMultMany = Just R.VMultMany
 value _ (EMultMul _ _) = Just R.VMultMul
 value _ (ELit _) = Just R.VLit
-value _ (ELam _ _ _) = Just R.VLam
-value _ (ELamR _ _ _ _) = Just R.VLamR
-value _ (ETLam _ _) = Just R.VTLam
+value _ (ELam _ _ _ _) = Just R.VLam
+value _ (ELamR _ _ _ _ _) = Just R.VLamR
+value _ (ETLam _ _ _) = Just R.VTLam
 value _ (ECoLam _ _ _) = Just R.VCoLam
 value _ (ECoLamR _ _ _) = Just R.VCoLamR
 value _ (ECon _ _ _ ord _ _ es) = R.VCon <$> F.ready ord es
@@ -51,9 +51,9 @@ castValue _ EMultOne _ = Just R.CRVMultOne
 castValue _ EMultMany _ = Just R.CRVMultMany
 castValue _ (EMultMul _ _) _ = Just R.CRVMultMul
 castValue _ (ELit _) _ = Just R.CRVLit
-castValue _ (ELam _ _ _) _ = Just (R.CRVLam R.LVLam)
-castValue _ (ELamR _ _ _ _) _ = Just (R.CRVLam R.LVLamR)
-castValue _ (ETLam _ _) _ = Just (R.CRVLam R.LVTLam)
+castValue _ (ELam _ _ _ _) _ = Just (R.CRVLam R.LVLam)
+castValue _ (ELamR _ _ _ _ _) _ = Just (R.CRVLam R.LVLamR)
+castValue _ (ETLam _ _ _) _ = Just (R.CRVLam R.LVTLam)
 castValue _ (ECoLam _ _ _) _ = Just (R.CRVLam R.LVCoLam)
 castValue _ (ECoLamR _ _ _) _ = Just (R.CRVLam R.LVCoLamR)
 castValue sig (EPack _ _ v) _ = R.CRVPack <$> value sig v

@@ -7,7 +7,7 @@ module RawVisibility (main) where
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), SubMultCo (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), SubMultCo (..), TermMode (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -73,16 +73,16 @@ checkVisibility flags = do
                 _ -> fail (label ++ ": unexpected translation " ++ show r)
     (_, ty, rhs) <- checked "hidden" term
     case (ty, rhs) of
-        (TPi Specified _ _ _, ECastR (ELam _ _ (EVar Zero)) (RCoPi Required Specified _ _ _)) -> pure ()
+        (TPi ModeP Specified _ _ _, ECastR (ELam _ _ _ (EVar Zero)) (RCoPi ModeP Required Specified _ _ _)) -> pure ()
         _ -> fail "hidden: the required-to-specified cast or its lambda was lost"
     (_, ty2, rhs2) <- checked "specificity" different
     case (ty2, rhs2) of
-        (TPi Inferred _ _ _, ECastR _ (RCoSub (CoPi Specified Inferred _ _ _))) -> pure ()
+        (TPi ModeP Inferred _ _ _, ECastR _ (RCoSub (CoPi ModeP Specified Inferred _ _ _))) -> pure ()
         _ -> fail "specificity: the nominal endpoints were lost"
     -- GHC also accepts a binding at the other invisible specificity without an explicit cast.
     (implicitSig, expected, implicit) <- convert "implicitSpecificity" (exprType different) term
     case implicit of
-        Right rhs'@(ECast _ (CoPi Specified Inferred _ _ _))
+        Right rhs'@(ECast _ (CoPi ModeP Specified Inferred _ _ _))
             | Just (Checked _ actual _) <- checkClosed implicitSig rhs', actual == expected -> pure ()
         _ -> fail "implicitSpecificity: missing nominal evidence for the declared binder"
     let vacuous = R.DepFunTy req binder boolTy
@@ -137,9 +137,9 @@ checkSubMultiplicity flags = do
                 _ -> fail (label ++ ": unexpected nominal evidence " ++ show e)
     (sig, t, e) <- submit "relax" one (exprType many) R.SubMultProv []
     case e of
-        Right rhs@(ESubMult _ (SMCoOne _ TMultMany _ _))
+        Right rhs@(ESubMult _ (SMCoOne _ _ TMultMany _ _))
             | Just (Checked _ actual _) <- checkClosed sig rhs, actual == t -> pure ()
-        _ -> fail ("relax: expected checked ESubMult (SMCoOne ... TMultMany ...), got " ++ show e)
+        _ -> fail ("relax: expected checked ESubMult (SMCoOne ModeP ... TMultMany ...), got " ++ show e)
     rejectsWith "unsupported nominal coercion:" "wrongOrigin" one (exprType many) (R.PluginProv "role control") []
     rejectsWith "unsupported sub-multiplicity coercion:" "reverse" many (exprType one) R.SubMultProv []
     rejectsWith "unsupported sub-multiplicity coercion:" "changedArgument" one changedArg R.SubMultProv []

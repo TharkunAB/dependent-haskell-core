@@ -44,6 +44,7 @@ import DHCore.Dep.Syntax (
     RetVis (..),
     SlotTag (..),
     SubMultCo (..),
+    TermMode (..),
     Ty (..),
     adjustCoLamBody,
     adjustFixBody,
@@ -211,7 +212,7 @@ testNonPrefixRemap = do
         upNat = TCon n0
         upZ = ECon n0 n0 [] [] [] [] []
         upS x = ECon n0 n1 [] [TagTm] [] [] [x]
-        upSuccFn = ELam TMultMany upNat (upS (EVar n0))
+        upSuccFn = ELam ModeP TMultMany upNat (upS (EVar n0))
     upMod <-
         mkMod
             "UpNonPrefix"
@@ -219,7 +220,7 @@ testNonPrefixRemap = do
             [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
             []
             [ mkBind "UpNonPrefix" "zeroVal" OhsVerified (Just upNat) (Just upZ)
-            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr uFlag TMultMany upNat upNat)) (Just upSuccFn)
+            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr ModeP uFlag TMultMany upNat upNat)) (Just upSuccFn)
             ]
     impNat <- declImportFrom upMod natKey
     impTag <- declImportFrom upMod tagKey
@@ -286,8 +287,8 @@ testStructuralTwins = do
                 "DownSwitch"
                 "switchToBool"
                 OhsVerified
-                (Just (TArr uFlag TMultMany (TCon n1) (TCon n0)))
-                (Just (ELam TMultMany (TCon n1) (EVar n1)))
+                (Just (TArr ModeP uFlag TMultMany (TCon n1) (TCon n0)))
+                (Just (ELam ModeP TMultMany (TCon n1) (EVar n1)))
             ]
     (linked, _) <- expectRight (checkLinkedOhs True False False [upMod] downMod) "structural twins check"
     expect (length (loSig linked) == 3) "Bool, Switch, and open family F must remain 3 distinct declarations"
@@ -384,7 +385,7 @@ testDiamondAndBundledDecls = do
                 "flagB"
                 OhsVerified
                 (Just (TCon n1))
-                (Just (EApp (ELam TMultMany natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
+                (Just (EApp (ELam ModeP TMultMany natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
             ]
     -- ModC also bundles GHC.Internal.Types.Bool as an identical DeclDef.
     modC <-
@@ -699,11 +700,13 @@ testOldFormat = do
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
     -- v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun, and v6 KCoFun/TCApp/CoCApp/CoCoArr.
     let kCo = KCoFun TMatchability TMatchability KType
-        tyCApp = TAll uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
+        tyCApp = TAll ModeP uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
         coCAppExpr =
             ETLam
+                ModeP
                 kCo
                 ( ELam
+                    ModeP
                     TMultMany
                     (TCApp (TVar n0) (CoRefl TMatchability))
                     (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
@@ -711,6 +714,7 @@ testOldFormat = do
         tyCoArr = TCoArr TMatchability TMatchability TMatchability
         coCoArrExpr =
             ELam
+                ModeP
                 TMultMany
                 tyCoArr
                 (ECast (EVar n0) (CoCoArr (CoRefl TMatchability) (CoRefl TMatchability) (CoRefl TMatchability)))
@@ -720,36 +724,43 @@ testOldFormat = do
                 (KCoFunK (CoRefl (TTm (EMatch Matchable))) (KCoTy (CoRefl TMatchability)) (KCoRefl KType))
                 (KCoSym (KCoRefl kFun))
         kcoCo = KCoCoFun (CoRefl TMatchability) (CoRefl TMatchability) (KCoRefl KType)
-        tyAllIdx = TAll uFlag (KTy TMatchability) TMatchability
+        tyAllIdx = TAll ModeP uFlag (KTy TMatchability) TMatchability
         kcoAllDom = KCoAllDom (RCoRefl tyAllIdx)
         coAllDExpr =
             ELam
+                ModeP
                 TMultMany
-                (TAll uFlag kFun TMatchability)
-                (ECast (EVar n0) (CoAllD (CoRefl uFlag) kcoFun (CoRefl TMatchability)))
+                (TAll ModeP uFlag kFun TMatchability)
+                (ECast (EVar n0) (CoAllD ModeP (CoRefl uFlag) kcoFun (CoRefl TMatchability)))
         rcoAllDExpr =
             ELam
+                ModeP
                 TMultMany
-                (TAll uFlag kCo TMatchability)
-                (ECastR (EVar n0) (RCoAllD (CoRefl uFlag) kcoCo (RCoRefl TMatchability)))
+                (TAll ModeP uFlag kCo TMatchability)
+                (ECastR (EVar n0) (RCoAllD ModeP (CoRefl uFlag) kcoCo (RCoRefl TMatchability)))
         kindDomExpr =
             ELam
+                ModeP
                 TMultMany
                 TMatchability
                 (ECast (EVar n0) (CoKindDom kcoAllDom))
         greflFunExpr =
             ETLam
+                ModeP
                 kFun
                 ( ELam
+                    ModeP
                     TMultMany
                     (TApp (TVar n0) (TTm (EMatch Matchable)))
                     (ECast (EVar n0) (CoApp (CoGReflFun (TVar n1) kcoFun) (CoRefl (TTm (EMatch Matchable)))))
                 )
         tyGReflFun =
             TAll
+                ModeP
                 uFlag
                 kFun
                 ( TArr
+                    ModeP
                     uFlag
                     TMultMany
                     (TApp (TVar n0) (TTm (EMatch Matchable)))
@@ -757,27 +768,28 @@ testOldFormat = do
                 )
         -- v8 expression congruence coercions observed via CoCoArr.
         wrapCong lhsE rhsE co =
-            ( TArr uFlag TMultMany (TCoArr (TTm lhsE) TMatchability TMatchability) (TCoArr (TTm rhsE) TMatchability TMatchability)
+            ( TArr ModeP uFlag TMultMany (TCoArr (TTm lhsE) TMatchability TMatchability) (TCoArr (TTm rhsE) TMatchability TMatchability)
             , ELam
+                ModeP
                 TMultMany
                 (TCoArr (TTm lhsE) TMatchability TMatchability)
                 (ECast (EVar n0) (CoCoArr co (CoRefl TMatchability) (CoRefl TMatchability)))
             )
         (tyCoLam, coLamExpr) =
             wrapCong
-                (ELam TMultMany TMatchability (EVar n0))
-                (ELam TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
-                (CoLam TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
+                (ELam ModeP TMultMany TMatchability (EVar n0))
+                (ELam ModeP TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLam ModeP TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoLamR, coLamRExpr) =
             wrapCong
-                (ELamR Specified TMultMany TMatchability (EVar n0))
-                (ELamR Inferred TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
-                (CoLamR Specified Inferred TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
+                (ELamR ModeP Specified TMultMany TMatchability (EVar n0))
+                (ELamR ModeP Inferred TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
+                (CoLamR ModeP Specified Inferred TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoTLam, coTLamExpr) =
             wrapCong
-                (ETLam KType (ELam TMultMany (TVar n0) (EVar n0)))
-                (ETLam KType (adjustTLamBody KType (KCoRefl KType) (ELam TMultMany (TVar n0) (EVar n0))))
-                (CoTLam (KCoRefl KType) (CoRefl (TTm (ELam TMultMany (TVar n0) (EVar n0)))))
+                (ETLam ModeP KType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
+                (ETLam ModeP KType (adjustTLamBody KType (KCoRefl KType) (ELam ModeP TMultMany (TVar n0) (EVar n0))))
+                (CoTLam ModeP (KCoRefl KType) (CoRefl (TTm (ELam ModeP TMultMany (TVar n0) (EVar n0)))))
         (tyCoCoLam, coCoLamExpr) =
             wrapCong
                 (ECoLam TMatchability (TTm (EMatch Matchable)) (EMatch Matchable))
@@ -798,6 +810,7 @@ testOldFormat = do
                 (TTm (EMatch Matchable))
                 (TTm (EMatch Unmatchable))
                 ( TArr
+                    ModeP
                     uFlag
                     TMultMany
                     (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
@@ -808,73 +821,83 @@ testOldFormat = do
                 (TTm (EMatch Matchable))
                 (TTm (EMatch Unmatchable))
                 ( ELam
+                    ModeP
                     TMultMany
                     (TCoArr (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                     (ECast (EVar n0) (CoCoArr (CoAbsurd (CoRefl TMatchability) (CoVar n1) (CoVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
                 )
         -- v9 graded multiplicity and directed sub-multiplicity nodes.
-        mArr1 = TArr uFlag TMultOne TMatchability TMatchability
-        mArrW = TArr uFlag TMultMany TMatchability TMatchability
-        smOne = SMCoOne uFlag TMultMany TMatchability TMatchability
-        tySubMultOne = TArr uFlag TMultMany mArr1 mArrW
-        subMultOneExpr = ELam TMultMany mArr1 (ESubMult (EVar n0) (SMCoTrans (SMCoRefl mArr1) smOne))
+        mArr1 = TArr ModeP uFlag TMultOne TMatchability TMatchability
+        mArrW = TArr ModeP uFlag TMultMany TMatchability TMatchability
+        smOne = SMCoOne ModeP uFlag TMultMany TMatchability TMatchability
+        tySubMultOne = TArr ModeP uFlag TMultMany mArr1 mArrW
+        subMultOneExpr = ELam ModeP TMultMany mArr1 (ESubMult (EVar n0) (SMCoTrans (SMCoRefl mArr1) smOne))
         tySubMultArr =
             TArr
+                ModeP
                 uFlag
                 TMultMany
-                (TArr uFlag TMultOne mArrW mArr1)
-                (TArr uFlag TMultOne mArr1 mArrW)
+                (TArr ModeP uFlag TMultOne mArrW mArr1)
+                (TArr ModeP uFlag TMultOne mArr1 mArrW)
         subMultArrExpr =
             ELam
+                ModeP
                 TMultMany
-                (TArr uFlag TMultOne mArrW mArr1)
-                (ESubMult (EVar n0) (SMCoArr uFlag TMultOne smOne smOne))
+                (TArr ModeP uFlag TMultOne mArrW mArr1)
+                (ESubMult (EVar n0) (SMCoArr ModeP uFlag TMultOne smOne smOne))
         tySubMultAll =
             TArr
+                ModeP
                 uFlag
                 TMultMany
-                (TAll uFlag KType (TArr uFlag TMultOne (TVar n0) (TVar n0)))
-                (TAll uFlag KType (TArr uFlag TMultMany (TVar n0) (TVar n0)))
+                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultOne (TVar n0) (TVar n0)))
+                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0)))
         subMultAllExpr =
             ELam
+                ModeP
                 TMultMany
-                (TAll uFlag KType (TArr uFlag TMultOne (TVar n0) (TVar n0)))
-                (ESubMult (EVar n0) (SMCoAll uFlag KType (SMCoOne uFlag TMultMany (TVar n0) (TVar n0))))
+                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultOne (TVar n0) (TVar n0)))
+                (ESubMult (EVar n0) (SMCoAll ModeP uFlag KType (SMCoOne ModeP uFlag TMultMany (TVar n0) (TVar n0))))
         tySubMultPi =
             TArr
+                ModeP
                 uFlag
                 TMultMany
-                (TPi Specified TMultMany TMatchability mArr1)
-                (TPi Specified TMultMany TMatchability mArrW)
+                (TPi ModeP Specified TMultMany TMatchability mArr1)
+                (TPi ModeP Specified TMultMany TMatchability mArrW)
         subMultPiExpr =
             ELam
+                ModeP
                 TMultMany
-                (TPi Specified TMultMany TMatchability mArr1)
-                (ESubMult (EVar n0) (SMCoPi Specified TMultMany TMatchability smOne))
+                (TPi ModeP Specified TMultMany TMatchability mArr1)
+                (ESubMult (EVar n0) (SMCoPi ModeP Specified TMultMany TMatchability smOne))
         tyMultMulEq = TCoArr (TMultMul TMultOne TMultMany) (TMultMul TMultOne TMultMany) TMatchability
-        tyCoMultMul = TArr uFlag TMultMany tyMultMulEq tyMultMulEq
+        tyCoMultMul = TArr ModeP uFlag TMultMany tyMultMulEq tyMultMulEq
         coMultMulExpr =
             ELam
+                ModeP
                 TMultMany
                 tyMultMulEq
                 (ECast (EVar n0) (CoCoArr (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany)) (CoRefl (TMultMul TMultOne TMultMany)) (CoRefl TMatchability)))
         tyMultOneEq = TCoArr TMultOne TMultOne TMatchability
-        tyCoSelMult = TCoArr mArr1 mArr1 (TArr uFlag TMultMany tyMultOneEq tyMultOneEq)
+        tyCoSelMult = TCoArr mArr1 mArr1 (TArr ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
         coSelMultExpr =
             ECoLam
                 mArr1
                 mArr1
                 ( ELam
+                    ModeP
                     TMultMany
                     tyMultOneEq
                     (ECast (EVar n0) (CoCoArr (CoSelMult (CoVar n1)) (CoRefl TMultOne) (CoRefl TMatchability)))
                 )
-        tyCoSelMultR = TCoArrR mArr1 mArr1 (TArr uFlag TMultMany tyMultOneEq tyMultOneEq)
+        tyCoSelMultR = TCoArrR mArr1 mArr1 (TArr ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
         coSelMultRExpr =
             ECoLamR
                 mArr1
                 mArr1
                 ( ELam
+                    ModeP
                     TMultMany
                     tyMultOneEq
                     (ECast (EVar n0) (CoCoArr (CoSelMultR (RCoVar n1)) (CoRefl TMultOne) (CoRefl TMatchability)))
@@ -885,11 +908,11 @@ testOldFormat = do
             []
             []
             []
-            [ mkBind "V9Nodes" "cappId" OhsVerified (Just (TAll uFlag kCo (TArr uFlag TMultMany (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
-            , mkBind "V9Nodes" "coArrId" OhsVerified (Just (TArr uFlag TMultMany tyCoArr tyCoArr)) (Just coCoArrExpr)
-            , mkBind "V9Nodes" "allDId" OhsVerified (Just (TArr uFlag TMultMany (TAll uFlag kFun TMatchability) (TAll uFlag kFun TMatchability))) (Just coAllDExpr)
-            , mkBind "V9Nodes" "rallDId" OhsVerified (Just (TArr uFlag TMultMany (TAll uFlag kCo TMatchability) (TAll uFlag kCo TMatchability))) (Just rcoAllDExpr)
-            , mkBind "V9Nodes" "kindDomId" OhsVerified (Just (TArr uFlag TMultMany TMatchability TMatchability)) (Just kindDomExpr)
+            [ mkBind "V9Nodes" "cappId" OhsVerified (Just (TAll ModeP uFlag kCo (TArr ModeP uFlag TMultMany (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V9Nodes" "coArrId" OhsVerified (Just (TArr ModeP uFlag TMultMany tyCoArr tyCoArr)) (Just coCoArrExpr)
+            , mkBind "V9Nodes" "allDId" OhsVerified (Just (TArr ModeP uFlag TMultMany (TAll ModeP uFlag kFun TMatchability) (TAll ModeP uFlag kFun TMatchability))) (Just coAllDExpr)
+            , mkBind "V9Nodes" "rallDId" OhsVerified (Just (TArr ModeP uFlag TMultMany (TAll ModeP uFlag kCo TMatchability) (TAll ModeP uFlag kCo TMatchability))) (Just rcoAllDExpr)
+            , mkBind "V9Nodes" "kindDomId" OhsVerified (Just (TArr ModeP uFlag TMultMany TMatchability TMatchability)) (Just kindDomExpr)
             , mkBind "V9Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
             , mkBind "V9Nodes" "coLamId" OhsVerified (Just tyCoLam) (Just coLamExpr)
             , mkBind "V9Nodes" "coLamRId" OhsVerified (Just tyCoLamR) (Just coLamRExpr)
@@ -941,13 +964,13 @@ testTransparentGroupAbi = do
         boolTy = TCon (ix 1)
         grpTy = TCon (ix 2)
         isTrue b = tConApp (ix 3) [b]
-        arrTy = TArr uFlag TMultMany natTy boolTy
+        arrTy = TArr ModeP uFlag TMultMany natTy boolTy
         zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
         succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
         boolE i = ECon (ix 1) (ix i) [] [] [] [] []
         trueTy = TPro (ix 1) (ix 1) [] []
-        proj j t = ECase TMultMany t arrTy [ELam TMultMany arrTy (ELam TMultMany arrTy (EVar (ix (1 - j))))]
-        member z other = ELam TMultMany natTy (ECase TMultMany (EVar (ix 0)) boolTy [z, ELam TMultMany natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
+        proj j t = ECase TMultMany t arrTy [ELam ModeP TMultMany arrTy (ELam ModeP TMultMany arrTy (EVar (ix (1 - j))))]
+        member z other = ELam ModeP TMultMany natTy (ECase TMultMany (EVar (ix 0)) boolTy [z, ELam ModeP TMultMany natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
         fixOrig = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 1) 1, member (boolE 0) 0])
         -- Edited group body with the same types (evenN Z = False, oddN Z = True).
         fixEdited = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 0) 1, member (boolE 1) 0])
@@ -982,7 +1005,7 @@ testTransparentGroupAbi = do
             ECon d i ts ord xs kos es -> ECon d i ts ord xs kos (map shiftArg es)
             _ -> e
         cong hTy inner outer h h' co =
-            let w = ELamR Specified TMultMany hTy (inner (EVar n0))
+            let w = ELamR ModeP Specified TMultMany hTy (inner (EVar n0))
              in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
         stepsTo stop e
             | stop e = []
@@ -1332,10 +1355,10 @@ countFreeVars = goE
         TMultOne -> 0
         TMultMany -> 0
         TMultMul p q -> goT c p + goT c q
-        TArr m mp a b -> goT c m + goT c mp + goT c a + goT c b
-        TAll m k b -> goT c m + goK c k + goT (c + 1) b
+        TArr _ m mp a b -> goT c m + goT c mp + goT c a + goT c b
+        TAll _ m k b -> goT c m + goK c k + goT (c + 1) b
         TExists _ k b -> goK c k + goT (c + 1) b
-        TPi _ mp a b -> goT c mp + goT c a + goT (c + 1) b
+        TPi _ _ mp a b -> goT c mp + goT c a + goT (c + 1) b
         TCoArr l r b -> goT c l + goT c r + goT (c + 1) b
         TCoArrR l r b -> goT c l + goT c r + goT (c + 1) b
         TCon _ -> 0
@@ -1349,10 +1372,10 @@ countFreeVars = goE
         TTm e -> goE c e
     goSM c sc = case sc of
         SMCoRefl t -> goT c t
-        SMCoOne mf w a b -> goT c mf + goT c w + goT c a + goT c b
-        SMCoArr mf mp sc1 sc2 -> goT c mf + goT c mp + goSM c sc1 + goSM c sc2
-        SMCoAll mf k sc0 -> goT c mf + goK c k + goSM (c + 1) sc0
-        SMCoPi _ mp a sc0 -> goT c mp + goT c a + goSM (c + 1) sc0
+        SMCoOne _ mf w a b -> goT c mf + goT c w + goT c a + goT c b
+        SMCoArr _ mf mp sc1 sc2 -> goT c mf + goT c mp + goSM c sc1 + goSM c sc2
+        SMCoAll _ mf k sc0 -> goT c mf + goK c k + goSM (c + 1) sc0
+        SMCoPi _ _ mp a sc0 -> goT c mp + goT c a + goSM (c + 1) sc0
         SMCoTrans sc1 sc2 -> goSM c sc1 + goSM c sc2
     goE c e = case e of
         EVar x -> if natToInt x >= c then 1 else 0
@@ -1360,10 +1383,10 @@ countFreeVars = goE
         EMultOne -> 0
         EMultMany -> 0
         EMultMul p q -> goE c p + goE c q
-        ELam mp a b -> goT c mp + goT c a + goE (c + 1) b
-        ELamR _ mp a b -> goT c mp + goT c a + goE (c + 1) b
+        ELam _ mp a b -> goT c mp + goT c a + goE (c + 1) b
+        ELamR _ _ mp a b -> goT c mp + goT c a + goE (c + 1) b
         EApp f a -> goE c f + goE c a
-        ETLam k b -> goK c k + goE (c + 1) b
+        ETLam _ k b -> goK c k + goE (c + 1) b
         ETApp f t -> goE c f + goT c t
         ECoLam l r b -> goT c l + goT c r + goE (c + 1) b
         ECoLamR l r b -> goT c l + goT c r + goE (c + 1) b

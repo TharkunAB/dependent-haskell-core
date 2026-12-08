@@ -249,27 +249,27 @@ mkRegionE n = ECon dRegion Zero [] (TagTm : []) [] [] (n : [])
 
 -- | @\x -> MkLPair x x@.
 dupExpr :: Expr
-dupExpr = ELam TMultOne natTy (mkPairE (EVar Zero) (EVar Zero))
+dupExpr = ELam ModeP TMultOne natTy (mkPairE (EVar Zero) (EVar Zero))
 
 -- | @\x -> MkUnit@.
 dropExpr :: Expr
-dropExpr = ELam TMultOne natTy mkUnitE
+dropExpr = ELam ModeP TMultOne natTy mkUnitE
 
 -- | @\b x -> case b of { True -> x; False -> Z }@.
 branchDropExpr :: Expr
-branchDropExpr = ELam TMultOne boolTy (ELam TMultOne natTy (ECase TMultOne (EVar (Succ Zero)) natTy (EVar Zero : mkZeroE : [])))
+branchDropExpr = ELam ModeP TMultOne boolTy (ELam ModeP TMultOne natTy (ECase TMultOne (EVar (Succ Zero)) natTy (EVar Zero : mkZeroE : [])))
 
 -- | @\x -> case (sink (MkLPair x x)) of {}@ under @sink :: LPair %1 -> Empty@.
 absurdDupExpr :: Expr
-absurdDupExpr = ELam TMultOne natTy (ECase TMultOne (EApp (EVar (Succ Zero)) (mkPairE (EVar Zero) (EVar Zero))) natTy [])
+absurdDupExpr = ELam ModeP TMultOne natTy (ECase TMultOne (EApp (EVar (Succ Zero)) (mkPairE (EVar Zero) (EVar Zero))) natTy [])
 
 -- | @\e y -> case e of {}@.
 absurdUntouchedExpr :: Expr
-absurdUntouchedExpr = ELam TMultOne emptyTy (ELam TMultOne natTy (ECase TMultOne (EVar (Succ Zero)) natTy []))
+absurdUntouchedExpr = ELam ModeP TMultOne emptyTy (ELam ModeP TMultOne natTy (ECase TMultOne (EVar (Succ Zero)) natTy []))
 
 -- | @\x -> (\_ -> MkUnit) (EAbsurd Nat (CoRefl Nat))@.
 lazyManyAbsurdDropExpr :: Expr
-lazyManyAbsurdDropExpr = ELam TMultOne natTy (EApp (ELam TMultMany natTy mkUnitE) (EAbsurd natTy (CoRefl natTy)))
+lazyManyAbsurdDropExpr = ELam ModeP TMultOne natTy (EApp (ELam ModeP TMultMany natTy mkUnitE) (EAbsurd natTy (CoRefl natTy)))
 
 -- | Body @f \@x@ referencing index 0 in a type argument (disallowed in linear 'ELet').
 linLetTermVarBody :: Expr
@@ -278,10 +278,12 @@ linLetTermVarBody = ETApp (EVar (Succ Zero)) (TVar Zero)
 -- | Type-level copy of 'forEachLinearExpr' for cross-module theorem signatures.
 type ForEachLinearExpr =
     ELamR
+        ModeP
         Required
         TMultOne
         (TCon (Succ (Succ Zero)))
         ( ELam
+            ModeP
             TMultOne
             (TApp (TCon (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (TVar Zero))
             ( ECase
@@ -289,6 +291,7 @@ type ForEachLinearExpr =
                 (EVar Zero)
                 (TCon (Succ (Succ (Succ Zero))))
                 [ ELam
+                    ModeP
                     TMultOne
                     (TCon (Succ Zero))
                     ( ECase
@@ -323,10 +326,12 @@ while mentioning @n@ inside the type @Tag n@ of @t@.
 forEachLinearExpr :: Expr
 forEachLinearExpr =
     ELamR
+        ModeP
         Required
         TMultOne
         natTy
         ( ELam
+            ModeP
             TMultOne
             (TApp (TCon dTag) (TVar Zero))
             ( ECase
@@ -334,6 +339,7 @@ forEachLinearExpr =
                 (EVar Zero)
                 pairTy
                 [ ELam
+                    ModeP
                     TMultOne
                     boolTy
                     ( ECase
@@ -350,7 +356,7 @@ forEachLinearExpr =
 
 -- | @(\x -> x) Z@ for the end-to-end call-by-need single-use theorem.
 linAppIdExpr :: Expr
-linAppIdExpr = EApp (ELam TMultOne natTy (EVar Zero)) mkZeroE
+linAppIdExpr = EApp (ELam ModeP TMultOne natTy (EVar Zero)) mkZeroE
 
 -- ---------------------------------------------------------------------------
 -- Signature lookup witnesses for LinTestSig
@@ -539,7 +545,7 @@ natSingleSig = (MkLinCon [] [] : MkLinCon (TagTm : []) (MkLinField MOne (LCon Ze
 
 -- | @(\x -> x) Z@ over 'natSingleSig'.
 natAppIdExpr :: Expr
-natAppIdExpr = EApp (ELam TMultOne (TCon Zero) (EVar Zero)) (ECon Zero Zero [] [] [] [] [])
+natAppIdExpr = EApp (ELam ModeP TMultOne (TCon Zero) (EVar Zero)) (ECon Zero Zero [] [] [] [] [])
 
 {- | Witness that @(\x %1 -> x) Z@ erases to 'NeedUsageOk', allocates a live
 linear @RLet@ on 'NBeta', transitions to 'NULetSpent' on 'NDeref', and
@@ -571,7 +577,7 @@ data SingleUseTrace where
 -}
 singleUseLinearThunk :: SingleUseTrace
 singleUseLinearThunk =
-    let natIdOk :: UsageOk natSingleSig [] (ELam TMultOne (TCon Zero) (EVar Zero)) (LArr MOne (LCon Zero) (LCon Zero)) []
+    let natIdOk :: UsageOk natSingleSig [] (ELam ModeP TMultOne (TCon Zero) (EVar Zero)) (LArr MOne (LCon Zero) (LCon Zero)) []
         natIdOk = ULam (UVar (Is [LETerm (LCon Zero)]) (Is Zero) LHere) (SUMult SMRefl)
         srcOk :: UsageOk natSingleSig [] natAppIdExpr (LCon Zero) []
         srcOk = UApp (Is MOne) natIdOk (UCon LHere LHere (FUsNil (Is [])))
@@ -649,7 +655,7 @@ forEachLinearTermVarOk =
      in ULamR (ULam outerCase (SUMult SMRefl)) (SUMult SMRefl)
 
 -- | Linear identity @\x %1 -> x@.
-linIdOk :: UsageOk LinTestSig [] (ELam TMultOne natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat)) []
+linIdOk :: UsageOk LinTestSig [] (ELam ModeP TMultOne natTy (EVar Zero)) (LArr MOne (LCon dNat) (LCon dNat)) []
 linIdOk = ULam (UVar (Is [LETerm (LCon dNat)]) (Is Zero) LHere) (SUMult SMRefl)
 
 -- | One-way sub-multiplicity cast weakening @\x %1 -> x@ from @MOne@ to @MMany@.
@@ -657,7 +663,7 @@ linToManyCoerceOk ::
     UsageOk
         LinTestSig
         []
-        (ESubMult (ELam TMultOne natTy (EVar Zero)) (SMCoOne unmatchableTy TMultMany natTy natTy))
+        (ESubMult (ELam ModeP TMultOne natTy (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy))
         (LArr MMany (LCon dNat) (LCon dNat))
         []
 linToManyCoerceOk = USubMult (SLTCOne SMOne) linIdOk
@@ -667,7 +673,7 @@ linSwapOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne pairTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultOne natTy (ELam TMultOne natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))]))
+        (ELam ModeP TMultOne pairTy (ECase TMultOne (EVar Zero) pairTy [ELam ModeP TMultOne natTy (ELam ModeP TMultOne natTy (mkPairE (EVar Zero) (EVar (Succ Zero))))]))
         (LArr MOne (LCon dPair) (LCon dPair))
         []
 linSwapOk =
@@ -691,7 +697,7 @@ urDupOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne urTy (ECase TMultOne (EVar Zero) pairTy [ELam TMultMany natTy (mkPairE (EVar Zero) (EVar Zero))]))
+        (ELam ModeP TMultOne urTy (ECase TMultOne (EVar Zero) pairTy [ELam ModeP TMultMany natTy (mkPairE (EVar Zero) (EVar Zero))]))
         (LArr MOne (LCon dUr) (LCon dPair))
         []
 urDupOk =
@@ -715,7 +721,7 @@ urDropOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne urTy (ECase TMultOne (EVar Zero) unitTy [ELam TMultMany natTy mkUnitE]))
+        (ELam ModeP TMultOne urTy (ECase TMultOne (EVar Zero) unitTy [ELam ModeP TMultMany natTy mkUnitE]))
         (LArr MOne (LCon dUr) (LCon dUnit))
         []
 urDropOk =
@@ -727,7 +733,7 @@ lvecConsOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne natTy (ELam TMultOne lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero))))
+        (ELam ModeP TMultOne natTy (ELam ModeP TMultOne lvecTy (mkLVConsE (TPro dNat Zero [] []) (EVar (Succ Zero)) (EVar Zero))))
         (LArr MOne (LCon dNat) (LArr MOne (LCon dLVec) (LCon dLVec)))
         []
 lvecConsOk =
@@ -751,7 +757,7 @@ polyAppOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne (TArr (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero))))
+        (ELam ModeP TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar Zero) natTy natTy) (ELam ModeP (TVar Zero) natTy (EApp (EVar (Succ Zero)) (EVar Zero))))
         (LArr MOne (LArr (MVar Zero) (LCon dNat) (LCon dNat)) (LArr (MVar Zero) (LCon dNat) (LCon dNat)))
         []
 polyAppOk =
@@ -767,7 +773,7 @@ regionUseOk ::
     UsageOk
         LinTestSig
         []
-        (ELam TMultOne regionTy (ECase TMultOne (EVar Zero) natTy [ELam TMultOne natTy (EVar Zero)]))
+        (ELam ModeP TMultOne regionTy (ECase TMultOne (EVar Zero) natTy [ELam ModeP TMultOne natTy (EVar Zero)]))
         (LArr MOne (LCon dRegion) (LCon dNat))
         []
 regionUseOk =

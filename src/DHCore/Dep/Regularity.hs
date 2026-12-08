@@ -58,24 +58,24 @@ lowerFreshTerm sig g a b ka fresh kb =
 
 -- | Construct the kind of an ordinary lambda result.
 lambdaResult ::
-    foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (mp :: Ty) (a :: Ty) (b :: Ty) ->
     HasKind sig g mp (KTy TMultiplicity) ->
     HasKind sig g a KType ->
     FreshTy Zero b ->
     RuntimeType sig (ETerm a : g) b ->
-    HasKind sig g (TArr (TTm (EMatch Unmatchable)) mp a (lowerTy b)) KType
-lambdaResult sig g _ a b kpi ka fresh kb = case lowerFreshTerm sig g a b ka fresh kb of
+    HasKind sig g (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) KType
+lambdaResult sig g _ _ a b kpi ka fresh kb = case lowerFreshTerm sig g a b ka fresh kb of
     LiftedResult kr -> KArr (KTm TyMatch Refl) kpi ka kr
     PrimitiveResult -> KArrPrim (KTm TyMatch Refl) kpi ka
 
 -- | Construct the kind of a retained lambda after its visibility normalization.
 retainedResult ::
-    foreach (sig :: Sig) (g :: List Entry) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
     HasKind sig g mp (KTy TMultiplicity) ->
     HasKind sig g a KType ->
     HasKind sig (ERet a : g) b KType ->
-    HasKind sig g (mkRetFun vis mp a b) KType
-retainedResult sig g vis mp a b kpi ka kb = case retFunView vis mp a b of
+    HasKind sig g (mkRetFun tm vis mp a b) KType
+retainedResult sig g tm vis mp a b kpi ka kb = case retFunView tm vis mp a b of
     KeptRetained -> KPi Refl kpi ka kb
     RequiredUnused fresh ->
         let e = EFix a (EVar Zero)
@@ -113,21 +113,21 @@ schemaResult sig g k b w kb kw =
     kindSubst sig Zero (EType k : g) g (RANom (CoRefl unitBody)) (unreflect w) b (SZ (Is (EType k)) (HitType (Is w) kw)) kb
 
 -- | Extract the runtime result of ordinary application.
-appResult :: RuntimeType sig g (TArr m mp a b) -> RuntimeType sig g b
+appResult :: RuntimeType sig g (TArr tm m mp a b) -> RuntimeType sig g b
 appResult (LiftedResult (KArr _ _ _ kb)) = LiftedResult kb
 appResult (LiftedResult (KArrPrim _ _ _)) = PrimitiveResult
 
 -- | Instantiate a retained function body by its checked argument.
 appRetResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) ->
-    HasType sig g e a -> RuntimeType sig g (TPi vis mp a b) -> HasKind sig g (instTm b e) KType
+    HasType sig g e a -> RuntimeType sig g (TPi tm vis mp a b) -> HasKind sig g (instTm b e) KType
 appRetResult sig g a b e de (LiftedResult (KPi _ _ _ kb)) =
     kindSubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e b (SZ (Is (ERet a)) (HitRet (Is e) de)) kb
 
 -- | Instantiate a universal type by a checked type argument.
 appTypeResult ::
     foreach (sig :: Sig) (g :: List Entry) (k :: Kind) (b :: Ty) (t :: Ty) ->
-    HasKind sig g t k -> RuntimeType sig g (TAll m k b) -> HasKind sig g (instTy b t) KType
+    HasKind sig g t k -> RuntimeType sig g (TAll tm m k b) -> HasKind sig g (instTy b t) KType
 appTypeResult sig g k b t kt (LiftedResult (KAll _ _ kb)) = schemaResult sig g k b t kb kt
 
 -- | Instantiate a nominal equality binder.

@@ -1135,10 +1135,10 @@ superLowerVerified ::
     HasType sig g e ty ->
     LoweredTerm
 superLowerVerified sig g depth e d = case e of
-    ELam _ a b -> case d of
+    ELam _ _ a b -> case d of
         TyLam _ _ db _ -> case superLowerVerified sig (ETerm a : g) (Succ depth) b db of
             MkLoweredTerm (Is bL) nb -> MkLoweredTerm (Is (LLam bL)) (NPLLam nb)
-    ELamR _ _ a b -> case d of
+    ELamR _ _ _ a b -> case d of
         TyLamR _ _ _ db -> case superLowerVerified sig (ERet a : g) (Succ depth) b db of
             MkLoweredTerm (Is bL) nb -> MkLoweredTerm (Is (LLam bL)) (NPLLam nb)
     EApp f a -> case d of
@@ -1148,7 +1148,7 @@ superLowerVerified sig g depth e d = case e of
         TyAppR df da -> case superLowerVerified sig g depth f df of
             MkLoweredTerm (Is fL) nf -> case superLowerVerified sig g depth a da of
                 MkLoweredTerm (Is aL) na -> MkLoweredTerm (Is (LApp fL aL)) (NPLApp nf na)
-    ETLam k b -> case d of
+    ETLam _ k b -> case d of
         TyTLam _ _ db -> case superLowerVerified sig (EType k : g) (Succ depth) b db of
             MkLoweredTerm (Is bL) nb -> MkLoweredTerm (Is (LLam bL)) (NPLLam nb)
     ETApp f _ -> case d of
