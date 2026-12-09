@@ -97,6 +97,7 @@ module DHCore.Dep.Hilbert.SystemTCompile (
     RecognizedLogicalSysT (..),
     recognizeLogicalKind0,
     recognizeLogicalHasType0,
+    recognizeLogicalBinding,
     recognizeSystemTFragment,
     recognizeLogicalSystemT,
     recognizeSystemTExt,
@@ -105,13 +106,14 @@ module DHCore.Dep.Hilbert.SystemTCompile (
 ) where
 
 import DHCore.Arith (LE (..), LTNat, Tri (..), leSuccR, ltLeTrans, tri)
+import DHCore.Dep.Check (CheckRoles, Synth (..), checkKind, synth)
 import DHCore.Dep.Comb.Confluence (CombHeadStepsTo)
 import DHCore.Dep.Comb.Iota (IotaHeadStepsTo)
 import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..), skToIota (..))
 import DHCore.Dep.Comb.Lambda (LTerm (..), appProbesL (..))
 import DHCore.Dep.Comb.Syntax (CombTerm (..), appProbesC (..), compileOpt (..), lowerToSK (..))
 import DHCore.Dep.Context (Insert (..), Is (..), Is2 (..), conPartsKArgs, entryAt, kindOfD, lookupVal, tConSpineSound, typeOfD, wfDeclAt)
-import DHCore.Dep.Eq (eqKind, eqTy)
+import DHCore.Dep.Eq (eqE, eqKind, eqTy)
 import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), RStepsTo, eraseTerm (..), eraseTerms (..), rApplyOrd (..))
@@ -136,6 +138,8 @@ import DHCore.Dep.Hilbert.SystemT (
 import DHCore.Dep.Hilbert.SystemTCompileCore
 import DHCore.Dep.Hilbert.SystemTCompileSN
 import DHCore.Dep.Hilbert.SystemTCompileSyntax
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixShape (FixArrow (..), NatFixParts (..), fixArrow, natFixParts)
 import DHCore.Dep.Logical.Positivity (
     DeclBoundTy (..),
     LogicalSig,
@@ -281,7 +285,9 @@ points (PLAN.md, Slice 15, D1). Layer 1 does not cover it:
 'recognizeLogicalHasTypeWithCtx' never gives 'LTyFixNat', and
 'SystemTFragmentCore' at @allowFix = False@ has no 'EFix' form. Such a term
 fails closed in Layer 1. Layer 2 covers the same recursion with
-'STF_PrimRecNat'. This is a gap in coverage, not in soundness.
+'STF_PrimRecNat'. This is a gap in coverage, not in soundness. Only
+'recognizeLogicalBinding' gives 'LTyFixNat'. See
+Note [Recognizing a fixed point at the head of a binding].
 -}
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
@@ -3614,6 +3620,124 @@ recognizeLogicalHasType0 ::
     Maybe (LogicalHasType sig [] L0 e ty)
 recognizeLogicalHasType0 sig e ty dh = recognizeLogicalHasTypeWithCtx sig [] e ty CKONil dh
 
+{- Note [Recognizing a fixed point at the head of a binding]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'recognizeLogicalBinding' gives 'LTyFixNat' (PLAN.md, Slice 15, D1, step
+4a) when the derivation of a binding is 'TyFix'. Other derivations go to
+'recognizeLogicalHasTypeWithCtx'.
+
+'natFixParts' ("DHCore.Dep.Logical.FixShape") finds the parts of the term,
+and 'fixArrow' finds the parts of its type. The recognizer trusts neither:
+'eqE' checks that the term is 'natFixN' of the parts, and 'eqTy' checks that
+the type is the arrow type of the rule. 'checkNatDecl' checks the
+datatype.
+
+'TyFix' types the branches with the recursive binder in scope, so the
+derivation has no typing of @z@ and @s@ in the contexts of the rule. 'synth'
+types them again in those contexts. Then 'recognizeLogicalHasTypeWithCtx'
+recognizes them. That function does not call 'recognizeLogicalBinding', so
+the recursion goes in one direction, and the size-change test of the
+compiler needs no new measure.
+
+Coverage gap: a fixed point that is not at the head of the binding (in a
+branch, in an argument, or in a local @let@) fails closed.
+-}
+
+{- | Recognize the derivation of a binding in a context. A fixed point at the
+head of the binding can give 'LTyFixNat'. See
+Note [Recognizing a fixed point at the head of a binding].
+-}
+recognizeLogicalBinding ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeLogicalBinding sig cr g e ty d = case ctxKindOk sig cr g of
+    Nothing -> Nothing
+    Just cko -> case d of
+        TyFix ka _ -> recognizeFixNat sig cr g e ty cko ka d
+        _ -> recognizeLogicalHasTypeWithCtx sig g e ty cko d
+
+-- | 'LTyFixNat' for a fixed point. See Note [Recognizing a fixed point at the head of a binding].
+recognizeFixNat ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    CtxKindOk sig g ->
+    HasKind sig g ty KType ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
+    Nothing -> Nothing
+    Just (MkNatFixParts dn a tm mp bs q r z tm2 mp2 a2 s) -> case fixArrow bs ty of
+        Nothing -> Nothing
+        Just (MkFixArrow tmA mfA mpA cbs rB) -> case eqE (natFixN dn a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) e of
+            Nothing -> Nothing
+            Just Refl -> case eqTy (S.TArr tmA mfA mpA (TCon dn) (arrsTy cbs rB)) ty of
+                Nothing -> Nothing
+                Just Refl -> case lookupAt sig dn of
+                    Nothing -> Nothing
+                    Just (Found decl ld) -> case decl of
+                        MkDecl ks cs -> case checkNatDecl dn ks cs of
+                            Nothing -> Nothing
+                            Just (MkIsNatDecl (Is m)) -> case recognizeLogicalKind0 sig g ty ka of
+                                Nothing -> Nothing
+                                Just kF -> case checkKind sig cr g (TCon dn) KType of
+                                    Nothing -> Nothing
+                                    Just kx -> case telKindOk sig cr (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g) (CKOTerm kx cko) of
+                                        Nothing -> Nothing
+                                        Just ckoZ -> case synth sig cr (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) z of
+                                            Nothing -> Nothing
+                                            Just (Synth zTy dz) -> case eqTy zTy (S.shiftTyN (Succ (lamsLen Zero cbs)) rB) of
+                                                Nothing -> Nothing
+                                                Just Refl -> case recognizeLogicalHasTypeWithCtx sig (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) z zTy ckoZ dz of
+                                                    Nothing -> Nothing
+                                                    Just lz -> case checkKind sig cr (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (TCon dn) KType of
+                                                        Nothing -> Nothing
+                                                        Just kp -> case checkKind sig cr (ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) KType of
+                                                            Nothing -> Nothing
+                                                            Just kih -> case synth sig cr (ETerm (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) s of
+                                                                Nothing -> Nothing
+                                                                Just (Synth sTy ds) -> case eqTy sTy (S.shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) of
+                                                                    Nothing -> Nothing
+                                                                    Just Refl -> case recognizeLogicalHasTypeWithCtx sig (ETerm (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) s sTy (CKOTerm kih (CKOTerm kp ckoZ)) ds of
+                                                                        Nothing -> Nothing
+                                                                        Just ls -> Just (LTyFixNat (Is dn) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is r) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) ld d kF lz ls)
+                        MkNewDecl _ _ -> Nothing
+                        MkCoDecl _ _ -> Nothing
+                        MkFamilyDecl _ _ _ -> Nothing
+
+-- | 'CtxKindOk' of a context, from the kernel kind checker.
+ctxKindOk :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> Maybe (CtxKindOk sig g)
+ctxKindOk _ _ [] = Just CKONil
+ctxKindOk sig cr (en : g) = case ctxKindOk sig cr g of
+    Nothing -> Nothing
+    Just cko -> case en of
+        ETerm a -> case a of
+            TPrim _ -> Just (CKOTermPrim cko)
+            _ -> case checkKind sig cr g a KType of
+                Nothing -> Nothing
+                Just ka -> Just (CKOTerm ka cko)
+        ERet a -> case checkKind sig cr g a KType of
+            Nothing -> Nothing
+            Just ka -> Just (CKORet ka cko)
+        ETypeR a -> case checkKind sig cr g a KType of
+            Nothing -> Nothing
+            Just ka -> Just (CKOTypeR ka cko)
+        EType _ -> Just (CKOType cko)
+        ECoer _ _ -> Just (CKOCoer cko)
+        ECoerR _ _ -> Just (CKOCoerR cko)
+        ESizeOrd _ -> Nothing
+        ESizeSub _ _ -> Nothing
+
+-- | 'CtxKindOk' after the binders of a telescope.
+telKindOk :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (bs :: List LamB) (g :: List Entry) -> CtxKindOk sig g -> Maybe (CtxKindOk sig (telCtx bs g))
+telKindOk _ _ [] _ cko = Just cko
+telKindOk sig cr (MkLamB _ _ a : bs) g cko = case checkKind sig cr g a KType of
+    Nothing -> Nothing
+    Just ka -> telKindOk sig cr bs (ETerm a : g) (CKOTerm ka cko)
+
 --------------------------------------------------------------------------------
 -- Signature classifier (checkSysTSig)
 --------------------------------------------------------------------------------
@@ -3679,7 +3803,7 @@ data ClassifiedDecl sig rt pref d decl where
         ClassifiedDecl sig rt pref d decl
 
 data IsNatDecl d ks cs where
-    MkIsNatDecl :: IsNatDecl d [] [MkCon [], MkCon [SField mp (TCon d)]]
+    MkIsNatDecl :: Is mp -> IsNatDecl d [] [MkCon [], MkCon [SField mp (TCon d)]]
 
 checkNatDecl :: foreach (d :: Nat) (ks :: List Kind) (cs :: List Con) -> Maybe (IsNatDecl d ks cs)
 checkNatDecl d ks cs = case ks of
@@ -3692,8 +3816,8 @@ checkNatDecl d ks cs = case ks of
                             MkCon s1 -> case s1 of
                                 sl : sRest -> case sRest of
                                     [] -> case sl of
-                                        SField _ f -> case eqTy f (TCon d) of
-                                            Just Refl -> Just MkIsNatDecl
+                                        SField mp f -> case eqTy f (TCon d) of
+                                            Just Refl -> Just (MkIsNatDecl (Is mp))
                                             Nothing -> Nothing
                                         SEx _ -> Nothing
                                         SEq _ -> Nothing
@@ -3716,7 +3840,7 @@ classifyDecl ::
     ClassifiedDecl sig rt pref d decl
 classifyDecl sig rt pref d (MkDecl ks cs) rsig wc Refl =
     case checkNatDecl d ks cs of
-        Just MkIsNatDecl -> CD_Keep SDNat DSOkNat
+        Just (MkIsNatDecl _) -> CD_Keep SDNat DSOkNat
         Nothing -> case checkAllIndexKinds ks of
             Nothing -> CD_Skip
             Just aik -> case checkEnumCons cs of

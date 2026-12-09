@@ -11,11 +11,13 @@ module DHCore.Dep.Logical.FixShape (
     NatFixParts (..),
     natFixOf,
     natFixParts,
+    FixArrow (..),
+    fixArrow,
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..))
 import DHCore.Dep.Eq (eqE)
-import DHCore.Dep.Logical.FixNat (LamB (..), natFixN)
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixN)
 import DHCore.Dep.Syntax (Co (..), Expr (..), RArg (..), Repl (..), TermMode, Ty (..), substE, substTy, unitBody)
 import DHCore.Dep.Syntax.Desc (SynTag (..), fromDescE, toDescE)
 import Data.Nat.Dependent (Nat (..), plus)
@@ -71,6 +73,13 @@ Coverage gaps. The search fails on these shapes for now:
 
 A rejected shape is a gap in coverage, not a soundness problem: the D1
 rule does not trust the search.
+
+'fixArrow' reads the parts of the type that 'LTyFixNat' needs: the flags
+of the first arrow, the binder types @cbs@ of the next arrows (one for each
+binder of the telescope), and the result type @rB@. The recognizer in
+"DHCore.Dep.Hilbert.SystemTCompile" checks with 'eqE' that the term is
+'natFixN' with the telescope @telLift 1 cbs@, and with 'eqTy' that the type
+is the arrow type of the rule.
 -}
 
 -- | The arguments of 'natFixN', in its order.
@@ -103,6 +112,29 @@ checkParts :: Expr -> NatFixParts -> Maybe NatFixParts
 checkParts e p = case eqE (natFixOf p) e of
     Just _ -> Just p
     Nothing -> Nothing
+
+-- | The parts of the type of a fixed point, in the order of 'LTyFixNat': @tmA@, @mfA@, @mpA@, @cbs@ and @rB@.
+data FixArrow = MkFixArrow TermMode Ty Ty (List LamB) Ty
+
+{- | The parts of an arrow type with one more arrow after the first for each
+binder of @bs@. See Note [Recognizing recursor-shaped fixed points].
+-}
+fixArrow :: List LamB -> Ty -> Maybe FixArrow
+fixArrow bs (TArr tmA mfA mpA _ t) = case arrowsAfter bs t of
+    Just (MkArrows cbs rB) -> Just (MkFixArrow tmA mfA mpA cbs rB)
+    Nothing -> Nothing
+fixArrow _ _ = Nothing
+
+-- | Binder types and a result type.
+data Arrows = MkArrows (List LamB) Ty
+
+-- | The binder types of the next arrows, one for each binder of @bs@, and the result type.
+arrowsAfter :: List LamB -> Ty -> Maybe Arrows
+arrowsAfter [] t = Just (MkArrows [] t)
+arrowsAfter (_ : bs) (TArr tm _ mp a t) = case arrowsAfter bs t of
+    Just (MkArrows cbs r) -> Just (MkArrows (MkLamB tm mp a : cbs) r)
+    Nothing -> Nothing
+arrowsAfter (_ : _) _ = Nothing
 
 -- | The binders of the leading lambdas.
 lamsBinders :: Expr -> List LamB

@@ -4,7 +4,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -21,6 +21,12 @@ real dependent Core.
 
 With @omit@, the program drops failing (@patError@) alternatives before
 translation to exercise omitted-alternative checking.
+
+With @--check-logical@, the program also runs the recognizer of the logical
+fragment ('recognizeLogicalBinding') on each checked binding. It marks the
+binding @[logical fix]@ when the derivation is the recursor rule
+'LTyFixNat', and @[logical term]@ for the other rules. A binding outside
+the logical fragment has no mark.
 
 With @--emit-ohs OUT.ohs@, the program also writes the verified 'CheckedEnv'
 (signature, types, and checked bodies) to a binary @.ohs@ artifact.
@@ -45,6 +51,7 @@ import DHCoreHost.CheckedEnv (
     CheckedEnv,
     checkAndExtendEnv,
     checkLinearInCheckedEnv,
+    checkLogicalInCheckedEnv,
     extendAssumedInEnv,
     extendAssumedRowInEnv,
     formatAssumptions,
@@ -77,6 +84,7 @@ data MainOpts = MainOpts
     , moPkgs :: ![String]
     , moEval :: !Bool
     , moCheckLinear :: !Bool
+    , moCheckLogical :: !Bool
     , moExplain :: !Bool
     , moEmitOhs :: !(Maybe FilePath)
     , moDeps :: ![FilePath]
@@ -84,7 +92,7 @@ data MainOpts = MainOpts
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] [] [] True False False Nothing [])
+parseFlags = go (MainOpts [] [] [] True False False False Nothing [])
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
@@ -97,6 +105,7 @@ parseFlags = go (MainOpts [] [] [] True False False Nothing [])
     go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--check-linear" : rest) = go o{moCheckLinear = True} rest
+    go o ("--check-logical" : rest) = go o{moCheckLogical = True} rest
     go o ("--show-assumptions" : rest) = go o{moExplain = True} rest
     go o ("--emit-ohs" : path : rest) = go o{moEmitOhs = Just path} rest
     go o pos =
@@ -131,10 +140,11 @@ checkBinding ::
     Bool ->
     Bool ->
     Bool ->
+    Bool ->
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)], [OhsBinding]) ->
     (GlobalKey, Binding) ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [(Outcome, Maybe String)], [OhsBinding])
-checkBinding mode checkLin explain keepOhs (env, outs, mutations, linMuts, ohsRev) (gKey, Binding name tyRes exprRes transparent) =
+checkBinding mode checkLin checkLog explain keepOhs (env, outs, mutations, linMuts, ohsRev) (gKey, Binding name tyRes exprRes transparent) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
@@ -193,7 +203,10 @@ checkBinding mode checkLin explain keepOhs (env, outs, mutations, linMuts, ohsRe
                                             Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
                                             _ -> ""
                                         linSuffix = if checkLin then " [linear]" else ""
-                                    putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy ty ++ linSuffix ++ assumpSuffix)
+                                        logSuffix = case (checkLog, checkLogicalInCheckedEnv env expr) of
+                                            (True, Just rule) -> " [logical " ++ rule ++ "]"
+                                            _ -> ""
+                                    putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy ty ++ linSuffix ++ logSuffix ++ assumpSuffix)
                                     case mVal of
                                         Just valStr -> putStrLn ("     " ++ name ++ " = " ++ valStr)
                                         Nothing -> pure ()
@@ -234,7 +247,7 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     depMods <-
         discoverOhsUpstreamRoots (moIncDirs opts) (moDeps opts)
             >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
@@ -269,7 +282,7 @@ main = do
         Left err -> putStrLn ("importer bug: " ++ err) >> exitFailure
         Right e -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure e
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
-        checkRow st (Right row) = checkBinding mode (moCheckLinear opts) (moExplain opts) keepOhs st row
+        checkRow st (Right row) = checkBinding mode (moCheckLinear opts) (moCheckLogical opts) (moExplain opts) keepOhs st row
     (_, plain, mutations, linMuts, ohsRev) <- foldM checkRow (env0, [], [], [], []) rows
     when (mode /= Mutate) (report mode plain)
     when (mode == Both || mode == Mutate) $ do

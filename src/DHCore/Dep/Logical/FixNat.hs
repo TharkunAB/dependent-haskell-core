@@ -296,10 +296,11 @@ whole term, the 'LogicalKind' of its type, and logical derivations of @z@ and
 @s@ in their contexts. "DHCore.Dep.Logical.FixNatFund" proves its case of
 the closed fundamental theorem.
 
-Coverage gap: the System T compiler ("DHCore.Dep.Hilbert.SystemTCompile")
-does not recognize 'LTyFixNat'. Its first layer stays free of 'EFix' and
-fails closed on such a term. Its second layer covers the same recursion
-with 'STF_PrimRecNat'.
+'recognizeLogicalBinding' in "DHCore.Dep.Hilbert.SystemTCompile" gives
+'LTyFixNat' for a fixed point at the head of a binding (step 4a). Coverage
+gap: the first layer of the System T compiler in that module stays free of
+'EFix' and fails closed on such a term. Its second layer covers the same
+recursion with 'STF_PrimRecNat'.
 'SFix' unfolds without a condition, so a term with this fixed point has no
 full normal form: the step branch has @fix pred@ under the binder of the
 alternative. No part of the closed kernel normalizes under a binder. 'Step'

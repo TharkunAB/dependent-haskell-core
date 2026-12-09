@@ -23,6 +23,7 @@ module DHCoreHost.CheckedEnv (
     setCheckedEnvEval,
     inferInCheckedEnv,
     checkLinearInCheckedEnv,
+    checkLogicalInCheckedEnv,
     evalInCheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
@@ -35,10 +36,12 @@ import DHCore.Dep.Check (CheckRoles, InferredIn (..), checkedRolesOf, synthIn, s
 import DHCore.Dep.Env (CheckedExt (..), TransparentExt (..), extendAssumedIn, extendCheckedIn, extendTransparentIn)
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagTy)
+import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalBinding)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (..), checkTypedUsage)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
+import DHCore.Dep.Logical.Typing (LogicalHasType (..))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Syntax (
@@ -182,6 +185,25 @@ checkLinearInCheckedEnv env expr ty = case ceScope env of
                                 Nothing -> False
                     _ -> False
                 Nothing -> False
+
+{- | The head rule of the logical derivation of a binding, if the recognizer
+of the logical fragment ('recognizeLogicalBinding') gives one: @fix@ for
+'LTyFixNat', else @term@.
+-}
+checkLogicalInCheckedEnv :: CheckedEnv -> Expr -> Maybe String
+checkLogicalInCheckedEnv env expr = case ceScope env of
+    EnvScope (Is n) sig g _ cr mwg -> case mwg of
+        Nothing -> Nothing
+        Just wg
+            | not (null (illKindedIn env (`freshFlagE` expr))) -> Nothing
+            | otherwise -> case I.elaborateE n n expr of
+                Just (I.ImageE (Is term) Refl) -> case synthInContext sig cr g wg term of
+                    Just (InferredIn (Is a) d) -> case recognizeLogicalBinding sig cr (IC.forgetContext g) (I.forgetE term) (I.forgetTy a) d of
+                        Just LTyFixNat{} -> Just "fix"
+                        Just _ -> Just "term"
+                        Nothing -> Nothing
+                    Nothing -> Nothing
+                Nothing -> Nothing
 
 -- | Enable or disable closed-term evaluation while preserving stored closure steps.
 setCheckedEnvEval :: Bool -> CheckedEnv -> CheckedEnv

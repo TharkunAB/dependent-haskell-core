@@ -841,6 +841,24 @@ check_dep_linear() {
   echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v10 + linear mutation rejection)"
 }
 
+# D1 step 4a (PLAN Slice 15): the recognizer of the logical fragment gives the
+# recursor rule LTyFixNat to the imported plus, and rejects half (a negative
+# control of the rule: its recursive call is not on the predecessor).
+check_dep_plus_logical() {
+  local lvl out
+  for lvl in $(ex_opts 0 2); do
+    out=$("$build_dir/dhcore-import-dep" --check-logical "$ohs_libdir" "$build_dir/import-depplus-logical-O$lvl" "$lvl" "$ROOT/importer/examples/DepPlus.hs") || { echo "$out"; exit 1; }
+    if ! grep -q "^OK   plus :: .* \[logical fix\]" <<<"$out" ||
+       ! grep -q "^OK   half :: " <<<"$out" ||
+       grep -q "^OK   half :: .*\[logical" <<<"$out"; then
+      echo "$out"
+      echo "FAIL DepPlus.hs --check-logical at -O$lvl"
+      exit 1
+    fi
+  done
+  echo "PASS DepPlus.hs --check-logical (plus is LTyFixNat, half is not logical)"
+}
+
 check_dep_logical_mode() {
   local lvl out ohs_lvl ohs_dir ohs_file ohs_out
   for lvl in $(ex_opts 0 1 2); do
@@ -2988,6 +3006,7 @@ batch_add "FamilyWitnesses" check_family_witnesses
 batch_add "DepRepBinders" check_dep_rep_binders
 batch_add "SourceCoherence" check_source_coherence
 batch_add "DepPlus" check_dep_plus
+batch_add "DepPlusLogical" check_dep_plus_logical
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy
