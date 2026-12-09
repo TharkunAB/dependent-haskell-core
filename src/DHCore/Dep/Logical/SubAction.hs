@@ -92,13 +92,22 @@ the replacement @EVar 0@. The out-of-scope variable @EVar 4@ goes to
 @EVar 5@ under @sl1@, to @EVar 6@ under @sl2@, and to @EVar 6@ under the
 composite. "DHCore.Dep.Logical.SubActionExamples" checks this by 'Refl'.
 
-Identity. The identity list of a context has the replacement @EVar j@ for the
-entry at depth @j@. The untyped law "the identity list acts as the
-identity" is false. A replacement has one slot for each variable sort, and
-'cohEvidence' fills only the slot of its own entry. A coercion variable at
-the index of a term entry meets the dummy coercion in that slot. So the law
-holds only for syntax that is well sorted against the context. The kernel has
-no judgment for that. Slice 13b-4 therefore proves no untyped identity law.
+Identity. The identity list of a context has, for the entry at depth @j@,
+the variable @j@ in the form of the sort of its entry. A term entry has
+@(RANom (CoRefl unitBody), EVar j)@. A type entry has @unreflect (TVar j)@ as
+expression, and a coercion entry has the variable coercion as argument and
+@ETy unitBody@ as expression (see 'Hit' in "DHCore.Dep.Subst"). The untyped
+law "the identity list acts as the identity" is false. A replacement has
+one slot for each variable sort, and 'cohEvidence' fills only the slot of
+its own entry. A coercion variable at the index of a term entry meets the
+dummy coercion in that slot. So the law holds only for syntax that is well
+sorted against the context. The kernel has no sortedness predicate.
+Slice 13b-4 therefore states no untyped identity law, except the nil-clause
+form of the examples. An identity substitution needs the obligation
+@IdFixes@ (the identity law on the entries of the context). It holds for
+well-sorted syntax. To discharge it for every well-formed logical context is
+follow-up 13b-4b. A further need is the weakening commutation of Note
+[The action and weakening of the target], to weaken a typed list by one entry.
 -}
 
 {- Note [The action and weakening of the target]

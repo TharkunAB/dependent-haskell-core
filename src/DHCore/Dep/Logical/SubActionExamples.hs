@@ -26,6 +26,12 @@ import Data.Type.Equality ((:~:) (Refl))
 idList2 :: SubList
 idList2 = SLCons (RANom (CoRefl unitBody)) (EVar Zero) (SLCons (RANom (CoRefl unitBody)) (EVar (Succ Zero)) SLNil)
 
+-- Negative example (not compiled). In a context whose entry 0 is a term,
+-- the list @SLCons (RANom (CoVar Zero)) (ETy unitBody) SLNil@ is the identity
+-- of a coercion entry. It does not fix @ECoVar@-sorted syntax at index 0
+-- when the entry is a term: the coercion slot of the replacement is the
+-- dummy coercion, so a 'CoVar' at a term index is not fixed.
+
 -- | Variable 0 is fixed.
 idZero :: actEAt (Succ (Succ Zero)) Zero idList2 (EVar Zero) :~: EVar Zero
 idZero = Refl
