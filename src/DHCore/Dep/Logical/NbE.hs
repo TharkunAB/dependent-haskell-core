@@ -88,6 +88,10 @@ module DHCore.Dep.Logical.NbE (
     Red1 (..),
     RedAt,
 
+    -- * Regularity
+    logicalRegularity0 (..),
+    tConAppAbsurd (..),
+
     -- * Main theorems: fundamental theorem, normalization, canonical forms, reification
     logicalFundamentalClosed (..),
     logicalNormalize (..),
