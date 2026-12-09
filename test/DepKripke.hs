@@ -14,11 +14,14 @@ all small weakenings. See Note [Weakenings as one type] in
 module DepKripke (kripkeTests) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
+import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
 import DHCore.Dep.Logical.NbE (logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
+import DHCore.Dep.Logical.Open.EraseRel (relCast, relExpandR, relExpandS)
 import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
@@ -322,6 +325,32 @@ testEraseSound =
             && steps (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) == Just (Just (box (s1 [z1]), True, True))
             && steps (eraseLam (EVar Zero)) == Just Nothing
 
+{- | 'psubstR' on open entries: the entry @RVar 0@ under a binder becomes
+@RVar 1@ (no capture), a variable past the end moves down by the length
+of the list, and one instance of 'psubstRCons' evaluates on both sides.
+See Note [Parallel runtime substitution] in
+"DHCore.Dep.EraseThm.RuntimePSubst".
+-}
+testRuntimePSubst :: Bool
+testRuntimePSubst = case (psubstRNil, psubstRCons, psubstRApplyOrdNil) of
+    (_, _, _) ->
+        let v n = RVar n
+            one = Succ Zero
+            two = Succ one
+            five = Succ (Succ (Succ two))
+            a = v five
+            es = [v Zero]
+            t = RApp (v Zero) (RLam (RApp (v Zero) (v two)))
+         in psubstR Zero [v Zero] (RLam (v one)) == RLam (v one)
+                && psubstR Zero [RAbsurd] (v two) == v one
+                && substRTerm Zero a (psubstR one es t) == psubstR Zero (a : es) t
+                && psubstR Zero (a : es) t == RApp a (RLam (RApp (v Zero) (v one)))
+
+-- | The proofs are in the types, so the test only references them.
+testEraseRel :: Bool
+testEraseRel = case (relCast, relExpandS, relExpandR) of
+    (_, _, _) -> True
+
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
@@ -387,6 +416,8 @@ kripkeTests =
     , ("Open.Canonical: closed canonicity of datatypes from the open fundamental theorem", testOpenCanonical)
     , ("Open.Inhabited: inh gives Yes with a witness on Nat, Box (Box (Box Nat)) and Int#, and Unknown outside the hereditary universe or without an inhabitant", testInh)
     , ("Open.EraseSound: a closed logical term at a first-order type and its erasure give the same observation (beta at the root, in a field, and in a field at a base skeleton); a function type is not first-order", testEraseSound)
+    , ("EraseThm.RuntimePSubst: parallel runtime substitution avoids capture, lowers the tail and composes with one beta step", testRuntimePSubst)
+    , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side", testEraseRel)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
