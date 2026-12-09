@@ -32,7 +32,7 @@ import DHCore.Dep.Hilbert.SystemTCompileCore (rStepsAppL, rStepsCoApp, rStepsUnb
 import DHCore.Dep.Lemmas (substShiftE (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit, SubList (..))
 import DHCore.Dep.Logical.Open.Elim (tlamCastNoActive)
-import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, relCast, relExpandR, relExpandS)
+import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, RelE1, relCast, relExpandR, relExpandS)
 import DHCore.Dep.Logical.Open.Relation (ArrValO (..), BoxValO (..), CoArrRValO (..), CoArrValO (..))
 import DHCore.Dep.Logical.Open.Steps (OuterCast (..), ncsSingle, ncsTrans, preserveNcs, stepsAppL, stepsCoAppL, stepsCoAppRL, stepsTAppL)
 import DHCore.Dep.Logical.Skeleton (SkelTy (..), skel0 (..))
@@ -68,17 +68,21 @@ gives the 'SubOk' of the substitution lemmas. The runtime side is a list
 @rl@ of runtime terms, one for each entry, for 'psubstR'. 'RelPart'
 relates the two replacements of one entry:
 
-  * a term, a retained variable or a relevant type variable ('ETerm',
-    'ERet', 'ETypeR'): 'RelE0' at the skeleton of its type;
+  * a term ('ETerm'): 'RelE1' at its type, because a Level 1 'ELet'
+    binds a term at a Level 1 type;
+  * a retained variable or a relevant type variable ('ERet', 'ETypeR'):
+    'RelE0' at the skeleton of its type;
   * a type or coercion variable ('EType', 'ECoer', 'ECoerR'): the runtime
     replacement is 'RAbsurd', because 'RSUnbox' and 'RSCoBeta' substitute
     'RAbsurd' for these binders.
 
 'RelPart' holds no kinding, because the closed relation has no worlds and
-the lemma does not weaken. A logical binder of a term at Level 0 binds an
-'ETerm' at a Level 0 type ('LTyLam', and 'LTyLet' at Level 0), so 'RelE0'
-is the relation of its replacement. No logical term binds an 'ETypeR', so
-the lemma never makes 'RPTypeR'. 'RPTypeR' follows 'SPTypeR'.
+the lemma does not weaken. 'RPTerm' holds 'RelE1', as 'SPTerm' holds
+'Red1O'. A binder at a Level 0 type ('LTyLam', the default arm of
+'LTyCaseLit', and 'LTyLet' at Level 0) wraps its 'RelE0' in 'RE1Base'
+with the Level 0 runtime type of the entry. 'LTyVar' at Level 0 projects
+with 'relE1ToRelE0'. No logical term binds an 'ETypeR', so the lemma
+never makes 'RPTypeR'. 'RPTypeR' follows 'SPTypeR'.
 
 'RelRes' is the conclusion at one pair of substitutions: the source term
 and its type under @sl@ at the target length 'Zero', and the runtime term
@@ -103,7 +107,7 @@ traces meet the same runtime trace.
 type RelPart :: Sig -> RoleTable -> Expr -> RTerm -> Entry -> Type
 data RelPart sig rt e0 r0 en where
     RPType :: RelPart sig rt e0 RAbsurd (EType k)
-    RPTerm :: RelE0 sig rt (skel0 sig rt a) e0 r0 -> RelPart sig rt e0 r0 (ETerm a)
+    RPTerm :: RelE1 sig rt a e0 r0 -> RelPart sig rt e0 r0 (ETerm a)
     RPRet :: RelE0 sig rt (skel0 sig rt a) e0 r0 -> RelPart sig rt e0 r0 (ERet a)
     RPTypeR :: RelE0 sig rt (skel0 sig rt a) e0 r0 -> RelPart sig rt e0 r0 (ETypeR a)
     RPCoer :: RelPart sig rt e0 RAbsurd (ECoer t1 t2)

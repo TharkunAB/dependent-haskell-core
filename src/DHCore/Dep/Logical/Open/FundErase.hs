@@ -123,7 +123,7 @@ fundE ::
     LogicalHasType sig g L0 e a ->
     ProofErased sig e r ->
     Either NoResult (FundE sig rt g e a r)
-fundE _ _ _ _ _ g (EVar x) _ _ (LTyVar l _) PEVar = Right (FundE (\sl _ rs -> fundVarE g sl x rs l))
+fundE sig rt _ _ (MkLeastRoles rsig _) g (EVar x) a _ (LTyVar l lrt) PEVar = Right (FundE (\sl _ rs -> fundVarE sig rt rsig g sl x a rs l lrt))
 fundE _ _ _ _ _ g (EVar x) _ _ (LTyVarR l _) PEVar = Right (FundE (\sl _ rs -> fundVarRE g sl x rs l))
 fundE _ _ _ _ _ g (EVar x) _ _ (LTyVarTR l _) PEVar = Right (FundE (\sl _ rs -> fundVarTRE g sl x rs l))
 fundE _ _ _ _ _ _ (EMatch m) _ _ LTyMatch PEMatch = Right (FundE (\sl _ rs -> fundMatchE sl m rs))
@@ -135,11 +135,11 @@ fundE _ _ _ _ _ _ (EMultMul p q) _ _ (LTyMultMul _ _) (PEMultMul pp pq) = case p
 fundE _ _ _ _ _ _ (ELit l) _ _ LTyLit PELit = Right (FundE (\sl _ rs -> fundLitE sl l rs))
 fundE sig rt ws _ lr g (EAbsurd t co) _ _ der@(LTyAbsurd _ _ _) PEAbsurd =
     Right (FundE (\sl _ rs -> fundAbsurdE sig rt ws lr g sl t co rs der))
-fundE sig rt ws ls lr g (ELam tm mp a body) _ (RLam rb) (LTyLam _ _ de fr) (PELam pb) =
+fundE sig rt ws ls lr g (ELam tm mp a body) _ (RLam rb) (LTyLam _ ka de fr) (PELam pb) =
     case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
         Is b -> case fundE sig rt ws ls lr (ETerm a : g) body b rb de pb of
             Left nr -> Left nr
-            Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt sl rl tm mp a body b rb rs fr fb))
+            Right fb -> Right (FundE (\sl rl rs -> fundLamE sig rt g sl rl tm mp a body b rb rs ka fr fb))
 fundE sig rt ws ls lr@(MkLeastRoles rsig _) g (ELamR tm vis mp a body) _ (RLam rb) (LTyLamR _ _ kb de) (PELamR pb) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b -> case fundE sig rt ws ls lr (ERet a : g) body b rb de pb of

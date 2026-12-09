@@ -52,15 +52,25 @@ module DHCore.Dep.Logical.Open.EraseRel (
     relExpandS,
     relExpandR,
 
+    -- * Level 1
+    RelE1 (..),
+    relE1ExpandS,
+    relE1ExpandR,
+    relE1ToRelE0,
+
     -- * Erasure with proof cases
     ProofErased (..),
     PEList (..),
     peErase,
 ) where
 
+import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.EraseThm (RStepsTo, RTerm (..), eraseTerm (..), eraseTerms (..), rApplyOrd (..), substRTerm (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), logicalKindSubst (..), tConAppAbsurd (..))
+import DHCore.Dep.Logical.Open.Regularity (appLamRArg)
 import DHCore.Dep.Logical.Open.Relation (
     ArrValO (..),
+    BareArrValO (..),
     BoxValO (..),
     CastToRep (..),
     CoArrRValO (..),
@@ -68,6 +78,7 @@ import DHCore.Dep.Logical.Open.Relation (
     ConValO (..),
     NonConBare (..),
     NonConTarget (..),
+    bareToArrVal,
     expandArrVal,
     expandConVal,
     lookupIdx,
@@ -77,24 +88,40 @@ import DHCore.Dep.Logical.Open.Relation (
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), OuterCast (..), ncsToSteps, stepsTrans, wrapOC (..))
 import DHCore.Dep.Logical.Skeleton (
     DeclBoundPosCode (..),
+    NoTypeVarCtx (..),
     PosCode (..),
     SkelTy (..),
     declBases (..),
     declCodes (..),
     evalPosCode (..),
     instOpenSkels (..),
+    lenSig (..),
+    logicalKindToValidU,
     nthSkelInstOpen,
+    skel0 (..),
+    skelSubstCo,
+    skelSubstIdxTy,
+    skelSubstIndex,
+    skelSubstRCo,
+    skelUEnvIndep,
+    skelUWith (..),
+    skelUWithDropShift,
  )
 import DHCore.Dep.Logical.Typing (
+    Level (..),
     LogicalAltsOk (..),
     LogicalAltsROk (..),
     LogicalHasType (..),
+    LogicalKind (..),
     LogicalLitBranches (..),
+    LogicalRuntimeType (..),
     LogicalSlotsOk (..),
  )
+import DHCore.Dep.Meta (kindedCanon)
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields (FieldsReady (..))
+import DHCore.Dep.Subst (Hit (..), SubstAt (..))
 import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -487,6 +514,331 @@ relExpandR _ _ (SKCoArr _) s (RelCoArr cv rst fn) = RelCoArr cv (starTrans s rst
 relExpandR _ _ (SKCoArrR _) s (RelCoArrR cv rst fn) = RelCoArrR cv (starTrans s rst) fn
 relExpandR _ _ (SKCon _ _) s (MkMuDataE j ts ord xs kos es rs codes lcode cv rst rdy ifs) =
     MkMuDataE j ts ord xs kos es rs codes lcode cv (starTrans s rst) rdy ifs
+
+{- Note [The erasure relation at Level 1]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'RelE1' relates a closed logical term at Level 1 to a runtime term. It is
+'DHCore.Dep.Logical.NbE.Red1' with a runtime side, as 'RelE0' is 'Red0'
+with a runtime side. It is indexed by the closed type, not by a skeleton,
+because a Level 1 type can quantify over a type ('TAll' at 'KType'), and
+a skeleton does not show that.
+
+  * 'RE1Base' holds a Level 0 runtime type and the Level 0 relation at
+    its skeleton.
+  * The other constructors relate a bare source abstraction to a runtime
+    abstraction, after 'eraseTerm': a type abstraction erases to 'RBox',
+    a term abstraction to 'RLam', and a coercion abstraction to 'RCoLam'.
+    The field relates each application to the runtime body under the
+    runtime argument: 'RAbsurd' for a type or a coercion ('RSUnbox',
+    'RSCoBeta'), and the related runtime argument for a term ('RSBeta').
+    This is the form of 'RelBox', 'RelArr' and 'RelCoArr' at Level 0.
+
+'RelE1' occurs only in the results of its fields. 'RelE0' occurs in the
+argument of the 'RE1Arr' and 'RE1Pi' fields, but 'RelE0' does not mention
+'RelE1'. This is the layering of 'Red1' over 'Red0'.
+
+'relE1ToRelE0' is the projection at a Level 0 runtime type. It copies
+'DHCore.Dep.Logical.NbE.red1ToRed0' and keeps the runtime side of each
+field. A variable that a Level 1 'ELet' binds can occur at Level 0, so
+the fundamental lemma needs the projection at 'LTyVar'.
+-}
+
+-- | The binary relation at Level 1. See Note [The erasure relation at Level 1].
+type RelE1 :: Sig -> RoleTable -> Ty -> Expr -> RTerm -> Type
+data RelE1 sig rt t e r where
+    RE1Base ::
+        LogicalRuntimeType sig [] L0 t ->
+        RelE0 sig rt (skel0 sig rt t) e r ->
+        RelE1 sig rt t e r
+    RE1AllType ::
+        Is tm ->
+        Is body ->
+        StepsTo sig [] e (ETLam tm KType body) ->
+        RStepsTo r (RBox rb) ->
+        ( forall (u :: Ty) (res :: Ty).
+          Is u ->
+          LogicalKind sig [] L0 u KType ->
+          HasType sig [] (ETApp (ETLam tm KType body) u) res ->
+          RelE1 sig rt (instTy b u) (ETApp (ETLam tm KType body) u) (substRTerm Zero RAbsurd rb)
+        ) ->
+        RelE1 sig rt (TAll tm mf KType b) e r
+    RE1AllIdx ::
+        Is tm ->
+        Is body ->
+        StepsTo sig [] e (ETLam tm (KTy a) body) ->
+        RStepsTo r (RBox rb) ->
+        ( forall (t :: Ty) (res :: Ty).
+          Is t ->
+          HasKind sig [] t (KTy a) ->
+          HasType sig [] (ETApp (ETLam tm (KTy a) body) t) res ->
+          RelE1 sig rt (instTy b t) (ETApp (ETLam tm (KTy a) body) t) (substRTerm Zero RAbsurd rb)
+        ) ->
+        RelE1 sig rt (TAll tm mf (KTy a) b) e r
+    RE1Arr ::
+        Is lam ->
+        BareArrValO sig [] e lam ->
+        RStepsTo r (RLam rb) ->
+        ( forall (u :: Expr) (ru :: RTerm) (res :: Ty).
+          Is u ->
+          Is ru ->
+          HasType sig [] (EApp lam u) res ->
+          RelE0 sig rt (skel0 sig rt a) u ru ->
+          RelE1 sig rt b (EApp lam u) (substRTerm Zero ru rb)
+        ) ->
+        RelE1 sig rt (TArr tm mf mp a b) e r
+    RE1Pi ::
+        Is tm ->
+        Is body ->
+        StepsTo sig [] e (ELamR tm vis mp a body) ->
+        RStepsTo r (RLam rb) ->
+        ( forall (u :: Expr) (ru :: RTerm) (res :: Ty).
+          Is u ->
+          Is ru ->
+          HasType sig [] (EApp (ELamR tm vis mp a body) u) res ->
+          RelE0 sig rt (skel0 sig rt a) u ru ->
+          RelE1 sig rt (instTm b u) (EApp (ELamR tm vis mp a body) u) (substRTerm Zero ru rb)
+        ) ->
+        RelE1 sig rt (TPi tm vis mp a b) e r
+    RE1CoArr ::
+        Is body ->
+        StepsTo sig [] e (ECoLam t1 t2 body) ->
+        RStepsTo r (RCoLam rb) ->
+        ( forall (co :: Co) (res :: Ty).
+          Is co ->
+          CoHas sig [] co t1 t2 ->
+          HasType sig [] (ECoApp (ECoLam t1 t2 body) co) res ->
+          RelE1 sig rt (instCo b co) (ECoApp (ECoLam t1 t2 body) co) (substRTerm Zero RAbsurd rb)
+        ) ->
+        RelE1 sig rt (TCoArr t1 t2 b) e r
+    RE1CoArrR ::
+        Is body ->
+        StepsTo sig [] e (ECoLamR t1 t2 body) ->
+        RStepsTo r (RCoLam rb) ->
+        ( forall (rco :: RCo) (res :: Ty).
+          Is rco ->
+          RCoHas sig [] rco t1 t2 ->
+          HasType sig [] (ECoAppR (ECoLamR t1 t2 body) rco) res ->
+          RelE1 sig rt (instRCo b rco) (ECoAppR (ECoLamR t1 t2 body) rco) (substRTerm Zero RAbsurd rb)
+        ) ->
+        RelE1 sig rt (TCoArrR t1 t2 b) e r
+
+-- | Backward expansion of a 'BareArrValO'.
+expandBareArrVal :: StepsTo sig [] e1 e2 -> BareArrValO sig [] e2 lam -> BareArrValO sig [] e1 lam
+expandBareArrVal s (BAVLam itm imp ia ib st) = BAVLam itm imp ia ib (stepsTrans s st)
+expandBareArrVal s (BAVLamR itm ivis imp ia ib st) = BAVLamR itm ivis imp ia ib (stepsTrans s st)
+
+-- | Backward expansion of 'RelE1' on the source side.
+relE1ExpandS ::
+    foreach (sig :: Sig) (rt :: RoleTable) (t :: Ty) ->
+    NonCastSteps sig [] e1 e2 ->
+    RelE1 sig rt t e2 r ->
+    RelE1 sig rt t e1 r
+relE1ExpandS sig rt t s (RE1Base lrt rel) = RE1Base lrt (relExpandS sig rt (skel0 sig rt t) s rel)
+relE1ExpandS _ _ _ s (RE1AllType itm ib st rst fn) = RE1AllType itm ib (stepsTrans (ncsToSteps s) st) rst fn
+relE1ExpandS _ _ _ s (RE1AllIdx itm ib st rst fn) = RE1AllIdx itm ib (stepsTrans (ncsToSteps s) st) rst fn
+relE1ExpandS _ _ _ s (RE1Arr il bav rst fn) = RE1Arr il (expandBareArrVal (ncsToSteps s) bav) rst fn
+relE1ExpandS _ _ _ s (RE1Pi itm ib st rst fn) = RE1Pi itm ib (stepsTrans (ncsToSteps s) st) rst fn
+relE1ExpandS _ _ _ s (RE1CoArr ib st rst fn) = RE1CoArr ib (stepsTrans (ncsToSteps s) st) rst fn
+relE1ExpandS _ _ _ s (RE1CoArrR ib st rst fn) = RE1CoArrR ib (stepsTrans (ncsToSteps s) st) rst fn
+
+-- | Backward expansion of 'RelE1' on the runtime side.
+relE1ExpandR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (t :: Ty) ->
+    RStepsTo r1 r2 ->
+    RelE1 sig rt t e r2 ->
+    RelE1 sig rt t e r1
+relE1ExpandR sig rt t s (RE1Base lrt rel) = RE1Base lrt (relExpandR sig rt (skel0 sig rt t) s rel)
+relE1ExpandR _ _ _ s (RE1AllType itm ib st rst fn) = RE1AllType itm ib st (starTrans s rst) fn
+relE1ExpandR _ _ _ s (RE1AllIdx itm ib st rst fn) = RE1AllIdx itm ib st (starTrans s rst) fn
+relE1ExpandR _ _ _ s (RE1Arr il bav rst fn) = RE1Arr il bav (starTrans s rst) fn
+relE1ExpandR _ _ _ s (RE1Pi itm ib st rst fn) = RE1Pi itm ib st (starTrans s rst) fn
+relE1ExpandR _ _ _ s (RE1CoArr ib st rst fn) = RE1CoArr ib st (starTrans s rst) fn
+relE1ExpandR _ _ _ s (RE1CoArrR ib st rst fn) = RE1CoArrR ib st (starTrans s rst) fn
+
+{- | Project 'RelE1' at a Level 0 runtime type to 'RelE0' (structural on the
+type). See Note [The erasure relation at Level 1].
+-}
+relE1ToRelE0 ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    RolesSig sig rt ->
+    foreach (t :: Ty) (s :: SkelTy) (e :: Expr) ->
+    s :~: skel0 sig rt t ->
+    LogicalRuntimeType sig [] L0 t ->
+    RelE1 sig rt t e r ->
+    RelE0 sig rt s e r
+relE1ToRelE0 _ _ _ _ _ _ Refl _ (RE1Base _ rel) = rel
+relE1ToRelE0 _ _ _ _ _ _ _ lrt (RE1AllType _ _ _ _ _) = case lrt of
+    LLiftedResult k -> case k of
+        LKAllIdx _ wk _ -> case wk of {}
+        LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+relE1ToRelE0 sig rt rsig (TAll _ _ (KTy a) b) _ _ eq lrt (RE1AllIdx (Is tm) (Is body) st rst fn) =
+    case lrt of
+        LLiftedResult k -> case k of
+            LKAllIdx _ _ kb -> case eq of
+                Refl ->
+                    RelBox
+                        (BVBare (Is tm) (Is a) (Is body) st)
+                        rst
+                        ( \(Is u) dTApp -> case dTApp of
+                            TyTApp (TyTLam _ _ _) ku ->
+                                let vb = logicalKindToValidU sig rt rsig b (NTVTypeIdx NTVNil) kb
+                                    kbInst = case kindedCanon u ku of
+                                        Refl ->
+                                            logicalKindSubst
+                                                sig
+                                                Zero
+                                                [EType (KTy a)]
+                                                []
+                                                (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                                (unreflect u)
+                                                b
+                                                (SZ (Is (EType (KTy a))) (HitType (Is u) ku))
+                                                LTHIdx
+                                                kb
+                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                        Refl -> case skelSubstIdxTy sig rt rsig u b (NTVTypeIdx NTVNil) kb of
+                                            Refl -> Refl
+                                 in relE1ToRelE0
+                                        sig
+                                        rt
+                                        rsig
+                                        (instTy b u)
+                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                        (ETApp (ETLam tm (KTy a) body) u)
+                                        eqSkel
+                                        (LLiftedResult kbInst)
+                                        (fn (Is u) ku dTApp)
+                        )
+            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+relE1ToRelE0 sig rt rsig (TArr _ _ _ _ b) _ _ eq lrt (RE1Arr (Is lam) bav rst fn) =
+    case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
+        Refl -> case eq of
+            Refl ->
+                let lrtB = case lrt of
+                        LLiftedResult k -> case k of
+                            LKArr _ _ _ kb -> LLiftedResult kb
+                            LKArrPrim _ _ _ -> LPrimitiveResult
+                            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+                 in RelArr
+                        (bareToArrVal bav)
+                        rst
+                        ( \(Is u) iru dApp rel ->
+                            relE1ToRelE0 sig rt rsig b (skel0 sig rt b) (EApp lam u) Refl lrtB (fn (Is u) iru dApp rel)
+                        )
+relE1ToRelE0 sig rt rsig (TPi _ vis mp a b) _ _ eq lrt (RE1Pi (Is tm) (Is body) st rst fn) =
+    case lrt of
+        LLiftedResult k -> case k of
+            LKPi _ _ _ kb -> case eq of
+                Refl ->
+                    RelArr
+                        (AVBareLamR (Is tm) (Is vis) (Is mp) (Is a) (Is body) st)
+                        rst
+                        ( \(Is u) iru dApp rel ->
+                            let du = appLamRArg sig [] tm vis mp a body dApp
+                                vb = logicalKindToValidU sig rt rsig b (NTVRet NTVNil) kb
+                                kbInst =
+                                    logicalKindSubst
+                                        sig
+                                        Zero
+                                        [ERet a]
+                                        []
+                                        (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))))
+                                        u
+                                        b
+                                        (SZ (Is (ERet a)) (HitRet (Is u) du))
+                                        LTHRet
+                                        kb
+                                eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                    Refl -> case skelSubstIndex sig rt rsig u b (NTVRet NTVNil) kb of
+                                        Refl -> Refl
+                             in relE1ToRelE0
+                                    sig
+                                    rt
+                                    rsig
+                                    (instTm b u)
+                                    (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                    (EApp (ELamR tm vis mp a body) u)
+                                    eqSkel
+                                    (LLiftedResult kbInst)
+                                    (fn (Is u) iru dApp rel)
+                        )
+            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+relE1ToRelE0 sig rt rsig (TCoArr t1 t2 b) _ _ eq lrt (RE1CoArr (Is body) st rst fn) =
+    case lrt of
+        LLiftedResult k -> case k of
+            LKCoArr _ _ kb -> case eq of
+                Refl ->
+                    RelCoArr
+                        (CAVBare (Is t1) (Is t2) (Is body) st)
+                        rst
+                        ( \(Is co) dCoApp -> case dCoApp of
+                            TyCoApp (TyCoLam _ _ _ _) hco ->
+                                let vb = logicalKindToValidU sig rt rsig b (NTVCoer NTVNil) kb
+                                    kbInst =
+                                        logicalKindSubst
+                                            sig
+                                            Zero
+                                            [ECoer t1 t2]
+                                            []
+                                            (RANom co)
+                                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                            b
+                                            (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) hco))
+                                            LTHCoer
+                                            kb
+                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                        Refl -> case skelSubstCo sig rt rsig co b (NTVCoer NTVNil) kb of
+                                            Refl -> Refl
+                                 in relE1ToRelE0
+                                        sig
+                                        rt
+                                        rsig
+                                        (instCo b co)
+                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                        (ECoApp (ECoLam t1 t2 body) co)
+                                        eqSkel
+                                        (LLiftedResult kbInst)
+                                        (fn (Is co) hco dCoApp)
+                        )
+            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
+relE1ToRelE0 sig rt rsig (TCoArrR t1 t2 b) _ _ eq lrt (RE1CoArrR (Is body) st rst fn) =
+    case lrt of
+        LLiftedResult k -> case k of
+            LKCoArrR _ _ kb -> case eq of
+                Refl ->
+                    RelCoArrR
+                        (CARBare (Is t1) (Is t2) (Is body) st)
+                        rst
+                        ( \(Is rco) dCoAppR -> case dCoAppR of
+                            TyCoAppR (TyCoLamR _ _ _ _) hrco ->
+                                let vb = logicalKindToValidU sig rt rsig b (NTVCoerR NTVNil) kb
+                                    kbInst =
+                                        logicalKindSubst
+                                            sig
+                                            Zero
+                                            [ECoerR t1 t2]
+                                            []
+                                            (RARep rco)
+                                            (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
+                                            b
+                                            (SZ (Is (ECoerR t1 t2)) (HitRep (Is rco) hrco))
+                                            LTHCoerR
+                                            kb
+                                    eqSkel = case skelUEnvIndep sig rt (lenSig sig) [SKMatch] [] vb of
+                                        Refl -> case skelSubstRCo sig rt rsig rco b (NTVCoerR NTVNil) kb of
+                                            Refl -> Refl
+                                 in relE1ToRelE0
+                                        sig
+                                        rt
+                                        rsig
+                                        (instRCo b rco)
+                                        (skelUWith sig rt (lenSig sig) [SKMatch] (eraseTy b))
+                                        (ECoAppR (ECoLamR t1 t2 body) rco)
+                                        eqSkel
+                                        (LLiftedResult kbInst)
+                                        (fn (Is rco) hrco dCoAppR)
+                        )
+            LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
 
 {- Note [Erasure with proof cases]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

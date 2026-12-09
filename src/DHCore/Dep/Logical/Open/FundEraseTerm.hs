@@ -54,7 +54,7 @@ import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRCons)
 import DHCore.Dep.Fresh (FreshTy)
 import DHCore.Dep.Lemmas (substShiftTy (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), logicalRegularity0 (..), tConAppAbsurd (..))
-import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, RelMatch (..), RelMult (..), RelPrim (..), SrcVal (..), relCast, relExpandS)
+import DHCore.Dep.Logical.Open.EraseRel (RelArr (..), RelBox (..), RelCoArr (..), RelCoArrR (..), RelE0, RelE1 (..), RelMatch (..), RelMult (..), RelPrim (..), SrcVal (..), relCast, relE1ToRelE0, relExpandS)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundEraseBase
@@ -130,14 +130,27 @@ world0 = World ExtId LWCNil NTVNil NCNil
 -- Leaves
 --------------------------------------------------------------------------------
 
--- | 'LTyVar' at Level 0: the related replacements of the variable.
+-- | 'LTyVar' at Level 0: the related replacements of the variable, projected with 'relE1ToRelE0'.
 fundVarE ::
-    foreach (g :: List Entry) (sl :: SubList) (x :: Nat) ->
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    RolesSig sig rt ->
+    foreach (g :: List Entry) (sl :: SubList) (x :: Nat) (a :: Ty) ->
     RelSub sig rt g sl rl ->
     LookupEntry g x (ETerm a) ->
+    LogicalRuntimeType sig g L0 a ->
     RelRes sig rt sl rl (EVar x) a (RVar x)
-fundVarE g sl x rs l = case relSubVar g sl x rs l of
-    RPTerm rel -> rel
+fundVarE sig rt rsig g sl x a rs l lrt = case relSubVar g sl x rs l of
+    RPTerm rel ->
+        relE1ToRelE0
+            sig
+            rt
+            rsig
+            (actTyAt Zero Zero sl a)
+            (skel0 sig rt (actTyAt Zero Zero sl a))
+            (actEAt Zero Zero sl (EVar x))
+            Refl
+            (logicalRuntimeSubstList sig [] g sl [] a (relSubToSubOk rs) lrt)
+            rel
 
 -- | 'LTyVarR': the related replacements of the retained variable.
 fundVarRE ::
@@ -224,12 +237,13 @@ fundAbsurdE sig rt ws lr g sl r co rs der =
 
 -- | 'LTyLam' at Level 0: the body at the extended substitutions, expanded by one beta step on each side.
 fundLamE ::
-    foreach (sig :: Sig) (rt :: RoleTable) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (mp :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (tm :: TermMode) (mp :: Ty) (a :: Ty) (body :: Expr) (b :: Ty) (rb :: RTerm) ->
     RelSub sig rt g sl rl ->
+    LogicalKind sig g L0 a KType ->
     FreshTy Zero b ->
     FundE sig rt (ETerm a : g) body b rb ->
     RelRes sig rt sl rl (ELam tm mp a body) (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) (RLam rb)
-fundLamE sig rt sl rl tm mp a body b rb rs fr (FundE fe) =
+fundLamE sig rt g sl rl tm mp a body b rb rs ka fr (FundE fe) =
     case actEAtLam Zero Zero sl tm mp a body of
         Refl -> case actTyAtArr Zero Zero sl tm (TTm (EMatch Unmatchable)) mp a (lowerTy b) of
             Refl -> case actTyAtLower Zero Zero sl b of
@@ -250,7 +264,7 @@ fundLamE sig rt sl rl tm mp a body b rb rs fr (FundE fe) =
                                                         rt
                                                         (skel0 sig rt (lowerTy (actTyAt Zero (Succ Zero) sl b)))
                                                         (ncsSingle Refl SBeta)
-                                                        (fe (SLCons (RANom (CoRefl unitBody)) u sl) (ru : rl) (RSubCons rs (HitTerm (Is u) du) LTHTerm (RPTerm relU)))
+                                                        (fe (SLCons (RANom (CoRefl unitBody)) u sl) (ru : rl) (RSubCons rs (HitTerm (Is u) du) LTHTerm (case actKindType Zero Zero sl of Refl -> RPTerm (RE1Base (LLiftedResult (logicalKindSubstList sig [] g sl [] a (relSubToSubOk rs) ka)) relU))))
                             )
 
 {- | The field of 'fundLamRE': the body at the extended substitutions,

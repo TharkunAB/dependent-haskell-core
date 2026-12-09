@@ -26,8 +26,9 @@ import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRBranchAt, psubstR
 import DHCore.Dep.Fresh (FreshTy)
 import DHCore.Dep.Hilbert.SystemTCompileCore (rStepsCaseScrut)
 import DHCore.Dep.Lemmas (substShiftTy (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..))
-import DHCore.Dep.Logical.Open.EraseRel (RelE0, RelMatch (..), RelPrim (..), SrcVal (..), relExpandR, relExpandS)
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), logicalRegularity0 (..))
+import DHCore.Dep.Logical.Open.EraseRel (RelE0, RelE1 (..), RelMatch (..), RelPrim (..), SrcVal (..), relExpandR, relExpandS)
+import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList)
 import DHCore.Dep.Logical.Open.FundEraseBase
 import DHCore.Dep.Logical.Open.Steps (ncsSingle, ncsTrans, preserveSteps, stepsCaseLitScrut, stepsCaseMatchScrut)
 import DHCore.Dep.Logical.Skeleton (primFromTagTag (..), skel0 (..))
@@ -36,7 +37,7 @@ import DHCore.Dep.Logical.SubActionAlt (actEAtBranchAt, actTyAtFreshZero)
 import DHCore.Dep.Logical.SubActionCon (actEAtCaseLit, actEAtCaseMatch, actEAtLet, actTyAtMatch, actTyAtPrim, actTyAtShift)
 import DHCore.Dep.Logical.SubActionHelp (actTyAtLower)
 import DHCore.Dep.Logical.SubstCompose (hasTypeSubstList)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, logicalToHasType)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType (..), logicalToHasType)
 import DHCore.Dep.Prim (PrimLit, PrimTy, litType (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (lowerFresh)
@@ -143,7 +144,7 @@ litCaseBranchE sig rt sl rl l r ks arms def rarms rdef rs lits fdef =
                                         fb
                                             (SLCons (RANom (CoRefl unitBody)) (ELit l) sl)
                                             (RLit l : rl)
-                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl)))
+                                            (RSubCons rs (HitTerm (Is (ELit l)) TyLit) LTHTerm (RPTerm (RE1Base LPrimitiveResult (RelPrim (Is l) Refl (SVBare StarRefl) StarRefl))))
 
 -- | 'LTyCaseLit' at Level 0: both sides take the same branch, with the literal bound.
 fundCaseLitE ::
@@ -235,7 +236,7 @@ fundLetE sig rt g sl rl mp a e body r re rb rs de fr relE (FundE fb) =
                                             rs
                                             (HitTerm (Is (actEAt Zero Zero sl e)) (hasTypeSubstList sig [] g sl [] e (relSubToSubOk rs) (logicalToHasType sig de)))
                                             LTHTerm
-                                            (RPTerm relE)
+                                            (RPTerm (RE1Base (logicalRuntimeSubstList sig [] g sl [] a (relSubToSubOk rs) (logicalRegularity0 sig g e a de)) relE))
                                         )
                                     )
                                 )
