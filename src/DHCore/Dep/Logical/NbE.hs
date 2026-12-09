@@ -92,6 +92,8 @@ module DHCore.Dep.Logical.NbE (
     logicalRegularity0 (..),
     tConAppAbsurd (..),
     isLevel (..),
+    validUNotConApp (..),
+    logicalRuntimeToValidU (..),
 
     -- * Data types and case alternatives
     skel0ConAppEq (..),
@@ -101,6 +103,13 @@ module DHCore.Dep.Logical.NbE (
     slotMultsPis (..),
     fieldMultsPis (..),
     sameLenFieldMults (..),
+    substGAltTyEnv' (..),
+    plusZeroR' (..),
+    plusSuccR' (..),
+    fieldsOfVal (..),
+    FieldsOfEmpty (..),
+    fieldsOfZeroExCo (..),
+    applyOrdFieldsOf (..),
 
     -- * Field multiplicities of retained case alternatives
     SameLenTy (..),
@@ -4636,7 +4645,7 @@ data FieldsOfEmpty (xs :: List Ty) (kos :: List RArg) where
 
 fieldsOfZeroExCo ::
     FieldsOf slots mpis fs ->
-    SlotsOk sig [] slots xs kos es env ->
+    SlotsOk sig g slots xs kos es env ->
     FieldsOfEmpty xs kos
 fieldsOfZeroExCo FieldsOfNil SlotsNil = FieldsOfEmpty Refl Refl
 fieldsOfZeroExCo (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfZeroExCo fo rest
@@ -4645,7 +4654,7 @@ fieldsOfZeroExCo (FieldsOfCons fo) (SlotsField _ rest) = fieldsOfZeroExCo fo res
 applyOrdFieldsOf ::
     foreach (slots :: List Slot) (f :: Expr) (es :: List Expr) ->
     FieldsOf slots mpis fs ->
-    SlotsOk sig [] slots [] [] es env ->
+    SlotsOk sig g slots [] [] es env ->
     applyOrd (slotOrder slots) f [] [] es :~: applyArgs f es
 applyOrdFieldsOf [] _ [] FieldsOfNil SlotsNil = Refl
 applyOrdFieldsOf (SField _ _ : slots) f (e : es) (FieldsOfCons fo) (SlotsField _ rest) =
