@@ -35,6 +35,7 @@ module Data.Algebra.Combinatory.Morphism.Dependent (
     -- * Adjunctions and equivalences of combinatory algebras
     CombAdjunction (..),
     CombEquivalence (..),
+    quotientAdjunction,
 ) where
 
 import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
@@ -105,8 +106,11 @@ two algebras. The quotient @γ : A -> B@ relates @x@ to each @y@ with
 @eqB x y@. The preimage relation @δ : B -> A@ relates @y@ to each @x@ with
 @eqB x y@. Then @γ ⊣ δ@, and @I@ realizes the unit and the counit:
 @δγ(x)@ is the class of @x@ under @eqB@, which contains the class of @x@
-under @eqA@, and @γδ(y)@ is the class of @y@ under @eqB@. This module states
-this fact. It does not prove it.
+under @eqA@, and @γδ(y)@ is the class of @y@ under @eqB@.
+'quotientAdjunction' proves this fact. Both relations are @eqB@: the
+preimage relation is @eqB@ read from @B@ to @A@, because @eqB@ is
+symmetric. The proof uses only the laws of @B@ and the inclusion of
+@eqA@ in @eqB@.
 
 Faber and van Oosten (arXiv:1408.3984, section 1.3) give the consequences
 for realizability toposes that Slice 14g uses. We cite them, and the
@@ -616,3 +620,57 @@ amIsoTrans ::
     AMIso appB relG relE
 amIsoTrans k s ca amG amE (MkAMIso gd dg) (MkAMIso de ed) =
     MkAMIso (amLeTrans k s ca amE gd de) (amLeTrans k s ca amG ed dg)
+
+{- | The quotient of @(a, app, eqA)@ by the coarser congruence @eqB@ is left
+adjoint to the preimage relation. Both morphisms have the relation @eqB@,
+and @I@ realizes both morphisms, the unit and the counit.
+See Note [Adjunctions of applicative morphisms].
+-}
+quotientAdjunction ::
+    forall
+        (a :: Type)
+        {m :: Matchability}
+        (app :: a %m -> a %m -> a)
+        (eqA :: a -> a -> Type)
+        (eqB :: a -> a -> Type).
+    foreach (k :: a) (s :: a) ->
+    IsCombinatoryAlgebra a app k s eqB ->
+    (foreach (x :: a) (y :: a) -> eqA x y -> eqB x y) ->
+    CombAdjunction a a app eqA app eqB eqB eqB
+quotientAdjunction k s ca incl = case apply2 ca s k k of
+    Reveal i Refl -> case idAM k s ca of
+        MkApplicativeMorphism r closeB closeB' tot ->
+            MkCombAdjunction
+                ( MkApplicativeMorphism
+                    r
+                    (\x x' _ exx' exy -> caTrans ca (caSym ca x (incl x x' exx')) exy)
+                    closeB'
+                    tot
+                )
+                ( MkApplicativeMorphism
+                    r
+                    closeB
+                    (\_ x x' exx' eyx -> caTrans ca eyx (incl x x' exx'))
+                    tot
+                )
+                ( MkExists
+                    i
+                    ( MkAMLeBy
+                        ( \x x' exx' -> case caApply ca i x' of
+                            Reveal ix' Refl ->
+                                MkCompRel
+                                    x
+                                    (caRefl ca x)
+                                    (caTrans ca (incl x x' exx') (caSym ca ix' (iLaw k ca x')))
+                        )
+                    )
+                )
+                ( MkExists
+                    i
+                    ( MkAMLeBy
+                        ( \_ z ryz -> case ryz of
+                            MkCompRel _ eyx exz -> case caApply ca i z of
+                                Reveal iz Refl -> caTrans ca (caTrans ca eyx exz) (caSym ca iz (iLaw k ca z))
+                        )
+                    )
+                )

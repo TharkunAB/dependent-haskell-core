@@ -21,6 +21,7 @@ import Data.Algebra.Combinatory.Morphism.Dependent (
     AMIso (..),
     AMLe,
     ApplicativeMorphism (..),
+    CombAdjunction (..),
     CompRel,
     Exists (..),
     amIsoRefl,
@@ -30,6 +31,7 @@ import Data.Algebra.Combinatory.Morphism.Dependent (
     amLeTrans,
     compAM,
     idAM,
+    quotientAdjunction,
  )
 import Data.Kind (Type)
 import GHC.List (List)
@@ -59,12 +61,16 @@ isoReflComb = amIsoRefl (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra idCom
 isoTransComb :: AMIso CApp CombConv CombConv
 isoTransComb = amIsoTrans (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra idComb idComb isoReflComb (amIsoSym isoReflComb)
 
+-- | The quotient adjunction of the term model by its own equivalence.
+quotientComb :: CombAdjunction CombTerm CombTerm CApp CombConv CApp CombConv CombConv CombConv
+quotientComb = quotientAdjunction (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra (\_ _ e -> e)
+
 -- | The realizer of a morphism of the term model.
 morphRealizer :: forall (rel :: CombTerm -> CombTerm -> Type). ApplicativeMorphism CombTerm CombTerm CApp CombConv CApp CombConv rel -> CombTerm
 morphRealizer (MkApplicativeMorphism (MkExists r _) _ _ _) = r
 
 -- | The witness of @≼@.
-leWitness :: AMLe CApp CombConv CombConv -> CombTerm
+leWitness :: forall (relG :: CombTerm -> CombTerm -> Type) (relD :: CombTerm -> CombTerm -> Type). AMLe CApp relG relD -> CombTerm
 leWitness (MkExists s _) = s
 
 -- | The combinators @S@, @K@ and @I = S K K@.
@@ -84,4 +90,11 @@ combMorphismTests =
     , ("14b composite of two identity morphisms: the realizer is S (K I) (I I)", morphRealizer idIdComb == sKComp cI (CApp cI cI))
     , ("14b preorder: I witnesses reflexivity, and S (K I) I witnesses transitivity", leWitness leReflComb == cI && leWitness leTransComb == sKComp cI cI)
     , ("14b isomorphism: transitivity of two isomorphisms has the witness S (K I) I", case isoTransComb of MkAMIso le _ -> leWitness le == sKComp cI cI)
+    , ("14b quotient adjunction of the term model: I realizes both morphisms, the unit and the counit", testQuotient)
     ]
+
+-- | The realizers of 'quotientComb' are all @I@.
+testQuotient :: Bool
+testQuotient = case quotientComb of
+    MkCombAdjunction g d unit counit ->
+        morphRealizer g == cI && morphRealizer d == cI && leWitness unit == cI && leWitness counit == cI
