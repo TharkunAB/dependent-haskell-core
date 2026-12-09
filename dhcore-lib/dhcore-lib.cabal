@@ -25,6 +25,7 @@ library
     Data.Lambda.Dependent
     Data.Lambda.Substitution.Dependent
     Data.Retained.Dependent
+    Data.Transformer.Forward.Dependent
     Data.Transformer.Number.Dependent
 
   hs-source-dirs: src
