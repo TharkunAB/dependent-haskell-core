@@ -127,6 +127,8 @@ check KripkeHoDescentNotTracked "recursion does not decrease" . \
   -O0 -fno-code -ddump-totality KripkeHoDescentNotTracked.hs
 check ExistentialForeachMatchability "GHC-25897" . \
   -fno-code ExistentialForeachMatchability.hs
+check PromotedGadtFunction "GHC-05617" . \
+  -fno-code PromotedGadtFunction.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
