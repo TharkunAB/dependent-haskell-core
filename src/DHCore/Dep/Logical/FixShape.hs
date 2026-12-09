@@ -59,6 +59,18 @@ passes.
 multiplicity, the return type, and the multiplicity and the annotation
 of @pred@ without a change. So the comparison does not show that these
 do not mention @rec@. The D1 rule decides that (step 3).
+
+Coverage gaps. The search fails on these shapes for now:
+
+* a leading retained lambda ('ELamR'), and the retained forms of the
+  case ('ECaseR', and an equation 'ECoLam' at the head of each
+  alternative). The fork's Core of a proof such as @plusZ@ has these
+  forms (D1 step 4);
+* a recursion argument @x@ that is not the first binder;
+* a call @rec \@t pred@ with a type argument.
+
+A rejected shape is a gap in coverage, not a soundness problem: the D1
+rule does not trust the search.
 -}
 
 -- | The arguments of 'natFixN', in its order.
