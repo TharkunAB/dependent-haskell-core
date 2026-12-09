@@ -115,7 +115,6 @@ import DHCore.Dep.Context (
     typeOfD,
  )
 import DHCore.Dep.Eq (eqTy, eqTys)
-import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.EraseThm.Step (RTerm, eraseTerm (..))
 import DHCore.Dep.Eval (Picked (..), pickAlt, pickAltR)
 import DHCore.Dep.Fresh (FreshTy, letIndexDec)
@@ -123,6 +122,7 @@ import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Logical.Fundamental (logicalNormalize)
 import DHCore.Dep.Logical.NbE (NormalizesTo (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalWfSig (..))
+import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Params (shiftTyArgs)
 import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Regularity (lambdaResult, retainedResult)
@@ -729,28 +729,30 @@ type BuiltRCoArgs :: Sig -> List Entry -> List Role -> List Ty -> List Ty -> Typ
 data BuiltRCoArgs sig g rs ts1 ts2 where
     MkBuiltRCoArgs :: foreach (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> BuiltRCoArgs sig g rs ts1 ts2
 
--- | Build 'RCoArgs' relating @ts1@ to @ts2@ using 'RCoArgsPhant' on phantom roles and reflexivity elsewhere.
+-- | Build 'RCoArgs' relating @ts1@ to @ts2@ using 'RCoArgsPhant' on phantom roles and reflexivity elsewhere. The kinding of @ts1@ kinds each reflexive argument.
 buildPhantomRCoArgs ::
+    forall ks env.
     foreach (sig :: Sig) (g :: List Entry) (rs :: List Role) (ts1 :: List Ty) (ts2 :: List Ty) ->
+    KArgs sig g ts1 ks env ->
     Maybe (BuiltRCoArgs sig g rs ts1 ts2)
-buildPhantomRCoArgs _ _ _ [] [] = Just (MkBuiltRCoArgs [] RCoArgsNil)
-buildPhantomRCoArgs sig g (RPhant : rs) (t1 : ts1) (t2 : ts2) =
-    case buildPhantomRCoArgs sig g rs ts1 ts2 of
+buildPhantomRCoArgs _ _ _ [] [] KArgsNil = Just (MkBuiltRCoArgs [] RCoArgsNil)
+buildPhantomRCoArgs sig g (RPhant : rs) (t1 : ts1) (t2 : ts2) (KArgsCons _ ka) =
+    case buildPhantomRCoArgs sig g rs ts1 ts2 ka of
         Just (MkBuiltRCoArgs rargs ok) -> Just (MkBuiltRCoArgs (RAPhant t1 t2 : rargs) (RCoArgsPhant ok))
         Nothing -> Nothing
-buildPhantomRCoArgs sig g (RRep : rs) (t1 : ts1) (t2 : ts2) =
+buildPhantomRCoArgs sig g (RRep : rs) (t1 : ts1) (t2 : ts2) (KArgsCons hk ka) =
     case eqTy t1 t2 of
-        Just Refl -> case buildPhantomRCoArgs sig g rs ts1 ts2 of
-            Just (MkBuiltRCoArgs rargs ok) -> Just (MkBuiltRCoArgs (RARep (RCoRefl t1) : rargs) (RCoArgsRep RCRefl ok))
+        Just Refl -> case buildPhantomRCoArgs sig g rs ts1 ts2 ka of
+            Just (MkBuiltRCoArgs rargs ok) -> Just (MkBuiltRCoArgs (RARep (RCoRefl t1) : rargs) (RCoArgsRep (RCRefl hk) ok))
             Nothing -> Nothing
         Nothing -> Nothing
-buildPhantomRCoArgs sig g (RNom : rs) (t1 : ts1) (t2 : ts2) =
+buildPhantomRCoArgs sig g (RNom : rs) (t1 : ts1) (t2 : ts2) (KArgsCons hk ka) =
     case eqTy t1 t2 of
-        Just Refl -> case buildPhantomRCoArgs sig g rs ts1 ts2 of
-            Just (MkBuiltRCoArgs rargs ok) -> Just (MkBuiltRCoArgs (RANom (CoRefl t1) : rargs) (RCoArgsNom CRefl ok))
+        Just Refl -> case buildPhantomRCoArgs sig g rs ts1 ts2 ka of
+            Just (MkBuiltRCoArgs rargs ok) -> Just (MkBuiltRCoArgs (RANom (CoRefl t1) : rargs) (RCoArgsNom (CRefl hk) ok))
             Nothing -> Nothing
         Nothing -> Nothing
-buildPhantomRCoArgs _ _ _ _ _ = Nothing
+buildPhantomRCoArgs _ _ _ _ _ _ = Nothing
 
 -- | Check whether all slots of a single constructor are pure 'SField' slots.
 checkFieldsOf :: foreach (slots :: List Slot) -> Maybe (IsFieldsOf slots)
@@ -773,6 +775,7 @@ shiftTysN (Succ n) ts = shiftTysN n (shiftTys Zero ts)
 which erases completely at runtime while preserving 'HasType' and exact WHNF
 (even when @scr@ diverges).
 -}
+
 -- | The parameter kinds of an algebraic or coinductive declaration, as a retained value.
 algKindsVal :: forall d ks cs. foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is ks
 algKindsVal sig (LookupAlg ld alg) = case lookupVal sig ld of
@@ -808,7 +811,7 @@ elimPhantomRebox sig g rt rolesSig e@(ECase _ scr rTy (alt : [])) d@(TyCase _ de
                                                             True -> case kr of
                                                                 LiftedResult kRet -> case rolesDeclAt rolesSig ldInd of
                                                                     RolesDeclAt lrt _ _ -> case lookupVal rt lrt of
-                                                                        Is rs -> case buildPhantomRCoArgs sig g rs tsScr tsOut of
+                                                                        Is rs -> case buildPhantomRCoArgs sig g rs tsScr tsOut ka of
                                                                             Just (MkBuiltRCoArgs rargs okArgs) ->
                                                                                 let rco = RCoCon dScr rargs
                                                                                  in case algKindsVal sig ld of
@@ -1336,7 +1339,7 @@ keepBotCaseTyped =
             KMultMany
             keepBotLoopTyped
             loopK
-            CRefl
+            (CRefl loopK)
             (lookupAlgInd LHere)
             KArgsNil
             boolK

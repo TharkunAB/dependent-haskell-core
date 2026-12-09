@@ -2577,7 +2577,8 @@ judgeRuleFam JCoArgsCons =
         )
 -- CoHas
 judgeRuleFam JCRefl =
-    piSorts [FCtx, FTy] (famCoHas (LOVar (Succ Zero)) (loApp1 SCoRefl (LOVar Zero)) (LOVar Zero) (LOVar Zero))
+    -- g:2 t:1 k:0
+    piSorts [FCtx, FTy, FKind] (lpi (famHasKind (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (LOVar Zero)) (famCoHas (LOVar (Succ (Succ (Succ Zero)))) (loApp1 SCoRefl (LOVar (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (LOVar (Succ (Succ Zero)))))
 judgeRuleFam JCSym =
     -- g:3 co:2 t1:1 t2:0
     piSorts [FCtx, FCo, FTy, FTy] (lpi (famCoHas (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (LOVar Zero)) (famCoHas (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 SCoSym (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ Zero)) (LOVar (Succ (Succ Zero)))))
@@ -2675,7 +2676,8 @@ judgeRuleFam JCAll =
         )
 -- RCoHas
 judgeRuleFam JRCRefl =
-    piSorts [FCtx, FTy] (famRCoHas (LOVar (Succ Zero)) (loApp1 SRCoRefl (LOVar Zero)) (LOVar Zero) (LOVar Zero))
+    -- g:2 t:1 k:0
+    piSorts [FCtx, FTy, FKind] (lpi (famHasKind (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (LOVar Zero)) (famRCoHas (LOVar (Succ (Succ (Succ Zero)))) (loApp1 SRCoRefl (LOVar (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (LOVar (Succ (Succ Zero)))))
 judgeRuleFam JRCVar =
     piSorts [FCtx, FNat, FTy, FTy] (lpi (famLookupEntry (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (loApp2 SECoerR (LOVar (Succ Zero)) (LOVar Zero))) (famRCoHas (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 SRCoVar (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero))))
 judgeRuleFam JRCSym =

@@ -80,7 +80,7 @@ run sig = case wfSig sig of
             , ("nominal forall instantiation separates coercion-variable endpoints", nom sig roles ws dg (CoInst (CoRefl (TAll ModeP unmatchableTy KType (TVar Zero))) dc) == Just (known KType good, known KType a2))
             , ("nominal retained instantiation recovers the dependent kind from a relevant term variable", nom sig roles ws termCtx (CoInstR (CoRefl (TPi ModeP Specified TMultMany good body)) (CoRefl index)) == both (known KType (instTy body index)))
             , ("nominal coercion instantiation preserves different evidence coercions", nom sig roles ws [ECoer good good] (CoCoInst nomBinderN dc (CoRefl good)) == Just (known KType (instCo nomBody dc), known KType (instCo nomBody (CoRefl good))))
-            , ("nominal independent coercion instantiation skips malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == both (known KType index))
+            , ("nominal independent coercion instantiation rejects malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == Nothing)
             , ("representational forall instantiation preserves the open argument", rep sig roles ws open (RCoInst allR index) == both (Just (index, k)))
             , ("nominal application endpoints contain the open datatype argument", nom sig roles ws open app == both (Just (target, k)))
             , ("nominal application argument projection recovers its kind", nom sig roles ws open (CoAppR app) == both (Just (index, k)))
@@ -104,19 +104,19 @@ run sig = case wfSig sig of
             , ("representational primitive arrow codomain has its unboxed kind", rep sig roles ws [] (RCoCod (RCoRefl primFun)) == both pInt)
             , ("nominal coercion arrow projection retains the unboxed index kind", nom sig roles ws [] (CoCoArrL (RCoRefl (TCoArr (TPrim PInt) (TPrim PInt) good))) == both pInt)
             , ("representational coercion arrow projection retains a lifted domain", rep sig roles ws [] (RCoRCoArrR (RCoRefl (TCoArrR good good good))) == both (known KType good))
-            , ("a rigid projection needs no kind for its raw function application", acceptsCoEmpty (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) good))))
+            , ("a rigid projection of a declared constructor application is accepted", acceptsCoEmpty (CoAppL (CoRefl (TApp (TCon (Succ (Succ Zero))) good))))
             , ("a nonrigid matchable head uses its stored application domain", nom sig roles ws matchable (CoAppR flexible) == both (known KType good))
-            , ("a typed matchable head has a kind independent of its raw argument", nom sig roles ws matchable (CoAppL (CoRefl (TApp (TVar Zero) (TPrim PInt)))) == both (known (KFun matchableTy KType KType) (TVar Zero)))
+            , ("a typed matchable head has its stored kind", nom sig roles ws matchable (CoAppL (CoRefl (TApp (TVar Zero) good))) == both (known (KFun matchableTy KType KType) (TVar Zero)))
             , ("an unmatchable nonrigid head rejects the same projection", nom sig roles ws unmatchable (CoAppR flexible) == Nothing)
             , ("retained instantiation casts only the left open argument", rep sig roles ws termCtx (RCoInstR piSource variable) == Just (known KType (instTm body (ECastR variable (RCoSym (RCoPiDom piSource)))), known KType (instTm body variable)))
             , ("common function instantiation transports the left retained argument", rep sig roles ws termCtx (RCoFunInst piSource variable) == Just (known KType (instTm body (ECastR variable (RCoSym (RCoFunDom piSource)))), known KType (instTm body variable)))
             , ("ordinary function instantiation skips an ill-kinded domain and flag", badOrdinary sig ws)
             , ("index instantiation relaxes the open type context for the left cast", rep sig roles ws indexCtx (RCoInstK indexSource index) == Just (known KType (instTy body (TTm (ECast (unreflect index) (CoSym (CoKindDom (KCoAllDom indexSource)))))), known KType (instTy body index)))
-            , ("primitive index instantiation preserves the unboxed cast target", rep sig roles ws primIndexCtx (RCoInstK primSource index) == Just (known (KTy (TPrim PInt)) (TTm (ECast (unreflect index) (CoSym (CoKindDom (KCoAllDom primSource))))), known (KTy (TPrim PInt)) index))
+            , ("a primitive index forall body of unboxed kind is rejected", rep sig roles ws primIndexCtx (RCoInstK primSource index) == Nothing)
             , ("arrow-kind instantiation uses the original scoped forall to transport its head", rep sig roles ws matchable (RCoInstArr funSource index) == Just (known KType (instTy appBody (TCast index (KCoSym (KCoAllDom funSource)))), known KType (instTy appBody index)))
             , ("nominal evidence instantiation preserves an outer coercion under substitution", rep sig roles ws [ECoer good good] (RCoCoInst nomBinder dc) == Just (known KType (instCo nomBody (CoTrans (CoCoArrL nomBinder) (CoTrans dc (CoSym (CoCoArrR nomBinder))))), known KType (instCo nomBody dc)))
             , ("representational evidence instantiation transports all three equality steps", rep sig roles ws [ECoerR good good] (RCoRCoInst repBinder rvar) == Just (known KType (instRCo repBody (RCoTrans (RCoRCoArrL repBinder) (RCoTrans rvar (RCoSym (RCoRCoArrR repBinder))))), known KType (instRCo repBody rvar)))
-            , ("independent equality body skips both malformed endpoint annotations", rep sig roles ws open (RCoCoInst (RCoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad)) == both (known KType index))
+            , ("independent equality body rejects both malformed endpoint annotations", rep sig roles ws open (RCoCoInst (RCoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad)) == Nothing)
             , ("an unused index transport does not demand the malformed left index type", badUnused sig ws)
             , ("a demanded left index transport retains its missing kind while the right succeeds", badUsed sig ws)
             , ("index instantiation agrees with raw rejection of a demanded Char# to Int# cast", badIndex sig ws)
@@ -129,8 +129,8 @@ run sig = case wfSig sig of
                     (Just (Nothing, Nothing), Just _) -> True
                     _ -> False
                 )
-            , ("a reflexive proof can lack endpoint kinding", nom sig roles ws [] (CoRefl bad) == both Nothing)
-            , ("an ill-kinded forall body cannot justify instantiated kinding", nom sig roles ws [] (CoInst (CoAll ModeP unmatchableTy k (CoRefl bad)) (CoRefl good)) == both Nothing)
+            , ("a reflexive proof of an ill-kinded type is rejected", nom sig roles ws [] (CoRefl bad) == Nothing)
+            , ("an ill-kinded forall body is rejected", nom sig roles ws [] (CoInst (CoAll ModeP unmatchableTy k (CoRefl bad)) (CoRefl good)) == Nothing)
             ]
 
 type Results = Maybe (Maybe (Ty, Kind), Maybe (Ty, Kind))
@@ -160,7 +160,7 @@ rawNewtypeHead sig g t = case rcoSynth sig NoRoles g (RCoNew Zero [t]) of
     Nothing -> False
 
 acceptsCoEmpty :: Co -> Bool
-acceptsCoEmpty c = case coSynth [] NoRoles [] c of
+acceptsCoEmpty c = case coSynth [MkDecl [] [], MkDecl [] [], MkDecl [KType] []] NoRoles [] c of
     Just _ -> True
     Nothing -> False
 
@@ -171,7 +171,7 @@ rawRejected sig ws g c d expected = case (rcoSynth sig (checkRolesOf sig ws) g c
     _ -> False
 
 badOrdinary :: foreach (sig :: Sig) -> WfSig sig -> Bool
-badOrdinary sig ws = rawRejected sig ws [ETerm (TApp TMatchability TMatchability)] (RCoFunInst (RCoRefl (TArr ModeP TMatchability TMultMany (TApp TMatchability TMatchability) (TPrim PInt))) (EVar Zero)) (RCFunInst OrdinaryFun OrdinaryFun RCRefl (TyVar EHere)) (Just (Just ((TPrim PInt), KUnboxed IntRep), Just ((TPrim PInt), KUnboxed IntRep)))
+badOrdinary sig ws = rawRejected sig ws [ETerm (TApp TMatchability TMatchability), ECoerR (TArr ModeP TMatchability TMultMany (TApp TMatchability TMatchability) (TPrim PInt)) (TArr ModeP TMatchability TMultMany (TApp TMatchability TMatchability) (TPrim PInt))] (RCoFunInst (RCoVar (Succ Zero)) (EVar Zero)) (RCFunInst OrdinaryFun OrdinaryFun (RCVar (EThere EHere)) (TyVar EHere)) (Just (Just ((TPrim PInt), KUnboxed IntRep), Just ((TPrim PInt), KUnboxed IntRep)))
 
 badUnused :: foreach (sig :: Sig) -> WfSig sig -> Bool
 badUnused sig ws = rawRejected sig ws [ECoerR (TAll ModeP (TTm (EMatch Unmatchable)) (KTy (TApp TMatchability TMatchability)) TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) (KTy TMatchability) TMatchability)] (RCoInstK (RCoVar Zero) (TTm (EMatch Matchable))) (RCInstK (RCVar EHere) (KTm TyMatch Refl)) (Just (Just (TMatchability, KType), Just (TMatchability, KType)))
@@ -223,7 +223,7 @@ unreflectionControls =
             _ -> False
         demand t = verifies (CoApp (CoRefl (TCon one)) (argument t))
         spelling = box (TTm (EVar Zero))
-     in [ ("a noncanonical embedded variable remains a typed unreflected constructor field", demand spelling)
+     in [ ("a noncanonical embedded variable is rejected as a reflexive constructor field", not (demand spelling))
         , ("the same field spelling is not itself a canonical promoted index", case checkKind sig NoRoles g spelling (KTy boxed) of Nothing -> True; _ -> False)
         , ("an ordinary type has no term typing when unreflected as a field", not (demand (box boxed)))
         ]

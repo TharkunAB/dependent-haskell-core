@@ -803,7 +803,7 @@ kcoEnds sig g (KCoAllDom rco) (KCAllDom r) = case rcoEnds sig g rco r of
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
-coEnds _ _ (CoRefl t) CRefl = Is2 t t
+coEnds _ _ (CoRefl t) (CRefl _) = Is2 t t
 coEnds sig g (CoSym co) (CSym c) = case coEnds sig g co c of
     Is2 t1 t2 -> Is2 t2 t1
 coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
@@ -1008,7 +1008,7 @@ rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g r
 rcoEnds _ _ (RCoPackPush l r _ _) (RCPackKind _ _ _ _) = Is2 l r
 rcoEnds _ _ (RCoPackPush l r _ _) (RCPackField _ _ _ _) = Is2 l r
 rcoEnds _ _ (RCoReplay l r _ _) RCReplay{} = Is2 l r
-rcoEnds _ _ (RCoRefl t) RCRefl = Is2 t t
+rcoEnds _ _ (RCoRefl t) (RCRefl _) = Is2 t t
 rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
     Is2 t1 t2 -> Is2 t2 t1
 rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of

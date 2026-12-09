@@ -252,7 +252,7 @@ closeStepTransparent sig g a e body de d =
                         )
                         body
                     )
-                    (SZ (Is (ECoer (reflect e) (reflect e))) (HitCoer (Is (CoRefl (reflect e))) CRefl))
+                    (SZ (Is (ECoer (reflect e) (reflect e))) (HitCoer (Is (CoRefl (reflect e))) (CRefl (reflectKind sig g e de))))
                     d1
 
 {- | Close any expression typed in an assumption-free 'CheckedDefs' environment

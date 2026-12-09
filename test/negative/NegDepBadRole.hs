@@ -10,6 +10,7 @@ import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 
 wrong ::
+    HasKind sig [] (TCon Zero) k ->
     RCoArgs
         sig
         []
@@ -17,4 +18,4 @@ wrong ::
         [RNom]
         [TCon Zero]
         [TCon Zero]
-wrong = RCoArgsRep RCRefl RCoArgsNil
+wrong hk = RCoArgsRep (RCRefl hk) RCoArgsNil

@@ -13,11 +13,11 @@ import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds)
 import DHCore.Dep.Check.FieldKinds (FieldKind (..), Project, fieldKind, repProjection, rightFieldKind)
 import DHCore.Dep.Check.RetainedKinds (castBodyKind, castCoArrBodyKind, domainKind, multKind, retainedKind)
-import DHCore.Dep.Context (typeOfD, coEnds, funParts, isConSpineVal, kcoEnds, kindOfD, rcoEnds, tConSpineSound)
+import DHCore.Dep.Context (coEnds, funParts, isConSpineVal, kcoEnds, kindOfD, rcoEnds, tConSpineSound, typeOfD)
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Fresh (FreshDecision (..), freshDecisionTy, letIndexAdjustLamBody)
 import DHCore.Dep.Lemmas (substShiftTy)
-import DHCore.Dep.LocalContext (WfCtx, WfEntry(..), lookupEntryWf)
+import DHCore.Dep.LocalContext (WfCtx, WfEntry (..), lookupEntryWf)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, unreflectTyping)
 import DHCore.Dep.Prim (UnliftedRep (ZeroBitRep), primRep (..))
 import DHCore.Dep.Rel (relWkCo, relWkKCo, relWkKind, relWkWfKind)
@@ -145,9 +145,10 @@ canonical _ _ _ TMultOne = Just (SynthKind (KTy TMultiplicity) KMultOne)
 canonical _ _ _ TMultMany = Just (SynthKind (KTy TMultiplicity) KMultMany)
 canonical sig entries g (TMultMul p q) =
     canonical sig entries g p >>=? \case
-        SynthKind (KTy TMultiplicity) hp -> canonical sig entries g q >>=? \case
-            SynthKind (KTy TMultiplicity) hq -> Just (SynthKind (KTy TMultiplicity) (KMultMul hp hq))
-            _ -> Nothing
+        SynthKind (KTy TMultiplicity) hp ->
+            canonical sig entries g q >>=? \case
+                SynthKind (KTy TMultiplicity) hq -> Just (SynthKind (KTy TMultiplicity) (KMultMul hp hq))
+                _ -> Nothing
         _ -> Nothing
 canonical _ _ _ TSize = Just (SynthKind KType KSize)
 canonical _ _ _ TExtSize = Just (SynthKind KType KExtSize)
@@ -158,9 +159,10 @@ canonical sig entries g (TSizeUp i) =
         _ -> Nothing
 canonical sig entries g (TSizeMax i j) =
     canonical sig entries g i >>=? \case
-        SynthKind (KTy TSize) hi -> canonical sig entries g j >>=? \case
-            SynthKind (KTy TSize) hj -> Just (SynthKind (KTy TSize) (KSizeMax hi hj))
-            _ -> Nothing
+        SynthKind (KTy TSize) hi ->
+            canonical sig entries g j >>=? \case
+                SynthKind (KTy TSize) hj -> Just (SynthKind (KTy TSize) (KSizeMax hi hj))
+                _ -> Nothing
         _ -> Nothing
 canonical sig entries g (TSizeFin i) =
     canonical sig entries g i >>=? \case
@@ -169,8 +171,9 @@ canonical sig entries g (TSizeFin i) =
 canonical _ _ _ TSizeInfty = Just (SynthKind (KTy TExtSize) KSizeInfty)
 canonical sig entries g (TSizeLt s i j) =
     canonical sig entries g i >>=? \case
-        SynthKind (KTy TSize) hi -> canonical sig entries g j >>=? \(SynthKind kj hj) ->
-            eqKind (sizeSortKind s) kj >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt hi hj))
+        SynthKind (KTy TSize) hi ->
+            canonical sig entries g j >>=? \(SynthKind kj hj) ->
+                eqKind (sizeSortKind s) kj >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt hi hj))
         _ -> Nothing
 canonical sig entries g (TSizeLe s i j) =
     canonical sig entries g i >>=? \(SynthKind ki hi) ->
@@ -179,9 +182,10 @@ canonical sig entries g (TSizeLe s i j) =
                 eqKind (sizeSortKind s) kj >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLe hi hj))
 canonical sig entries g (TSizeSub a b) =
     canonical sig entries g a >>=? \case
-        SynthKind KType ha -> canonical sig entries g b >>=? \case
-            SynthKind KType hb -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub ha hb))
-            _ -> Nothing
+        SynthKind KType ha ->
+            canonical sig entries g b >>=? \case
+                SynthKind KType hb -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub ha hb))
+                _ -> Nothing
         _ -> Nothing
 canonical sig entries g (TDelayed s i f) =
     canonical sig entries g i >>=? \(SynthKind ki hi) ->
@@ -191,9 +195,10 @@ canonical sig entries g (TDelayed s i f) =
                 _ -> Nothing
 canonical sig entries g (TSizeArr p b) =
     canonical sig entries g p >>=? \case
-        SynthKind (KUnboxed ZeroBitRep) hp -> canonical sig entries g b >>=? \case
-            SynthKind KType hb -> Just (SynthKind KType (KSizeArr hp hb))
-            _ -> Nothing
+        SynthKind (KUnboxed ZeroBitRep) hp ->
+            canonical sig entries g b >>=? \case
+                SynthKind KType hb -> Just (SynthKind KType (KSizeArr hp hb))
+                _ -> Nothing
         _ -> Nothing
 canonical _ _ _ (TPrim p) = Just (SynthKind (KUnboxed (primRep p)) KPrim)
 canonical _ _ _ (TTm (EMatch _)) = Just (SynthKind (KTy TMatchability) (KTm TyMatch Refl))
@@ -204,9 +209,10 @@ canonical sig _ _ (TCon d) =
 canonical sig entries g (TApp f a) = canonical sig entries g f >>=? \kf -> canonical sig entries g a >>=? appKind a kf
 canonical sig entries g (TArr _ m mp a b) =
     canonical sig entries g m >>=? \case
-        SynthKind (KTy TMatchability) flag -> canonical sig entries g mp >>=? \case
-            SynthKind (KTy TMultiplicity) kmp -> canonical sig entries g a >>=? \ka -> canonical sig entries g b >>=? arrow flag kmp ka
-            _ -> Nothing
+        SynthKind (KTy TMatchability) flag ->
+            canonical sig entries g mp >>=? \case
+                SynthKind (KTy TMultiplicity) kmp -> canonical sig entries g a >>=? \ka -> canonical sig entries g b >>=? arrow flag kmp ka
+                _ -> Nothing
         _ -> Nothing
 canonical sig entries g (TPi tm vis mp a b) =
     canonicalRetained tm vis mp a b >>=? \ok ->
@@ -229,9 +235,10 @@ canonical sig entries g (TCoArrR a b r) =
             canonical sig entries (ECoerR a b : g) r >>=? \kr -> case (ka, kb, kr) of
                 (SynthKind KType da, SynthKind KType db, SynthKind KType dr) -> Just (SynthKind KType (KCoArrR da db dr))
                 _ -> Nothing
-canonical sig entries g (TFam f as) = lookupAt sig f >>=? \(Found decl ld) -> case decl of
-    MkFamilyDecl ks _ _ -> canonicalArgs sig entries g as ks [] >>=? \ka -> Just (SynthKind KType (KFamily ld ka))
-    _ -> Nothing
+canonical sig entries g (TFam f as) =
+    lookupAt sig f >>=? \(Found decl ld) -> case decl of
+        MkFamilyDecl ks _ _ -> canonicalArgs sig entries g as ks [] >>=? \ka -> Just (SynthKind KType (KFamily ld ka))
+        _ -> Nothing
 canonical _ _ _ _ = Nothing
 
 -- | Reflexive kind coercions inspect canonical kind syntax.
@@ -239,9 +246,10 @@ canonicalWfKind :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) 
 canonicalWfKind _ _ _ KType = Just WfKType
 canonicalWfKind _ _ _ (KUnboxed _) = Nothing
 canonicalWfKind _ _ _ (KTy (TPrim _)) = Just WfKPrimIndex
-canonicalWfKind sig entries g (KTy a) = canonical sig entries g a >>=? \case
-    SynthKind KType da -> Just (WfKTy da)
-    _ -> Nothing
+canonicalWfKind sig entries g (KTy a) =
+    canonical sig entries g a >>=? \case
+        SynthKind KType da -> Just (WfKTy da)
+        _ -> Nothing
 canonicalWfKind sig entries g (KFun m k1 k2) =
     canonical sig entries g m >>=? \case
         SynthKind (KTy TMatchability) dm ->
@@ -565,9 +573,10 @@ rightField sig g src dst xs kos es want ws le re ldAlg@(LookupAlg ld alg) lc sa 
                             let sourceArgs :: Maybe (KArgs sig g as ks [])
                                 sourceArgs = case eqTy src dst of
                                     Just Refl -> Just (kindToKArgs src (algDeclParams alg) (Is ks) ld hr le)
-                                    Nothing -> source >>=? \case
-                                        SynthKind KType hl -> Just (kindToKArgs src (algDeclParams alg) (Is ks) ld hl le)
-                                        _ -> Nothing
+                                    Nothing ->
+                                        source >>=? \case
+                                            SynthKind KType hl -> Just (kindToKArgs src (algDeclParams alg) (Is ks) ld hl le)
+                                            _ -> Nothing
                              in rightFieldKind sig g as bs xs kos es want ws ldAlg lc sa sourceArgs (kindToKArgs dst (algDeclParams alg) (Is ks) ld hr re) ok (project (Is slots) (Is as) (Is bs)) >>=? \(FieldKind kw) -> Just (stored sig g want kw)
                         _ -> Nothing
 
@@ -588,8 +597,9 @@ promotedArg sig g (a : _) LHere (KFieldsCons h _) = stored sig g a h
 promotedArg sig g (_ : fs) (LThere l) (KFieldsCons _ hs) = promotedArg sig g fs l hs
 promotedArg _ _ [] l _ = case l of {}
 
--- | Follow a projected local equality to the endpoint kind stored in the checked context.
--- Symmetry changes the selected side. Transitivity skips the other proof.
+{- | Follow a projected local equality to the endpoint kind stored in the checked context.
+Symmetry changes the selected side. Transitivity skips the other proof.
+-}
 localEnd :: foreach (sig :: Sig) (g :: List Entry) -> WfCtx sig g -> foreach (c :: Co) (t :: Ty) -> CoHas sig g c a b -> End a b t -> Maybe (SynthKind sig g t)
 localEnd sig g wg (CoVar _) t (CVar l) LeftEnd = case lookupEntryWf sig g wg l of
     NomEntry ka _ -> Just (stored sig g t ka)
@@ -599,11 +609,13 @@ localEnd sig g wg (CoSym c) t (CSym h) end = localEnd sig g wg c t h (reverseEnd
 localEnd sig g wg (CoTrans c _) t (CTrans h _) LeftEnd = localEnd sig g wg c t h LeftEnd
 localEnd sig g wg (CoTrans _ c) t (CTrans _ h) RightEnd = localEnd sig g wg c t h RightEnd
 localEnd sig g wg (CoNth _ c) _ (CNthCon h le _ l _) LeftEnd = case coEnds sig g c h of
-    Is2 u _ -> localEnd sig g wg c u h LeftEnd >>=? \whole -> case isConSpineVal (tConSpine u) le of
-        Is2 d ts -> case tConSpineSound u le of Refl -> Just (spineArg sig g (TCon d) ts l whole)
+    Is2 u _ ->
+        localEnd sig g wg c u h LeftEnd >>=? \whole -> case isConSpineVal (tConSpine u) le of
+            Is2 d ts -> case tConSpineSound u le of Refl -> Just (spineArg sig g (TCon d) ts l whole)
 localEnd sig g wg (CoNth _ c) _ (CNthCon h _ re _ l) RightEnd = case coEnds sig g c h of
-    Is2 _ u -> localEnd sig g wg c u h RightEnd >>=? \whole -> case isConSpineVal (tConSpine u) re of
-        Is2 d ts -> case tConSpineSound u re of Refl -> Just (spineArg sig g (TCon d) ts l whole)
+    Is2 _ u ->
+        localEnd sig g wg c u h RightEnd >>=? \whole -> case isConSpineVal (tConSpine u) re of
+            Is2 d ts -> case tConSpineSound u re of Refl -> Just (spineArg sig g (TCon d) ts l whole)
 localEnd sig g wg (CoNth _ c) _ (CNthPro h l _) LeftEnd = case coEnds sig g c h of
     Is2 u@(TPro _ _ _ fs) _ -> localEnd sig g wg c u h LeftEnd >>=? \(SynthKind _ (KPro _ _ _ _ hs)) -> Just (promotedArg sig g fs l hs)
 localEnd sig g wg (CoNth _ c) _ (CNthPro h _ l) RightEnd = case coEnds sig g c h of
@@ -691,7 +703,7 @@ kcoEnd sig entries ws g (KCoAllDom rco) (KCAllDom d) RightEnd = repEnd sig entri
 nominalEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (co :: Co) -> CoHas sig g co t u -> End t u out -> Maybe (SynthKind sig g out)
 nominalEnd sig entries ws g (CoCon d cs) (CCon ds _ _) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf LeftEnd
 nominalEnd sig entries ws g (CoCon d cs) (CCon ds _ _) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf RightEnd
-nominalEnd sig entries _ g (CoRefl t) CRefl end = canonical sig entries g t >>=? \k -> Just (choose end k k)
+nominalEnd sig entries _ g (CoRefl t) (CRefl _) end = canonical sig entries g t >>=? \k -> Just (choose end k k)
 nominalEnd sig entries ws g (CoSym c) (CSym d) end = nominalEnd sig entries ws g c d (reverseEnd end)
 nominalEnd sig entries ws g (CoTrans a _) (CTrans da _) LeftEnd = nominalEnd sig entries ws g a da LeftEnd
 nominalEnd sig entries ws g (CoTrans _ b) (CTrans _ db) RightEnd = nominalEnd sig entries ws g b db RightEnd
@@ -709,15 +721,17 @@ nominalEnd sig _ _ g c@(CoApp _ _) d@(CApp _ _ l _) LeftEnd = case coEnds sig g 
 nominalEnd sig _ _ g c@(CoCApp _ _ _) d@(CCApp _ l _) LeftEnd = case coEnds sig g c d of Is2 t _ -> Just (stored sig g t l)
 nominalEnd sig entries ws g (CoMultMul c1 c2) (CMultMul d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind (KTy TMultiplicity) k1 -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
-            SynthKind (KTy TMultiplicity) k2 -> Just (SynthKind (KTy TMultiplicity) (KMultMul k1 k2))
-            _ -> Nothing
+        SynthKind (KTy TMultiplicity) k1 ->
+            nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
+                SynthKind (KTy TMultiplicity) k2 -> Just (SynthKind (KTy TMultiplicity) (KMultMul k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoMultMul c1 c2) (CMultMul d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind (KTy TMultiplicity) k1 -> nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
-            SynthKind (KTy TMultiplicity) k2 -> Just (SynthKind (KTy TMultiplicity) (KMultMul k1 k2))
-            _ -> Nothing
+        SynthKind (KTy TMultiplicity) k1 ->
+            nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
+                SynthKind (KTy TMultiplicity) k2 -> Just (SynthKind (KTy TMultiplicity) (KMultMul k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSelMult c) (CSelMult view _ d) LeftEnd = funMultKind view <$> nominalEnd sig entries ws g c d LeftEnd
 nominalEnd sig entries ws g (CoSelMult c) (CSelMult _ view d) RightEnd = funMultKind view <$> nominalEnd sig entries ws g c d RightEnd
@@ -771,9 +785,10 @@ nominalEnd sig entries ws g (CoDom c) (CDom view _ d) LeftEnd = funDomain view <
 nominalEnd sig entries ws g (CoCod c) (CCod d) LeftEnd = case coEnds sig g c d of
     Is2 (TArr _ _ _ _ b) _ -> arrCodomain b <$> nominalEnd sig entries ws g c d LeftEnd
 nominalEnd sig entries ws g (CoKindDom kco) (CKindDom dk) LeftEnd = case kcoEnds sig g kco dk of
-    Is2 (KTy a) _ -> kcoEnd sig entries ws g kco dk LeftEnd >>=? \case
-        WfKTy ka -> Just (SynthKind KType ka)
-        WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
+    Is2 (KTy a) _ ->
+        kcoEnd sig entries ws g kco dk LeftEnd >>=? \case
+            WfKTy ka -> Just (SynthKind KType ka)
+            WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
 nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) LeftEnd = case rcoEnds sig g c d of
     Is2 (TCoArr t _ _) _ -> repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
 nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) LeftEnd = case rcoEnds sig g c d of
@@ -793,9 +808,10 @@ nominalEnd sig entries ws g (CoDom c) (CDom _ view d) RightEnd = funDomain view 
 nominalEnd sig entries ws g (CoCod c) (CCod d) RightEnd = case coEnds sig g c d of
     Is2 _ (TArr _ _ _ _ b) -> arrCodomain b <$> nominalEnd sig entries ws g c d RightEnd
 nominalEnd sig entries ws g (CoKindDom kco) (CKindDom dk) RightEnd = case kcoEnds sig g kco dk of
-    Is2 _ (KTy a) -> kcoEnd sig entries ws g kco dk RightEnd >>=? \case
-        WfKTy ka -> Just (SynthKind KType ka)
-        WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
+    Is2 _ (KTy a) ->
+        kcoEnd sig entries ws g kco dk RightEnd >>=? \case
+            WfKTy ka -> Just (SynthKind KType ka)
+            WfKPrimIndex -> case a of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
 nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TCoArr t _ _) -> repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
 nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) RightEnd = case rcoEnds sig g c d of
@@ -929,15 +945,17 @@ nominalEnd sig entries ws g (CoSizeUpDom c) (CSizeUpDom d) RightEnd =
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeMax c1 c2) (CSizeMax d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind (KTy TSize) k1 -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
-            SynthKind (KTy TSize) k2 -> Just (SynthKind (KTy TSize) (KSizeMax k1 k2))
-            _ -> Nothing
+        SynthKind (KTy TSize) k1 ->
+            nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
+                SynthKind (KTy TSize) k2 -> Just (SynthKind (KTy TSize) (KSizeMax k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeMax c1 c2) (CSizeMax d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind (KTy TSize) k1 -> nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
-            SynthKind (KTy TSize) k2 -> Just (SynthKind (KTy TSize) (KSizeMax k1 k2))
-            _ -> Nothing
+        SynthKind (KTy TSize) k1 ->
+            nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
+                SynthKind (KTy TSize) k2 -> Just (SynthKind (KTy TSize) (KSizeMax k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeFin c) (CSizeFin d) LeftEnd =
     nominalEnd sig entries ws g c d LeftEnd >>=? \case
@@ -957,13 +975,15 @@ nominalEnd sig entries ws g (CoSizeFinDom c) (CSizeFinDom d) RightEnd =
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeLt s c1 c2) (CSizeLt d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind (KTy TSize) k1 -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \(SynthKind k2j k2) ->
-            eqKind (sizeSortKind s) k2j >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt k1 k2))
+        SynthKind (KTy TSize) k1 ->
+            nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \(SynthKind k2j k2) ->
+                eqKind (sizeSortKind s) k2j >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt k1 k2))
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeLt s c1 c2) (CSizeLt d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind (KTy TSize) k1 -> nominalEnd sig entries ws g c2 d2 RightEnd >>=? \(SynthKind k2j k2) ->
-            eqKind (sizeSortKind s) k2j >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt k1 k2))
+        SynthKind (KTy TSize) k1 ->
+            nominalEnd sig entries ws g c2 d2 RightEnd >>=? \(SynthKind k2j k2) ->
+                eqKind (sizeSortKind s) k2j >>=? \Refl -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeLt k1 k2))
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeLe s c1 c2) (CSizeLe d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \(SynthKind k1j k1) ->
@@ -982,34 +1002,42 @@ nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLtL d) RightEnd =
     nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeLt ki _) -> Just (SynthKind (KTy TSize) ki)
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLtR d) LeftEnd = case coEnds sig g c d of
-    Is2 (TSizeLt s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
-        SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
+    Is2 (TSizeLt s1 _ _) _ ->
+        nominalEnd sig entries ws g c d LeftEnd >>=? \case
+            SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLtR d) RightEnd = case coEnds sig g c d of
-    Is2 _ (TSizeLt s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
-        SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
+    Is2 _ (TSizeLt s2 _ _) ->
+        nominalEnd sig entries ws g c d RightEnd >>=? \case
+            SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLeL d) LeftEnd = case coEnds sig g c d of
-    Is2 (TSizeLe s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
-        SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s1) ki)
+    Is2 (TSizeLe s1 _ _) _ ->
+        nominalEnd sig entries ws g c d LeftEnd >>=? \case
+            SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s1) ki)
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLeL d) RightEnd = case coEnds sig g c d of
-    Is2 _ (TSizeLe s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
-        SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s2) ki)
+    Is2 _ (TSizeLe s2 _ _) ->
+        nominalEnd sig entries ws g c d RightEnd >>=? \case
+            SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s2) ki)
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLeR d) LeftEnd = case coEnds sig g c d of
-    Is2 (TSizeLe s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
-        SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
+    Is2 (TSizeLe s1 _ _) _ ->
+        nominalEnd sig entries ws g c d LeftEnd >>=? \case
+            SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLeR d) RightEnd = case coEnds sig g c d of
-    Is2 _ (TSizeLe s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
-        SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
+    Is2 _ (TSizeLe s2 _ _) ->
+        nominalEnd sig entries ws g c d RightEnd >>=? \case
+            SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
 nominalEnd sig entries ws g (CoSizeSub c1 c2) (CSizeSub d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind KType k1 -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
-            SynthKind KType k2 -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub k1 k2))
-            _ -> Nothing
+        SynthKind KType k1 ->
+            nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
+                SynthKind KType k2 -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSub c1 c2) (CSizeSub d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind KType k1 -> nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
-            SynthKind KType k2 -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub k1 k2))
-            _ -> Nothing
+        SynthKind KType k1 ->
+            nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
+                SynthKind KType k2 -> Just (SynthKind (KUnboxed ZeroBitRep) (KSizeSub k1 k2))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSubL c) (CSizeSubL d) LeftEnd =
     nominalEnd sig entries ws g c d LeftEnd >>=? \case
@@ -1036,32 +1064,38 @@ nominalEnd sig entries ws g (CoDelayed s c1 c2) (CDelayed d1 d2) RightEnd =
                 SynthKind (KFun _ (KTy TSize) KType) k2 -> Just (SynthKind KType (KDelayed k1 k2))
                 _ -> Nothing
 nominalEnd sig entries ws g (CoDelayedSize r) (CDelayedSize d) LeftEnd = case rcoEnds sig g r d of
-    Is2 (TDelayed s1 _ _) _ -> repEnd sig entries ws g r d LeftEnd >>=? \case
-        SynthKind KType (KDelayed ki _) -> Just (SynthKind (sizeSortKind s1) ki)
-        _ -> Nothing
+    Is2 (TDelayed s1 _ _) _ ->
+        repEnd sig entries ws g r d LeftEnd >>=? \case
+            SynthKind KType (KDelayed ki _) -> Just (SynthKind (sizeSortKind s1) ki)
+            _ -> Nothing
 nominalEnd sig entries ws g (CoDelayedSize r) (CDelayedSize d) RightEnd = case rcoEnds sig g r d of
-    Is2 _ (TDelayed s2 _ _) -> repEnd sig entries ws g r d RightEnd >>=? \case
-        SynthKind KType (KDelayed ki _) -> Just (SynthKind (sizeSortKind s2) ki)
-        _ -> Nothing
+    Is2 _ (TDelayed s2 _ _) ->
+        repEnd sig entries ws g r d RightEnd >>=? \case
+            SynthKind KType (KDelayed ki _) -> Just (SynthKind (sizeSortKind s2) ki)
+            _ -> Nothing
 nominalEnd sig entries ws g (CoDelayedFn r) (CDelayedFn d) LeftEnd = case rcoEnds sig g r d of
-    Is2 (TDelayed _ _ f1) _ -> repEnd sig entries ws g r d LeftEnd >>=? \case
-        SynthKind KType (KDelayed _ kf) -> Just (stored sig g f1 kf)
-        _ -> Nothing
+    Is2 (TDelayed _ _ f1) _ ->
+        repEnd sig entries ws g r d LeftEnd >>=? \case
+            SynthKind KType (KDelayed _ kf) -> Just (stored sig g f1 kf)
+            _ -> Nothing
 nominalEnd sig entries ws g (CoDelayedFn r) (CDelayedFn d) RightEnd = case rcoEnds sig g r d of
-    Is2 _ (TDelayed _ _ f2) -> repEnd sig entries ws g r d RightEnd >>=? \case
-        SynthKind KType (KDelayed _ kf) -> Just (stored sig g f2 kf)
-        _ -> Nothing
+    Is2 _ (TDelayed _ _ f2) ->
+        repEnd sig entries ws g r d RightEnd >>=? \case
+            SynthKind KType (KDelayed _ kf) -> Just (stored sig g f2 kf)
+            _ -> Nothing
 nominalEnd sig entries ws g (CoSizeArr c1 c2) (CSizeArr d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind (KUnboxed ZeroBitRep) kp -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
-            SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
-            _ -> Nothing
+        SynthKind (KUnboxed ZeroBitRep) kp ->
+            nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
+                SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeArr c1 c2) (CSizeArr d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind (KUnboxed ZeroBitRep) kp -> nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
-            SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
-            _ -> Nothing
+        SynthKind (KUnboxed ZeroBitRep) kp ->
+            nominalEnd sig entries ws g c2 d2 RightEnd >>=? \case
+                SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
+                _ -> Nothing
         _ -> Nothing
 nominalEnd sig entries ws g (CoSizeArrDom r) (CSizeArrDom d) LeftEnd =
     repEnd sig entries ws g r d LeftEnd >>=? \case
@@ -1085,7 +1119,7 @@ nominalEnd _ _ _ _ _ _ _ = Nothing
 repEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (co :: RCo) -> RCoHas sig g co t u -> End t u out -> Maybe (SynthKind sig g out)
 repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds _ _) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf LeftEnd
 repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds _ _) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf RightEnd
-repEnd sig entries _ g (RCoRefl t) RCRefl end = canonical sig entries g t >>=? \k -> Just (choose end k k)
+repEnd sig entries _ g (RCoRefl t) (RCRefl _) end = canonical sig entries g t >>=? \k -> Just (choose end k k)
 repEnd sig entries ws g (RCoSym c) (RCSym d) end = repEnd sig entries ws g c d (reverseEnd end)
 repEnd sig entries ws g (RCoTrans a _) (RCTrans da _) LeftEnd = repEnd sig entries ws g a da LeftEnd
 repEnd sig entries ws g (RCoTrans _ b) (RCTrans _ db) RightEnd = repEnd sig entries ws g b db RightEnd
@@ -1195,15 +1229,17 @@ repEnd sig entries (Just ws) g c@(RCoField j _ xs kos es operand) h@(RCField d l
                 (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl ok)
 repEnd sig entries ws g (RCoSizeArr c1 r2) (RCSizeArr d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
-        SynthKind (KUnboxed ZeroBitRep) kp -> repEnd sig entries ws g r2 d2 LeftEnd >>=? \case
-            SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
-            _ -> Nothing
+        SynthKind (KUnboxed ZeroBitRep) kp ->
+            repEnd sig entries ws g r2 d2 LeftEnd >>=? \case
+                SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
+                _ -> Nothing
         _ -> Nothing
 repEnd sig entries ws g (RCoSizeArr c1 r2) (RCSizeArr d1 d2) RightEnd =
     nominalEnd sig entries ws g c1 d1 RightEnd >>=? \case
-        SynthKind (KUnboxed ZeroBitRep) kp -> repEnd sig entries ws g r2 d2 RightEnd >>=? \case
-            SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
-            _ -> Nothing
+        SynthKind (KUnboxed ZeroBitRep) kp ->
+            repEnd sig entries ws g r2 d2 RightEnd >>=? \case
+                SynthKind KType kb -> Just (SynthKind KType (KSizeArr kp kb))
+                _ -> Nothing
         _ -> Nothing
 repEnd sig entries ws g (RCoSizeArrCod r) (RCSizeArrCod d) LeftEnd =
     repEnd sig entries ws g r d LeftEnd >>=? \case

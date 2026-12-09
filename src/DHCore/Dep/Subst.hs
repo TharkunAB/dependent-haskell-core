@@ -660,7 +660,7 @@ coSubst ::
     SubstAt sig c g g' k0 e0 h ->
     CoHas sig g co t1 t2 ->
     CoHas sig g' (substCo c (cohEvidence k0 e0) co) (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) t2)
-coSubst _ _ _ _ _ _ (CoRefl _) _ CRefl = CRefl
+coSubst sig c g g' k0 e0 (CoRefl t) sub (CRefl h) = CRefl (kindSubst sig c g g' k0 e0 t sub h)
 coSubst sig c g g' k0 e0 (CoSym co) sub (CSym k) = CSym (coSubst sig c g g' k0 e0 co sub k)
 coSubst sig c g g' k0 e0 (CoTrans co1 co2) sub (CTrans k1 k2) =
     CTrans (coSubst sig c g g' k0 e0 co1 sub k1) (coSubst sig c g g' k0 e0 co2 sub k2)
@@ -753,8 +753,8 @@ coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks d1 d2) = case coEndsArgs s
     Is2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
-              Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
-               Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts1)) (relSub g g' sub) d1) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts2)) (relSub g g' sub) d2)
+                Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
+                    Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts1)) (relSub g g' sub) d1) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts2)) (relSub g g' sub) d2)
 coSubst sig c g g' k0 e0 (CoMultMul c1 c2) sub (CMultMul d1 d2) =
     CMultMul (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
 coSubst sig c g g' k0 e0 (CoSelMult co) sub (CSelMult v1 v2 d) = case coEnds sig g co d of
@@ -1172,7 +1172,7 @@ rcoSubst sig c g g' k0 e0 (RCoReplay _ _ orig cur) sub (RCReplay trk obs dp dq k
              in case substWitnessInst c k0 e0 w b ur of
                     Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
                         Refl -> RCReplay (substKindTRK @c @(cohEvidence k0 e0) trk) (witnessSubst sig c g g' k0 e0 cur schema sub obs) (tySubst sig c g g' k0 e0 orig sub dp) (tySubst sig c g g' k0 e0 cur sub dq) (kindSubst sig c g g' k0 e0 w sub kw) (traceSubst sig c g g' k0 e0 orig sub tr)
-rcoSubst _ _ _ _ _ _ (RCoRefl _) _ RCRefl = RCRefl
+rcoSubst sig c g g' k0 e0 (RCoRefl t) sub (RCRefl h) = RCRefl (kindSubst sig c g g' k0 e0 t sub h)
 rcoSubst sig c g g' k0 e0 (RCoSym r) sub (RCSym d) = RCSym (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
     RCTrans (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)

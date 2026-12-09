@@ -119,7 +119,7 @@ transportFunFlag sig m1 m2 flagCo a b r w e ws df _ (KAll kmf wk1@(WfKFun km1 wk
                             w
                             e
                             ws
-                            (RCSub (CAllD SKFun CRefl kmf kmf dkco wk1 wk2 kb1 kb1 CRefl))
+                            (RCSub (CAllD SKFun (CRefl kmf) kmf kmf dkco wk1 wk2 kb1 kb1 (CRefl kb1)))
                             kh
                             kw
                             de
@@ -193,7 +193,7 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kb1 k
                 ( RCCon
                     rs
                     lf
-                    (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep RCRefl RCoArgsNil))
+                    (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep (RCRefl (KVarT EHere)) RCoArgsNil))
                     kb1
                     kb2
                 )

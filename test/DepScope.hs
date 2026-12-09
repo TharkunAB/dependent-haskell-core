@@ -4,6 +4,7 @@
 module DepScope (scopeTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Stepped (..), Synth (..), apartDec, checkRCoClosed, coSynth, rcoSynth, stepOf, stepOfIn, stepPure, synth)
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (derivSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Reduce as I
@@ -120,8 +121,8 @@ scopeTests =
            , ("contextual literal default unwraps a well-typed observed cast", checkedStep (R.ECaseLit (R.ECastR literal repInt) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
            , ("contextual literal default rejects a bogus cast on a literal", checkedStuck (R.ECaseLit (R.ECastR literal rep) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
            , ("contextual nominal constructor push transports all slot roles", checkedStepIn sigTelescope [] True (R.ECast telescope targetNom))
-           , ("contextual representational constructor push transports all slot roles", checkedStep (R.ECastR telescope (R.RCoSub targetNom)))
-           , ("contextual nominal cast retains an opaque constructor target", checkedStep (R.ECast telescope (R.CoRefl (R.TFam Zero []))))
+           , ("contextual representational constructor push transports all slot roles", checkedStepIn sigTelescope [] True (R.ECastR telescope (R.RCoSub targetNom)))
+           , ("contextual nominal cast retains an opaque constructor target", checkedStepIn sigOpaque [] True (R.ECast telescope (R.CoRefl (R.TFam (Succ Zero) []))))
            , ("contextual cast retains distinct constructor heads", checkedStuck (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))))
            , ("contextual nominal cast merges a distinct-head representational value", checkedStep (R.ECast (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))) refl))
            , ("contextual nominal cast merges an opaque-head representational value", checkedStep (R.ECast (R.ECastR telescope (R.RCoRefl (R.TFam Zero []))) refl))
@@ -215,6 +216,7 @@ scopeTests =
                 ]
             ]
         ]
+    sigOpaque = sigTelescope ++ [MkFamilyDecl [] ClosedEquations []]
     observedSchema = schema (R.KTy R.TMatchability)
     terminal = R.EPack observedSchema (R.TTm flag) flag
     pending = R.EPack observedSchema (R.TTm flag) lazyFlag

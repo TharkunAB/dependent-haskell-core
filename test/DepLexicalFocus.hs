@@ -82,7 +82,7 @@ scopeM =
             LetIndexMany
         )
         ( TyCaseMatch
-            (TyCast (TyCastR (TyVar EHere) RCRefl KMatchability) CRefl KMatchability)
+            (TyCast (TyCastR (TyVar EHere) (RCRefl KMatchability) KMatchability) (CRefl KMatchability) KMatchability)
             (LiftedResult KMatchability)
             (TyVar EHere)
             TyMatch
@@ -159,7 +159,7 @@ scopeW =
                 LHere
                 KArgsNil
                 ( SlotsPrim
-                    (TyCastRPrim (TyLit :: HasType SigWordPair [ETerm ThunkW, EType KType] Lit0 WTy) RCRefl)
+                    (TyCastRPrim (TyLit :: HasType SigWordPair [ETerm ThunkW, EType KType] Lit0 WTy) (RCRefl KPrim))
                     (SlotsPrim (TyApp (TyVar EHere) TyMatch) SlotsNil)
                 )
             )
@@ -242,7 +242,7 @@ type BodyB = ECaseR TMultMany IxB ScrutB (CoRefl IxB) TMatchability [ECoLam IxB 
 scopeB :: Scope SigBit [] ProdB BodyB TMatchability
 scopeB =
     let kBit = KCon LHere
-        dScrut = TyCast (TyVar EHere) CRefl kBit
+        dScrut = TyCast (TyVar EHere) (CRefl kBit) kBit
      in Scope
             (Is KType)
             (Is (TCon Zero))
@@ -258,7 +258,7 @@ scopeB =
                 KMultMany
                 dScrut
                 (KTm dScrut Refl)
-                CRefl
+                (CRefl (KTm dScrut Refl))
                 (lookupAlgInd LHere)
                 KArgsNil
                 KMatchability
@@ -401,7 +401,7 @@ nestedOpenBody =
             TyLet
                 KMultMany
                 KMatchability
-                (TyCast TyMatch CRefl KMatchability)
+                (TyCast TyMatch (CRefl KMatchability) KMatchability)
                 (TyVar EHere)
                 fTyTMatchability
                 LetIndexMany

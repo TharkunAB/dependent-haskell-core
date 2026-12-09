@@ -634,7 +634,7 @@ depDerivRCoPiD ::
         (TPi ModeP Specified TMultMany (TCon Zero) (TCon (Succ Zero)))
         (TPi ModeP Inferred TMultMany (TCon Zero) (TCon Zero))
 depDerivRCoPiD =
-    RCPiD Refl CRefl KMultMany KMultMany CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
+    RCPiD Refl (CRefl KMultMany) KMultMany KMultMany (CRefl (KCon LHere)) (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
 
 -- | Lift @Age ~R Nat@ under the witness binder of an explicit existential.
 depDerivRCoExists ::
@@ -658,7 +658,7 @@ depDerivCoPiDom ::
         (CoPiDom (CoPiD ModeP Specified Inferred (CoRefl TMultMany) (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
         (TCon Zero)
         (TCon Zero)
-depDerivCoPiDom = CPiDom (CPiD SpecifiedInferred CRefl KMultMany KMultMany CRefl (KCon LHere) (KCon LHere) (KCon LHere) (KCon LHere) CRefl)
+depDerivCoPiDom = CPiDom (CPiD SpecifiedInferred (CRefl KMultMany) KMultMany KMultMany (CRefl (KCon LHere)) (KCon LHere) (KCon LHere) (KCon LHere) (KCon LHere) (CRefl (KCon LHere)))
 
 -- | Heterogeneous nominal coherence coercion 'CoGRefl' checked at compile time.
 depDerivCoGRefl ::
@@ -668,7 +668,7 @@ depDerivCoGRefl ::
         (CoGRefl (TPro Zero Zero [] []) (CoRefl (TCon Zero)))
         (TPro Zero Zero [] [])
         (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
-depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) CRefl (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) CRefl (KCon LHere)) Refl)
+depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CRefl (KCon LHere)) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CRefl (KCon LHere)) (KCon LHere)) Refl)
 
 {- | A signature with @Nat@ (0), @Tag (n :: Nat) = MkTag Nat@ (1), and
 @TmBox (n :: Nat) = MkTmBox (Tag ((\x -> x) n))@ (2), containing a 'TTm'
@@ -956,7 +956,7 @@ depTeleInstCo =
         [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
         [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
         (TVar (Succ (Succ Zero)))
-        CRefl
+        (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
         ( TCVAll
             (CVar EHere)
             (KCon LHere)
@@ -965,7 +965,7 @@ depTeleInstCo =
                 (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
                 (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
                 (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
-                (TCVCoer CRefl CRefl TCVNil)
+                (TCVCoer (CRefl (KCon LHere)) (CRefl KMatchability) TCVNil)
             )
         )
 
@@ -1003,7 +1003,7 @@ depLiftCo =
             (fTyTTm (fEEMatch Unmatchable))
             WfKType
             fKKType
-            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
+            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         )
 
 -- | Compile-time check of the surface bridge forward erasure theorem.
@@ -1046,7 +1046,7 @@ depTeleVecCev =
         []
         [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
         [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
-        (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer CRefl TVNil)))
+        (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer (CRefl KMatchability) TVNil)))
 
 -- | Compile-time check of C.31 unified telescope application on a mixed two-binder spine.
 depExprTeleApp ::
@@ -1107,7 +1107,7 @@ depVecSubstType =
         ( VSCons
             (Is (EType KType))
             (HitType (Is TMatchability) KMatchability)
-            (VSCons (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) CRefl) VSNil)
+            (VSCons (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability)) VSNil)
         )
         (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))
 
@@ -1372,7 +1372,7 @@ depDerivKCApp ::
         [EType (KCoFun (TCon Zero) (TCon Zero) KType)]
         (TCApp (TVar Zero) (CoRefl (TCon Zero)))
         KType
-depDerivKCApp = KCApp (KVarT EHere) CRefl TRKType
+depDerivKCApp = KCApp (KVarT EHere) (CRefl (KCon LHere)) TRKType
 
 -- | Regularity 'cappKindWf' on a dependent 'KCoFun' whose result kind mentions @CoVar Zero@ inside 'TCApp' (Pico Lemma C.43).
 depDerivCappKindWf ::
@@ -1403,7 +1403,7 @@ depDerivCappKindWf =
             )
             TRKFun
         )
-        CRefl
+        (CRefl (KCon LHere))
 
 -- | Congruence of coercion application 'CCApp' equating distinct coercion arguments (Pico @Co_CApp@).
 depDerivCoCApp ::
@@ -1415,9 +1415,9 @@ depDerivCoCApp ::
         (TCApp (TVar Zero) (CoSym (CoRefl (TCon Zero))))
 depDerivCoCApp =
     CCApp
-        CRefl
-        (KCApp (KVarT EHere) CRefl TRKType)
-        (KCApp (KVarT EHere) (CSym CRefl) TRKType)
+        (CRefl (KVarT EHere))
+        (KCApp (KVarT EHere) (CRefl (KCon LHere)) TRKType)
+        (KCApp (KVarT EHere) (CSym (CRefl (KCon LHere))) TRKType)
 
 -- | Coercion arrow congruence 'CCoArr' with an almost-devoid body mentioning @CoVar Zero@ inside a type argument (Pico @Co_PiCo@).
 depDerivCoCoArr ::
@@ -1442,9 +1442,9 @@ depDerivCoCoArr =
         (KCon LHere)
         (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
         (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType)
-        CRefl
-        CRefl
-        CRefl
+        (CRefl (KCon LHere))
+        (CRefl (KCon LHere))
+        (CRefl (KCApp (KVarT (EThere EHere)) (CVar EHere) TRKType))
         DCRefl
 
 -- | Preservation for 'SPushRTAppArr' at 'SHKCoFun' (type-level push across a 'KCoFun' binder).
@@ -1475,12 +1475,12 @@ depPreservePushCoFun =
         ( TyTApp
             ( TyCastR
                 (TyTLam depDerivWfKCoFun (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil))
-                RCRefl
+                (RCRefl (KAll (KTm TyMatch Refl) (WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType) (KCon LHere)))
                 (KAll (KTm TyMatch Refl) depDerivWfKCoFun (KCon LHere))
             )
             (KVarT EHere)
         )
-        (SPushRTAppArr SHKCoFun RCRefl)
+        (SPushRTAppArr SHKCoFun (RCRefl (KAll (KTm TyMatch Refl) (WfKCoFun (KCon LHere) (KCon LHere) WfKType TRKType) (KCon LHere))))
 
 -- | Nested same-datatype representational casts fuse via 'SCastRTrans' before 'SPushRCon'.
 depStepCastRTransCon ::
@@ -1625,7 +1625,7 @@ depDerivHetKCoFun = WfKCoFun (KCon LHere) (KPro (lookupAlgInd LHere) KArgsNil LH
 
 -- | Kind coercion 'KCoTy' projected back to a nominal coercion via 'CoKindDom'.
 depDerivKCoTyKindDom :: CoHas AgeSig [] (CoKindDom (KCoTy (CoRefl (TCon Zero)))) (TCon Zero) (TCon Zero)
-depDerivKCoTyKindDom = CKindDom (KCTy (WfKTy (KCon LHere)) (WfKTy (KCon LHere)) CRefl)
+depDerivKCoTyKindDom = CKindDom (KCTy (WfKTy (KCon LHere)) (WfKTy (KCon LHere)) (CRefl (KCon LHere)))
 
 -- | Coercion-abstraction kind congruence 'KCCoFun' with 'DevoidKCo'.
 depDerivKCoCoFun ::
@@ -1645,8 +1645,8 @@ depDerivKCoCoFun =
         WfKType
         TRKType
         TRKType
-        CRefl
-        CRefl
+        (CRefl (KCon LHere))
+        (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
         (KCRefl WfKType)
         DKCRefl
 
@@ -1661,7 +1661,7 @@ depDerivCoAllD ::
 depDerivCoAllD =
     CAllD
         SKTy
-        CRefl
+        (CRefl (KTm TyMatch Refl))
         (KTm TyMatch Refl)
         (KTm TyMatch Refl)
         (KCRefl (WfKTy (KCon LHere)))
@@ -1669,7 +1669,7 @@ depDerivCoAllD =
         (WfKTy (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        CRefl
+        (CRefl (KCon LHere))
 
 -- | Unified representational 'RCoAllD' over a newtype body coercion.
 depDerivRCoAllD ::
@@ -1682,7 +1682,7 @@ depDerivRCoAllD ::
 depDerivRCoAllD =
     RCAllD
         SKType
-        CRefl
+        (CRefl (KTm TyMatch Refl))
         (KTm TyMatch Refl)
         (KTm TyMatch Refl)
         (KCRefl WfKType)
@@ -1703,10 +1703,10 @@ depDerivCoLam ::
 depDerivCoLam =
     CLam
         KMultMany
-        CRefl
+        (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        CRefl
+        (CRefl (KVarO EHere))
         (TyVar EHere)
         (fTyTCon Zero)
         (TyVar EHere)
@@ -1724,10 +1724,10 @@ depDerivCoLamR =
     CLamR
         SpecifiedInferred
         KMultMany
-        CRefl
+        (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        CRefl
+        (CRefl (KVarR EHere))
         (KCon LHere)
         (TyVarR EHere)
         (KCon LHere)
@@ -1747,7 +1747,7 @@ depDerivCoTLam =
         (KCRefl WfKType)
         WfKType
         WfKType
-        CRefl
+        (CRefl (KTm TyMatch Refl))
         KMatchability
         TyMatch
         KMatchability
@@ -1767,9 +1767,9 @@ depDerivCoCoLam =
         (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
         (KCon LHere)
         (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
-        CRefl
-        CRefl
-        CRefl
+        (CRefl (KCon LHere))
+        (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
+        (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
         DCRefl
         (KCon LHere)
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
@@ -1786,10 +1786,10 @@ depDerivCoFix ::
         (TTm (EFix (TCon Zero) (adjustFixBody (CoRefl (TCon Zero)) (EVar Zero))))
 depDerivCoFix =
     CFix
-        CRefl
+        (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        CRefl
+        (CRefl (KVarO EHere))
         (TyVar EHere)
         (TyVar EHere)
 
@@ -1804,13 +1804,13 @@ depDerivCoLet ::
 depDerivCoLet =
     CLet
         KMultMany
-        CRefl
+        (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
-        CRefl
+        (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
         (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
-        CRefl
+        (CRefl (KVarO EHere))
         (TyVar EHere)
         (fTyTCon Zero)
         LetIndexMany
@@ -1828,7 +1828,7 @@ depDerivCoAbsurd ::
         (TTm (EAbsurd (TCon Zero) (CoVar Zero)))
 depDerivCoAbsurd =
     CAbsurd
-        CRefl
+        (CRefl (KCon LHere))
         (KCon LHere)
         (KCon LHere)
         (CVar EHere)
@@ -2305,7 +2305,7 @@ depDerivCoSelMult =
     CSelMult
         OrdinaryFun
         OrdinaryFun
-        (CArr (KTm TyMatch Refl) CRefl CRefl CRefl)
+        (CArr (KTm TyMatch Refl) (CRefl KMultOne) (CRefl (KCon LHere)) (CRefl (KCon LHere)))
 
 -- | Slice 9f Phase 1: equational representational multiplicity projection 'CSelMultR'.
 depDerivCoSelMultR ::
@@ -2331,7 +2331,7 @@ depDerivCoMultMul ::
         (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany))
         (TMultMul TMultOne TMultMany)
         (TMultMul TMultOne TMultMany)
-depDerivCoMultMul = CMultMul CRefl CRefl
+depDerivCoMultMul = CMultMul (CRefl KMultOne) (CRefl KMultMany)
 
 -- | Slice 9f Phase 1: syntactic bridge round-trip law 'tyToMultMultToTy'.
 depTyToMultMultToTy :: foreach (m :: Mult) -> tyToMult (multToTy m) :~: Just m

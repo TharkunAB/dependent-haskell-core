@@ -217,7 +217,7 @@ rxKCo r (KCAllDom d) = KCAllDom (rxRCo r d)
 
 -- | Coercions in a relaxed context.
 rxCo :: Relax g g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
-rxCo _ CRefl = CRefl
+rxCo r (CRefl h) = CRefl (rxKind r h)
 rxCo r (CSym c) = CSym (rxCo r c)
 rxCo r (CTrans c1 c2) = CTrans (rxCo r c1) (rxCo r c2)
 rxCo r (CVar l) = case lookupRelax r l of
@@ -327,7 +327,7 @@ rxCoArgs r (CoArgsCons c cs) = CoArgsCons (rxCo r c) (rxCoArgs r cs)
 
 -- | Representational coercions in a relaxed context.
 rxRCo :: Relax g g' -> RCoHas sig g rco t1 t2 -> RCoHas sig g' rco t1 t2
-rxRCo _ RCRefl = RCRefl
+rxRCo r (RCRefl h) = RCRefl (rxKind r h)
 rxRCo r (RCSym d) = RCSym (rxRCo r d)
 rxRCo r (RCTrans d1 d2) = RCTrans (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCSub d) = RCSub (rxCo r d)

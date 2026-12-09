@@ -1037,7 +1037,13 @@ reflectJudgeRule _ _ _ JCRefl _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV4 FCoHas (RVCoHas x0 (CoRefl x1) x1 x1 s0 (supCoRefl s1) s1 s1 (CRefl)))
+                    case popKind cur2 of
+                        PopKindPi res -> res
+                        PopKindOk x2 _ s2 _ cur3 ->
+                            case popHasKind x0 x1 x2 Refl cur3 of
+                                PopPremPi res -> res
+                                PopPremOk _ _ p0 cur4 ->
+                                    finishCursor NPApp Refl cur4 (RV4 FCoHas (RVCoHas x0 (CoRefl x1) x1 x1 s0 (supCoRefl s1) s1 s1 (CRefl p0)))
 reflectJudgeRule _ _ _ JCSym _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1309,7 +1315,7 @@ reflectJudgeRule _ _ _ JCArr _ _ _ cur0 =
                                                                                     case popCoHas x0 x3 x6 x7 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            finishCursor NPApp Refl cur11 (RV4 FCoHas (RVCoHas x0 (CoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 CRefl p1 p2)))
+                                                                                            finishCursor NPApp Refl cur11 (RV4 FCoHas (RVCoHas x0 (CoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (CArr p0 (CRefl KMultMany) p1 p2)))
 reflectJudgeRule _ _ _ JCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1346,7 +1352,13 @@ reflectJudgeRule _ _ _ JRCRefl _ _ _ cur0 =
             case popTy cur1 of
                 PopTyPi res -> res
                 PopTyOk x1 _ s1 _ cur2 ->
-                    finishCursor NPApp Refl cur2 (RV4 FRCoHas (RVRCoHas x0 (RCoRefl x1) x1 x1 s0 (supRCoRefl s1) s1 s1 (RCRefl)))
+                    case popKind cur2 of
+                        PopKindPi res -> res
+                        PopKindOk x2 _ s2 _ cur3 ->
+                            case popHasKind x0 x1 x2 Refl cur3 of
+                                PopPremPi res -> res
+                                PopPremOk _ _ p0 cur4 ->
+                                    finishCursor NPApp Refl cur4 (RV4 FRCoHas (RVRCoHas x0 (RCoRefl x1) x1 x1 s0 (supRCoRefl s1) s1 s1 (RCRefl p0)))
 reflectJudgeRule _ _ _ JRCVar _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1513,7 +1525,7 @@ reflectJudgeRule _ _ _ JRCArr _ _ _ cur0 =
                                                                                     case popRCoHas x0 x3 x6 x7 Refl cur10 of
                                                                                         PopPremPi res -> res
                                                                                         PopPremOk _ _ p2 cur11 ->
-                                                                                            finishCursor NPApp Refl cur11 (RV4 FRCoHas (RVRCoHas x0 (RCoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 CRefl p1 p2)))
+                                                                                            finishCursor NPApp Refl cur11 (RV4 FRCoHas (RVRCoHas x0 (RCoArr ModeP x1 (CoRefl TMultMany) x2 x3) (TArr ModeP x1 TMultMany x4 x6) (TArr ModeP x1 TMultMany x5 x7) s0 (supRCoArr s1 s2 s3) (supTArr s1 s4 s6) (supTArr s1 s5 s7) (RCArr p0 (CRefl KMultMany) p1 p2)))
 reflectJudgeRule _ _ _ JRCAll _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res

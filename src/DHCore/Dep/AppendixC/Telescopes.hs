@@ -799,11 +799,11 @@ teleCoVecRefl ds vs ok = case ok of
     TVAll ht rest -> case ds of
         TeleAll _ _ _ : ds' -> case vs of
             TVTy t : vs' -> case reflTeleCoArgsSubst Zero (typeRepl t) ds' vs' of
-                Refl -> TCVAll CRefl ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
+                Refl -> TCVAll (CRefl ht) ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
     TVPi ht rest -> case ds of
         TelePi _ _ _ _ : ds' -> case vs of
             TVTy t : vs' -> case reflTeleCoArgsSubst Zero (typeRepl t) ds' vs' of
-                Refl -> TCVPi CRefl ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
+                Refl -> TCVPi (CRefl ht) ht ht (teleCoVecRefl (substTele Zero (typeRepl t) ds') vs' rest)
     TVCoer hc rest -> case ds of
         TeleCo _ _ : ds' -> case vs of
             TVCo co : vs' -> case reflTeleCoArgsSubst Zero (coerRepl co) ds' vs' of

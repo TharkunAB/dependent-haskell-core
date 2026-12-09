@@ -2875,7 +2875,7 @@ slice9bItem4RCoTests =
         )
     , RCoTest
         "CoLamR ModeP Required with dependent body type Tag (TVar 0)"
-        (RCoSub (CoLamR ModeP Required Required TMultMany (CoRefl natTy) (CoRefl (TTm (mkTag (TVar n0) trueE)))))
+        (RCoSub (CoLamR ModeP Required Required TMultMany (CoRefl natTy) (CoRefl (reflect (mkTag (TVar n0) trueE)))))
         ( Just
             ( TTm (ELamR ModeP Required TMultMany natTy (mkTag (TVar n0) trueE))
             , TTm (ELamR ModeP Required TMultMany natTy (adjustLamBody (CoRefl natTy) (mkTag (TVar n0) trueE)))

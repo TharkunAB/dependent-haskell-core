@@ -205,7 +205,7 @@ kcoUnique (KCAllDom d1) (KCAllDom d2) = case rcoUnique d1 d2 of
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUnique :: CoHas sig g co t1 t2 -> CoHas sig g co u1 u2 -> Eq2 t1 u1 t2 u2
-coUnique CRefl CRefl = Eq2 Refl Refl
+coUnique (CRefl _) (CRefl _) = Eq2 Refl Refl
 coUnique (CSym d1) (CSym d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CTrans a1 b1) (CTrans a2 b2) = case coUnique a1 a2 of
@@ -413,7 +413,7 @@ coArgsUnique (CoArgsCons c1 r1) (CoArgsCons c2 r2) = case coUnique c1 c2 of
 
 -- | Representational coercion endpoints are unique in every context @g@.
 rcoUnique :: RCoHas sig g rco t1 t2 -> RCoHas sig g rco u1 u2 -> Eq2 t1 u1 t2 u2
-rcoUnique RCRefl RCRefl = Eq2 Refl Refl
+rcoUnique (RCRefl _) (RCRefl _) = Eq2 Refl Refl
 rcoUnique (RCVar l1) (RCVar l2) = case lookupEntryUnique l1 l2 of
     Refl -> Eq2 Refl Refl
 rcoUnique (RCCoArrRR d1) (RCCoArrRR d2) = case rcoUnique d1 d2 of

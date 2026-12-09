@@ -1917,7 +1917,7 @@ completeNDevoid ::
     AllAlmostDevoid g co ->
     CoHas sig g co t1 t2 ->
     JoinNom sig (eraseTy t1) (eraseTy t2)
-completeNDevoid _ _ _ (CoRefl _) _ _ _ CRefl = joinNomRefl
+completeNDevoid _ _ _ (CoRefl _) _ _ _ (CRefl _) = joinNomRefl
 completeNDevoid sig rt g (CoSym co) ws lr (DCSym ad) (CSym c) = joinNomSym (completeNDevoid sig rt g co ws lr ad c)
 completeNDevoid sig rt g (CoTrans c1 c2) ws lr (DCTrans ad1 ad2) (CTrans d1 d2) = case coEnds sig g c1 d1 of
     Is2 _ m -> joinNomTrans sig (eraseTy m) (completeNDevoid sig rt g c1 ws lr ad1 d1) (completeNDevoid sig rt g c2 ws lr ad2 d2)
@@ -2752,7 +2752,7 @@ completeRDevoid sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) 
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeRDevoid sig rt g co ws lr ad dc)
             marker = RCoPackPush (TAll ModeP (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll ModeP (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
          in instantiatedPayload sig rt b1 b2 w (adjustPackWitness k2 w marker) agreement (erasedPackWitness k2 w marker)
-completeRDevoid _ _ _ (RCoRefl _) _ _ _ RCRefl = joinRepRefl
+completeRDevoid _ _ _ (RCoRefl _) _ _ _ (RCRefl _) = joinRepRefl
 completeRDevoid sig rt g (RCoSym rco) ws lr (DRCSym ad) (RCSym c) = joinRepSym (completeRDevoid sig rt g rco ws lr ad c)
 completeRDevoid sig rt g (RCoTrans r1 r2) ws lr@(MkLeastRoles rsig _) (DRCTrans ad1 ad2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
     Is2 _ m -> joinRepTrans sig rt rsig (eraseTy m) (completeRDevoid sig rt g r1 ws lr ad1 d1) (completeRDevoid sig rt g r2 ws lr ad2 d2)

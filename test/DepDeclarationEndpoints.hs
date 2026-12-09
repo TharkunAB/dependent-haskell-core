@@ -1,6 +1,7 @@
--- | Signature validation must follow the actual endpoint selected by its coercion.
--- Every coercion here is well kinded, because the constructor rules kind both endpoints.
--- A cyclic variant is also rejected when its endpoint kinds disagree.
+{- | Signature validation must follow the actual endpoint selected by its coercion.
+Every coercion here is well kinded, because the constructor rules kind both endpoints.
+A cyclic variant is also rejected when its endpoint kinds disagree.
+-}
 module DepDeclarationEndpoints (declarationEndpointTests) where
 
 import DHCore.Dep.Check (checkClosed, wfSig)
@@ -37,10 +38,11 @@ projected select parent cyclic = [family [] rhs, MkDecl [KTy domain] [], parent]
     rhs = con tag [TTm (ECast (fixAt f) (select selected))]
     domain = if cyclic then rhs else f
 
--- | A promoted constructor with a second field of the family type. The selected
--- field holds a value of type @Matchability@. The sibling field holds a cast
--- term that uses the family axiom, and it has the family type only when the
--- axiom is used as a round trip.
+{- | A promoted constructor with a second field of the family type. The selected
+field holds a value of type @Matchability@. The sibling field holds a cast
+term that uses the family axiom, and it has the family type only when the
+axiom is used as a round trip.
+-}
 promotedField :: Bool -> [Decl]
 promotedField cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], promoted, MkDecl [KType, KTy TMatchability] []]
   where
@@ -53,11 +55,12 @@ promotedField cyclic = [family [] rhs, MkDecl [KTy TMatchability] [], promoted, 
     keep = CoNth Zero (CoCon (Succ box) [CoRefl TMatchability, field])
     rhs = con tag [TTm (ECast (EMatch Matchable) keep)]
 
--- | The projected application checks the variable head. The constructor head is rigid.
--- The host datatype keeps both operands of its coercion well kinded: the first
--- operand has kind @Type@ and the second has the kind of the selected part.
--- The term inside the application sits outside the selected part, so the
--- derivation of the projection does not need itself.
+{- | The projected application checks the variable head. The constructor head is rigid.
+The host datatype keeps both operands of its coercion well kinded: the first
+operand has kind @Type@ and the second has the kind of the selected part.
+The term inside the application sits outside the selected part, so the
+derivation of the projection does not need itself.
+-}
 projectArgument :: Bool -> [Decl]
 projectArgument cyclic = [family [fn] rhs, MkDecl [KTy TMatchability, KType] [], MkDecl [KType, KType] []]
   where
@@ -142,7 +145,7 @@ declarationEndpointTests =
             , ("signature formation rejects the cyclic " ++ name, not (formed (sg True)))
             ]
      in concatMap group cases
-            ++ [ ("signature specializes " ++ show n ++ " parameters with " ++ show k ++ " rigid arguments", formed (specialized n k))
+            ++ [ ("signature rejects the self-dependent specialization of " ++ show n ++ " parameters with " ++ show k ++ " rigid arguments", not (formed (specialized n k)))
                | (n, k) <- [(1, 0), (1, 3), (1, 9), (2, 0), (3, 0), (4, 0)]
                ]
             ++ [ ("closed checking validates a family argument containing a let", closedArgument id (TTm (ELet TMultMany TMatchability (EMatch Matchable) (EVar Zero))))

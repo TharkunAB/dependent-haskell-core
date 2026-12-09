@@ -458,7 +458,7 @@ testRetainedCaseRNorm = case buildLogicalTestSig of
                         KMultMany
                         (LTyVarR EHere kNat)
                         (KVarR EHere)
-                        CRefl
+                        (CRefl (KVarR EHere))
                         lNat
                         LKArgsNil
                         kBool
@@ -522,7 +522,7 @@ testGadtHeadVec = case buildLogicalTestSig of
             kProS1 :: HasKind LogicalTestSig g (ProS ProZ) (KTy NatTy)
             kProS1 = KPro (lookupAlgInd lNat) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons kProZ KFieldsNil)
             dVNil :: LogicalHasType LogicalTestSig [] L0 (ECon (Succ (Succ (Succ Zero))) Zero [BoolTy, ProZ] [TagCo] [] [RANom (CoRefl ProZ)] []) (tConApp (Succ (Succ (Succ Zero))) [BoolTy, ProZ])
-            dVNil = LTyCon lVec LHere (LKArgsType kBool (LKArgsIdx kProZ LKArgsNil)) (LSlotsEq CRefl LSlotsNil)
+            dVNil = LTyCon lVec LHere (LKArgsType kBool (LKArgsIdx kProZ LKArgsNil)) (LSlotsEq (CRefl kProZ) LSlotsNil)
             dVCons ::
                 LogicalHasType
                     LogicalTestSig
@@ -546,7 +546,7 @@ testGadtHeadVec = case buildLogicalTestSig of
                     ( LSlotsExIdx
                         kProZ
                         ( LSlotsEq
-                            CRefl
+                            (CRefl kProS1)
                             (LSlotsField (LTyCon lBool LHere LKArgsNil LSlotsNil) (LSlotsField dVNil LSlotsNil))
                         )
                     )

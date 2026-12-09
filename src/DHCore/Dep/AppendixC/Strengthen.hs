@@ -1189,7 +1189,8 @@ coStrengthenShift ::
     Insert c en g g' ->
     CoHas sig g' (shiftCo c co) t1' t2' ->
     StrengthenCo sig c g co t1' t2'
-coStrengthenShift _ _ _ (CoRefl t) _ CRefl = StrengthenCo (Is t) (Is t) Refl Refl CRefl
+coStrengthenShift sig c g (CoRefl t) ins (CRefl h) = case kindStrengthenShift sig c g t ins h of
+    StrengthenKind _ _ h0 -> StrengthenCo (Is t) (Is t) Refl Refl (CRefl h0)
 coStrengthenShift sig c g (CoSym co) ins (CSym d) = case coStrengthenShift sig c g co ins d of
     StrengthenCo t1 t2 Refl Refl d0 -> StrengthenCo t2 t1 Refl Refl (CSym d0)
 coStrengthenShift sig c g (CoTrans c1 c2) ins (CTrans d1 d2) =
@@ -1408,9 +1409,9 @@ coStrengthenShift sig c g (CoStep e e') ins (CStep st de' de) =
         StrengthenTy (Is a0') eq' de0' -> case tyStrengthenShift sig c (relCtx g) e (insertRel g ins) de of
             StrengthenTy (Is a0) eq de0 -> case eq' of
                 Refl -> case eq of
-                  Refl -> case shiftTyInj c a0' a0 Refl of
-                    Refl -> case shiftReflect c e' of
-                      Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c (relCtx g) e e' (insertRel g ins) st) de0' de0)
+                    Refl -> case shiftTyInj c a0' a0 Refl of
+                        Refl -> case shiftReflect c e' of
+                            Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c (relCtx g) e e' (insertRel g ins) st) de0' de0)
 coStrengthenShift sig c g (CoNth _ co) ins (CNthCon d eq1 eq2 l1 l2) =
     case coStrengthenShift sig c g co ins d of
         StrengthenCo (Is u1) (Is u2) Refl Refl d0 ->
@@ -1549,10 +1550,10 @@ coStrengthenShift sig c g (CoCall f kos) ins (CCall ks d1 d2) =
             case shiftCall c f ts1 of
                 Refl -> case shiftCall c f ts2 of
                     Refl -> case shiftCallE c f ts1 of
-                     Refl -> case shiftCallE c f ts2 of
-                      Refl -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1 of
-                        StrengthenTy _ _ d10 -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2 of
-                            StrengthenTy _ _ d20 -> StrengthenCo (Is (reflect (applyArgs f (unreflects ts1)))) (Is (reflect (applyArgs f (unreflects ts2)))) Refl Refl (CCall ks0 d10 d20)
+                        Refl -> case shiftCallE c f ts2 of
+                            Refl -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1 of
+                                StrengthenTy _ _ d10 -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2 of
+                                    StrengthenTy _ _ d20 -> StrengthenCo (Is (reflect (applyArgs f (unreflects ts1)))) (Is (reflect (applyArgs f (unreflects ts2)))) Refl Refl (CCall ks0 d10 d20)
 coStrengthenShift sig c g (CoMultMul c1 c2) ins (CMultMul d1 d2) =
     case coStrengthenShift sig c g c1 ins d1 of
         StrengthenCo (Is p1) (Is p2) Refl Refl d10 ->
@@ -2317,7 +2318,8 @@ rcoStrengthenShift sig c g (RCoReplay u1 u2 orig cur) ins (RCReplay trk obs dp d
                                                                 Refl
                                                                 Refl
                                                                 (RCReplay (typeRetKindUnshift c k trk) obs0 dp0 dq0 kw0 (stepsToStrengthenShiftEq sig c g orig cur ins tr))
-rcoStrengthenShift _ _ _ (RCoRefl t) _ RCRefl = StrengthenRCo (Is t) (Is t) Refl Refl RCRefl
+rcoStrengthenShift sig c g (RCoRefl t) ins (RCRefl h) = case kindStrengthenShift sig c g t ins h of
+    StrengthenKind _ _ h0 -> StrengthenRCo (Is t) (Is t) Refl Refl (RCRefl h0)
 rcoStrengthenShift sig c g (RCoSym r) ins (RCSym d) = case rcoStrengthenShift sig c g r ins d of
     StrengthenRCo t1 t2 Refl Refl d0 -> StrengthenRCo t2 t1 Refl Refl (RCSym d0)
 rcoStrengthenShift sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) =

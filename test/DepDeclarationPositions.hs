@@ -36,7 +36,7 @@ positionFormationChecks =
             , MkDecl (kindArgs ++ [KTy (rhs x rigid)]) []
             , MkDecl [KType, KType] []
             ]
-     in [ ("verify separate rigid argument positions without a plan", isJust (wfSig sig))
-        , ("verify a checked intermediate declaration instance", isJust (wfSigPlan sig [Instance ctx (rhs rigid x)]))
+     in [ ("reject separate rigid argument positions without a plan: the declaration kind depends on itself", isNothing (wfSig sig))
+        , ("reject a checked intermediate declaration instance: the declaration kind depends on itself", isNothing (wfSigPlan sig [Instance ctx (rhs rigid x)]))
         , ("reject an ill-kinded intermediate declaration instance", isNothing (wfSigPlan sig [Instance ctx (TApp TMatchability TMatchability)]))
         ]

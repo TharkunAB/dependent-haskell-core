@@ -217,7 +217,7 @@ kcoSize (KCAllDom dr) = 1 + rcoSize dr
 
 -- | Force a nominal coercion derivation.
 coSize :: CoHas sig g co t1 t2 -> Int
-coSize CRefl = 1
+coSize (CRefl h) = 1 + kindSize h
 coSize (CSym d) = 1 + coSize d
 coSize (CTrans d1 d2) = 1 + coSize d1 + coSize d2
 coSize (CVar l) = 1 + entrySize l
@@ -304,7 +304,7 @@ rcoSize :: RCoHas sig g rco t1 t2 -> Int
 rcoSize (RCReplay trk seen p q kw tr) = trkSize trk + 1 + observationSize seen + derivSize p + derivSize q + kindSize kw + traceSize tr
 rcoSize (RCPackKind v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize (RCPackField v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
-rcoSize RCRefl = 1
+rcoSize (RCRefl h) = 1 + kindSize h
 rcoSize (RCVar l) = 1 + entrySize l
 rcoSize (RCCoArrLR d) = 1 + rcoSize d
 rcoSize (RCCoArrRR d) = 1 + rcoSize d

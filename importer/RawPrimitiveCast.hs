@@ -72,7 +72,7 @@ checkCasts flags = do
     case (ty, out) of
         (Right expected, Right e@(ELam _ _ _ (ECastR (ELit l) (RCoRefl (TPrim PInt))))) | l == intLit (-7) ->
             case checkClosed sig e of
-                Just (Checked _ actual (TyLam _ _ (TyCastRPrim TyLit RCRefl) _)) | actual == expected -> pure ()
+                Just (Checked _ actual (TyLam _ _ (TyCastRPrim TyLit (RCRefl _)) _)) | actual == expected -> pure ()
                 _ -> fail "sameRep: the kernel rejected the checked Int# cast"
         _ -> fail ("sameRep: unexpected translation " ++ show (ty, out))
 

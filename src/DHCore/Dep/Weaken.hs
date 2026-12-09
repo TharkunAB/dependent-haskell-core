@@ -303,7 +303,7 @@ coWk ::
     Insert c en g g' ->
     CoHas sig g co t1 t2 ->
     CoHas sig g' (shiftCo c co) (shiftTy c t1) (shiftTy c t2)
-coWk _ _ _ (CoRefl _) _ CRefl = CRefl
+coWk sig c g (CoRefl t) ins (CRefl h) = CRefl (kindWk sig c g t ins h)
 coWk sig c g (CoSym co) ins (CSym k) = CSym (coWk sig c g co ins k)
 coWk sig c g (CoTrans co1 co2) ins (CTrans k1 k2) = CTrans (coWk sig c g co1 ins k1) (coWk sig c g co2 ins k2)
 coWk _ _ g (CoVar _) ins (CVar l) = CVar (lookupWk g ins l)
@@ -389,8 +389,8 @@ coWk sig c g (CoCall f kos) ins (CCall ks d1 d2) = case coEndsArgs sig g kos ks 
     Is2 ts1 ts2 -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
             Refl -> case shiftCallE c f ts1 of
-              Refl -> case shiftCallE c f ts2 of
-               Refl -> CCall (coArgsWk sig c g kos ins ks) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2)
+                Refl -> case shiftCallE c f ts2 of
+                    Refl -> CCall (coArgsWk sig c g kos ins ks) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2)
 coWk sig c g (CoMultMul c1 c2) ins (CMultMul d1 d2) = CMultMul (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoSelMult co) ins (CSelMult v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CSelMult (shiftFunView c t1 v1) (shiftFunView c t2 v2) (coWk sig c g co ins d)
@@ -706,7 +706,7 @@ rcoWk sig c g (RCoReplay _ _ orig cur) ins (RCReplay trk obs dp dq kw tr) =
             Is w -> case shiftWitnessInst c w b of
                 Refl -> case shiftWitnessInst c (THidden orig) b of
                     Refl -> RCReplay (shiftKindTRK @c trk) (witnessWk sig c g cur schema ins obs) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (kindWk sig c g w ins kw) (traceWk sig c g orig ins tr)
-rcoWk _ _ _ (RCoRefl _) _ RCRefl = RCRefl
+rcoWk sig c g (RCoRefl t) ins (RCRefl h) = RCRefl (kindWk sig c g t ins h)
 rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
 rcoWk sig c g (RCoSub co) ins (RCSub d) = RCSub (coWk sig c g co ins d)
@@ -1995,7 +1995,7 @@ snocKCo r (KCCoFun kt1 ks1 kt2 ks2 wkb1 wkb2 t1 t2 de1 de2 dk ad) =
 snocKCo r (KCAllDom d) = KCAllDom (snocRCo r d)
 
 snocCo :: Snoc g b g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
-snocCo _ CRefl = CRefl
+snocCo r (CRefl h) = CRefl (snocKind r h)
 snocCo r (CSym c) = CSym (snocCo r c)
 snocCo r (CTrans c1 c2) = CTrans (snocCo r c1) (snocCo r c2)
 snocCo r (CVar l) = CVar (snocLookup r l)
@@ -2098,7 +2098,7 @@ snocCoArgs _ CoArgsNil = CoArgsNil
 snocCoArgs r (CoArgsCons c cs) = CoArgsCons (snocCo r c) (snocCoArgs r cs)
 
 snocRCo :: Snoc g b g' -> RCoHas sig g rco t1 t2 -> RCoHas sig g' rco t1 t2
-snocRCo _ RCRefl = RCRefl
+snocRCo r (RCRefl h) = RCRefl (snocKind r h)
 snocRCo r (RCSym d) = RCSym (snocRCo r d)
 snocRCo r (RCTrans d1 d2) = RCTrans (snocRCo r d1) (snocRCo r d2)
 snocRCo r (RCSub d) = RCSub (snocCo r d)

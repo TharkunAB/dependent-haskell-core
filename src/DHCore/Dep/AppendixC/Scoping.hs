@@ -7,17 +7,9 @@
 {- | Post-hoc scoping extraction for the second kernel (Eisenberg's thesis,
 Appendix C, Lemma C.12).
 
-See Note [Pre-11c raw coercion leaves and erased scoping].
+See Note [Raw coercion leaves and erased scoping].
 -}
 module DHCore.Dep.AppendixC.Scoping (
-    -- * Pre-11c raw scoping counterexample
-    unscopedCo (..),
-    unscopedExpr (..),
-    unscopedCoTyped (..),
-    unscopedExprTyped (..),
-    unscopedCoNotImage (..),
-    unscopedExprNotImage (..),
-
     -- * Runtime-erased scoping (unconditional on raw HasType)
     ScopedRTerm (..),
     ScopedRTerms (..),
@@ -65,7 +57,7 @@ import DHCore.Dep.Erase (
     erasedPackWitness,
  )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), shiftRTerms (..), substRTerm (..), substRTerms (..))
-import DHCore.Dep.EraseThm.Step (Absurd, eraseTerm (..), eraseTerms (..))
+import DHCore.Dep.EraseThm.Step (eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Indexed (ImageCo (..), ImageE (..))
 import qualified DHCore.Dep.Indexed as I
@@ -128,21 +120,19 @@ import DHCore.Dep.Typing (
  )
 import DHCore.Dep.Untyped (U (..), shiftU (..), shiftUs (..), substShiftU, substU (..), substUs (..))
 import DHCore.Type (shiftVar (..), thick (..))
-import Data.Fin.Dependent (Fin)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- Note [Pre-11c raw coercion leaves and erased scoping]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-In the current kernel (before Slice 11c adds kinding premises to every
-coercion leaf and to 'KCast'), six coercion constructors omit scoping
-premises on part of their syntax: 'CRefl', 'RCRefl', 'RCoArgsPhant',
-'CPro', 'CCall', and 'CStep'. Consequently, raw 'I.ImageCo' and 'I.ImageE'
-scoping cannot hold unconditionally on raw 'CoHas' or 'HasType'
-derivations: 'unscopedCo' and 'unscopedExpr' below witness an empty-context
-derivation containing an unbound @TVar Zero@ inside 'CoRefl'.
+{- Note [Raw coercion leaves and erased scoping]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Slice 11c added kinding premises to every coercion leaf that carries raw
+syntax. Before it, 'CRefl' did not kind its type. So an empty-context
+derivation could contain an unbound @TVar Zero@ in a 'CoRefl'. That
+derivation cannot be built now. This module does not prove raw 'I.ImageCo'
+and 'I.ImageE' scoping of typed coercions. The kinding premises are the
+basis for such a proof.
 
 All erased scoping properties and signature raw scoping hold
 unconditionally right now:
@@ -160,302 +150,6 @@ unconditionally right now:
   * 'sigDeclScoped' extracts exact raw 'I.ImageK' and 'I.ImageTy' scoping
     for every declaration of a well-formed signature (Lemma C.12 part 7).
 -}
-
--- | Empty-context nominal coercion carrying an unbound @TVar Zero@ inside 'CoRefl'.
-unscopedCo :: Co
-unscopedCo = CoDom (CoRefl (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TVar Zero)))
-
--- | Empty-context well-typed expression carrying 'unscopedCo'.
-unscopedExpr :: Expr
-unscopedExpr = ECast (EMatch Matchable) unscopedCo
-
--- | 'unscopedCo' is derivable in the empty context before Slice 11c.
-unscopedCoTyped :: CoHas [] [] unscopedCo TMatchability TMatchability
-unscopedCoTyped = CDom OrdinaryFun OrdinaryFun CRefl
-
--- | 'unscopedExpr' has type 'TMatchability' in the empty context before Slice 11c.
-unscopedExprTyped :: HasType [] [] unscopedExpr TMatchability
-unscopedExprTyped = TyCast TyMatch unscopedCoTyped KMatchability
-
-scopedECast ::
-    foreach (e :: I.Expr (I.Bounds d n)) ->
-    I.forgetE e :~: ECast e0 co0 ->
-    I.ImageCo (I.Bounds d n) co0
-scopedECast (I.ECast _ c) Refl = ImageCo (Is c) Refl
-scopedECast (I.EVar _) eq = case eq of {}
-scopedECast (I.EMatch _) eq = case eq of {}
-scopedECast I.EMultOne eq = case eq of {}
-scopedECast I.EMultMany eq = case eq of {}
-scopedECast (I.EMultMul _ _) eq = case eq of {}
-scopedECast (I.ELam _ _ _ _) eq = case eq of {}
-scopedECast (I.ELamR _ _ _ _ _) eq = case eq of {}
-scopedECast (I.EApp _ _) eq = case eq of {}
-scopedECast (I.ETLam _ _ _) eq = case eq of {}
-scopedECast (I.ETApp _ _) eq = case eq of {}
-scopedECast (I.ECoLam _ _ _) eq = case eq of {}
-scopedECast (I.ECoLamR _ _ _) eq = case eq of {}
-scopedECast (I.EPack _ _ _) eq = case eq of {}
-scopedECast (I.EUnpack _ _ _ _ _) eq = case eq of {}
-scopedECast (I.EObservedCase _ _ _ _ _) eq = case eq of {}
-scopedECast (I.EObservedField _ _ _) eq = case eq of {}
-scopedECast (I.EPrivateField _ _ _) eq = case eq of {}
-scopedECast (I.EUnpackNested _ _ _ _) eq = case eq of {}
-scopedECast (I.EUnpackCase _ _ _ _) eq = case eq of {}
-scopedECast (I.EUnpackPack _ _ _ _ _) eq = case eq of {}
-scopedECast (I.ECoApp _ _) eq = case eq of {}
-scopedECast (I.ECoAppR _ _) eq = case eq of {}
-scopedECast (I.ECastR _ _) eq = case eq of {}
-scopedECast (I.ESubMult _ _) eq = case eq of {}
-scopedECast (I.ECon _ _ _ _ _ _ _) eq = case eq of {}
-scopedECast (I.ECaseLit _ _ _ _ _) eq = case eq of {}
-scopedECast (I.ECase _ _ _ _) eq = case eq of {}
-scopedECast (I.ECaseMatch _ _ _ _) eq = case eq of {}
-scopedECast (I.ECaseR _ _ _ _ _ _) eq = case eq of {}
-scopedECast (I.ELet _ _ _ _) eq = case eq of {}
-scopedECast (I.EFix _ _) eq = case eq of {}
-scopedECast (I.ELit _) eq = case eq of {}
-scopedECast (I.ETy _) eq = case eq of {}
-scopedECast (I.EAbsurd _ _) eq = case eq of {}
-scopedECast I.ESize0 eq = case eq of {}
-scopedECast (I.ESizeUp _) eq = case eq of {}
-scopedECast (I.ESizeMax _ _) eq = case eq of {}
-scopedECast (I.ESizeFin _) eq = case eq of {}
-scopedECast I.ESizeInfty eq = case eq of {}
-scopedECast (I.ESizeOrdLam _ _) eq = case eq of {}
-scopedECast (I.ESizeSubLam _ _ _) eq = case eq of {}
-scopedECast (I.ESizeOrdApp _ _) eq = case eq of {}
-scopedECast (I.ESizeSubApp _ _) eq = case eq of {}
-scopedECast (I.EDelay _ _ _ _) eq = case eq of {}
-scopedECast (I.EForce _ _ _) eq = case eq of {}
-scopedECast (I.ECoerceSize _ _) eq = case eq of {}
-
-scopedCoDom ::
-    foreach (c :: I.Co (I.Bounds d n)) ->
-    I.forgetCo c :~: CoDom c0 ->
-    I.ImageCo (I.Bounds d n) c0
-scopedCoDom (I.CoDom c) Refl = ImageCo (Is c) Refl
-scopedCoDom (I.CoVar _) eq = case eq of {}
-scopedCoDom (I.CoRefl _) eq = case eq of {}
-scopedCoDom (I.CoSym _) eq = case eq of {}
-scopedCoDom (I.CoTrans _ _) eq = case eq of {}
-scopedCoDom (I.CoCon _ _) eq = case eq of {}
-scopedCoDom (I.CoFamily _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoFamilyCong _ _) eq = case eq of {}
-scopedCoDom (I.CoApp _ _) eq = case eq of {}
-scopedCoDom (I.CoCApp _ _ _) eq = case eq of {}
-scopedCoDom (I.CoAppL _) eq = case eq of {}
-scopedCoDom (I.CoAppR _) eq = case eq of {}
-scopedCoDom (I.CoPro _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoStep _ _) eq = case eq of {}
-scopedCoDom (I.CoNth _ _) eq = case eq of {}
-scopedCoDom (I.CoCall _ _) eq = case eq of {}
-scopedCoDom (I.CoCase _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoCaseR _ _ _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoFieldR _ _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoCoArrL _) eq = case eq of {}
-scopedCoDom (I.CoCoArrR _) eq = case eq of {}
-scopedCoDom (I.CoKindDom _) eq = case eq of {}
-scopedCoDom (I.CoMultMul _ _) eq = case eq of {}
-scopedCoDom (I.CoSelMult _) eq = case eq of {}
-scopedCoDom (I.CoSelMultR _) eq = case eq of {}
-scopedCoDom (I.CoArr _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoAllD _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoAll _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoExists _ _) eq = case eq of {}
-scopedCoDom (I.CoPi _ _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoPiD _ _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoCoArr _ _ _) eq = case eq of {}
-scopedCoDom (I.CoPiDom _) eq = case eq of {}
-scopedCoDom (I.CoCod _) eq = case eq of {}
-scopedCoDom (I.CoInst _ _) eq = case eq of {}
-scopedCoDom (I.CoInstR _ _) eq = case eq of {}
-scopedCoDom (I.CoCoInst _ _ _) eq = case eq of {}
-scopedCoDom (I.CoGRefl _ _) eq = case eq of {}
-scopedCoDom (I.CoGReflFun _ _) eq = case eq of {}
-scopedCoDom (I.CoLam _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoLamR _ _ _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoTLam _ _ _) eq = case eq of {}
-scopedCoDom (I.CoCoLam _ _ _) eq = case eq of {}
-scopedCoDom (I.CoFix _ _) eq = case eq of {}
-scopedCoDom (I.CoLet _ _ _ _) eq = case eq of {}
-scopedCoDom (I.CoAbsurd _ _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeUp _) eq = case eq of {}
-scopedCoDom (I.CoSizeUpDom _) eq = case eq of {}
-scopedCoDom (I.CoSizeMax _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeFin _) eq = case eq of {}
-scopedCoDom (I.CoSizeFinDom _) eq = case eq of {}
-scopedCoDom (I.CoSizeLt _ _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeLe _ _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeOrdL _) eq = case eq of {}
-scopedCoDom (I.CoSizeOrdR _) eq = case eq of {}
-scopedCoDom (I.CoSizeSub _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeSubL _) eq = case eq of {}
-scopedCoDom (I.CoSizeSubR _) eq = case eq of {}
-scopedCoDom (I.CoDelayed _ _ _) eq = case eq of {}
-scopedCoDom (I.CoDelayedSize _) eq = case eq of {}
-scopedCoDom (I.CoDelayedFn _) eq = case eq of {}
-scopedCoDom (I.CoSizeArr _ _) eq = case eq of {}
-scopedCoDom (I.CoSizeArrDom _) eq = case eq of {}
-scopedCoDom (I.CoSizeArrCod _) eq = case eq of {}
-
-scopedCoRefl ::
-    foreach (c :: I.Co (I.Bounds d n)) ->
-    I.forgetCo c :~: CoRefl t0 ->
-    I.ImageTy (I.Bounds d n) t0
-scopedCoRefl (I.CoRefl t) Refl = I.ImageTy (Is t) Refl
-scopedCoRefl (I.CoVar _) eq = case eq of {}
-scopedCoRefl (I.CoSym _) eq = case eq of {}
-scopedCoRefl (I.CoTrans _ _) eq = case eq of {}
-scopedCoRefl (I.CoCon _ _) eq = case eq of {}
-scopedCoRefl (I.CoFamily _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoFamilyCong _ _) eq = case eq of {}
-scopedCoRefl (I.CoApp _ _) eq = case eq of {}
-scopedCoRefl (I.CoCApp _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoAppL _) eq = case eq of {}
-scopedCoRefl (I.CoAppR _) eq = case eq of {}
-scopedCoRefl (I.CoPro _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoStep _ _) eq = case eq of {}
-scopedCoRefl (I.CoNth _ _) eq = case eq of {}
-scopedCoRefl (I.CoCall _ _) eq = case eq of {}
-scopedCoRefl (I.CoCase _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoCaseR _ _ _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoFieldR _ _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoCoArrL _) eq = case eq of {}
-scopedCoRefl (I.CoCoArrR _) eq = case eq of {}
-scopedCoRefl (I.CoKindDom _) eq = case eq of {}
-scopedCoRefl (I.CoMultMul _ _) eq = case eq of {}
-scopedCoRefl (I.CoSelMult _) eq = case eq of {}
-scopedCoRefl (I.CoSelMultR _) eq = case eq of {}
-scopedCoRefl (I.CoArr _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoAllD _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoAll _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoExists _ _) eq = case eq of {}
-scopedCoRefl (I.CoPi _ _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoPiD _ _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoCoArr _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoPiDom _) eq = case eq of {}
-scopedCoRefl (I.CoDom _) eq = case eq of {}
-scopedCoRefl (I.CoCod _) eq = case eq of {}
-scopedCoRefl (I.CoInst _ _) eq = case eq of {}
-scopedCoRefl (I.CoInstR _ _) eq = case eq of {}
-scopedCoRefl (I.CoCoInst _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoGRefl _ _) eq = case eq of {}
-scopedCoRefl (I.CoGReflFun _ _) eq = case eq of {}
-scopedCoRefl (I.CoLam _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoLamR _ _ _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoTLam _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoCoLam _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoFix _ _) eq = case eq of {}
-scopedCoRefl (I.CoLet _ _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoAbsurd _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeUp _) eq = case eq of {}
-scopedCoRefl (I.CoSizeUpDom _) eq = case eq of {}
-scopedCoRefl (I.CoSizeMax _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeFin _) eq = case eq of {}
-scopedCoRefl (I.CoSizeFinDom _) eq = case eq of {}
-scopedCoRefl (I.CoSizeLt _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeLe _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeOrdL _) eq = case eq of {}
-scopedCoRefl (I.CoSizeOrdR _) eq = case eq of {}
-scopedCoRefl (I.CoSizeSub _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeSubL _) eq = case eq of {}
-scopedCoRefl (I.CoSizeSubR _) eq = case eq of {}
-scopedCoRefl (I.CoDelayed _ _ _) eq = case eq of {}
-scopedCoRefl (I.CoDelayedSize _) eq = case eq of {}
-scopedCoRefl (I.CoDelayedFn _) eq = case eq of {}
-scopedCoRefl (I.CoSizeArr _ _) eq = case eq of {}
-scopedCoRefl (I.CoSizeArrDom _) eq = case eq of {}
-scopedCoRefl (I.CoSizeArrCod _) eq = case eq of {}
-
-scopedTArrCod ::
-    foreach (t :: I.Ty (I.Bounds d n)) ->
-    I.forgetTy t :~: TArr tm m mp a b ->
-    I.ImageTy (I.Bounds d n) b
-scopedTArrCod (I.TArr _ _ _ _ b) Refl = I.ImageTy (Is b) Refl
-scopedTArrCod (I.TVar _) eq = case eq of {}
-scopedTArrCod I.TMatchability eq = case eq of {}
-scopedTArrCod I.TMultiplicity eq = case eq of {}
-scopedTArrCod I.TMultOne eq = case eq of {}
-scopedTArrCod I.TMultMany eq = case eq of {}
-scopedTArrCod (I.TMultMul _ _) eq = case eq of {}
-scopedTArrCod (I.THidden _) eq = case eq of {}
-scopedTArrCod (I.TAll _ _ _ _) eq = case eq of {}
-scopedTArrCod (I.TExists _ _ _) eq = case eq of {}
-scopedTArrCod (I.TPi _ _ _ _ _) eq = case eq of {}
-scopedTArrCod (I.TCoArr _ _ _) eq = case eq of {}
-scopedTArrCod (I.TCoArrR _ _ _) eq = case eq of {}
-scopedTArrCod (I.TCon _) eq = case eq of {}
-scopedTArrCod (I.TFam _ _) eq = case eq of {}
-scopedTArrCod (I.TPrim _) eq = case eq of {}
-scopedTArrCod (I.TApp _ _) eq = case eq of {}
-scopedTArrCod (I.TCast _ _) eq = case eq of {}
-scopedTArrCod (I.TCApp _ _) eq = case eq of {}
-scopedTArrCod (I.TPro _ _ _ _) eq = case eq of {}
-scopedTArrCod (I.TTm _) eq = case eq of {}
-scopedTArrCod I.TSize eq = case eq of {}
-scopedTArrCod I.TExtSize eq = case eq of {}
-scopedTArrCod I.TSize0 eq = case eq of {}
-scopedTArrCod (I.TSizeUp _) eq = case eq of {}
-scopedTArrCod (I.TSizeMax _ _) eq = case eq of {}
-scopedTArrCod (I.TSizeFin _) eq = case eq of {}
-scopedTArrCod I.TSizeInfty eq = case eq of {}
-scopedTArrCod (I.TSizeLt _ _ _) eq = case eq of {}
-scopedTArrCod (I.TSizeLe _ _ _) eq = case eq of {}
-scopedTArrCod (I.TSizeSub _ _) eq = case eq of {}
-scopedTArrCod (I.TDelayed _ _ _) eq = case eq of {}
-scopedTArrCod (I.TSizeArr _ _) eq = case eq of {}
-
-finZeroAbsurd :: Fin Zero -> Absurd
-finZeroAbsurd i = case i of {}
-
-scopedTVarZero ::
-    foreach (t :: I.Ty (I.Bounds d Zero)) ->
-    I.forgetTy t :~: TVar x ->
-    Absurd
-scopedTVarZero (I.TVar i) Refl = finZeroAbsurd i
-scopedTVarZero I.TMatchability eq = case eq of {}
-scopedTVarZero I.TMultiplicity eq = case eq of {}
-scopedTVarZero I.TMultOne eq = case eq of {}
-scopedTVarZero I.TMultMany eq = case eq of {}
-scopedTVarZero (I.TMultMul _ _) eq = case eq of {}
-scopedTVarZero (I.THidden _) eq = case eq of {}
-scopedTVarZero (I.TArr _ _ _ _ _) eq = case eq of {}
-scopedTVarZero (I.TAll _ _ _ _) eq = case eq of {}
-scopedTVarZero (I.TExists _ _ _) eq = case eq of {}
-scopedTVarZero (I.TPi _ _ _ _ _) eq = case eq of {}
-scopedTVarZero (I.TCoArr _ _ _) eq = case eq of {}
-scopedTVarZero (I.TCoArrR _ _ _) eq = case eq of {}
-scopedTVarZero (I.TCon _) eq = case eq of {}
-scopedTVarZero (I.TFam _ _) eq = case eq of {}
-scopedTVarZero (I.TPrim _) eq = case eq of {}
-scopedTVarZero (I.TApp _ _) eq = case eq of {}
-scopedTVarZero (I.TCast _ _) eq = case eq of {}
-scopedTVarZero (I.TCApp _ _) eq = case eq of {}
-scopedTVarZero (I.TPro _ _ _ _) eq = case eq of {}
-scopedTVarZero (I.TTm _) eq = case eq of {}
-scopedTVarZero I.TSize eq = case eq of {}
-scopedTVarZero I.TExtSize eq = case eq of {}
-scopedTVarZero I.TSize0 eq = case eq of {}
-scopedTVarZero (I.TSizeUp _) eq = case eq of {}
-scopedTVarZero (I.TSizeMax _ _) eq = case eq of {}
-scopedTVarZero (I.TSizeFin _) eq = case eq of {}
-scopedTVarZero I.TSizeInfty eq = case eq of {}
-scopedTVarZero (I.TSizeLt _ _ _) eq = case eq of {}
-scopedTVarZero (I.TSizeLe _ _ _) eq = case eq of {}
-scopedTVarZero (I.TSizeSub _ _) eq = case eq of {}
-scopedTVarZero (I.TDelayed _ _ _) eq = case eq of {}
-scopedTVarZero (I.TSizeArr _ _) eq = case eq of {}
-
--- | 'unscopedCo' has no closed raw scoped elaboration.
-unscopedCoNotImage :: I.ImageCo (I.Bounds Zero Zero) unscopedCo -> Absurd
-unscopedCoNotImage (ImageCo (Is c) eq) = case scopedCoDom c eq of
-    ImageCo (Is c1) eq1 -> case scopedCoRefl c1 eq1 of
-        I.ImageTy (Is t) eq2 -> case scopedTArrCod t eq2 of
-            I.ImageTy (Is t2) eq3 -> scopedTVarZero t2 eq3
-
--- | 'unscopedExpr' has no closed raw scoped elaboration.
-unscopedExprNotImage :: I.ImageE (I.Bounds Zero Zero) unscopedExpr -> Absurd
-unscopedExprNotImage (ImageE (Is e) eq) = unscopedCoNotImage (scopedECast e eq)
 
 -- | Every free variable of an 'RTerm' is strictly below @n@.
 type ScopedRTerm :: Nat -> RTerm -> Type

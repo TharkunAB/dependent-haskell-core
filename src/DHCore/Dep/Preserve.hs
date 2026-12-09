@@ -771,6 +771,35 @@ conPushTyImage sig ps (k : ks) slots (WfKindsCons _ scK wfKs) wfSlots =
         I.ImageK (Is k0) Refl -> case conPushTyImage sig (EType k : ps) ks slots wfKs wfSlots of
             I.ImageTy (Is b0) Refl -> I.ImageTy (Is (I.TAll ModeP (I.TTm (I.EMatch Unmatchable)) k0 b0)) Refl
 
+-- | A well-formed slot telescope produces a well-kinded 'slotsPushTy'.
+slotsPushTyKind ::
+    foreach (sig :: Sig) (ps :: List Entry) (slots :: List Slot) ->
+    WfSlots sig ps slots ->
+    HasKind sig ps (slotsPushTy slots) KType
+slotsPushTyKind _ _ [] WfSlotsNil = KMatchability
+slotsPushTyKind sig ps (SEx k : slots) (WfSlotsEx wk _ wf) =
+    KAll (KTm TyMatch Refl) wk (slotsPushTyKind sig (EType k : ps) slots wf)
+slotsPushTyKind sig ps (SEq (MkEqn l rt) : slots) (WfSlotsEq hl hr _ _ wf) =
+    KCoArr hl hr (slotsPushTyKind sig (ECoer l rt : ps) slots wf)
+slotsPushTyKind sig ps (SEqR _ : slots) (WfSlotsEqR hl hr _ _ wf) =
+    KArr (KTm TyMatch Refl) KMultMany hl (KArr (KTm TyMatch Refl) KMultMany hr (slotsPushTyKind sig ps slots wf))
+slotsPushTyKind sig ps (SPrimField _ : slots) (WfSlotsPrim wf) = slotsPushTyKind sig ps slots wf
+slotsPushTyKind sig ps (SSizeOrd rel _ _ _ : slots) (WfSlotsSizeOrd hl hr _ _ wf) = case rel of
+    SizeLt -> KSizeArr (KSizeLt hl hr) (slotsPushTyKind sig ps slots wf)
+    SizeLe -> KSizeArr (KSizeLe hl hr) (slotsPushTyKind sig ps slots wf)
+slotsPushTyKind sig ps (SField _ f : slots) (WfSlotsField hm _ hf _ wf) =
+    KPi Refl hm hf (slotsPushTyKind sig (ERet f : ps) slots wf)
+
+-- | A well-formed constructor declaration produces a well-kinded 'conPushTy'.
+conPushTyKind ::
+    foreach (sig :: Sig) (ps :: List Entry) (ks :: List Kind) (slots :: List Slot) ->
+    WfKinds sig ps ks ->
+    WfSlots sig (paramCtxAcc ps ks) slots ->
+    HasKind sig ps (conPushTy ks slots) KType
+conPushTyKind sig ps [] slots WfKindsNil wf = slotsPushTyKind sig ps slots wf
+conPushTyKind sig ps (k : ks) slots (WfKindsCons wk _ wfKs) wfSlots =
+    KAll (KTm TyMatch Refl) wk (conPushTyKind sig (EType k : ps) ks slots wfKs wfSlots)
+
 -- | Witness that @suf@ is the suffix of @ts@ starting at position @i@.
 type SuffixLookup :: List Ty -> Nat -> List Ty -> Type
 data SuffixLookup ts i suf where
@@ -879,7 +908,7 @@ pushSlotsOk sig g (SEx KType : slots) c (x : xs) kos es env1 env2 ps eok1 eok2 d
                                 (EType KType : ps)
                                 (EnvType kx sc eok1)
                                 (EnvType kx sc eok2)
-                                (CInst dc CRefl kx kx)
+                                (CInst dc (CRefl kx) kx kx)
                                 wf
                                 rest
                             )
@@ -1957,6 +1986,7 @@ preserveOpen sig g ws (ECast (ECon d j ts _ xs kos es) co) (TyCast (TyCon l lc k
                                                                     eok1 = kargsToEnvOk [] ks wfKs EnvNil ka1
                                                                     eok2 = kargsToEnvOk [] ks wfKs EnvNil ka2
                                                                     seed = CoRefl (substParams [] (conPushTy ks slots))
+                                                                    seedKind = wkBottomKind sig g g [] [] (conPushTy ks slots) EnvNil (conPushTyImage sig [] ks slots wfKs wf) (conPushTyKind sig [] ks slots wfKs wf)
                                                                     c0 = kpushParams ks co seed Zero
                                                                  in case substParamsEqIterTy [] (conPushTy ks slots) Params.ACANil (conPushTyImage sig [] ks slots wfKs wf) of
                                                                         Refl ->
@@ -1984,7 +2014,7 @@ preserveOpen sig g ws (ECast (ECon d j ts _ xs kos es) co) (TyCast (TyCon l lc k
                                                                                         EnvNil
                                                                                         ka1
                                                                                         ka2
-                                                                                        CRefl
+                                                                                        (CRefl seedKind)
                                                                              in TyCon
                                                                                     l
                                                                                     lc
@@ -2152,8 +2182,8 @@ preserveOpen sig g _ (EForce _ _ (ECastR _ _)) (TyForce (TyCastR dv drco (KDelay
                 let kf1j = KApp kf1 kj TRKType
                     kf2j = KApp kf2 kj TRKType
                  in TyCastR
-                        (TyForce dv kj (SO_CastLt dev CRefl (CSym (CDelayedSize drco)) kj ki1))
-                        (RCApp (RCSub (CDelayedFn drco)) CRefl kf1j kf2j)
+                        (TyForce dv kj (SO_CastLt dev (CRefl kj) (CSym (CDelayedSize drco)) kj ki1))
+                        (RCApp (RCSub (CDelayedFn drco)) (CRefl kj) kf1j kf2j)
                         kf2j
 preserveOpen _ _ _ (ECoerceSize _ _) (TyCoerceSize de (SSubRefl _)) SCoerceSizeRefl = de
 preserveOpen _ _ _ (ECoerceSize _ _) (TyCoerceSize de (SSubTrans d1 d2)) SCoerceSizeTrans =

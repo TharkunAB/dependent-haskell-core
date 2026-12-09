@@ -13,7 +13,7 @@ import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
-import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKType, fKKTy, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
+import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
@@ -173,7 +173,7 @@ testContextLemmas =
                     [ETerm TMatchability]
                     (RANom (CoRefl TMatchability))
                     (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))
-                    (SS (Is Zero) (HitCoer (Is (CoRefl TMatchability)) CRefl) (SZ (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) CRefl)))
+                    (SS (Is Zero) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability)) (SZ (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability))))
                     wgCo
                 )
                 == 2
@@ -274,7 +274,7 @@ testStrengthen =
                 StrengthenedKind (Is t0) (Is k0) Refl Refl hk0 ->
                     t0 == TMatchability && k0 == KType && kindSize hk0 > 0
         coInTy :: CoHas AgeSig [EType KType] (CoRefl TMatchability) TMatchability TMatchability
-        coInTy = CRefl
+        coInTy = CRefl KMatchability
         coOk =
             case coStrengthen
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -324,11 +324,10 @@ testStrengthen =
                 StrengthenedStep (Is _) (Is e0') Refl Refl STBeta -> e0' == EMatch Matchable
      in tyOk && hkOk && coOk && rcoOk && ctxOk && stOk
 
--- | Test C.12 scoping extraction and the pre-11c raw coercion counterexample.
+-- | Test C.12 scoping extraction.
 testScoping :: Bool
 testScoping =
-    let pre11cOk = derivSize unscopedExprTyped > 0 && isNothing (I.elaborateE Zero Zero unscopedExpr)
-        dOpen :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+    let dOpen :: HasType AgeSig [EType KType] (ELam ModeP TMultMany (TVar Zero) (EVar Zero)) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
         dOpen = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         rtOk =
             scopedRTermSize
@@ -359,7 +358,7 @@ testScoping =
             Nothing -> False
             Just ws -> case (sigDeclScoped ws LHere, sigDeclScoped ws (LThere LHere)) of
                 (DeclScopedData KINil (CICons SINil (CICons (SIField _ _ SINil) CINil)), DeclScopedNew KINil _) -> True
-     in pre11cOk && rtOk && uOk && ctxOk && sigOk
+     in rtOk && uOk && ctxOk && sigOk
 
 -- | Test C.20 parts 1 and 2 unconditional syntactic determinacy.
 testDeterminacy :: Bool
@@ -373,8 +372,8 @@ testDeterminacy =
         d2 = TyLam KMultMany (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         tOk = case tyUnique d1 d2 of Refl -> True
         c1, c2 :: CoHas AgeSig [] (CoRefl (TCon Zero)) (TCon Zero) (TCon Zero)
-        c1 = CRefl
-        c2 = CRefl
+        c1 = CRefl hk1
+        c2 = CRefl hk2
         cOk = case coUnique c1 c2 of CoEndsEq Refl Refl -> True
         r1, r2 :: RCoHas AgeSig [] (RCoNew (Succ Zero) []) (TCon (Succ Zero)) (TCon Zero)
         r1 = RCNew (LThere LHere) KArgsNil
@@ -742,7 +741,7 @@ testTelescopes =
                 (TCon Zero)
                 (CoRefl (TCon Zero))
                 v2
-                CRefl
+                (CRefl (KCon LHere))
         snocOk = teleVecSize v3 > 4
         -- Heterogeneous C.32 instantiation with non-trivial nominal coercion CoVar Zero : TCon Zero ~ TMatchability
         tcvMixed ::
@@ -763,7 +762,7 @@ testTelescopes =
                     (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
                     (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
                     (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
-                    (TCVCoer CRefl CRefl TCVNil)
+                    (TCVCoer (CRefl (KCon LHere)) (CRefl KMatchability) TCVNil)
                 )
         dInst =
             teleInstCo
@@ -777,7 +776,7 @@ testTelescopes =
                 [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
                 [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
                 (TVar (Succ (Succ Zero)))
-                CRefl
+                (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (KVarT (EThere EHere)) (KVarT (EThere EHere)) (KVarT (EThere (EThere EHere)))))))
                 tcvMixed
         dReflInst =
             teleInstCo
@@ -791,7 +790,7 @@ testTelescopes =
                 [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
                 [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
                 (TVar (Succ (Succ Zero)))
-                CRefl
+                (CRefl (KAll (KTm TyMatch Refl) WfKType (KPi Refl KMultMany (KVarT EHere) (KCoArr (KVarT (EThere EHere)) (KCon LHere) (KVarT (EThere (EThere EHere)))))))
                 (teleCoVecRefl [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TelePi ModeP Specified TMultMany (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
         dKArgsInst =
             kargsInstCo
@@ -807,7 +806,7 @@ testTelescopes =
                 [TMatchability]
                 [KType]
                 (TVar Zero)
-                CRefl
+                (CRefl (KAll (KTm TyMatch Refl) WfKType (KVarT EHere)))
                 (CoArgsCons (CVar EHere) CoArgsNil)
                 (KArgsCons (KCon LHere) KArgsNil)
                 (KArgsCons KMatchability KArgsNil)
@@ -942,7 +941,7 @@ testValueTypes =
                             lr
                             (VTData (Is Zero) (Is []) (lookupAlgInd LHere))
                             (VTData (Is Zero) (Is []) (lookupAlgInd LHere))
-                            RCRefl of
+                            (RCRefl (KCon LHere)) of
                             SHData _ _ Refl ->
                                 case closedValueTyRepConsistent
                                     [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -952,7 +951,7 @@ testValueTypes =
                                     lr
                                     VTPrim
                                     VTPrim
-                                    RCRefl of
+                                    (RCRefl KPrim) of
                                     SHPrim Refl -> True
         spineOk =
             case closedFunTypeHead
@@ -991,7 +990,7 @@ testCongruence =
                 (fTyTTm (fEEMatch Unmatchable))
                 WfKType
                 fKKType
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         allOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1029,7 +1028,7 @@ testCongruence =
                 (Is KType)
                 (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType)
                 fKKType
-                (LTClosed (fTyTCon (Succ Zero)))
+                (LTClosed (fTyTCon (Succ Zero)) (KCon (LThere LHere)))
                 LTVarHit
         appOk =
             case liftCoZero
@@ -1073,7 +1072,7 @@ testCongruence =
                 WfKType
                 fKKType
                 (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) (KVarT EHere))
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc)) (KVarT EHere)))
         exOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1098,7 +1097,7 @@ testCongruence =
                 KMatchability
                 fTyTMatchability
                 (KArr (KTm TyMatch Refl) KMultMany (KVarT (EThere EHere)) KMatchability)
-                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany) LTVarHit (LTClosed fTyTMatchability))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) (LTClosed fTyTMultMany KMultMany) LTVarHit (LTClosed fTyTMatchability KMatchability))
         piOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1127,7 +1126,7 @@ testCongruence =
                 (TPro Zero (Succ Zero) [] [TVar Zero])
                 (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
                 (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil)
-                CRefl
+                (CRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil))
                 ltPro of
                 LiftedCo (Is eta) dco ->
                     eta == CoPro Zero (Succ Zero) [] [CoRefl (TPro Zero Zero [] [])] && coSize dco > 0
@@ -1189,7 +1188,7 @@ testCevAndLengths =
                 KMatchability
                 ( TVPi
                     (KTm TyMatch Refl)
-                    (TVCoer CRefl TVNil)
+                    (TVCoer (CRefl KMatchability) TVNil)
                 )
         lenVecOk =
             case teleVecLen
@@ -1252,21 +1251,21 @@ testCevAndLengths =
                         (CoRefl TMatchability)
                         []
                         []
-                        CRefl
+                        (CRefl KMatchability)
                         TCNil
                     )
                 )
         directOk = teleCevSize directCev > 3
         coVec =
             TCVAll
-                CRefl
+                (CRefl KMatchability)
                 KMatchability
                 KMatchability
                 ( TCVPi
-                    CRefl
+                    (CRefl (KTm TyMatch Refl))
                     (KTm TyMatch Refl)
                     (KTm TyMatch Refl)
-                    (TCVCoer CRefl CRefl TCVNil)
+                    (TCVCoer (CRefl KMatchability) (CRefl KMatchability) TCVNil)
                 )
         coLenOk =
             case teleCoVecLenL
@@ -1303,8 +1302,8 @@ testAppSpine =
                     ( ETVArr
                         TyMatch
                         ( ETVCo
-                            CRefl
-                            (ETVRCo RCRefl ETVNil)
+                            (CRefl KMatchability)
+                            (ETVRCo (RCRefl KMatchability) ETVNil)
                         )
                     )
                 )
@@ -1458,7 +1457,7 @@ testVecSubst =
                 (HitType (Is TMatchability) KMatchability)
                 ( VSCons
                     (Is (ECoer TMatchability TMatchability))
-                    (HitCoer (Is (CoRefl TMatchability)) CRefl)
+                    (HitCoer (Is (CoRefl TMatchability)) (CRefl KMatchability))
                     VSNil
                 )
         lenOk =
@@ -1569,7 +1568,7 @@ testVecSubst =
                 []
                 [TVTy TMatchability, TVCo (CoRefl TMatchability)]
                 [TeleAll ModeP (TTm (EMatch Unmatchable)) KType, TeleCo (TVar Zero) (TVar Zero)]
-                (TVAll KMatchability (TVCoer CRefl TVNil))
+                (TVAll KMatchability (TVCoer (CRefl KMatchability) TVNil))
         exprBridge =
             exprTeleVecToSubst
                 []
@@ -1581,7 +1580,7 @@ testVecSubst =
                 , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
                 , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
                 ]
-                (ETVAll KMatchability (ETVPi TyMatch (ETVArr TyMatch (ETVCo CRefl (ETVRCo RCRefl ETVNil)))))
+                (ETVAll KMatchability (ETVPi TyMatch (ETVArr TyMatch (ETVCo (CRefl KMatchability) (ETVRCo (RCRefl KMatchability) ETVNil)))))
         ht0 =
             vecSubstType0
                 []
@@ -1611,7 +1610,7 @@ appendixCTests =
     , ("Appendix C.7/C.8 subcontext-returning variable and coercion lookup lemmas", testSubcontextLookup)
     , ("Appendix C.52 two-sided nominal and representational ParStar/Join substitution", testParExt)
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
-    , ("Appendix C.12 erased/signature scoping and pre-11c raw coercion counterexample", testScoping)
+    , ("Appendix C.12 erased/signature scoping", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)
     , ("Appendix C.21-C.23/C.27/C.28 snoc-ordered Cev vectors, Vec/Cev equivalence, and lengths", testCevAndLengths)
     , ("Appendix C.24-C.26/C.32/C.39 identity telescopes, vector snoc, and telescope instantiation", testTelescopes)

@@ -3682,10 +3682,12 @@ emitCoArgs sig g (co : kos) (CoArgsCons dc rest) = do
 emitCoArgs _ _ _ _ = failDag "internal error: mismatched CoArgs"
 
 emitCoHas :: Sig -> [Entry] -> Co -> CoHas sig g co t1 t2 -> DagM (NodeId, Ty, Ty)
-emitCoHas _ g (CoRefl t) CRefl = do
+emitCoHas sig g (CoRefl t) (CRefl dk) = do
+    (pK, k) <- emitHasKind sig g t dk
     gId <- emitCtx g
     tId <- emitTy t
-    nid <- emitJudge JCRefl [gId, tId]
+    kId <- emitKind k
+    nid <- emitJudge JCRefl [gId, tId, kId, pK]
     pure (nid, t, t)
 emitCoHas sig g (CoSym co) (CSym dc) = do
     (pDc, t1, t2) <- emitCoHas sig g co dc
@@ -3816,10 +3818,12 @@ emitCoHas sig g (CoAll ModeP mf k co) (CAll dmf wk dc) = do
 emitCoHas _ _ co _ = failDag ("unsupported CoHas derivation constructor in LF fragment for: " ++ take 48 (show co))
 
 emitRCoHas :: Sig -> [Entry] -> RCo -> RCoHas sig g rco t1 t2 -> DagM (NodeId, Ty, Ty)
-emitRCoHas _ g (RCoRefl t) RCRefl = do
+emitRCoHas sig g (RCoRefl t) (RCRefl dk) = do
+    (pK, k) <- emitHasKind sig g t dk
     gId <- emitCtx g
     tId <- emitTy t
-    nid <- emitJudge JRCRefl [gId, tId]
+    kId <- emitKind k
+    nid <- emitJudge JRCRefl [gId, tId, kId, pK]
     pure (nid, t, t)
 emitRCoHas _ g (RCoVar x) (RCVar p) = do
     (pLk, en) <- emitLookupEntry g x p

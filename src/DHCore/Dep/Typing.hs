@@ -634,7 +634,7 @@ that use a coercion do. 'CoStep' and 'CoNth' come from the reduction (Note
 -}
 type CoHas :: Sig -> List Entry -> Co -> Ty -> Ty -> Type
 data CoHas sig g co t1 t2 where
-    CRefl :: CoHas sig g (CoRefl t) t t
+    CRefl :: HasKind sig g t k -> CoHas sig g (CoRefl t) t t
     CSym :: CoHas sig g co t1 t2 -> CoHas sig g (CoSym co) t2 t1
     CTrans :: CoHas sig g c1 t1 t2 -> CoHas sig g c2 t2 t3 -> CoHas sig g (CoTrans c1 c2) t1 t3
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
@@ -1277,7 +1277,7 @@ shows @t1 ~R t2@. See Note [Representational coercions].
 -}
 type RCoHas :: Sig -> List Entry -> RCo -> Ty -> Ty -> Type
 data RCoHas sig g rco t1 t2 where
-    RCRefl :: RCoHas sig g (RCoRefl t) t t
+    RCRefl :: HasKind sig g t k -> RCoHas sig g (RCoRefl t) t t
     RCVar :: LookupEntry g x (ECoerR t1 t2) -> RCoHas sig g (RCoVar x) t1 t2
     RCCoArrRR ::
         RCoHas sig g rco (TCoArrR t1 t2 b1) (TCoArrR u1 u2 b2) ->
