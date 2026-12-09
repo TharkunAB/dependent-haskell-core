@@ -205,7 +205,7 @@ kfieldsSize (KFieldsCons k ks) = 1 + kindSize k + kfieldsSize ks
 
 -- | Force a kind coercion derivation.
 kcoSize :: KCoHas sig g kco k1 k2 -> Int
-kcoSize KCRefl = 1
+kcoSize (KCRefl w) = 1 + wfKindSize w
 kcoSize (KCSym d) = 1 + kcoSize d
 kcoSize (KCTrans d1 d2) = 1 + kcoSize d1 + kcoSize d2
 kcoSize (KCTy wk1 wk2 d) = 1 + wfKindSize wk1 + wfKindSize wk2 + coSize d

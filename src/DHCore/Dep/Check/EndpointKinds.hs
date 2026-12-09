@@ -662,7 +662,7 @@ repSpine sig entries ws g (RAPhant _ b : cs) (RCoArgsPhant rest) f kf RightEnd =
 
 -- | Recover a kind coercion endpoint's well-formedness from its demanded premises.
 kcoEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (kco :: KCo) -> KCoHas sig g kco k1 k2 -> End k1 k2 out -> Maybe (WfKind sig g out)
-kcoEnd sig entries _ g (KCoRefl k) KCRefl end = canonicalWfKind sig entries g k >>=? \wk -> Just (choose end wk wk)
+kcoEnd sig entries _ g (KCoRefl k) (KCRefl _) end = canonicalWfKind sig entries g k >>=? \wk -> Just (choose end wk wk)
 kcoEnd sig entries ws g (KCoSym kc) (KCSym d) end = kcoEnd sig entries ws g kc d (reverseEnd end)
 kcoEnd sig entries ws g (KCoTrans a _) (KCTrans da _) LeftEnd = kcoEnd sig entries ws g a da LeftEnd
 kcoEnd sig entries ws g (KCoTrans _ b) (KCTrans _ db) RightEnd = kcoEnd sig entries ws g b db RightEnd

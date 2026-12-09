@@ -567,7 +567,7 @@ data KFields sig g fs fts env where
 -- | First-order kind coercions: @KCoHas sig g kco k1 k2@ shows @k1 ~ k2@.
 type KCoHas :: Sig -> List Entry -> KCo -> Kind -> Kind -> Type
 data KCoHas sig g kco k1 k2 where
-    KCRefl :: KCoHas sig g (KCoRefl k) k k
+    KCRefl :: WfKind sig g k -> KCoHas sig g (KCoRefl k) k k
     KCSym :: KCoHas sig g kc k1 k2 -> KCoHas sig g (KCoSym kc) k2 k1
     KCTrans :: KCoHas sig g kc1 k1 k2 -> KCoHas sig g kc2 k2 k3 -> KCoHas sig g (KCoTrans kc1 kc2) k1 k3
     KCTy ::

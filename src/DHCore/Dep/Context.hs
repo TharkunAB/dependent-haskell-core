@@ -779,7 +779,7 @@ slotAtVal (s : slots) sa = case s of
 
 -- | The two kinds of a kind coercion, from its derivation.
 kcoEnds :: foreach (sig :: Sig) (g :: List Entry) (kco :: KCo) -> KCoHas sig g kco k1 k2 -> Is2 k1 k2
-kcoEnds _ _ (KCoRefl k) KCRefl = Is2 k k
+kcoEnds _ _ (KCoRefl k) (KCRefl _) = Is2 k k
 kcoEnds sig g (KCoSym kc) (KCSym d) = case kcoEnds sig g kc d of
     Is2 k1 k2 -> Is2 k2 k1
 kcoEnds sig g (KCoTrans kc1 kc2) (KCTrans d1 d2) = case kcoEnds sig g kc1 d1 of

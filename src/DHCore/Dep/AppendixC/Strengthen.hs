@@ -2131,7 +2131,7 @@ kcoStrengthenShift ::
     Insert c en g g' ->
     KCoHas sig g' (shiftKCo c kco) k1' k2' ->
     StrengthenKCo sig c g kco k1' k2'
-kcoStrengthenShift _ _ _ (KCoRefl k) _ KCRefl = StrengthenKCo (Is k) (Is k) Refl Refl KCRefl
+kcoStrengthenShift sig c g (KCoRefl k) ins (KCRefl w) = StrengthenKCo (Is k) (Is k) Refl Refl (KCRefl (wfKindStrengthenShift sig c g k ins w))
 kcoStrengthenShift sig c g (KCoSym kc) ins (KCSym d) =
     case kcoStrengthenShift sig c g kc ins d of
         StrengthenKCo (Is k1) (Is k2) Refl Refl d0 -> StrengthenKCo (Is k2) (Is k1) Refl Refl (KCSym d0)

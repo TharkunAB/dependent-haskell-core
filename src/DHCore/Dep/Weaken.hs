@@ -253,7 +253,7 @@ kcoWk ::
     Insert c en g g' ->
     KCoHas sig g kco k1 k2 ->
     KCoHas sig g' (shiftKCo c kco) (shiftKind c k1) (shiftKind c k2)
-kcoWk _ _ _ (KCoRefl _) _ KCRefl = KCRefl
+kcoWk sig c g (KCoRefl k) ins (KCRefl w) = KCRefl (wfKindWk sig c g k ins w)
 kcoWk sig c g (KCoSym kc) ins (KCSym d) = KCSym (kcoWk sig c g kc ins d)
 kcoWk sig c g (KCoTrans kc1 kc2) ins (KCTrans d1 d2) = KCTrans (kcoWk sig c g kc1 ins d1) (kcoWk sig c g kc2 ins d2)
 kcoWk sig c g (KCoTy co) ins (KCTy w1 w2 d) = case coEnds sig g co d of
@@ -1960,7 +1960,7 @@ snocMatchHead _ (MHRigid h) = MHRigid h
 snocMatchHead r (MHTyped hk) = MHTyped (snocKind r hk)
 
 snocKCo :: Snoc g b g' -> KCoHas sig g kco k1 k2 -> KCoHas sig g' kco k1 k2
-snocKCo _ KCRefl = KCRefl
+snocKCo r (KCRefl w) = KCRefl (snocWfKind r w)
 snocKCo r (KCSym d) = KCSym (snocKCo r d)
 snocKCo r (KCTrans d1 d2) = KCTrans (snocKCo r d1) (snocKCo r d2)
 snocKCo r (KCTy w1 w2 d) = KCTy (snocWfKind r w1) (snocWfKind r w2) (snocCo r d)

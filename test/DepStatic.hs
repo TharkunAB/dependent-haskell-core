@@ -1647,7 +1647,7 @@ depDerivKCoCoFun =
         TRKType
         CRefl
         CRefl
-        KCRefl
+        (KCRefl WfKType)
         DKCRefl
 
 -- | Unified nominal 'CoAllD' with 'KCoRefl' keeping the body unchanged definitionally.
@@ -1664,7 +1664,7 @@ depDerivCoAllD =
         CRefl
         (KTm TyMatch Refl)
         (KTm TyMatch Refl)
-        KCRefl
+        (KCRefl (WfKTy (KCon LHere)))
         (WfKTy (KCon LHere))
         (WfKTy (KCon LHere))
         (KCon LHere)
@@ -1685,7 +1685,7 @@ depDerivRCoAllD =
         CRefl
         (KTm TyMatch Refl)
         (KTm TyMatch Refl)
-        KCRefl
+        (KCRefl WfKType)
         WfKType
         WfKType
         (KCon (LThere LHere))
@@ -1744,7 +1744,7 @@ depDerivCoTLam ::
 depDerivCoTLam =
     CTLam
         SKType
-        KCRefl
+        (KCRefl WfKType)
         WfKType
         WfKType
         CRefl

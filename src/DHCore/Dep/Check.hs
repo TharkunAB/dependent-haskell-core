@@ -665,7 +665,7 @@ selectedFamilyArg sig cr g wg cs t path side = case cs of
 kcoWfKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (kco :: I.KCo (LocalScope g)) (k :: Kind) -> KCoHas sig g (I.forgetKCo kco) k1 k2 -> End k1 k2 k ->
     Maybe (WfKind sig g k)
-kcoWfKind sig cr g wg (I.KCoRefl k) _ KCRefl side = case sameEndpoint side of
+kcoWfKind sig cr g wg (I.KCoRefl k) _ (KCRefl _) side = case sameEndpoint side of
     Refl -> wfFiniteKind sig cr g wg k
 kcoWfKind sig cr g wg (I.KCoSym kc) k (KCSym d) LeftEnd = kcoWfKind sig cr g wg kc k d RightEnd
 kcoWfKind sig cr g wg (I.KCoSym kc) k (KCSym d) RightEnd = kcoWfKind sig cr g wg kc k d LeftEnd
@@ -2350,7 +2350,7 @@ kcoSynthWithContext sig cr g wg kco =
 
 -- | Check scope-indexed kind coercion syntax.
 kcoSynthFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (kco :: I.KCo (LocalScope g)) -> Maybe (KCoSynth sig g (I.forgetKCo kco))
-kcoSynthFinite _ _ _ _ (I.KCoRefl k) = Just (KCoSynth (I.forgetK k) (I.forgetK k) KCRefl)
+kcoSynthFinite sig cr g wg (I.KCoRefl k) = wfFiniteKind sig cr g wg k >>=? \wk -> Just (KCoSynth (I.forgetK k) (I.forgetK k) (KCRefl wk))
 kcoSynthFinite sig cr g wg (I.KCoSym kc) = kcoSynthFinite sig cr g wg kc >>=? \(KCoSynth k1 k2 d) -> Just (KCoSynth k2 k1 (KCSym d))
 kcoSynthFinite sig cr g wg (I.KCoTrans kc1 kc2) =
     bindMaybeDep2

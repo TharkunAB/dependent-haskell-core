@@ -593,7 +593,7 @@ kcoSubst ::
     SubstAt sig c g g' k0 e0 h ->
     KCoHas sig g kco k1 k2 ->
     KCoHas sig g' (substKCo c (cohEvidence k0 e0) kco) (substKind c (cohEvidence k0 e0) k1) (substKind c (cohEvidence k0 e0) k2)
-kcoSubst _ _ _ _ _ _ (KCoRefl _) _ KCRefl = KCRefl
+kcoSubst sig c g g' k0 e0 (KCoRefl k) sub (KCRefl w) = KCRefl (wfKindSubst sig c g g' k0 e0 k sub w)
 kcoSubst sig c g g' k0 e0 (KCoSym kc) sub (KCSym d) = KCSym (kcoSubst sig c g g' k0 e0 kc sub d)
 kcoSubst sig c g g' k0 e0 (KCoTrans kc1 kc2) sub (KCTrans d1 d2) =
     KCTrans (kcoSubst sig c g g' k0 e0 kc1 sub d1) (kcoSubst sig c g g' k0 e0 kc2 sub d2)
@@ -2229,7 +2229,7 @@ adjustAllBodyKind ::
     KCoHas sig g kco k1 k2 ->
     HasKind sig (EType k1 : g) body KType ->
     HasKind sig (EType k2 : g) (adjustAllBody k1 kco body) KType
-adjustAllBodyKind _ _ _ _ (KCoRefl _) _ _ _ KCRefl kb = kb
+adjustAllBodyKind _ _ _ _ (KCoRefl _) _ _ _ (KCRefl _) kb = kb
 adjustAllBodyKind sig g k1 k2 kco@(KCoSym _) body skt wk1 hkco kb = adjustAllBodyKindStep sig g k1 k2 kco body skt wk1 hkco kb
 adjustAllBodyKind sig g k1 k2 kco@(KCoTrans _ _) body skt wk1 hkco kb = adjustAllBodyKindStep sig g k1 k2 kco body skt wk1 hkco kb
 adjustAllBodyKind sig g k1 k2 kco@(KCoTy _) body skt wk1 hkco kb = adjustAllBodyKindStep sig g k1 k2 kco body skt wk1 hkco kb
@@ -2269,7 +2269,7 @@ adjustFunBodyWfKind ::
     KCoHas sig g kco k1a k2a ->
     WfKind sig (EType k1a : g) k2b ->
     WfKind sig (EType k2a : g) (adjustFunBody k1a kco k2b)
-adjustFunBodyWfKind _ _ _ _ (KCoRefl _) _ _ _ KCRefl wk2b = wk2b
+adjustFunBodyWfKind _ _ _ _ (KCoRefl _) _ _ _ (KCRefl _) wk2b = wk2b
 adjustFunBodyWfKind sig g k1a k2a kco@(KCoSym _) k2b skt wk1 hkco wk2b = adjustFunBodyWfKindStep sig g k1a k2a kco k2b skt wk1 hkco wk2b
 adjustFunBodyWfKind sig g k1a k2a kco@(KCoTrans _ _) k2b skt wk1 hkco wk2b = adjustFunBodyWfKindStep sig g k1a k2a kco k2b skt wk1 hkco wk2b
 adjustFunBodyWfKind sig g k1a k2a kco@(KCoTy _) k2b skt wk1 hkco wk2b = adjustFunBodyWfKindStep sig g k1a k2a kco k2b skt wk1 hkco wk2b
@@ -2429,7 +2429,7 @@ adjustTLamBodyTy ::
     KCoHas sig g kco k1 k2 ->
     HasType sig (EType k1 : relCtx g) e r ->
     HasType sig (EType k2 : relCtx g) (adjustTLamBody k1 kco e) (adjustAllBody k1 kco r)
-adjustTLamBodyTy _ _ _ _ (KCoRefl _) _ _ _ _ KCRefl de = de
+adjustTLamBodyTy _ _ _ _ (KCoRefl _) _ _ _ _ (KCRefl _) de = de
 adjustTLamBodyTy sig g k1 k2 kco@(KCoSym _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
 adjustTLamBodyTy sig g k1 k2 kco@(KCoTrans _ _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de
 adjustTLamBodyTy sig g k1 k2 kco@(KCoTy _) e r skt wk1 hkco de = adjustTLamBodyTyStep sig g k1 k2 kco e r skt wk1 hkco de

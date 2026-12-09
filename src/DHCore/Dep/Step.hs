@@ -184,7 +184,7 @@ funViewMultUnique RetainedFun RetainedFun = Refl
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUnique :: KCoHas sig g kco k1 k2 -> KCoHas sig g kco j1 j2 -> Eq2 k1 j1 k2 j2
-kcoUnique KCRefl KCRefl = Eq2 Refl Refl
+kcoUnique (KCRefl _) (KCRefl _) = Eq2 Refl Refl
 kcoUnique (KCSym d1) (KCSym d2) = case kcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 kcoUnique (KCTrans a1 b1) (KCTrans a2 b2) = case kcoUnique a1 a2 of

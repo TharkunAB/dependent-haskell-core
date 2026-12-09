@@ -181,7 +181,7 @@ rxMatchHead r (MHTyped hk) = MHTyped (rxKind r hk)
 
 -- | Kind coercions in a relaxed context.
 rxKCo :: Relax g g' -> KCoHas sig g kco k1 k2 -> KCoHas sig g' kco k1 k2
-rxKCo _ KCRefl = KCRefl
+rxKCo r (KCRefl w) = KCRefl (rxWfKind r w)
 rxKCo r (KCSym d) = KCSym (rxKCo r d)
 rxKCo r (KCTrans d1 d2) = KCTrans (rxKCo r d1) (rxKCo r d2)
 rxKCo r (KCTy w1 w2 d) = KCTy (rxWfKind r w1) (rxWfKind r w2) (rxCo r d)

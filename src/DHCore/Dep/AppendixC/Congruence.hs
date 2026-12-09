@@ -645,7 +645,7 @@ liftCo sig c g g' s1 s2 gamma (TAll tm mf (KFun m a b) _) env@(LiftEnv _ _ sub1 
                                                         case shiftShiftTy (LEZero :: LE Zero Zero) r' of
                                                             Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m1' a' b') kco)) (shiftTy Zero r') of
                                                                 Refl ->
-                                                                    let dkco = KCFun (sameKindTagRefl a') dm km1 km2 KCRefl wka wka wkb wkb trk trk KCRefl
+                                                                    let dkco = KCFun (sameKindTagRefl a') dm km1 km2 (KCRefl wka) wka wka wkb wkb trk trk (KCRefl wkb)
                                                                      in LiftedCo (Is co) (CAllD SKFun CRefl kmf1 kmf1 dkco wk1 wk2 kb1 kb1 CRefl)
 liftCo sig c g g' s1 s2 gamma (TAll tm mf (KFun m (KTy a) KType) _) env@(LiftEnv _ _ sub1 sub2 _) (LTAllIndexDom (Is r) frMf frM frR _ kAll la) =
     case shiftSubstTy Zero c LEZero (typeRepl s1) r of
@@ -668,7 +668,7 @@ liftCo sig c g g' s1 s2 gamma (TAll tm mf (KFun m (KTy a) KType) _) env@(LiftEnv
                                                     case shiftShiftTy (LEZero :: LE Zero Zero) r' of
                                                         Refl -> case substShiftTy Zero (typeRepl (castKindVar (KFun m' (KTy a1') KType) kco)) (shiftTy Zero r') of
                                                             Refl ->
-                                                                let dkco = KCFun SKTy CRefl km1 km1 (KCTy wka1 wka2 da) wka1 wka2 WfKType WfKType TRKType TRKType KCRefl
+                                                                let dkco = KCFun SKTy CRefl km1 km1 (KCTy wka1 wka2 da) wka1 wka2 WfKType WfKType TRKType TRKType (KCRefl WfKType)
                                                                  in LiftedCo (Is co) (CAllD SKFun CRefl kmf1 kmf1 dkco wk1 wk2 kb1 kb1 CRefl)
 liftCo sig c g g' s1 s2 gamma (TExists flag k b) env@(LiftEnv _ _ sub1 sub2 _) (LTExists wk frK kb lb) =
     case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
@@ -821,7 +821,7 @@ liftCo sig c g g' s1 s2 gamma (TTm (ETLam tm _ _)) env@(LiftEnv _ _ sub1 sub2 _)
                                                             du2 = tySubst sig (Succ c) (EType k : relCtx g) (EType k' : relCtx g') dummyCoArg (unreflect (shiftTy Zero s2)) (unreflect body) (under sig c (relCtx g') (relSub g g' sub2)) dbody
                                                          in LiftedCo
                                                                 (Is (CoTLam tm (KCoRefl k') eb))
-                                                                (CTLam (sameKindTagRefl k') KCRefl wk' wk' db kr1 du1 kr2 du2)
+                                                                (CTLam (sameKindTagRefl k') (KCRefl wk') wk' wk' db kr1 du1 kr2 du2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTAbsurd (Is r) (Is co) kr dco ap lr) =
     case liftCo sig c g g' s1 s2 gamma r env lr of
         LiftedCo (Is er) dr ->

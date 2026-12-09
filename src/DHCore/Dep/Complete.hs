@@ -2449,7 +2449,7 @@ completeKCoDevoid ::
     AllAlmostDevoidK g kco ->
     KCoHas sig g kco k1 k2 ->
     JoinNom sig (eraseKind k1) (eraseKind k2)
-completeKCoDevoid _ _ _ (KCoRefl _) _ _ _ KCRefl = joinNomRefl
+completeKCoDevoid _ _ _ (KCoRefl _) _ _ _ (KCRefl _) = joinNomRefl
 completeKCoDevoid sig rt g (KCoSym kc) ws lr (DKCSym ad) (KCSym d) =
     joinNomSym (completeKCoDevoid sig rt g kc ws lr ad d)
 completeKCoDevoid sig rt g (KCoTrans kc1 kc2) ws lr (DKCTrans ad1 ad2) (KCTrans d1 d2) = case kcoEnds sig g kc1 d1 of

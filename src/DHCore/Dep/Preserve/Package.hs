@@ -104,7 +104,7 @@ transportFunFlag ::
     PackageView sig (KFun m2 a b) (shiftTy Zero r) e
 transportFunFlag sig m1 m2 flagCo a b r w e ws df _ (KAll kmf wk1@(WfKFun km1 wka wkb trk) kb1) kh@(KAll _ wk2@(WfKFun km2 _ _ _) _) kw de =
     let kco = KCoFunK flagCo (KCoRefl a) (KCoRefl b)
-        dkco = KCFun (sameKindTagRefl a) df km1 km2 KCRefl wka wka wkb wkb trk trk KCRefl
+        dkco = KCFun (sameKindTagRefl a) df km1 km2 (KCRefl wka) wka wka wkb wkb trk trk (KCRefl wkb)
         co = CoAllD ModeP (CoRefl (TTm (EMatch Unmatchable))) kco (CoRefl (shiftTy Zero r))
      in case substShiftTy Zero (typeRepl w) r of
             Refl -> case shiftShiftTy (LEZero :: LE Zero Zero) r of
