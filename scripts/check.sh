@@ -2466,7 +2466,7 @@ check_lfdag_boot() {
   "$build_dir/dhcore-export" \
     -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
-    "$ROOT/src/DHCore/Dep/Hilbert/LFDagSyntax.hs" "$build_dir/lfdag-boot/LFDagSyntax.ohs" >/dev/null
+    "$ROOT/dhcore-lib/src/Data/Logic/LF/Dag/Dependent.hs" "$build_dir/lfdag-boot/LFDagSyntax.ohs" >/dev/null
   "$build_dir/dhcore-export" \
     --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
     -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \

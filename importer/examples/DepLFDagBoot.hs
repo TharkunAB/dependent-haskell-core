@@ -6,8 +6,8 @@
 Edinburgh LF checker ('checkLFDag' and 'decodeLFDagBits') into verified
 standalone @.blc@ (@BLC-opt@), @.iota@, and MicroHs @.comb@ executables.
 
-This module imports only "DHCore.Dep.Hilbert.LFDagSyntax",
-"DHCore.Dep.Hilbert.LFSyntax", and "DHCore.Dep.Hilbert.BetaSyntax" (zero
+This module imports only "Data.Logic.LF.Dag.Dependent",
+"Data.Logic.LF.Dependent", and "Data.Codec.PrefixBit.Dependent" (zero
 Dependent Core syntax, typing, or checker dependencies). Bundling any exported
 entrypoint with @dhcore-check --bundle --entry NAME@ produces a zero-assumption
 @.ohs@ closure accepted by @dhcore-comb --verified@.
@@ -23,15 +23,15 @@ module DepLFDagBoot (
     bootHilbertTamperBits (..),
 ) where
 
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..))
-import DHCore.Dep.Hilbert.LFDagSyntax (
+import Data.Codec.PrefixBit.Dependent (Bit (..))
+import Data.Logic.LF.Dag.Dependent (
     LFDag,
     LFDagEntry (..),
     checkLFDag (..),
     decodeLFDagBits (..),
     encodeLFDagBits (..),
  )
-import DHCore.Dep.Hilbert.LFSyntax (
+import Data.Logic.LF.Dependent (
     LFFam (..),
     LFKind (..),
     LFObj (..),

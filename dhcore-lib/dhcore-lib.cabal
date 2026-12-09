@@ -34,10 +34,16 @@ library
     Data.Lambda.Dependent
     Data.Lambda.Substitution.Dependent
     Data.Logic.Hilbert.Bracket.Dependent
+    Data.Logic.Hilbert.Certificate.Dependent
+    Data.Logic.Hilbert.Certificate.Properties.Dependent
     Data.Logic.Hilbert.Dependent
     Data.Logic.Hilbert.Detachment.Dependent
     Data.Logic.Hilbert.FiniteModels.Dependent
     Data.Logic.Hilbert.OnePoint.Dependent
+    Data.Logic.LF.Dag.Dependent
+    Data.Logic.LF.Dag.Properties.Dependent
+    Data.Logic.LF.Dependent
+    Data.Logic.LF.Properties.Dependent
     Data.Retained.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
