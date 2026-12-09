@@ -23,11 +23,14 @@ module Data.Transformer.Example.Dependent (
     prevCheck,
     prevRows,
     prevExact,
+    prevSpec,
+    prevAgree,
 ) where
 
 import Data.Nat.Dependent (
     Nat (..),
  )
+import Data.Transformer.Agree.Dependent
 import Data.Transformer.Attention.Dependent
 import Data.Transformer.Classes.Dependent
 import Data.Transformer.Decompile.Dependent
@@ -231,3 +234,19 @@ over the classes 0 to 3. This is a check by reduction.
 -}
 prevExact :: checkLens prevCheck :~: True
 prevExact = Refl
+
+{- | The previous-token model and its term of the basis. It is a constant,
+so that the evaluator computes it once. See Note [Check data as a constant]
+in "Data.Transformer.Decompile.Dependent".
+-}
+prevSpec :: Spec
+prevSpec = MkSpec (modelOf prevCheck prevRo) prevTokenTerm
+
+{- | The output rows of the model are the one-hot vectors of the values of
+the term, on all token lists that start with the BOS token 0 and have at most 4 tokens, with the later tokens in 0 to 2.
+This is a check by reduction. The theorem 'linkSound' turns it, with
+'prevExact', into the agreement of the decompiled term. See Note
+[Agreement by decision] in "Data.Transformer.Agree.Dependent".
+-}
+prevAgree :: agreeLens prevSpec (Succ (Succ Zero)) n3 :~: True
+prevAgree = Refl

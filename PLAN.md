@@ -2640,7 +2640,7 @@ gate and totality pass.
 
 ### Side project: transformers and combinators
 
-**Status: design (Matti started it on 2026-12-09). No code yet.**
+**Status: in progress (Matti started it on 2026-12-09). T0 to T2c are in `dhcore-lib`; see the status paragraph after the steps.**
 
 Huang, Bakalova, Bhattamishra, Merrill and Hahn, "Discovering
 Interpretable Algorithms by Decompiling Transformers to RASP" (ICML
@@ -2734,6 +2734,27 @@ Steps (each one is a decision point):
    T6 (one exact-match lookup for the chunk, one inside the chunk), and
    chunks that follow the binary application tree of a combinator term.
    Not started; it waits for T6.
+
+Status of T0 to T2 (code in `dhcore-lib`, `Data.Transformer.*`). T0 and
+T1 are done: the numbers, the forward pass with average-hard attention
+over the rationals, the basis `SOp` with its denotation, and a hand-built
+previous-token model. T2a decompiles a one-layer model to a vector term
+and proves that its meaning equals the forward pass for every input. T2b
+and T2c handle the selectors. A model is accepted together with one
+selector table for each head. A finite check over the token classes
+proves that each head is exact for its table on every token list that
+fits in the position rows (`exactCheckSound`, generic in the check data).
+The agreement check (`agreeLens`, `linkSound`) then proves, for the
+previous-token model, that the decompiled term agrees with the basis term
+`lagTokens 1` on all lists that start with the BOS token, have at most 4
+tokens, and have the later tokens in 0 to 2. The agreement is decided by
+computation, so it needs no theory of the order of the rationals. The
+basis additions (a table selector, a scaling function and a table
+predicate) and the `eqQ` setoid lemmas moved to T4, with the order-theory
+reading of exact match: the mask is the set of positions of maximal
+score. A library module that carries these proofs switches off rewrite
+rules, because the type checker reduces its functions differently at -O1
+(see `FINDINGS.md`).
 
 ## Compiler limitations that shape the design
 
