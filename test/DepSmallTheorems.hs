@@ -14,6 +14,7 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.FixNat (fixNatRed, fixNatRedN, forceNat, natStepEq)
+import DHCore.Dep.Logical.FixShape (NatFixParts (..), natFixParts)
 import DHCore.Dep.Logical.Girard (girardCore)
 import DHCore.Dep.Logical.SortedComb (argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar)
 import DHCore.Dep.Logical.SortedId (headTm4, hitShiftN, lawTm4)
@@ -36,6 +37,8 @@ import DHCore.Dep.Logical.SubstCompose (compSubLogTerms, compSubOk)
 import DHCore.Dep.Logical.SubstId (hitWk, idSub, idSubLogTerms, wkSub, wkSubLogTerms)
 import DHCore.Dep.Logical.SubstTyping (logicalAltsOkSubst, logicalAltsROkSubst, logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst)
 import DHCore.Dep.Logical.Weaken (logicalAltsOkWk, logicalAltsROkWk, logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOkWk)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), SlotTag (..), TermMode (..), Ty (..))
+import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -60,6 +63,7 @@ smallTheoremTests =
     , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
     , ("a recursor-shaped fixed point over Peano data is reducible (fixNatRed, fixNatRedN, Slice 15 D1)", testFixNat)
     ]
+        ++ fixShapeTests
 
 -- | The proofs are in the types, so the test only references them.
 testNontrivial :: Bool
@@ -75,6 +79,60 @@ testFixNat = case (natStepEq, forceNat) of
     (_, _) -> case fixNatRed of
         _ -> case fixNatRedN of
             _ -> True
+
+{- | The D1 shape recognizer (PLAN Slice 15 D1, step 2) on hand-written
+terms. Funext review 7a defines the controls. Each negative control is
+one change to the term of @plus@.
+-}
+fixShapeTests :: List (Tuple2 String Bool)
+fixShapeTests =
+    [ ("D1 shape accepts plus", accepts (shapeOf (var 0) plusStep) (suc (EApp (var 0) (var 2))))
+    , ("D1 shape accepts the -O0 form let ds = rec pred", accepts (shapeOf (var 0) (ELet TMultMany natArr (EApp (var 3) (var 0)) (suc (EApp (var 0) (var 2))))) (ELet TMultMany natArr (var 0) (suc (EApp (var 0) (var 3)))))
+    , ("D1 shape accepts a cast around rec pred", accepts (shapeOf (var 0) (suc (EApp (ECast (EApp (var 3) (var 0)) (CoRefl natArr)) (var 1)))) (suc (EApp (ECast (var 0) (CoRefl natArr)) (var 2))))
+    , ("D1 shape accepts ECastR (rec pred) g", accepts (shapeOf (var 0) (suc (EApp (ECastR (EApp (var 3) (var 0)) (RCoRefl natArr)) (var 1)))) (suc (EApp (ECastR (var 0) (RCoRefl natArr)) (var 2))))
+    , ("D1 shape accepts rec pred under a term binder", accepts (shapeOf (var 0) (ELam ModeP TMultMany natT underCall)) (ELam ModeP TMultMany natT underIh))
+    , ("D1 shape accepts rec pred under a type binder", accepts (shapeOf (var 0) (ETLam ModeP KType underCall)) (ETLam ModeP KType underIh))
+    , ("D1 shape accepts rec pred under a coercion binder", accepts (shapeOf (var 0) (ECoLam natT natT underCall)) (ECoLam natT natT underIh))
+    , ("D1 shape accepts rec pred in the ECaseR index (TVar ih)", accepts (shapeOf (var 0) (ECaseR TMultMany (TTm (EApp (var 3) (var 0))) (EApp (var 3) (var 0)) (CoRefl natT) natT [var 1])) (ECaseR TMultMany (TVar Zero) (var 0) (CoRefl natT) natT [var 2]))
+    , ("D1 shape rejects rec x", rejects (shapeOf (var 0) (suc (EApp (EApp (var 3) (var 2)) (var 1)))))
+    , ("D1 shape rejects rec (S pred)", rejects (shapeOf (var 0) (suc (EApp (EApp (var 3) (suc (var 0))) (var 1)))))
+    , ("D1 shape rejects rec in the zero branch", rejects (shapeOf (EApp (EApp (var 2) (var 1)) (var 0)) plusStep))
+    , ("D1 shape rejects let r = rec in r pred", rejects (shapeOf (var 0) (ELet TMultMany funT (var 3) (suc (EApp (EApp (var 0) (var 1)) (var 2))))))
+    , ("D1 shape rejects map rec xs", rejects (shapeOf (var 0) (EApp (EApp (var 4) (var 3)) (var 1))))
+    , ("D1 shape rejects half", rejects (shapeOf (var 0) (ECase TMultMany (var 0) natT [ECon Zero Zero [] [] [] [] [], ELam ModeP TMultMany natT (suc (EApp (EApp (var 4) (var 0)) (var 2)))])))
+    , ("D1 shape rejects a Stream producer", rejects (EFix natArr (ELam ModeP TMultMany natT (ECon (Succ Zero) Zero [] [TagTm, TagTm] [] [] [var 0, EApp (var 1) (suc (var 0))]))))
+    , ("D1 shape rejects the mkSingleFixCombinator form", rejects (EFix natArr (EApp (var 1) (var 0))))
+    , ("D1 shape rejects rec x in a coercion", rejects (shapeOf (var 0) (ECast plusStep (CoRefl (TTm (EApp (var 3) (var 2)))))))
+    , ("D1 shape rejects rec x in a type", rejects (shapeOf (var 0) (ELet TMultMany (TTm (EApp (var 3) (var 2))) (var 1) (suc (var 0)))))
+    , ("D1 shape rejects rec x in the ECaseR index", rejects (shapeOf (var 0) (ECaseR TMultMany (TTm (EApp (var 3) (var 2))) (var 0) (CoRefl natT) natT [var 1])))
+    , ("D1 shape rejects rec x in the ECaseR coercion", rejects (shapeOf (var 0) (ECaseR TMultMany natT (var 0) (CoRefl (TTm (EApp (var 3) (var 2)))) natT [var 1])))
+    , ("D1 shape rejects (ECastR rec g) pred", rejects (shapeOf (var 0) (suc (EApp (EApp (ECastR (var 3) (RCoRefl funT)) (var 0)) (var 1)))))
+    , ("D1 shape rejects rec (ECastR pred g)", rejects (shapeOf (var 0) (suc (EApp (EApp (var 3) (ECastR (var 0) (RCoRefl natT))) (var 1)))))
+    , ("D1 shape rejects rec y under a coercion binder, y at the unshifted index of pred", rejects (shapeOf (var 0) (ECoLam natT natT (EApp (EApp (var 4) (var 0)) (var 2)))))
+    ]
+  where
+    natT = TCon Zero
+    arr = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany
+    natArr = arr natT natT
+    funT = arr natT natArr
+    suc p = ECon Zero (Succ Zero) [] [TagTm] [] [] [p]
+    -- The step branch of plus: pred, m, x and rec are at 0, 1, 2 and 3.
+    plusStep = suc (EApp (EApp (var 3) (var 0)) (var 1))
+    -- The call rec pred m under one binder, and its step part.
+    underCall = EApp (EApp (var 4) (var 1)) (var 2)
+    underIh = EApp (var 1) (var 3)
+    -- Two leading lambdas, x and m, around a case on x. In the zero branch,
+    -- m, x and rec are at 0, 1 and 2.
+    shapeOf z t = EFix funT (ELam ModeP TMultMany natT (ELam ModeP TMultMany natT (ECase TMultMany (var 1) natT [z, ELam ModeP TMultMany natT t])))
+    stepOf e = case natFixParts e of
+        Just (MkNatFixParts _ _ _ _ _ _ _ _ _ _ _ s) -> Just s
+        Nothing -> Nothing
+    accepts e s = stepOf e == Just s
+    rejects e = stepOf e == Nothing
+    var i = EVar (ix i)
+    ix :: Int -> Nat
+    ix 0 = Zero
+    ix i = Succ (ix (i - 1))
 
 -- | The proofs are in the types, so the test only references them.
 testFiniteModels :: Bool

@@ -3076,6 +3076,13 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    step 1, look up whether the tree has the lemma that substitution under
    the fixed point's binders commutes with `[rec pred / ih]` (the unrolled
    reduct needs it), and `LogicalRuntimeType` at `funTy`.
+   - Done: `natFixParts` in `DHCore.Dep.Logical.FixShape` finds all the
+     arguments of `natFixN` and checks them: `natFixN` of the arguments
+     must give back the term (`eqE`). The importer does not call it yet.
+   - The controls follow funext review 7a: `rec x` in a coercion, in a
+     type or in the `ECaseR` index fails. `rec pred` under any binder,
+     and in a type position (as `TVar ih`), passes. The tests are
+     `fixShapeTests` in `DepSmallTheorems`.
 3. The rule. In one commit, add the new constructors and their cases to
    every module that matches on `LogicalHasType`: `Typing`
    (`logicalToHasType`), `Weaken`, `SubstTyping` (also
