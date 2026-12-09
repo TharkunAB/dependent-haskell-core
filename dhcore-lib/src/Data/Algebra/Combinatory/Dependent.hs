@@ -56,6 +56,10 @@ We expect these to move upstream:
     Cartesian closed categories (14c), assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
     assemblies that applicative morphisms induce (14g).
+  * @Data.Lambda.Dependent@ and @Data.Lambda.Substitution.Dependent@: the
+    de Bruijn lambda terms, substitution, the Scott selector and the
+    beta-step lemmas. Upstream they go next to
+    @Data.Syntax.DeBruijn.Dependent@.
   * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
     @Is2@). It can also go to dependent-base.
   * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
