@@ -16,7 +16,7 @@ module Data.Algebra.Combinatory.Dependent (
 
 import Data.Kind (Type)
 import Data.Relation.Dependent (Reflexive, Transitive)
-import Data.Type.Equality.Dependent (Matchability)
+import Data.Type.Equality.Dependent (Inspect, Matchability)
 
 {- Note [Upstreaming to dependent-math]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -42,7 +42,13 @@ delete the module here.
 We expect these to move upstream:
 
   * This module: combinatory algebras whose laws hold up to an
-    equivalence.
+    equivalence. This record holds the evaluator of the application as
+    the field 'caApply', as the class @GenCat@ of
+    @Data.Category.Functor.Dependent@ holds its method @compSpec@. The law
+    records of dependent-math (for example @IsMonoid@) hold no evaluator:
+    a function that needs the operation at the term level takes it as a
+    separate retained argument (@foldrAppend@ in @Data.Algebra.Dependent@).
+    We must make the two forms agree when this module moves upstream.
   * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b): applicative
     morphisms, their preorder, and equivalences of combinatory algebras.
   * The rest of Slice 14 as it lands: slice categories and locally
@@ -121,6 +127,17 @@ need:
     specified type argument.
   * The S law keeps @x@, @y@ and @z@, because the target contains them.
 
+The application and the constants are type indices, and a type index
+cannot be applied at the term level. A generic proof must build new
+elements (for example @S K K@) and give them to the retained arguments of
+the laws. Thus the record holds an evaluator 'caApply' of the application.
+It returns the value of @app x y@ together with a proof of the equation.
+This is the 'Inspect' idiom of "Data.Type.Equality.Dependent" (see
+Note [The Inspect view idiom] there). For a constructor application, the
+evaluator returns the constructor and 'Refl'. The elements @k@ and @s@
+stay erased indices. A generic proof that applies them takes them as
+retained arguments next to the record.
+
 The record is not an instance of the category classes of dependent-math.
 Those classes do not require composition to respect the equivalence on
 arrows, and every law here holds only up to @eqv@.
@@ -143,7 +160,8 @@ type IsCombinatoryAlgebra ::
 data IsCombinatoryAlgebra a app k s eqv where
     MkIsCombinatoryAlgebra ::
         forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (k :: a) (s :: a) (eqv :: a -> a -> Type).
-        { caRefl :: Reflexive @a eqv
+        { caApply :: foreach (x :: a) (y :: a) -> Inspect (app x y)
+        , caRefl :: Reflexive @a eqv
         , caSym :: forall {y :: a}. foreach (x :: a) -> eqv x y -> eqv y x
         , caTrans :: Transitive @a eqv
         , caAppL :: forall {f :: a} {f' :: a}. foreach (x :: a) -> eqv f f' -> eqv (app f x) (app f' x)

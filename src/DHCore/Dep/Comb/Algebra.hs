@@ -28,12 +28,14 @@ import DHCore.Dep.Comb.Confluence (
  )
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
 import Data.Algebra.Combinatory.Dependent (IsCombinatoryAlgebra (..))
+import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 
 {- Note [The combinator term model]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The carrier is the syntax 'CombTerm', the application is the constructor
 'CApp', and the equivalence is convertibility 'CombConv'. The K and S laws
-hold by one forward step each ('CStepK', 'CStepS'). The laws hold only up
+hold by one forward step each ('CStepK', 'CStepS'). The evaluator
+'caApply' returns the term @CApp x y@ and 'Refl'. The laws hold only up
 to 'CombConv', because @CApp (CApp (CComb CK) x) y@ is a different term
 from @x@. See Note [Combinatory algebra up to an equivalence] in
 "Data.Algebra.Combinatory.Dependent" for the record and for the choice of
@@ -48,7 +50,8 @@ Non-triviality (@K@ and @S@ are not convertible) comes from
 combTermIsCombinatoryAlgebra :: IsCombinatoryAlgebra CombTerm CApp (CComb CK) (CComb CS) CombConv
 combTermIsCombinatoryAlgebra =
     MkIsCombinatoryAlgebra
-        { caRefl = \_ -> CCRefl
+        { caApply = \x y -> Reveal (CApp x y) Refl
+        , caRefl = \_ -> CCRefl
         , caSym = combConvSym
         , caTrans = combConvTrans
         , caAppL = combConvAppL
