@@ -65,14 +65,19 @@ We expect these to move upstream:
     objects and morphisms with the triangle as a relation, the identity
     and the composite, the identity and associativity laws on the arrows,
     slice functors and adjunctions, laws with the bare family @MorEq@,
-    and the slices of @NatLECat@ with pullbacks, @f*@ and
-    @Sigma_f -| f*@. They are a workaround for the positivity rule of the
-    fork (Note [Slices as a positivity workaround] in
+    and the slices of @NatLECat@ with pullbacks, @f*@,
+    @Sigma_f -| f*@, @f* -| Pi_f@ and the record of locally Cartesian
+    closed structure. They are a workaround for the positivity rule of
+    the fork (Note [Slices as a positivity workaround] in
     "Data.Category.Slice.Rel.Dependent"). They do not move upstream as
     they are: the slice library moves onto the @Category@ class of
-    dependent-math when the fork or dependent-math allows it.
-  * The rest of Slice 14 as it lands: locally Cartesian closed
-    categories (14c), assemblies and modest sets (14d),
+    dependent-math when the fork or dependent-math allows it. Two small
+    items can go upstream now: an export of @leMinGlb@ from
+    @Data.Category.Limits.Dependent@ (the local copy is @leMinLower@ in
+    "Data.Category.Slice.Rel.Nat.Pi.Dependent"), and @DichR@ (a
+    comparison that retains the proof of @m <= n@) next to @Dich@ in
+    @Data.Nat.Order.Dependent@.
+  * The rest of Slice 14 as it lands: assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
     assemblies that applicative morphisms induce (14g).
   * @Data.Lambda.Dependent@ and @Data.Lambda.Substitution.Dependent@: the
