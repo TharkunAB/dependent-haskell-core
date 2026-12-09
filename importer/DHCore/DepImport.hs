@@ -75,7 +75,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (TyCon, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (TyCon, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.Pair (Pair (..))
@@ -2541,6 +2541,7 @@ trTyBridge envC envO eqs t
                         Just _ -> bridgeTerm envC envO eqs t
                         Nothing
                             | isJust (lookupUpSlotTc envO tc) -> bridgeTerm envC envO eqs t
+                            | isJust (lambdaEquation tc) -> bridgeTerm envC envO eqs t
                             | isTypeFamilyTyCon tc -> do
                                 let mask = maskOf tc args
                                 (f, declSlots) <- tyConInfoMasked tc mask
@@ -4462,6 +4463,7 @@ trTy' env t = case t of
             Just _ -> callTy env t
             Nothing
                 | isJust (lookupUpSlotTc env tc) -> callTy env t
+                | Just getB <- lambdaEquation tc -> getB >>= \b -> reflect <$> lambdaApp env tc b args
                 | isTypeFamilyTyCon tc -> do
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
@@ -4612,6 +4614,98 @@ variable itself, the canonical form of 'reflect'.
 callTy :: [Bnd] -> R.Type -> M Ty
 callTy env t = reflect <$> tyExpr env t
 
+{- Note [Type-level lambdas]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The compiler lowers a type lambda to a scoped closed family
+@$lambda:<owner>:<i>@ ('build_beta_lambda' in "GHC.Tc.Gen.HsType"). The
+family has one binder for each captured variable, then one binder for each
+binder of the lambda. It has one nominal equation, and the left side of that
+equation is every binder as a distinct variable. Every arrow of the family
+kind is unmatchable. An occurrence of the lambda applies the family to the
+captured arguments only. 'Fam.lambdaBranch' recognizes such a family.
+
+The kernel has no type-level lambda. Its families are saturated and return
+'KType'. But a lambda with an index codomain is a term, and the importer
+already gives a kind such as @Nat %Unmatchable -> Nat@ the form
+@KTy (TArr ..)@ ('trKind''). So the importer translates the family to a
+term lambda @L@, closed over the captures:
+
+  * 'lambdaHead' gives one 'ELam' for each binder of an index kind and one
+    'ETLam' for each binder of a 'Type'-returning kind, then the right side
+    of the equation as a term. It translates the right side in the
+    environment of the use site, because the right side names functions
+    such as @plus@ through that environment.
+  * An occurrence @F t1 .. tj@, for any @j@ up to the arity, is the
+    reflected application of @L@ to the translated arguments ('lambdaApp').
+  * The equation is a reduction. 'trReducingAxiom' joins @L t1 .. tk@ and
+    the right side by 'SAppL' and 'SBeta' steps ('CoStep').
+  * A congruence on the arguments is 'CoCall' with the head @L@.
+  * @ScopedLambdaClosure@ relates two families with alpha-equal bodies. With
+    the same captures, their heads translate to the same term, so
+    'trReducingAxiom' gives 'CoRefl'.
+
+The importer does not reduce @L t1 .. tk@ when it translates a type, because
+kernel substitution does not reduce. Example: a variable @f@ of an arrow kind
+in @P (f Z)@, instantiated at @L@, gives @P (L Z)@. The compiler writes the
+same type as @P (F Z)@, and it supplies no coercion to a reduct.
+
+The kernel checks the result as any other term in a type ('KTm', 'TyLam',
+'TyTLam'). Soundness does not depend on 'Fam.lambdaBranch'. These forms stay
+outside the subset:
+
+  * a 'Type' codomain, which has no term form;
+  * a named binder of an index kind (a later kind depends on it), for
+    example the inferred matchability @t@ in the family kind
+    @forall {t :: Matchability}. (Nat %t -> Nat) -> Nat -> Nat@ of a
+    lambda that captures @f :: Nat -> Nat@;
+  * a family with more than one equation (a lambda over a @case@);
+  * @ScopedLambdaEta@, because the kernel has no eta rule;
+  * a decomposition of a lambda application ('CAppL' needs a matchable head).
+-}
+
+-- | The equation of a lowered type lambda, or 'Nothing' for any other type constructor.
+lambdaEquation :: TyCon -> Maybe (M CoAxBranch)
+lambdaEquation tc = either (\why -> failM (why ++ ": " ++ pp tc)) pure <$> Fam.lambdaBranch tc
+
+-- | The head of a type lambda and its kernel type. See Note [Type-level lambdas].
+lambdaHead :: [Bnd] -> TyCon -> CoAxBranch -> M (Expr, Ty)
+lambdaHead env tc b = do
+    body <- go env (tyConKind tc) (coAxBranchTyVars b)
+    lamTy <- trTy env (tyConKind tc)
+    pure (body, lamTy)
+  where
+    go env' k vs
+        | Just k' <- coreView k = go env' k' vs
+    go env' k [] = do
+        when (isTypeRetGhcKind k) $ failM ("type lambda with a Type codomain: " ++ pp tc)
+        tyExpr env' (coAxBranchRHS b)
+    go env' (R.FunTy af m mult _ res) (v : vs)
+        | af == R.FTF_T_T || af == R.FTF_Logical = do
+            unmatchable env' m
+            unless (isManyTy mult) $ failM ("linear type lambda arrow: " ++ pp tc)
+            dom <- trKind env' (tyVarKind v)
+            case dom of
+                KTy a -> ELam (trTermMode (Var.funTyTermMode af)) TMultMany a <$> go (BVar v : env') res vs
+                _ -> failM ("type lambda binder of a non-index kind: " ++ pp tc)
+    go env' (R.ForAllTy m (Bndr _ fl) res) (v : vs)
+        | not (isCoVar v) = do
+            unmatchable env' m
+            dom <- trKind env' (tyVarKind v)
+            case dom of
+                KTy _ -> failM ("type lambda with a dependent index binder: " ++ pp tc)
+                KUnboxed _ -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
+                _ -> ETLam (trTermMode (Var.forAllTermMode fl)) dom <$> go (BVar v : env') res vs
+    go _ _ _ = failM ("unsupported type lambda kind: " ++ pp tc)
+    unmatchable env' m = do
+        flag <- trMatchFlag env' m
+        unless (flag == unmatchableTy) $ failM ("matchable type lambda arrow: " ++ pp tc)
+
+-- | A type lambda applied to some of its arguments. See Note [Type-level lambdas].
+lambdaApp :: [Bnd] -> TyCon -> CoAxBranch -> [R.Type] -> M Expr
+lambdaApp env tc b args = do
+    (l, lTy) <- lambdaHead env tc b
+    applyCallArgsKernelTy env lTy l args
+
 -- | Apply type-level call arguments according to the function's GHC type ('ETApp' for @forall@, 'EApp' for value arguments).
 applyCallArgs :: [Bnd] -> R.Type -> Expr -> [R.Type] -> M Expr
 applyCallArgs _ _ acc [] = pure acc
@@ -4700,6 +4794,7 @@ tyExpr' env t = case t of
             Nothing
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
                     applyCallArgsKernelTy env upTy (EVar (nat i)) args
+                | Just getB <- lambdaEquation tc -> getB >>= \b -> lambdaApp env tc b args
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -5598,6 +5693,7 @@ trCo' env co = case co of
                 Just _ -> trReducingAxiom env co cos
                 Nothing
                     | isJust (lookupUpSlotTc env tc) -> trReducingAxiom env co cos
+                    | Just getB <- lambdaEquation tc -> getB >> trReducingAxiom env co cos
                     | otherwise -> trRegisteredAxiom env rule cos
     R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
@@ -5682,6 +5778,13 @@ trCo' env co = case co of
                     if all isReflCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else trCallCoKernelTy env co (EVar (nat i)) upTy cos
+                | Just getB <- lambdaEquation tc ->
+                    if all isReflCo cos
+                        then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+                        else do
+                            b <- getB
+                            (l, lTy) <- lambdaHead env tc b
+                            trCallCoKernelTy env co l lTy cos
                 | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc -> do
@@ -6731,6 +6834,7 @@ trRCo' env co = case co of
     R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
     R.TyConAppCo R.Representational tc [c1, c2] | tc `hasKey` multMulTyConKey -> RCoSub <$> (CoMultMul <$> trMultCo env c1 <*> trMultCo env c2)
     R.TyConAppCo R.Representational tc cos | Size.isSizePrimTyCon tc -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
+    R.TyConAppCo R.Representational tc cos | isJust (lambdaEquation tc) -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
     R.TyConAppCo R.Representational tc cos | isTypeFamilyTyCon tc -> RCoSub <$> trFamilyCong env tc cos
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do

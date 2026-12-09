@@ -12,11 +12,12 @@ module DHCore.DepImport.Family (
     lookupFamily,
     specializedBranches,
     decodeFamily,
+    lambdaBranch,
 ) where
 
 import Control.Monad (unless, zipWithM_)
 import Data.Function (on)
-import Data.List (findIndex, sortBy, tails)
+import Data.List (findIndex, isPrefixOf, sortBy, tails)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
@@ -27,13 +28,13 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
 import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPrimTyCon, isPromotedDataCon, tyConArity, tyConName)
-import GHC.Core.Type (coreFullView, isLiftedTypeKind, splitTyConApp_maybe, typeKind)
+import GHC.Core.Type (coreFullView, isLiftedTypeKind, mkTyVarTys, splitTyConApp_maybe, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
-import GHC.Types.Name (Name, stableNameCmp)
+import GHC.Types.Name (Name, getOccString, stableNameCmp)
 import GHC.Types.TypeEnv (TypeEnv, typeEnvCoAxioms, typeEnvIds, typeEnvTyCons)
 import GHC.Types.Var (tyVarKind)
-import GHC.Types.Var.Set (isEmptyVarSet)
+import GHC.Types.Var.Set (isEmptyVarSet, mkVarSet, sizeVarSet)
 import GHC.Unit.External (eps_PTE, eps_fam_inst_env)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
@@ -193,3 +194,30 @@ instantiate tc b ts = do
     pure (Subst.substTys subst ps, rhs)
   where
     check i (v, t) = unless (eqType (typeKind t) (Subst.substTy (Subst.zipTvSubst (take i (coAxBranchTyVars b)) (take i ts)) (tyVarKind v))) (Left "family argument kind mismatch")
+
+{- | The equation of a type lambda that the compiler lowered to a family.
+'Nothing' means that the family is not a lowered lambda. Otherwise the result
+is the one nominal equation, whose left side is every binder of the family
+as a distinct variable, in order, or the reason why the family has another
+shape. See Note [Type-level lambdas] in "DHCore.DepImport".
+-}
+lambdaBranch :: TyCon -> Maybe (Either String CoAxBranch)
+lambdaBranch tc = case famTyConFlav_maybe tc of
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped _ False ax))
+        | any (`isPrefixOf` getOccString (tyConName tc)) ["$lambda:", "$lambda$", "$callback:"] ->
+            Just $ case fromBranches (coAxiomBranches ax) of
+                [b]
+                    | curried b -> Right b
+                    | otherwise -> Left "type lambda equation is not a curried lambda"
+                _ -> Left "type lambda with more than one equation"
+      where
+        curried b =
+            let vs = coAxBranchTyVars b
+             in coAxiomRole ax == Nominal
+                    && null (coAxBranchCoVars b)
+                    && null (cab_eta_tvs b)
+                    && coAxBranchRoles b == replicate (length vs) Nominal
+                    && length vs == tyConArity tc
+                    && sizeVarSet (mkVarSet vs) == length vs
+                    && eqTypes (coAxBranchLHS b) (mkTyVarTys vs)
+    _ -> Nothing
