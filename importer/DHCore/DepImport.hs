@@ -4637,6 +4637,9 @@ families and gives their shape. It reads the equations from the declaration
 with the same name in the compiler environment. A type in the Core of a
 binding can refer to an earlier copy of a case family, whose equations are
 the source rows of the case. The casts use the axioms of the decision tree.
+The lookup by name cannot make the kernel accept a wrong equation. The kernel
+checks each head and each reduction step, so a wrong declaration gives only a
+rejection.
 
 The kernel has no type-level lambda. Its families are saturated and return
 'KType'. But a lambda with an index codomain is a term, and the importer
