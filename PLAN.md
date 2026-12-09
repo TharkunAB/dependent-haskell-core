@@ -2222,19 +2222,26 @@ Rules for the whole slice:
    `DHCore.Dep.Logical.WkInst`. The design is `Note [Slice 13b-3 design]`
    in `DHCore.Dep.Logical.KripkeProbe`: a "reduces to a neutral term"
    constructor in each predicate, reification to weak head normal form,
-   and Kripke fields over weakenings into contexts with `LogicalWfCtx`
-   and no type variables of kind `KType`. It goes in five steps: (a) the
+   and Kripke fields over extensions (`WkExt`: a weakening with steps
+   only, no lifts) into contexts with `LogicalWfCtx` and no type
+   variables of kind `KType`. Extensions are enough because reification
+   stops at weak head normal form, so no proof weakens the target below
+   one of its binders. The first proofs of step (b), monotonicity along
+   `WkExt` and the Kripke field of the lambda case, confirm this. It goes in five steps: (a) the
    operational layer (neutral terms, the lemma that a neutral term does
    not step, the folds along a weakening chain); (b) the relation,
    monotonicity and the eliminators; (c) reflection and reification;
    (d) the commutation of weakening with the list action of 13b-4 (list
-   D, for the sorts `Expr`, `Ty`, `Kind` and `Entry` only, about 200
-   lines) and semantic substitutions; (e) the fundamental theorem and
+   D: a fold along `WkExt` of the head-insert laws of
+   `DHCore.Dep.Logical.SubActionWk`, for the sorts `Expr`, `Ty`, `Kind`
+   and `Entry`, about 120 lines) and semantic substitutions; (e) the fundamental theorem and
    `logicalWhnf`. The estimate is about 6,500 lines. Matti approved the
-   whole of 13b-3 on 2026-12-09, in parallel with Slice 14. `logicalWhnf`
-   takes an `IdWf` premise, because the identity law of 13b-4b holds for
-   `IdWf` contexts. Steps (d) and (e) need the constructor commutations
-   of the list action at a general target length, and 13b-4b.
+   whole of 13b-3 on 2026-12-09, in parallel with Slice 14. Until 13b-4b
+   lands, `logicalWhnf` takes the identity equations for the term and its
+   type as hypotheses (as `idSub` takes `IdFixes`). Steps (d) and (e)
+   need the constructor commutations of the list action at a general
+   target length (`DHCore.Dep.Logical.SubActionCon`; the ones through
+   helper functions are in progress).
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
@@ -2272,14 +2279,20 @@ Rules for the whole slice:
    `IdWf`, not `LogicalWfCtx`: `IdWf` asks for term entries kinded at
    level 0 and has no size entries. `LogicalWfCtx` does not imply it,
    because a kinding at level 1 cannot be lowered to level 0.
-   **13b-4b**: discharge `IdFixes` for each `IdWf` context, by a typed
-   induction over the logical judgments (the statement at every cutoff
-   over `ctxAppend pre g`). A sortedness predicate on the syntax was
-   considered: it needs the same induction over the typing rules plus a
-   generic part, about 25 to 35 builds against 15 to 20. `LWCTerm` does
-   not change. Slice 14e needs 13b-4b, because a category with families
-   needs the identity law; its category takes `IdWf` contexts as
-   objects.
+   **13b-4b**: the identity law for every typed type and term (and so
+   `IdFixes` for every well-formed context), at every cutoff over
+   `ctxAppend pre g`. A typed induction over the logical judgments must
+   also fold the kernel judgments, because the logical rules carry
+   `HasKind`, `HasType` and `CoHas` premises (37, 51 and 67 constructors,
+   and 33 for `RCoHas`): about 3,500 to 4,500 lines and 30 or more
+   builds. Before that is scheduled, three checks on paper: whether the
+   identity-fixed fragment is closed under substitution; whether an
+   existing scoping result for the kernel judgments can be reused; and
+   whether a change of the list action (a replacement with a value for
+   each sort that can occur at an index) makes the law structural, with
+   no typing. Until 13b-4b lands, `logicalWhnf` (13b-3) and the category
+   of 14e take the identity equations as hypotheses. `LWCTerm` does not
+   change.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
    closed term of a first-order type does not change its value. Its
