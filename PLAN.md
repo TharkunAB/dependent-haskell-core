@@ -3101,8 +3101,28 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
      type or in the `ECaseR` index fails. `rec pred` under any binder,
      and in a type position (as `TVar ih`), passes. The tests are
      `fixShapeTests` in `DepSmallTheorems`.
-3. The rule. In one commit, add the new constructors and their cases to
-   every module that matches on `LogicalHasType`: `Typing`
+3. The rule (decided 2026-12-09). `LTyFixNat` types
+   `natFixN d a tm mp bs q r z tm2 mp2 a2 s` at
+   `TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)`, with `bs = telLift 1 cbs`.
+   It is narrower than the lemmas of step 1, which allow a dependent
+   telescope: the types `cbs` of the extra binders and the result type
+   `rB` live in `g`, and `x` is the first binder. Each entry of `cbs`
+   carries its own mode and multiplicity; only the matchability of the
+   arrows is fixed. The real Core of `plus` at -O0 and -O2 is literally
+   an instance. Premises: the `Lookup` of the `Nat`-shaped declaration;
+   a kernel `HasType` derivation of the whole fixed point (an addition
+   to the list above; it makes `logicalToHasType` trivial and types
+   `q`, `r`, `mp`, `mp2` and `a2`); `LogicalKind` of `arrsTy cbs rB`;
+   `z` and `s` as in the premise form above, lifted through the
+   telescope. Dependent result types come with the retained forms in
+   step 4. The recognizer of `SystemTCompile` does not produce the rule
+   yet (fail-closed; a gap in coverage). Preparatory commits come first
+   and do not mention the rule: a leaf module `FixNatSyntax` with the
+   syntax, a move of the closed fundamental theorem out of `NbE` into
+   `DHCore.Dep.Logical.Fundamental` (above `FixNat`, so that it can call
+   the recursion lemmas), the commutation lemmas of `natFixN`, and the
+   closed case as a lemma. Then, in one commit, add the new constructor
+   and its cases to every module that matches on `LogicalHasType`: `Typing`
    (`logicalToHasType`), `Weaken`, `SubstTyping` (also
    `logicalHasTypeTo1`), `WkCommute`, `NbE` (`fundamental`, `isLevelHT`,
    `logicalRegularity0`), `SystemTCompile`, `Open.FundTerm`,
