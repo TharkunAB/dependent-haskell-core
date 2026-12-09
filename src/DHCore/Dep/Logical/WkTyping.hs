@@ -29,6 +29,8 @@ module DHCore.Dep.Logical.WkTyping (
     logicalRuntimeWkOk,
     logicalHasTypeWkChain,
     logicalHasTypeWkOk,
+    hasTypeWkChain,
+    hasTypeWkOk,
     logicalLitBranchesWkChain,
     logicalLitBranchesWkOk,
     logicalSlotsOkWkChain,
@@ -71,8 +73,8 @@ import DHCore.Dep.Logical.Wk (
  )
 import DHCore.Dep.Sig (Con, Sig, Slot)
 import DHCore.Dep.Syntax (Co, Expr, Kind, RArg, RCo, Ty, tyArgs (..))
-import DHCore.Dep.Typing (CoHas, Entry, HasKind, LookupEntry, RCoHas, WfKind)
-import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, wfKindWk)
+import DHCore.Dep.Typing (CoHas, Entry, HasKind, HasType, LookupEntry, RCoHas, WfKind)
+import DHCore.Dep.Weaken (coWk, kindWk, rcoWk, tyWk, wfKindWk)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
@@ -283,6 +285,27 @@ logicalHasTypeWkOk ::
     LogicalHasType sig g lvl e a ->
     LogicalHasType sig g' lvl (wkEAt w Zero e) (wkTyAt w Zero a)
 logicalHasTypeWkOk sig w g e wo = logicalHasTypeWkChain sig Zero w e (wkOkChain w g wo)
+
+-- | 'tyWk' along a 'WkChain'.
+hasTypeWkChain ::
+    forall {g'} {g} {a}.
+    foreach (sig :: Sig) (c :: Nat) (w :: Wk) (e :: Expr) ->
+    WkChain c w g' g ->
+    HasType sig g e a ->
+    HasType sig g' (wkEAt w c e) (wkTyAt w c a)
+hasTypeWkChain _ _ WkId _ WkChainId d = d
+hasTypeWkChain sig c (WkStep w) e (WkChainStep g1 wo ins) d =
+    tyWk sig c g1 (wkEAt w c e) ins (hasTypeWkChain sig c w e wo d)
+hasTypeWkChain sig c (WkLift w) e (WkChainLift wo) d = hasTypeWkChain sig (Succ c) w e wo d
+
+-- | 'tyWk' along a 'WkOk'.
+hasTypeWkOk ::
+    forall {g'} {a}.
+    foreach (sig :: Sig) (w :: Wk) (g :: List Entry) (e :: Expr) ->
+    WkOk w g' g ->
+    HasType sig g e a ->
+    HasType sig g' (wkEAt w Zero e) (wkTyAt w Zero a)
+hasTypeWkOk sig w g e wo = hasTypeWkChain sig Zero w e (wkOkChain w g wo)
 
 -- | 'logicalLitBranchesWk' along a 'WkChain'.
 logicalLitBranchesWkChain ::

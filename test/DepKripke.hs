@@ -13,10 +13,11 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
-import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, neStuck, readyNotStuck)
+import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
-import DHCore.Dep.Logical.WkTyping (logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
+import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
+import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
 import DHCore.Dep.Syntax (Ty (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -106,8 +107,13 @@ testWkInst = case (wkInstTm, wkInstTy, wkTConApp, wkGAltTy, wkAltTy, skelWkOk) o
 
 -- | The proofs are in the types, so the test only references them.
 testNeutral :: Bool
-testNeutral = case (neStuck, fieldsStuckNoStep, readyNotStuck) of
-    (_, _, _) -> True
+testNeutral = case (neStuck, fieldsStuckNoStep, readyNotStuck, neWkOk) of
+    (_, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testWkStep :: Bool
+testWkStep = case (stepsWkOk, nonCastWkOk, valueWkOk, readyWkAt, hasTypeWkOk) of
+    (_, _, _, _, _) -> True
 
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
@@ -118,5 +124,6 @@ kripkeTests =
     , ("Wk: composition laws and typed weakenings (wkComp*, compWkOk, wkOkChain)", testWkLaws)
     , ("WkTyping: logical judgments weaken along WkOk (folds of the single-insert lemmas)", testWkTyping)
     , ("WkInst: weakening moves into instantiation and the derived type forms; skel0 is invariant", testWkInst)
-    , ("Neutral: a neutral term does not step (neStuck)", testNeutral)
+    , ("Neutral: a neutral term does not step (neStuck); neutral terms weaken along WkOk", testNeutral)
+    , ("WkStep: reduction, values and kernel typing weaken along WkOk", testWkStep)
     ]
