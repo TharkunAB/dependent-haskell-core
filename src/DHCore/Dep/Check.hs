@@ -466,12 +466,12 @@ nominalKind sig cr g wg (I.CoArr _ _ cpi c e) _ (CArr km dp d h) RightEnd = case
                 _ -> nominalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 nominalKind sig cr g wg (I.CoSym c) t (CSym d) LeftEnd = nominalKind sig cr g wg c t d RightEnd
 nominalKind sig cr g wg (I.CoTrans c _) t (CTrans d _) LeftEnd = nominalKind sig cr g wg c t d LeftEnd
-nominalKind sig cr g wg (I.CoCon d cs) _ (CCon ds) LeftEnd = constructorKind sig cr d >>=? \kf -> constructorArguments sig cr g wg cs ds (TCon d) kf LeftEnd
-nominalKind sig cr g wg (I.CoPro d i ts cs) _ (CPro ds) LeftEnd = promotedEnd sig cr g wg d i ts cs ds LeftEnd
+nominalKind sig cr g wg (I.CoCon d cs) _ (CCon ds _ _) LeftEnd = constructorKind sig cr d >>=? \kf -> constructorArguments sig cr g wg cs ds (TCon d) kf LeftEnd
+nominalKind sig cr g wg (I.CoPro d i ts cs) _ (CPro ds _ _) LeftEnd = promotedEnd sig cr g wg d i ts cs ds LeftEnd
 nominalKind sig cr g wg (I.CoSym c) t (CSym d) RightEnd = nominalKind sig cr g wg c t d LeftEnd
 nominalKind sig cr g wg (I.CoTrans _ c) t (CTrans _ d) RightEnd = nominalKind sig cr g wg c t d RightEnd
-nominalKind sig cr g wg (I.CoCon d cs) _ (CCon ds) RightEnd = constructorKind sig cr d >>=? \kf -> constructorArguments sig cr g wg cs ds (TCon d) kf RightEnd
-nominalKind sig cr g wg (I.CoPro d i ts cs) _ (CPro ds) RightEnd = promotedEnd sig cr g wg d i ts cs ds RightEnd
+nominalKind sig cr g wg (I.CoCon d cs) _ (CCon ds _ _) RightEnd = constructorKind sig cr d >>=? \kf -> constructorArguments sig cr g wg cs ds (TCon d) kf RightEnd
+nominalKind sig cr g wg (I.CoPro d i ts cs) _ (CPro ds _ _) RightEnd = promotedEnd sig cr g wg d i ts cs ds RightEnd
 nominalKind sig cr g wg (I.CoRefl raw) _ CRefl side = case sameEndpoint side of
     Refl -> synthFiniteKind sig cr g wg raw
 nominalKind sig _ g wg (I.CoVar _) t (CVar l) LeftEnd = case lookupEntryWf sig g wg l of
@@ -598,10 +598,10 @@ selectedSource sig cr g wg i (I.CoSym c) want (CSym h) LeftEnd = selectedSource 
 selectedSource sig cr g wg i (I.CoSym c) want (CSym h) RightEnd = selectedSource sig cr g wg i c want h LeftEnd
 selectedSource sig cr g wg i (I.CoTrans c _) want (CTrans h _) LeftEnd = selectedSource sig cr g wg i c want h LeftEnd
 selectedSource sig cr g wg i (I.CoTrans _ c) want (CTrans _ h) RightEnd = selectedSource sig cr g wg i c want h RightEnd
-selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
-selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
-selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
-selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
+selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs _ _) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
+selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs _ _) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
+selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs _ _) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
+selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs _ _) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
 selectedSource _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Recover the kind of the selected original argument on the requested side.
@@ -706,7 +706,7 @@ representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) Left
             representationalAt sig cr g wg c x KType d LeftEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
                 _ -> representationalAt sig cr g wg e y KType h LeftEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
-representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds) LeftEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k LeftEnd
+representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) LeftEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k LeftEnd
 representationalKind sig cr g wg (I.RCoAll _ _ k c) _ (RCAll km wk d) RightEnd = case rcoEnds sig (EType (I.forgetK k) : g) (I.forgetRCo c) d of
     Is2 _ y -> representationalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d RightEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
 representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) RightEnd = case (coEnds sig g (I.forgetCo cpi) dp, rcoEnds sig g (I.forgetRCo c) d, rcoEnds sig g (I.forgetRCo e) h) of
@@ -715,7 +715,7 @@ representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) Righ
             representationalAt sig cr g wg c x KType d RightEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
                 _ -> representationalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
-representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds) RightEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k RightEnd
+representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) RightEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k RightEnd
 representationalKind sig cr g wg (I.RCoSym c) t (RCSym d) LeftEnd = representationalKind sig cr g wg c t d RightEnd
 representationalKind sig cr g wg (I.RCoTrans c _) t (RCTrans d _) LeftEnd = representationalKind sig cr g wg c t d LeftEnd
 representationalKind sig cr g wg (I.RCoSym c) t (RCSym d) RightEnd = representationalKind sig cr g wg c t d LeftEnd
@@ -1990,7 +1990,11 @@ coSynthFinite sig cr g wg (I.CoFamilyCong f cs) =
         MkCoDecl _ _ -> Nothing
         MkNewDecl _ _ -> Nothing
 coSynthFinite sig cr g wg (I.CoCon d kos) =
-    coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (tConApp d ts1) (tConApp d ts2) (CCon ks))
+    coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth ts1 ts2 ks) ->
+        constructorKind sig cr d >>=? \kf ->
+            constructorArguments sig cr g wg kos ks (TCon d) kf LeftEnd >>=? \(SynthKind _ h1) ->
+                constructorArguments sig cr g wg kos ks (TCon d) kf RightEnd >>=? \(SynthKind _ h2) ->
+                    Just (CoSynth (tConApp d ts1) (tConApp d ts2) (CCon ks h1 h2))
 coSynthFinite sig cr g wg (I.CoApp c1 c2) =
     bindMaybeDep2 (coSynthFinite sig cr g wg c1) (coSynthFinite sig cr g wg c2) $ \(CoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->
         bindMaybeDep2 (applicationKind a1 (nominalKind sig cr g wg c1 f1 d1 LeftEnd) (\dom -> nominalAt sig cr g wg c2 a1 dom d2 LeftEnd)) (applicationKind a2 (nominalKind sig cr g wg c1 f2 d1 RightEnd) (\dom -> nominalAt sig cr g wg c2 a2 dom d2 RightEnd)) $ \(SynthKind _ hk1) (SynthKind _ hk2) ->
@@ -2005,7 +2009,10 @@ coSynthFinite sig cr g wg (I.CoCApp c0 c1 c2) =
 coSynthFinite sig cr g wg (I.CoAppL co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 d) -> coAppLSynth sig cr g wg co t1 t2 d
 coSynthFinite sig cr g wg (I.CoAppR co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 d) -> coAppRSynth sig cr g wg co t1 t2 d
 coSynthFinite sig cr g wg (I.CoPro d i ts kos) =
-    coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth fs1 fs2 ks) -> Just (CoSynth (TPro d i (I.forgetTys ts) fs1) (TPro d i (I.forgetTys ts) fs2) (CPro ks))
+    coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth fs1 fs2 ks) ->
+        promotedEnd sig cr g wg d i ts kos ks LeftEnd >>=? \(SynthKind _ h1) ->
+            promotedEnd sig cr g wg d i ts kos ks RightEnd >>=? \(SynthKind _ h2) ->
+                Just (CoSynth (TPro d i (I.forgetTys ts) fs1) (TPro d i (I.forgetTys ts) fs2) (CPro ks h1 h2))
 coSynthFinite sig cr g wg (I.CoStep e e') =
     case relCtxLength g of
         Refl ->
@@ -4099,7 +4106,10 @@ rcoSynthFinite sig cr g wg (I.RCoCon d rargs) =
         ( \rt rsig mRtbl ->
             (case mRtbl of Just rtbl -> lookupNT rtbl d; Nothing -> lookupAt rt d) >>=? \(Found rs lrs) ->
                 rcoArgsSynth sig cr g wg rargs rs >>=? \(RCoArgsSynth ts1 ts2 args) ->
-                    Just (RCoSynth (tConApp d ts1) (tConApp d ts2) (RCCon rsig lrs args))
+                    constructorKind sig cr d >>=? \kf ->
+                        representationArguments sig cr g wg rargs args (TCon d) kf LeftEnd >>=? \(SynthKind _ h1) ->
+                            representationArguments sig cr g wg rargs args (TCon d) kf RightEnd >>=? \(SynthKind _ h2) ->
+                                Just (RCoSynth (tConApp d ts1) (tConApp d ts2) (RCCon rsig lrs args h1 h2))
         )
 rcoSynthFinite sig cr g wg (I.RCoApp rco co) =
     bindMaybeDep2 (rcoSynthFinite sig cr g wg rco) (coSynthFinite sig cr g wg co) $ \(RCoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->

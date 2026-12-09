@@ -224,12 +224,12 @@ rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
 rxCo r (CFamily l i ka sel) = CFamily l i (rxKArgs r ka) sel
 rxCo r (CFamilyCong l ds ka kb) = CFamilyCong l (rxCoArgs r ds) (rxKArgs r ka) (rxKArgs r kb)
-rxCo r (CCon cs) = CCon (rxCoArgs r cs)
+rxCo r (CCon cs k1 k2) = CCon (rxCoArgs r cs) (rxKind r k1) (rxKind r k2)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
 rxCo r (CCApp d0 k1 k2) = CCApp (rxCo r d0) (rxKind r k1) (rxKind r k2)
 rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
-rxCo r (CPro cs) = CPro (rxCoArgs r cs)
+rxCo r (CPro cs k1 k2) = CPro (rxCoArgs r cs) (rxKind r k1) (rxKind r k2)
 rxCo r (CStep st de dr) = case relaxRel r of
     Refl -> CStep st de dr
 rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
@@ -357,7 +357,7 @@ rxRCo r (RCExists d h1 h2) = RCExists (rxRCo r d) (rxKind r h1) (rxKind r h2)
 rxRCo r (RCPi origin kpi ka k1 k2 d) = RCPi origin (rxKind r kpi) (rxKind r ka) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxRCo (RSame r) d)
 rxRCo r (RCPiD origin dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) =
     RCPiD origin (rxCo r dpi) (rxKind r kpi1) (rxKind r kpi2) (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxRCo (RSame r) d2)
-rxRCo r (RCCon rsig lr drs) = RCCon rsig lr (rxRCoArgs r drs)
+rxRCo r (RCCon rsig lr drs k1 k2) = RCCon rsig lr (rxRCoArgs r drs) (rxKind r k1) (rxKind r k2)
 rxRCo r (RCApp dr dc k1 k2) = RCApp (rxRCo r dr) (rxCo r dc) (rxKind r k1) (rxKind r k2)
 rxRCo r (RCFunDom v1 v2 d) = RCFunDom v1 v2 (rxRCo r d)
 rxRCo r (RCFunInst v1 v2 d de) = RCFunInst v1 v2 (rxRCo r d) (rxTy r de)

@@ -475,10 +475,10 @@ nthOrigin :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (c :: Co) (want :
 nthOrigin sig g i (CoSym c) want (CSym h) end = nthOrigin sig g i c want h (reverseEnd end)
 nthOrigin sig g i (CoTrans c _) want (CTrans h _) LeftEnd = nthOrigin sig g i c want h LeftEnd
 nthOrigin sig g i (CoTrans _ c) want (CTrans _ h) RightEnd = nthOrigin sig g i c want h RightEnd
-nthOrigin sig g i (CoCon _ cs) want (CCon hs) LeftEnd = argOrigin sig g i cs want hs LeftEnd
-nthOrigin sig g i (CoCon _ cs) want (CCon hs) RightEnd = argOrigin sig g i cs want hs RightEnd
-nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs) LeftEnd = argOrigin sig g i cs want hs LeftEnd
-nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs) RightEnd = argOrigin sig g i cs want hs RightEnd
+nthOrigin sig g i (CoCon _ cs) want (CCon hs _ _) LeftEnd = argOrigin sig g i cs want hs LeftEnd
+nthOrigin sig g i (CoCon _ cs) want (CCon hs _ _) RightEnd = argOrigin sig g i cs want hs RightEnd
+nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs _ _) LeftEnd = argOrigin sig g i cs want hs LeftEnd
+nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs _ _) RightEnd = argOrigin sig g i cs want hs RightEnd
 nthOrigin _ _ _ _ _ _ _ = Nothing
 
 {- Note [The source of a projected coercion]
@@ -494,10 +494,10 @@ originKind :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g
 originKind sig entries ws g i (CoSym c) want (CSym h) end = originKind sig entries ws g i c want h (reverseEnd end)
 originKind sig entries ws g i (CoTrans c _) want (CTrans h _) LeftEnd = originKind sig entries ws g i c want h LeftEnd
 originKind sig entries ws g i (CoTrans _ c) want (CTrans _ h) RightEnd = originKind sig entries ws g i c want h RightEnd
-originKind sig entries ws g i (CoCon _ cs) want (CCon hs) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
-originKind sig entries ws g i (CoCon _ cs) want (CCon hs) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
-originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
-originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
+originKind sig entries ws g i (CoCon _ cs) want (CCon hs _ _) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
+originKind sig entries ws g i (CoCon _ cs) want (CCon hs _ _) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
+originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs _ _) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
+originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs _ _) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
 originKind _ _ _ _ _ _ _ _ _ = Nothing
 
 argKindAt :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (i :: Nat) (cs :: List Co) (want :: Ty) -> CoArgs sig g cs as bs -> End as bs chosen -> Maybe (SynthKind sig g want)
@@ -689,8 +689,8 @@ kcoEnd sig entries ws g (KCoAllDom rco) (KCAllDom d) RightEnd = repEnd sig entri
 
 -- | Recover a nominal endpoint kind from its demanded premises.
 nominalEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (co :: Co) -> CoHas sig g co t u -> End t u out -> Maybe (SynthKind sig g out)
-nominalEnd sig entries ws g (CoCon d cs) (CCon ds) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf LeftEnd
-nominalEnd sig entries ws g (CoCon d cs) (CCon ds) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf RightEnd
+nominalEnd sig entries ws g (CoCon d cs) (CCon ds _ _) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf LeftEnd
+nominalEnd sig entries ws g (CoCon d cs) (CCon ds _ _) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> nomSpine sig entries ws g cs ds (TCon d) kf RightEnd
 nominalEnd sig entries _ g (CoRefl t) CRefl end = canonical sig entries g t >>=? \k -> Just (choose end k k)
 nominalEnd sig entries ws g (CoSym c) (CSym d) end = nominalEnd sig entries ws g c d (reverseEnd end)
 nominalEnd sig entries ws g (CoTrans a _) (CTrans da _) LeftEnd = nominalEnd sig entries ws g a da LeftEnd
@@ -1095,8 +1095,8 @@ nominalEnd _ _ _ _ _ _ _ = Nothing
 
 -- | Recover a representational endpoint kind from its demanded premises.
 repEnd :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (co :: RCo) -> RCoHas sig g co t u -> End t u out -> Maybe (SynthKind sig g out)
-repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf LeftEnd
-repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf RightEnd
+repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds _ _) LeftEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf LeftEnd
+repEnd sig entries ws g (RCoCon d cs) (RCCon _ _ ds _ _) RightEnd = canonical sig entries g (TCon d) >>=? \kf -> repSpine sig entries ws g cs ds (TCon d) kf RightEnd
 repEnd sig entries _ g (RCoRefl t) RCRefl end = canonical sig entries g t >>=? \k -> Just (choose end k k)
 repEnd sig entries ws g (RCoSym c) (RCSym d) end = repEnd sig entries ws g c d (reverseEnd end)
 repEnd sig entries ws g (RCoTrans a _) (RCTrans da _) LeftEnd = repEnd sig entries ws g a da LeftEnd

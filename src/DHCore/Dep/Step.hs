@@ -218,7 +218,7 @@ coUnique (CFamily lf1 li1 _ _) (CFamily lf2 li2 _ _) = case lookupUnique lf1 lf2
         Refl -> Eq2 Refl Refl
 coUnique (CFamilyCong _ ds1 _ _) (CFamilyCong _ ds2 _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CCon ds1) (CCon ds2) = case coArgsUnique ds1 ds2 of
+coUnique (CCon ds1 _ _) (CCon ds2 _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CApp f1 a1 _ _) (CApp f2 a2 _ _) = case coUnique f1 f2 of
     Eq2 Refl Refl -> case coUnique a1 a2 of
@@ -229,7 +229,7 @@ coUnique (CAppL _ _ d1) (CAppL _ _ d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CAppR _ _ d1) (CAppR _ _ d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CPro ds1) (CPro ds2) = case coArgsUnique ds1 ds2 of
+coUnique (CPro ds1 _ _) (CPro ds2 _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CStep _ _ _) (CStep _ _ _) = Eq2 Refl Refl
 coUnique (CNthCon d1 e11 e12 l11 l12) (CNthCon d2 e21 e22 l21 l22) = case coUnique d1 d2 of
@@ -451,7 +451,7 @@ rcoUnique (RCPiD _ p1 _ _ a1 _ _ _ _ b1) (RCPiD _ p2 _ _ a2 _ _ _ _ b2) = case c
     Eq2 Refl Refl -> case coUnique a1 a2 of
         Eq2 Refl Refl -> case rcoUnique b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUnique (RCCon _ _ ds1) (RCCon _ _ ds2) = case rcoArgsUnique ds1 ds2 of
+rcoUnique (RCCon _ _ ds1 _ _) (RCCon _ _ ds2 _ _) = case rcoArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCApp f1 a1 _ _) (RCApp f2 a2 _ _) = case rcoUnique f1 f2 of
     Eq2 Refl Refl -> case coUnique a1 a2 of

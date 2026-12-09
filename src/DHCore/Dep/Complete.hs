@@ -1929,7 +1929,7 @@ completeNDevoid sig _ _ (CoFamily _ _ ts _) _ _ _ (CFamily l li _ sel) = case lo
                 Refl -> joinNomStep (PNFamilyBeta (Is rules) (Is rhs) (Is (eraseTys (revTys ts))) (forgetIndex sel) (parNomRefls (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps)))) (forgetIndex sel))
 completeNDevoid sig rt g (CoFamilyCong f cs) ws lr (DCFamilyCong ads) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> joinNomFamily f (eraseTys as) (eraseTys bs) (completeNArgsDevoid sig rt g cs ws lr ads ds)
-completeNDevoid sig rt g (CoCon d kos) ws lr (DCCon ads) (CCon cs) = case coEndsArgs sig g kos cs of
+completeNDevoid sig rt g (CoCon d kos) ws lr (DCCon ads) (CCon cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> case eraseTConApp d ts1 of
         Refl -> case eraseTConApp d ts2 of
             Refl -> joinNomConApp d (eraseTys ts1) (eraseTys ts2) (completeNArgsDevoid sig rt g kos ws lr ads cs)
@@ -1962,7 +1962,7 @@ completeNDevoid sig rt g (CoAppR co) ws lr (DCAppR ad) (CAppR _ _ d) = case coEn
         TApp _ _ -> case u2 of
             TApp _ _ -> case tyAppJoinNom (completeNDevoid sig rt g co ws lr ad d) of
                 TyAppJoinNom _ ja -> ja
-completeNDevoid sig rt g (CoPro d i _ kos) ws lr (DCPro ads) (CPro cs) = case coEndsArgs sig g kos cs of
+completeNDevoid sig rt g (CoPro d i _ kos) ws lr (DCPro ads) (CPro cs _ _) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> joinNomCon (Succ d) i (eraseTys fs1) (eraseTys fs2) (completeNArgsDevoid sig rt g kos ws lr ads cs)
 completeNDevoid sig _ _ (CoStep e e') _ _ _ (CStep st _ _) = case eraseReflect e' of
     Refl -> joinNomStep (stepParNom sig e st)
@@ -2905,7 +2905,7 @@ completeRDevoid sig rt g (RCoPiD tm vl vr cpi c1 c2) ws lr (DRCPiD adpi ad1 ad2)
                                                 (completeNDevoid sig rt g cpi ws lr adpi dpi)
                                                 (joinNomToRep sig rt (eraseTy a1) (eraseTy a2) (completeNDevoid sig rt g c1 ws lr ad1 d1))
                                                 (completeRDevoid sig rt (ERet a1 : g) c2 ws lr ad2 d2)
-completeRDevoid sig rt g (RCoCon d rargs) ws lr@(MkLeastRoles _ rmin) (DRCCon adargs) (RCCon rsig' l' args) =
+completeRDevoid sig rt g (RCoCon d rargs) ws lr@(MkLeastRoles _ rmin) (DRCCon adargs) (RCCon rsig' l' args _ _) =
     case rcoArgsEnds sig g rargs args of
         Is2 ts1 ts2 -> case eraseTConApp d ts1 of
             Refl -> case eraseTConApp d ts2 of

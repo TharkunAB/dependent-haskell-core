@@ -367,7 +367,14 @@ type LiftTy :: Sig -> Nat -> List Entry -> Ty -> Type
 data LiftTy sig c g t where
     LTClosed :: FreshTy c t -> LiftTy sig c g t
     LTVarHit :: LiftTy sig c g (TVar c)
-    LTCon :: Is d -> Is ts -> LiftTys sig c g ts -> LiftTy sig c g (tConApp d ts)
+    LTCon ::
+        Is d ->
+        Is ts ->
+        Is k ->
+        HasKind sig g (tConApp d ts) k ->
+        FreshK c k ->
+        LiftTys sig c g ts ->
+        LiftTy sig c g (tConApp d ts)
     LTFam ::
         Is f ->
         Is args ->
@@ -439,6 +446,9 @@ data LiftTy sig c g t where
         Is i ->
         Is ts ->
         Is fs ->
+        Is k ->
+        HasKind sig g (TPro d i ts fs) k ->
+        FreshK c k ->
         FreshTys c ts ->
         LiftTys sig c g fs ->
         LiftTy sig c g (TPro d i ts fs)
@@ -531,11 +541,19 @@ liftCo _ c _ _ s1 s2 gamma _ (LiftEnv c1 c2 _ _ dgamma) LTVarHit =
         Refl -> case c1 of
             Refl -> case c2 of
                 Refl -> LiftedCo (Is gamma) dgamma
-liftCo sig c g g' s1 s2 gamma _ env (LTCon (Is d) (Is ts) lts) =
-    case substApplyTyArgs c (typeRepl s1) (TCon d) ts of
-        Refl -> case substApplyTyArgs c (typeRepl s2) (TCon d) ts of
-            Refl -> case liftCos sig c g g' s1 s2 gamma ts env lts of
-                LiftedCos (Is etas) dcs -> LiftedCo (Is (CoCon d etas)) (CCon dcs)
+liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTCon (Is d) (Is ts) (Is k) kc frK lts) =
+    case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
+        Refl -> case substApplyTyArgs c (typeRepl s1) (TCon d) ts of
+            Refl -> case substApplyTyArgs c (typeRepl s2) (TCon d) ts of
+                Refl -> case liftCos sig c g g' s1 s2 gamma ts env lts of
+                    LiftedCos (Is etas) dcs ->
+                        LiftedCo
+                            (Is (CoCon d etas))
+                            ( CCon
+                                dcs
+                                (kindSubst sig c g g' dummyCoArg (unreflect s1) (tConApp d ts) sub1 kc)
+                                (kindSubst sig c g g' dummyCoArg (unreflect s2) (tConApp d ts) sub2 kc)
+                            )
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTFam (Is f) (Is args) lf ka lts) =
     case lookupVal sig lf of
         Is (MkFamilyDecl ks _ _) -> case liftCos sig c g g' s1 s2 gamma args env lts of
@@ -711,11 +729,18 @@ liftCo sig c g g' s1 s2 gamma (TPi tm vis mp a b) env@(LiftEnv _ _ sub1 sub2 _) 
                                                      in LiftedCo
                                                             (Is (CoPi tm vis vis (substTy c (typeRepl s1) mp) (substTy c (typeRepl s1) a) eb))
                                                             (CPi (sameRetVisRefl vis) kmp' ka' kb1 kb2 db)
-liftCo sig c g g' s1 s2 gamma _ env (LTPro (Is d) (Is i) (Is ts) (Is fs) frTs lfs) =
-    case freshSubstEqTys c (typeRepl s1) (typeRepl s2) ts frTs of
-        Refl -> case liftCos sig c g g' s1 s2 gamma fs env lfs of
-            LiftedCos (Is etas) dcs ->
-                LiftedCo (Is (CoPro d i (substTys c (typeRepl s1) ts) etas)) (CPro dcs)
+liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv _ _ sub1 sub2 _) (LTPro (Is d) (Is i) (Is ts) (Is fs) (Is k) kc frK frTs lfs) =
+    case freshSubstEqK c (typeRepl s1) (typeRepl s2) k frK of
+        Refl -> case freshSubstEqTys c (typeRepl s1) (typeRepl s2) ts frTs of
+            Refl -> case liftCos sig c g g' s1 s2 gamma fs env lfs of
+                LiftedCos (Is etas) dcs ->
+                    LiftedCo
+                        (Is (CoPro d i (substTys c (typeRepl s1) ts) etas))
+                        ( CPro
+                            dcs
+                            (kindSubst sig c g g' dummyCoArg (unreflect s1) (TPro d i ts fs) sub1 kc)
+                            (kindSubst sig c g g' dummyCoArg (unreflect s2) (TPro d i ts fs) sub2 kc)
+                        )
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCall (Is f) (Is args) frF dcall largs) =
     case freshSubstEqE c (typeRepl s1) (typeRepl s2) f frF of
         Refl -> case c1 of

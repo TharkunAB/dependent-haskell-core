@@ -1237,12 +1237,14 @@ coStrengthenShift sig c g (CoFamilyCong f cs) ins (CFamilyCong l ds ka kb) =
                     Refl
                     Refl
                     (CFamilyCong l ds0 (kargsStrengthenShift sig c g as ks [] ins ka) (kargsStrengthenShift sig c g bs ks [] ins kb))
-coStrengthenShift sig c g (CoCon d kos) ins (CCon ks) =
+coStrengthenShift sig c g (CoCon d kos) ins (CCon ks k1 k2) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is ts1) (Is ts2) Refl Refl ks0 ->
             case shiftApplyTyArgs c (TCon d) ts1 of
                 Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
-                    Refl -> StrengthenCo (Is (tConApp d ts1)) (Is (tConApp d ts2)) Refl Refl (CCon ks0)
+                    Refl -> case kindStrengthenShift sig c g (tConApp d ts1) ins k1 of
+                        StrengthenKind _ _ k10 -> case kindStrengthenShift sig c g (tConApp d ts2) ins k2 of
+                            StrengthenKind _ _ k20 -> StrengthenCo (Is (tConApp d ts1)) (Is (tConApp d ts2)) Refl Refl (CCon ks0 k10 k20)
 coStrengthenShift sig c g (CoApp c1 c2) ins (CApp d1 d2 k1 k2) =
     case coStrengthenShift sig c g c1 ins d1 of
         StrengthenCo (Is f1) (Is f2) Refl Refl d10 ->
@@ -1395,10 +1397,12 @@ coStrengthenShift sig c g (CoAppR co) ins (CAppR h1 h2 d) =
         StrengthenCo (Is (TCApp _ _)) _ eq1 _ _ -> case eq1 of {}
         StrengthenCo (Is (TPro _ _ _ _)) _ eq1 _ _ -> case eq1 of {}
         StrengthenCo (Is (TTm _)) _ eq1 _ _ -> case eq1 of {}
-coStrengthenShift sig c g (CoPro d i ts kos) ins (CPro ks) =
+coStrengthenShift sig c g (CoPro d i ts kos) ins (CPro ks k1 k2) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is fs1) (Is fs2) Refl Refl ks0 ->
-            StrengthenCo (Is (TPro d i ts fs1)) (Is (TPro d i ts fs2)) Refl Refl (CPro ks0)
+            case kindStrengthenShift sig c g (TPro d i ts fs1) ins k1 of
+                StrengthenKind _ _ k10 -> case kindStrengthenShift sig c g (TPro d i ts fs2) ins k2 of
+                    StrengthenKind _ _ k20 -> StrengthenCo (Is (TPro d i ts fs1)) (Is (TPro d i ts fs2)) Refl Refl (CPro ks0 k10 k20)
 coStrengthenShift sig c g (CoStep e e') ins (CStep st de' de) =
     case tyStrengthenShift sig c (relCtx g) e' (insertRel g ins) de' of
         StrengthenTy (Is a0') eq' de0' -> case tyStrengthenShift sig c (relCtx g) e (insertRel g ins) de of
@@ -2454,12 +2458,14 @@ rcoStrengthenShift sig c g (RCoPiD tm vl vr cpi c1 c2) ins (RCPiD origin dpi kmp
                                                                                                 Refl
                                                                                                 Refl
                                                                                                 (RCPiD origin dpi0 kmp10 kmp20 d10 ka10 ka20 k10 k20 d20)
-rcoStrengthenShift sig c g (RCoCon d rargs) ins (RCCon rsig lr drs) =
+rcoStrengthenShift sig c g (RCoCon d rargs) ins (RCCon rsig lr drs k1 k2) =
     case rcoArgsStrengthenShift sig c g rargs ins drs of
         StrengthenRCoArgs (Is ts1) (Is ts2) Refl Refl drs0 ->
             case shiftApplyTyArgs c (TCon d) ts1 of
                 Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
-                    Refl -> StrengthenRCo (Is (tConApp d ts1)) (Is (tConApp d ts2)) Refl Refl (RCCon rsig lr drs0)
+                    Refl -> case kindStrengthenShift sig c g (tConApp d ts1) ins k1 of
+                        StrengthenKind _ _ k10 -> case kindStrengthenShift sig c g (tConApp d ts2) ins k2 of
+                            StrengthenKind _ _ k20 -> StrengthenRCo (Is (tConApp d ts1)) (Is (tConApp d ts2)) Refl Refl (RCCon rsig lr drs0 k10 k20)
 rcoStrengthenShift sig c g (RCoApp r co) ins (RCApp dr dc k1 k2) =
     case rcoStrengthenShift sig c g r ins dr of
         StrengthenRCo (Is f1) (Is f2) Refl Refl dr0 ->

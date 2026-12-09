@@ -815,7 +815,7 @@ coEnds sig _ (CoFamily f _ ts _) (CFamily l li _ _) = case lookupVal sig l of
         Is (MkFamilyRule _ ps rhs) -> Is2 (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
 coEnds sig g (CoFamilyCong f cs) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
     Is2 as bs -> Is2 (TFam f as) (TFam f bs)
-coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
+coEnds sig g (CoCon d kos) (CCon cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
@@ -826,7 +826,7 @@ coEnds sig g (CoAppL co) (CAppL _ _ d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) -> Is2 f1 f2
 coEnds sig g (CoAppR co) (CAppR _ _ d) = case coEnds sig g co d of
     Is2 (TApp _ a1) (TApp _ a2) -> Is2 a1 a2
-coEnds sig g (CoPro d i ts kos) (CPro cs) = case coEndsArgs sig g kos cs of
+coEnds sig g (CoPro d i ts kos) (CPro cs _ _) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> Is2 (TPro d i ts fs1) (TPro d i ts fs2)
 coEnds _ _ (CoStep e e') (CStep _ _ _) = Is2 (TTm e) (reflect e')
 coEnds sig g (CoCaseR q i k1 k2 r s ks) (CCaseR di dr ds da _ _) = case coEnds sig g i di of
@@ -1041,7 +1041,7 @@ rcoEnds sig g (RCoPiD tm vl vr cpi r1 r2) (RCPiD _ dpi _ _ d1 _ _ _ _ d2) = case
     Is2 mp1 mp2 -> case coEnds sig g r1 d1 of
         Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
             Is2 b1 b2 -> Is2 (mkRetFun tm vl mp1 a1 b1) (mkRetFun tm vr mp2 a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero r1)))))
-rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
+rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs _ _) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 rcoEnds sig g (RCoApp r co) (RCApp dr dc _ _) = case rcoEnds sig g r dr of
     Is2 f1 f2 -> case coEnds sig g co dc of

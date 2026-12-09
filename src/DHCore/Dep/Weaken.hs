@@ -318,10 +318,10 @@ coWk sig c g (CoFamily _ _ ts _) ins (CFamily l li ka chosen) = case lookupVal s
 coWk sig c g (CoFamilyCong _ cs) ins (CFamilyCong l ds ka kb) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
         Is2 as bs -> CFamilyCong l (coArgsWk sig c g cs ins ds) (kargsWk sig c g as ks [] ins ka) (kargsWk sig c g bs ks [] ins kb)
-coWk sig c g (CoCon d kos) ins (CCon ks) = case coEndsArgs sig g kos ks of
+coWk sig c g (CoCon d kos) ins (CCon ks k1 k2) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
-            Refl -> CCon (coArgsWk sig c g kos ins ks)
+            Refl -> CCon (coArgsWk sig c g kos ins ks) (kindWk sig c g (tConApp d ts1) ins k1) (kindWk sig c g (tConApp d ts2) ins k2)
 coWk sig c g (CoApp c1 c2) ins (CApp d1 d2 k1 k2) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
         Is2 a1 a2 ->
@@ -342,7 +342,8 @@ coWk sig c g (CoAppL co) ins (CAppL h1 h2 d) = case coEnds sig g co d of
 coWk sig c g (CoAppR co) ins (CAppR h1 h2 d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) ->
         CAppR (matchHeadWk sig c g f1 ins h1) (matchHeadWk sig c g f2 ins h2) (coWk sig c g co ins d)
-coWk sig c g (CoPro _ _ _ kos) ins (CPro ks) = CPro (coArgsWk sig c g kos ins ks)
+coWk sig c g (CoPro d i ts kos) ins (CPro ks k1 k2) = case coEndsArgs sig g kos ks of
+    Is2 fs1 fs2 -> CPro (coArgsWk sig c g kos ins ks) (kindWk sig c g (TPro d i ts fs1) ins k1) (kindWk sig c g (TPro d i ts fs2) ins k2)
 coWk sig c g (CoStep e e') ins (CStep st de' de) = case shiftReflect c e' of
     Refl -> CStep (stepWk sig c (relCtx g) e (insertRel g ins) st) (tyWk sig c (relCtx g) e' (insertRel g ins) de') (tyWk sig c (relCtx g) e (insertRel g ins) de)
 coWk sig c g (CoNth _ co) ins (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k of
@@ -772,10 +773,10 @@ rcoWk sig c g (RCoPiD tm vl vr cpi c1 c2) ins (RCPiD origin dpi kpi1 kpi2 d1 ka1
                                 (kindWk sig (Succ c) (ERet a1 : g) b1 (InsS ins) k1)
                                 (kindWk sig (Succ c) (ERet a1 : g) b2 (InsS ins) k2)
                                 (rcoWk sig (Succ c) (ERet a1 : g) c2 (InsS ins) d2)
-rcoWk sig c g (RCoCon d rargs) ins (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
+rcoWk sig c g (RCoCon d rargs) ins (RCCon rsig lr drs k1 k2) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
-            Refl -> RCCon rsig lr (rcoArgsWk sig c g rargs ins drs)
+            Refl -> RCCon rsig lr (rcoArgsWk sig c g rargs ins drs) (kindWk sig c g (tConApp d ts1) ins k1) (kindWk sig c g (tConApp d ts2) ins k2)
 rcoWk sig c g (RCoApp r co) ins (RCApp dr dc k1 k2) = case rcoEnds sig g r dr of
     Is2 f1 f2 -> case coEnds sig g co dc of
         Is2 a1 a2 ->
@@ -2000,12 +2001,12 @@ snocCo r (CTrans c1 c2) = CTrans (snocCo r c1) (snocCo r c2)
 snocCo r (CVar l) = CVar (snocLookup r l)
 snocCo r (CFamily l i ka sel) = CFamily l i (snocKArgs r ka) sel
 snocCo r (CFamilyCong l ds ka kb) = CFamilyCong l (snocCoArgs r ds) (snocKArgs r ka) (snocKArgs r kb)
-snocCo r (CCon cs) = CCon (snocCoArgs r cs)
+snocCo r (CCon cs k1 k2) = CCon (snocCoArgs r cs) (snocKind r k1) (snocKind r k2)
 snocCo r (CApp d1 d2 k1 k2) = CApp (snocCo r d1) (snocCo r d2) (snocKind r k1) (snocKind r k2)
 snocCo r (CCApp d0 k1 k2) = CCApp (snocCo r d0) (snocKind r k1) (snocKind r k2)
 snocCo r (CAppL h1 h2 d) = CAppL (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
 snocCo r (CAppR h1 h2 d) = CAppR (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
-snocCo r (CPro cs) = CPro (snocCoArgs r cs)
+snocCo r (CPro cs k1 k2) = CPro (snocCoArgs r cs) (snocKind r k1) (snocKind r k2)
 snocCo r (CStep st de dr) = CStep (snocStepWith (snocRel r) st) (snocTy (snocRel r) de) (snocTy (snocRel r) dr)
 snocCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (snocCo r c) eq1 eq2 l1 l2
 snocCo r (CNthPro c l1 l2) = CNthPro (snocCo r c) l1 l2
@@ -2126,7 +2127,7 @@ snocRCo r (RCExists d h1 h2) = RCExists (snocRCo r d) (snocKind r h1) (snocKind 
 snocRCo r (RCPi o kpi ka k1 k2 d) = RCPi o (snocKind r kpi) (snocKind r ka) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocRCo (SnocCons r) d)
 snocRCo r (RCPiD o dpi kpi1 kpi2 d1 ka1 ka2 k1 k2 d2) =
     RCPiD o (snocCo r dpi) (snocKind r kpi1) (snocKind r kpi2) (snocCo r d1) (snocKind r ka1) (snocKind r ka2) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocRCo (SnocCons r) d2)
-snocRCo r (RCCon rs lr drs) = RCCon rs lr (snocRCoArgs r drs)
+snocRCo r (RCCon rs lr drs k1 k2) = RCCon rs lr (snocRCoArgs r drs) (snocKind r k1) (snocKind r k2)
 snocRCo r (RCApp dr dc k1 k2) = RCApp (snocRCo r dr) (snocCo r dc) (snocKind r k1) (snocKind r k2)
 snocRCo r (RCFunDom v1 v2 d) = RCFunDom v1 v2 (snocRCo r d)
 snocRCo r (RCFunInst v1 v2 d de) = RCFunInst v1 v2 (snocRCo r d) (snocTy r de)

@@ -177,8 +177,8 @@ run sig slots flagFields coBindSlots = case wfSig sig of
             , ("equal datatype endpoints reuse the right evidence to kind the changed retained argument", reuseRight sig ws roles ctx (RCoField Zero two xs ds es rsrc) nextRetR)
             , ("a raw field projection can return a type with no kind in a well-formed signature", malformedField)
             , ("a partial data spine yields the requested argument kind", nominal sig ws roles ctx (CoNth one partial) == same m)
-            , ("Nth recovers an opaque selected source coercion through symmetry and transitivity", nominal sig ws roles [] (CoNth Zero wrapped) == same (Just (full, KType)))
-            , ("Nth ignores the ill-kinded right sibling of its selected argument", nominal sig ws roles [] (CoNth Zero (CoPro Zero Zero [] [arg, CoRefl malformed])) == same (Just (full, KType)))
+            , ("Nth of a constructor coercion with an ill-kinded sibling is rejected through symmetry and transitivity", nominal sig ws roles [] (CoNth Zero wrapped) == Nothing)
+            , ("Nth of a promoted constructor coercion with an ill-kinded sibling is rejected", nominal sig ws roles [] (CoNth Zero (CoPro Zero Zero [] [arg, CoRefl malformed])) == Nothing)
             , ("build_kpush_co past SEq pushes the bound coercion in its right endpoint kind", nomFieldCasted sig coBindFieldL cbFld coBindFieldRN)
             , ("representational field past SEq pushes the bound coercion in its right endpoint kind", repr sig ws roles [] (coBindProjRR three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRR, KType)))
             ]

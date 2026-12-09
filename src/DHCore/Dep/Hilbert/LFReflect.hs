@@ -1120,20 +1120,32 @@ reflectJudgeRule _ _ _ JCCon _ _ _ cur0 =
                                                     case popTy cur6 of
                                                         PopTyPi res -> res
                                                         PopTyOk x6 _ s6 _ cur7 ->
-                                                            case popCoArgs x0 x2 x3 x4 s0 s2 s3 s4 Refl cur7 of
-                                                                PopPremPi res -> res
-                                                                PopPremOk _ _ p0 cur8 ->
-                                                                    case popApplyTyArgs (TCon x1) x3 x5 (supTCon x1) s3 s5 Refl cur8 of
-                                                                        PopPremPi res -> res
-                                                                        PopPremOk _ _ p1 cur9 ->
-                                                                            case popApplyTyArgs (TCon x1) x4 x6 (supTCon x1) s4 s6 Refl cur9 of
+                                                            case popKind cur7 of
+                                                                PopKindPi res -> res
+                                                                PopKindOk x7 _ s7 _ cur7a ->
+                                                                    case popKind cur7a of
+                                                                        PopKindPi res -> res
+                                                                        PopKindOk x8 _ s8 _ cur7b ->
+                                                                            case popCoArgs x0 x2 x3 x4 s0 s2 s3 s4 Refl cur7b of
                                                                                 PopPremPi res -> res
-                                                                                PopPremOk _ _ p2 cur10 ->
-                                                                                    case p1 of
-                                                                                        Refl ->
-                                                                                            case p2 of
-                                                                                                Refl ->
-                                                                                                    finishCursor NPApp Refl cur10 (RV4 FCoHas (RVCoHas x0 (CoCon x1 x2) x5 x6 s0 (supCoCon x1 s2) s5 s6 (CCon p0)))
+                                                                                PopPremOk _ _ p0 cur8 ->
+                                                                                    case popApplyTyArgs (TCon x1) x3 x5 (supTCon x1) s3 s5 Refl cur8 of
+                                                                                        PopPremPi res -> res
+                                                                                        PopPremOk _ _ p1 cur9 ->
+                                                                                            case popApplyTyArgs (TCon x1) x4 x6 (supTCon x1) s4 s6 Refl cur9 of
+                                                                                                PopPremPi res -> res
+                                                                                                PopPremOk _ _ p2 cur10 ->
+                                                                                                    case p1 of
+                                                                                                        Refl ->
+                                                                                                            case p2 of
+                                                                                                                Refl ->
+                                                                                                                    case popHasKind x0 x5 x7 Refl cur10 of
+                                                                                                                        PopPremPi res -> res
+                                                                                                                        PopPremOk _ _ p3 cur11 ->
+                                                                                                                            case popHasKind x0 x6 x8 Refl cur11 of
+                                                                                                                                PopPremPi res -> res
+                                                                                                                                PopPremOk _ _ p4 cur12 ->
+                                                                                                                                    finishCursor NPApp Refl cur12 (RV4 FCoHas (RVCoHas x0 (CoCon x1 x2) x5 x6 s0 (supCoCon x1 s2) s5 s6 (CCon p0 p3 p4)))
 reflectJudgeRule _ _ _ JCApp _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res
@@ -1197,10 +1209,22 @@ reflectJudgeRule _ _ _ JCPro _ _ _ cur0 =
                                                     case popTys cur6 of
                                                         PopTysPi res -> res
                                                         PopTysOk x6 _ s6 _ cur7 ->
-                                                            case popCoArgs x0 x4 x5 x6 s0 s4 s5 s6 Refl cur7 of
-                                                                PopPremPi res -> res
-                                                                PopPremOk _ _ p0 cur8 ->
-                                                                    finishCursor NPApp Refl cur8 (RV4 FCoHas (RVCoHas x0 (CoPro x1 x2 x3 x4) (TPro x1 x2 x3 x5) (TPro x1 x2 x3 x6) s0 (supCoPro x1 x2 s3 s4) (supTPro x1 x2 s3 s5) (supTPro x1 x2 s3 s6) (CPro p0)))
+                                                            case popKind cur7 of
+                                                                PopKindPi res -> res
+                                                                PopKindOk x7 _ s7 _ cur7a ->
+                                                                    case popKind cur7a of
+                                                                        PopKindPi res -> res
+                                                                        PopKindOk x8 _ s8 _ cur7b ->
+                                                                            case popCoArgs x0 x4 x5 x6 s0 s4 s5 s6 Refl cur7b of
+                                                                                PopPremPi res -> res
+                                                                                PopPremOk _ _ p0 cur8 ->
+                                                                                    case popHasKind x0 (TPro x1 x2 x3 x5) x7 Refl cur8 of
+                                                                                        PopPremPi res -> res
+                                                                                        PopPremOk _ _ p1 cur9 ->
+                                                                                            case popHasKind x0 (TPro x1 x2 x3 x6) x8 Refl cur9 of
+                                                                                                PopPremPi res -> res
+                                                                                                PopPremOk _ _ p2 cur10 ->
+                                                                                                    finishCursor NPApp Refl cur10 (RV4 FCoHas (RVCoHas x0 (CoPro x1 x2 x3 x4) (TPro x1 x2 x3 x5) (TPro x1 x2 x3 x6) s0 (supCoPro x1 x2 s3 s4) (supTPro x1 x2 s3 s5) (supTPro x1 x2 s3 s6) (CPro p0 p1 p2)))
 reflectJudgeRule _ _ _ JCNthPro _ _ _ cur0 =
     case popCtx cur0 of
         PopCtxPi res -> res

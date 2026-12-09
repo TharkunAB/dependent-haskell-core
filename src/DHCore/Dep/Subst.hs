@@ -681,10 +681,10 @@ coSubst sig c g g' k0 e0 (CoFamily _ _ ts _) sub (CFamily l li ka chosen) = case
 coSubst sig c g g' k0 e0 (CoFamilyCong _ cs) sub (CFamilyCong l ds ka kb) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
         Is2 as bs -> CFamilyCong l (coArgsSubst sig c g g' k0 e0 cs sub ds) (kargsSubst sig c g g' k0 e0 as ks [] sub ka) (kargsSubst sig c g g' k0 e0 bs ks [] sub kb)
-coSubst sig c g g' k0 e0 (CoCon d kos) sub (CCon ks) = case coEndsArgs sig g kos ks of
+coSubst sig c g g' k0 e0 (CoCon d kos) sub (CCon ks k1 k2) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts1 of
         Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts2 of
-            Refl -> CCon (coArgsSubst sig c g g' k0 e0 kos sub ks)
+            Refl -> CCon (coArgsSubst sig c g g' k0 e0 kos sub ks) (kindSubst sig c g g' k0 e0 (tConApp d ts1) sub k1) (kindSubst sig c g g' k0 e0 (tConApp d ts2) sub k2)
 coSubst sig c g g' k0 e0 (CoApp c1 c2) sub (CApp d1 d2 k1 k2) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
         Is2 a1 a2 ->
@@ -705,7 +705,8 @@ coSubst sig c g g' k0 e0 (CoAppL co) sub (CAppL h1 h2 d) = case coEnds sig g co 
 coSubst sig c g g' k0 e0 (CoAppR co) sub (CAppR h1 h2 d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) ->
         CAppR (matchHeadSubst sig c g g' k0 e0 f1 sub h1) (matchHeadSubst sig c g g' k0 e0 f2 sub h2) (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoPro _ _ _ kos) sub (CPro ks) = CPro (coArgsSubst sig c g g' k0 e0 kos sub ks)
+coSubst sig c g g' k0 e0 (CoPro d i ts kos) sub (CPro ks k1 k2) = case coEndsArgs sig g kos ks of
+    Is2 fs1 fs2 -> CPro (coArgsSubst sig c g g' k0 e0 kos sub ks) (kindSubst sig c g g' k0 e0 (TPro d i ts fs1) sub k1) (kindSubst sig c g g' k0 e0 (TPro d i ts fs2) sub k2)
 coSubst sig c g g' k0 e0 (CoStep e e') sub (CStep st de' de) = case substReflect c k0 e0 e' of
     Refl -> CStep (stepSubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de') (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k of
@@ -1262,10 +1263,10 @@ rcoSubst sig c g g' k0 e0 (RCoPiD tm vl vr cpi c1 c2) sub (RCPiD origin dpi kpi1
                                     (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) k1)
                                     (kindSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) k2)
                                     (rcoSubst sig (Succ c) (ERet a1 : g) (ERet (substTy c (cohEvidence k0 e0) a1) : g') (shiftRArg Zero k0) (shiftE Zero e0) c2 (under sig c g' sub) d2)
-rcoSubst sig c g g' k0 e0 (RCoCon d rargs) sub (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
+rcoSubst sig c g g' k0 e0 (RCoCon d rargs) sub (RCCon rsig lr drs k1 k2) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts1 of
         Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts2 of
-            Refl -> RCCon rsig lr (rcoArgsSubst sig c g g' k0 e0 rargs sub drs)
+            Refl -> RCCon rsig lr (rcoArgsSubst sig c g g' k0 e0 rargs sub drs) (kindSubst sig c g g' k0 e0 (tConApp d ts1) sub k1) (kindSubst sig c g g' k0 e0 (tConApp d ts2) sub k2)
 rcoSubst sig c g g' k0 e0 (RCoApp r co) sub (RCApp dr dc k1 k2) = case rcoEnds sig g r dr of
     Is2 f1 f2 -> case coEnds sig g co dc of
         Is2 a1 a2 ->

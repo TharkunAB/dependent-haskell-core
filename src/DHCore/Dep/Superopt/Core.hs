@@ -115,6 +115,7 @@ import DHCore.Dep.Context (
     typeOfD,
  )
 import DHCore.Dep.Eq (eqTy, eqTys)
+import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.EraseThm.Step (RTerm, eraseTerm (..))
 import DHCore.Dep.Eval (Picked (..), pickAlt, pickAltR)
 import DHCore.Dep.Fresh (FreshTy, letIndexDec)
@@ -772,6 +773,15 @@ shiftTysN (Succ n) ts = shiftTysN n (shiftTys Zero ts)
 which erases completely at runtime while preserving 'HasType' and exact WHNF
 (even when @scr@ diverges).
 -}
+-- | The parameter kinds of an algebraic or coinductive declaration, as a retained value.
+algKindsVal :: forall d ks cs. foreach (sig :: Sig) -> LookupAlg sig d ks cs -> Is ks
+algKindsVal sig (LookupAlg ld alg) = case lookupVal sig ld of
+    Is decl -> case alg of
+        AlgInd -> case decl of
+            MkDecl ks' _ -> Is ks'
+        AlgCo -> case decl of
+            MkCoDecl ks' _ -> Is ks'
+
 elimPhantomRebox ::
     forall r.
     foreach (sig :: Sig) (g :: List Entry) (rt :: RoleTable) ->
@@ -801,7 +811,8 @@ elimPhantomRebox sig g rt rolesSig e@(ECase _ scr rTy (alt : [])) d@(TyCase _ de
                                                                         Is rs -> case buildPhantomRCoArgs sig g rs tsScr tsOut of
                                                                             Just (MkBuiltRCoArgs rargs okArgs) ->
                                                                                 let rco = RCoCon dScr rargs
-                                                                                 in MkSuperoptCore (ECastR scr rco) (TyCastR de (RCCon rolesSig lrt okArgs) kRet)
+                                                                                 in case algKindsVal sig ld of
+                                                                                        Is ks -> MkSuperoptCore (ECastR scr rco) (TyCastR de (RCCon rolesSig lrt okArgs (kArgsToKind dScr tsScr ks Refl ldInd ka) kRet) kRet)
                                                                             Nothing -> MkSuperoptCore e d
                                                                 PrimitiveResult -> MkSuperoptCore e d
                                                             False -> MkSuperoptCore e d

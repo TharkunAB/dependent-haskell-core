@@ -68,7 +68,7 @@ nominalUses sig g projection@(CoNth i co) d@(CNthCon h _ _ _ _) =
     selectedUses sig g i co h (coEnds sig g projection d)
 nominalUses sig g projection@(CoNth i co) d@(CNthPro h _ _) =
     selectedUses sig g i co h (coEnds sig g projection d)
-nominalUses sig g projection@(CoAppR co@(CoCon _ (_ : cs))) d@(CAppR _ _ h@(CCon _)) =
+nominalUses sig g projection@(CoAppR co@(CoCon _ (_ : cs))) d@(CAppR _ _ h@(CCon _ _ _)) =
     selectedUses sig g (argumentCount cs) co h (coEnds sig g projection d)
 nominalUses sig g (CoAppR (CoApp _ child)) (CAppR _ _ (CApp _ h _ _)) = nominalUses sig g child h
 nominalUses sig g (CoAppL (CoApp child _)) (CAppL _ _ (CApp h _ _ _)) = nominalUses sig g child h
@@ -119,10 +119,10 @@ selectedUse sig g i (CoSym c) t (CSym h) LeftEnd = selectedUse sig g i c t h Rig
 selectedUse sig g i (CoSym c) t (CSym h) RightEnd = selectedUse sig g i c t h LeftEnd
 selectedUse sig g i (CoTrans c _) t (CTrans h _) LeftEnd = selectedUse sig g i c t h LeftEnd
 selectedUse sig g i (CoTrans _ c) t (CTrans _ h) RightEnd = selectedUse sig g i c t h RightEnd
-selectedUse sig g i (CoCon _ cs) t (CCon hs) LeftEnd = argumentUse sig g i cs t hs LeftEnd
-selectedUse sig g i (CoCon _ cs) t (CCon hs) RightEnd = argumentUse sig g i cs t hs RightEnd
-selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs) LeftEnd = argumentUse sig g i cs t hs LeftEnd
-selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs) RightEnd = argumentUse sig g i cs t hs RightEnd
+selectedUse sig g i (CoCon _ cs) t (CCon hs _ _) LeftEnd = argumentUse sig g i cs t hs LeftEnd
+selectedUse sig g i (CoCon _ cs) t (CCon hs _ _) RightEnd = argumentUse sig g i cs t hs RightEnd
+selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs _ _) LeftEnd = argumentUse sig g i cs t hs LeftEnd
+selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs _ _) RightEnd = argumentUse sig g i cs t hs RightEnd
 selectedUse _ _ _ _ _ _ _ = Nothing
 
 -- | The requested argument and its evidence are subterms of the original coercion.

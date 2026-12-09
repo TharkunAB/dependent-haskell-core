@@ -13,13 +13,13 @@ import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
-import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
+import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKType, fKKTy, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (lookupAlgInd)
+import DHCore.Dep.Sig (FieldsOf (..), lookupAlgInd)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..), SubstAt (..))
@@ -1008,7 +1008,7 @@ testCongruence =
                 LiftedCo (Is eta) dco ->
                     eta == CoAll ModeP (TTm (EMatch Unmatchable)) KType (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
                         && coSize dco > 0
-        ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (LTysCons LTVarHit LTysNil)
+        ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (Is KType) (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType) fKKType (LTysCons LTVarHit LTysNil)
         conOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1115,7 +1115,7 @@ testCongruence =
                 LiftedCo (Is eta) dco ->
                     eta == CoPi ModeP Specified Specified TMultMany TMatchability (CoArr ModeP (TTm (EMatch Unmatchable)) (CoRefl TMultMany) (CoVar (Succ Zero)) (CoRefl TMatchability))
                         && coSize dco > 0
-        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) fTysNil (LTysCons LTVarHit LTysNil)
+        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) (Is (KTy (TCon Zero))) (KPro (lookupAlgInd LHere) KArgsNil (LThere LHere) (FieldsOfCons FieldsOfNil) (KFieldsCons (KVarR EHere) KFieldsNil)) (fKKTy (fTyTCon Zero)) fTysNil (LTysCons LTVarHit LTysNil)
         retOk =
             case liftCoZeroRet
                 [MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]], MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]

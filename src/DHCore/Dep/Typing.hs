@@ -650,7 +650,11 @@ data CoHas sig g co t1 t2 where
         KArgs sig g as ks [] ->
         KArgs sig g bs ks [] ->
         CoHas sig g (CoFamilyCong f cs) (TFam f as) (TFam f bs)
-    CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (tConApp d ts1) (tConApp d ts2)
+    CCon ::
+        CoArgs sig g kos ts1 ts2 ->
+        HasKind sig g (tConApp d ts1) k1 ->
+        HasKind sig g (tConApp d ts2) k2 ->
+        CoHas sig g (CoCon d kos) (tConApp d ts1) (tConApp d ts2)
     CApp ::
         CoHas sig g c1 f1 f2 ->
         CoHas sig g c2 a1 a2 ->
@@ -664,7 +668,11 @@ data CoHas sig g co t1 t2 where
         CoHas sig g (CoCApp c0 c1 c2) (TCApp f1 c1) (TCApp f2 c2)
     CAppL :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
     CAppR :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
-    CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
+    CPro ::
+        CoArgs sig g kos fs1 fs2 ->
+        HasKind sig g (TPro d i ts fs1) k1 ->
+        HasKind sig g (TPro d i ts fs2) k2 ->
+        CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
     CStep :: Step sig (relCtx g) e e' -> HasType sig (relCtx g) e' a -> HasType sig (relCtx g) e a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
         CoHas sig g co u1 u2 ->
@@ -1371,6 +1379,8 @@ data RCoHas sig g rco t1 t2 where
         RolesSig sig rt ->
         Lookup rt d rs ->
         RCoArgs sig g rargs rs ts1 ts2 ->
+        HasKind sig g (tConApp d ts1) k1 ->
+        HasKind sig g (tConApp d ts2) k2 ->
         RCoHas sig g (RCoCon d rargs) (tConApp d ts1) (tConApp d ts2)
     RCApp ::
         RCoHas sig g rco f1 f2 ->

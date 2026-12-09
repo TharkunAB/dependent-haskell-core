@@ -2590,14 +2590,23 @@ judgeRuleFam JCVar =
     -- g:3 x:2 t1:1 t2:0
     piSorts [FCtx, FNat, FTy, FTy] (lpi (famLookupEntry (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))) (loApp2 SECoer (LOVar (Succ Zero)) (LOVar Zero))) (famCoHas (LOVar (Succ (Succ (Succ (Succ Zero))))) (loApp1 SCoVar (LOVar (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero))))
 judgeRuleFam JCCon =
-    -- g:6 d:5 kos:4 ts1:3 ts2:2 u1:1 u2:0
+    -- g:8 d:7 kos:6 ts1:5 ts2:4 u1:3 u2:2 k1:1 k2:0
     piSorts
-        [FCtx, FNat, FCos, FTys, FTys, FTy, FTy]
+        [FCtx, FNat, FCos, FTys, FTys, FTy, FTy, FKind, FKind]
         ( lpi
-            (famCoArgs (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))))
+            (famCoArgs (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
             ( lpi
-                (famApplyTyArgs (loApp1 STCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero))))
-                (lpi (famApplyTyArgs (loApp1 STCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp2 SCoCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero))))))
+                (famApplyTyArgs (loApp1 STCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                ( lpi
+                    (famApplyTyArgs (loApp1 STCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                    ( lpi
+                        (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                        ( lpi
+                            (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))))
+                            (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))) (loApp2 SCoCon (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+                        )
+                    )
+                )
             )
         )
 judgeRuleFam JCApp =
@@ -2615,10 +2624,19 @@ judgeRuleFam JCApp =
             )
         )
 judgeRuleFam JCPro =
-    -- g:6 d:5 i:4 ts:3 kos:2 fs1:1 fs2:0
+    -- g:8 d:7 i:6 ts:5 kos:4 fs1:3 fs2:2 k1:1 k2:0
     piSorts
-        [FCtx, FNat, FNat, FTys, FCos, FTys, FTys]
-        (lpi (famCoArgs (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ Zero))) (LOVar (Succ Zero)) (LOVar Zero)) (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp4 SCoPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero))))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ Zero)))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ Zero)))))
+        [FCtx, FNat, FNat, FTys, FCos, FTys, FTys, FKind, FKind]
+        ( lpi
+            (famCoArgs (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ Zero))))) (LOVar (Succ (Succ (Succ Zero)))) (LOVar (Succ (Succ Zero))))
+            ( lpi
+                (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ Zero))))
+                ( lpi
+                    (famHasKind (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (LOVar (Succ (Succ (Succ (Succ Zero)))))) (LOVar (Succ (Succ Zero))))
+                    (famCoHas (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) (loApp4 SCoPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) (loApp4 STPro (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (LOVar (Succ (Succ (Succ (Succ (Succ Zero))))))))
+                )
+            )
+        )
 judgeRuleFam JCNthPro =
     -- g:12 co:11 d1:10 i1:9 ts1:8 fs1:7 d2:6 i2:5 ts2:4 fs2:3 k:2 f1:1 f2:0
     piSorts

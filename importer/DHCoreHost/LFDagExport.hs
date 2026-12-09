@@ -3717,7 +3717,7 @@ emitCoHas _ g (CoVar x) (CVar p) = do
             nid <- emitJudge JCVar [gId, xId, t1Id, t2Id, pLk]
             pure (nid, t1, t2)
         _ -> failDag "internal error: CVar lookup did not yield ECoer"
-emitCoHas sig g (CoCon d kos) (CCon dargs) = do
+emitCoHas sig g (CoCon d kos) (CCon dargs dk1 dk2) = do
     (pArgs, ts1, ts2) <- emitCoArgs sig g kos dargs
     (pU1, u1) <- emitApplyTyArgs (TCon d) ts1
     (pU2, u2) <- emitApplyTyArgs (TCon d) ts2
@@ -3728,7 +3728,11 @@ emitCoHas sig g (CoCon d kos) (CCon dargs) = do
     ts2Id <- emitTys ts2
     u1Id <- emitTy u1
     u2Id <- emitTy u2
-    nid <- emitJudge JCCon [gId, dId, kosId, ts1Id, ts2Id, u1Id, u2Id, pArgs, pU1, pU2]
+    (pK1, k1) <- emitHasKind sig g u1 dk1
+    (pK2, k2) <- emitHasKind sig g u2 dk2
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
+    nid <- emitJudge JCCon [gId, dId, kosId, ts1Id, ts2Id, u1Id, u2Id, k1Id, k2Id, pArgs, pU1, pU2, pK1, pK2]
     pure (nid, u1, u2)
 emitCoHas sig g (CoApp c1 c2) (CApp dc1 dc2 dk1 dk2) = do
     (pC1, f1, f2) <- emitCoHas sig g c1 dc1
@@ -3746,7 +3750,7 @@ emitCoHas sig g (CoApp c1 c2) (CApp dc1 dc2 dk1 dk2) = do
     k2Id <- emitKind k2
     nid <- emitJudge JCApp [gId, c1Id, c2Id, f1Id, a1Id, f2Id, a2Id, k1Id, k2Id, pC1, pC2, pK1, pK2]
     pure (nid, TApp f1 a1, TApp f2 a2)
-emitCoHas sig g (CoPro d i ts kos) (CPro dargs) = do
+emitCoHas sig g (CoPro d i ts kos) (CPro dargs dk1 dk2) = do
     (pArgs, fs1, fs2) <- emitCoArgs sig g kos dargs
     gId <- emitCtx g
     dId <- emitNat d
@@ -3755,7 +3759,11 @@ emitCoHas sig g (CoPro d i ts kos) (CPro dargs) = do
     kosId <- emitCos kos
     fs1Id <- emitTys fs1
     fs2Id <- emitTys fs2
-    nid <- emitJudge JCPro [gId, dId, iId, tsId, kosId, fs1Id, fs2Id, pArgs]
+    (pK1, k1) <- emitHasKind sig g (TPro d i ts fs1) dk1
+    (pK2, k2) <- emitHasKind sig g (TPro d i ts fs2) dk2
+    k1Id <- emitKind k1
+    k2Id <- emitKind k2
+    nid <- emitJudge JCPro [gId, dId, iId, tsId, kosId, fs1Id, fs2Id, k1Id, k2Id, pArgs, pK1, pK2]
     pure (nid, TPro d i ts fs1, TPro d i ts fs2)
 emitCoHas sig g (CoNth k co) (CNthPro dc l1 l2) = do
     (pDc, u1, u2) <- emitCoHas sig g co dc

@@ -162,6 +162,8 @@ transportNewRep ::
     HasKind sig [] s2 KType ->
     RCoHas sig [] param s1 s2 ->
     HasKind sig [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType ->
+    HasKind sig [EType KType] (tConApp f [shiftTy Zero s1, TVar Zero]) KType ->
+    HasKind sig [EType KType] (tConApp f [shiftTy Zero s2, TVar Zero]) KType ->
     HasKind sig [] w KType ->
     HasType sig [] e (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w) ->
     Tuple2
@@ -178,11 +180,11 @@ transportNewRep ::
             (tConApp f [shiftTy Zero s2, TVar Zero])
             (ECastR (EPack (TExists flag KType (tConApp f [shiftTy Zero s1, TVar Zero])) w e) (NewParamPath n s1 s2 param))
         )
-transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kw payload =
+transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kb1 kb2 kw payload =
     let path =
             RCTrans
                 (RCSym (RCNew decl (KArgsCons k1 KArgsNil)))
-                (RCTrans (RCCon rs ln (RCoArgsRep dc RCoArgsNil)) (RCNew decl (KArgsCons k2 KArgsNil)))
+                (RCTrans (RCCon rs ln (RCoArgsRep dc RCoArgsNil) (KApp (KCon decl) k1 TRKType) (KApp (KCon decl) k2 TRKType)) (RCNew decl (KArgsCons k2 KArgsNil)))
         scoped = RCoAll ModeP (TTm (EMatch Unmatchable)) KType (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
         scopedProof =
             RCAll
@@ -192,6 +194,8 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kw pa
                     rs
                     lf
                     (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep RCRefl RCoArgsNil))
+                    kb1
+                    kb2
                 )
      in case transportScoped sig KType KType (tConApp f [shiftTy Zero s2, TVar Zero]) scoped w e ws scopedProof target kw payload of
             PackageView witness suspended kw2 de2 same -> (path, PackageView witness suspended kw2 de2 same)

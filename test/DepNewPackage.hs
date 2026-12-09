@@ -58,6 +58,8 @@ probe sig n param = do
     k1 <- checkKind sig cr [] s1 KType
     k2 <- checkKind sig cr [] s2 KType
     target <- checkKind sig cr [] (TAll ModeP (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType
+    kb1 <- checkKind sig cr [EType KType] (tConApp f [shiftTy Zero s1, TVar Zero]) KType
+    kb2 <- checkKind sig cr [EType KType] (tConApp f [shiftTy Zero s2, TVar Zero]) KType
     kw <- checkKind sig cr [] w KType
     de <- check sig cr [] payload (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w)
     dcast <- check sig cr [] cast tgt
@@ -84,7 +86,7 @@ probe sig n param = do
         hidden = case check sig cr [] badArm (TCon Zero) of
             Nothing -> True
             Just _ -> False
-    case transportNewRep sig n f flag s1 s2 param w payload ws rs ln lf decl k1 k2 dp target kw de of
+    case transportNewRep sig n f flag s1 s2 param w payload ws rs ln lf decl k1 k2 dp target kb1 kb2 kw de of
         (gamma, PackageView (Is w2) (Is e2) _ _ Refl) -> do
             general <- case progress sig ws payload de of
                 Next _ _ -> pure False
