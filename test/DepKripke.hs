@@ -27,6 +27,8 @@ import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, sem
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundData (evalSlotsO, fundCaseO, fundCaseRO, fundConO, logicalKArgsSubstList)
+import DHCore.Dep.Logical.Open.FundEraseBase (elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
+import DHCore.Dep.Logical.Open.FundEraseTerm (fundAbsurdE, fundAppE, fundAppRE, fundCastE, fundCastRE, fundCoAppE, fundCoAppRE, fundCoLamE, fundCoLamRE, fundLamE, fundLamRE, fundLitE, fundMatchE, fundMultManyE, fundMultMulE, fundMultOneE, fundTAppIdxE, fundTLamIdxE, fundVarE, fundVarRE, fundVarTRE)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, freshInstLower, fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO, redAtExpandO, redAtToRed1O)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
@@ -354,6 +356,14 @@ testEraseRel = case (relCast, relExpandS, relExpandR, peErase) of
     (_, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
+testFundEraseTerm :: Bool
+testFundEraseTerm = case (relSubToSubOk, relSubVar, elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR) of
+    (_, _, _, _, _, _) -> case (fundVarE, fundVarRE, fundVarTRE, fundMatchE, fundMultOneE, fundMultManyE, fundMultMulE, fundLitE, fundAbsurdE) of
+        (_, _, _, _, _, _, _, _, _) -> case (fundLamE, fundLamRE, fundAppE, fundAppRE, fundTLamIdxE, fundTAppIdxE) of
+            (_, _, _, _, _, _) -> case (fundCoLamE, fundCoLamRE, fundCoAppE, fundCoAppRE, fundCastE, fundCastRE) of
+                (_, _, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
     (_, _, _) -> True
@@ -420,6 +430,7 @@ kripkeTests =
     , ("Open.EraseSound: a closed logical term at a first-order type and its erasure give the same observation (beta at the root, in a field, and in a field at a base skeleton); a function type is not first-order", testEraseSound)
     , ("EraseThm.RuntimePSubst: parallel runtime substitution avoids capture, lowers the tail and composes with one beta step", testRuntimePSubst)
     , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side; eraseTerm is a ProofErased erasure (peErase)", testEraseRel)
+    , ("Open.FundEraseTerm: the binary fundamental lemma for the leaves, the term, type and coercion abstractions, their eliminators and the casts", testFundEraseTerm)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
