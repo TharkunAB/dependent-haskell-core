@@ -135,6 +135,8 @@ check RetainedIndexCtorNoTable "GHC-83865" . \
   -fno-code RetainedIndexCtorNoTable.hs
 check RetainedRefinementUnderCtor "GHC-83605" . \
   -fno-code RetainedRefinementUnderCtor.hs
+check RetainedFieldUnchangedNoTable "GHC-83865" RetainedFieldUnchangedNoTable \
+  --make -fno-code Client.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
