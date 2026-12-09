@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE LogicalTypes #-}
 
 {- | Type lambdas outside the subset. The importer must skip each binding
 with its reason. See Note [Type-level lambdas] in "DHCore.DepImport".
@@ -23,7 +22,7 @@ tboxed :: TBox (\y -> P y)
 tboxed = TBox
 
 -- | A lambda over a case gives a family with two equations.
-predBox :: Box (\y -> case y of { Z -> Z; S k -> k })
+predBox :: Box (\y -> case y of {Z -> Z; S k -> k})
 predBox = Box
 
 -- | Eta needs a kernel rule that does not exist.

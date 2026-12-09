@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE LogicalTypes #-}
 
 {- | Type lambdas with an index codomain. The compiler lowers each lambda to
 a family. The importer translates the family to a term lambda, and the
