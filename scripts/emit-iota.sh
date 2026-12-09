@@ -187,6 +187,9 @@ if [[ -n "$HS_FILE" ]]; then
       EXPORT_FLAGS+=(-I "$d")
     fi
   done
+  if [[ -d "${DHCORE_LIB:-$ROOT/dhcore-lib/src}" ]]; then
+    EXPORT_FLAGS+=(-I "${DHCORE_LIB:-$ROOT/dhcore-lib/src}")
+  fi
   if [[ -d "$ROOT/src" ]]; then
     EXPORT_FLAGS+=(-I "$ROOT/src")
   fi

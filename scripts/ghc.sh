@@ -17,6 +17,9 @@
 #   DEPENDENT_TRANSFORMERS  Path to the dependent-transformers src/ directory
 #                           (default: dependent-transformers/src inside the
 #                           dependent-libraries checkout).
+#   DHCORE_LIB              Path to the src/ directory of the local library
+#                           dhcore-lib (default: dhcore-lib/src in this
+#                           checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
@@ -24,6 +27,7 @@ GHC=${DHCORE_GHC:-ghc}
 DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+DHCORE_LIB=${DHCORE_LIB:-$ROOT/dhcore-lib/src}
 tag=$1
 shift
 jobs_flag=()
@@ -50,6 +54,6 @@ fi
 # pragmas (for example Data.Relation.WellFounded.Dependent) verify when
 # compiled from source.
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
-  -fwrite-totality -i "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
+  -fwrite-totality -i "${dependencies[@]}" -i"$DHCORE_LIB" -i"$ROOT/src" -i"$ROOT/test" \
   -hidir "$build_dir/$tag" -odir "$build_dir/$tag" -gbcdir "$build_dir/$tag" \
   "${jobs_flag[@]}" "$@"

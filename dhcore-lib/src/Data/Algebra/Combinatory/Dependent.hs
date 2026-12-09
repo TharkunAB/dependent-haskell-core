@@ -1,0 +1,153 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Total combinatory algebras whose laws hold up to an equivalence
+relation ('IsCombinatoryAlgebra').
+
+See Note [Combinatory algebra up to an equivalence] and
+Note [Upstreaming to dependent-math].
+-}
+module Data.Algebra.Combinatory.Dependent (
+    -- * Combinatory algebras up to an equivalence
+    IsCombinatoryAlgebra (..),
+) where
+
+import Data.Kind (Type)
+import Data.Relation.Dependent (Reflexive, Transitive)
+import Data.Type.Equality.Dependent (Matchability)
+
+{- Note [Upstreaming to dependent-math]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+dhcore-lib is a local counterpart of dependent-math (PLAN.md, Slice 14a).
+It holds the definitions that do not depend on the kernel and that are
+useful outside it. We keep it in this repository for speed: a change to it
+goes into the same commit as the kernel change that needs it, and it needs
+no release of dependent-libraries.
+
+Rules:
+
+  * A library module never imports a @DHCore@ module. The gate checks this.
+  * Module names follow dependent-math (@Data.<Topic>.Dependent@), so a
+    module can move upstream with no rename.
+  * A definition about the syntax of the kernel stays in @src/DHCore@. An
+    instance of a library structure for the kernel (for example the
+    combinator term model) also stays there.
+
+To move a module upstream: copy it into dependent-math with the same name,
+release dependent-math, raise the version bound in @dhcore-lib.cabal@, and
+delete the module here.
+
+We expect these to move upstream:
+
+  * This module: combinatory algebras whose laws hold up to an
+    equivalence.
+  * The rest of Slice 14 as it lands: applicative morphisms (14b), slice
+    categories and locally Cartesian closed categories (14c), assemblies
+    and modest sets (14d), the realizability topos (14f), and the functors
+    between categories of assemblies that applicative morphisms induce
+    (14g).
+  * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
+    affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
+    and semirings with matrices indexed by their dimensions.
+
+Kernel modules that are candidates to move here first: the combinator
+syntax and its confluence (@DHCore.Dep.Comb.Syntax@,
+@DHCore.Dep.Comb.Confluence@), the Hilbert syntaxes, and
+@DHCore.Dep.Hilbert.FiniteModels@. None of them is free of the kernel by
+its import closure today. For example, @DHCore.Dep.Comb.Syntax@ imports
+@DHCore.Dep.Comb.Lambda@, which imports the kernel syntax. So each move
+needs a split first.
+-}
+
+{- Note [Combinatory algebra up to an equivalence]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A total combinatory algebra is a carrier @a@ with an application @app@ and
+two elements @k@ and @s@. The K law is @k x y = x@. The S law is
+@s x y z = x z (y z)@. A total combinatory algebra is a partial combinatory
+algebra (PCA) whose application is total. This is the base structure of
+the realizability route in Miquel, "Implicative algebras: a new foundation
+for realizability and forcing", MSCS 2020 (arXiv:1802.00528). Miquel builds
+an implicative structure on the subsets of such an algebra. Its arrow is
+@U => V = { r | for each a in U, r a is in V }@.
+
+The Lean counterparts are these:
+
+  * paperlib, @PaperLib/Computability/TypeTheory/CombinatoryAlgebra.lean@,
+    class @CombinatoryAlgebra@: application through @Mul A@, the fields
+    @kComb@ and @sComb@, and the laws @mul_kComb@ and @mul_sComb@.
+  * paperlib, @PaperLib/Computability/Realizability/Defs.lean@, class
+    @Realizability.PartialCombinatoryAlgebra@: the partial version, with
+    application in @Part A@.
+  * EffectiveTopos,
+    @EffectiveTopos/Computability/PartialCombinatoryAlgebra.lean@, structure
+    @EffectiveTopos.Computability.PartialCombinatoryAlgebra@: the fields
+    @app@, @k@, @s@, @k_rule@ and @s_rule@.
+  * lean-rz, @Rz/Algebra/PCA.lean@, class @PCA@: it extends a partial
+    applicative structure with an abstraction operation (@abs@ and
+    @abs_eval@), not with K and S.
+  * paperlib, @PaperLib/CategoryTheory/Logic/ImplicativeAlgebra.lean@,
+    @CategoryTheory.ImplicativeAlgebra.ofCombinatoryAlgebra@: the arrow
+    above, from a total combinatory algebra.
+
+Each Lean version states the laws with @=@. A term model cannot do that:
+its carrier is syntax, and @app (app k x) y@ is a different term from @x@.
+The laws hold only up to convertibility. Lean can take a quotient. This
+compiler has no quotient types. Thus the record carries its equivalence
+@eqv@ and states every law up to @eqv@. A predicate on the carrier must
+then be closed under @eqv@ before it can serve as a set of realizers.
+
+The record follows the style of @IsOrderedMonoid@ in
+@Data.Lattice.Order.Dependent@ (dependent-math): the operation and the
+constants are type indices, and the relation has kind @a -> a -> Type@.
+The application has a matchability-polymorphic kind, as in
+@EquivalenceBundle@ (dependent-math), so that a constructor can serve as
+the application.
+
+Each field keeps as 'foreach' only the elements that a proof of @eqv@ can
+need:
+
+  * Symmetry keeps the left endpoint. A proof of convertibility can store
+    the intermediate terms but not the source: a K step erases its second
+    argument, so the source of a step cannot be recovered. Thus
+    @Symmetric@ of @Data.Relation.Dependent@, with implicit endpoints, does
+    not fit, and the record states symmetry itself.
+  * The congruences keep the side that does not change.
+  * The K law keeps @x@, the target. The discarded argument @y@ is a
+    specified type argument.
+  * The S law keeps @x@, @y@ and @z@, because the target contains them.
+
+The record is not an instance of the category classes of dependent-math.
+Those classes do not require composition to respect the equivalence on
+arrows, and every law here holds only up to @eqv@.
+
+Non-triviality (@k@ and @s@ are not equivalent) is not a field. Each
+instance proves it separately.
+-}
+
+{- | Law record of a total combinatory algebra whose laws hold up to the equivalence @eqv@.
+See Note [Combinatory algebra up to an equivalence].
+-}
+type IsCombinatoryAlgebra ::
+    forall (a :: Type) ->
+    forall {m :: Matchability}.
+    (a %m -> a %m -> a) ->
+    a ->
+    a ->
+    (a -> a -> Type) ->
+    Type
+data IsCombinatoryAlgebra a app k s eqv where
+    MkIsCombinatoryAlgebra ::
+        forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (k :: a) (s :: a) (eqv :: a -> a -> Type).
+        { caRefl :: Reflexive @a eqv
+        , caSym :: forall {y :: a}. foreach (x :: a) -> eqv x y -> eqv y x
+        , caTrans :: Transitive @a eqv
+        , caAppL :: forall {f :: a} {f' :: a}. foreach (x :: a) -> eqv f f' -> eqv (app f x) (app f' x)
+        , caAppR :: forall {x :: a} {x' :: a}. foreach (f :: a) -> eqv x x' -> eqv (app f x) (app f x')
+        , caK :: forall (y :: a). foreach (x :: a) -> eqv (app (app k x) y) x
+        , caS ::
+            foreach (x :: a) (y :: a) (z :: a) ->
+            eqv (app (app (app s x) y) z) (app (app x z) (app y z))
+        } ->
+        IsCombinatoryAlgebra a app k s eqv

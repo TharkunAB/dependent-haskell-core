@@ -143,6 +143,7 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 | Path | Role |
 | :--- | :--- |
 | `src/DHCore/` | Plain System F + datatypes kernel (10 modules) |
+| `dhcore-lib/` | Local library, a separate Cabal package (`dhcore-lib.cabal`, root `cabal.project`): general definitions that do not depend on the kernel (`Data.Algebra.Combinatory.Dependent`), kept here for speed and expected to move into dependent-math (Slice 14a) |
 | `src/DHCore/Dep/` | Core Dependent Core syntax, typing, stepping, coercions, roles, `Check`, `Env`, `Force`, `Preserve`, `Complete` |
 | `src/DHCore/Dep/EraseThm/` | Runtime erasure and two-way call-by-need adequacy (`CallByNeed/{Dev,Confluence,Mark,Standardize,Admin,Adequacy}`) |
 | `src/DHCore/Dep/ScopedSelector/` | Multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts |

@@ -144,7 +144,7 @@ the images of System T terms.
 The carrier is the concrete term model: 'CombTerm', application 'CApp', and
 the equivalence 'CombConv'. The laws of a combinatory algebra hold only up
 to 'CombConv' (see Note [Combinatory algebra up to an equivalence] in
-"DHCore.Dep.Comb.Algebra"). Thus every set of realizers must be closed
+"Data.Algebra.Combinatory.Dependent"). Thus every set of realizers must be closed
 under 'CombConv'. 'realizesConv' proves this closure by induction on the
 retained type.
 

@@ -1,0 +1,30 @@
+cabal-version: 3.0
+name: dhcore-lib
+version: 0.1.0.0
+synopsis: Combinatory algebras, realizability and category theory for Dependent Haskell
+description:
+  The general parts of the dependent-haskell-core kernel: definitions that do
+  not depend on the kernel and that are useful outside it. It is a local
+  counterpart of @dependent-math@, and its modules can move there later. See
+  Note [Upstreaming to dependent-math] in "Data.Algebra.Combinatory.Dependent".
+
+license: NONE
+author: Matthias Pall Gissurarson
+maintainer: mpg@mpg.is
+category: Math, Dependent Types
+build-type: Simple
+
+library
+  exposed-modules:
+    Data.Algebra.Combinatory.Dependent
+
+  hs-source-dirs: src
+  default-language: GHC2024
+  ghc-options:
+    -Wall
+    -fwrite-totality
+
+  build-depends:
+    base >=4.23 && <5,
+    dependent-base >=0.1.4 && <0.2,
+    dependent-math >=0.4.0.1 && <0.5,

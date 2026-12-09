@@ -20,6 +20,7 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
+DHCORE_LIB=${DHCORE_LIB:-$ROOT/dhcore-lib/src}
 TEST_JOBS=${DHCORE_TEST_JOBS:-8}
 
 if ! [[ "$TEST_JOBS" =~ ^[1-9][0-9]*$ ]]; then
@@ -53,6 +54,29 @@ trap 'rm -rf -- "$WORK"' EXIT
 
 ohs_libdir=$("$GHC" --print-libdir)
 export DHCORE_GHC_LIBDIR="$ohs_libdir"
+
+# dhcore-lib is a separate package (PLAN.md, Slice 14a). Its modules never
+# import a DHCore module, and its cabal file lists exactly the modules under
+# its src/ directory.
+check_dhcore_lib() {
+  local lib="$ROOT/dhcore-lib" bad files listed
+  bad=$(grep -rlE '^import[[:space:]]+(qualified[[:space:]]+)?DHCore' "$lib/src" || true)
+  if [[ -n "$bad" ]]; then
+    echo "FAIL dhcore-lib: a library module imports DHCore: $bad"
+    exit 1
+  fi
+  files=$(cd "$lib/src" && find . -name '*.hs' | sed 's|^\./||; s|\.hs$||; s|/|.|g' | sort)
+  listed=$(awk '/^[[:space:]]*exposed-modules:/ { f = 1; sub(/^[^:]*:/, "") }
+    f && /^[[:space:]]*[A-Za-z-]+:/ { f = 0 }
+    f { for (i = 1; i <= NF; i++) print $i }' "$lib/dhcore-lib.cabal" | tr -d , | sort)
+  if [[ "$files" != "$listed" ]]; then
+    echo "FAIL dhcore-lib: exposed-modules differ from the modules under dhcore-lib/src"
+    diff <(echo "$files") <(echo "$listed") || true
+    exit 1
+  fi
+  echo "PASS dhcore-lib layout"
+}
+check_dhcore_lib
 
 # Run named jobs in parallel (up to MAX_JOBS), buffering each job's output to
 # its own log file, printing logs in submission order once the batch finishes,
@@ -1708,7 +1732,7 @@ check_iota_emit() {
   iota_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   iota_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
   "$build_dir/dhcore-export" \
-    -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$ROOT/src" \
+    -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/iota-emit/hi" 0 \
     "$ROOT/src/DHCore/Check.hs" "$build_dir/iota-emit/DHCore.Check.ohs" >/dev/null
   DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
@@ -2440,12 +2464,12 @@ check_lfdag_boot() {
   boot_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
   boot_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
   "$build_dir/dhcore-export" \
-    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
+    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
     "$ROOT/src/DHCore/Dep/Hilbert/LFDagSyntax.hs" "$build_dir/lfdag-boot/LFDagSyntax.ohs" >/dev/null
   "$build_dir/dhcore-export" \
     --dep "$build_dir/lfdag-boot/LFDagSyntax.ohs" \
-    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$ROOT/src" \
+    -I "$boot_dep_base" -I "$boot_dep_math" -I "$boot_dep_trans" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$ohs_libdir" "$build_dir/lfdag-boot/hi" 0 \
     "$ROOT/importer/examples/DepLFDagBoot.hs" "$build_dir/lfdag-boot/DepLFDagBoot.ohs" >/dev/null
   "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/lfdag-boot/deptag-out" 0 \

@@ -1,0 +1,11 @@
+-- Build the local library dhcore-lib with a Dependent Haskell GHC:
+--
+--   cabal build --with-compiler=/path/to/ghc dhcore-lib
+--
+-- The kernel itself is built by scripts/ghc.sh, not by Cabal.
+-- dependent-base and dependent-math come from a dependent-libraries
+-- checkout next to this repository, as in scripts/ghc.sh.
+packages:
+  dhcore-lib
+  ../dependent-libraries/dependent-base
+  ../dependent-libraries/dependent-math

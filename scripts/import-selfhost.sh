@@ -16,6 +16,7 @@
 #                           2 heavy Context lanes + N-2 parallel workers).
 #   DEPENDENT_BASE          Path to dependent-base/src (default: sibling checkout).
 #   DEPENDENT_MATH          Path to dependent-math/src (default: sibling checkout).
+#   DHCORE_LIB              Path to dhcore-lib/src (default: in this checkout).
 #   DEPENDENT_CONTAINERS    Path to dependent-containers/src (default: sibling checkout).
 #   DEPENDENT_TRANSFORMERS  Path to dependent-transformers/src (default: sibling checkout).
 #   DEPENDENT_MTL           Path to dependent-mtl/src (default: sibling checkout).
@@ -26,6 +27,7 @@ GHC=${DHCORE_GHC:-ghc}
 SELFHOST_JOBS=${DHCORE_SELFHOST_JOBS:-4}
 DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+DHCORE_LIB=${DHCORE_LIB:-$ROOT/dhcore-lib/src}
 DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/dependent-containers/src}
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
 DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
@@ -109,7 +111,7 @@ run_check_module() {
   seed_job_cache "$opt" "$jdir"
   rc=0
   out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$libdir" "$jdir" "$opt" "$file" both 2>&1) || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     publish_job_cache "$opt" "$jdir"
@@ -169,7 +171,7 @@ run_check_module_omit() {
   seed_job_cache 0 "$jdir"
   rc=0
   out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$DHCORE_LIB" -I "$ROOT/src" \
     "$libdir" "$jdir" 0 "$file" omit 2>&1) || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     publish_job_cache 0 "$jdir"

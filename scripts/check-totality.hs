@@ -134,7 +134,13 @@ formatPct num denom =
 main :: IO ()
 main = do
     root <- findRoot
-    sources <- findHaskellFiles (root </> "src" </> "DHCore")
+    -- The kernel and the local library dhcore-lib (PLAN.md, Slice 14a).
+    kernelSources <- findHaskellFiles (root </> "src" </> "DHCore")
+    libSources <- findHaskellFiles (root </> "dhcore-lib" </> "src")
+    let rooted =
+            [(root </> "src", s) | s <- kernelSources]
+                ++ [(root </> "dhcore-lib" </> "src", s) | s <- libSources]
+        sources = map snd rooted
     baseEnv <- getEnvironment
     rawBuildDir <- lookupEnv "DHCORE_BUILD_DIR"
     buildRoot <- canonicalizePath (fromMaybe (root </> "_build") rawBuildDir)
@@ -157,8 +163,8 @@ main = do
         ExitFailure code -> die ("ghc.sh totality build failed with exit code " ++ show code)
 
     ghc <- fromMaybe "ghc" <$> lookupEnv "DHCORE_GHC"
-    perModule <- forM sources $ \source -> do
-        let rel = makeRelative (root </> "src") source
+    perModule <- forM rooted $ \(srcRoot, source) -> do
+        let rel = makeRelative srcRoot source
             iface = replaceExtension (outDir </> rel) ".hi"
         verdictRows <- moduleVerdicts ghc iface
         pure (rel, verdictRows)
