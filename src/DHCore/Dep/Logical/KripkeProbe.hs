@@ -164,9 +164,10 @@ monotonicity of a function predicate is a composition of weakenings.
 
 {- Note [Slice 13b-3 design]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-This Note gives the design of Slice 13b-3 (open-term normalization). No
-code of Slice 13b-3 exists yet. The signatures are targets. The code can
-refine their indices.
+This Note gives the design of Slice 13b-3 (open-term normalization). Step
+13b-3a is in "DHCore.Dep.Logical.Neutral" and
+"DHCore.Dep.Logical.WkStep". The other signatures are targets. The code
+can refine their indices.
 
 Aim. A term with a 'LogicalHasType' derivation in a well-formed logical
 context reduces to a weak head normal form: a value or a neutral term
@@ -268,25 +269,27 @@ Part 2: the lemmas that replace 'KripkeLaws'.
     application, for example @wkEAtApp \@Zero \@f \@u w@. This erased
     form is sufficient. In each planned use, the fields are retained
     variables or expressions of them. The design needs no retained form.
-  * 'lawStepsWk': a new fold of 'traceWk' along 'WkChain'. An extension
-    gives a chain through 'WkOk' and 'wkOkChain'. 'traceWk'
-    retains the signature, the context and the source expression. The
-    fold retains them too:
+  * 'lawStepsWk': 'stepsWkChain', a fold of 'traceWk' along 'WkChain'
+    ("DHCore.Dep.Logical.WkStep"). An extension gives a chain through
+    'WkOk' and 'wkOkChain'. 'traceWk' retains the signature, the context
+    and the source expression. 'WkChainStep' holds the context of each
+    step, so the fold retains only the signature and the expression:
 
       stepsWkChain ::
-          foreach (sig :: Sig) (c :: Nat) (w :: Wk) (g :: List Entry) (e :: Expr) ->
+          foreach (sig :: Sig) (c :: Nat) (w :: Wk) (e :: Expr) ->
           WkChain c w g' g ->
           StepsTo sig g e v ->
           StepsTo sig g' (wkEAt w c e) (wkEAt w c v)
 
-    Thus each monotonicity lemma retains the context and the expression.
-    The probe law has them erased.
+    Thus each monotonicity lemma retains the expression. The probe law
+    has it erased.
 
-The relation needs more folds along 'WkChain'. They do not exist yet:
-the kernel 'HasType' (from the lemma for one insert in
-"DHCore.Dep.Weaken"), 'Value' ('valueWk'), 'NonCastSteps' ('stepWk' and
-'isCastShift'), 'FieldsReady' and 'Ne'. "DHCore.Dep.Logical.WkTyping"
-has the folds for the kind and coercion judgments and for the logical
+The relation uses more folds along 'WkChain' (step 13b-3a). They are
+'hasTypeWkChain' for the kernel 'HasType' ("DHCore.Dep.Logical.WkTyping"),
+'valueWkChain', 'nonCastWkChain' and 'readyWkAt'
+("DHCore.Dep.Logical.WkStep"), and 'neWkChain'
+("DHCore.Dep.Logical.Neutral"). "DHCore.Dep.Logical.WkTyping" also has
+the folds for the kind and coercion judgments and for the logical
 judgments.
 
 Part 3: neutral terms, reflection and reification.
@@ -372,8 +375,14 @@ Part 4: the fundamental theorem.
 
   logicalWhnf ::
       foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
-      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g ->
+      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> IdWf sig g ->
       LogicalHasType sig g lvl e a -> Whnf sig g e
+
+The premise 'IdWf' ("DHCore.Dep.Logical.SubstId") is for the identity
+law (part 5). The law holds only for a context whose term entries have
+runtime types at 'L0' and that has no size entries. 'LogicalWfCtx' does
+not imply 'IdWf'. The Kripke fields keep the premises 'LogicalWfCtx'
+and 'NoTypeVarCtx' only.
 
 'semSubId' uses 'reflect0' and 'reflect1' for the term entries. It uses
 the lookup for the entries of index types and coercions. 'logicalWhnf'
@@ -454,7 +463,8 @@ open development copies Sections 1 to 5 and 7 with the context index.
 The action of Slice 13b-4 replaces Section 6.
 
   * 13b-3a, operational layer: 'Ne', 'Whnf' and the folds of part 2.
-    About 400 lines.
+    About 400 lines (done: 393 lines in two new modules, and 25 lines in
+    "DHCore.Dep.Logical.WkTyping").
   * 13b-3b, relation: the combinators, the data predicates and 'Red1O'
     (about 1050), monotonicity (about 450), cast invariance and the
     eliminators (about 850). About 2350 lines.
