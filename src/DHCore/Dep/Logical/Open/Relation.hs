@@ -18,6 +18,10 @@ Note [The open relation].
 module DHCore.Dep.Logical.Open.Relation (
     -- * Worlds
     World (..),
+    worldId,
+    worldComp,
+    worldOk,
+    worldWk,
 
     -- * Level-0 combinators
     PredEq (..),
@@ -95,7 +99,7 @@ import DHCore.Dep.Logical.Skeleton (
     skel0 (..),
  )
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind, LogicalRuntimeType, LogicalWfCtx)
-import DHCore.Dep.Logical.Wk (Wk (..), WkExt, wkEAt (..), wkTyAt (..))
+import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), WkOk, compWk (..), compWkExt, wkEAt (..), wkExtOk, wkOkWk (..), wkTyAt (..))
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Step
@@ -134,14 +138,30 @@ a coercion variable can make a typed cast stuck. For example, with
 @ECoer (TCon d1 []) (TCon d2 [])@ in the context and @d1 /= d2@, a
 constructor of @d1@ cast by the variable takes no step ('SPush' needs the
 datatype @d1@ on the right, and 'SCastCon' needs a cast spine), and it is
-neither a value nor neutral. Step 13b-3b2 adds 'worldId', 'worldComp' and
-'worldOk'. The proofs use a world only through these three functions.
+neither a value nor neutral. The proofs use a world only through
+'worldId', 'worldComp', 'worldOk' and 'worldWk'.
 -}
 
 -- | A Kripke world: an extension from @g@ to @g'@, and the facts about @g'@. See Note [The open relation].
 type World :: Sig -> Wk -> List Entry -> List Entry -> Type
 data World sig w g' g where
     World :: WkExt w g' g -> LogicalWfCtx sig g' -> NoTypeVarCtx g' -> NoCoer g' -> World sig w g' g
+
+-- | The identity world.
+worldId :: LogicalWfCtx sig g -> NoTypeVarCtx g -> NoCoer g -> World sig WkId g g
+worldId wf ntv nc = World ExtId wf ntv nc
+
+-- | The composition of two worlds.
+worldComp :: World sig w1 g2 g1 -> World sig w2 g1 g -> World sig (compWk w1 w2) g2 g
+worldComp (World we1 wf ntv nc) (World we2 _ _ _) = World (compWkExt we1 we2) wf ntv nc
+
+-- | A world is a 'WkOk'.
+worldOk :: World sig w g' g -> WkOk w g' g
+worldOk (World we _ _ _) = wkExtOk we
+
+-- | The weakening of a world.
+worldWk :: World sig w g' g -> Is w
+worldWk wd = wkOkWk (worldOk wd)
 
 -- | Predicate-level equality witness on @(List Entry -> Expr -> Type)@.
 type PredEq :: (List Entry -> Expr -> Type) -> (List Entry -> Expr -> Type) -> Type
