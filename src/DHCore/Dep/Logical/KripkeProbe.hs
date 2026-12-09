@@ -205,9 +205,14 @@ has five simplifications. The relation changes them as follows.
     which is not a subterm of @TPi tm vis mp a b@. Thus it needs a
     reducibility relation for Level-1 types with Kripke fields, and a
     fundamental theorem for types. The neutral constructors make both
-    unnecessary. The cost is one clause in each eliminator. That clause
-    gives a neutral result, because an elimination of a neutral term is
-    neutral.
+    unnecessary. The cost is one clause in each eliminator. An
+    elimination of a neutral term is neutral, so the clause applies
+    'reflect0' at the skeleton of the result. The codomain of 'RedArr' is
+    a parameter @pb@, so this clause is possible only at 'Red0O'. Thus the
+    function fields of a data value go through 'fromInterpPos' to 'Red0O'
+    before an application, as in the closed proof. 'fromInterpPos' and
+    the cast invariance of 'InterpPos' keep 'RANe' as 'RANe'. They need no
+    reflection into 'InterpPos' or 'At'.
   * Value witnesses. The witnesses keep their cast layers ('ArrVal',
     'BoxVal', 'CoArrVal' and 'CoArrRVal'). @StepsTo sig g@ and
     @NonCastSteps sig g@ replace the closed traces.
@@ -240,7 +245,7 @@ Part 2: the lemmas that replace 'KripkeLaws'.
     both directions, so 'sym' is not necessary.
   * 'lawWkVar', 'lawWkApp', 'lawWkCon', 'lawWkEsNil' and 'lawWkEsCons':
     'wkEAtVar', 'wkEAtApp', 'wkEAtCon', 'wkEsAtNil' and 'wkEsAtCons'
-    (list A, "DHCore.Dep.Logical.WkCommute"). These lemmas retain only the
+    ("DHCore.Dep.Logical.WkCommute"). These lemmas retain only the
     weakening. The caller gives the cutoff and the fields by type
     application, for example @wkEAtApp \@Zero \@f \@u w@.
   * 'lawStepsWk': a new fold of 'traceWk' along 'WkChain'. 'traceWk'
@@ -282,7 +287,18 @@ neutral subterm: 'SAppL', 'STAppL', 'SCoAppL', 'SCoAppLR', 'SCastCong',
 primitive type. A constructor with this variable in a 'TagPrim' slot
 does not step, because 'SConField' needs a step of the field. It is not a
 value, because 'VCon' needs 'FieldsReady' with 'ELit'. The premise of
-'NeVar' makes @Ne sig [] e@ empty.
+'NeVar' makes @Ne sig [] e@ empty. An entry 'ETypeR' needs no other
+form: @unreflect (TVar x)@ is @EVar x@.
+
+The rules that push a cast or fuse two casts do not apply to a neutral
+term. Each push rule ('SPushRApp', 'SPushRTApp', 'SPushRCoApp', 'SPush',
+'SPushRCon' and the others) needs a lambda, a value or a constructor with
+'FieldsReady' below the cast. The fusion rules ('SCastTrans',
+'SCastNomR', 'SCastRNom' and 'SCastRTrans') need a cast below the cast,
+and the premise of 'NeCast' and 'NeCastR' excludes it. A lemma states
+this:
+
+  neStuck :: Ne sig g n -> Step sig g n n' -> Void
 
   data Whnf sig g e where
     WhnfVal :: foreach (v :: Expr) -> StepsTo sig g e v -> Value sig g v -> Whnf sig g e
@@ -384,7 +400,8 @@ action:
     "DHCore.Dep.Lemmas" has 'shiftInstX' for each sort except 'Entry' and
     'Arg'. For 'Entry' it is a case split on 'shiftInstK' and
     'shiftInstTy'. For 'Arg', "DHCore.Dep.Desc" has only
-    'shiftInstArgs4With'. Then 'wkReflect' (list B) moves the weakening
+    'shiftInstArgs4With'. Then 'wkReflect' ("DHCore.Dep.Logical.WkInst")
+    moves the weakening
     into 'cohEvidence'. The equation @wkEAt w c (shiftEN c e0) :~: shiftEN
     c (wkEAt w Zero e0)@ follows from 'wkShiftE' by induction on @c@.
 
