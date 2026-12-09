@@ -22,6 +22,14 @@ premise in the context @en : g@. Its sortedness is for the classes
 the bound variable is not free in the conclusion. A variable rule uses
 'sVarAt'. The position @j@ of the lookup has class @clsOf en@. Every other
 position sees an index that differs from its cutoff.
+
+The sort of a bound variable comes from its binder. The predicate does not
+check it at the occurrence: a field under a binder is sorted from cutoff 1,
+and the variable 0 is not looked at. This is enough. A substitution for the
+bound variable puts a replacement of the right sort there, and the
+replacement is sorted by itself (see "DHCore.Dep.Logical.SortedSubstAll").
+Where the body must be sorted for the variable 0 too, the proof gets it from
+the kinding premise of the binder (for example by inversion of 'KExists').
 -}
 module DHCore.Dep.Logical.SortedComb (
     SortedIn,
