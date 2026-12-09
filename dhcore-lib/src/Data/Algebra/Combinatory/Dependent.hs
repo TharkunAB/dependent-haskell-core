@@ -118,6 +118,9 @@ We expect these to move upstream:
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
+  * @Data.Realizability.SystemT.Dependent@: realizability of System T types
+    over the combinator term model, with the fundamental theorem and the
+    compiled lambda bridge. Upstream it sits next to this module.
   * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
     @Is2@). It can also go to dependent-base.
   * Integers as differences (@Data.Transformer.Number.Dependent@): they may
@@ -131,7 +134,8 @@ System T compiler (@DHCore.Dep.Hilbert.SystemTCompile@), the System T type
 descriptors and the runtime adequacy relation of
 @DHCore.Dep.Hilbert.SystemTCompileCore@ are of this kind. The kernel
 modules that held moved definitions are shims that re-export the library
-modules. The one remaining split is @DHCore.Dep.Comb.Realizability@.
+modules. @DHCore.Dep.Comb.Realizability@ keeps the compiled realizers
+('CompiledRealizer') of the System T compiler.
 -}
 
 {- Note [Combinatory algebra up to an equivalence]
