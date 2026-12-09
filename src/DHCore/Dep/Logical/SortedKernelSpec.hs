@@ -4,74 +4,64 @@
 
 {- Note [The KernelSorted record]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'KernelSorted' states that typed kernel syntax is sorted. See Note
-[Sortedness of typed syntax] in "DHCore.Dep.Logical.SortedComb". It has one
-field for each kernel judgment that the logical judgments use as a premise or
-embed into:
+'KernelSorted' states that the subject of a typed kernel judgment is sorted.
+See Note [Sortedness of typed syntax] in "DHCore.Dep.Logical.SortedComb". It
+has one field for each judgment that the logical judgments embed into:
 
-* 'HasKind': the type and the kind are sorted in the context.
-* 'HasType': the expression and its type are sorted in the context.
-* 'CoHas': the coercion and the two types are sorted in the context.
-* 'RCoHas': the same for a representational coercion.
+* 'HasKind': the type is sorted in the context.
+* 'HasType': the expression is sorted in the context.
 * 'WfKind': the kind is sorted in the context.
 
-The record is a hypothesis until the kernel folds exist (13b-4b, slice 3). The
-logical results in "DHCore.Dep.Logical.SortedLogical" take it as an argument.
-The kernel folds will build it, and no logical result will change.
+The fold in "DHCore.Dep.Logical.SortedKernel" proves these fields from
+'SortedHyp'. The logical results in "DHCore.Dep.Logical.SortedLogical" take
+'KernelSorted' as an argument, so they do not depend on the fold.
 
-The sortedness is the sort condition of Pico: a variable occurs at the sort of
-its entry. A caller that needs the identity law of the list action
-("DHCore.Dep.Logical.SortedIdKernel") takes these results.
+Note [The SortedHyp record]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'SortedHyp' is the hypothesis of the fold. It is not a new restriction. It
+states two known gaps of the kernel.
+
+1. Coercions ('coHas', 'rcoHas', 'kcoHas'). The rule 'CStep' types the target
+   of a reduction step. It does not type the source. The rule 'CCall' does
+   not type the head function. So a coercion that the rules accept can
+   contain a variable at the wrong sort. This is the known gap of
+   proposition regularity (Pico, Lemma C.44; the NOTES table has "missing,
+   tracked in 11c"). PLAN 11c adds the kinding premises that close it:
+   "Co_Step (CStep types its redex at one kind)" and "Co_AppRel (CCall)".
+   When 11c lands, the coercion folds become theorems. Then 'SortedHyp'
+   loses these three fields.
+
+2. Result types ('typeOf'). The rules 'TyUnpack' and 'TyUnpackPack' mention
+   the result type @r@ in the subject. A premise types @r@ only through the
+   body, in the form @shiftTy Zero (shiftTy Zero r)@. The sortedness of
+   result types is the next step of slice 3 of 13b-4b. Then 'typeOf' becomes
+   a theorem, proved in the same fold.
 -}
 module DHCore.Dep.Logical.SortedKernelSpec (
-    KindSorted (..),
-    TypeSorted (..),
-    CoSorted (..),
-    RCoSorted (..),
-    WfKindSorted (..),
+    SortedHyp (..),
     KernelSorted (..),
 ) where
 
 import DHCore.Dep.Logical.SortedComb (SortedIn)
+import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Syntax.Desc (toDescCo, toDescE, toDescK, toDescRCo, toDescTy)
-import DHCore.Dep.Typing (
-    CoHas,
-    Entry,
-    HasKind,
-    HasType,
-    RCoHas,
-    WfKind,
- )
-import Data.Kind (Type)
+import DHCore.Dep.Syntax.Desc (toDescCo, toDescE, toDescK, toDescKCo, toDescRCo, toDescTy)
+import DHCore.Dep.Typing (CoHas, Entry, HasKind, HasType, KCoHas, RCoHas, WfKind)
 import GHC.List (List)
 
--- | The type and the kind of a kinding judgment are sorted.
-type KindSorted :: List Entry -> Ty -> Kind -> Type
-data KindSorted g t k = KindSorted (SortedIn g (toDescTy t)) (SortedIn g (toDescK k))
+-- | The hypotheses of the fold. See Note [The SortedHyp record].
+data SortedHyp where
+    SortedHyp ::
+        (forall sig g co t1 t2. CoHas sig g co t1 t2 -> SortedIn g (toDescCo co)) ->
+        (forall sig g r t1 t2. RCoHas sig g r t1 t2 -> SortedIn g (toDescRCo r)) ->
+        (forall sig g kco k1 k2. KCoHas sig g kco k1 k2 -> SortedIn g (toDescKCo kco)) ->
+        (forall sig g e a. HasType sig g e a -> SortedIn g (toDescTy a)) ->
+        SortedHyp
 
--- | The expression and the type of a typing judgment are sorted.
-type TypeSorted :: List Entry -> Expr -> Ty -> Type
-data TypeSorted g e a = TypeSorted (SortedIn g (toDescE e)) (SortedIn g (toDescTy a))
-
--- | The coercion and the two types of a coercion judgment are sorted.
-type CoSorted :: List Entry -> Co -> Ty -> Ty -> Type
-data CoSorted g co t1 t2 = CoSorted (SortedIn g (toDescCo co)) (SortedIn g (toDescTy t1)) (SortedIn g (toDescTy t2))
-
--- | The representational coercion and the two types are sorted.
-type RCoSorted :: List Entry -> RCo -> Ty -> Ty -> Type
-data RCoSorted g r t1 t2 = RCoSorted (SortedIn g (toDescRCo r)) (SortedIn g (toDescTy t1)) (SortedIn g (toDescTy t2))
-
--- | The kind of a well-formed kind is sorted.
-type WfKindSorted :: List Entry -> Kind -> Type
-data WfKindSorted g k = WfKindSorted (SortedIn g (toDescK k))
-
--- | Typed kernel syntax is sorted. See Note [The KernelSorted record].
+-- | Typed kernel subjects are sorted. See Note [The KernelSorted record].
 data KernelSorted where
     KernelSorted ::
-        (forall sig g t k. HasKind sig g t k -> KindSorted g t k) ->
-        (forall sig g e a. HasType sig g e a -> TypeSorted g e a) ->
-        (forall sig g co t1 t2. CoHas sig g co t1 t2 -> CoSorted g co t1 t2) ->
-        (forall sig g r t1 t2. RCoHas sig g r t1 t2 -> RCoSorted g r t1 t2) ->
-        (forall sig g k. WfKind sig g k -> WfKindSorted g k) ->
+        (forall k. foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> HasKind sig g t k -> SortedIn g (toDescTy t)) ->
+        (forall a. foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> SortedIn g (toDescE e)) ->
+        (foreach (sig :: Sig) (g :: List Entry) (k :: Kind) -> WfKind sig g k -> SortedIn g (toDescK k)) ->
         KernelSorted
