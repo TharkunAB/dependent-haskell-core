@@ -20,8 +20,10 @@ library
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
     Data.Algebra.Combinatory.Term.Dependent
+    Data.Combinator.Bracket.Dependent
     Data.Combinator.Confluence.Dependent
     Data.Combinator.Dependent
+    Data.Combinator.Elimination.Dependent
     Data.Combinator.Nontrivial.Dependent
     Data.Lambda.Dependent
     Data.Lambda.Substitution.Dependent

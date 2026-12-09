@@ -66,6 +66,10 @@ We expect these to move upstream:
     (S, K, I, B, C, Y, iota), bracket abstraction, Takahashi confluence
     and the proof that K and S are not convertible. Upstream they get a
     @Data.Combinator@ subtree of their own.
+  * @Data.Combinator.Elimination.Dependent@ and
+    @Data.Combinator.Bracket.Dependent@: the elimination of combinators
+    down to a basis (S, K), and the correctness of bracket abstraction.
+    Upstream they join the @Data.Combinator@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
