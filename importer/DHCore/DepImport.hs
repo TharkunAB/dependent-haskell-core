@@ -4634,7 +4634,10 @@ term lambda @L@, closed over the captures:
     'ETLam' for each binder of a 'Type'-returning kind, then the right side
     of the equation as a term. It translates the right side in the
     environment of the use site, because the right side names functions
-    such as @plus@ through that environment.
+    such as @plus@ through that environment. A named binder of an index
+    kind that no later kind mentions is also an 'ELam'. The same walk gives
+    the kernel type of @L@: 'TArr' for each 'ELam' and 'TAll' for each
+    'ETLam'.
   * An occurrence @F t1 .. tj@, for any @j@ up to the arity, is the
     reflected application of @L@ to the translated arguments ('lambdaApp').
   * The equation is a reduction. 'trReducingAxiom' joins @L t1 .. tk@ and
@@ -4671,38 +4674,54 @@ outside the subset:
 lambdaEquation :: TyCon -> Maybe (M CoAxBranch)
 lambdaEquation tc = either (\why -> failM (why ++ ": " ++ pp tc)) pure <$> Fam.lambdaBranch tc
 
--- | The head of a type lambda and its kernel type. See Note [Type-level lambdas].
+{- | The head of a type lambda and its kernel type. The walk over the binders
+of the family builds both. The term binds every binder. The type binds only
+the binders of 'TAll', because 'TArr' binds no variable in 'Ty'. See
+Note [Type-level lambdas].
+-}
 lambdaHead :: [Bnd] -> TyCon -> CoAxBranch -> M (Expr, Ty)
-lambdaHead env tc b = do
-    body <- go env (tyConKind tc) (coAxBranchTyVars b)
-    lamTy <- trTy env (tyConKind tc)
-    pure (body, lamTy)
+lambdaHead env tc b = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders tc]
   where
-    go env' k vs
-        | Just k' <- coreView k = go env' k' vs
-    go env' k [] = do
+    go envE envT k vs
+        | Just k' <- coreView k = go envE envT k' vs
+    go _ envT k [] = do
         when (isTypeRetGhcKind k) $ failM ("type lambda with a Type codomain: " ++ pp tc)
-        tyExpr env' (coAxBranchRHS b)
-    go env' (R.FunTy af m mult _ res) (v : vs)
+        body <- tyExpr (reverse (map BVar (coAxBranchTyVars b)) ++ env) (coAxBranchRHS b)
+        (,) body <$> trTy envT k
+    go envE envT (R.FunTy af m mult _ res) (v : vs)
         | af == R.FTF_T_T || af == R.FTF_Logical = do
-            unmatchable env' m
             unless (isManyTy mult) $ failM ("linear type lambda arrow: " ++ pp tc)
-            dom <- trKind env' (tyVarKind v)
-            case dom of
-                KTy a -> ELam (trTermMode (Var.funTyTermMode af)) TMultMany a <$> go (BVar v : env') res vs
-                _ -> failM ("type lambda binder of a non-index kind: " ++ pp tc)
-    go env' (R.ForAllTy m (Bndr _ fl) res) (v : vs)
+            indexBinder (trTermMode (Var.funTyTermMode af)) m envE envT v res vs
+    go envE envT (R.ForAllTy m (Bndr _ fl) res) (v : vs)
         | not (isCoVar v) = do
-            unmatchable env' m
-            dom <- trKind env' (tyVarKind v)
+            let tm = trTermMode (Var.forAllTermMode fl)
+            dom <- trKind envE (tyVarKind v)
             case dom of
-                KTy _ -> failM ("type lambda with a dependent index binder: " ++ pp tc)
+                KTy _
+                    | v `elemVarSet` tyCoVarsOfType res -> failM ("type lambda with a dependent index binder: " ++ pp tc)
+                    | otherwise -> indexBinder tm m envE envT v res vs
                 KUnboxed _ -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
-                _ -> ETLam (trTermMode (Var.forAllTermMode fl)) dom <$> go (BVar v : env') res vs
-    go _ _ _ = failM ("unsupported type lambda kind: " ++ pp tc)
+                _ -> do
+                    flag <- unmatchable envE m
+                    domT <- trKind envT (tyVarKind v)
+                    (e, t) <- go (BVar v : envE) (BVar v : envT) res vs
+                    pure (ETLam tm dom e, TAll tm flag domT t)
+    go _ _ _ _ = failM ("unsupported type lambda kind: " ++ pp tc)
+    -- A binder of an index kind that no later kind mentions: 'ELam' and 'TArr'.
+    indexBinder tm m envE envT v res vs = do
+        flag <- unmatchable envE m
+        dom <- trKind envE (tyVarKind v)
+        a <- case dom of
+            KTy a -> pure a
+            _ -> failM ("type lambda binder of a non-index kind: " ++ pp tc)
+        aT <- trLiftedTy envT (tyVarKind v)
+        mult <- trMultTy envT manyDataConTy
+        (e, t) <- go (BVar v : envE) envT res vs
+        pure (ELam tm TMultMany a e, TArr tm flag mult aT t)
     unmatchable env' m = do
         flag <- trMatchFlag env' m
         unless (flag == unmatchableTy) $ failM ("matchable type lambda arrow: " ++ pp tc)
+        pure flag
 
 -- | A type lambda applied to some of its arguments. See Note [Type-level lambdas].
 lambdaApp :: [Bnd] -> TyCon -> CoAxBranch -> [R.Type] -> M Expr
