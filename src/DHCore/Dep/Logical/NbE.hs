@@ -99,6 +99,13 @@ module DHCore.Dep.Logical.NbE (
     CastStack (..),
     wrapCS (..),
     DummyK,
+    closeEAtApp (..),
+    closeEAtCase (..),
+    closeEAtLam (..),
+    closeEAtShift (..),
+    closeEAtVarZero (..),
+    closeEsAtCons (..),
+    closeEsAtNil (..),
 
     -- * Regularity
     logicalRegularity0 (..),
