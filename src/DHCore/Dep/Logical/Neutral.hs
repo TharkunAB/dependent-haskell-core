@@ -27,6 +27,8 @@ module DHCore.Dep.Logical.Neutral (
     -- * Neutral reducts with cast layers
     NeVal (..),
     NeReach (..),
+    prependNeReach,
+    prependWhnf,
     neVal (..),
     expandNeVal,
     forceNeVal (..),
@@ -112,6 +114,11 @@ type Whnf :: Sig -> List Entry -> Expr -> Type
 data Whnf sig g e where
     WhnfVal :: foreach (v :: Expr) -> StepsTo sig g e v -> Value sig g v -> Whnf sig g e
     WhnfNe :: foreach (n :: Expr) -> StepsTo sig g e n -> Ne sig g n -> Whnf sig g e
+
+-- | Prepend reduction steps to a 'Whnf'.
+prependWhnf :: StepsTo sig g e1 e2 -> Whnf sig g e2 -> Whnf sig g e1
+prependWhnf s (WhnfVal v st val) = WhnfVal v (stepsTrans s st) val
+prependWhnf s (WhnfNe n st ne) = WhnfNe n (stepsTrans s st) ne
 
 -- | Ready fields are not stuck.
 readyNotStuck :: FieldsReady ELit ord es -> FieldsStuck sig g ord es -> Void

@@ -14,6 +14,7 @@ all small weakenings. See Note [Weakenings as one type] in
 module DepKripke (kripkeTests) where
 
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
+import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, red0Whnf)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
@@ -127,6 +128,11 @@ testOpenMono :: Bool
 testOpenMono = case (monoMuData, monoRed0, monoRed1) of
     (_, _, _) -> True
 
+-- | The proofs are in the types, so the test only references them.
+testOpenElim :: Bool
+testOpenElim = case (elimRedArr, elimRedBox, forceMuData, red0Whnf) of
+    (_, _, _, _) -> True
+
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
 kripkeTests =
@@ -140,4 +146,5 @@ kripkeTests =
     , ("WkStep: reduction, values and kernel typing weaken along WkOk", testWkStep)
     , ("Open.Relation: the open relation, its cast closure and the InterpPos conversions", testOpenRelation)
     , ("Open.Mono: the open relation is monotone along a World", testOpenMono)
+    , ("Open.Elim: cast closure, forcing and the Level-0 eliminators at a context", testOpenElim)
     ]
