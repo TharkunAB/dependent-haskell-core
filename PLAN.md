@@ -2590,10 +2590,12 @@ under the fork's totality checker. When the fork gets that mechanism,
 or dependent-math gets a positive interface, 14c moves onto it. Each
 new module says so in a Note. A slice object is a retained (domain,
 arrow) pair behind an `Inspect` of a variable, and the commuting
-triangle is a relation parameter. Laws use the bare `MorEq` family. The
-slice composite at `NatLECat` also waits for a compiler fix: two matched
-arguments whose types share an index lose the reduction table
-(`repros/RetainedIndexCtorNoTable.hs`).
+triangle is a relation parameter. Laws use the bare `MorEq` family. At
+`NatLECat`, a local closed family stands in for the composition
+`compNatLE`, which does not reduce in types: two matched arguments whose
+types share an index lose the reduction table
+(`repros/RetainedIndexCtorNoTable.hs`). With the stand-in, the composite
+and `Σ_f ⊣ f*` are total. The switch to `compNatLE` waits for the fix.
 
 Probe results that led to the decision. Each function must be
 total under the fork's totality checker, so each datatype that a
