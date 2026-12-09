@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
-{-# OPTIONS_GHC -O0 #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+{-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 
 {- | Decompile the weights of a one-layer transformer into a vector term,
 and prove that the term has the same meaning as the forward pass.
@@ -239,14 +239,7 @@ exact for its table at every token list of length at most the number of
 position rows. See Note [Token classes].
 -}
 decompileExact :: Model -> List Table -> Maybe SOpV
-decompileExact (MkModel _ _ [] _) _ = Nothing
-decompileExact (MkModel te pe [MkLayer hs [] []] ro) tbls =
-    exactResult
-        (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls)
-        (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls)
-decompileExact (MkModel _ _ [MkLayer _ [] (_ : _)] _) _ = Nothing
-decompileExact (MkModel _ _ [MkLayer _ (_ : _) _] _) _ = Nothing
-decompileExact (MkModel _ _ (_ : _ : _) _) _ = Nothing
+decompileExact m tbls = exactResult (exactPasses m tbls) (exactTerm m tbls)
 
 -- | A kept term means the check passed.
 exactResultTrue :: foreach (b :: Bool) -> foreach (x :: SOpV) -> foreach (t :: SOpV) -> exactResult b x :~: Just t -> b :~: True
