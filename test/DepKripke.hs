@@ -25,6 +25,7 @@ import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundM
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, freshInstLower, fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO, redAtExpandO, redAtToRed1O)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
 import DHCore.Dep.Logical.Open.Fundamental (fundAltsO, fundAltsRO, fundLitsO, fundSlotsO, fundamentalO, logicalWhnf, logicalWhnfClosed)
+import DHCore.Dep.Logical.Open.Inhabited (Inh (..), inh)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
@@ -36,7 +37,9 @@ import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEnt
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
 import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
-import DHCore.Dep.Syntax (Ty (..))
+import DHCore.Dep.Prim (PrimTy (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Syntax (Kind (..), Ty (..), tConApp)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -178,6 +181,47 @@ testOpenCanonical :: Bool
 testOpenCanonical = case (neClosed, fieldsStuckClosed, red0ConAppClosed, logicalCanonicalDataO) of
     (_, _, _, _) -> True
 
+-- | The answer of 'inh': 0 for Yes, 2 for Unknown.
+inhTag :: Inh sig t -> Int
+inhTag (InhYes _ _) = 0
+inhTag InhUnknown = 2
+
+{- | 'inh' at a signature with Void (0), Nat (1), @data Bad = MkBad Bad@ (2),
+@data Box a = MkBox a@ (3), a type whose only constructor has an equality
+slot (4), and a type with a nullary constructor and a constructor with an
+equality slot (5).
+-}
+inhTags :: foreach (sig :: Sig) -> List Int
+inhTags sig =
+    [ inhTag (inh sig (TCon (Succ Zero)))
+    , inhTag (inh sig (tConApp (Succ (Succ (Succ Zero))) [tConApp (Succ (Succ (Succ Zero))) [tConApp (Succ (Succ (Succ Zero))) [TCon (Succ Zero)]]]))
+    , inhTag (inh sig (TPrim PInt))
+    , inhTag (inh sig (TCon (Succ (Succ (Succ (Succ Zero))))))
+    , inhTag (inh sig (TCon Zero))
+    , inhTag (inh sig (TCon (Succ (Succ Zero))))
+    , inhTag (inh sig (tConApp (Succ (Succ (Succ Zero))) [TCon Zero]))
+    , inhTag (inh sig (TCon (Succ (Succ (Succ (Succ (Succ Zero)))))))
+    , inhTag (inh sig (tConApp (Succ (Succ (Succ Zero))) [TCon (Succ (Succ (Succ (Succ (Succ Zero)))))]))
+    , inhTag (inh sig (TPrim PChar))
+    ]
+
+{- | Yes: Nat, @Box (Box (Box Nat))@ and Int#. Unknown: the equality type,
+Void, Bad, @Box Void@, the type with an equality slot in one constructor,
+@Box@ of that type, and Char#. See Note [Closed inhabitation] in
+"DHCore.Dep.Logical.Open.Inhabited".
+-}
+testInh :: Bool
+testInh =
+    inhTags
+        [ MkDecl [] []
+        , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (Succ Zero))]]
+        , MkDecl [] [MkCon [SField TMultMany (TCon (Succ (Succ Zero)))]]
+        , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
+        , MkDecl [] [MkCon [SEq (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        , MkDecl [] [MkCon [], MkCon [SEq (MkEqn (TCon (Succ Zero)) (TCon Zero))]]
+        ]
+        == [0, 0, 0, 2, 2, 2, 2, 2, 2, 2]
+
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
@@ -241,6 +285,7 @@ kripkeTests =
     , ("Open.Fundamental: the dispatcher of the open fundamental theorem", testOpenFundamental)
     , ("Open.Fundamental, Open.WhnfSorted: weak head normalization at a context, at the empty context, and from sortedness", testOpenWhnf)
     , ("Open.Canonical: closed canonicity of datatypes from the open fundamental theorem", testOpenCanonical)
+    , ("Open.Inhabited: inh gives Yes with a witness on Nat, Box (Box (Box Nat)) and Int#, and Unknown outside the hereditary universe or without an inhabitant", testInh)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
