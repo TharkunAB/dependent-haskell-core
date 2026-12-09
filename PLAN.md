@@ -1557,7 +1557,8 @@ Order:
     propositions). `SortedHyp` states the sortedness of raw coercion
     syntax, and a premise is needed only where a raw subterm has no kinding
     evidence. The items below are not needed for `SortedHyp`. The funext
-    paper model decides, when it resumes, whether its proof needs them:
+    paper model (v2.4) finds that its consistency proof does not use
+    C.44, so they are not funext dependencies either:
     - `CFieldR` (`RolesSig`): the field-type kinding through `Project` and
       the prefix; est. 8 or more builds. The raw syntax has no unkinded
       subterm that `SortedHyp` reads, but its fold needs a fold over
@@ -3173,8 +3174,18 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    `LTyFixNat` derivation, with one negative control through the same
    path. Step 4b: the retained forms (`ELamR` for `x`, `ECaseR`, an
    `ECoLam` at the head of each alternative, `ELamR` for `pred`, the
-   dependent result type); a read-only plan comes first, because it may
-   need new closed and open lemmas.
+   dependent result type). The plan for 4b (2026-12-09, not yet
+   approved): a new constructor `LTyFixNatR`, not a generalization of
+   `LTyFixNat`, because the premise contexts differ (retained binders, a
+   coercion binder per alternative, a substituted type for `ih`); a
+   syntax `natFixR` with its commutation lemmas; a new closed lemma (a
+   direct step chain for the `S` alternative, as in `fixNatRedN`) and
+   a new open lemma; about 8 to 12 builds for the closed half, and the
+   open half needs its own estimate. The fixture is `plusZero` in
+   `importer/examples/DepDepFunCo.hs`. The -O0 Core that the importer
+   reads has no `let` of the recursive call; that `let` is in the
+   desugared Core only. The module-entry rule and the shared-definition
+   route move to a step 4c.
    - The kernel computes binder modes itself. The fork marks the field
      at the recursive call as programmatic.
    - Add a rule for module entries.
@@ -3213,10 +3224,28 @@ the kernel's own proofs.
 1. D1, steps 1 to 4 (recursion in the logical fragment).
 2. 11c, the thesis premises of the coercion rules: the semantic proof
    reads the typing premises of each coercion.
-3. 13b-5, erasure soundness: the model needs that kernel steps and
-   parallel reduction on erasures agree on reaching a constructor.
+3. 13b-5, erasure soundness (done 2026-12-09). The paper model (v2.4)
+   finds that 13b-5 uses consistency rather than feeds it, so it is not
+   a dependency of the consistency proof.
 4. The paper model: the lemmas MA (mode agreement), (K) and L0
-   (reduction keeps logical typing).
+   (reduction keeps logical typing). Status (v2.4, 2026-12-09, local
+   note): MA is a candidate in two halves. Its kernel premise for a case
+   field is "finite" (a field of a finite value at a closed structural
+   type), as in the fork's Lint, not "logical binder". Open QUESTION:
+   the induction hypothesis `ih` is finite only when the fixed point
+   passes R1 and `x` is `ModeL`. The earlier answer "`ih` is `ModeL`"
+   is unsound when `x` is `ModeP` (the shape of `plus`), by a
+   counterexample on paper (`s = idL ih`, applied to a non-finite
+   argument). This concerns the funext overlay, not the landed D1 rule,
+   whose model quantifies over reducible (finite) arguments only. The
+   consistency proof does not use coercion regularity (C.44), so the
+   remainder of 11c is not a funext dependency. Size of item 5 on paper
+   (guessed): syntax 3 to 5 builds; the coercion and `NoFunExt` 5 to 8;
+   the overlay 10 to 15; the model definitions 6 to 10; the semantic
+   typing 15 to 25; L0 and MA 10 to 15; consistency 4 to 6. Open
+   QUESTION Q2: how to encode the logical equality at a datatype as a
+   greatest fixed point; the note recommends depth-indexed
+   approximants.
 5. The kernel: the funext coercion form (a syntax change, at a batch
    boundary), the overlay above `CoHas` and `HasKind`, the `NoFunExt`
    premise on the open lemmas, and the semantic consistency proof.
