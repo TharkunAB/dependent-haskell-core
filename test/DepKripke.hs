@@ -13,11 +13,11 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
-import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Check (Checked (..), checkClosed, wfSig)
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..))
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
 import DHCore.Dep.Logical.NbE (SubList (..), logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
@@ -31,7 +31,7 @@ import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, sem
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundData (evalSlotsO, fundCaseO, fundCaseRO, fundConO, logicalKArgsSubstList)
-import DHCore.Dep.Logical.Open.FundErase (NoResult (..), fundE, peIs)
+import DHCore.Dep.Logical.Open.FundErase (NoResult (..), fundE, fundE1, peIs)
 import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), FundE1 (..), RelSub (..), elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
 import DHCore.Dep.Logical.Open.FundEraseL1 (
     elimRelE1All,
@@ -69,7 +69,7 @@ import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen, skel0)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKind (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKind (..), LogicalRuntimeType (..))
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
@@ -78,7 +78,7 @@ import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), RoleTable, Sig, Slot (..))
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
-import DHCore.Dep.Typing (Entry (..), LookupEntry (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KTm), HasType (TyMatch), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -522,6 +522,70 @@ testFundErase =
             && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (PECaseProof [TagTm] (PECon PENil) (PECon PENil)))
             && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []]) (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (EVar Zero)]) (PECaseProof [TagTm] (PECon (PECons (PECon PENil) PENil)) (PELam PEVar)))
 
+-- | The kinding of @forall a. a -> a@ at Level 1.
+kIdAll :: LogicalKind sig g L1 (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) KType
+kIdAll = LKAllType (KTm TyMatch Refl) (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+
+-- | The polymorphic identity @/\\a. \\x. x@ at Level 1.
+dIdAll :: LogicalHasType sig g L1 (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+dIdAll =
+    LTyTLamType
+        (LK0To1 (LKArr (KTm TyMatch Refl) KMultMany (LKVarT EHere) (LKVarT EHere)))
+        (LTyLam KMultMany (LKVarT EHere) (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere))))) (FreshTyFlag Zero (TVar (Succ Zero)) Refl))
+
+-- | @let i = /\\a. \\x. x in i \@Multiplicity Many@: a Level 1 bound term and a Level 1 body.
+dLetIdApp :: LogicalHasType sig [] L1 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity
+dLetIdApp =
+    LTyLet
+        KMultMany
+        kIdAll
+        dIdAll
+        (LTyApp (LTyTAppType (LTyVar EHere (LLiftedResult kIdAll)) LKMultiplicity) LTyMultMany)
+        (FreshTyFlag Zero TMultiplicity Refl)
+        LetIndexMany
+
+-- | @let i = /\\a. \\x. x in Many@: a Level 1 bound term and a Level 0 body.
+dLetIdDead :: LogicalHasType sig [] L0 (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity
+dLetIdDead = LTyLet KMultMany kIdAll dIdAll LTyMultMany (FreshTyFlag Zero TMultiplicity Refl) LetIndexMany
+
+{- | Run 'fundE' on a closed term with a given derivation at Level 0 and
+the given erasure. The results are those of 'fundEraseRun'.
+-}
+fundERun0 :: foreach (sig :: Sig) (e :: Expr) (a :: Ty) -> LogicalHasType sig [] L0 e a -> ProofErased sig e r -> Maybe (Maybe NoResult)
+fundERun0 sig e a dl pe = case wfSig sig of
+    Nothing -> Nothing
+    Just ws -> case checkLogicalSig sig of
+        Nothing -> Nothing
+        Just ls -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr -> case peIs e pe of
+                Is r -> case fundE sig rt ws ls lr [] e a r dl pe of
+                    Left nr -> Just (Just nr)
+                    Right (FundE f) -> f SLNil [] RSubNil `seq` Just Nothing
+
+-- | 'fundERun0' at Level 1, with 'fundE1'.
+fundERun1 :: foreach (sig :: Sig) (e :: Expr) (a :: Ty) -> LogicalHasType sig [] L1 e a -> ProofErased sig e r -> Maybe (Maybe NoResult)
+fundERun1 sig e a dl pe = case wfSig sig of
+    Nothing -> Nothing
+    Just ws -> case checkLogicalSig sig of
+        Nothing -> Nothing
+        Just ls -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr -> case peIs e pe of
+                Is r -> case fundE1 sig rt ws ls lr [] e a r dl pe of
+                    Left nr -> Just (Just nr)
+                    Right (FundE1 f) -> f SLNil [] RSubNil `seq` Just Nothing
+
+{- | A 'let' with a bound term at Level 1 gives a result: 'fundE1' on
+'dLetIdApp' and 'fundE' on 'dLetIdDead'. The derivations are written by
+hand, because the recognizer gives Level 0 derivations only.
+-}
+testFundEraseLet1 :: Bool
+testFundEraseLet1 =
+    let result x = case x of
+            Just Nothing -> True
+            _ -> False
+     in result (fundERun1 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) (EApp (ETApp (EVar Zero) TMultiplicity) EMultMany)) TMultiplicity dLetIdApp (PELet (PETLam (PELam PEVar)) (PEApp (PETApp PEVar) PEMultMany)))
+            && result (fundERun0 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity dLetIdDead (PELet (PETLam (PELam PEVar)) PEMultMany))
+
 {- | Check a closed term, recognize its logical derivation, and observe it
 with 'eraseSoundB' at the erasure that the function gives. 'Nothing' if
 the check or the recognition fails; @Just Nothing@ if the type is not
@@ -646,6 +710,7 @@ kripkeTests =
     , ("Open.FundEraseTerm: the binary fundamental lemma for the leaves, the term, type and coercion abstractions, their eliminators and the casts", testFundEraseTerm)
     , ("Open.FundEraseL1: the binary fundamental lemma at Level 1 for the variable, the embedding of Level 0, the term, type and coercion abstractions and their eliminators; the polymorphic identity at the empty substitution", testFundEraseL1)
     , ("Open.FundErase: the binary fundamental lemma before substitution, at the empty substitution: an ordinary erasure gives a result; a Pass C1 erasure gives a result at the right slot order and C1Mismatch at a wrong slot order or for a constructor with a field", testFundErase)
+    , ("Open.FundErase: a let with a bound term at Level 1 gives a result, with a Level 1 body (fundE1) and with a Level 0 body (fundE); hand-built derivations", testFundEraseLet1)
     , ("Open.EraseSound (eraseSoundB): erasure soundness with proof cases; the ordinary erasure gives the observations of eraseSoundFO; the Pass C1 erasure of a Unit case gives the same observation with no runtime step, and C1Mismatch at a wrong slot order", testEraseSoundB)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FixNat: the open fundamental theorem at a fixed point of recursor shape over a Peano datatype; the list action commutes with natFix; induction on the open semantic numeral has a neutral case", testOpenFixNat)

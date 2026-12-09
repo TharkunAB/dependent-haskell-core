@@ -169,8 +169,10 @@ the empty substitution. The runtime reduction comes from the relation
 runtime term is not 'eraseTerm' of the source term. The pipeline is fail-closed for
 each term: it applies the theorem to the output of the pass, uses the
 erased runtime term only for a positive result, and keeps the unerased
-term for each negative result: C1Mismatch, and (until step 13b-5b' covers
-Level 1) a 'let' whose bound term is at Level 1. A lemma that the pass
+term for the negative result (C1Mismatch). Since step 13b-5b', 'fundE'
+gives a result for a 'let' whose bound term is at Level 1 (Note [The
+binary fundamental lemma at Level 1] in
+"DHCore.Dep.Logical.Open.FundErase"). A lemma that the pass
 never gives C1Mismatch would remove that check; it is a later
 strengthening. This is the erasure of 'J'
 and 'K' in graded (Graded.Erasure.Extraction, lines

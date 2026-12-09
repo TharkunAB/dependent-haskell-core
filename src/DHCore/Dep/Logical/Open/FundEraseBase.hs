@@ -80,9 +80,10 @@ relates the two replacements of one entry:
 
 'RelPart' holds no kinding, because the closed relation has no worlds and
 the lemma does not weaken. 'RPTerm' holds 'RelE1', as 'SPTerm' holds
-'Red1O'. A binder at a Level 0 type ('LTyLam', the default arm of
-'LTyCaseLit', and 'LTyLet' at Level 0) wraps its 'RelE0' in 'RE1Base'
-with the Level 0 runtime type of the entry. 'LTyVar' at Level 0 projects
+'Red1O'. A binder at a Level 0 type ('LTyLam' and the default arm of
+'LTyCaseLit') wraps its 'RelE0' in 'RE1Base' with the Level 0 runtime
+type of the entry. 'LTyLet' binds the result of the bound term at its
+level: 'fund0To1E' adds the runtime type at Level 0. 'LTyVar' at Level 0 projects
 with 'relE1ToRelE0'. No logical term binds an 'ETypeR', so the lemma
 never makes 'RPTypeR'. 'RPTypeR' follows 'SPTypeR'.
 
