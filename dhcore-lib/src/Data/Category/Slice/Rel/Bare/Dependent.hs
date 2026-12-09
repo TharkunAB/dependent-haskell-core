@@ -22,7 +22,7 @@ module Data.Category.Slice.Rel.Bare.Dependent (
 ) where
 
 import Data.Category.Adjunction.Dependent (NatLECat (..))
-import Data.Category.Dependent (CompMor, MorEq, ThinEq (..))
+import Data.Category.Dependent (CompMor, IdMor, MorEq, ThinEq (..))
 import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatTri (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -39,17 +39,19 @@ type can mention @MorEq@ at a generic @hom@, and the functions stay
 total. Thus:
 
   * 'BareCatLaws' states the laws of a category with the bare families
-    @MorEq@ and @CompMor@: symmetry, transitivity, the congruence of
-    composition in its left argument, and associativity. It has no
-    superclass, so its dictionary has no method of @GenCat@.
+    @MorEq@, @IdMor@ and @CompMor@: symmetry, transitivity, the
+    congruence of composition in each argument, the identity laws and
+    associativity. It has no superclass, so its dictionary has no method
+    of @GenCat@.
   * 'bareTriComp' proves the triangle law for a composite from these
     laws: if @q . m1 = p@ and @r . m2 = q@, then @r . (m2 . m1) = p@.
   * At 'NatLECat', 'natTriMorEq' and 'morEqNatTri' convert between the
     relation 'NatTri' and @MorEq@ by 'MkThinEq' and 'MkNatTri'. No datatype
     and no @MkEqMor@ is necessary.
 
-Associativity takes its arrows as retained arguments, as @compAssoc@ of
-dependent-math does. The other laws take erased arguments.
+The identity laws and associativity take their arrows as retained
+arguments, as @idLeft@, @idRight@ and @compAssoc@ of dependent-math do.
+The other laws take erased arguments.
 -}
 
 {- | Laws of a category with the bare family @MorEq@.
@@ -74,6 +76,24 @@ class BareCatLaws (hom :: obj -> obj -> Type) where
         forall (a :: obj) (b :: obj) (c :: obj) (g1 :: hom b c) (g2 :: hom b c) (f :: hom a b).
         MorEq hom b c g1 g2 ->
         MorEq hom a c (CompMor hom a b c g1 f) (CompMor hom a b c g2 f)
+
+    -- | Congruence of composition in its right argument.
+    bareCongR ::
+        forall (a :: obj) (b :: obj) (c :: obj) (g :: hom b c) (f1 :: hom a b) (f2 :: hom a b).
+        MorEq hom a b f1 f2 ->
+        MorEq hom a c (CompMor hom a b c g f1) (CompMor hom a b c g f2)
+
+    -- | Left identity.
+    bareIdL ::
+        forall {a :: obj} {b :: obj}.
+        foreach (f :: hom a b) ->
+        MorEq hom a b (CompMor hom a b b (IdMor hom b) f) f
+
+    -- | Right identity.
+    bareIdR ::
+        forall {a :: obj} {b :: obj}.
+        foreach (f :: hom a b) ->
+        MorEq hom a b (CompMor hom a a b f (IdMor hom a)) f
 
     -- | Associativity.
     bareAssoc ::
@@ -131,6 +151,9 @@ instance BareCatLaws NatLECat where
     bareSym _ = MkThinEq
     bareTrans _ _ = MkThinEq
     bareCongL _ = MkThinEq
+    bareCongR _ = MkThinEq
+    bareIdL _ = MkThinEq
+    bareIdR _ = MkThinEq
     bareAssoc _ _ _ = MkThinEq
 
 -- | 'bareTriComp' at 'NatLECat'.

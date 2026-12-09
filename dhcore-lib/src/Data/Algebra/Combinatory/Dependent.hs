@@ -62,7 +62,8 @@ We expect these to move upstream:
     a combinatory algebra, and the compilation of @{S, K}@ to Iota as an
     applicative morphism.
   * @Data.Category.Slice.Rel.Dependent@ and its submodules (14c): slice
-    objects and morphisms with the triangle as a relation, the composite,
+    objects and morphisms with the triangle as a relation, the identity
+    and the composite, the identity and associativity laws on the arrows,
     slice functors and adjunctions, laws with the bare family @MorEq@,
     and the slices of @NatLECat@ with pullbacks, @f*@ and
     @Sigma_f -| f*@. They are a workaround for the positivity rule of the

@@ -27,6 +27,8 @@ library
     Data.Category.Slice.Rel.Composite.Dependent
     Data.Category.Slice.Rel.Dependent
     Data.Category.Slice.Rel.Functor.Dependent
+    Data.Category.Slice.Rel.Identity.Dependent
+    Data.Category.Slice.Rel.Laws.Dependent
     Data.Category.Slice.Rel.Nat.Adjunction.Dependent
     Data.Category.Slice.Rel.Nat.BaseChange.Dependent
     Data.Category.Slice.Rel.Nat.Composite.Dependent

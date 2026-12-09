@@ -15,6 +15,7 @@ See Note [Relations of the slices of naturals].
 module Data.Category.Slice.Rel.Nat.Graph.Dependent (
     NatTri (..),
     NatComp (..),
+    NatIdRel (..),
     PullRel (..),
     SigmaRel (..),
 ) where
@@ -40,6 +41,7 @@ the image at the type level:
   * 'NatComp': the composite of @g@ and @f@ is @'NatCompTy' g f@, the
     type-level composite of "Data.Category.Slice.Rel.Nat.Pullback.Dependent"
     (see Note [NatCompTy stands in for compNatLE] there).
+  * 'NatIdRel': the identity at @a@ is @'MkNatLECat' a a 'PreId'@.
   * 'PullRel': @f*@ maps the object @q : b -> x@ to the first projection
     of the pullback of @f : y -> x@ and @q@, that is
     @'MinLeftLE' y b : 'minNat' y b -> y@ (see Note [Pullbacks of
@@ -65,6 +67,11 @@ data NatComp g f h where
     MkNatComp ::
         forall (a :: Nat) (b :: Nat) (c :: Nat) (g :: NatLECat b c) (f :: NatLECat a b).
         NatComp g f (NatCompTy g f)
+
+-- | The identities of 'NatLECat'. See Note [Relations of the slices of naturals].
+type NatIdRel :: forall (a :: Nat). NatLECat a a -> Type
+data NatIdRel i where
+    MkNatIdRel :: forall (a :: Nat). NatIdRel (MkNatLECat a a PreId)
 
 -- | The graph of the object map of @f*@. See Note [Relations of the slices of naturals].
 type PullRel :: forall {y :: Nat} {x :: Nat}. NatLECat y x -> SObj NatLECat x -> SObj NatLECat y -> Type
