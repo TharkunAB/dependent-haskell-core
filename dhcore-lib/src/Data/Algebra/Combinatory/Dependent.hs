@@ -32,8 +32,9 @@ Rules:
   * Module names follow dependent-math (@Data.<Topic>.Dependent@), so a
     module can move upstream with no rename.
   * A definition about the syntax of the kernel stays in @src/DHCore@. An
-    instance of a library structure for the kernel (for example the
-    combinator term model) also stays there.
+    instance of a library structure for the kernel syntax (for example
+    on @Expr@) also stays there. The combinator term model is in the
+    library, because the combinator terms are.
 
 To move a module upstream: copy it into dependent-math with the same name,
 release dependent-math, raise the version bound in @dhcore-lib.cabal@, and
@@ -65,6 +66,9 @@ We expect these to move upstream:
     (S, K, I, B, C, Y, iota), bracket abstraction, Takahashi confluence
     and the proof that K and S are not convertible. Upstream they get a
     @Data.Combinator@ subtree of their own.
+  * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
+    combinatory algebra up to convertibility. Upstream it sits next to
+    this module.
   * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
     @Is2@). It can also go to dependent-base.
   * Integers as differences (@Data.Transformer.Number.Dependent@): they may

@@ -19,6 +19,7 @@ library
   exposed-modules:
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
+    Data.Algebra.Combinatory.Term.Dependent
     Data.Combinator.Confluence.Dependent
     Data.Combinator.Dependent
     Data.Combinator.Nontrivial.Dependent
