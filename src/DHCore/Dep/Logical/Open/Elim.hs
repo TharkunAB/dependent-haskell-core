@@ -28,6 +28,7 @@ module DHCore.Dep.Logical.Open.Elim (
 
     -- * Casts of constructors
     ConSlotsOkO (..),
+    algDeclVal,
     castConSlotsOk,
     castRConSlotsOk,
     castPushFieldsNom,
