@@ -123,6 +123,8 @@ check KripkeNonPositive "GHC-92841" KripkeNonPositive \
   -O0 -fno-code -ddump-totality -Wnon-positive-datatypes KripkeNonPositive.hs
 check KripkeHoDescentNotTracked "recursion does not decrease" . \
   -O0 -fno-code -ddump-totality KripkeHoDescentNotTracked.hs
+check ExistentialForeachMatchability "GHC-25897" . \
+  -fno-code ExistentialForeachMatchability.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
