@@ -38,6 +38,8 @@ module DHCore.Dep.Logical.SubstTyping (
     LogicalTermHit (..),
     LogicalSubHit (..),
     lshWk (..),
+    telUnder (..),
+    telLsh (..),
     logicalKindTo1 (..),
     logicalHasTypeTo1 (..),
     logicalLitBranchesTo1 (..),
@@ -65,6 +67,7 @@ import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsLen (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
@@ -124,6 +127,29 @@ lshWk ::
     LogicalSubHit sig g e0 h ->
     LogicalSubHit sig (b : g) (shiftE Zero e0) (shiftEntry Zero h)
 lshWk sig g e0 (LSH lth ltm) = LSH (lthWk sig g e0 lth) (ltmWk sig g e0 ltm)
+
+{- | Lift a substitution through the binders of a telescope. See Note [Syntax
+operations on recursor-shaped fixed points] in "DHCore.Dep.Logical.FixNat".
+-}
+telUnder ::
+    forall g h.
+    foreach (sig :: Sig) (c :: Nat) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (bs :: List LamB) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SubstAt sig (lamsLen c bs) (telCtx bs g) (telCtx (substLamBs c (cohEvidence k0 e0) bs) g') (telK bs k0) (telE bs e0) (telH bs h)
+telUnder _ _ _ _ _ [] sub = sub
+telUnder sig c g' k0 e0 (MkLamB _ _ a : bs) sub =
+    case shiftCohEvidence Zero k0 e0 of
+        Refl -> telUnder sig (Succ c) (ETerm (substTy c (cohEvidence k0 e0) a) : g') (shiftRArg Zero k0) (shiftE Zero e0) bs (under @(ETerm a) sig c g' sub)
+
+-- | Lift the logical hit of a substitution through the substituted binders of a telescope.
+telLsh ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (s :: Repl) (g :: List Entry) (e0 :: Expr) (bs :: List LamB) ->
+    LogicalSubHit sig g e0 h ->
+    LogicalSubHit sig (telCtx (substLamBs c s bs) g) (telE bs e0) (telH bs h)
+telLsh _ _ _ _ _ [] lsh = lsh
+telLsh sig c s g e0 (MkLamB _ _ a : bs) lsh =
+    telLsh sig (Succ c) (shiftRepl Zero s) (ETerm (substTy c s a) : g) (shiftE Zero e0) bs (lshWk @(ETerm (substTy c s a)) sig g e0 lsh)
 
 -- | The 'LogicalTypeHit' of a 'LogicalSubHit'.
 lshTy :: LogicalSubHit sig g e0 h -> LogicalTypeHit sig g e0 h

@@ -20,10 +20,35 @@ module DHCore.Dep.Logical.FixNatSyntax (
     lamsLen (..),
     natCaseN (..),
     natFixN (..),
+    substLamBs (..),
+    telLift (..),
+    arrsTy (..),
+    telCtx (..),
+    shiftCbs (..),
+    substCbs (..),
+    telK (..),
+    telE (..),
+    telH (..),
 ) where
 
 import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..))
-import DHCore.Dep.Syntax (Expr (..), TermMode, Ty (..), shiftE (..), shiftTy (..), substE (..), termRepl (..))
+import DHCore.Dep.Syntax (
+    Expr (..),
+    MatchFlag (..),
+    RArg,
+    Repl,
+    TermMode,
+    Ty (..),
+    shiftE (..),
+    shiftRArg (..),
+    shiftRepl (..),
+    shiftTy (..),
+    shiftTyN (..),
+    substE (..),
+    substTy (..),
+    termRepl (..),
+ )
+import DHCore.Dep.Typing (Entry (..), shiftEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
@@ -84,3 +109,56 @@ scrutinee binder and the case. The annotations of @bs@ do not mention
 natFixN :: Nat -> Ty -> TermMode -> Ty -> List LamB -> Ty -> Ty -> Expr -> TermMode -> Ty -> Ty -> Expr -> Expr
 natFixN d a tm mp bs q r z tm2 mp2 a2 s =
     EFix a (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)))
+
+{- | Substitute in a telescope: binder @j@ at cutoff @c + j@, with the
+replacement shifted once under each earlier binder.
+-}
+substLamBs :: Nat -> Repl -> List LamB -> List LamB
+substLamBs _ _ [] = []
+substLamBs c s (MkLamB tm mp a : bs) = MkLamB tm (substTy c s mp) (substTy c s a) : substLamBs (Succ c) (shiftRepl Zero s) bs
+
+{- | Lift a list of binder types of the outer scope under @k@ new binders:
+binder @j@ is shifted by @k + j@. See Note [Syntax operations on
+recursor-shaped fixed points] in "DHCore.Dep.Logical.FixNat".
+-}
+telLift :: Nat -> List LamB -> List LamB
+telLift _ [] = []
+telLift k (MkLamB tm mp a : bs) = MkLamB tm (shiftTyN k mp) (shiftTyN k a) : telLift (Succ k) bs
+
+-- | The non-dependent arrows over a list of binder types, ending in @r@.
+arrsTy :: List LamB -> Ty -> Ty
+arrsTy [] r = r
+arrsTy (MkLamB tm mp a : bs) r = TArr tm (TTm (EMatch Unmatchable)) mp a (arrsTy bs r)
+
+-- | Push the binders of a telescope onto a context. The first binder is the deepest entry.
+telCtx :: List LamB -> List Entry -> List Entry
+telCtx [] g = g
+telCtx (MkLamB _ _ a : bs) g = telCtx bs (ETerm a : g)
+
+-- | Shift each binder type of a list of outer-scope binder types at the same cutoff @c@.
+shiftCbs :: Nat -> List LamB -> List LamB
+shiftCbs _ [] = []
+shiftCbs c (MkLamB tm mp a : bs) = MkLamB tm (shiftTy c mp) (shiftTy c a) : shiftCbs c bs
+
+-- | Substitute in each binder type of a list of outer-scope binder types at the same cutoff @c@.
+substCbs :: Nat -> Repl -> List LamB -> List LamB
+substCbs _ _ [] = []
+substCbs c s (MkLamB tm mp a : bs) = MkLamB tm (substTy c s mp) (substTy c s a) : substCbs c s bs
+
+{- | The 'RArg' of a substitution under the binders of a telescope: one shift
+at zero for each binder. See Note [Syntax operations on recursor-shaped
+fixed points] in "DHCore.Dep.Logical.FixNat".
+-}
+telK :: List LamB -> RArg -> RArg
+telK [] k = k
+telK (_ : bs) k = telK bs (shiftRArg Zero k)
+
+-- | The expression of a substitution under the binders of a telescope.
+telE :: List LamB -> Expr -> Expr
+telE [] e = e
+telE (_ : bs) e = telE bs (shiftE Zero e)
+
+-- | The entry of a substitution under the binders of a telescope.
+telH :: List LamB -> Entry -> Entry
+telH [] h = h
+telH (_ : bs) h = telH bs (shiftEntry Zero h)

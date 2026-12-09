@@ -19,20 +19,22 @@ module DHCore.Dep.Logical.FixNatAct (
 
     -- * The leading lambdas
     actLamBs (..),
-    lamsLenSucc,
-    lamsLenMono,
     lamsLenAct,
     actLamsE,
 
     -- * The fixed point
     actNatCaseAt,
     actNatFixN,
+
+    -- * Closing
+    closeLamBsAct,
+    closeNatFixN,
 ) where
 
 import DHCore.Arith (LE (..), LTNat, leSuccR, shiftVarLt, thickLt)
-import DHCore.Dep.Logical.FixNat (LamB (..), lamsE (..), lamsLen (..), natCaseN (..), natFixN (..), shiftLamBs (..))
-import DHCore.Dep.Logical.NbE (SubList (..), shiftEN (..), shiftRArgN (..))
-import DHCore.Dep.Logical.SubAction (actEAt (..), actEShift, actReplAt (..), actReplAtCoh, actTyAt (..), actTyShift)
+import DHCore.Dep.Logical.FixNat (LamB (..), closeLamBs (..), lamsE (..), lamsLen (..), lamsLenMono, lamsLenSucc, natCaseN (..), natFixN (..), shiftLamBs (..))
+import DHCore.Dep.Logical.NbE (SubList (..), closeEAt (..), closeTAt (..), shiftEN (..), shiftRArgN (..))
+import DHCore.Dep.Logical.SubAction (actEAt (..), actEShift, actReplAt (..), actReplAtCoh, actTyAt (..), actTyShift, closeEAtEq, closeTAtEq)
 import DHCore.Dep.Logical.SubActionCompE (actESubst)
 import DHCore.Dep.Logical.SubActionCon (actEAtApp, actEAtCase, actEAtLam, actEAtVarZero, actEsAtCons, actEsAtNil)
 import DHCore.Dep.Logical.SubstCompose (actCoRefl, actRArgNom, actTyUnit)
@@ -104,16 +106,6 @@ actEAtVarLt n c (SLCons _ _ rest) x lt =
 actLamBs :: Nat -> Nat -> SubList -> List LamB -> List LamB
 actLamBs _ _ _ [] = []
 actLamBs n c sl (MkLamB tm mp a : bs) = MkLamB tm (actTyAt n c sl mp) (actTyAt n c sl a) : actLamBs n (Succ c) sl bs
-
--- | 'lamsLen' commutes with 'Succ'.
-lamsLenSucc :: foreach (m :: Nat) (bs :: List LamB) -> lamsLen (Succ m) bs :~: Succ (lamsLen m bs)
-lamsLenSucc _ [] = Refl
-lamsLenSucc m (_ : bs) = lamsLenSucc (Succ m) bs
-
--- | 'lamsLen' is monotone in its start.
-lamsLenMono :: foreach (m :: Nat) (p :: Nat) (bs :: List LamB) -> LE m p -> LE (lamsLen m bs) (lamsLen p bs)
-lamsLenMono _ _ [] le = le
-lamsLenMono m p (_ : bs) le = lamsLenMono (Succ m) (Succ p) bs (LESucc le)
 
 -- | 'actLamBs' keeps the length.
 lamsLenAct :: foreach (m :: Nat) (n :: Nat) (c :: Nat) (sl :: SubList) (bs :: List LamB) -> lamsLen m (actLamBs n c sl bs) :~: lamsLen m bs
@@ -193,3 +185,47 @@ actNatFixN n c sl d a tm mp bs q r z tm2 mp2 a2 s =
                         Refl -> case lamsLenAct Zero n (Succ c) sl bs of
                             Refl -> case actNatCaseAt n (lamsLen (Succ c) bs) sl (lamsLen Zero bs) q r z tm2 mp2 a2 s (leLamsLen c bs) of
                                 Refl -> Refl
+
+-- | 'closeLamBs' is the list action at depth zero.
+closeLamBsAct :: foreach (c :: Nat) (sl :: SubList) (bs :: List LamB) -> closeLamBs c sl bs :~: actLamBs Zero c sl bs
+closeLamBsAct _ _ [] = Refl
+closeLamBsAct c sl (MkLamB _ mp a : bs) =
+    case closeTAtEq c sl mp of
+        Refl -> case closeTAtEq c sl a of
+            Refl -> case closeLamBsAct (Succ c) sl bs of
+                Refl -> Refl
+
+{- | Closing commutes with 'natFixN': 'actNatFixN' at depth zero. See Note
+[Syntax operations on recursor-shaped fixed points] in
+"DHCore.Dep.Logical.FixNat".
+-}
+closeNatFixN ::
+    foreach (c :: Nat) (sl :: SubList) (d :: Nat) (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    closeEAt c sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
+        :~: natFixN
+                d
+                (closeTAt c sl a)
+                tm
+                (closeTAt (Succ c) sl mp)
+                (closeLamBs (Succ c) sl bs)
+                (closeTAt (lamsLen (Succ (Succ c)) bs) sl q)
+                (closeTAt (lamsLen (Succ (Succ c)) bs) sl r)
+                (closeEAt (lamsLen (Succ c) bs) sl z)
+                tm2
+                (closeTAt (lamsLen (Succ (Succ c)) bs) sl mp2)
+                (closeTAt (lamsLen (Succ (Succ c)) bs) sl a2)
+                (closeEAt (lamsLen (Succ (Succ (Succ c))) bs) sl s)
+closeNatFixN c sl d a tm mp bs q r z tm2 mp2 a2 s =
+    case closeEAtEq c sl (natFixN d a tm mp bs q r z tm2 mp2 a2 s) of
+        Refl -> case actNatFixN Zero c sl d a tm mp bs q r z tm2 mp2 a2 s of
+            Refl -> case closeTAtEq c sl a of
+                Refl -> case closeTAtEq (Succ c) sl mp of
+                    Refl -> case closeLamBsAct (Succ c) sl bs of
+                        Refl -> case closeTAtEq (lamsLen (Succ (Succ c)) bs) sl q of
+                            Refl -> case closeTAtEq (lamsLen (Succ (Succ c)) bs) sl r of
+                                Refl -> case closeEAtEq (lamsLen (Succ c) bs) sl z of
+                                    Refl -> case closeTAtEq (lamsLen (Succ (Succ c)) bs) sl mp2 of
+                                        Refl -> case closeTAtEq (lamsLen (Succ (Succ c)) bs) sl a2 of
+                                            Refl -> case lamsLenSucc (Succ (Succ c)) bs of
+                                                Refl -> case closeEAtEq (lamsLen (Succ (Succ (Succ c))) bs) sl s of
+                                                    Refl -> Refl

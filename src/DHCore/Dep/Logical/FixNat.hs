@@ -25,6 +25,15 @@ module DHCore.Dep.Logical.FixNat (
     appSL (..),
     natCaseN (..),
     natFixN (..),
+    substLamBs (..),
+    telLift (..),
+    arrsTy (..),
+    telCtx (..),
+    shiftCbs (..),
+    substCbs (..),
+    telK (..),
+    telE (..),
+    telH (..),
 
     -- * Hypotheses
     NatZeroHyp,
@@ -52,17 +61,54 @@ module DHCore.Dep.Logical.FixNat (
     natStepEqN (..),
     transTel (..),
     fixNatRedN (..),
+
+    -- * Syntax operations on recursor-shaped fixed points
+    lamsLenSucc (..),
+    lamsLenPlus (..),
+    lamsLenMono (..),
+    lamsLenShift (..),
+    lamsLenSubst (..),
+    lamsLenClose (..),
+    lamsLenTelLift (..),
+    lamsLenShiftCbs (..),
+    lamsLenSubstCbs (..),
+    telCoh (..),
+    shiftReplNSucc (..),
+    shiftReplLow (..),
+    shiftCohN (..),
+    closeLamBs (..),
+    shiftLamsE (..),
+    substLamsE (..),
+    shiftShiftLamBs (..),
+    shiftSubstLamBs (..),
+    shiftNatCaseN (..),
+    substNatCaseN (..),
+    shiftNatFixN (..),
+    substNatFixN (..),
+    telIns (..),
+    shiftTyNComm (..),
+    telLiftShift (..),
+    arrsTyShift (..),
+    substTyNComm (..),
+    telLiftSubst (..),
+    arrsTySubst (..),
+    closeCbs (..),
+    closeTAtUnmatchable (..),
+    closeTyNComm (..),
+    telLiftClose (..),
+    arrsTyClose (..),
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Context (Is (..))
+import DHCore.Dep.Context (Insert (..), Is (..))
 import DHCore.Dep.Ends (conPushTy (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Fresh (neqIrrefl)
-import DHCore.Dep.Lemmas (shiftShiftE, substShiftE, substShiftTy, substSubstE)
+import DHCore.Dep.Lemmas (shiftInstE, shiftShiftE, shiftShiftRepl, shiftShiftTy, shiftSubstE, shiftSubstTy, substShiftE, substShiftTy, substSubstE)
 import DHCore.Dep.Logical.FixNatSyntax (
     LamB (..),
     NatDecl,
+    arrsTy (..),
     lamsE (..),
     lamsLen (..),
     natCase (..),
@@ -71,7 +117,15 @@ import DHCore.Dep.Logical.FixNatSyntax (
     natFixN (..),
     natLam (..),
     natStepBody (..),
+    shiftCbs (..),
     shiftLamBs (..),
+    substCbs (..),
+    substLamBs (..),
+    telCtx (..),
+    telE (..),
+    telH (..),
+    telK (..),
+    telLift (..),
  )
 import DHCore.Dep.Logical.NbE (
     ArrVal (..),
@@ -94,6 +148,7 @@ import DHCore.Dep.Logical.NbE (
     closeEsAtCons (..),
     closeEsAtNil (..),
     closeTAt (..),
+    closeTAtArr (..),
     liftCastNonCast (..),
     liftCastRNonCast (..),
     ncsToSteps (..),
@@ -118,8 +173,6 @@ import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Reflect (shiftCohEvidence, shiftReflect)
 import DHCore.Dep.Sig (
     AlgEq (..),
-    Con (..),
-    Decl (..),
     Lookup (..),
     RoleTable,
     Sig,
@@ -130,7 +183,6 @@ import DHCore.Dep.Sig (
 import DHCore.Dep.Step (
     CastRValue (..),
     Eq2 (..),
-    LamValue (..),
     Star (..),
     Step (..),
     Value (..),
@@ -146,13 +198,17 @@ import DHCore.Dep.Syntax (
     MatchFlag (..),
     RArg (..),
     RCo (..),
+    Repl,
     SlotTag (..),
     TermMode (..),
     Ty (..),
     cohEvidence (..),
     shiftE (..),
+    shiftRArg (..),
     shiftRepl (..),
+    shiftReplN (..),
     shiftTy (..),
+    shiftTyN (..),
     substE (..),
     substParams (..),
     substRepl (..),
@@ -160,6 +216,7 @@ import DHCore.Dep.Syntax (
     termRepl (..),
  )
 import DHCore.Dep.Typing (
+    Entry (..),
     HasType (..),
     NonCastSteps (..),
     RCoHas (..),
@@ -167,8 +224,9 @@ import DHCore.Dep.Typing (
     WfSig,
  )
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (shiftVarLtE, thickLtE)
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Dependent.Properties (eqNatRefl, plusSucc, plusZero)
+import Data.Nat.Dependent.Properties (eqNatRefl, leRefl, leSuccR, plusSucc, plusZero)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -976,3 +1034,363 @@ fixNatRedN sig rt ws d m lNat a tm mp bs q r z tm2 mp2 a2 s sks skB dF hZ hS =
                                 md
                     TyAppR dLam _ -> case dLam of {}
                 )
+
+{- Note [Syntax operations on recursor-shaped fixed points]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Weakening, substitution and closing act on a fixed point of recursor shape
+part by part (PLAN.md, Slice 15, D1, step 3). With @k@ extra lambdas and the
+cutoff @c@ at the fixed point, the parts are under these binders:
+
+  * the annotation @a@: none, so cutoff @c@;
+  * the multiplicity @mp@ of @x@: @rec@, so cutoff @c+1@;
+  * binder @j@ of the telescope @bs@: @rec@, @x@ and @j@ earlier binders,
+    but @natFixN@ inserts @rec@ itself ('shiftLamBs'), so cutoff @c+1+j@;
+  * the case parts @q@, @r@, @mp2@ and @a2@: @rec@, @x@ and @bs@, so
+    cutoff @c+k+2@;
+  * the zero branch @z@: @x@ and @bs@, so cutoff @c+k+1@;
+  * the step body @s@: @x@, @bs@, @pred@ and @ih@, so cutoff @c+k+3@.
+
+'lamsLen' counts from an accumulator, so the lemmas write these cutoffs as
+@lamsLen (c+1) bs@, @lamsLen (c+2) bs@ and @lamsLen (c+3) bs@. The lift of
+a context insertion through a telescope ('telIns') gives the same form.
+
+Substitution shifts the replacement once under each binder
+('shiftReplN'). The list action of "DHCore.Dep.Logical.FixNatAct" gives
+closing ('closeNatFixN' there). 'telK', 'telE' and 'telH' give the
+replacement under the binders of a telescope, and 'telCoh' relates them to
+'shiftReplN'.
+
+The logical typing rule of step 3 types the extra lambdas with binder types
+@cbs@ of the outer scope. 'telLift' lifts them under @x@ and the earlier
+binders, 'arrsTy' makes the curried type, and 'telCtx' pushes the binders
+onto the context. 'shiftCbs' shifts each type of @cbs@ at one cutoff;
+'telLiftShift' and 'arrsTyShift' relate it to 'shiftLamBs' and to the
+curried type. 'substCbs' and 'closeCbs' are the same for substitution and
+closing, with the lemmas 'telLiftSubst', 'arrsTySubst', 'telLiftClose' and
+'arrsTyClose'.
+-}
+
+-- | 'lamsLen' counts from its accumulator.
+lamsLenSucc :: foreach (n :: Nat) (bs :: List LamB) -> lamsLen (Succ n) bs :~: Succ (lamsLen n bs)
+lamsLenSucc _ [] = Refl
+lamsLenSucc n (_ : bs) = lamsLenSucc (Succ n) bs
+
+-- | 'lamsLen' adds its accumulator.
+lamsLenPlus :: foreach (m :: Nat) (c :: Nat) (bs :: List LamB) -> lamsLen (plus m c) bs :~: plus (lamsLen m bs) c
+lamsLenPlus _ _ [] = Refl
+lamsLenPlus m c (_ : bs) = lamsLenPlus (Succ m) c bs
+
+-- | 'lamsLen' is monotone in its accumulator.
+lamsLenMono :: foreach (m :: Nat) (p :: Nat) (bs :: List LamB) -> LE m p -> LE (lamsLen m bs) (lamsLen p bs)
+lamsLenMono _ _ [] le = le
+lamsLenMono m p (_ : bs) le = lamsLenMono (Succ m) (Succ p) bs (LESucc le)
+
+-- | 'shiftLamBs' keeps the number of binders.
+lamsLenShift :: foreach (n :: Nat) (c :: Nat) (bs :: List LamB) -> lamsLen n (shiftLamBs c bs) :~: lamsLen n bs
+lamsLenShift _ _ [] = Refl
+lamsLenShift n c (MkLamB _ _ _ : bs) = lamsLenShift (Succ n) (Succ c) bs
+
+-- | 'substLamBs' keeps the number of binders.
+lamsLenSubst :: foreach (n :: Nat) (c :: Nat) (s :: Repl) (bs :: List LamB) -> lamsLen n (substLamBs c s bs) :~: lamsLen n bs
+lamsLenSubst _ _ _ [] = Refl
+lamsLenSubst n c s (MkLamB _ _ _ : bs) = lamsLenSubst (Succ n) (Succ c) (shiftRepl Zero s) bs
+
+-- | 'closeLamBs' keeps the number of binders.
+lamsLenClose :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (bs :: List LamB) -> lamsLen n (closeLamBs c sl bs) :~: lamsLen n bs
+lamsLenClose _ _ _ [] = Refl
+lamsLenClose n c sl (MkLamB _ _ _ : bs) = lamsLenClose (Succ n) (Succ c) sl bs
+
+-- | 'telLift' keeps the number of binders.
+lamsLenTelLift :: foreach (m :: Nat) (k :: Nat) (cbs :: List LamB) -> lamsLen m (telLift k cbs) :~: lamsLen m cbs
+lamsLenTelLift _ _ [] = Refl
+lamsLenTelLift m k (MkLamB _ _ _ : cbs) = lamsLenTelLift (Succ m) (Succ k) cbs
+
+-- | 'shiftCbs' keeps the number of binders.
+lamsLenShiftCbs :: foreach (m :: Nat) (c :: Nat) (cbs :: List LamB) -> lamsLen m (shiftCbs c cbs) :~: lamsLen m cbs
+lamsLenShiftCbs _ _ [] = Refl
+lamsLenShiftCbs m c (MkLamB _ _ _ : cbs) = lamsLenShiftCbs (Succ m) c cbs
+
+-- | 'substCbs' keeps the number of binders.
+lamsLenSubstCbs :: foreach (m :: Nat) (c :: Nat) (s :: Repl) (cbs :: List LamB) -> lamsLen m (substCbs c s cbs) :~: lamsLen m cbs
+lamsLenSubstCbs _ _ _ [] = Refl
+lamsLenSubstCbs m c s (MkLamB _ _ _ : cbs) = lamsLenSubstCbs (Succ m) c s cbs
+
+-- | One more shift of a replacement under @n@ shifts.
+shiftReplNSucc :: foreach (n :: Nat) (s :: Repl) -> shiftReplN n (shiftRepl Zero s) :~: shiftReplN (Succ n) s
+shiftReplNSucc Zero _ = Refl
+shiftReplNSucc (Succ n) s = case shiftReplNSucc n s of Refl -> Refl
+
+-- | A shift at cutoff @i <= m@ of a replacement shifted @m@ times is a shift at zero.
+shiftReplLow :: foreach (i :: Nat) (m :: Nat) -> LE i m -> foreach (s :: Repl) -> shiftRepl i (shiftReplN m s) :~: shiftRepl Zero (shiftReplN m s)
+shiftReplLow Zero _ _ _ = Refl
+shiftReplLow (Succ _) Zero le _ = case le of {}
+shiftReplLow (Succ i) (Succ m) (LESucc le) s =
+    case shiftShiftRepl @Zero @i LEZero (shiftReplN m s) of
+        Refl -> case shiftReplLow i m le s of
+            Refl -> Refl
+
+-- | The closing evidence, shifted @m@ more times, is the closing evidence at cutoff @m + c@.
+shiftCohN :: foreach (m :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> shiftReplN m (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) :~: cohEvidence (shiftRArgN (plus m c) k0) (shiftEN (plus m c) e0)
+shiftCohN Zero _ _ _ = Refl
+shiftCohN (Succ m) c k0 e0 =
+    case shiftCohN m c k0 e0 of
+        Refl -> case shiftCohEvidence Zero (shiftRArgN (plus m c) k0) (shiftEN (plus m c) e0) of
+            Refl -> Refl
+
+-- | Close each binder type of a telescope: binder @j@ at cutoff @c + j@.
+closeLamBs :: Nat -> SubList -> List LamB -> List LamB
+closeLamBs _ _ [] = []
+closeLamBs c sl (MkLamB tm mp a : bs) = MkLamB tm (closeTAt c sl mp) (closeTAt c sl a) : closeLamBs (Succ c) sl bs
+
+-- | Shifting commutes with the lambdas of a telescope.
+shiftLamsE :: foreach (c :: Nat) (bs :: List LamB) (b :: Expr) -> shiftE c (lamsE bs b) :~: lamsE (shiftLamBs c bs) (shiftE (lamsLen c bs) b)
+shiftLamsE _ [] _ = Refl
+shiftLamsE c (MkLamB _ _ _ : bs) b = case shiftLamsE (Succ c) bs b of Refl -> Refl
+
+-- | Substitution commutes with the lambdas of a telescope.
+substLamsE ::
+    foreach (c :: Nat) (s :: Repl) (bs :: List LamB) (b :: Expr) ->
+    substE c s (lamsE bs b) :~: lamsE (substLamBs c s bs) (substE (lamsLen c bs) (shiftReplN (lamsLen Zero bs) s) b)
+substLamsE _ _ [] _ = Refl
+substLamsE c s (MkLamB _ _ _ : bs) b =
+    case substLamsE (Succ c) (shiftRepl Zero s) bs b of
+        Refl -> case shiftReplNSucc (lamsLen Zero bs) s of
+            Refl -> case lamsLenSucc Zero bs of
+                Refl -> Refl
+
+-- | Two shifts of a telescope commute.
+shiftShiftLamBs :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (bs :: List LamB) -> shiftLamBs (Succ c) (shiftLamBs i bs) :~: shiftLamBs i (shiftLamBs c bs)
+shiftShiftLamBs _ [] = Refl
+shiftShiftLamBs le (MkLamB _ mp a : bs) =
+    case shiftShiftTy le mp of
+        Refl -> case shiftShiftTy le a of
+            Refl -> case shiftShiftLamBs (LESucc le) bs of
+                Refl -> Refl
+
+-- | A shift and a substitution of a telescope commute.
+shiftSubstLamBs ::
+    foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (bs :: List LamB) -> substLamBs (Succ c) (shiftRepl i s) (shiftLamBs i bs) :~: shiftLamBs i (substLamBs c s bs)
+shiftSubstLamBs _ _ _ _ [] = Refl
+shiftSubstLamBs i c le s (MkLamB _ mp a : bs) =
+    case shiftSubstTy i c le s mp of
+        Refl -> case shiftSubstTy i c le s a of
+            Refl -> case shiftShiftRepl @Zero @i LEZero s of
+                Refl -> case shiftSubstLamBs (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) bs of
+                    Refl -> Refl
+
+{- | Shifting at the cutoff of the case parts commutes with 'natCaseN'. The
+cutoff is @c + 2@ with @n <= c@.
+-}
+shiftNatCaseN ::
+    foreach (n :: Nat) (c :: Nat) ->
+    LE n c ->
+    foreach (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    shiftE (Succ (Succ c)) (natCaseN n q r z tm2 mp2 a2 s)
+        :~: natCaseN
+                n
+                (shiftTy (Succ (Succ c)) q)
+                (shiftTy (Succ (Succ c)) r)
+                (shiftE (Succ c) z)
+                tm2
+                (shiftTy (Succ (Succ c)) mp2)
+                (shiftTy (Succ (Succ c)) a2)
+                (shiftE (Succ (Succ (Succ c))) s)
+shiftNatCaseN n c le _ _ z _ _ _ s =
+    case shiftVarLtE (LESucc (leSuccR le)) of
+        Refl -> case shiftVarLtE (LESucc le) of
+            Refl -> case shiftShiftE @(Succ n) @(Succ c) (LESucc le) z of
+                Refl -> case shiftInstE Zero (Succ (Succ (Succ c))) LEZero (termRepl (EApp (EVar (Succ (Succ n))) (EVar Zero))) (shiftE (Succ (Succ (Succ n))) s) of
+                    Refl -> case shiftShiftE @(Succ (Succ (Succ n))) @(Succ (Succ (Succ c))) (LESucc (LESucc (LESucc le))) s of
+                        Refl -> Refl
+
+{- | Substitution at the cutoff of the case parts commutes with 'natCaseN'.
+The cutoff is @c + 2@ with @n <= c@; the replacement is shifted @n + 2@
+times.
+-}
+substNatCaseN ::
+    foreach (n :: Nat) (c :: Nat) ->
+    LE n c ->
+    foreach (rp :: Repl) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    substE (Succ (Succ c)) (shiftReplN (Succ (Succ n)) rp) (natCaseN n q r z tm2 mp2 a2 s)
+        :~: natCaseN
+                n
+                (substTy (Succ (Succ c)) (shiftReplN (Succ (Succ n)) rp) q)
+                (substTy (Succ (Succ c)) (shiftReplN (Succ (Succ n)) rp) r)
+                (substE (Succ c) (shiftReplN (Succ n) rp) z)
+                tm2
+                (substTy (Succ (Succ c)) (shiftReplN (Succ (Succ n)) rp) mp2)
+                (substTy (Succ (Succ c)) (shiftReplN (Succ (Succ n)) rp) a2)
+                (substE (Succ (Succ (Succ c))) (shiftReplN (Succ (Succ (Succ n))) rp) s)
+substNatCaseN n c le rp _ _ z _ _ _ s =
+    case thickLtE (LESucc (leSuccR le)) of
+        Refl -> case thickLtE (LESucc le) of
+            Refl -> case shiftReplLow (Succ n) (Succ n) (leRefl (Succ n)) rp of
+                Refl -> case shiftSubstE (Succ n) (Succ c) (LESucc le) (shiftReplN (Succ n) rp) z of
+                    Refl -> case substSubstE Zero (Succ (Succ (Succ c))) LEZero (shiftReplN (Succ (Succ (Succ n))) rp) (termRepl (EApp (EVar (Succ (Succ n))) (EVar Zero))) (shiftE (Succ (Succ (Succ n))) s) of
+                        Refl -> case shiftReplLow (Succ (Succ (Succ n))) (Succ (Succ (Succ n))) (leRefl (Succ (Succ (Succ n)))) rp of
+                            Refl -> case shiftSubstE (Succ (Succ (Succ n))) (Succ (Succ (Succ c))) (LESucc (LESucc (LESucc le))) (shiftReplN (Succ (Succ (Succ n))) rp) s of
+                                Refl -> Refl
+
+-- | Shifting commutes with 'natFixN'. See Note [Syntax operations on recursor-shaped fixed points].
+shiftNatFixN ::
+    foreach (c :: Nat) (d :: Nat) (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    shiftE c (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
+        :~: natFixN
+                d
+                (shiftTy c a)
+                tm
+                (shiftTy (Succ c) mp)
+                (shiftLamBs (Succ c) bs)
+                (shiftTy (lamsLen (Succ (Succ c)) bs) q)
+                (shiftTy (lamsLen (Succ (Succ c)) bs) r)
+                (shiftE (lamsLen (Succ c) bs) z)
+                tm2
+                (shiftTy (lamsLen (Succ (Succ c)) bs) mp2)
+                (shiftTy (lamsLen (Succ (Succ c)) bs) a2)
+                (shiftE (lamsLen (Succ (Succ (Succ c))) bs) s)
+shiftNatFixN c _ _ _ _ bs q r z tm2 mp2 a2 s =
+    case shiftLamsE (Succ (Succ c)) (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s) of
+        Refl -> case shiftShiftLamBs @(Succ Zero) @(Succ c) (LESucc LEZero) bs of
+            Refl -> case lamsLenShift (Succ (Succ c)) (Succ Zero) bs of
+                Refl -> case lamsLenShift Zero (Succ c) bs of
+                    Refl -> case lamsLenSucc c bs of
+                        Refl -> case lamsLenSucc (Succ c) bs of
+                            Refl -> case lamsLenSucc (Succ (Succ c)) bs of
+                                Refl -> case shiftNatCaseN (lamsLen Zero bs) (lamsLen c bs) (lamsLenMono Zero c bs LEZero) q r z tm2 mp2 a2 s of
+                                    Refl -> Refl
+
+-- | Substitution commutes with 'natFixN'. See Note [Syntax operations on recursor-shaped fixed points].
+substNatFixN ::
+    foreach (c :: Nat) (rp :: Repl) (d :: Nat) (a :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    substE c rp (natFixN d a tm mp bs q r z tm2 mp2 a2 s)
+        :~: natFixN
+                d
+                (substTy c rp a)
+                tm
+                (substTy (Succ c) (shiftReplN (Succ Zero) rp) mp)
+                (substLamBs (Succ c) (shiftReplN (Succ Zero) rp) bs)
+                (substTy (lamsLen (Succ (Succ c)) bs) (shiftReplN (lamsLen (Succ (Succ Zero)) bs) rp) q)
+                (substTy (lamsLen (Succ (Succ c)) bs) (shiftReplN (lamsLen (Succ (Succ Zero)) bs) rp) r)
+                (substE (lamsLen (Succ c) bs) (shiftReplN (lamsLen (Succ Zero) bs) rp) z)
+                tm2
+                (substTy (lamsLen (Succ (Succ c)) bs) (shiftReplN (lamsLen (Succ (Succ Zero)) bs) rp) mp2)
+                (substTy (lamsLen (Succ (Succ c)) bs) (shiftReplN (lamsLen (Succ (Succ Zero)) bs) rp) a2)
+                (substE (lamsLen (Succ (Succ (Succ c))) bs) (shiftReplN (lamsLen (Succ (Succ (Succ Zero))) bs) rp) s)
+substNatFixN c rp _ _ _ _ bs q r z tm2 mp2 a2 s =
+    case substLamsE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero rp)) (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s) of
+        Refl -> case shiftShiftRepl @Zero @Zero LEZero rp of
+            Refl -> case shiftSubstLamBs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero rp) bs of
+                Refl -> case lamsLenShift (Succ (Succ c)) (Succ Zero) bs of
+                    Refl -> case lamsLenShift Zero (Succ Zero) bs of
+                        Refl -> case lamsLenSubst Zero (Succ c) (shiftRepl Zero rp) bs of
+                            Refl -> case shiftReplNSucc (lamsLen Zero bs) (shiftRepl Zero rp) of
+                                Refl -> case shiftReplNSucc (lamsLen Zero bs) rp of
+                                    Refl -> case lamsLenSucc Zero bs of
+                                        Refl -> case lamsLenSucc (Succ Zero) bs of
+                                            Refl -> case lamsLenSucc (Succ (Succ Zero)) bs of
+                                                Refl -> case lamsLenSucc c bs of
+                                                    Refl -> case lamsLenSucc (Succ c) bs of
+                                                        Refl -> case lamsLenSucc (Succ (Succ c)) bs of
+                                                            Refl -> case substNatCaseN (lamsLen Zero bs) (lamsLen c bs) (lamsLenMono Zero c bs LEZero) rp q r z tm2 mp2 a2 s of
+                                                                Refl -> Refl
+
+-- | Lift a context insertion over one term binder of type @a@.
+insTerm :: foreach (a :: Ty) -> Insert c en g g' -> Insert (Succ c) en (ETerm a : g) (ETerm (shiftTy c a) : g')
+insTerm _ ins = InsS ins
+
+-- | Lift a context insertion through the binders of a telescope.
+telIns :: foreach (bs :: List LamB) -> Insert c en g g' -> Insert (lamsLen c bs) en (telCtx bs g) (telCtx (shiftLamBs c bs) g')
+telIns [] ins = ins
+telIns (MkLamB _ _ a : bs) ins = telIns bs (insTerm a ins)
+
+-- | @k@ shifts at zero, then a shift at @k + c@, are a shift at @c@, then @k@ shifts at zero.
+shiftTyNComm :: foreach (k :: Nat) (c :: Nat) (t :: Ty) -> shiftTy (plus k c) (shiftTyN k t) :~: shiftTyN k (shiftTy c t)
+shiftTyNComm Zero _ _ = Refl
+shiftTyNComm (Succ k) c t =
+    case shiftShiftTy @Zero @(plus k c) LEZero (shiftTyN k t) of
+        Refl -> case shiftTyNComm k c t of
+            Refl -> Refl
+
+-- | Shifting a lifted list of binder types is lifting the shifted list.
+telLiftShift :: foreach (k :: Nat) (c :: Nat) (cbs :: List LamB) -> shiftLamBs (plus k c) (telLift k cbs) :~: telLift k (shiftCbs c cbs)
+telLiftShift _ _ [] = Refl
+telLiftShift k c (MkLamB _ mp a : cbs) =
+    case shiftTyNComm k c mp of
+        Refl -> case shiftTyNComm k c a of
+            Refl -> case telLiftShift (Succ k) c cbs of
+                Refl -> Refl
+
+-- | Shifting the arrows over a list of binder types.
+arrsTyShift :: foreach (c :: Nat) (cbs :: List LamB) (r :: Ty) -> shiftTy c (arrsTy cbs r) :~: arrsTy (shiftCbs c cbs) (shiftTy c r)
+arrsTyShift _ [] _ = Refl
+arrsTyShift c (MkLamB _ _ _ : cbs) r = case arrsTyShift c cbs r of Refl -> Refl
+
+-- | @k@ shifts at zero, then a substitution at @k + c@, are a substitution at @c@, then @k@ shifts at zero.
+substTyNComm :: foreach (k :: Nat) (c :: Nat) (s :: Repl) (t :: Ty) -> substTy (plus k c) (shiftReplN k s) (shiftTyN k t) :~: shiftTyN k (substTy c s t)
+substTyNComm Zero _ _ _ = Refl
+substTyNComm (Succ k) c s t =
+    case shiftSubstTy Zero (plus k c) LEZero (shiftReplN k s) (shiftTyN k t) of
+        Refl -> case substTyNComm k c s t of
+            Refl -> Refl
+
+-- | Substitution in a lifted list of binder types is lifting the substituted list.
+telLiftSubst :: foreach (k :: Nat) (c :: Nat) (s :: Repl) (cbs :: List LamB) -> substLamBs (plus k c) (shiftReplN k s) (telLift k cbs) :~: telLift k (substCbs c s cbs)
+telLiftSubst _ _ _ [] = Refl
+telLiftSubst k c s (MkLamB _ mp a : cbs) =
+    case substTyNComm k c s mp of
+        Refl -> case substTyNComm k c s a of
+            Refl -> case telLiftSubst (Succ k) c s cbs of
+                Refl -> Refl
+
+-- | Substitution in the arrows over a list of binder types.
+arrsTySubst :: foreach (c :: Nat) (s :: Repl) (cbs :: List LamB) (r :: Ty) -> substTy c s (arrsTy cbs r) :~: arrsTy (substCbs c s cbs) (substTy c s r)
+arrsTySubst _ _ [] _ = Refl
+arrsTySubst c s (MkLamB _ _ _ : cbs) r = case arrsTySubst c s cbs r of Refl -> Refl
+
+-- | Close each binder type of a list of outer-scope binder types at the same cutoff @c@.
+closeCbs :: Nat -> SubList -> List LamB -> List LamB
+closeCbs _ _ [] = []
+closeCbs c sl (MkLamB tm mp a : bs) = MkLamB tm (closeTAt c sl mp) (closeTAt c sl a) : closeCbs c sl bs
+
+-- | Closing keeps the matchability of a non-dependent arrow.
+closeTAtUnmatchable :: foreach (c :: Nat) (sl :: SubList) -> closeTAt c sl (TTm (EMatch Unmatchable)) :~: TTm (EMatch Unmatchable)
+closeTAtUnmatchable _ SLNil = Refl
+closeTAtUnmatchable c (SLCons _ _ rest) = case closeTAtUnmatchable (Succ c) rest of Refl -> Refl
+
+-- | @k@ shifts at zero, then closing at @k + c@, are closing at @c@, then @k@ shifts at zero.
+closeTyNComm :: foreach (k :: Nat) (c :: Nat) (sl :: SubList) (t :: Ty) -> closeTAt (plus k c) sl (shiftTyN k t) :~: shiftTyN k (closeTAt c sl t)
+closeTyNComm _ _ SLNil _ = Refl
+closeTyNComm k c (SLCons k0 e0 rest) t =
+    case closeTyNComm k (Succ c) rest t of
+        Refl -> case plusSucc k c of
+            Refl -> case shiftCohN k c k0 e0 of
+                Refl -> case substTyNComm k c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (closeTAt (Succ c) rest t) of
+                    Refl -> Refl
+
+-- | Closing a lifted list of binder types is lifting the closed list.
+telLiftClose :: foreach (k :: Nat) (c :: Nat) (sl :: SubList) (cbs :: List LamB) -> closeLamBs (plus k c) sl (telLift k cbs) :~: telLift k (closeCbs c sl cbs)
+telLiftClose _ _ _ [] = Refl
+telLiftClose k c sl (MkLamB _ mp a : cbs) =
+    case closeTyNComm k c sl mp of
+        Refl -> case closeTyNComm k c sl a of
+            Refl -> case telLiftClose (Succ k) c sl cbs of
+                Refl -> Refl
+
+-- | Closing the arrows over a list of binder types.
+arrsTyClose :: foreach (c :: Nat) (sl :: SubList) (cbs :: List LamB) (r :: Ty) -> closeTAt c sl (arrsTy cbs r) :~: arrsTy (closeCbs c sl cbs) (closeTAt c sl r)
+arrsTyClose _ _ [] _ = Refl
+arrsTyClose c sl (MkLamB tm mp a : cbs) r =
+    case closeTAtArr c sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs r) of
+        Refl -> case closeTAtUnmatchable c sl of
+            Refl -> case arrsTyClose c sl cbs r of
+                Refl -> Refl
+
+-- | The replacement of a substitution under the binders of a telescope.
+telCoh :: foreach (bs :: List LamB) (k0 :: RArg) (e0 :: Expr) -> cohEvidence (telK bs k0) (telE bs e0) :~: shiftReplN (lamsLen Zero bs) (cohEvidence k0 e0)
+telCoh [] _ _ = Refl
+telCoh (MkLamB _ _ _ : bs) k0 e0 =
+    case telCoh bs (shiftRArg Zero k0) (shiftE Zero e0) of
+        Refl -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case shiftReplNSucc (lamsLen Zero bs) (cohEvidence k0 e0) of
+                Refl -> case lamsLenSucc Zero bs of
+                    Refl -> Refl
