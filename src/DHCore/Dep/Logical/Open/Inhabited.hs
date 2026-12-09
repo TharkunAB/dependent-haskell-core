@@ -96,11 +96,23 @@ the arguments ('kindClosed', with 'KType' parameters only), the
 constructor, and the slots. If a check fails, the answer is
 'InhUnknown'. Thus each Yes answer has a derivation, for each signature.
 
-Agreement with the fork. The fork computes the same least fixed point; it
-is to be implemented in the fork (Slice 15, option (c)). The fork collapses
-a logical binder (calls its domain inhabited) only where 'inh' gives Yes.
-The kernel can give Unknown where the fork says not inhabited. Two
-differences from R8 as written:
+Relation to the fork. The fork has its own predicate,
+'isInhabitedIndexType' (GHC/Core/Type.hs in the function extensionality
+work of the fork, Note [Inhabited logical domains]). The two predicates
+are different. The fork handles mutual recursion where 'inh' can give
+Unknown, and its walk bound (64 types) is not the fuel of 'inh'. Neither
+predicate trusts the other:
+
+  * The kernel checks its own condition, with a witness, before a codomain
+    projection at a logical arrow. If the fork collapses a binder and 'inh'
+    does not give Yes, the kernel rejects the term. This is a loss of
+    completeness, not of soundness.
+  * If 'inh' gives Yes and the fork says False (Int#, Word#, ByteArray#),
+    the fork keeps a dependent function type. This is not a loss of
+    soundness either.
+
+Both predicates must be sound: True or Yes only for an inhabited type.
+Two differences from R8 as written:
 
   * R8 has a clause for a logical arrow type. Here a function field puts
     the type outside the universe, and an arrow type is Unknown. In the
@@ -112,8 +124,8 @@ differences from R8 as written:
 The closed mode of 'nativeIndexTypeWith' accepts only vanilla, lifted
 algebraic type constructors at each field. Thus the universe of the fork
 has no primitive fields, and the fork never collapses a binder whose domain
-has a primitive field. The Yes answers of the kernel on primitive types are
-only a superset.
+has a primitive field. On primitive types the Yes answers of the kernel
+are a superset.
 -}
 
 -- | The result of 'inh'. See Note [Closed inhabitation].
