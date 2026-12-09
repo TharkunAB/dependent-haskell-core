@@ -2688,9 +2688,29 @@ Steps (each one is a decision point):
    the second, each step needs only an exact-match lookup by address and
    the top of a stack; the machine is a Geometry of Interaction token
    machine (a fixed net in the prompt, a moving token) or an abstract
-   machine whose heap is the context. Matti decides between the two
-   forms; the design note of T6 chooses the machine after the prior-art
-   check.
+   machine whose heap is the context. Matti chose (2026-12-09) the
+   abstract machine whose heap is the context for T6; its design note
+   chooses the machine after the prior-art check.
+8. T7, a Geometry of Interaction token machine (Matti, 2026-12-09): the
+   net is fixed in the prompt, and each decoded token is one step of the
+   token. First the BCI (linear) fragment, which needs no exponentials:
+   there, the machine computes application in the linear combinatory
+   algebra of partial injections (Abramsky, Haghverdi and Scott). Then
+   the exponentials. The correctness statement: `n` decoding steps
+   compute the `n`-th partial sum of the execution formula.
+9. Candidate T8 (Matti, 2026-12-09), a hierarchical model after PHOTON
+   (Ichikawa et al., "PHOTON: Hierarchical Autoregressive Modeling for
+   Lightspeed and Memory-Efficient Language Generation", ACL 2026,
+   arXiv:2512.20687). An encoder compresses each chunk of `C` positions
+   into one latent, a causal model runs over the latents, and local
+   decoders with bounded attention expand each latent back. With exact
+   weights and a chunker that concatenates, the decoder reconstructs the
+   encoder state exactly, so the paper's Theorem B.6 (recursive
+   generation gives the same output as hierarchical generation) becomes
+   a theorem for every input. Uses: a two-level index for the heap of
+   T6 (one exact-match lookup for the chunk, one inside the chunk), and
+   chunks that follow the binary application tree of a combinator term.
+   Not started; it waits for T6.
 
 ## Compiler limitations that shape the design
 
