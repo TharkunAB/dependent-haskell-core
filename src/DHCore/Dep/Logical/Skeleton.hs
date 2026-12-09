@@ -125,6 +125,7 @@ module DHCore.Dep.Logical.Skeleton (
     SlotsCodeMatch (..),
     CompiledSlotsRes (..),
     evalCompiledSlots (..),
+    evalCompiledSlotsOpen (..),
 
     -- * Newtype unfolding height on 'U'
     uHeightDecl (..),
@@ -5888,15 +5889,16 @@ typeParamSkels _ _ _ _ = []
 
 -- | Build 'ParamSkelEnv' in de Bruijn telescope order from 'LogicalKArgs'.
 buildParamSkelEnvAcc ::
-    forall kenv pAcc uAcc.
+    forall g kenv pAcc uAcc.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
+    NoTypeVarCtx g ->
     foreach (pre :: List SkelTy) (ks :: List Kind) (ts :: List Ty) ->
-    LogicalKArgs sig [] ts ks kenv ->
+    LogicalKArgs sig g ts ks kenv ->
     ParamSkelEnv sig rt pAcc uAcc (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts))) ->
     ParamSkelEnv sig rt (paramEnvAcc pAcc (lenSkels pre) ks) (revAppendUs (eraseTys ts) uAcc) (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts)))
-buildParamSkelEnvAcc _ _ _ _ [] [] LKArgsNil acc = acc
-buildParamSkelEnvAcc sig rt rsig pre (KType : ks) (t : ts) (LKArgsType kt rest) acc =
+buildParamSkelEnvAcc _ _ _ _ _ [] [] LKArgsNil acc = acc
+buildParamSkelEnvAcc sig rt rsig ntv pre (KType : ks) (t : ts) (LKArgsType kt rest) acc =
     case appendSkelsSnoc pre (skelU0 sig rt (eraseTy t)) (typeParamSkels sig rt ks (eraseTys ts)) of
         Refl -> case lenSkelsSnoc pre (skelU0 sig rt (eraseTy t)) of
             Refl ->
@@ -5904,13 +5906,14 @@ buildParamSkelEnvAcc sig rt rsig pre (KType : ks) (t : ts) (LKArgsType kt rest) 
                     sig
                     rt
                     rsig
+                    ntv
                     (appendSkels pre [skelU0 sig rt (eraseTy t)])
                     ks
                     ts
                     rest
-                    (PSEJust (lookupAppendSkelHere pre (skelU0 sig rt (eraseTy t)) (typeParamSkels sig rt ks (eraseTys ts))) (logicalKindToValidU sig rt rsig t NTVNil kt) Refl acc)
-buildParamSkelEnvAcc sig rt rsig pre (KTy _ : ks) (t : ts) (LKArgsIdx _ rest) acc =
-    buildParamSkelEnvAcc sig rt rsig pre ks ts rest (PSENothing acc :: ParamSkelEnv sig rt (Nothing : pAcc) (eraseTy t : uAcc) (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts))))
+                    (PSEJust (lookupAppendSkelHere pre (skelU0 sig rt (eraseTy t)) (typeParamSkels sig rt ks (eraseTys ts))) (logicalKindToValidU sig rt rsig t ntv kt) Refl acc)
+buildParamSkelEnvAcc sig rt rsig ntv pre (KTy _ : ks) (t : ts) (LKArgsIdx _ rest) acc =
+    buildParamSkelEnvAcc sig rt rsig ntv pre ks ts rest (PSENothing acc :: ParamSkelEnv sig rt (Nothing : pAcc) (eraseTy t : uAcc) (appendSkels pre (typeParamSkels sig rt ks (eraseTys ts))))
 
 -- | Lookup at @lenSkels pre@ in @appendSkels pre (s : suf)@.
 lookupAppendSkelHere ::
@@ -6367,7 +6370,7 @@ evalCompiledSlotsWalk ::
     WfSlots sig g slots ->
     RoleSlots rt rs slots ->
     StrictPosSlots d ks penv slots ->
-    SlotsOk sig [] slots xs kos es slotEnv ->
+    SlotsOk sig gs slots xs kos es slotEnv ->
     SubstEnvU sig rt g rs (eraseArgs slotEnv) (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] ts0)) kenv) heights ->
     ParamSkelEnv sig rt penv (eraseArgs slotEnv) (typeParamSkels sig rt ks ts0) ->
     DeclBoundOpenSkels d kenv ->
@@ -6542,7 +6545,7 @@ evalCompiledConsWalk ::
     WfCons sig ks cs ->
     RoleCons rt (revRoles (rolesOf rt d)) cs ->
     StrictPosCons d ks cs ->
-    SlotsOk sig [] slots xs kos es (tyArgs (revTys ts)) ->
+    SlotsOk sig gs slots xs kos es (tyArgs (revTys ts)) ->
     SubstEnvU sig rt (paramCtx ks) (revRoles (rolesOf rt d)) (eraseArgs (tyArgs (revTys ts))) (instOpenSkels (keepParamList ks (rolesOf rt d) (skelUsWith sig rt (lenSig sig) [] (eraseTys ts))) kenv) heights ->
     ParamSkelEnv sig rt (paramEnv ks) (eraseArgs (tyArgs (revTys ts))) (typeParamSkels sig rt ks (eraseTys ts)) ->
     DeclBoundOpenSkels d kenv ->
@@ -6634,6 +6637,21 @@ evalCompiledSlots ::
     SlotsOk sig [] slots xs kos es (tyArgs (revTys ts)) ->
     CompiledSlotsRes sig rt d i ks ts slots xs kos es
 evalCompiledSlots sig rt d i ks ts slots xs kos es ws ls rsig ld lcon lka ok =
+    evalCompiledSlotsOpen sig rt d i ks ts slots xs kos es ws ls rsig NTVNil ld lcon lka ok
+
+-- | 'evalCompiledSlots' in a context without type variables.
+evalCompiledSlotsOpen ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (i :: Nat) (ks :: List Kind) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    RolesSig sig rt ->
+    NoTypeVarCtx g ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs i (MkCon slots) ->
+    LogicalKArgs sig g ts ks [] ->
+    SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
+    CompiledSlotsRes sig rt d i ks ts slots xs kos es
+evalCompiledSlotsOpen sig rt d i ks ts slots xs kos es ws ls rsig ntv ld lcon lka ok =
     case lookupDeclAtSound sig ld of
         Refl -> case lookupVal sig ld of
             Is (MkDecl _ cs) ->
@@ -6652,7 +6670,7 @@ evalCompiledSlots sig rt d i ks ts slots xs kos es ws ls rsig ld lcon lka ok =
                                                 (rolesOf rt d)
                                                 (eraseTys ts)
                                                 []
-                                                (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) NTVNil rk lka) of
+                                                (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka) of
                                                 Refl ->
                                                     case evalCompiledConsWalk
                                                         sig
@@ -6673,14 +6691,14 @@ evalCompiledSlots sig rt d i ks ts slots xs kos es ws ls rsig ld lcon lka ok =
                                                         (revNats (maskParamList Zero ks (rolesOf rt d) (uHeightUs sig rt (lenSig sig) [] (eraseTys ts))))
                                                         ld
                                                         lcon
-                                                        (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) NTVNil rk lka)
+                                                        (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
                                                         (extendsOpenRefl (declBases sig rt d))
                                                         (wfDeclAt ws ld)
                                                         rcons
                                                         spcs
                                                         ok
-                                                        (buildSubstEnvAcc sig rt ks (rolesOf rt d) (eraseTys ts) lks (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) NTVNil rk lka) SEUNil)
-                                                        (buildParamSkelEnvAcc sig rt rsig [] ks ts lka PSENil)
+                                                        (buildSubstEnvAcc sig rt ks (rolesOf rt d) (eraseTys ts) lks (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka) SEUNil)
+                                                        (buildParamSkelEnvAcc sig rt rsig ntv [] ks ts lka PSENil)
                                                         (keptParamEnvAccBounded [] Zero ks (rolesOf rt d) DBOSNil)
                                                         DBOSNil of
                                                         CompiledSlotsRes' conCodes lcode scm -> CompiledSlotsRes conCodes lcode scm
