@@ -15,6 +15,7 @@ import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, 
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
 import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
+import DHCore.Dep.Logical.SubActionWk (actEntryShift, actTyShiftSL)
 import DHCore.Dep.Logical.Subst (closeToSubOk, logicalHasTypeSubstList)
 import DHCore.Dep.Logical.SubstCompose (compSubLogTerms, compSubOk)
 import DHCore.Dep.Logical.SubstTyping (logicalAltsOkSubst, logicalAltsROkSubst, logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst)
@@ -71,5 +72,5 @@ testLogicalSubst = case (logicalHasTypeSubst, logicalLitBranchesSubst, logicalSl
 compiled instances check the identity and composition laws by 'Refl'.
 -}
 testSubList :: Bool
-testSubList = case (logicalHasTypeSubstList, closeToSubOk, compSubOk, compSubLogTerms, idZero, idOne, idFive, compInScope, compOutOfScope) of
-    (_, _, _, _, _, _, _, _, _) -> True
+testSubList = case (logicalHasTypeSubstList, closeToSubOk, compSubOk, compSubLogTerms, actEntryShift, actTyShiftSL, idZero, idOne, idFive, compInScope, compOutOfScope) of
+    (_, _, _, _, _, _, _, _, _, _, _) -> True

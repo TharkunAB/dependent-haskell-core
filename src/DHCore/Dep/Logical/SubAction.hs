@@ -114,8 +114,8 @@ follow-up 13b-4b. A further need is the weakening commutation of Note
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A weakening of the target context inserts one entry among the @n@ target
 entries, at position @i <= n@. Seen from the result of the action at cutoff
-@c@, it is a shift at cutoff @c + i@. The law (not proved in this slice, and
-needed by the weakening of Slice 13b-3) is, for each sort:
+@c@, it is a shift at cutoff @c + i@. The law at the head of the target (@i = 0@) is proved in
+"DHCore.Dep.Logical.SubActionWk". The general law is, for each sort:
 
   shiftX (plus c i) (actXAt n c sl x) = actXAt (Succ n) c (shiftSL i sl) x   for i <= n
 
