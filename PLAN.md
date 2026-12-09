@@ -2803,9 +2803,11 @@ Steps (each one is a decision point):
 ## Slice 15: function extensionality through proof-carrying coercions
 
 **Status: design (Matti chose the small design on 2026-12-09). A paper
-consistency proof exists, with open lemmas; an independent review and a
-widening for usability are in progress. The fork implements the surface
-form (`funext`, under `LogicalTypes`). No kernel code yet.**
+consistency proof exists, with a known gap in the simulation lemma; an
+independent review refuted the first restrictions, and the repaired
+design is under a second review. The fork implements the surface form
+(`funext`, under `LogicalTypes`) and must not release it before the
+kernel proof is complete. No kernel code yet.**
 
 An equality proof in the fork is `Refl` with a coercion inside. So a
 primitive `funext` can return `Refl` with a new coercion, and a `case`
@@ -2849,15 +2851,27 @@ The paper proof (2026-12-09) found that the rule without restrictions
 is inconsistent, even in the empty context with a closed logical proof:
 the kernel can apply `f` and `g` to a program term (for example a
 looping term through `CoCall`), and a pointwise equation over logical
-arguments says nothing about it. This gives `True ~ False`. The rule
-is consistent under seven restrictions, if two open lemmas hold:
+arguments says nothing about it. This gives `True ~ False`.
+
+An independent review then refuted the first set of restrictions with
+a second closed counterexample, and the fork confirms it in its own
+Core. Under a logical binder `x` of an empty type, the equation at `x`
+gives `True ~ False`. A congruence over the binder closes this into an
+equation between two arrows from the empty type, and codomain
+projection gives `True ~ False` in the empty context. Extensional
+equality and injectivity of function types do not go together: over
+an empty domain, equal function types can have different codomains.
+
+The repaired design (not yet proved consistent) has these restrictions:
 
 - R1: the proof is in `LogicalHasType`, and its free term and index
   variables are logical; free coercion variables are allowed.
-- R2: `f` and `g` have logical, unmatchable arrow kinds, with a closed
+- R2: `f` and `g` have logical, unmatchable arrow types, with a closed
   index type as domain (version 1).
-- R3: every application at such a kind takes a logical argument (type
-  and term application, instantiation, family right-hand sides).
+- R3: every place that applies, instantiates or kinds at such a type
+  takes a logical argument: term, type and family application, all
+  instantiation forms, the call and step coercions, the endpoint
+  kinding of the congruences, and the proof itself.
 - R4: in every lemma about open contexts, a coercion that contains the
   new form is opaque, as a coercion variable is. In the context
   `h : Empty`, a total proof gives any pointwise equation.
@@ -2865,18 +2879,27 @@ is consistent under seven restrictions, if two open lemmas hold:
   coercions.
 - R6: the equation uses a declaration with the shape of `:~:`.
 - R7: logical binders have index-universe types only.
+- R8: codomain projection at a logical arrow needs an inhabited domain:
+  a decided inhabitant, or a logical term of the domain type in scope.
+- R9: parameter modes of families and datatypes, inferred from the
+  signature (no syntax change).
 
 The proof has one closed, binary logical relation on the logical
 fragment, with equality reflection at `:~:`, and one fundamental lemma
 for terms and coercions together. Consistency becomes a consequence of
 that lemma, not an input to it, as in Danielsson's graded-type-theory
-development (arXiv 2609.08578). The open lemmas are the simulation
-lemma and invariance under binders. The kernel changes are a mode on
-`KFun`, an overlay judgment above `CoHas` and `HasKind` (as `ModeOk`
-sits above `HasType`), and a `NoFunExt` premise beside `NoCoer` on the
-open lemmas. Two limits on use: `LogicalHasType` has no recursion, so
-proofs by induction do not import yet; and a closed index domain
-excludes the category-theory uses, which quantify over `a :: Type`.
+development (arXiv 2609.08578). Invariance under binders is closed on
+paper. The simulation lemma has a known gap (a hole whose argument
+contains holes); the expected repair is Howe's method, which is not
+written. The kernel changes are an overlay judgment above `CoHas` and
+`HasKind` (as `ModeOk` sits above `HasType`) and a `NoFunExt` premise
+beside `NoCoer` on the open lemmas. The decided version covers
+reflected term functions at logical arrow types. Type-level functions
+with a `Type` codomain need unsaturated families and a mode on `KFun`
+(a syntax change, only on demand). Limits on use: recursive proofs need
+a logical typing rule for structural recursion (a design question);
+domains of kind `Type`, which the category-theory uses need, need a
+new semantic model and are not planned.
 
 Rule: no proof in this repository uses a new equality rule before the
 kernel proves it consistent.
@@ -2892,14 +2915,17 @@ the proof (not `UnivCo` with a plugin provenance, which is unchecked),
 opaque in the optimizer, and a saturated surface form `funext` under
 `LogicalTypes` (Matti decided: no extra flag). The proof must be total
 by the fork's totality checker, R2 and R3 are checked in the fork, and
-local proofs are allowed. Quotients can use the same mechanism later
-(not scheduled).
+local proofs are allowed. The counterexample above also needs a fork
+change: codomain projection at a logical arrow (and the solver's
+decomposition of such equations) needs an inhabited domain. Quotients
+can use the same mechanism later (not scheduled).
 
 Work in the kernel (the long pole): the coercion rule, the overlay,
 the semantic consistency proof for the logical fragment, and recursion
 in the logical fragment. The closed proof does not need `logicalWhnf`
-(13b-3); 13b-3 needs only the `NoFunExt` premise. The syntax changes
-wait for a batch boundary, because they touch every branch.
+(13b-3); 13b-3 needs only the `NoFunExt` premise. The new coercion form
+is a syntax change; it waits for a batch boundary, because it touches
+every branch.
 
 Possible follow-up, very far off: the large design, full observational
 equality, where equality is defined by recursion on types and a cast
