@@ -2806,8 +2806,10 @@ Steps (each one is a decision point):
 independent review refuted the first restrictions; a second review found
 the repaired proof unsound as written (its relation must be typed); a
 third review found that the typed relation, as written, needs the
-consistency theorem that it proves. The proof is open. No operational
-attack on the repaired rule is confirmed. The fork implements the surface form
+consistency theorem that it proves. The proof now uses a separate
+semantic model; a fourth review found no attack on it for a fragment
+without recursion, conditional on three unchecked lemmas. The proof is
+open. No operational attack on the repaired rule is confirmed. The fork implements the surface form
 (`funext`, under `LogicalTypes`) and must not release it before the
 kernel proof is complete. No kernel code yet.**
 
@@ -2886,23 +2888,38 @@ The repaired design (not yet proved consistent) has these restrictions:
 - R9: parameter modes of families and datatypes, inferred from the
   signature (no syntax change).
 
-The proof plan has one closed, binary logical relation on the logical
-fragment, with equality reflection at `:~:`, and one fundamental lemma
-for terms and coercions together. Consistency becomes a consequence of
-that lemma, not an input to it, as in Danielsson's graded-type-theory
-development (arXiv 2609.08578). A second review found the written proof
-unsound: an untyped relation relates `True` and `False` (two lambdas that
-are related at the empty type, applied to a looping term). The relation
-must be typed: related pairs at a type, and every binder discharged only
-by a related instance at the binder's type. A third review found a cycle
-in the typed version: once a closed logical term of an empty type
-exists, the relation relates `True` and `False` (through `f w` and
-`g w`, with `f` and `g` related at the empty domain), so the lemma that
-related index terms are equal needs consistency itself. The proposed
-repair is a typed validity condition on every rule of the relation; it
-is checked first on a small fragment. A coercion variable bound by a
-coercion abstraction may have to be absent from its body (a candidate
-restriction on the overlay). The kernel changes are an overlay judgment above `CoHas` and
+The proof plan is a semantic model, as in the consistency proofs of
+observational type theory (Pujet and Tabareau, POPL 2023: a
+logical relation gives normalization, and a separate model gives
+consistency). First a semantic equality of index terms, on closed
+erased terms by parallel reduction, by recursion on the index kind and
+with no typing: at a datatype it is a greatest fixed point (related
+terms reach the same constructor with related fields, and two diverging
+terms are related); at an arrow kind it is pointwise on closed
+constructor values. Then a relation on terms, by recursion on the
+skeleton, that reads the semantic equality only at `:~:`. Then one
+fundamental lemma, by induction on the typing derivations of terms and
+coercions. Consistency is a direct corollary at the empty context: a
+closed coercion between apart types would give a semantic equality
+between different constructors. Earlier syntactic relations failed: an
+untyped relation related `True` and `False` (second review), and a typed
+one needed consistency to prove that related index terms are equal
+(third review). A fourth review found no attack on the model for a
+fragment without recursion (Bool, Nat and an empty type, both modes of
+application, case with an equation, absurdity over an index equation,
+`CoCall` and `CoFunExt`). Open: three lemmas the model assumes (that
+kernel steps and parallel reduction on erasures agree on reaching a
+constructor; that substitution commutes with steps; that casts by closed
+coercions keep the relation), three small gaps (a clause for coercion
+arrows, visibility at dependent function types, equations between
+different kinds), and recursion (the relation must split by mode: total
+pairs at logical domains, a greatest fixed point at program datatypes,
+and an unwinding lemma for fixed points). In this model, a coercion
+variable bound by a coercion-arrow congruence must not occur in a term
+inside the body (an overlay condition); no other restriction on coercion
+binders is needed. `CoCall` needs the typing premise of Pico's
+`Co_AppRel` (Slice 11c, Stage B).
+The kernel changes are an overlay judgment above `CoHas` and
 `HasKind` (as `ModeOk` sits above `HasType`) and a `NoFunExt` premise
 beside `NoCoer` on the open lemmas. The decided version covers
 reflected term functions at logical arrow types. Type-level functions
