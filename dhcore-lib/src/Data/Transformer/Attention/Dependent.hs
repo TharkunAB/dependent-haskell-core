@@ -24,6 +24,9 @@ module Data.Transformer.Attention.Dependent (
     attendTableFrom (..),
 
     -- * Theorems
+    consCong2 (..),
+    andBL (..),
+    andBR (..),
     traceInv (..),
     exactRowSound (..),
     attendFromTable (..),

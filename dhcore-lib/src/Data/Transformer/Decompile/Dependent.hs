@@ -12,10 +12,14 @@ module Data.Transformer.Decompile.Dependent (
     SOpV (..),
     denV (..),
     headsTerm (..),
+    headsTermT (..),
+    attendTable (..),
 
     -- * Decompile
     decompile (..),
     decompileSound (..),
+    decompileExact (..),
+    decompileExactSound (..),
 
     -- * Lemmas
     addNil (..),
@@ -28,12 +32,18 @@ module Data.Transformer.Decompile.Dependent (
     oneLayerDen (..),
 ) where
 
-import Data.Nat.Dependent (Nat (..))
+import Data.List.Dependent (size (..))
+import Data.Nat.Dependent (
+    LE (..),
+    Nat (..),
+ )
+import Data.Transformer.Attention.Dependent
+import Data.Transformer.Classes.Dependent
 import Data.Transformer.Forward.Dependent
 import Data.Transformer.Number.Dependent
 import Data.Type.Equality.Dependent (sym, trans, (:~:) (Refl))
 import GHC.List (List)
-import Prelude (Maybe (..))
+import Prelude (Bool (..), Maybe (..))
 
 {- Note [Decompile, step one]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -64,6 +74,7 @@ data SOpV
     | AddV SOpV SOpV
     | LinV (List (List Q)) SOpV
     | AttendV Head SOpV
+    | AttendTableV Table Head SOpV
 
 -- | The meaning of a term on a token list: one vector for each position.
 denV :: SOpV -> List Nat -> List (List Q)
@@ -71,6 +82,11 @@ denV (EmbedV te pe) ts = embedFrom te pe Zero ts
 denV (AddV a b) ts = addSeq (denV a ts) (denV b ts)
 denV (LinV w s) ts = mapMatVec w (denV s ts)
 denV (AttendV h s) ts = attend h (denV s ts)
+denV (AttendTableV tbl h s) ts = attendTable tbl h (denV s ts)
+
+-- | The output of a head whose selector is a table, on a stream.
+attendTable :: Table -> Head -> List (List Q) -> List (List Q)
+attendTable tbl (MkHead wq wk wv wo) xs = attendTableFrom tbl wo (mapMatVec wq xs) (mapMatVec wk xs) (mapMatVec wv xs) Zero
 
 {- | Add the outputs of the heads to an accumulator term. All heads read the
 same stream term. The first argument is the stream.
@@ -160,3 +176,127 @@ decompileSound (MkModel te pe [MkLayer hs [] []] ro) t ts Refl = oneLayerDen te 
 decompileSound (MkModel te pe [MkLayer hs [] (_ : _)] ro) t ts eq = case eq of {}
 decompileSound (MkModel te pe [MkLayer hs (_ : _) _] ro) t ts eq = case eq of {}
 decompileSound (MkModel te pe (_ : _ : _) ro) t ts eq = case eq of {}
+
+-- | Like 'headsTerm', with a table selector for each head. A missing table keeps the plain head.
+headsTermT :: List Table -> SOpV -> SOpV -> List Head -> SOpV
+headsTermT _ _ acc [] = acc
+headsTermT [] e acc (h : hs) = headsTermT [] e (AddV acc (AttendV h e)) hs
+headsTermT (t : ts) e acc (h : hs) = headsTermT ts e (AddV acc (AttendTableV t h e)) hs
+
+-- | Keep the term if the check passed.
+exactResult :: Bool -> SOpV -> Maybe SOpV
+exactResult True t = Just t
+exactResult False _ = Nothing
+
+{- | Decompile a model with one layer, an empty ReLU block and any heads, with
+a table selector for each head. The result is 'Just' only if every head is
+exact for its table at every token list of length at most the number of
+position rows. See Note [Token classes].
+-}
+decompileExact :: Model -> List Table -> Maybe SOpV
+decompileExact (MkModel te pe [] ro) _ = Nothing
+decompileExact (MkModel te pe [MkLayer hs [] []] ro) tbls =
+    exactResult
+        (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe))
+        (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs))
+decompileExact (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ = Nothing
+decompileExact (MkModel te pe [MkLayer hs (_ : _) _] ro) _ = Nothing
+decompileExact (MkModel te pe (_ : _ : _) ro) _ = Nothing
+
+-- | A kept term means the check passed.
+exactResultTrue :: foreach (b :: Bool) -> foreach (x :: SOpV) -> foreach (t :: SOpV) -> exactResult b x :~: Just t -> b :~: True
+exactResultTrue True _ _ _ = Refl
+exactResultTrue False _ _ eq = case eq of {}
+
+-- | A kept term is the given term.
+exactResultVal :: foreach (b :: Bool) -> foreach (x :: SOpV) -> foreach (t :: SOpV) -> exactResult b x :~: Just t -> x :~: t
+exactResultVal True _ _ Refl = Refl
+exactResultVal False _ _ eq = case eq of {}
+
+-- | Adding equal sequences on the right gives equal sums.
+addSeqCong ::
+    foreach (a :: List (List Q)) ->
+    forall {x :: List (List Q)} {y :: List (List Q)}.
+    x :~: y ->
+    addSeq a x :~: addSeq a y
+addSeqCong _ Refl = Refl
+
+-- | Heads applied to equal accumulators give equal results.
+attendHeadsCong ::
+    foreach (hs :: List Head) ->
+    foreach (xs :: List (List Q)) ->
+    forall {a :: List (List Q)} {b :: List (List Q)}.
+    a :~: b ->
+    attendHeads hs xs a :~: attendHeads hs xs b
+attendHeadsCong _ _ Refl = Refl
+
+-- | A head that is exact for a table has the output of the table selector.
+attendExact ::
+    foreach (h :: Head) ->
+    foreach (tbl :: Table) ->
+    foreach (xs :: List (List Q)) ->
+    exactHeadAt h tbl xs :~: True ->
+    attend h xs :~: attendTable tbl h xs
+attendExact (MkHead wq wk wv wo) tbl xs eq =
+    attendFromTable tbl wo (mapMatVec wq xs) (mapMatVec wk xs) (mapMatVec wv xs) Zero eq
+
+-- | The terms with tables mean the heads, if all heads are exact.
+headsTermTDen ::
+    foreach (hs :: List Head) ->
+    foreach (tbls :: List Table) ->
+    foreach (te :: List (List Q)) ->
+    foreach (pe :: List (List Q)) ->
+    foreach (acc :: SOpV) ->
+    foreach (ts :: List Nat) ->
+    exactAll hs tbls (embedFrom te pe Zero ts) :~: True ->
+    denV (headsTermT tbls (EmbedV te pe) acc hs) ts
+        :~: attendHeads hs (embedFrom te pe Zero ts) (denV acc ts)
+headsTermTDen [] _ _ _ _ _ _ = Refl
+headsTermTDen (h : hs) [] _ _ _ _ eq = case eq of {}
+headsTermTDen (h : hs) (t : tbls) te pe acc ts eq =
+    trans
+        (headsTermTDen hs tbls te pe (AddV acc (AttendTableV t h (EmbedV te pe))) ts (andBR (exactHeadAt h t (embedFrom te pe Zero ts)) (exactAll hs tbls (embedFrom te pe Zero ts)) eq))
+        ( attendHeadsCong
+            hs
+            (embedFrom te pe Zero ts)
+            (addSeqCong (denV acc ts) (sym (attendExact h t (embedFrom te pe Zero ts) (andBL (exactHeadAt h t (embedFrom te pe Zero ts)) (exactAll hs tbls (embedFrom te pe Zero ts)) eq))))
+        )
+
+{- | A decompiled exact term has the same meaning as the forward pass, for
+every token list that fits in the position table.
+-}
+decompileExactSound ::
+    foreach (m :: Model) ->
+    foreach (tbls :: List Table) ->
+    foreach (t :: SOpV) ->
+    foreach (ts :: List Nat) ->
+    decompileExact m tbls :~: Just t ->
+    LE (size ts) (rowCount (posRows m)) ->
+    logits m ts :~: denV t ts
+decompileExactSound (MkModel te pe [] ro) _ t ts eq _ = case eq of {}
+decompileExactSound (MkModel te pe [MkLayer hs [] []] ro) tbls t ts eq q =
+    case exactResultVal (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe)) (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs)) t eq of
+        Refl ->
+            mapMatVecCong
+                ro
+                ( trans
+                    (mlpEmptyResidual (attendHeads hs (embedFrom te pe Zero ts) (embedFrom te pe Zero ts)))
+                    ( sym
+                        ( headsTermTDen
+                            hs
+                            tbls
+                            te
+                            pe
+                            (EmbedV te pe)
+                            ts
+                            (checkSound te pe hs tbls ts q (exactResultTrue (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe)) (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs)) t eq))
+                        )
+                    )
+                )
+decompileExactSound (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ t ts eq _ = case eq of {}
+decompileExactSound (MkModel te pe [MkLayer hs (_ : _) _] ro) _ t ts eq _ = case eq of {}
+decompileExactSound (MkModel te pe (_ : _ : _) ro) _ t ts eq _ = case eq of {}
+
+-- | The position table of a model.
+posRows :: Model -> List (List Q)
+posRows (MkModel _ pe _ _) = pe
