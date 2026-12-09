@@ -92,6 +92,10 @@ module DHCore.Dep.Logical.NbE (
     logicalRegularity0 (..),
     tConAppAbsurd (..),
 
+    -- * Field multiplicities of retained case alternatives
+    SameLenTy (..),
+    sameLenSubstFieldPis (..),
+
     -- * Main theorems: fundamental theorem, normalization, canonical forms, reification
     logicalFundamentalClosed (..),
     logicalNormalize (..),
