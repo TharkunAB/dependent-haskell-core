@@ -25,9 +25,7 @@ module Data.Transformer.Example.Dependent (
     prevExact,
 ) where
 
-import Data.List.Dependent (size (..))
 import Data.Nat.Dependent (
-    LE (..),
     Nat (..),
  )
 import Data.Transformer.Attention.Dependent
@@ -39,7 +37,7 @@ import Data.Transformer.Rasp.Dependent
 
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-import Prelude (Bool (..), Maybe (..))
+import Prelude (Bool (..))
 
 {- Note [Previous token by hand]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

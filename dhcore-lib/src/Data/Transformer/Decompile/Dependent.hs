@@ -1,5 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -O0 #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Decompile the weights of a one-layer transformer into a vector term,
@@ -119,11 +120,11 @@ headsTerm e acc (h : hs) = headsTerm e (AddV acc (AttendV h e)) hs
 
 -- | Decompile a model with one layer, an empty ReLU block and any heads.
 decompile :: Model -> Maybe SOpV
-decompile (MkModel te pe [] ro) = Nothing
+decompile (MkModel _ _ [] _) = Nothing
 decompile (MkModel te pe [MkLayer hs [] []] ro) = Just (LinV ro (headsTerm (EmbedV te pe) (EmbedV te pe) hs))
-decompile (MkModel te pe [MkLayer hs [] (_ : _)] ro) = Nothing
-decompile (MkModel te pe [MkLayer hs (_ : _) _] ro) = Nothing
-decompile (MkModel te pe (_ : _ : _) ro) = Nothing
+decompile (MkModel _ _ [MkLayer _ [] (_ : _)] _) = Nothing
+decompile (MkModel _ _ [MkLayer _ (_ : _) _] _) = Nothing
+decompile (MkModel _ _ (_ : _ : _) _) = Nothing
 
 -- | Add the empty vector on the right.
 addNil :: List Q -> List Q
@@ -193,11 +194,11 @@ decompileSound ::
     foreach (ts :: List Nat) ->
     decompile m :~: Just t ->
     logits m ts :~: denV t ts
-decompileSound (MkModel te pe [] ro) t ts eq = case eq of {}
-decompileSound (MkModel te pe [MkLayer hs [] []] ro) t ts Refl = oneLayerDen te pe hs ro ts
-decompileSound (MkModel te pe [MkLayer hs [] (_ : _)] ro) t ts eq = case eq of {}
-decompileSound (MkModel te pe [MkLayer hs (_ : _) _] ro) t ts eq = case eq of {}
-decompileSound (MkModel te pe (_ : _ : _) ro) t ts eq = case eq of {}
+decompileSound (MkModel _ _ [] _) _ _ eq = case eq of {}
+decompileSound (MkModel te pe [MkLayer hs [] []] ro) _ ts Refl = oneLayerDen te pe hs ro ts
+decompileSound (MkModel _ _ [MkLayer _ [] (_ : _)] _) _ _ eq = case eq of {}
+decompileSound (MkModel _ _ [MkLayer _ (_ : _) _] _) _ _ eq = case eq of {}
+decompileSound (MkModel _ _ (_ : _ : _) _) _ _ eq = case eq of {}
 
 -- | Like 'headsTerm', with a table selector for each head. A missing table keeps the plain head.
 headsTermT :: List Table -> SOpV -> SOpV -> List Head -> SOpV
@@ -238,14 +239,14 @@ exact for its table at every token list of length at most the number of
 position rows. See Note [Token classes].
 -}
 decompileExact :: Model -> List Table -> Maybe SOpV
-decompileExact (MkModel te pe [] ro) _ = Nothing
+decompileExact (MkModel _ _ [] _) _ = Nothing
 decompileExact (MkModel te pe [MkLayer hs [] []] ro) tbls =
     exactResult
         (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls)
         (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls)
-decompileExact (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ = Nothing
-decompileExact (MkModel te pe [MkLayer hs (_ : _) _] ro) _ = Nothing
-decompileExact (MkModel te pe (_ : _ : _) ro) _ = Nothing
+decompileExact (MkModel _ _ [MkLayer _ [] (_ : _)] _) _ = Nothing
+decompileExact (MkModel _ _ [MkLayer _ (_ : _) _] _) _ = Nothing
+decompileExact (MkModel _ _ (_ : _ : _) _) _ = Nothing
 
 -- | A kept term means the check passed.
 exactResultTrue :: foreach (b :: Bool) -> foreach (x :: SOpV) -> foreach (t :: SOpV) -> exactResult b x :~: Just t -> b :~: True
@@ -296,7 +297,7 @@ headsTermTDen ::
     denV (headsTermT tbls (EmbedV te pe) acc hs) ts
         :~: attendHeads hs (embedFrom te pe Zero ts) (denV acc ts)
 headsTermTDen [] _ _ _ _ _ _ = Refl
-headsTermTDen (h : hs) [] _ _ _ _ eq = case eq of {}
+headsTermTDen (_ : _) [] _ _ _ _ eq = case eq of {}
 headsTermTDen (h : hs) (t : tbls) te pe acc ts eq =
     trans
         (headsTermTDen hs tbls te pe (AddV acc (AttendTableV t h (EmbedV te pe))) ts (andBR (exactHeadAt h t (embedFrom te pe Zero ts)) (exactAll hs tbls (embedFrom te pe Zero ts)) eq))
@@ -372,7 +373,7 @@ exactCheckAccepts ::
     foreach (ro :: List (List Q)) ->
     checkLens c :~: True ->
     decompileExact (modelOf c ro) (tablesOf c) :~: Just (exactTermC c ro)
-exactCheckAccepts (MkCheck te pe hs tbls) ro ok = case ok of Refl -> Refl
+exactCheckAccepts (MkCheck _ _ _ _) _ ok = case ok of Refl -> Refl
 
 {- | A decompiled exact term has the same meaning as the forward pass, for
 every token list that fits in the position table.
@@ -385,13 +386,13 @@ decompileExactSound ::
     decompileExact m tbls :~: Just t ->
     LE (size ts) (rowCount (posRows m)) ->
     logits m ts :~: denV t ts
-decompileExactSound (MkModel te pe [] ro) _ t ts eq _ = case eq of {}
+decompileExactSound (MkModel _ _ [] _) _ _ _ eq _ = case eq of {}
 decompileExactSound (MkModel te pe [MkLayer hs [] []] ro) tbls t ts eq q =
     case exactResultVal (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls) (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls) t eq of
         Refl -> exactTermSound te pe hs ro tbls ts q (exactResultTrue (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls) (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls) t eq)
-decompileExactSound (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ t ts eq _ = case eq of {}
-decompileExactSound (MkModel te pe [MkLayer hs (_ : _) _] ro) _ t ts eq _ = case eq of {}
-decompileExactSound (MkModel te pe (_ : _ : _) ro) _ t ts eq _ = case eq of {}
+decompileExactSound (MkModel _ _ [MkLayer _ [] (_ : _)] _) _ _ _ eq _ = case eq of {}
+decompileExactSound (MkModel _ _ [MkLayer _ (_ : _) _] _) _ _ _ eq _ = case eq of {}
+decompileExactSound (MkModel _ _ (_ : _ : _) _) _ _ _ eq _ = case eq of {}
 
 -- | The position table of a model.
 posRows :: Model -> List (List Q)
