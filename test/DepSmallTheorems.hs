@@ -20,7 +20,7 @@ import DHCore.Dep.Logical.SortedIdEntry (idFixes, idSubLogTermsSorted, idSubSort
 import DHCore.Dep.Logical.SortedIdKernel (fixId, idLawE, idLawK, idLawRArg, idLawTy, tgtId)
 import DHCore.Dep.Logical.SortedKernel (kernelSorted)
 import DHCore.Dep.Logical.SortedKernelSpec (KernelSorted (..))
-import DHCore.Dep.Logical.SortedLogical (sortedLogicalHasType, sortedLogicalKind, sortedLogicalWfCtx)
+import DHCore.Dep.Logical.SortedLogical (sortedLogicalHasType, sortedLogicalKind, sortedLogicalType, sortedLogicalWfCtx)
 import DHCore.Dep.Logical.SortedShift (lookupSorted, sortedShift0, sortedUnshift)
 import DHCore.Dep.Logical.SortedSubst (substSorted)
 import DHCore.Dep.Logical.SortedSubstAll (instCoSorted, instRCoSorted, instTmSorted, instTySorted, lowerTySorted)
@@ -130,8 +130,8 @@ testSortedIdEntry = case (idFixes, idSubSorted, idSubLogTermsSorted) of
 
 -- | The proofs are in the types, so the test only references them.
 testSortedLogical :: Bool
-testSortedLogical = case (kernelSorted, argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar, sortedLogicalHasType, sortedLogicalKind, sortedLogicalWfCtx) of
-    (_, _, _, _, _, _, _, _, _, _, _) -> True
+testSortedLogical = case (kernelSorted, argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar, sortedLogicalHasType, sortedLogicalType, sortedLogicalKind, sortedLogicalWfCtx) of
+    (_, _, _, _, _, _, _, _, _, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testSortedResult :: Bool

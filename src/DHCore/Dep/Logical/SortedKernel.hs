@@ -787,3 +787,4 @@ kernelSorted h =
         (\sig g cx t d -> hkS h sig g cx t d)
         (\sig g cx e d -> sj (tyS h sig g cx e d))
         (\sig g cx k d -> wfkS h sig g cx k d)
+        (\sig g cx e d -> case tyS h sig g cx e d of TyS _ st -> st)

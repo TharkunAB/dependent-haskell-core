@@ -11,6 +11,8 @@ has one field for each judgment that the logical judgments embed into:
 * 'HasKind': the type is sorted in the context.
 * 'HasType': the expression is sorted in the context.
 * 'WfKind': the kind is sorted in the context.
+* 'HasType', result: the type of the expression is sorted in the context.
+  It is the type part of 'tyS' (the result-type theorem).
 
 The fold in "DHCore.Dep.Logical.SortedKernel" proves these fields from
 'SortedHyp'. Each field takes the sorted context. The fold needs it for the
@@ -64,4 +66,5 @@ data KernelSorted where
         (forall k. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> HasKind sig g t k -> SortedIn g (toDescTy t)) ->
         (forall a. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasType sig g e a -> SortedIn g (toDescE e)) ->
         (foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> WfKind sig g k -> SortedIn g (toDescK k)) ->
+        (forall a. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasType sig g e a -> SortedIn g (toDescTy a)) ->
         KernelSorted
