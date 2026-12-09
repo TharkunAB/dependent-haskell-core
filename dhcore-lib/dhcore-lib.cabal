@@ -40,6 +40,9 @@ library
     Data.Logic.Hilbert.Detachment.Dependent
     Data.Logic.Hilbert.FiniteModels.Dependent
     Data.Logic.Hilbert.OnePoint.Dependent
+    Data.Logic.Hilbert.OnePoint.LinearBasis.Dependent
+    Data.Logic.Hilbert.Substructural.Dependent
+    Data.Logic.Hilbert.Substructural.Properties.Dependent
     Data.Logic.LF.Dag.Dependent
     Data.Logic.LF.Dag.Properties.Dependent
     Data.Logic.LF.Dependent
