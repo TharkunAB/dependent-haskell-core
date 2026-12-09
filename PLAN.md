@@ -2218,8 +2218,23 @@ Rules for the whole slice:
    own). The extension (a neutral skeleton, or candidates for type
    variables) is a follow-up. Status: list A (the commutation of the
    weakening action with each constructor that the logical rules use) is
-   done in `DHCore.Dep.Logical.WkCommute`. List B (`DHCore.Dep.Logical.WkInst`)
-   and the design note are next.
+   done in `DHCore.Dep.Logical.WkCommute`, and list B in
+   `DHCore.Dep.Logical.WkInst`. The design is `Note [Slice 13b-3 design]`
+   in `DHCore.Dep.Logical.KripkeProbe`: a "reduces to a neutral term"
+   constructor in each predicate, reification to weak head normal form,
+   and Kripke fields over weakenings into contexts with `LogicalWfCtx`
+   and no type variables of kind `KType`. It goes in five steps: (a) the
+   operational layer (neutral terms, the lemma that a neutral term does
+   not step, the folds along a weakening chain); (b) the relation,
+   monotonicity and the eliminators; (c) reflection and reification;
+   (d) the commutation of weakening with the list action of 13b-4 (list
+   D, for the sorts `Expr`, `Ty`, `Kind` and `Entry` only, about 200
+   lines) and semantic substitutions; (e) the fundamental theorem and
+   `logicalWhnf`. The estimate is about 6,500 lines. Matti approved the
+   whole of 13b-3 on 2026-12-09, in parallel with Slice 14. `logicalWhnf`
+   takes an `IdWf` premise, because the identity law of 13b-4b holds for
+   `IdWf` contexts. Steps (d) and (e) need the constructor commutations
+   of the list action at a general target length, and 13b-4b.
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
@@ -2250,11 +2265,21 @@ Rules for the whole slice:
    a type or term entry is a variable only in its own sort (a coercion
    variable at a term index becomes `CoRefl unitBody`). Thus `idSub`
    takes a retained hypothesis `IdFixes g` (the identity law on the
-   entries of `g`), checked by `Refl` for concrete contexts.
-   **13b-4b**: discharge `IdFixes` for each well-formed logical context
-   (a sortedness predicate, or a typed induction over the syntax).
-   Slice 14e needs it, because a category with families needs the
-   identity law.
+   entries of `g`), checked by `Refl` for concrete contexts. Status:
+   done (`DHCore.Dep.Logical.SubstId`, `DHCore.Dep.Logical.SubstIdList`),
+   with the weakening commutation of the list action
+   (`DHCore.Dep.Logical.SubActionWk`). The context premise of `idSub` is
+   `IdWf`, not `LogicalWfCtx`: `IdWf` asks for term entries kinded at
+   level 0 and has no size entries. `LogicalWfCtx` does not imply it,
+   because a kinding at level 1 cannot be lowered to level 0.
+   **13b-4b**: discharge `IdFixes` for each `IdWf` context, by a typed
+   induction over the logical judgments (the statement at every cutoff
+   over `ctxAppend pre g`). A sortedness predicate on the syntax was
+   considered: it needs the same induction over the typing rules plus a
+   generic part, about 25 to 35 builds against 15 to 20. `LWCTerm` does
+   not change. Slice 14e needs 13b-4b, because a category with families
+   needs the identity law; its category takes `IdWf` contexts as
+   objects.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
    closed term of a first-order type does not change its value. Its
@@ -2308,7 +2333,9 @@ could drop. The decision follows as a QUESTION.
 
 ## Slice 14: from our combinators to a topos, and the local library
 
-**Status: in progress on branch `team/cwf-realizability`. 14a is done.**
+**Status: in progress on branch `team/cwf-realizability`. 14a is done.
+14b has its design note, with its acceptance restated; 14i is being
+mapped.**
 
 Matti started this slice on 2026-12-09, after Slice 13c. It connects
 three parts that exist: the substitution structure of Slice 13b, the
@@ -2408,11 +2435,23 @@ dependent-math.
    related to `a · a'` when `b` is related to `a` and `b'` to `a'`. The
    identity, composition, and the preorder on morphisms (`γ ≤ δ` when a
    realizer sends each `γ`-image to a `δ`-image).
-3. Kernel instances for the verified compilers: the MicroHs basis to
-   `{S, K}`, `{S, K}` to Iota, and the inclusion of `{S, K}` in the
-   MicroHs basis. Acceptance: each is an applicative morphism, and the
-   MicroHs and `{S, K}` algebras are equivalent (the two composites are
-   isomorphic to the identity in the preorder).
+3. Instances for the verified compilers: the MicroHs basis to
+   `{S, K}` (lowering), `{S, K}` to Iota, and the inclusion of `{S, K}`
+   in the MicroHs basis. The `{S, K}` algebra keeps the combinator terms,
+   with "convertible after lowering" as its equivalence. Acceptance: each
+   is an applicative morphism; the `{S, K}` round trip (inclusion, then
+   lowering) is isomorphic to the identity, so `{S, K}` is a retract of
+   the MicroHs basis; and a no-go lemma: the MicroHs round trip is not
+   below the identity. Proof of the no-go lemma: `I` and `S K K` both
+   lower to `S K K`, so a realizer `s` would give `s · S K K` convertible
+   to both `I` and `S K K`, but these are distinct normal forms, and
+   confluence (`combChurchRosser`) forbids it. The plan first asked for
+   an equivalence of the two algebras; the no-go lemma shows that this
+   pair does not give one. Whether another pair does is open. Whether
+   this pair is an adjunction (the identity below the MicroHs round
+   trip) decides what 14g gets, and is checked first. Where the instances
+   live follows the move of the combinator theory into the library
+   (14i).
 
 ### Slice 14c: slice categories and LCCC (library)
 
@@ -2436,7 +2475,8 @@ the plain kernel.
 
 ### Slice 14e: the logical fragment in assemblies (kernel)
 
-Needs 13b-3, 13b-4 and 13b-4b. Logical contexts become assemblies over
+Needs 13b-4 and 13b-4b. It does not need the open-term normalization
+of 13b-3, unless its design note finds a use for it. Logical contexts become assemblies over
 the `{S, K}` term model, substitutions become tracked morphisms, types
 become families of assemblies, and terms become sections. Soundness is
 a morphism of CwFs from the syntax to the CwF of assemblies. Acceptance:
@@ -2466,6 +2506,22 @@ Abramsky, Haghverdi and Scott, "Geometry of Interaction and linear
 combinatory algebras" (MSCS 2002). Semirings with matrices indexed by
 their dimensions; the multiplicity semiring of `DHCore.Dep.Linear.Mult`
 is the first instance. The side project below also uses the matrices.
+
+### Slice 14i: the combinator theory in the library
+
+Matti (2026-12-09): the combinator and Hilbert-calculus proofs are
+useful outside this project, so they go into `dhcore-lib` and are not
+tied to the kernel pipeline. Today every module under
+`DHCore.Dep.Comb` and `DHCore.Dep.Hilbert` reaches the kernel through
+its imports (for example `Comb.Syntax` imports `Comb.Lambda`, which
+imports the kernel syntax), so the move starts with a map: for each
+module, the kernel names that it uses, whether it is general theory,
+a bridge to the kernel, or mixed, and the replacement for each kernel
+name. Then the move goes in small slices, leaf modules first, with the
+fast gate and totality after each. Bridges to the kernel stay in
+`src/DHCore`. Acceptance per slice: the moved modules are in
+`exposed-modules`, no library module imports a `DHCore` module, and the
+gate and totality pass.
 
 ### Side project (not started): transformers and RASP
 
