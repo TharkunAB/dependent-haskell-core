@@ -24,7 +24,7 @@ module DHCore.Dep.Logical.Open.FundErase (
 ) where
 
 import DHCore.Dep.Context
-import DHCore.Dep.EraseThm (RTerm (..), rApplyOrd (..))
+import DHCore.Dep.EraseThm (RTerm (..), eraseTerm (..), rApplyOrd (..))
 import DHCore.Dep.Hilbert.SystemTCompile (decEqSlotTags)
 import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
 import DHCore.Dep.Logical.Open.EraseRel (PEList (..), ProofErased (..))
@@ -65,6 +65,8 @@ type NoResult :: Type
 data NoResult
     = -- | A 'PECaseProof' node fails the Pass C1 condition at its 'LTyCase' node.
       C1Mismatch
+    | -- | A fixed point ('LTyFixNat'). 'fundE' has no case for it, and 'PEFix' is a leaf.
+      FixPoint
 
 {- Note [The binary fundamental lemma at Level 1]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -146,6 +148,7 @@ peIs (ELet _ _ e b) (PELet pe pb) = case peIs e pe of
     Is re -> case peIs b pb of
         Is rb -> Is (RLet re rb)
 peIs (EAbsurd _ _) PEAbsurd = Is RAbsurd
+peIs (EFix _ e) PEFix = Is (RFix (eraseTerm e))
 peIs (ECase _ _ _ [alt]) (PECaseProof ord _ pa) = case peIs alt pa of
     Is ra -> Is (rApplyOrd ord ra [])
 
@@ -321,6 +324,7 @@ fundE sig rt ws ls lr g (ELet mp a e0 body) _ (RLet re rb) (LTyLet _ ka de db fr
                 Is L1 -> case fundE1 sig rt ws ls lr g e0 a re de pe of
                     Left nr -> Left nr
                     Right (FundE1 fe) -> Right (FundE (\sl rl rs -> fundLetE sig rt g sl rl mp a e0 body r re rb rs de fr (fe sl rl rs) fb))
+fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) PEFix = Left FixPoint
 
 {- | The binary fundamental lemma at Level 1, before any substitution. See
 Note [The binary fundamental lemma at Level 1].

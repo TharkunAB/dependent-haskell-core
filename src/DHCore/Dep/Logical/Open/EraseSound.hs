@@ -129,7 +129,7 @@ evidence:
 
 Level 1 is not covered here, and the call-by-need form of the statement
 is not here. The weak-head call-by-need form is
-'DHCore.Dep.Logical.NbE.logicalNormalizeNeed'.
+'DHCore.Dep.Logical.Fundamental.logicalNormalizeNeed'.
 
 The conditions of graded (Graded.Erasure.LogicalRelation.Fundamental
 .Assumptions, lines 45-61, and the module parameters of Soundness) against
@@ -166,14 +166,15 @@ checks the condition at the 'LTyCase' node of the typing derivation, and a
 failed check (C1Mismatch) gives no result, before any substitution (Note
 [Erasure with proof cases]). So the theorem for 'ProofErased'
 ('eraseSoundB') says: the erasure fails the C1 condition at a case, or the
-source term and the runtime term give the same observation. Its proof is
+term has a fixed point ('FixPoint'; 'PEFix' is a leaf), or the source
+term and the runtime term give the same observation. Its proof is
 the walk of 'eraseSoundFO' over the binary relation that 'fundE' gives at
 the empty substitution. The runtime reduction comes from the relation
 ('MkMuDataE', 'RelPrim', 'RelMatch'), not from 'eraseSteps', because the
 runtime term is not 'eraseTerm' of the source term. The pipeline is fail-closed for
 each term: it applies the theorem to the output of the pass, uses the
 erased runtime term only for a positive result, and keeps the unerased
-term for the negative result (C1Mismatch). 'eraseProofCasesL' is the pass
+term for a negative result (C1Mismatch or FixPoint). 'eraseProofCasesL' is the pass
 on a derivation: it uses a proof case at each case node where the C1
 condition holds, with the slot order that 'fundE' checks. Since step
 13b-5b', 'fundE'
@@ -672,6 +673,7 @@ eraseProofCasesL sig (LTyLet _ _ de db _ _) = case eraseProofCasesL sig de of
     SomePE pe -> case eraseProofCasesL sig db of
         SomePE pb -> SomePE (PELet pe pb)
 eraseProofCasesL _ (LTyAbsurd _ _ _) = SomePE PEAbsurd
+eraseProofCasesL _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = SomePE PEFix
 eraseProofCasesL sig (LTy0To1 d0) = eraseProofCasesL sig d0
 
 -- | 'eraseProofCasesL' on the fields of 'LTyCon'.

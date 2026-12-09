@@ -20,9 +20,11 @@ module DHCore.Dep.Logical.Open.Fundamental (
 ) where
 
 import DHCore.Dep.Context
+import DHCore.Dep.Logical.FixNat (arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.NbE (SubList (..), isLevel, lenEntries (..))
 import DHCore.Dep.Logical.Neutral (Whnf)
 import DHCore.Dep.Logical.Open.Elim (reify0, reify1)
+import DHCore.Dep.Logical.Open.FixNatFund (fixNatFundO)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundRes, LitIH (..), SlotsIH (..))
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO)
 import DHCore.Dep.Logical.Open.FundCoer (fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO)
@@ -239,6 +241,38 @@ fundamentalO sig rt ws ls lr gt g sl lvl (ELet mp a e0 body) _ wd ss (LTyLet _ k
                     fr
                     (fundamentalO sig rt ws ls lr gt g sl lvl1 e0 a wd ss de)
                     (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm a : g) sl1 lvl body r wd1 ss1 db)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (EFix _ _) _ _ ss (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is r) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) lNat dF kF dz ds) =
+    fixNatFundO
+        sig
+        rt
+        ws
+        rsig
+        d
+        m
+        lNat
+        gt
+        g
+        sl
+        a
+        tm
+        mp
+        cbs
+        rB
+        q
+        r
+        z
+        tm2
+        mp2
+        a2
+        s
+        tmA
+        mfA
+        mpA
+        ss
+        dF
+        kF
+        (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) sl1 L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) wd1 ss1 dz)
+        (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) sl1 L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) wd1 ss1 ds)
 
 -- | The alternatives of 'LTyCase' with their results.
 fundAltsO ::

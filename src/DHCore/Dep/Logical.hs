@@ -42,8 +42,9 @@ Haskell syntax unchanged outside the extension.
   * 'Level' ('L0' / 'L1'): stratifies logical types into small types ('L0')
     and predicative Rank-1 polymorphism over small types ('L1') to stay below
     the metatheory's universe strength.
-  * 'LogicalHasType': proves that a term is well typed in the 'EFix'-free,
-    stratified logical fragment over unchanged "DHCore.Dep.Syntax".
+  * 'LogicalHasType': proves that a term is well typed in the stratified
+    logical fragment over unchanged "DHCore.Dep.Syntax". The only 'EFix'
+    in the fragment is the recursor-shaped fixed point of 'LTyFixNat'.
   * 'logicalToHasType': embeds every 'LogicalHasType' derivation directly into
     the full kernel typing judgment 'HasType'.
   * 'logicalNormalize', 'logicalNormalizeRuntime', 'logicalNormalizeNeed':

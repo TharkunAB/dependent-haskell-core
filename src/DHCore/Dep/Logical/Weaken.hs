@@ -52,6 +52,24 @@ import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy, letIndexShift)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Logical.FixNat (
+    arrsTy (..),
+    arrsTyShift,
+    insTerm,
+    lamsLen (..),
+    lamsLenPlus,
+    lamsLenShiftCbs,
+    lamsLenSucc,
+    lamsLenTelLift,
+    natFixN (..),
+    shiftCbs (..),
+    shiftNatFixN,
+    shiftTyNComm,
+    telCtx (..),
+    telIns,
+    telLift (..),
+    telLiftShift,
+ )
 import DHCore.Dep.Logical.NbE (logicalKArgsWk (..), logicalKindWk (..), logicalRuntimeWk (..), logicalWfIdxWk (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Par (shiftSelected (..))
@@ -64,7 +82,7 @@ import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShif
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..))
+import DHCore.Dep.Weaken (apartShift (..), coWk (..), kindWk (..), rcoWk (..), shiftAltTy (..), shiftGAltTy (..), tyWk (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -194,6 +212,52 @@ logicalHasTypeWk sig c g (ELet mp a e b) ins (LTyLet kpi ka de db fr li) = case 
                 (freshShiftTy (Succ c) fr)
                 (letIndexShift c mp b li)
 logicalHasTypeWk sig c g (EAbsurd r co) ins (LTyAbsurd dco ap kr) = LTyAbsurd (coWk sig c g co ins dco) (apartShift @c ap) (logicalKindWk sig c g r ins kr)
+logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) lNat dF kF dz ds) =
+    case shiftNatFixN c d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s of
+        Refl -> case telLiftShift (Succ Zero) c cbs of
+            Refl -> case arrsTyShift c cbs rB of
+                Refl -> case lamsLenTelLift (Succ c) (Succ Zero) cbs of
+                    Refl -> case lamsLenTelLift (Succ (Succ c)) (Succ Zero) cbs of
+                        Refl -> case lamsLenTelLift (Succ (Succ (Succ c))) (Succ Zero) cbs of
+                            Refl -> case lamsLenShiftCbs Zero c cbs of
+                                Refl -> case lamsLenSucc Zero cbs of
+                                    Refl -> case lamsLenPlus (Succ Zero) c cbs of
+                                        Refl -> case lamsLenSucc (Succ c) cbs of
+                                            Refl -> case lamsLenSucc (Succ (Succ c)) cbs of
+                                                Refl -> case shiftTyNComm (Succ (lamsLen Zero cbs)) c rB of
+                                                    Refl -> case shiftTyNComm (Succ (Succ (lamsLen Zero cbs))) c (arrsTy cbs rB) of
+                                                        Refl -> case shiftTyNComm (Succ (Succ (Succ (lamsLen Zero cbs)))) c rB of
+                                                            Refl ->
+                                                                LTyFixNat
+                                                                    (Is d)
+                                                                    (Is m)
+                                                                    (Is (shiftTy c a))
+                                                                    (Is tm)
+                                                                    (Is (shiftTy (Succ c) mp))
+                                                                    (Is (shiftCbs c cbs))
+                                                                    (Is (shiftTy c rB))
+                                                                    (Is (shiftTy (lamsLen (Succ (Succ c)) cbs) q))
+                                                                    (Is (shiftTy (lamsLen (Succ (Succ c)) cbs) res))
+                                                                    (Is (shiftE (lamsLen (Succ c) cbs) z))
+                                                                    (Is tm2)
+                                                                    (Is (shiftTy (lamsLen (Succ (Succ c)) cbs) mp2))
+                                                                    (Is (shiftTy (lamsLen (Succ (Succ c)) cbs) a2))
+                                                                    (Is (shiftE (lamsLen (Succ (Succ (Succ c))) cbs) s))
+                                                                    (Is tmA)
+                                                                    (Is (shiftTy c mfA))
+                                                                    (Is (shiftTy c mpA))
+                                                                    lNat
+                                                                    (tyWk sig c g (natFixN d a tm mp (telLift (Succ Zero) cbs) q res z tm2 mp2 a2 s) ins dF)
+                                                                    (logicalKindWk sig c g (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ins kF)
+                                                                    (logicalHasTypeWk sig (lamsLen (Succ c) cbs) (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) z (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins)) dz)
+                                                                    ( logicalHasTypeWk
+                                                                        sig
+                                                                        (Succ (Succ (lamsLen (Succ c) cbs)))
+                                                                        (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g))
+                                                                        s
+                                                                        (insTerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (insTerm (TCon d) (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins))))
+                                                                        ds
+                                                                    )
 logicalHasTypeWk sig c g e ins (LTy0To1 d) = LTy0To1 (logicalHasTypeWk sig c g e ins d)
 
 -- | 'logicalHasTypeWk' on literal branches.

@@ -11,9 +11,10 @@ module DepSmallTheorems (
 ) where
 
 import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
+import DHCore.Dep.Eq (eqE)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
-import DHCore.Dep.Logical.FixNat (fixNatRed, fixNatRedN, forceNat, natStepEq)
+import DHCore.Dep.Logical.FixNat (LamB (..), arrsTy, fixNatRed, fixNatRedN, forceNat, natFixN, natStepEq, telLift)
 import DHCore.Dep.Logical.FixNatFund (fixNatFund)
 import DHCore.Dep.Logical.FixShape (NatFixParts (..), natFixParts)
 import DHCore.Dep.Logical.Girard (girardCore)
@@ -111,6 +112,13 @@ fixShapeTests =
     , ("D1 shape rejects (ECastR rec g) pred", rejects (shapeOf (var 0) (suc (EApp (EApp (ECastR (var 3) (RCoRefl funT)) (var 0)) (var 1)))))
     , ("D1 shape rejects rec (ECastR pred g)", rejects (shapeOf (var 0) (suc (EApp (EApp (var 3) (ECastR (var 0) (RCoRefl natT))) (var 1)))))
     , ("D1 shape rejects rec y under a coercion binder, y at the unshifted index of pred", rejects (shapeOf (var 0) (ECoLam natT natT (EApp (EApp (var 4) (var 0)) (var 2)))))
+    , ("D1 rule: plus is natFixN of its parts (eqE)", plusIsNatFixN)
+    , ("D1 rule: plus has the arrow type of LTyFixNat", funT == arr natT (arrsTy plusCbs natT))
+    , ("D1 shape accepts rec Z in mp", accepted (fixOf (TTm (EApp (var 0) zero)) TMultMany natT TMultMany natT))
+    , ("D1 shape accepts rec x in q", accepted (fixOf TMultMany (TTm recX) natT TMultMany natT))
+    , ("D1 shape accepts rec x in r", accepted (fixOf TMultMany TMultMany (TTm recX) TMultMany natT))
+    , ("D1 shape accepts rec x in mp2", accepted (fixOf TMultMany TMultMany natT (TTm recX) natT))
+    , ("D1 shape accepts rec x in a2", accepted (fixOf TMultMany TMultMany natT TMultMany (TTm recX)))
     ]
   where
     natT = TCon Zero
@@ -131,6 +139,19 @@ fixShapeTests =
         Nothing -> Nothing
     accepts e s = stepOf e == Just s
     rejects e = stepOf e == Nothing
+    accepted e = stepOf e /= Nothing
+    -- D1 step 3: the term of plus is natFixN of these parts.
+    plusCbs = [MkLamB ModeP TMultMany natT]
+    plusIsNatFixN = sameE (shapeOf (var 0) plusStep) (natFixN Zero funT ModeP TMultMany (telLift (Succ Zero) plusCbs) TMultMany natT (var 0) ModeP TMultMany natT (suc (EApp (var 0) (var 2))))
+    sameE x y = case eqE x y of
+        Just _ -> True
+        Nothing -> False
+    -- Controls: rec in the parts that natFixN takes without a change. The
+    -- kernel premise 'HasType' of LTyFixNat types them, and no logical
+    -- premise and no step of the semantic proof uses them.
+    zero = ECon Zero Zero [] [] [] [] []
+    recX = EApp (var 2) (var 1)
+    fixOf mp q r mp2 a2 = EFix funT (ELam ModeP mp natT (ELam ModeP TMultMany natT (ECase q (var 1) r [var 0, ELam ModeP mp2 a2 plusStep])))
     var i = EVar (ix i)
     ix :: Int -> Nat
     ix 0 = Zero

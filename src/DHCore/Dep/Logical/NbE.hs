@@ -3400,6 +3400,7 @@ logicalRegularity0 sig g (ELet _ a _ body) _ (LTyLet _ ka _ db fr _) =
     case typeOfD sig (ETerm a : g) body (logicalToHasType sig db) of
         Is r -> lowerFreshLogicalRuntime sig g a r (logicalToHasKind sig ka) fr (logicalRegularity0 sig (ETerm a : g) body r db)
 logicalRegularity0 _ _ _ _ (LTyAbsurd _ _ kr) = LLiftedResult kr
+logicalRegularity0 _ _ _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
 
 -- | Convert a Level-0 'LogicalRuntimeType' into 'ValidU'.
 logicalRuntimeToValidU ::
@@ -5426,4 +5427,5 @@ isLevelHT (LTyCase _ _ _ _ _ _) = Is L0
 isLevelHT (LTyCaseR _ _ _ _ _ _ _ _) = Is L0
 isLevelHT (LTyLet _ _ _ db _ _) = isLevelHT db
 isLevelHT (LTyAbsurd _ _ kr) = isLevel kr
+isLevelHT (LTyFixNat{}) = Is L0
 isLevelHT (LTy0To1 _) = Is L1

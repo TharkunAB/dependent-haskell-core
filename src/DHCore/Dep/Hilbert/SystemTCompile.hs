@@ -275,6 +275,13 @@ heuristics, both fragment layers enforce two hard soundness guards:
      accessible solely through 'STF_RecCall' in the exact syntactic form
      @EApp (EVar (Succ (Succ mIdx))) (EVar mIdx)@). Unapplied @f@, @f (S m)@,
      multi-step recursion (@half@), and general fixpoints fail closed.
+
+'LogicalHasType' also has the rule 'LTyFixNat' for recursor-shaped fixed
+points (PLAN.md, Slice 15, D1). Layer 1 does not cover it:
+'recognizeLogicalHasTypeWithCtx' never gives 'LTyFixNat', and
+'SystemTFragmentCore' at @allowFix = False@ has no 'EFix' form. Such a term
+fails closed in Layer 1. Layer 2 covers the same recursion with
+'STF_PrimRecNat'. This is a gap in coverage, not in soundness.
 -}
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x

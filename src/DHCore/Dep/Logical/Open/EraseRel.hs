@@ -875,6 +875,14 @@ plain kernel has 'typeUnique', in "DHCore.Check").
 runtime term does not use it. The fundamental lemma recurses on
 @ProofErased sig p rp@ for the source side of the scrutinee, so the
 recursion stays structural.
+
+'PEFix' is a leaf. It has no sub-proof for the body of the fixed point,
+and its runtime term is @RFix (eraseTerm e)@. Thus Pass C1 does not
+remove a proof case inside a fixed point. A sub-proof would need shift
+and substitution lemmas for 'ProofErased' through 'natFixN'. The leaf is
+sound: 'fundE' gives no result for it ('FixPoint'), so the pipeline is
+fail-closed for a term with a fixed point. PLAN.md (Slice 15, D1, step 3)
+gives 'PEFix' a sub-proof; this module uses the leaf form.
 -}
 
 -- | The runtime term @r@ is an erasure of the logical term @e@. See Note [Erasure with proof cases].
@@ -915,6 +923,7 @@ data ProofErased sig e r where
     PECaseR :: ProofErased sig e re -> PEList sig alts ralts -> ProofErased sig (ECaseR q i e co t alts) (RCaseR re ralts)
     PELet :: ProofErased sig e re -> ProofErased sig b rb -> ProofErased sig (ELet mp a e b) (RLet re rb)
     PEAbsurd :: ProofErased sig (EAbsurd t co) RAbsurd
+    PEFix :: ProofErased sig (EFix a e) (RFix (eraseTerm e))
     PECaseProof ::
         foreach (ord :: List SlotTag) ->
         ProofErased sig p rp ->
@@ -960,6 +969,7 @@ peErase (LTyCase _ de _ _ _ dalts) = PECase (peErase de) (peAlts dalts)
 peErase (LTyCaseR _ de _ _ _ _ _ dalts) = PECaseR (peErase de) (peAltsR dalts)
 peErase (LTyLet _ _ de db _ _) = PELet (peErase de) (peErase db)
 peErase (LTyAbsurd _ _ _) = PEAbsurd
+peErase (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = PEFix
 peErase (LTy0To1 d0) = peErase d0
 
 -- | 'peErase' on the runtime fields of a constructor.

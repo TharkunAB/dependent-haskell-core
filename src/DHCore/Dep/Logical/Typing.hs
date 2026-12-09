@@ -27,7 +27,7 @@ module DHCore.Dep.Logical.Typing (
     LogicalKArgs (..),
     LogicalRuntimeType (..),
 
-    -- * Standalone EFix-free logical typing
+    -- * Standalone logical typing
     LogicalLitBranches (..),
     LogicalSlotsOk (..),
     LogicalAltsOk (..),
@@ -47,6 +47,7 @@ module DHCore.Dep.Logical.Typing (
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk)
+import DHCore.Dep.Logical.FixNatSyntax (NatDecl, arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Prim (PrimLit, litType (..), primRep (..))
@@ -86,6 +87,7 @@ import DHCore.Dep.Syntax (
     reflect (..),
     revTys (..),
     shiftTy (..),
+    shiftTyN (..),
     substParamsD (..),
     substParamsKind (..),
     substParamsKindD (..),
@@ -132,6 +134,8 @@ existing 'DHCore.Dep.Syntax' types and expressions:
 Slice 10a-1 excludes 'EFix', non-positive datatypes, recursive newtypes,
 impredicative type quantification, higher-kinded quantification, erased
 existentials ('TExists'/'EPack'/'EUnpack*'), and type families ('TFam').
+Slice 15 (D1) admits one form of 'EFix': the recursor-shaped fixed point
+over Peano data of 'LTyFixNat'.
 Slice 10a-2 adds a standalone AVW17 sized-types model (Abel, Vezzosi, and
 Winterhalter, ICFP 2017) under "DHCore.Dep.Sized" (an orthogonal sibling of
 "DHCore.Dep.Logical") for sized inductive
@@ -410,7 +414,7 @@ data LogicalAltsROk sig g q alts cs ts i d j r where
         LogicalAltsROk sig g q alts cs ts i d (Succ j) r ->
         LogicalAltsROk sig g q (alt : alts) (MkCon slots : cs) ts i d j r
 
-{- | Standalone 'EFix'-free logical typing judgment over 'DHCore.Dep.Syntax'.
+{- | Standalone logical typing judgment over 'DHCore.Dep.Syntax'.
 See Note [Standalone logical sub-judgment without System DE].
 -}
 type LogicalHasType :: Sig -> List Entry -> Level -> Expr -> Ty -> Type
@@ -560,6 +564,38 @@ data LogicalHasType sig g lvl e a where
         Apart t1 t2 ->
         LogicalKind sig g lvl r KType ->
         LogicalHasType sig g lvl (EAbsurd r co) r
+    {- | A recursor-shaped fixed point over Peano data (PLAN.md, Slice 15, D1, step 3). See
+    Note [Recursor-shaped fixed points over Peano data] in "DHCore.Dep.Logical.FixNat".
+    -}
+    LTyFixNat ::
+        Is d ->
+        Is m ->
+        Is a ->
+        Is tm ->
+        Is mp ->
+        Is cbs ->
+        Is rB ->
+        Is q ->
+        Is r ->
+        Is z ->
+        Is tm2 ->
+        Is mp2 ->
+        Is a2 ->
+        Is s ->
+        Is tmA ->
+        Is mfA ->
+        Is mpA ->
+        Lookup sig d (NatDecl m d) ->
+        HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ->
+        LogicalKind sig g L0 (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType ->
+        LogicalHasType sig (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
+        LogicalHasType
+            sig
+            (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g))
+            L0
+            s
+            (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
+        LogicalHasType sig g L0 (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB))
     LTy0To1 ::
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g L1 e a
@@ -702,4 +738,5 @@ logicalToHasType sig (LTyCaseR kq de ki dco ld lka kr lalts) =
 logicalToHasType sig (LTyLet kmp ka de db fr li) =
     TyLet kmp (logicalToHasKind sig ka) (logicalToHasType sig de) (logicalToHasType sig db) fr li
 logicalToHasType sig (LTyAbsurd dco ap kr) = TyAbsurd dco ap (logicalToHasKind sig kr)
+logicalToHasType _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
 logicalToHasType sig (LTy0To1 d) = logicalToHasType sig d

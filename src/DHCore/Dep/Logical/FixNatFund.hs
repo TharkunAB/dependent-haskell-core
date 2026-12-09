@@ -98,8 +98,8 @@ list @appSL acc sl@. In the context, binder @j@ has the type
 'closeTAtAppendShift' closes this type to @cb@ closed by @sl@. The
 skeletons of the binders are 'skels' of the closed binder types, and
 'skelArrsTy' relates them to the skeleton of the type of the fixed point.
-The 'LogicalKind' premise of @arrsTy cbs rB@ gives the kind of each binder
-type ('arrDomKind', 'arrCodRuntime').
+The 'LogicalKind' premise of the type of the fixed point gives the kind of
+each binder type ('arrDomKind', 'arrCodRuntime').
 
 At the leaf, @lenSL acc = n + 1@. 'closeEAtAppend' splits the closing list
 of the context of @z@ into @sl@ at the depth @n + 1@, which closes the
@@ -264,7 +264,7 @@ fixNatFund ::
     foreach (a :: Ty) (tm :: TermMode) (mp :: Ty) (cbs :: List LamB) (rB :: Ty) (q :: Ty) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) (tmA :: TermMode) (mfA :: Ty) (mpA :: Ty) ->
     CloseSub sig rt g sl ->
     HasType sig g (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) ->
-    LogicalKind sig g L0 (arrsTy cbs rB) KType ->
+    LogicalKind sig g L0 (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType ->
     ClosedIH sig rt (telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
     ClosedIH sig rt (ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon d) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon d) : g)) s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
     Red0 sig rt (skel0 sig rt (closeT sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)))) (closeE sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s))
@@ -302,5 +302,5 @@ fixNatFund sig rt ws d m lNat g sl a tm mp cbs rB q r z tm2 mp2 a2 s tmA mfA mpA
                                                         (skels sig rt (closeCbs Zero sl cbs))
                                                         (skel0 sig rt (closeTAt Zero sl rB))
                                                         (closeHasType sig rt g sl (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) cs dF)
-                                                        (natZeroC sig rt d m lNat g sl cbs rB z cs (LLiftedResult (closeLogicalKind sig rt g sl (arrsTy cbs rB) KType cs kF)) ihZ)
-                                                        (natSuccC sig rt d m lNat g sl cbs rB s cs (LLiftedResult (closeLogicalKind sig rt g sl (arrsTy cbs rB) KType cs kF)) ihS)
+                                                        (natZeroC sig rt d m lNat g sl cbs rB z cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType cs kF))) ihZ)
+                                                        (natSuccC sig rt d m lNat g sl cbs rB s cs (arrCodRuntime (LLiftedResult (closeLogicalKind sig rt g sl (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB)) KType cs kF))) ihS)

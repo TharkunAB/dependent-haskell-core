@@ -85,6 +85,7 @@ module DHCore.Dep.Logical.FixNat (
     substNatCaseN (..),
     shiftNatFixN (..),
     substNatFixN (..),
+    insTerm (..),
     telIns (..),
     shiftTyNComm (..),
     telLiftShift (..),
@@ -287,6 +288,27 @@ instead, and 'wrapCV' adds the same cast to the original witness.
 @f@ steps to its lambda, the lambda takes @u@, the case selects the step
 branch, and the branch takes @p@. The result is @s@ under the closing
 substitution @[EApp f p, p, u]@. The identity holds for open @f@, @u@ and @p@.
+
+The logical typing rule is 'LTyFixNat' (step 3). It types 'natFixN' with the
+binder types @cbs@ of the leading lambdas and the result type @rB@ in the
+context of the fixed point. Its premises are a 'HasType' derivation of the
+whole term, the 'LogicalKind' of its type, and logical derivations of @z@ and
+@s@ in their contexts. "DHCore.Dep.Logical.FixNatFund" proves its case of
+the closed fundamental theorem.
+
+Coverage gap: the System T compiler ("DHCore.Dep.Hilbert.SystemTCompile")
+does not recognize 'LTyFixNat'. Its first layer stays free of 'EFix' and
+fails closed on such a term. Its second layer covers the same recursion
+with 'STF_PrimRecNat'.
+'SFix' unfolds without a condition, so a term with this fixed point has no
+full normal form: the step branch has @fix pred@ under the binder of the
+alternative. No part of the closed kernel normalizes under a binder. 'Step'
+has no rule under a binder, and 'logicalNormalize', 'reifyClosed' and the
+canonical forms in "DHCore.Dep.Logical.Fundamental" give the weak-head
+form of a closed term. The open model ("DHCore.Dep.Logical.Open.FixNatN")
+also stops at weak-head forms. On a neutral numeral, the fixed point steps
+once to its case, and the case on the neutral is neutral ('NeCase'). It
+does not unfold the recursive call under the binder of the alternative.
 -}
 
 {- Note [Recursor-shaped fixed points with more lambdas]

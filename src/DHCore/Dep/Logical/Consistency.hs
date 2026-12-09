@@ -97,7 +97,8 @@ is proved today from what waits on future compiler features:
 
   * Slice 10a-1 (this module and its siblings under "DHCore.Dep.Logical"):
     standalone strict positivity and acyclic-newtype checking ('LogicalSig'),
-    the 'EFix'-free stratified logical judgment ('LogicalHasType'), AVW17-style
+    the stratified logical judgment ('LogicalHasType', with 'EFix' only in
+    the recursor shape of 'LTyFixNat'), AVW17-style
     normalization ('logicalNormalize', 'logicalNormalizeRuntime',
     'logicalNormalizeNeed'), and logical consistency ('logicalConsistent',
     'logicalConsistentApp'). It requires no compiler changes and no @%L@/@%P@
