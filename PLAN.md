@@ -2411,8 +2411,8 @@ Primary sources:
 * Apol and Petrowitsch, "Elementary ∞-toposes from type theory",
   arXiv:2512.18891: a model of HoTT with enough univalent universes
   presents an elementary ∞-topos, through Joyal's tribes (a category
-  with a class of fibrations; for a model, the composites of context
-  projections). There is one subobject classifier for each universe; a
+  with a class of fibrations that contains every isomorphism; for a
+  model, the maps isomorphic to composites of context projections). There is one subobject classifier for each universe; a
   single one needs propositional resizing. Maruyama, "Homotopy Type
   Theory and Elementary ∞-Toposes: Proof of the Internal Language
   Conjecture", arXiv:2612.00624, proves the equivalence with universes
@@ -2465,8 +2465,9 @@ Rules for the whole slice:
   an explicit relation (`MorEq`), and composition respects it (the law
   `∘-resp-≈` of agda-categories; the local law record adds it, because
   the `Category` class of dependent-math does not have it). A quotient
-  is an equivalence relation carried as data, and the exact completion
-  of assemblies (14f) is built in this way. The syntax of the kernel
+  is an equivalence relation carried as data. Such a relation is
+  proof-relevant (a pseudo-equivalence relation), so the completion that
+  this rule builds is the ex/lex completion (see 14f). The syntax of the kernel
   needs neither, because substitutions are data. Lean templates that use
   `funext` or `Quot` (EffectiveTopos, paperlib) guide the structure
   only. Prior art: Hofmann, "Extensional concepts in intensional type
@@ -2553,11 +2554,18 @@ the record and a recorded reason why the instance waits.
 `Asm(A)` for a total combinatory algebra `A`: an object is a carrier
 with a realizability relation (each element has a realizer, and the
 relation is closed under the equivalence of `A`); a morphism is a
-function with a tracker. Acceptance: the category with its laws, the
+function for which a tracker exists, and equality of morphisms compares
+the functions only, not the trackers (nLab, "assembly"). Acceptance: the category with its laws, the
 terminal object, binary products, equalizers and exponentials. The LCCC
 structure follows 14c. Modest sets (each realizer realizes at most one
-element) are a full subcategory; they model System F, the type system of
-the plain kernel.
+element) are a full subcategory. Over sets they model System F, the
+type system of the plain kernel: a quantified type is the intersection
+over all partial equivalence relations (nLab, "partial equivalence
+relation"). Here that quantifies over a type of relations, which needs
+the impredicativity that the fork gets only from `Type : Type` (see
+`DHCore.Dep.Logical.Girard`) and a data wrapper that the positivity
+check accepts. The design note of 14d checks both and restates this
+acceptance if necessary.
 
 ### Slice 14e: the logical fragment in assemblies (kernel)
 
@@ -2571,8 +2579,23 @@ closed case it gives `logicalRealizes` (13c-3).
 
 ### Slice 14f: the realizability topos (library)
 
-The design note chooses the route: the tripos of a PCA (paperlib) or the
-exact completion of assemblies (EffectiveTopos). Acceptance: the
+The design note chooses the route (nLab, "realizability topos",
+Constructions):
+* the tripos of a PCA (paperlib);
+* the ex/reg completion of assemblies, the nLab's definition and the
+  route of EffectiveTopos. It needs a proof that assemblies form a
+  regular category, and proof-irrelevant relations;
+* the ex/lex completion of partitioned assemblies, whose objects are
+  pseudo-equivalence relations, as the setoid rule gives. Over sets it
+  needs the axiom of choice, because partitioned assemblies must be
+  projective. If "each element has a realizer" is data (a realizer for
+  each element), the choice is part of the data; the design note checks
+  this;
+* tracked partial setoids, the nLab's direct description of the
+  effective topos with all proofs ("effective topos", "effective topos
+  proofs"). It needs no quotients.
+
+Acceptance: the
 subobject classifier and an `ElementaryTopos` instance of dependent-math
 (or a local record with the recorded reason), and the embedding of
 assemblies.
