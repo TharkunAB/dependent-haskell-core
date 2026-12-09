@@ -19,6 +19,7 @@ module DHCore.Dep.Logical.WkCommute (
     wkTyAtAll,
     wkTyAtCoArr,
     wkTyAtCoArrR,
+    wkTyAtTm,
 
     -- * Kinds
     wkKindAtType,
@@ -148,16 +149,13 @@ and the logical fragment does not use them.
 
 Coverage. The 'Expr' lemmas cover the 24 forms in the conclusions of the
 32 rules of 'LogicalHasType'. The 'Ty' lemmas cover the forms that the
-rules of 'LogicalKind' and 'LogicalHasType' use, with two exceptions:
-
-  * 'TTm', in the matchability field of the result type of 'LTyLam',
-    'LTyTLamIdx' and 'LTyTLamType';
-  * 'tConApp', in 'LogicalKind' and in the result type of 'LTyCon'.
-
-These two have no lemma yet. A lemma for 'TTm' has the same three clauses.
-A lemma for 'tConApp' needs lemmas for 'TCon' and 'TApp', and an induction
-on the arguments. The module also covers all forms of 'Kind' and 'Entry',
-and nil and cons of the list sorts.
+rules of 'LogicalKind' and 'LogicalHasType' use, with one exception:
+'tConApp', in 'LogicalKind' and in the result type of 'LTyCon'. Its lemma
+is in the substitution part of Slice 13b-3, because it needs lemmas for
+'TCon' and 'TApp' and an induction on the arguments. 'TTm' occurs in the
+matchability field of the result type of 'LTyLam', 'LTyTLamIdx' and
+'LTyTLamType'. The module also covers all forms of 'Kind' and 'Entry', and
+nil and cons of the list sorts.
 -}
 
 -- | 'wkTyAt' commutes with 'TVar'. 'wkVarAt' weakens the variable.
@@ -240,6 +238,15 @@ wkTyAtCoArrR ::
 wkTyAtCoArrR WkId = Refl
 wkTyAtCoArrR (WkStep w) = case wkTyAtCoArrR @c @t1 @t2 @b w of Refl -> Refl
 wkTyAtCoArrR (WkLift w) = wkTyAtCoArrR @(Succ c) @t1 @t2 @b w
+
+-- | 'wkTyAt' commutes with 'TTm'.
+wkTyAtTm ::
+    forall (c :: Nat) (e :: Expr).
+    foreach (w :: Wk) ->
+    wkTyAt w c (TTm e) :~: TTm (wkEAt w c e)
+wkTyAtTm WkId = Refl
+wkTyAtTm (WkStep w) = case wkTyAtTm @c @e w of Refl -> Refl
+wkTyAtTm (WkLift w) = wkTyAtTm @(Succ c) @e w
 
 -- | 'wkKindAt' commutes with 'KType'.
 wkKindAtType ::

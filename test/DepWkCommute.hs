@@ -19,6 +19,7 @@ import DHCore.Dep.Logical.WkCommute (
     wkEAtApp,
     wkEAtCon,
     wkEAtLam,
+    wkEAtMatch,
     wkEAtVar,
     wkEsAtCons,
     wkEsAtNil,
@@ -28,11 +29,12 @@ import DHCore.Dep.Logical.WkCommute (
     wkRArgsAtNil,
     wkTyAtAll,
     wkTyAtMatchability,
+    wkTyAtTm,
     wkTyAtVar,
     wkTysAtCons,
     wkTysAtNil,
  )
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), SlotTag (..), TermMode (..), Ty (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -116,6 +118,15 @@ conSlots w =
                                     Refl -> case wkEAtVar @c @Zero w of
                                         Refl -> Refl
 
+-- | The matchability type of the lambda rules does not change under a weakening.
+tmUnmatchable ::
+    forall (c :: Nat).
+    foreach (w :: Wk) ->
+    wkTyAt w c (TTm (EMatch Unmatchable)) :~: TTm (EMatch Unmatchable)
+tmUnmatchable w = case wkTyAtTm @c @(EMatch Unmatchable) w of
+    Refl -> case wkEAtMatch @c @Unmatchable w of
+        Refl -> Refl
+
 -- | Force the composed proofs at closed weakenings and cutoffs.
 testComposed :: Bool
 testComposed =
@@ -126,10 +137,11 @@ testComposed =
         , case allFunVar @(Succ Zero) (WkStep (WkLift WkId)) of Refl -> True
         , case conSlots @Zero (WkStep (WkLift (WkStep WkId))) of Refl -> True
         , case conSlots @(Succ Zero) WkId of Refl -> True
+        , case tmUnmatchable @Zero (WkStep (WkLift (WkStep WkId))) of Refl -> True
         ]
 
 -- | All tests of the commutation lemmas.
 wkCommuteTests :: List (Tuple2 String Bool)
 wkCommuteTests =
-    [ ("WkCommute: the lemmas compose at an open weakening (lambda, forall, constructor) and reduce at closed ones", testComposed)
+    [ ("WkCommute: the lemmas compose at an open weakening (lambda, forall, constructor, matchability type) and reduce at closed ones", testComposed)
     ]
