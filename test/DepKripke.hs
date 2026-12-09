@@ -18,7 +18,7 @@ import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkO
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
-import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, fundAppO, fundLamO, redAtExpandO)
+import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, freshInstLower, fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO, redAtExpandO, redAtToRed1O)
 import DHCore.Dep.Logical.Open.Fundamental (fundAltsO, fundAltsRO, fundLitsO, fundSlotsO, fundamentalO)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
@@ -169,8 +169,9 @@ testOpenFundamental = case (fundamentalO, fundAltsO, fundAltsRO, fundSlotsO, fun
 
 -- | The proofs are in the types, so the test only references them.
 testOpenFundTerm :: Bool
-testOpenFundTerm = case (redAtExpandO, arrCodRuntime, fundLamO, fundAppO) of
-    (_, _, _, _) -> True
+testOpenFundTerm = case (redAtExpandO, arrCodRuntime, fundLamO, fundAppO, redAtToRed1O) of
+    (_, _, _, _, _) -> case (freshInstLower, fundLamRO, fundAppRO, fundLetO) of
+        (_, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenFundLeaf :: Bool
@@ -201,7 +202,7 @@ kripkeTests =
     , ("Open.SemSub: list D, an extension of the target commutes with the list action", testOpenListD)
     , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
     , ("Open.Fundamental: the dispatcher of the open fundamental theorem, with the pending cases as an argument", testOpenFundamental)
-    , ("Open.FundTerm: the open fundamental theorem for LTyLam and LTyApp", testOpenFundTerm)
+    , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundLeaf: the open fundamental theorem for variables, literals, matchabilities, multiplicities, the change of level and EAbsurd", testOpenFundLeaf)
     , ("Open.FundBase: variable lookup and extension of a semantic substitution, runtime types along a list, skeletons along open coercions", testOpenFundBase)
     , ("SubActionAlt: the list action commutes with galtTy, altTy, substParamsD, tyArgs, revTys, the heads of environments, freshness at Zero and branchAt, and keeps the field multiplicities", testSubActionAlt)
