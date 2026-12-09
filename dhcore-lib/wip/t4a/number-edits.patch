@@ -1,0 +1,30 @@
+--- a/dhcore-lib/src/Data/Transformer/Number/Dependent.hs
++++ b/dhcore-lib/src/Data/Transformer/Number/Dependent.hs
+@@ -60,6 +60,7 @@
+     scanAccV (..),
+     stepAccV (..),
+     finishAccV (..),
++    denMinusOne (..),
+ ) where
+ 
+ import Data.Nat.Dependent (Nat (..), eqNat, minus, mul, plus)
+@@ -167,7 +168,7 @@
+ 
+ -- | The product of two denominators, minus one: @(m + 1) (n + 1) - 1 = m n + m + n@.
+ denMinusOne :: Nat -> Nat -> Nat
+-denMinusOne m n = plus (mul m n) (plus m n)
++denMinusOne m n = plus m (plus n (mul m n))
+ 
+ -- | Test @x <= y@ by cross-multiplying the numerators with the denominators.
+ leQ :: Q -> Q -> Bool
+@@ -278,8 +279,8 @@
+ 
+ -- | The dot product of two rational vectors. The extra elements of the longer one are ignored.
+ dotQ :: List Q -> List Q -> Q
+-dotQ [] _ = zeroQ
+-dotQ (_ : _) [] = zeroQ
++dotQ [] _ = MkQ (MkZ Zero Zero) Zero
++dotQ (_ : _) [] = dotQ [] []
+ dotQ (x : xs) (y : ys) = addQ (mulQ x y) (dotQ xs ys)
+ 
+ -- | Multiply a matrix (a list of rows) by a vector.

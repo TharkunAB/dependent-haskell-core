@@ -2756,6 +2756,20 @@ score. A library module that carries these proofs switches off rewrite
 rules, because the type checker reduces its functions differently at -O1
 (see `FINDINGS.md`).
 
+Pause (2026-12-09). The side project stopped in T4a, step 1. T0, T1,
+T2a (with T2b and T2c) and T3a are done. T3a compiles the lag selector to
+transformer weights and proves that the generic agreement theorems apply
+(`Data.Transformer.Compile.Dependent`), with finite checks for sample V, P
+and c. Step 1 of T4a should prove exactness of the compiled head for all V,
+P and c. Two compiler limits block it. First, a closed denominator such as
+`denMinusOne Zero Zero` stays stuck in a proof body with open arguments, so
+the shadow lemma (the dot product of 0/1 rational vectors is the rational of
+the natural dot product) cannot be proved. Second, the constant `zeroQ` does
+not unfold in open contexts, and editing `dotQ` to avoid it can trigger a
+GHC panic at -O1. The draft is in `dhcore-lib/wip/t4a/`. The fallback is to
+restrict the claim to closed instances checked by computation, as in the
+compile example module.
+
 ## Compiler limitations that shape the design
 
 All earlier certification, GADT, and sorted-descriptor repros
