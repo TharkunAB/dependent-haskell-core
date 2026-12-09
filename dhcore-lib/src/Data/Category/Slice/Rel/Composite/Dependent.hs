@@ -16,6 +16,8 @@ See Note [Composition by a graph relation].
 module Data.Category.Slice.Rel.Composite.Dependent (
     CatComp (..),
     TriComp (..),
+    SCompArrow (..),
+    sliceCompArrow,
     sliceComp,
 ) where
 
@@ -36,6 +38,14 @@ of @cr g f h@, in 'Exists'. This is the pattern of @caApply@ and
 
 The slice composite needs one law: if @tri p q m1@ and @tri q r m2@, and
 @h@ is a composite of @m2@ and @m1@, then @tri p r h@. 'TriComp' holds it.
+
+'sliceCompArrow' works on the arrows and the triangles. It returns the
+composite @h@ of @m2@ and @m1@ with the proof of @cr m2 m1 h@ and the
+outer triangle ('SCompArrow'). 'sliceComp' matches its two slice
+morphisms, calls 'sliceCompArrow' on their arrows and triangles, and
+packs @h@ and the outer triangle. So the laws of Note [Laws of the slice
+category] in "Data.Category.Slice.Rel.Laws.Dependent" apply to the arrow
+of 'sliceComp' through the proof that 'sliceCompArrow' returns.
 See also Note [Slices by relations] in "Data.Category.Slice.Rel.Dependent".
 -}
 
@@ -96,8 +106,70 @@ data TriComp hom x tri cr where
         ) ->
         TriComp hom x tri cr
 
+{- | The result of 'sliceCompArrow': the composite @h@ of @m2@ and @m1@,
+the proof of @cr m2 m1 h@, and the outer triangle @tri p r h@.
+See Note [Composition by a graph relation].
+-}
+type SCompArrow ::
+    forall {obj :: Type} {a :: obj} {b :: obj} {c :: obj}.
+    forall (hom :: obj -> obj -> Type) (x :: obj) ->
+    (forall (a1 :: obj) (b1 :: obj). hom a1 x -> hom b1 x -> hom a1 b1 -> Type) ->
+    (forall (a1 :: obj) (b1 :: obj) (c1 :: obj). hom b1 c1 -> hom a1 b1 -> hom a1 c1 -> Type) ->
+    hom a x ->
+    hom c x ->
+    hom b c ->
+    hom a b ->
+    Type
+data SCompArrow hom x tri cr p r m2 m1 where
+    MkSCompArrow ::
+        forall
+            {obj :: Type}
+            (hom :: obj -> obj -> Type)
+            (x :: obj)
+            (tri :: forall (a1 :: obj) (b1 :: obj). hom a1 x -> hom b1 x -> hom a1 b1 -> Type)
+            (cr :: forall (a1 :: obj) (b1 :: obj) (c1 :: obj). hom b1 c1 -> hom a1 b1 -> hom a1 c1 -> Type)
+            (a :: obj)
+            (b :: obj)
+            (c :: obj)
+            (p :: hom a x)
+            (r :: hom c x)
+            (m2 :: hom b c)
+            (m1 :: hom a b)
+            (h :: hom a c).
+        Inspect h ->
+        cr m2 m1 h ->
+        tri p r h ->
+        SCompArrow hom x tri cr p r m2 m1
+
+{- | The composite of two slice morphisms, on their arrows and triangles:
+the composite arrow, its proof of @cr m2 m1 h@, and the outer triangle.
+See Note [Composition by a graph relation].
+-}
+sliceCompArrow ::
+    forall
+        {obj :: Type}
+        {hom :: obj -> obj -> Type}
+        {x :: obj}
+        {tri :: forall (a :: obj) (b :: obj). hom a x -> hom b x -> hom a b -> Type}
+        {cr :: forall (a :: obj) (b :: obj) (c :: obj). hom b c -> hom a b -> hom a c -> Type}
+        {a :: obj}
+        {b :: obj}
+        {c :: obj}
+        {p :: hom a x}
+        {q :: hom b x}
+        {r :: hom c x}.
+    CatComp hom cr ->
+    TriComp hom x tri cr ->
+    foreach (m2 :: hom b c) ->
+    foreach (m1 :: hom a b) ->
+    tri q r m2 ->
+    tri p q m1 ->
+    SCompArrow hom x tri cr p r m2 m1
+sliceCompArrow (MkCatComp comp) (MkTriComp law) m2 m1 t2 t1 = case comp m2 m1 of
+    MkExists h ch -> MkSCompArrow (Reveal h Refl) ch (law t1 t2 ch)
+
 {- | The composite of two slice morphisms. The arrow of the result is the
-composite that the evaluator returns.
+composite that 'sliceCompArrow' returns.
 See Note [Composition by a graph relation].
 -}
 sliceComp ::
@@ -115,6 +187,6 @@ sliceComp ::
     SHom hom x tri t u ->
     SHom hom x tri s t ->
     SHom hom x tri s u
-sliceComp (MkCatComp comp) (MkTriComp law) (MkSHom (Reveal m2 Refl) t2) (MkSHom (Reveal m1 Refl) t1) =
-    case comp m2 m1 of
-        MkExists h ch -> MkSHom (Reveal h Refl) (law t1 t2 ch)
+sliceComp cc tc (MkSHom (Reveal m2 Refl) t2) (MkSHom (Reveal m1 Refl) t1) =
+    case sliceCompArrow cc tc m2 m1 t2 t1 of
+        MkSCompArrow eh _ t -> MkSHom eh t

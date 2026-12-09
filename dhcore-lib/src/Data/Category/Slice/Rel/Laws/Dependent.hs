@@ -26,11 +26,13 @@ import Data.Kind (Type)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Two slice morphisms are equal when their arrows are equal by @MorEq@. The
 triangle proofs do not count, because a triangle is a proposition about
-the arrows. The arrow of a composite from @sliceComp@ is the arrow @h@
-that the evaluator of @CatComp@ returns, with a proof of @cr m2 m1 h@.
-The arrow of an identity from @sliceId@ is the arrow @i@ that the
-evaluator of @CatId@ returns, with a proof of @ir i@. Thus the laws of
-the slice category are laws of the relations @cr@ and @ir@:
+the arrows. @sliceCompArrow@ returns, for the arrows @m2@ and @m1@ of its
+arguments, the composite @h@ with a proof of @cr m2 m1 h@, and
+@sliceComp@ packs this @h@ as the arrow of its result. @sliceIdArrow@
+returns the identity @i@ with a proof of @ir i@, and @sliceId@ packs this
+@i@. So the laws of the slice category for @sliceComp@ and @sliceId@ are
+laws of the relations @cr@ and @ir@, and they apply to the proofs that
+@sliceCompArrow@ and @sliceIdArrow@ return:
 
   * left identity ('sliceIdLeftArrow'): if @ir i@ and @cr i m h@, then
     @h = m@;
@@ -48,6 +50,11 @@ generic @hom@ is not positive (Note [Laws with the bare MorEq family] in
 The proofs use the laws of the base category ('BareCatLaws') and the
 soundness of the relations, as function arguments: @cr g f h@ gives
 @h = CompMor g f@, and @ir i@ gives @i = IdMor a@.
+
+Follow-up: no law here says that the composite respects @MorEq@ (if
+@m1 = m1'@ and @m2 = m2'@, @cr m2 m1 h@ and @cr m2' m1' h'@, then
+@h = h'@). It follows from the soundness of @cr@ and the congruence laws
+'bareCongL' and 'bareCongR', but we do not state it yet.
 -}
 
 {- | Left identity of the slice category, on the arrows.

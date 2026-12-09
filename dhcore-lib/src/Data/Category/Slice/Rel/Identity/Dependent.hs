@@ -16,6 +16,8 @@ See Note [Identities by a relation].
 module Data.Category.Slice.Rel.Identity.Dependent (
     CatId (..),
     TriId (..),
+    SIdArrow (..),
+    sliceIdArrow,
     sliceId,
 ) where
 
@@ -34,6 +36,12 @@ datatype non-positive. Thus we use the pattern of the composite (Note
 that @i@ is an identity. The evaluator in 'CatId' takes a retained object
 @a@ and returns a retained @i@ with a proof of @ir i@. The law 'TriId'
 says that the triangle @p . i = p@ commutes when @i@ is an identity.
+
+'sliceIdArrow' returns the identity @i@ at @a@ with the proof of @ir i@
+and the triangle @tri p p i@ ('SIdArrow'). 'sliceId' packs @i@ and the
+triangle. So the laws of Note [Laws of the slice category] in
+"Data.Category.Slice.Rel.Laws.Dependent" apply to the arrow of 'sliceId'
+through the proof that 'sliceIdArrow' returns.
 
 'sliceId' takes the domain @a@ and the arrow @p@ of the object as
 retained arguments, not the object. A caller cannot pass an object that
@@ -79,8 +87,53 @@ data TriId hom x tri ir where
         (forall {a :: obj} {p :: hom a x} {i :: hom a a}. ir i -> tri p p i) ->
         TriId hom x tri ir
 
+{- | The result of 'sliceIdArrow': the identity @i@, the proof of @ir i@,
+and the triangle @tri p p i@. See Note [Identities by a relation].
+-}
+type SIdArrow ::
+    forall {obj :: Type} {a :: obj}.
+    forall (hom :: obj -> obj -> Type) (x :: obj) ->
+    (forall (a1 :: obj) (b1 :: obj). hom a1 x -> hom b1 x -> hom a1 b1 -> Type) ->
+    (forall (a1 :: obj). hom a1 a1 -> Type) ->
+    hom a x ->
+    Type
+data SIdArrow hom x tri ir p where
+    MkSIdArrow ::
+        forall
+            {obj :: Type}
+            (hom :: obj -> obj -> Type)
+            (x :: obj)
+            (tri :: forall (a1 :: obj) (b1 :: obj). hom a1 x -> hom b1 x -> hom a1 b1 -> Type)
+            (ir :: forall (a1 :: obj). hom a1 a1 -> Type)
+            (a :: obj)
+            (p :: hom a x)
+            (i :: hom a a).
+        Inspect i ->
+        ir i ->
+        tri p p i ->
+        SIdArrow hom x tri ir p
+
+{- | The identity of the slice object with domain @a@ and arrow @p@, on the
+arrows: the identity arrow, its proof of @ir i@, and the triangle.
+See Note [Identities by a relation].
+-}
+sliceIdArrow ::
+    forall
+        {obj :: Type}
+        {hom :: obj -> obj -> Type}
+        {x :: obj}
+        {tri :: forall (a :: obj) (b :: obj). hom a x -> hom b x -> hom a b -> Type}
+        {ir :: forall (a :: obj). hom a a -> Type}.
+    CatId hom ir ->
+    TriId hom x tri ir ->
+    foreach (a :: obj) ->
+    foreach (p :: hom a x) ->
+    SIdArrow hom x tri ir p
+sliceIdArrow (MkCatId idE) (MkTriId law) a _ = case idE a of
+    MkExists i ii -> MkSIdArrow (Reveal i Refl) ii (law ii)
+
 {- | The identity of the slice object with domain @a@ and arrow @p@. Its
-arrow is the identity that the evaluator returns.
+arrow is the identity that 'sliceIdArrow' returns.
 See Note [Identities by a relation].
 -}
 sliceId ::
@@ -95,5 +148,5 @@ sliceId ::
     foreach (a :: obj) ->
     foreach (p :: hom a x) ->
     SHom hom x tri (MkSObj (Reveal a Refl) (Reveal p Refl)) (MkSObj (Reveal a Refl) (Reveal p Refl))
-sliceId (MkCatId idE) (MkTriId law) a _ = case idE a of
-    MkExists i ii -> MkSHom (Reveal i Refl) (law ii)
+sliceId ci ti a p = case sliceIdArrow ci ti a p of
+    MkSIdArrow ei _ t -> MkSHom ei t
