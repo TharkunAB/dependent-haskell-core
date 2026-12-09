@@ -67,6 +67,8 @@ We expect these to move upstream:
     @Data.Combinator@ subtree of their own.
   * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
     @Is2@). It can also go to dependent-base.
+  * Integers as differences (@Data.Transformer.Number.Dependent@): they may
+    belong in dependent-base next to @Data.Nat.Dependent@.
   * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
     affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
     and semirings with matrices indexed by their dimensions.
