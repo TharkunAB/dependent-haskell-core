@@ -159,6 +159,7 @@ import DHCore.Dep.SystemDE.Typing (
     DIsTypeAt (..),
     DRed (..),
     DReds (..),
+    DTmWrap (..),
     DTyFormL (..),
     DValue (..),
     IsL0Ty (..),
@@ -398,10 +399,6 @@ coStepsConvCong co' Refl (CRs_Step mid cr rest) =
 --------------------------------------------------------------------------------
 -- Section 2: Reflection helpers and valuation/joinability utilities
 --------------------------------------------------------------------------------
-
--- | Retained runtime witness for a term index.
-data DTmWrap (t :: DTm) where
-    MkDTmWrap :: foreach (t :: DTm) -> DTmWrap t
 
 -- | Retained runtime witness for a coercion index.
 data DCoWrap (co :: DCo) where

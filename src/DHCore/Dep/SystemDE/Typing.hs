@@ -18,6 +18,7 @@ stratification ('DType0', 'DType1', 'DAllL0', 'DTLamL0', 'DTAppL0').
 module DHCore.Dep.SystemDE.Typing (
     -- * Promoted term/type and context helpers
     addNat (..),
+    DTmWrap (..),
     lenCtx (..),
     appCtx (..),
     shiftEntry (..),
@@ -5486,6 +5487,7 @@ parStarSubst2Arg l1 l2 r1 r2 step pstep pl1 pr1 pl pr =
         (CP_Rel pl1)
         (CPS_Rel pl)
 
+-- | Retained runtime witness for a term index.
 data DTmWrap (t :: DTm) where
     MkDTmWrap :: foreach (t :: DTm) -> DTmWrap t
 
