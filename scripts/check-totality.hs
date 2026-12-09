@@ -2,6 +2,9 @@
 {- | Build the kernels with totality metadata and report every standalone verdict.
 
 Uses only GHC boot packages so it runs directly with @runhaskell@ or @runghc@.
+
+With @--strict@ the script exits with a non-zero code when the report shows any
+unknown, partial or assumed verdict. The verdict counts are the ones in the report.
 -}
 module Main (main) where
 
@@ -19,8 +22,8 @@ import System.Directory (
     getCurrentDirectory,
     listDirectory,
  )
-import System.Environment (getEnvironment, lookupEnv)
-import System.Exit (ExitCode (..), die)
+import System.Environment (getArgs, getEnvironment, lookupEnv)
+import System.Exit (ExitCode (..), die, exitWith)
 import System.FilePath (makeRelative, replaceExtension, takeDirectory, (</>))
 import System.Process (CreateProcess (..), createProcess, proc, readProcess, waitForProcess)
 
@@ -133,6 +136,8 @@ formatPct num denom =
 
 main :: IO ()
 main = do
+    args <- getArgs
+    let strict = "--strict" `elem` args
     root <- findRoot
     -- The kernel and the local library dhcore-lib (PLAN.md, Slice 14a).
     kernelSources <- findHaskellFiles (root </> "src" </> "DHCore")
@@ -238,3 +243,9 @@ main = do
                 )
             putStrLn ("Bindings with source names: " ++ show srcTotal ++ "/" ++ show srcAll ++ " total.")
             putStrLn ("Per-module counts and open verdicts: " ++ outDir)
+            let open = unknownCount + partialCount + assumedCount
+            if strict && open > 0
+                then do
+                    putStrLn ("strict: " ++ show open ++ " open verdicts (see open.tsv)")
+                    exitWith (ExitFailure 1)
+                else pure ()
