@@ -21,6 +21,7 @@ in the second column at a general target length @n@:
   actArgsAtConsCo      closeArgsAtConsCo
   actTyAtFreshZero     closeFreshTyZero
   actEAtBranchAt       closeBranchAt
+  sameLenActFieldPis   sameLenCloseFieldPis
 
 'actSlotPisAt' and 'actFieldPisAt' are the functions @closeSlotPisAt@ and
 @closeFieldPisAt@ of NbE at a general target length. The act form of
@@ -42,6 +43,9 @@ module DHCore.Dep.Logical.SubActionAlt (
     actSlotPisAt (..),
     shiftFieldPisAtN (..),
     actFieldPisAt (..),
+    sameLenShiftFieldPis (..),
+    sameLenShiftFieldPisAtN (..),
+    sameLenActFieldPis (..),
     shiftTyAtNGAltTy (..),
     actTyAtGAltTy (..),
     shiftTyAtNAltTy (..),
@@ -60,7 +64,7 @@ module DHCore.Dep.Logical.SubActionAlt (
 ) where
 
 import DHCore.Dep.Fresh (FreshTy (..), freshShiftTy, freshShiftedRepl, freshSubstTy)
-import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..), shiftEN (..), shiftRArgN (..))
+import DHCore.Dep.Logical.NbE (SameLenTy (..), SubList (..), lenEntries (..), sameLenSubstFieldPis (..), shiftEN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.SubAction
 import DHCore.Dep.Logical.SubActionCon (actEsAtCons (..), actEsAtNil (..))
 import DHCore.Dep.Logical.Subst (SubOk (..))
@@ -100,6 +104,32 @@ actFieldPisAt :: Nat -> Nat -> SubList -> List Ty -> List Ty
 actFieldPisAt n c SLNil pis = shiftFieldPisAtN n c pis
 actFieldPisAt n c (SLCons k0 e0 rest) pis =
     substFieldPis c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actFieldPisAt n (Succ c) rest pis)
+
+-- | 'shiftFieldPis' keeps 'SameLenTy'.
+sameLenShiftFieldPis ::
+    foreach (c :: Nat) (pis :: List Ty) (fs :: List Ty) ->
+    SameLenTy pis fs ->
+    SameLenTy (shiftFieldPis c pis) fs
+sameLenShiftFieldPis _ [] [] SLTyNil = SLTyNil
+sameLenShiftFieldPis c (_ : pis) (_ : fs) (SLTyCons rest) = SLTyCons (sameLenShiftFieldPis (Succ c) pis fs rest)
+
+-- | @n@ shifts keep 'SameLenTy'.
+sameLenShiftFieldPisAtN ::
+    foreach (n :: Nat) (c :: Nat) (pis :: List Ty) (fs :: List Ty) ->
+    SameLenTy pis fs ->
+    SameLenTy (shiftFieldPisAtN n c pis) fs
+sameLenShiftFieldPisAtN Zero _ _ _ slen = slen
+sameLenShiftFieldPisAtN (Succ n) c pis fs slen =
+    sameLenShiftFieldPis c (shiftFieldPisAtN n c pis) fs (sameLenShiftFieldPisAtN n c pis fs slen)
+
+-- | The list action keeps 'SameLenTy'.
+sameLenActFieldPis ::
+    foreach (n :: Nat) (c :: Nat) (sl :: SubList) (pis :: List Ty) (fs :: List Ty) ->
+    SameLenTy pis fs ->
+    SameLenTy (actFieldPisAt n c sl pis) fs
+sameLenActFieldPis n c SLNil pis fs slen = sameLenShiftFieldPisAtN n c pis fs slen
+sameLenActFieldPis n c (SLCons k0 e0 rest) pis fs slen =
+    sameLenSubstFieldPis c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actFieldPisAt n (Succ c) rest pis) fs (sameLenActFieldPis n (Succ c) rest pis fs slen)
 
 -- | @n@ shifts commute with 'galtTy' at a reversed environment of types.
 shiftTyAtNGAltTy ::
