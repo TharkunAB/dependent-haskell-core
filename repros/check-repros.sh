@@ -133,6 +133,8 @@ check ForeachBinderFamilyKind "GHC-83865" . \
   -fno-code ForeachBinderFamilyKind.hs
 check RetainedIndexCtorNoTable "GHC-83865" . \
   -fno-code RetainedIndexCtorNoTable.hs
+check RetainedRefinementUnderCtor "GHC-83605" . \
+  -fno-code RetainedRefinementUnderCtor.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
