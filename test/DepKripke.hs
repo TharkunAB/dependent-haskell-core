@@ -24,7 +24,7 @@ import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkO
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.EraseRel (PEList (..), ProofErased (..), peErase, relCast, relExpandR, relExpandS)
-import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), ObservedR (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundB, eraseSoundFO, firstOrder)
+import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), ObservedR (..), RObs (..), RObsList (..), SObs (..), SObsList (..), SomePE (..), eqObs, eraseProofCasesL, eraseSoundB, eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FixNat (actNatFix, actNatLam, actNatUnfold, fixNatRedO, forceNatO, natIndO, natNeApp, natRedAt)
 import DHCore.Dep.Logical.Open.FixNatN (fixNatRedNO, natLeafRedO, natStepEqNO, natTelO, wkNatLeafO)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
@@ -587,12 +587,13 @@ testFundEraseLet1 =
             && result (fundERun0 fundEraseSig (ELet TMultMany (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))) (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero))) EMultMany) TMultiplicity dLetIdDead (PELet (PETLam (PELam PEVar)) PEMultMany))
 
 {- | Check a closed term, recognize its logical derivation, and observe it
-with 'eraseSoundB' at the erasure that the function gives. 'Nothing' if
+with 'eraseSoundB' at the erasure that the function gives ('SomePE'
+hides its runtime term). 'Nothing' if
 the check or the recognition fails; @Just Nothing@ if the type is not
 first-order; @Just (Just (Left nr))@ if 'fundE' gives no result; else the
 observation and the numbers of source and runtime steps.
 -}
-eraseObsB :: foreach (sig :: Sig) (e :: Expr) -> (forall (a :: Ty). LogicalHasType sig [] L0 e a -> ProofErased sig e r) -> Maybe (Maybe (Either NoResult (Tuple3 Obs Int Int)))
+eraseObsB :: foreach (sig :: Sig) (e :: Expr) -> (forall (a :: Ty). LogicalHasType sig [] L0 e a -> SomePE sig e) -> Maybe (Maybe (Either NoResult (Tuple3 Obs Int Int)))
 eraseObsB sig e mkPe = case checkClosed sig e of
     Nothing -> Nothing
     Just (Checked ws a d) -> case checkLogicalSig sig of
@@ -602,10 +603,11 @@ eraseObsB sig e mkPe = case checkClosed sig e of
                 Nothing -> Nothing
                 Just dl -> case firstOrder sig rt eraseFuel (skel0 sig rt a) of
                     Nothing -> Just Nothing
-                    Just fo -> case peIs e (mkPe dl) of
-                        Is r -> case eraseSoundB sig rt ws ls lr e a r fo dl (mkPe dl) of
-                            Left nr -> Just (Just (Left nr))
-                            Right (ObservedR o so ro) -> Just (Just (Right (o, sobsSteps so, robsSteps ro)))
+                    Just fo -> case mkPe dl of
+                        SomePE pe -> case peIs e pe of
+                            Is r -> case eraseSoundB sig rt ws ls lr e a r fo dl pe of
+                                Left nr -> Just (Just (Left nr))
+                                Right (ObservedR o so ro) -> Just (Just (Right (o, sobsSteps so, robsSteps ro)))
 
 {- | 'eraseSoundB' at the ordinary erasure ('peErase') gives the
 observations of 'testEraseSound', with source and runtime steps. On
@@ -632,13 +634,29 @@ testEraseSoundB =
         notFirstOrder x = case x of
             Just Nothing -> True
             _ -> False
-     in observes (s1 [s1 [z1]]) (eraseObsB eraseSig (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ)) peErase)
-            && observes (s1 [z1]) (eraseObsB eraseSig (eraseS (EApp (eraseLam (EVar Zero)) eraseZ)) peErase)
-            && observes (box (s1 [z1])) (eraseObsB eraseSig (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) peErase)
-            && notFirstOrder (eraseObsB eraseSig (eraseLam (EVar Zero)) peErase)
-            && observes z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECase (PECon PENil) (PECons (PECon PENil) PENil)))
-            && observesNoRuntimeStep z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECaseProof [] (PECon PENil) (PECon PENil)))
-            && c1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECaseProof [TagTm] (PECon PENil) (PECon PENil)))
+     in observes (s1 [s1 [z1]]) (eraseObsB eraseSig (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ)) (SomePE . peErase))
+            && observes (s1 [z1]) (eraseObsB eraseSig (eraseS (EApp (eraseLam (EVar Zero)) eraseZ)) (SomePE . peErase))
+            && observes (box (s1 [z1])) (eraseObsB eraseSig (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) (SomePE . peErase))
+            && notFirstOrder (eraseObsB eraseSig (eraseLam (EVar Zero)) (SomePE . peErase))
+            && observes z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> SomePE (PECase (PECon PENil) (PECons (PECon PENil) PENil))))
+            && observesNoRuntimeStep z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> SomePE (PECaseProof [] (PECon PENil) (PECon PENil))))
+            && c1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> SomePE (PECaseProof [TagTm] (PECon PENil) (PECon PENil))))
+
+{- | The pipeline of Pass C1: 'eraseProofCasesL' gives the erasure, and
+'eraseSoundB' observes it. On @case MkUnit of MkUnit -> Z@ the pass uses
+the proof case: the runtime term has no step. On @case MkBox Z of MkBox x
+-> x@ the constructor has a field, so the pass keeps the case: the
+runtime term takes steps. Both observe @Z@ and give no 'C1Mismatch'. See
+Note [Erasure soundness] in "DHCore.Dep.Logical.Open.EraseSound".
+-}
+testEraseProofCases :: Bool
+testEraseProofCases =
+    let z1 = OCon (Succ Zero) Zero []
+        observes noStep o x = case x of
+            Just (Just (Right (o', ns, nr))) -> eqObs o o' && ns > 0 && (if noStep then nr == 0 else nr > 0)
+            _ -> False
+     in observes True z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (eraseProofCasesL fundEraseSig))
+            && observes False z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []]) (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (EVar Zero)]) (eraseProofCasesL fundEraseSig))
 
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
@@ -712,6 +730,7 @@ kripkeTests =
     , ("Open.FundErase: the binary fundamental lemma before substitution, at the empty substitution: an ordinary erasure gives a result; a Pass C1 erasure gives a result at the right slot order and C1Mismatch at a wrong slot order or for a constructor with a field", testFundErase)
     , ("Open.FundErase: a let with a bound term at Level 1 gives a result, with a Level 1 body (fundE1) and with a Level 0 body (fundE); hand-built derivations", testFundEraseLet1)
     , ("Open.EraseSound (eraseSoundB): erasure soundness with proof cases; the ordinary erasure gives the observations of eraseSoundFO; the Pass C1 erasure of a Unit case gives the same observation with no runtime step, and C1Mismatch at a wrong slot order", testEraseSoundB)
+    , ("Open.EraseSound: Pass C1 on a derivation (eraseProofCasesL) then eraseSoundB: the proof case at a field-free single constructor (no runtime step), the ordinary case for a constructor with a field", testEraseProofCases)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FixNat: the open fundamental theorem at a fixed point of recursor shape over a Peano datatype; the list action commutes with natFix; induction on the open semantic numeral has a neutral case", testOpenFixNat)
     , ("Open.FixNatN: the open reducibility of a fixed point of recursor shape with more leading lambdas; the telescope relation moves along worlds; the step body gets rec p for ih", testOpenFixNatN)

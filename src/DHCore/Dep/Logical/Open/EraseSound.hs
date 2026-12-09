@@ -25,6 +25,9 @@ module DHCore.Dep.Logical.Open.EraseSound (
     ObservedR (..),
     ObservedListR (..),
     eraseSoundB,
+    SomePE (..),
+    SomePEList (..),
+    eraseProofCasesL,
 ) where
 
 import DHCore.Dep.Context
@@ -33,8 +36,9 @@ import DHCore.Dep.EraseThm.RuntimePSubst (psubstRNil)
 import DHCore.Dep.Logical.NbE (SubList (..))
 import DHCore.Dep.Logical.Neutral (NeVal (..))
 import DHCore.Dep.Logical.Open.Canonical (neClosed)
-import DHCore.Dep.Logical.Open.EraseRel (InterpFieldsE (..), InterpPosE (..), MuDataE (..), PredEqE (..), ProofErased, RelE0, RelE0List, RelMatch (..), RelPrim (..), SrcVal (..), atRelE0List)
+import DHCore.Dep.Logical.Open.EraseRel (InterpFieldsE (..), InterpPosE (..), MuDataE (..), PEList (..), PredEqE (..), ProofErased (..), RelE0, RelE0List, RelMatch (..), RelPrim (..), SrcVal (..), atRelE0List)
 import DHCore.Dep.Logical.Open.FundErase (NoResult, fundE)
+import DHCore.Dep.Logical.Open.FundEraseAlt (noFieldSlots)
 import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), RelSub (..))
 import DHCore.Dep.Logical.Open.Fundamental (fundamentalO)
 import DHCore.Dep.Logical.Open.Relation
@@ -42,7 +46,7 @@ import DHCore.Dep.Logical.Open.SemSub (SemSub (..))
 import DHCore.Dep.Logical.Open.Steps (ncsToSteps, preserveSteps)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), PosCode (..), SkelTy (..), declBases (..), declCodes (..), instOpenSkels (..), skel0 (..))
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalWfCtx (..), logicalToHasType)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalLitBranches (..), LogicalSlotsOk (..), LogicalWfCtx (..), logicalToHasType)
 import DHCore.Dep.Prim (eqPrimLit)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
@@ -169,7 +173,10 @@ the empty substitution. The runtime reduction comes from the relation
 runtime term is not 'eraseTerm' of the source term. The pipeline is fail-closed for
 each term: it applies the theorem to the output of the pass, uses the
 erased runtime term only for a positive result, and keeps the unerased
-term for the negative result (C1Mismatch). Since step 13b-5b', 'fundE'
+term for the negative result (C1Mismatch). 'eraseProofCasesL' is the pass
+on a derivation: it uses a proof case at each case node where the C1
+condition holds, with the slot order that 'fundE' checks. Since step
+13b-5b', 'fundE'
 gives a result for a 'let' whose bound term is at Level 1 (Note [The
 binary fundamental lemma at Level 1] in
 "DHCore.Dep.Logical.Open.FundErase"). A lemma that the pass
@@ -570,3 +577,133 @@ eraseSoundB sig rt ws ls lr e a r fo de pe = case fundE sig rt ws ls lr [] e a r
     Left nr -> Left nr
     Right (FundE f) -> case psubstRNil Zero r of
         Refl -> Right (obsRelE0 sig rt ws e fo (logicalToHasType sig de) (f SLNil [] RSubNil))
+
+--------------------------------------------------------------------------------
+-- Pass C1 on a derivation
+--------------------------------------------------------------------------------
+
+-- | A 'ProofErased' witness of a term, with its runtime term hidden.
+type SomePE :: Sig -> Expr -> Type
+data SomePE sig e where
+    SomePE :: ProofErased sig e r -> SomePE sig e
+
+-- | A 'PEList' witness of a list of terms, with its runtime terms hidden.
+type SomePEList :: Sig -> List Expr -> Type
+data SomePEList sig es where
+    SomePEList :: PEList sig es rs -> SomePEList sig es
+
+{- | Pass C1 on a logical derivation. At an 'LTyCase' node with one
+alternative, if the declaration has one constructor and its slots have no
+field ('noFieldSlots'), the result is 'PECaseProof' with the slot order of
+that constructor. This is the condition that 'fundE' checks at the node.
+Each other node gives the 'peErase' constructor. See Note [Erasure
+soundness].
+-}
+eraseProofCasesL :: foreach (sig :: Sig) -> LogicalHasType sig g lvl e a -> SomePE sig e
+eraseProofCasesL _ (LTyVar _ _) = SomePE PEVar
+eraseProofCasesL _ (LTyVarR _ _) = SomePE PEVar
+eraseProofCasesL _ (LTyVarTR _ _) = SomePE PEVar
+eraseProofCasesL _ LTyMatch = SomePE PEMatch
+eraseProofCasesL _ LTyMultOne = SomePE PEMultOne
+eraseProofCasesL _ LTyMultMany = SomePE PEMultMany
+eraseProofCasesL sig (LTyMultMul dp dq) = case eraseProofCasesL sig dp of
+    SomePE pp -> case eraseProofCasesL sig dq of
+        SomePE pq -> SomePE (PEMultMul pp pq)
+eraseProofCasesL _ LTyLit = SomePE PELit
+eraseProofCasesL sig (LTyLam _ _ de _) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PELam pb)
+eraseProofCasesL sig (LTyLamR _ _ _ de) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PELamR pb)
+eraseProofCasesL sig (LTyApp df de) = case eraseProofCasesL sig df of
+    SomePE pf -> case eraseProofCasesL sig de of
+        SomePE pu -> SomePE (PEApp pf pu)
+eraseProofCasesL sig (LTyAppR df de) = case eraseProofCasesL sig df of
+    SomePE pf -> case eraseProofCasesL sig de of
+        SomePE pu -> SomePE (PEApp pf pu)
+eraseProofCasesL sig (LTyTLamIdx _ _ de) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PETLam pb)
+eraseProofCasesL sig (LTyTAppIdx de _) = case eraseProofCasesL sig de of
+    SomePE pf -> SomePE (PETApp pf)
+eraseProofCasesL sig (LTyTLamType _ de) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PETLam pb)
+eraseProofCasesL sig (LTyTAppType de _) = case eraseProofCasesL sig de of
+    SomePE pf -> SomePE (PETApp pf)
+eraseProofCasesL sig (LTyCoLam _ _ _ de) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PECoLam pb)
+eraseProofCasesL sig (LTyCoLamR _ _ _ de) = case eraseProofCasesL sig de of
+    SomePE pb -> SomePE (PECoLamR pb)
+eraseProofCasesL sig (LTyCoApp de _) = case eraseProofCasesL sig de of
+    SomePE pf -> SomePE (PECoApp pf)
+eraseProofCasesL sig (LTyCoAppR de _) = case eraseProofCasesL sig de of
+    SomePE pf -> SomePE (PECoAppR pf)
+eraseProofCasesL sig (LTyCastPrim de _) = case eraseProofCasesL sig de of
+    SomePE pe -> SomePE (PECast pe)
+eraseProofCasesL sig (LTyCast de _ _) = case eraseProofCasesL sig de of
+    SomePE pe -> SomePE (PECast pe)
+eraseProofCasesL sig (LTyCastRPrim de _) = case eraseProofCasesL sig de of
+    SomePE pe -> SomePE (PECastR pe)
+eraseProofCasesL sig (LTyCastR de _ _) = case eraseProofCasesL sig de of
+    SomePE pe -> SomePE (PECastR pe)
+eraseProofCasesL sig (LTyCon _ _ _ dslots) = case eraseSlotsL sig dslots of
+    SomePEList pes -> SomePE (PECon pes)
+eraseProofCasesL sig (LTyCaseMatch de _ dm du) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseProofCasesL sig dm of
+        SomePE pm -> case eraseProofCasesL sig du of
+            SomePE pu -> SomePE (PECaseMatch pe pm pu)
+eraseProofCasesL sig (LTyCaseLit de _ _ dlits ddef) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseLitsL sig dlits of
+        SomePEList parms -> case eraseProofCasesL sig ddef of
+            SomePE pdef -> SomePE (PECaseLit pe parms pdef)
+eraseProofCasesL sig (LTyCase _ de ld _ _ dalts) = case eraseProofCasesL sig de of
+    SomePE pe -> case dalts of
+        LAltsNil -> SomePE (PECase pe PENil)
+        LAltsCons _ da LAltsNil -> case eraseProofCasesL sig da of
+            SomePE pa -> case lookupVal sig ld of
+                Is (MkDecl _ [MkCon slots]) -> case noFieldSlots slots of
+                    Just _ -> SomePE (PECaseProof (slotOrder slots) pe pa)
+                    Nothing -> SomePE (PECase pe (PECons pa PENil))
+        LAltsCons _ da rest@(LAltsCons _ _ _) -> case eraseProofCasesL sig da of
+            SomePE pa -> case eraseAltsL sig rest of
+                SomePEList pas -> SomePE (PECase pe (PECons pa pas))
+eraseProofCasesL sig (LTyCaseR _ de _ _ _ _ _ dalts) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseAltsRL sig dalts of
+        SomePEList pas -> SomePE (PECaseR pe pas)
+eraseProofCasesL sig (LTyLet _ _ de db _ _) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseProofCasesL sig db of
+        SomePE pb -> SomePE (PELet pe pb)
+eraseProofCasesL _ (LTyAbsurd _ _ _) = SomePE PEAbsurd
+eraseProofCasesL sig (LTy0To1 d0) = eraseProofCasesL sig d0
+
+-- | 'eraseProofCasesL' on the fields of 'LTyCon'.
+eraseSlotsL :: foreach (sig :: Sig) -> LogicalSlotsOk sig g slots xs kos es env -> SomePEList sig es
+eraseSlotsL _ LSlotsNil = SomePEList PENil
+eraseSlotsL sig (LSlotsExIdx _ rest) = eraseSlotsL sig rest
+eraseSlotsL sig (LSlotsEq _ rest) = eraseSlotsL sig rest
+eraseSlotsL sig (LSlotsEqR _ rest) = eraseSlotsL sig rest
+eraseSlotsL sig (LSlotsPrim de rest) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseSlotsL sig rest of
+        SomePEList pes -> SomePEList (PECons pe pes)
+eraseSlotsL sig (LSlotsField de rest) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseSlotsL sig rest of
+        SomePEList pes -> SomePEList (PECons pe pes)
+
+-- | 'eraseProofCasesL' on the arms of 'LTyCaseLit'.
+eraseLitsL :: foreach (sig :: Sig) -> LogicalLitBranches sig g lvl ks es t -> SomePEList sig es
+eraseLitsL _ LLBNil = SomePEList PENil
+eraseLitsL sig (LLBCons de rest) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseLitsL sig rest of
+        SomePEList pes -> SomePEList (PECons pe pes)
+
+-- | 'eraseProofCasesL' on the alternatives of 'LTyCase'.
+eraseAltsL :: foreach (sig :: Sig) -> LogicalAltsOk sig g q alts cs ts r -> SomePEList sig alts
+eraseAltsL _ LAltsNil = SomePEList PENil
+eraseAltsL sig (LAltsCons _ de rest) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseAltsL sig rest of
+        SomePEList pes -> SomePEList (PECons pe pes)
+
+-- | 'eraseProofCasesL' on the alternatives of 'LTyCaseR'.
+eraseAltsRL :: foreach (sig :: Sig) -> LogicalAltsROk sig g q alts cs ts i d j r -> SomePEList sig alts
+eraseAltsRL _ LAltsRNil = SomePEList PENil
+eraseAltsRL sig (LAltsRCons _ _ de rest) = case eraseProofCasesL sig de of
+    SomePE pe -> case eraseAltsRL sig rest of
+        SomePEList pes -> SomePEList (PECons pe pes)
