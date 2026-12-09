@@ -2568,17 +2568,82 @@ fast gate and totality after each. Bridges to the kernel stay in
 `exposed-modules`, no library module imports a `DHCore` module, and the
 gate and totality pass.
 
-### Side project (not started): transformers and RASP
+### Side project: transformers and combinators
+
+**Status: design (Matti started it on 2026-12-09). No code yet.**
 
 Huang, Bakalova, Bhattamishra, Merrill and Hahn, "Discovering
 Interpretable Algorithms by Decompiling Transformers to RASP" (ICML
 2026, arXiv:2602.08857), translate a transformer exactly into a RASP
 program (their Theorem 3.2, under a linear layer-norm assumption), and
 then prune the program with checks on test data. A fragment of their
-dialect equals C-RASP (their Theorem 2.1). A possible first spike: a
-typed C-RASP in Dependent Haskell, with proofs that two extracted
-programs (most frequent token, bounded Dyck) compute their task at each
-input length. It starts only after Matti decides.
+dialect equals C-RASP (their Theorem 2.1). Matti wants the idea in our
+setting, in both directions: decompile transformers to combinators in a
+basis that we choose, and compile our combinators to transformers, even
+with loss.
+
+Design:
+
+* One basis serves both directions. It is a typed basis of sequence
+  combinators: element-wise maps, a selector (keys, queries and a
+  predicate), unique hard attention (the selected position with the
+  largest score, leftmost on a tie, a default value if none), counting
+  attention (the number of selected positions, as in C-RASP), `+` for
+  the residual stream, and `B`, `C`, `K`, `S` for the wiring. A residual
+  layer `x ↦ x + f x` is `S (+) f`. Each combinator has a denotation as
+  a function on sequences of length `N`.
+* A transformer has its own meaning, independent of the basis: weights
+  (embedding, per layer the query, key, value and output matrices and a
+  two-matrix ReLU block, a readout), and a forward pass with unique hard
+  attention. The decompile theorem and the compile theorem are stated
+  against this forward pass. Together they give the round trip.
+* Numbers: rational weights are scaled to integers (hard attention, the
+  ReLU block and the comparisons of counts do not change under a
+  positive scale). An integer is a pair of natural numbers (a
+  difference), and comparisons use `a + d ≤ b + c`, so no subtraction is
+  necessary. So the spike needs only the Peano `Nat` of dependent-base.
+  The definitions take an ordered-semiring record, so that a faster
+  carrier can replace `Nat` later. Matrices over a semiring come from
+  14h.
+* Which model the theorems are about: a model with rational weights and
+  hard attention (the rounded setting of the paper's Theorem 2.1). The
+  link from a trained softmax model to its rounded version is tested,
+  not proved. Softmax uses `exp`, which is not exact over the rationals.
+* Code goes into `dhcore-lib` under its own subtree
+  (`Data.Transformer.*`, `Data.Matrix.Dependent`), with the library
+  rules of Slice 14.
+
+Steps (each one is a decision point):
+
+1. T0, a probe (1 build): the Nat-pair integers, an ordered-semiring
+   record instance, and a unique-argmax on a list, through the totality
+   reporter with 0 unknown, 0 partial and 0 assumed.
+2. T1, the forward pass and the basis with their denotations, and a
+   hand-built one-layer model (Tracr-style weights, no training).
+3. T2, decompile: weights to a basis term, with the proof that the
+   term's denotation equals the forward pass for every input.
+4. T3, compile of the typed basis, layer by layer (as Tracr does for
+   RASP), with the proof that the forward pass of the compiled weights
+   equals the term's denotation.
+5. T4, checked simplification: the expansion of the residual stream
+   into paths (`L` layers give `2^L` paths, the variables of the
+   paper's Theorem 3.2), the removal of paths that contribute exactly
+   zero, and the replacement of a learned selector with a named
+   primitive (for example "the previous position") when a proof shows
+   that it selects the same positions on every input.
+6. T5, a proof for every input length for one task (most frequent
+   token, or bounded Dyck).
+7. T6, compile untyped S/K terms. A forward pass does bounded work and
+   reduction is unbounded, so the design chooses where the bound goes:
+   a program-specific network that runs at most `k` steps, or one fixed
+   network that does one machine step per emitted token, with the
+   program and the machine state in the sequence (chain of thought). In
+   the second, each step needs only an exact-match lookup by address and
+   the top of a stack; the machine is a Geometry of Interaction token
+   machine (a fixed net in the prompt, a moving token) or an abstract
+   machine whose heap is the context. Matti decides between the two
+   forms; the design note of T6 chooses the machine after the prior-art
+   check.
 
 ## Compiler limitations that shape the design
 
