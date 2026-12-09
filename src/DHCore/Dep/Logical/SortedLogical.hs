@@ -33,16 +33,16 @@ import DHCore.Dep.Typing (Entry (..))
 import GHC.List (List)
 
 -- | A logical kinding judgment is sorted.
-sortedLogicalKind :: forall lvl k. KernelSorted -> foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> LogicalKind sig g lvl t k -> SortedIn g (toDescTy t)
-sortedLogicalKind (KernelSorted hk _ _) sig g t d = hk sig g t (logicalToHasKind sig d)
+sortedLogicalKind :: forall lvl k. KernelSorted -> foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> LogicalKind sig g lvl t k -> SortedIn g (toDescTy t)
+sortedLogicalKind (KernelSorted hk _ _) sig g cx t d = hk sig g cx t (logicalToHasKind sig d)
 
 -- | A logical typing judgment is sorted.
-sortedLogicalHasType :: forall lvl a. KernelSorted -> foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> LogicalHasType sig g lvl e a -> SortedIn g (toDescE e)
-sortedLogicalHasType (KernelSorted _ ht _) sig g e d = ht sig g e (logicalToHasType sig d)
+sortedLogicalHasType :: forall lvl a. KernelSorted -> foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> LogicalHasType sig g lvl e a -> SortedIn g (toDescE e)
+sortedLogicalHasType (KernelSorted _ ht _) sig g cx e d = ht sig g cx e (logicalToHasType sig d)
 
 -- | A logical index kind is sorted.
-sortedLogicalIdxKind :: KernelSorted -> foreach (sig :: Sig) (g :: List Entry) (k :: Kind) -> LogicalWfIdxKind sig g k -> SortedIn g (toDescK k)
-sortedLogicalIdxKind (KernelSorted _ _ wk) sig g k w = wk sig g k (logicalIdxToWfKind sig w)
+sortedLogicalIdxKind :: KernelSorted -> foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> LogicalWfIdxKind sig g k -> SortedIn g (toDescK k)
+sortedLogicalIdxKind (KernelSorted _ _ wk) sig g cx k w = wk sig g cx k (logicalIdxToWfKind sig w)
 
 -- | A logical context is sorted.
 sortedLogicalWfCtx :: KernelSorted -> foreach (sig :: Sig) (g :: List Entry) -> LogicalWfCtx sig g -> SortedCtx g
@@ -50,16 +50,22 @@ sortedLogicalWfCtx _ _ [] LWCNil = SCNil
 sortedLogicalWfCtx ks sig (EType KType : g) (LWCType w) =
     SCCons (SEType (sCon (argsNil (clsList g)))) (sortedLogicalWfCtx ks sig g w)
 sortedLogicalWfCtx ks sig (EType k : g) (LWCTypeIdx wk w) =
-    SCCons (SEType (sortedLogicalIdxKind ks sig g k wk)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SEType (sortedLogicalIdxKind ks sig g cx k wk)) cx
 sortedLogicalWfCtx ks sig (ETerm a : g) (LWCTerm kt w) =
-    SCCons (SETerm (sortedLogicalKind ks sig g a kt)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SETerm (sortedLogicalKind ks sig g cx a kt)) cx
 sortedLogicalWfCtx ks sig (ETerm _ : g) (LWCTermPrim w) =
     SCCons (SETerm (sCon (argsNil (clsList g)))) (sortedLogicalWfCtx ks sig g w)
 sortedLogicalWfCtx ks sig (ERet a : g) (LWCRet kt w) =
-    SCCons (SERet (sortedLogicalKind ks sig g a kt)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SERet (sortedLogicalKind ks sig g cx a kt)) cx
 sortedLogicalWfCtx ks sig (ETypeR a : g) (LWCTypeR kt w) =
-    SCCons (SETypeR (sortedLogicalKind ks sig g a kt)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SETypeR (sortedLogicalKind ks sig g cx a kt)) cx
 sortedLogicalWfCtx ks@(KernelSorted hk _ _) sig (ECoer t1 t2 : g) (LWCCoer k1 k2 w) =
-    SCCons (SECoer (hk sig g t1 k1) (hk sig g t2 k2)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SECoer (hk sig g cx t1 k1) (hk sig g cx t2 k2)) cx
 sortedLogicalWfCtx ks@(KernelSorted hk _ _) sig (ECoerR t1 t2 : g) (LWCCoerR k1 k2 w) =
-    SCCons (SECoerR (hk sig g t1 k1) (hk sig g t2 k2)) (sortedLogicalWfCtx ks sig g w)
+    let cx = sortedLogicalWfCtx ks sig g w
+     in SCCons (SECoerR (hk sig g cx t1 k1) (hk sig g cx t2 k2)) cx

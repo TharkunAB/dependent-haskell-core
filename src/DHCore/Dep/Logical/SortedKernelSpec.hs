@@ -13,15 +13,17 @@ has one field for each judgment that the logical judgments embed into:
 * 'WfKind': the kind is sorted in the context.
 
 The fold in "DHCore.Dep.Logical.SortedKernel" proves these fields from
-'SortedHyp'. The logical results in "DHCore.Dep.Logical.SortedLogical" take
-'KernelSorted' as an argument, so they do not depend on the fold.
+'SortedHyp'. Each field takes the sorted context. The fold needs it for the
+result types of variables and for the contexts of binders. The logical results
+in "DHCore.Dep.Logical.SortedLogical" take 'KernelSorted' as an argument, so
+they do not depend on the fold.
 
 Note [The SortedHyp record]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 'SortedHyp' is the hypothesis of the fold. It is not a new restriction. It
-states two known gaps of the kernel.
+states one known gap of the kernel.
 
-1. Coercions ('coHas', 'rcoHas', 'kcoHas'). The rule 'CStep' types the target
+Coercions ('coHas', 'rcoHas', 'kcoHas'). The rule 'CStep' types the target
    of a reduction step. It does not type the source. The rule 'CCall' does
    not type the head function. So a coercion that the rules accept can
    contain a variable at the wrong sort. This is the known gap of
@@ -31,11 +33,9 @@ states two known gaps of the kernel.
    When 11c lands, the coercion folds become theorems. Then 'SortedHyp'
    loses these three fields.
 
-2. Result types ('typeOf'). The rules 'TyUnpack' and 'TyUnpackPack' mention
-   the result type @r@ in the subject. A premise types @r@ only through the
-   body, in the form @shiftTy Zero (shiftTy Zero r)@. The sortedness of
-   result types is the next step of slice 3 of 13b-4b. Then 'typeOf' becomes
-   a theorem, proved in the same fold.
+The sortedness of result types is a theorem. It was a fourth field of this
+record ('typeOf'). The fold proves it now. See Note [Sortedness of typed
+syntax and of result types] in "DHCore.Dep.Logical.SortedKernel".
 -}
 module DHCore.Dep.Logical.SortedKernelSpec (
     SortedHyp (..),
@@ -43,6 +43,7 @@ module DHCore.Dep.Logical.SortedKernelSpec (
 ) where
 
 import DHCore.Dep.Logical.SortedComb (SortedIn)
+import DHCore.Dep.Logical.SortedIdEntry (SortedCtx)
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Syntax.Desc (toDescCo, toDescE, toDescK, toDescKCo, toDescRCo, toDescTy)
@@ -55,13 +56,12 @@ data SortedHyp where
         (forall sig g co t1 t2. CoHas sig g co t1 t2 -> SortedIn g (toDescCo co)) ->
         (forall sig g r t1 t2. RCoHas sig g r t1 t2 -> SortedIn g (toDescRCo r)) ->
         (forall sig g kco k1 k2. KCoHas sig g kco k1 k2 -> SortedIn g (toDescKCo kco)) ->
-        (forall sig g e a. HasType sig g e a -> SortedIn g (toDescTy a)) ->
         SortedHyp
 
 -- | Typed kernel subjects are sorted. See Note [The KernelSorted record].
 data KernelSorted where
     KernelSorted ::
-        (forall k. foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> HasKind sig g t k -> SortedIn g (toDescTy t)) ->
-        (forall a. foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> SortedIn g (toDescE e)) ->
-        (foreach (sig :: Sig) (g :: List Entry) (k :: Kind) -> WfKind sig g k -> SortedIn g (toDescK k)) ->
+        (forall k. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> HasKind sig g t k -> SortedIn g (toDescTy t)) ->
+        (forall a. foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (e :: Expr) -> HasType sig g e a -> SortedIn g (toDescE e)) ->
+        (foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (k :: Kind) -> WfKind sig g k -> SortedIn g (toDescK k)) ->
         KernelSorted

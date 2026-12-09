@@ -21,7 +21,9 @@ import DHCore.Dep.Logical.SortedIdKernel (fixId, idLawE, idLawK, idLawRArg, idLa
 import DHCore.Dep.Logical.SortedKernel (kernelSorted)
 import DHCore.Dep.Logical.SortedKernelSpec (KernelSorted (..))
 import DHCore.Dep.Logical.SortedLogical (sortedLogicalHasType, sortedLogicalKind, sortedLogicalWfCtx)
+import DHCore.Dep.Logical.SortedShift (lookupSorted, sortedShift0, sortedUnshift)
 import DHCore.Dep.Logical.SortedSubst (substSorted)
+import DHCore.Dep.Logical.SortedSubstAll (instCoSorted, instRCoSorted, instTmSorted, instTySorted, lowerTySorted)
 import DHCore.Dep.Logical.SortedSubstKernel (substSortedTy, termReplSorted, typeReplSorted)
 import DHCore.Dep.Logical.SubActionCompE (actEComp, actRArgComp)
 import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift, subOkVar)
@@ -49,6 +51,7 @@ smallTheoremTests =
     , ("generic identity law of the list action on Tm4 (lawTm4, headTm4)", testSortedId)
     , ("sortedness combinators, the KernelSorted record and the logical results", testSortedLogical)
     , ("substitution preserves sortedness (generic)", testSortedSubst)
+    , ("sortedness of result types: shift, unshift, lookup, instantiation (typeOf is a theorem)", testSortedResult)
     , ("identity typed list of a sorted context (idFixes, idSubSorted)", testSortedIdEntry)
     , ("identity law of the list action on kernel syntax for sorted values (idLawTy, idLawE, idLawK, idLawRArg)", testSortedIdKernel)
     , ("composition law of the list action for expressions and evidence (actEComp, actRArgComp)", testSubActionCompE)
@@ -129,6 +132,11 @@ testSortedIdEntry = case (idFixes, idSubSorted, idSubLogTermsSorted) of
 testSortedLogical :: Bool
 testSortedLogical = case (kernelSorted, argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar, sortedLogicalHasType, sortedLogicalKind, sortedLogicalWfCtx) of
     (_, _, _, _, _, _, _, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testSortedResult :: Bool
+testSortedResult = case (lookupSorted, sortedShift0, sortedUnshift, instTmSorted, instTySorted, instCoSorted, instRCoSorted, lowerTySorted) of
+    _ -> True
 
 -- | The proofs are in the types, so the test only references them.
 testSortedSubst :: Bool
