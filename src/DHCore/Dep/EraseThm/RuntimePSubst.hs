@@ -18,11 +18,13 @@ module DHCore.Dep.EraseThm.RuntimePSubst (
     psubstRCons,
     psubstRsCons,
     psubstRApplyOrdNil,
+    psubstRBranchAt,
 ) where
 
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..), substRTerm (..), substRTerms (..), substRVar (..))
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftShiftRTerm, substShiftRTerm)
 import DHCore.Dep.EraseThm.Step (rApplyOrd (..))
+import DHCore.Dep.PrimCase (branchAt (..))
 import DHCore.Dep.Syntax (SlotTag (..))
 import Data.List.Thinning.Dependent (thick (..), thickEq, thickGt, thickLt)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -227,3 +229,12 @@ psubstRApplyOrdNil u es (TagTyArr : ord) ra = psubstRApplyOrdNil u es ord (RUnbo
 psubstRApplyOrdNil u es (TagCo : ord) ra = psubstRApplyOrdNil u es ord (RCoApp ra)
 psubstRApplyOrdNil _ _ (TagPrim : _) _ = Refl
 psubstRApplyOrdNil _ _ (TagTm : _) _ = Refl
+
+-- | Parallel substitution commutes with the selection of a literal branch.
+psubstRBranchAt ::
+    foreach (u :: Nat) (es :: List RTerm) (idx :: Maybe Nat) (arms :: List RTerm) (def :: RTerm) ->
+    psubstR u es (branchAt idx arms def) :~: branchAt idx (psubstRs u es arms) (psubstR u es def)
+psubstRBranchAt _ _ Nothing _ _ = Refl
+psubstRBranchAt _ _ (Just _) [] _ = Refl
+psubstRBranchAt _ _ (Just Zero) (_ : _) _ = Refl
+psubstRBranchAt u es (Just (Succ k)) (_ : arms) def = psubstRBranchAt u es (Just k) arms def

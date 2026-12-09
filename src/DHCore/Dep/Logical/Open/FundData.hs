@@ -15,7 +15,9 @@ open fundamental theorem] in "DHCore.Dep.Logical.Open.FundBase".
 module DHCore.Dep.Logical.Open.FundData (
     logicalKArgsSubstList,
     EvalSlotsO (..),
+    castLitSteps,
     evalSlotsO,
+    conSlotsOkAt,
     fundConO,
     litThunkO,
     BareMuDataO (..),

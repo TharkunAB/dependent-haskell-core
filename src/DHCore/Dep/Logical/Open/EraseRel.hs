@@ -1,4 +1,7 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE NoListTuplePuns #-}
@@ -34,6 +37,16 @@ module DHCore.Dep.Logical.Open.EraseRel (
     RelE0,
     RelE0List,
 
+    -- * Positive codes
+    mapRelArr,
+    mapRelBox,
+    mapRelCoArr,
+    mapRelCoArrR,
+    PredEqE (..),
+    atRelE0List,
+    toInterpPosE,
+    fromInterpPosE,
+
     -- * Closure
     relCast,
     relExpandS,
@@ -57,10 +70,21 @@ import DHCore.Dep.Logical.Open.Relation (
     NonConTarget (..),
     expandArrVal,
     expandConVal,
+    lookupIdx,
+    lookupInstOpenSkels,
     replaceCastStack,
  )
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), OuterCast (..), ncsToSteps, stepsTrans, wrapOC (..))
-import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..), declBases (..), declCodes (..), instOpenSkels (..))
+import DHCore.Dep.Logical.Skeleton (
+    DeclBoundPosCode (..),
+    PosCode (..),
+    SkelTy (..),
+    declBases (..),
+    declCodes (..),
+    evalPosCode (..),
+    instOpenSkels (..),
+    nthSkelInstOpen,
+ )
 import DHCore.Dep.Logical.Typing (
     LogicalAltsOk (..),
     LogicalAltsROk (..),
@@ -76,7 +100,7 @@ import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (starTrans)
-import Data.Type.Equality ((:~:))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 {- Note [The erasure relation]
@@ -315,6 +339,77 @@ type family RelE0 (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) :: Expr -> RTerm 
 type family RelE0List (sig :: Sig) (rt :: RoleTable) (ss :: List SkelTy) :: List (Expr -> RTerm -> Type) where
     RelE0List _ _ [] = []
     RelE0List sig rt (s : ss) = RelE0 sig rt s : RelE0List sig rt ss
+
+-- | Covariant functoriality of 'RelArr' in its codomain.
+mapRelArr :: (forall (x :: Expr) (y :: RTerm). pb1 x y -> pb2 x y) -> RelArr sig pa pb1 e r -> RelArr sig pa pb2 e r
+mapRelArr f (RelArr av rst fn) = RelArr av rst (\iu iru d pu -> f (fn iu iru d pu))
+
+-- | Covariant functoriality of 'RelBox'.
+mapRelBox :: (forall (x :: Expr) (y :: RTerm). pb1 x y -> pb2 x y) -> RelBox sig pb1 e r -> RelBox sig pb2 e r
+mapRelBox f (RelBox bv rst fn) = RelBox bv rst (\it d -> f (fn it d))
+
+-- | Covariant functoriality of 'RelCoArr'.
+mapRelCoArr :: (forall (x :: Expr) (y :: RTerm). pb1 x y -> pb2 x y) -> RelCoArr sig pb1 e r -> RelCoArr sig pb2 e r
+mapRelCoArr f (RelCoArr cv rst fn) = RelCoArr cv rst (\ic d -> f (fn ic d))
+
+-- | Covariant functoriality of 'RelCoArrR'.
+mapRelCoArrR :: (forall (x :: Expr) (y :: RTerm). pb1 x y -> pb2 x y) -> RelCoArrR sig pb1 e r -> RelCoArrR sig pb2 e r
+mapRelCoArrR f (RelCoArrR cv rst fn) = RelCoArrR cv rst (\ic d -> f (fn ic d))
+
+-- | Equality of two binary predicates.
+type PredEqE :: (Expr -> RTerm -> Type) -> (Expr -> RTerm -> Type) -> Type
+data PredEqE p q where
+    PredReflE :: PredEqE p p
+
+-- | Looking up @s@ at index @n@ in @ss@ identifies @AtE sig (RelE0List sig rt ss) n@ with @RelE0 sig rt s@.
+atRelE0List ::
+    forall sig rt ss n s.
+    Lookup ss n s ->
+    PredEqE (AtE sig (RelE0List sig rt ss) n) (RelE0 sig rt s)
+atRelE0List LHere = PredReflE
+atRelE0List (LThere l) = atRelE0List @sig @rt l
+
+-- | Convert 'RelE0' at @evalPosCode@ into 'InterpPosE' (structural on 'DeclBoundPosCode'), as 'toInterpPos'.
+toInterpPosE ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (args :: List SkelTy) ->
+    DeclBoundPosCode (declBases sig rt d) code ->
+    RelE0 sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e r ->
+    InterpPosE sig (RelE0List sig rt (instOpenSkels args (declBases sig rt d))) (RelE0 sig rt (SKCon d args)) code e r
+toInterpPosE sig rt d args (DBPCBase l) rel =
+    case lookupIdx l of
+        Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
+            Refl -> case atRelE0List @sig @rt (lookupInstOpenSkels args l) of
+                PredReflE -> IPBaseE (Is n) rel
+toInterpPosE _ _ _ _ DBPCSelf rel = IPSelfE rel
+toInterpPosE sig rt d args (DBPCArr l dcod) rel =
+    case lookupIdx l of
+        Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
+            Refl -> case atRelE0List @sig @rt (lookupInstOpenSkels args l) of
+                PredReflE -> IPArrE (mapRelArr (toInterpPosE sig rt d args dcod) rel)
+toInterpPosE sig rt d args (DBPCBox dcod) rel = IPBoxE (mapRelBox (toInterpPosE sig rt d args dcod) rel)
+toInterpPosE sig rt d args (DBPCCoArr dcod) rel = IPCoArrE (mapRelCoArr (toInterpPosE sig rt d args dcod) rel)
+toInterpPosE sig rt d args (DBPCCoArrR dcod) rel = IPCoArrRE (mapRelCoArrR (toInterpPosE sig rt d args dcod) rel)
+
+-- | Convert 'InterpPosE' back into 'RelE0' at @evalPosCode@ (structural on 'DeclBoundPosCode'), as 'fromInterpPos'.
+fromInterpPosE ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (args :: List SkelTy) ->
+    DeclBoundPosCode (declBases sig rt d) code ->
+    InterpPosE sig (RelE0List sig rt (instOpenSkels args (declBases sig rt d))) (RelE0 sig rt (SKCon d args)) code e r ->
+    RelE0 sig rt (evalPosCode (instOpenSkels args (declBases sig rt d)) (SKCon d args) code) e r
+fromInterpPosE sig rt d args (DBPCBase l) (IPBaseE _ rel) =
+    case lookupIdx l of
+        Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
+            Refl -> case atRelE0List @sig @rt (lookupInstOpenSkels args l) of
+                PredReflE -> rel
+fromInterpPosE _ _ _ _ DBPCSelf (IPSelfE rel) = rel
+fromInterpPosE sig rt d args (DBPCArr l dcod) (IPArrE rel) =
+    case lookupIdx l of
+        Is n -> case nthSkelInstOpen args (declBases sig rt d) n l of
+            Refl -> case atRelE0List @sig @rt (lookupInstOpenSkels args l) of
+                PredReflE -> mapRelArr (fromInterpPosE sig rt d args dcod) rel
+fromInterpPosE sig rt d args (DBPCBox dcod) (IPBoxE rel) = mapRelBox (fromInterpPosE sig rt d args dcod) rel
+fromInterpPosE sig rt d args (DBPCCoArr dcod) (IPCoArrE rel) = mapRelCoArr (fromInterpPosE sig rt d args dcod) rel
+fromInterpPosE sig rt d args (DBPCCoArrR dcod) (IPCoArrRE rel) = mapRelCoArrR (fromInterpPosE sig rt d args dcod) rel
 
 -- | One outer cast on the source side. The runtime term does not change. See Note [The erasure relation].
 relCast ::
