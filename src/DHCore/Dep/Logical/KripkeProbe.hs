@@ -179,7 +179,8 @@ It does not go under a binder, as 'NfK' does. A normal form under a binder
 of kind 'KType' is outside the class of contexts below.
 
 Contexts. The relation is indexed by a target context @gt@ with
-@NoTypeVarCtx gt@: @gt@ has no entry @EType KType@. The context @g@ of
+@NoTypeVarCtx gt@ and @NoCoer gt@: @gt@ has no entry @EType KType@ and no
+coercion variable. The context @g@ of
 the derivation has no restriction. The fundamental theorem takes a
 semantic substitution from @g@ to @gt@, as 'fundamental' in
 "DHCore.Dep.Logical.NbE" takes a 'CloseSub' from @g@ to @[]@. Thus the
@@ -187,12 +188,22 @@ case @ETLam tm KType body@ puts a type of @gt@ for the bound variable,
 and @gt@ gets no type variable. Each Kripke field quantifies over a world
 @World sig w g' gt@. A world holds @WkExt w g' gt@, @LogicalWfCtx sig g'@,
 @NoTypeVarCtx g'@ and @NoCoer g'@ (Note [The open relation] in
-"DHCore.Dep.Logical.Open.Relation"). 'progressOpen' needs 'NoCoer': a
-coercion variable can make a cast of a constructor stuck. The other
-design is a neutral form for a cast that a coercion variable blocks. It
-is not used.
-'skelWk' needs the last premise to change @skel0 sig rt (wkTyAt w c t)@
-to @skel0 sig rt t@. The fields of the probe do not have this premise.
+"DHCore.Dep.Logical.Open.Relation"). 'skelWk' needs 'NoTypeVarCtx' to
+change @skel0 sig rt (wkTyAt w c t)@ to @skel0 sig rt t@. The fields of
+the probe do not have this premise.
+
+Coercion variables. 'progressOpen' needs 'NoCoer'. This is the
+restriction of the thesis (Eisenberg, section 5.10). Lemma C.74
+(Consistency): "If Γ contains only irrelevant type variable bindings and
+Σ;Γ ⊢co γ : τ1 ∼ τ2 then τ1 ∝ τ2." The text after it: "We restrict Γ not
+to have any coercion variables bound. Otherwise, a coercion assumption
+might relate, say, Int and Bool and we would be unable to prove
+consistency." Theorem C.78 (Progress) has the same restriction. Thus the
+theorem excludes the contexts that bind a coercion variable. In such a
+context a cast of a constructor by a coercion variable can be stuck, and
+it is neither a value nor neutral. A neutral form for a cast that a
+coercion variable blocks is a follow-up in PLAN.md, as are type
+variables of kind 'KType'.
 
 Worlds. A world is an extension of the target: new entries at the head.
 'WkExt' is 'WkOk' without 'WkLift' (logrel-mltt's @_∷_⊆_@ with @step@
@@ -393,19 +404,21 @@ Part 4: the fundamental theorem.
 
   logicalWhnf ::
       foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
-      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> NoCoer g -> IdWf sig g ->
+      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> NoCoer g ->
+      actEAt (lenEntries g) Zero (idSL g) e :~: e ->
+      actTyAt (lenEntries g) Zero (idSL g) a :~: a ->
       LogicalHasType sig g lvl e a -> Whnf sig g e
 
-The premise 'IdWf' ("DHCore.Dep.Logical.SubstId") is for the identity
-law (part 5). The law holds only for a context whose term entries have
-runtime types at 'L0' and that has no size entries. 'LogicalWfCtx' does
-not imply 'IdWf'. The Kripke fields keep the premises 'LogicalWfCtx',
+The two equations are the identity law of the action (part 5) on @e@
+and @a@. They are hypotheses, in the style of 'IdFixes' in 'idSub'.
+Follow-up 13b-4b proves them from the sortedness of the kernel
+judgments. The Kripke fields keep the premises 'LogicalWfCtx',
 'NoTypeVarCtx' and 'NoCoer' only.
 
 'semSubId' uses 'reflect0' and 'R1Ne' for the term entries. It uses
-the lookup for the entries of index types and coercions. 'logicalWhnf'
-applies 'fundamentalO' to 'semSubId', then the identity law of the
-action on @e@ and @a@ (part 5), then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
+the lookup for the entries of index types. A target with 'NoCoer' has no
+coercion entries. 'logicalWhnf' applies 'fundamentalO' to 'semSubId',
+then the two identity equations, then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
 'Whnf' gives a closed value.
 
 A binder case (for example 'ELam') builds a Kripke field. For an
@@ -461,8 +474,8 @@ Slice 13b-4:
     @a@. The action of 'idSL' is the identity only on well-sorted syntax,
     so the law needs the typing derivation. Slice 13b-4 takes the law for
     the entries of a context as the hypothesis 'IdFixes', and follow-up
-    13b-4b proves it. 'logicalWhnf' needs the same proof for a term with a
-    'LogicalHasType' derivation;
+    13b-4b proves it. 'logicalWhnf' takes the law for its term and its
+    type as hypotheses, and 13b-4b proves them too;
   * the commutation of the action with each constructor of the logical
     fragment at a general target length ('closeEAtLam' and the other
     commutations of @close*At@ are the instances at length 0);
@@ -497,6 +510,9 @@ The action of Slice 13b-4 replaces Section 6.
     conversion to 'WkOk', and list D (about 120), 'SemHitO' and 'SemSub'
     with weakening and identity (about 350), the closed parts of
     Section 5 ('red1ToRed0' and regularity, about 300). About 800 lines.
+    'red1ToRed0' is in "DHCore.Dep.Logical.Open.Regularity". The
+    regularity lemma 'logicalRegularity0' of "DHCore.Dep.Logical.NbE" is
+    already stated at a general context.
   * 13b-3e, 'fundamentalO' (about 2300) and 'logicalWhnf' (about 150).
     About 2450 lines.
 
@@ -508,7 +524,12 @@ commutation of weakening with closing), because the worlds are
 extensions. With general worlds it is about 200 lines, over the limit.
 
 The open development is a copy of the closed one, because Slice 13b-3
-does not change "DHCore.Dep.Logical.NbE". A trial after Slice 13b-3 gets
+does not change "DHCore.Dep.Logical.NbE". The open modules also copy
+helpers that NbE does not export: 'algDeclVal'
+("DHCore.Dep.Logical.Open.Elim") and 'tConAppAbsurd'
+("DHCore.Dep.Logical.Open.Regularity") have no context, and
+'castConSlotsOk', 'castRConSlotsOk' (Elim) and 'appLamRArg' (Regularity)
+are stated at a general context. A trial after Slice 13b-3 gets
 the closed theorems as the instance @gt = []@: 'Ne' is empty there, so
 'Whnf' gives 'NormalizesTo'. If the closed public theorems follow, the
 trial removes Sections 2, 3, 4 and 7 of NbE (3641 lines) and the parts of

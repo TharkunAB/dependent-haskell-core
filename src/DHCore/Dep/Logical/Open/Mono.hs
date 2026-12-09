@@ -34,6 +34,7 @@ module DHCore.Dep.Logical.Open.Mono (
     monoAtRed0List,
     monoBareArrVal,
     monoRed1,
+    skelWkRuntime,
 ) where
 
 import DHCore.Dep.Logical.Neutral (NeVal (..), neWkOk)
