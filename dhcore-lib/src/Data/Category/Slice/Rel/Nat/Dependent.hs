@@ -6,8 +6,8 @@
 {- | The adjunction @Σ_f ⊣ f*@ between the slices of 'NatLECat'
 ('natSliceAdj').
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Slice adjunctions by unit and counit] in
 "Data.Category.Slice.Rel.Adjunction.Dependent".

@@ -7,8 +7,8 @@
 @f*@ from the slice over @x@ to the slice over @y@ ('natPullFunctor'),
 built from the chosen pullbacks.
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Slice functors by graph relations] in
 "Data.Category.Slice.Rel.Functor.Dependent".

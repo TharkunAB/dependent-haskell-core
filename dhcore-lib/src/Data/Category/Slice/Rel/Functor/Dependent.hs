@@ -7,8 +7,8 @@
 ('SliceFunctor'), with its object map as a graph relation, and the
 erased image of an object under a graph relation ('SImage').
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Slice functors by graph relations].
 -}

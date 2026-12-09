@@ -6,8 +6,8 @@
 {- | The composition of 'NatLECat' as a graph relation and an evaluator
 ('natCatComp'), and the law of 'NatTri' for a composite ('natTriComp').
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Composition by a graph relation] in
 "Data.Category.Slice.Rel.Composite.Dependent".

@@ -8,8 +8,8 @@
 gives its composition as a graph relation and an evaluator ('CatComp').
 The triangle relation gives its law for the composite ('TriComp').
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Composition by a graph relation].
 -}

@@ -6,8 +6,7 @@
 {- | Objects ('SObj') and morphisms ('SHom') of the slice category over an
 object @x@, with the laws as relation parameters.
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround].
 
 See Note [Slices by relations].
 -}
@@ -18,6 +17,28 @@ module Data.Category.Slice.Rel.Dependent (
 
 import Data.Kind (Type)
 import Data.Type.Equality.Dependent (Inspect (..))
+
+{- Note [Slices as a positivity workaround]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The modules @Data.Category.Slice.Rel.*@ are a workaround for the
+positivity rule of the fork for open type families. We hope to replace
+them. The aim is the slice category over the @Category@ class of
+dependent-math (PLAN.md, Slice 14c).
+
+The fork has no positivity modulo instances for open type families. So
+the category datatypes of dependent-math are not strictly positive under
+the totality checker of the fork. For example, the newtype @EqMor@ holds
+the open family @MorEq@, and a function that builds or matches @MkEqMor@
+is not total. Thus these modules use their own category interface: a
+slice object holds its domain and its arrow through an 'Inspect' of a
+variable, the commuting triangle is a relation parameter, and the laws
+use the bare family @MorEq@ (Note [Slices by relations]).
+
+When the fork gets positivity modulo instances, or dependent-math gets a
+positive category interface, the slice library moves onto the
+@Category@ class of dependent-math, and these modules go away. Each
+module of the library refers to this Note.
+-}
 
 {- Note [Slices by relations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

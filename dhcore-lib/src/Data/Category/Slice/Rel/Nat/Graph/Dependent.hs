@@ -7,8 +7,8 @@
 ('NatTri'), the graph of composition ('NatComp'), and the graphs of the
 object maps of @f*@ ('PullRel') and @Σ_f@ ('SigmaRel').
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Relations of the slices of naturals].
 -}
@@ -38,7 +38,8 @@ The graph relations have no fields. Each index of a constructor gives
 the image at the type level:
 
   * 'NatComp': the composite of @g@ and @f@ is @'NatCompTy' g f@, the
-    type-level composite of "Data.Category.Slice.Rel.Nat.Pullback.Dependent".
+    type-level composite of "Data.Category.Slice.Rel.Nat.Pullback.Dependent"
+    (see Note [NatCompTy stands in for compNatLE] there).
   * 'PullRel': @f*@ maps the object @q : b -> x@ to the first projection
     of the pullback of @f : y -> x@ and @q@, that is
     @'MinLeftLE' y b : 'minNat' y b -> y@ (see Note [Pullbacks of

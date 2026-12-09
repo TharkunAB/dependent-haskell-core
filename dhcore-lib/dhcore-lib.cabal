@@ -22,6 +22,18 @@ library
     Data.Algebra.Combinatory.Lowering.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
     Data.Algebra.Combinatory.Term.Dependent
+    Data.Category.Slice.Rel.Adjunction.Dependent
+    Data.Category.Slice.Rel.Bare.Dependent
+    Data.Category.Slice.Rel.Composite.Dependent
+    Data.Category.Slice.Rel.Dependent
+    Data.Category.Slice.Rel.Functor.Dependent
+    Data.Category.Slice.Rel.Nat.Adjunction.Dependent
+    Data.Category.Slice.Rel.Nat.BaseChange.Dependent
+    Data.Category.Slice.Rel.Nat.Composite.Dependent
+    Data.Category.Slice.Rel.Nat.Dependent
+    Data.Category.Slice.Rel.Nat.Example.Dependent
+    Data.Category.Slice.Rel.Nat.Graph.Dependent
+    Data.Category.Slice.Rel.Nat.Pullback.Dependent
     Data.Combinator.Bracket.Dependent
     Data.Combinator.Confluence.Dependent
     Data.Combinator.Dependent

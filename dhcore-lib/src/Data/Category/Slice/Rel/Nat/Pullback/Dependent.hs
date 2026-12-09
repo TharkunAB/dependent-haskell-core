@@ -10,8 +10,8 @@ naturals ordered by @<=@), as specifications: the pullback of @y -> x@
 and @b -> x@ is @'minNat' y b@. Also the specifications of the identity
 and of the composition of 'NatLECat'.
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Pullbacks of naturals by specifications].
 -}
@@ -56,13 +56,33 @@ specification mirrors its family by recursion. This is the pattern of
 with a known type-level identity.
 
 The specifications 'natIdSpec' and 'natCompSpec' give the identity and
-the composite of 'NatLECat' in the same way. The composite of
-dependent-math is @compNatLE@, but the compiler does not reduce
-@compNatLE g f@ at the type level (GHC-05617), and it does not accept it
-as a retained index (GHC-83605). Thus the closed family 'NatCompTy'
-mirrors @compNatLE@ and @compPreorder@ by cases, and 'natCompSpec'
-mirrors 'NatCompTy'. 'leTrans' of dependent-base reduces at the type
-level, and 'leTransSpec' gives its value.
+the composite of 'NatLECat' in the same way. For the composite, see
+Note [NatCompTy stands in for compNatLE].
+-}
+
+{- Note [NatCompTy stands in for compNatLE]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The composite of 'NatLECat' in dependent-math is @compNatLE@. The
+compiler gives @compNatLE@ no checked equations: its two arguments have
+types that share an index (@NatLECat n p@ and @NatLECat m n@), and it
+matches both. The repro is @repros/RetainedIndexCtorNoTable.hs@. Thus
+@compNatLE g f@ does not reduce at the type level (GHC-05617), and it is
+not a retained index (GHC-83605).
+
+The closed family 'NatCompTy' stands in for @compNatLE@ until the
+compiler has a fix. It mirrors @compNatLE@ and @compPreorder@ by cases,
+and 'natCompSpec' mirrors 'NatCompTy'. 'leTrans' of dependent-base
+reduces at the type level, and 'leTransSpec' gives its value.
+
+When the fix lands:
+
+  * Replace 'NatCompTy' by @compNatLE@ in the result type of
+    'natCompSpec', and in 'NatComp' and 'SigmaRel' of
+    "Data.Category.Slice.Rel.Nat.Graph.Dependent".
+  * Delete 'NatCompTy'. If @Reveal (compNatLE g f) Refl@ is then a
+    retained index, the callers of 'natCompSpec' can use it, and
+    'natCompSpec' can go too.
+  * Check that @repros/RetainedIndexCtorNoTable.hs@ compiles.
 -}
 
 -- | Type-level reflexivity of @<=@.
@@ -83,8 +103,8 @@ type family NatLEProof p where
     NatLEProof (MkNatLECat m _ PreId) = LeReflTy m
     NatLEProof (MkNatLECat _ _ (PreStep mn)) = mn
 
-{- | The type-level composite of 'NatLECat'. It mirrors @compNatLE@ of
-dependent-math. See Note [Pullbacks of naturals by specifications].
+{- | The type-level composite of 'NatLECat'. It stands in for @compNatLE@
+of dependent-math. See Note [NatCompTy stands in for compNatLE].
 -}
 type NatCompTy :: forall {a :: Nat} {b :: Nat} {c :: Nat}. NatLECat b c -> NatLECat a b -> NatLECat a c
 type family NatCompTy g f where

@@ -8,8 +8,8 @@
 ('BareCatLaws'), the triangle law for a composite proved from them
 ('bareTriComp'), and the link between 'NatTri' and @MorEq@ at 'NatLECat'.
 
-HELD: this module is a probe of Slice 14c. Matti decides if the slice
-library takes this design. It is not in @exposed-modules@.
+See Note [Slices as a positivity workaround] in
+"Data.Category.Slice.Rel.Dependent".
 
 See Note [Laws with the bare MorEq family].
 -}
