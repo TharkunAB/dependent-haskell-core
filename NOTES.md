@@ -753,7 +753,7 @@ not check the kinds of its endpoints:
   or `SEqR` slot of the constructor.
 * Structural and conversion rules: `CSym`, `CTrans`, `RCSym`, `RCTrans`,
   `RCSub`, `CoArgsCons`, `RCoArgsNom`, and `RCoArgsRep`.
-* Congruence rules without full endpoint kinding: `CCon`, `CPro`, `CCall`,
+* Congruence rules without full endpoint kinding: `CCon`, `CPro`,
   `CArr` (checks `mf` only), `CAll` (checks `mf` and `k` only), `RCCon`,
   `RCArr` (checks `mf` only), and `RCAll` (checks `mf` and `k` only).
 * Projection, instantiation, and push rules: `CAppL` and `CAppR`

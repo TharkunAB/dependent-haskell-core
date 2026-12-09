@@ -259,7 +259,7 @@ coUnique (CCase r1 s1 ks1 _ _) (CCase r2 s2 ks2 _ _) =
         Eq2 Refl Refl -> case coUnique s1 s2 of
             Eq2 Refl Refl -> case coArgsUnique ks1 ks2 of
                 Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CCall ds1) (CCall ds2) = case coArgsUnique ds1 ds2 of
+coUnique (CCall ds1 _ _) (CCall ds2 _ _) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CMultMul a1 b1) (CMultMul a2 b2) = case coUnique a1 a2 of
     Eq2 Refl Refl -> case coUnique b1 b2 of

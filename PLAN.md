@@ -1546,8 +1546,10 @@ Order:
       with the η premise);
     - `Co_Coherence` (the right endpoint of `CGRefl`);
     - `Co_Con` (`CCon`, `CPro`);
-    - `Co_AppRel` (`CCall`);
-    - `Co_Step` (`CStep` types its redex at one kind);
+    - `Co_AppRel` (`CCall`; done: it types the call at each side, at its own
+      type, and the checker does the same);
+    - `Co_Step` (`CStep`; done: it types its redex at the type of its reduct,
+      and the checker compares the two types with `eqTy`);
     - `RAPhant`;
     - `CFieldR` (`RolesSig`).
   - Prove proposition regularity (C.44), kind regularity for every form

@@ -56,7 +56,7 @@ import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftUnreflect, substUnreflect, substUnreflects)
 import DHCore.Dep.Reflect (shiftReflect)
 import DHCore.Dep.Retained (SameRetVis (..), mkRetFun (..), substRetFun)
-import DHCore.Dep.StepLemmas (substApplyTyArgs, substCall)
+import DHCore.Dep.StepLemmas (substApplyTyArgs, substCall, substCallE)
 import DHCore.Dep.Subst (
     Hit (..),
     SubstAt (..),
@@ -446,6 +446,7 @@ data LiftTy sig c g t where
         Is f ->
         Is args ->
         FreshE c f ->
+        HasType sig (relCtx g) (applyArgs f (unreflects args)) a ->
         LiftTys sig c g args ->
         LiftTy sig c g (reflect (applyArgs f (unreflects args)))
     LTCase ::
@@ -715,15 +716,19 @@ liftCo sig c g g' s1 s2 gamma _ env (LTPro (Is d) (Is i) (Is ts) (Is fs) frTs lf
         Refl -> case liftCos sig c g g' s1 s2 gamma fs env lfs of
             LiftedCos (Is etas) dcs ->
                 LiftedCo (Is (CoPro d i (substTys c (typeRepl s1) ts) etas)) (CPro dcs)
-liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 _ _ _) (LTCall (Is f) (Is args) frF largs) =
+liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCall (Is f) (Is args) frF dcall largs) =
     case freshSubstEqE c (typeRepl s1) (typeRepl s2) f frF of
         Refl -> case c1 of
             Refl -> case c2 of
                 Refl -> case substCall c dummyCoArg (unreflect s1) Refl f args of
                     Refl -> case substCall c dummyCoArg (unreflect s2) Refl f args of
                         Refl -> case liftCos sig c g g' s1 s2 gamma args env largs of
-                            LiftedCos (Is etas) dcs ->
-                                LiftedCo (Is (CoCall (substE c (typeRepl s1) f) etas)) (CCall dcs)
+                            LiftedCos (Is etas) dcs -> case substCallE c dummyCoArg (unreflect s1) Refl f args of
+                              Refl -> case substCallE c dummyCoArg (unreflect s2) Refl f args of
+                               Refl ->
+                                let dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (applyArgs f (unreflects args)) (relSub g g' sub1) dcall
+                                    dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (applyArgs f (unreflects args)) (relSub g g' sub2) dcall
+                                 in LiftedCo (Is (CoCall (substE c (typeRepl s1) f) etas)) (CCall dcs dc1 dc2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCase (Is q) (Is r) (Is scrut) (Is alts) frQ dcase lr lscrut lalts) =
     case freshSubstEqTy c (typeRepl s1) (typeRepl s2) q frQ of
         Refl -> case c1 of

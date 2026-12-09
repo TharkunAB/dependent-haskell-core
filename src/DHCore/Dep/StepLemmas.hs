@@ -23,7 +23,9 @@ module DHCore.Dep.StepLemmas (
     substUnreflects (..),
     shiftCanonTm (..),
     shiftCall (..),
+    shiftCallE (..),
     substCall (..),
+    substCallE (..),
     substCanonTm (..),
     shiftApplyArgs (..),
     substApplyArgs (..),
@@ -1547,6 +1549,25 @@ shiftCall c f ts = case shiftReflect c (applyArgs f (unreflects ts)) of
     Refl -> case shiftApplyArgs c f (unreflects ts) of
         Refl -> case shiftUnreflects c ts of
             Refl -> Refl
+
+-- | A shift moves into a call expression at the canonical expressions of types.
+shiftCallE ::
+    foreach (c :: Nat) (f :: Expr) (ts :: List Ty) ->
+    shiftE c (applyArgs f (unreflects ts)) :~: applyArgs (shiftE c f) (unreflects (shiftTys c ts))
+shiftCallE c f ts = case shiftApplyArgs c f (unreflects ts) of
+    Refl -> case shiftUnreflects c ts of
+        Refl -> Refl
+
+-- | A coherent substitution moves into a call expression (see 'substUnreflect').
+substCallE ::
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (f :: Expr) (ts :: List Ty) ->
+    substE c (cohEvidence k0 e0) (applyArgs f (unreflects ts))
+        :~: applyArgs (substE c (cohEvidence k0 e0) f) (unreflects (substTys c (cohEvidence k0 e0) ts))
+substCallE c k0 e0 ur f ts = case substApplyArgs c (cohEvidence k0 e0) f (unreflects ts) of
+    Refl -> case substUnreflects c k0 e0 ts ur of
+        Refl -> Refl
 
 -- | A coherent substitution moves into the type of a call (see 'substUnreflect').
 substCall ::

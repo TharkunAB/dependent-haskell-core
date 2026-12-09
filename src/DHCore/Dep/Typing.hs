@@ -698,7 +698,11 @@ data CoHas sig g co t1 t2 where
         HasType sig (relCtx g) (caseTerm q r1 s1 as) r1 ->
         HasType sig (relCtx g) (caseTerm q r2 s2 bs) r2 ->
         CoHas sig g (CoCase q r s ks) (TTm (caseTerm q r1 s1 as)) (TTm (caseTerm q r2 s2 bs))
-    CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+    CCall ::
+        CoArgs sig g kos ts1 ts2 ->
+        HasType sig (relCtx g) (applyArgs f (unreflects ts1)) a1 ->
+        HasType sig (relCtx g) (applyArgs f (unreflects ts2)) a2 ->
+        CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
     CMultMul ::
         CoHas sig g c1 p1 p2 ->
         CoHas sig g c2 q1 q2 ->

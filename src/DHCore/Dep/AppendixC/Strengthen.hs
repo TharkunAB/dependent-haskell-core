@@ -178,6 +178,7 @@ import DHCore.Dep.StepLemmas (
     shiftAllDRight,
     shiftApplyTyArgs,
     shiftCall,
+    shiftCallE,
     shiftCoArrRight,
     shiftCoLamBody,
     shiftCohRepl,
@@ -1538,12 +1539,16 @@ coStrengthenShift sig c g (CoCase q r s ks) ins (CCase dr ds dks dl du) =
                                                                         Refl
                                                                         Refl
                                                                         (CCase dr0 ds0 dks0 dl0 du0)
-coStrengthenShift sig c g (CoCall f kos) ins (CCall ks) =
+coStrengthenShift sig c g (CoCall f kos) ins (CCall ks d1 d2) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is ts1) (Is ts2) Refl Refl ks0 ->
             case shiftCall c f ts1 of
                 Refl -> case shiftCall c f ts2 of
-                    Refl -> StrengthenCo (Is (reflect (applyArgs f (unreflects ts1)))) (Is (reflect (applyArgs f (unreflects ts2)))) Refl Refl (CCall ks0)
+                    Refl -> case shiftCallE c f ts1 of
+                     Refl -> case shiftCallE c f ts2 of
+                      Refl -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1 of
+                        StrengthenTy _ _ d10 -> case tyStrengthenShift sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2 of
+                            StrengthenTy _ _ d20 -> StrengthenCo (Is (reflect (applyArgs f (unreflects ts1)))) (Is (reflect (applyArgs f (unreflects ts2)))) Refl Refl (CCall ks0 d10 d20)
 coStrengthenShift sig c g (CoMultMul c1 c2) ins (CMultMul d1 d2) =
     case coStrengthenShift sig c g c1 ins d1 of
         StrengthenCo (Is p1) (Is p2) Refl Refl d10 ->

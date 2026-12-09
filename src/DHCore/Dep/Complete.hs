@@ -2012,7 +2012,7 @@ completeNDevoid sig rt g (CoCase _ _ s ks) ws lr (DCCase _ ads adks) (CCase _ ds
                                 (eraseTys bs)
                                 (completeNDevoid sig rt g s ws lr ads ds)
                                 (completeNArgsDevoid sig rt g ks ws lr adks dks)
-completeNDevoid sig rt g (CoCall f kos) ws lr (DCCall ads) (CCall cs) = case coEndsArgs sig g kos cs of
+completeNDevoid sig rt g (CoCall f kos) ws lr (DCCall ads) (CCall cs _ _) = case coEndsArgs sig g kos cs of
     Is2 us1 us2 -> case callErase f us1 of
         Refl -> case callErase f us2 of
             Refl -> joinNomApply (eraseE f) (eraseTys us1) (eraseTys us2) (completeNArgsDevoid sig rt g kos ws lr ads cs)

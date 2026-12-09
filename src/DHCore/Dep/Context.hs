@@ -838,7 +838,7 @@ coEnds sig g (CoCase q r s ks) (CCase dr ds da _ _) = case coEnds sig g r dr of
     Is2 r1 r2 -> case coEnds sig g s ds of
         Is2 s1 s2 -> case coEndsArgs sig g ks da of
             Is2 as bs -> Is2 (TTm (caseTerm q r1 s1 as)) (TTm (caseTerm q r2 s2 bs))
-coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
+coEnds sig g (CoCall f kos) (CCall cs _ _) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
 coEnds sig g (CoMultMul c1 c2) (CMultMul d1 d2) = case coEnds sig g c1 d1 of
     Is2 p1 p2 -> case coEnds sig g c2 d2 of

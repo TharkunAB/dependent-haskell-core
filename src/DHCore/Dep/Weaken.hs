@@ -57,7 +57,7 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), galtTy (..), shiftFieldPis (..), shiftSlotPis (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StepLemmas (funSubMultShift, lamShift, lookupShiftE, readyShift, shiftAllDRight, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCallE, shiftCanonTm, shiftCoArrRight, shiftCoLamBody, shiftCohRepl, shiftFieldMultsOk, shiftFixBody, shiftInstSizeSubDelay, shiftInstSlotAt, shiftKCoFunRight, shiftKFunRight, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftLamBody, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftTConSpine, shiftTConSpineCast, shiftTLamBody, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -384,10 +384,12 @@ coWk sig c g (CoCase q r s ks) ins (CCase dr ds dks dl du) = case coEnds sig g r
                                     (coArgsWk sig c g ks ins dks)
                                     (tyWk sig c (relCtx g) (caseTerm q r1 s1 as) (insertRel g ins) dl)
                                     (tyWk sig c (relCtx g) (caseTerm q r2 s2 bs) (insertRel g ins) du)
-coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
+coWk sig c g (CoCall f kos) ins (CCall ks d1 d2) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
-            Refl -> CCall (coArgsWk sig c g kos ins ks)
+            Refl -> case shiftCallE c f ts1 of
+              Refl -> case shiftCallE c f ts2 of
+               Refl -> CCall (coArgsWk sig c g kos ins ks) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts1)) (insertRel g ins) d1) (tyWk sig c (relCtx g) (applyArgs f (unreflects ts2)) (insertRel g ins) d2)
 coWk sig c g (CoMultMul c1 c2) ins (CMultMul d1 d2) = CMultMul (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoSelMult co) ins (CSelMult v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CSelMult (shiftFunView c t1 v1) (shiftFunView c t2 v2) (coWk sig c g co ins d)
@@ -2009,7 +2011,7 @@ snocCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (snocCo r c) eq1 eq2 l1 l2
 snocCo r (CNthPro c l1 l2) = CNthPro (snocCo r c) l1 l2
 snocCo r (CCaseR di dr ds ks dl du) = CCaseR (snocCo r di) (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
 snocCo r (CCase dr ds ks dl du) = CCase (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
-snocCo r (CCall cs) = CCall (snocCoArgs r cs)
+snocCo r (CCall cs d1 d2) = CCall (snocCoArgs r cs) (snocTy (snocRel r) d1) (snocTy (snocRel r) d2)
 snocCo r (CMultMul c1 c2) = CMultMul (snocCo r c1) (snocCo r c2)
 snocCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (snocCo r d)
 snocCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (snocRCo r d)

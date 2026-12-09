@@ -481,9 +481,9 @@ nominalKind sig _ g wg (I.CoVar _) t (CVar l) RightEnd = case lookupEntryWf sig 
 nominalKind sig cr g wg (I.CoStep e _) _ (CStep _ _ _) LeftEnd = synthRelevant sig cr g wg e >>=? canonicalTermKind (I.forgetE e)
 nominalKind sig cr g wg (I.CoStep _ e) _ (CStep _ de _) RightEnd = case typeOfD sig (relCtx g) (I.forgetE e) de of
     Is a -> reflectedKind sig cr g wg e de >>=? \k -> Just (SynthKind (KTy a) k)
-nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
+nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 as _ -> callKind sig cr g wg f cs as ds LeftEnd
-nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
+nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 _ bs -> callKind sig cr g wg f cs bs ds RightEnd
 nominalKind sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of
     Is k -> Just (SynthKind k kt)
@@ -2029,7 +2029,10 @@ coSynthFinite sig cr g wg (I.CoCase q r s ks) =
                             Just (CoSynth (TTm (caseTerm (I.forgetTy q) r1 s1 as)) (TTm (caseTerm (I.forgetTy q) r2 s2 bs)) (CCase dr ds dks dl du))
 coSynthFinite sig cr g wg (I.CoCall f kos) =
     coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth ts1 ts2 ks) ->
-        Just (CoSynth (reflect (applyArgs (I.forgetE f) (unreflects ts1))) (reflect (applyArgs (I.forgetE f) (unreflects ts2))) (CCall ks))
+        synthRelevant sig cr g wg f >>=? \hf ->
+            callArguments sig cr g wg kos ks (I.forgetE f) hf LeftEnd >>=? \(Synth _ d1) ->
+                callArguments sig cr g wg kos ks (I.forgetE f) hf RightEnd >>=? \(Synth _ d2) ->
+                    Just (CoSynth (reflect (applyArgs (I.forgetE f) (unreflects ts1))) (reflect (applyArgs (I.forgetE f) (unreflects ts2))) (CCall ks d1 d2))
 coSynthFinite sig cr g wg (I.CoMultMul c1 c2) =
     bindMaybeDep2
         (coSynthFinite sig cr g wg c1)
@@ -3401,10 +3404,10 @@ endTerm sig cr g wg (I.CoStep e _) _ (CStep _ _ _) LeftEnd = synthRelevant sig c
 endTerm sig _ g wg (I.CoStep _ e) _ (CStep _ de _) RightEnd = case typedCanon sig (I.forgetE e) de of
     Refl -> case typeOfD sig (relCtx g) (I.forgetE e) de of
         Is a -> Just (Synth a de)
-endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
+endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 as _ -> synthRelevant sig cr g wg f >>=? \hf ->
         callArguments sig cr g wg cs ds (I.forgetE f) hf LeftEnd >>=? reflectTerm sig (applyArgs (I.forgetE f) (unreflects as))
-endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
+endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 _ as -> synthRelevant sig cr g wg f >>=? \hf ->
         callArguments sig cr g wg cs ds (I.forgetE f) hf RightEnd >>=? reflectTerm sig (applyArgs (I.forgetE f) (unreflects as))
 endTerm sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of

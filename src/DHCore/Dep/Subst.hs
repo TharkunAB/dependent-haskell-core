@@ -76,7 +76,7 @@ import DHCore.Dep.Rel (relWk, relWkCo, relWkKCo, relWkKind, relWkRCo, relWkSizeO
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (LookupAlg (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSizeSubDelay, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
+import DHCore.Dep.StepLemmas (funSubMultSubst, lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAllDRight, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCallE, substCanonTm, substCoArrRight, substCoLamBody, substCohRepl, substFieldMultsOk, substFixBody, substInstSizeSubDelay, substInstSlotAt, substKCoFunRight, substKFunRight, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substLamBody, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substSlotMultsOk, substTConSpine, substTConSpineCast, substTLamBody, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -748,10 +748,12 @@ coSubst sig c g g' k0 e0 (CoCase q r s ks) sub (CCase dr ds dks dl du) = case co
                                     (coArgsSubst sig c g g' k0 e0 ks sub dks)
                                     (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm q r1 s1 as) (relSub g g' sub) dl)
                                     (tySubst sig c (relCtx g) (relCtx g') k0 e0 (caseTerm q r2 s2 bs) (relSub g g' sub) du)
-coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g kos ks of
+coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks d1 d2) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
-            Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
+            Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
+              Refl -> case substCallE c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
+               Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts1)) (relSub g g' sub) d1) (tySubst sig c (relCtx g) (relCtx g') k0 e0 (applyArgs f (unreflects ts2)) (relSub g g' sub) d2)
 coSubst sig c g g' k0 e0 (CoMultMul c1 c2) sub (CMultMul d1 d2) =
     CMultMul (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
 coSubst sig c g g' k0 e0 (CoSelMult co) sub (CSelMult v1 v2 d) = case coEnds sig g co d of

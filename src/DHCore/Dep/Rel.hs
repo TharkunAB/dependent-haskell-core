@@ -238,7 +238,8 @@ rxCo r (CCaseR di dr ds ks dl du) = case relaxRel r of
     Refl -> CCaseR (rxCo r di) (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
 rxCo r (CCase dr ds ks dl du) = case relaxRel r of
     Refl -> CCase (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
-rxCo r (CCall cs) = CCall (rxCoArgs r cs)
+rxCo r (CCall cs d1 d2) = case relaxRel r of
+    Refl -> CCall (rxCoArgs r cs) d1 d2
 rxCo r (CMultMul c1 c2) = CMultMul (rxCo r c1) (rxCo r c2)
 rxCo r (CSelMult v1 v2 d) = CSelMult v1 v2 (rxCo r d)
 rxCo r (CSelMultR v1 v2 d) = CSelMultR v1 v2 (rxRCo r d)
