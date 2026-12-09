@@ -3158,8 +3158,13 @@ the kernel's own proofs.
    premise on the open lemmas, and the semantic consistency proof.
 6. The importer: the fork's funext coercion in Core.
 7. The fork: the coercion constructor (built, not promoted), the
-   codomain projection at a logical arrow, and its answers on what it
-   checks of `p`.
+   codomain projection at a logical arrow, and two fixes on its funext
+   branch (signature lambdas lose the logical arrow; the source tables
+   leak the coercion into interfaces). Its answer on `p` (2026-12-09):
+   the eta-expanded proof must be `Total` by the totality walker (not
+   assumed total) and must obey the free-variable rule. A field of a
+   finite value at a closed structural type counts as finite, so the
+   kernel needs that premise, not a logical binder.
 8. Use funext in the kernel's own proofs where they now work around it,
    and check them by self-hosting.
 
