@@ -13,7 +13,8 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
-import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, neStuck, neWkOk, readyNotStuck)
+import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
+import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
@@ -115,6 +116,11 @@ testWkStep :: Bool
 testWkStep = case (stepsWkOk, nonCastWkOk, valueWkOk, readyWkAt, hasTypeWkOk) of
     (_, _, _, _, _) -> True
 
+-- | The proofs are in the types, so the test only references them.
+testOpenRelation :: Bool
+testOpenRelation = case (forceNeVal, castClosedMatch, castClosedArr, toInterpPos, fromInterpPos, red1Expand) of
+    (_, _, _, _, _, _) -> True
+
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
 kripkeTests =
@@ -126,4 +132,5 @@ kripkeTests =
     , ("WkInst: weakening moves into instantiation and the derived type forms; skel0 is invariant", testWkInst)
     , ("Neutral: a neutral term does not step (neStuck); neutral terms weaken along WkOk", testNeutral)
     , ("WkStep: reduction, values and kernel typing weaken along WkOk", testWkStep)
+    , ("Open.Relation: the open relation, its cast closure and the InterpPos conversions", testOpenRelation)
     ]

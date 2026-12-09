@@ -60,6 +60,9 @@ module DHCore.Dep.Logical.Wk (
     WkChain (..),
     wkChainLift (..),
     wkOkChain (..),
+    WkExt (..),
+    wkExtOk,
+    compWkExt,
 ) where
 
 import DHCore.Arith (LE (..), leRefl, leSuccR, shiftVarShiftVarE)
@@ -793,3 +796,23 @@ wkOkChain WkId _ WkOkId = WkChainId
 wkOkChain (WkStep w) g (WkOkStep _ wo) = case wkOkTarget g wo of
     Is g1 -> WkChainStep g1 (wkOkChain w g wo) InsZ
 wkOkChain (WkLift w) (en : g) (WkOkLift wo) = WkChainLift (wkChainLift Zero w en (wkOkChain w g wo))
+
+{- | An extension of a context: new entries at the head. It is 'WkOk'
+without 'WkOkLift' (logrel-mltt's @_∷_⊆_@ with @step@ only). The worlds of
+the open relation are extensions. See Note [Slice 13b-3 design] in
+"DHCore.Dep.Logical.KripkeProbe".
+-}
+type WkExt :: Wk -> List Entry -> List Entry -> Type
+data WkExt w g' g where
+    ExtId :: WkExt WkId g g
+    ExtStep :: forall g w g'. foreach (en :: Entry) -> WkExt w g' g -> WkExt (WkStep w) (en : g') g
+
+-- | An extension is a 'WkOk'.
+wkExtOk :: WkExt w g' g -> WkOk w g' g
+wkExtOk ExtId = WkOkId
+wkExtOk (ExtStep en we) = WkOkStep en (wkExtOk we)
+
+-- | The composition of two extensions is an extension.
+compWkExt :: WkExt w1 g2 g1 -> WkExt w2 g1 g -> WkExt (compWk w1 w2) g2 g
+compWkExt ExtId we2 = we2
+compWkExt (ExtStep en we1) we2 = ExtStep en (compWkExt we1 we2)

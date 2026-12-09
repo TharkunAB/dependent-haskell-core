@@ -24,6 +24,13 @@ module DHCore.Dep.Logical.Neutral (
     fieldsStuckNoStep (..),
     litNoReduction (..),
 
+    -- * Neutral reducts with cast layers
+    NeVal (..),
+    NeReach (..),
+    neVal (..),
+    expandNeVal,
+    forceNeVal (..),
+
     -- * Weakening
     notCastShift (..),
     neWk (..),
@@ -33,6 +40,7 @@ module DHCore.Dep.Logical.Neutral (
 ) where
 
 import DHCore.Dep.Context (Insert, lookupWk)
+import DHCore.Dep.Logical.Open.Steps (CastStack (..), liftCastNonCast, liftCastRNonCast, ncsToSteps, ncsTrans, stepsSingle, stepsTrans, wrapCS (..))
 import DHCore.Dep.Logical.Wk (Wk, WkChain (..), WkOk, wkEAt (..), wkOkChain (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.StrictFields
@@ -221,6 +229,90 @@ fieldsStuckNoStep (StuckPastErased _ st) (FieldPastErased _ s) = fieldsStuckNoSt
 -- | A literal takes no field step.
 litNoReduction :: PrimFieldReduction sig g (ELit l) e -> Void
 litNoReduction (FieldReduces s) = case s of {}
+
+{- Note [Neutral reducts with cast layers]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The neutral constructors of the open relation take a 'NeVal'. A 'NeVal'
+is a reduction to a neutral term behind a stack of casts, in the form of
+'ConVal' in "DHCore.Dep.Logical.NbE". Each trace in it is a
+'NonCastSteps' trace.
+
+With this form, the cast closure of a neutral constructor adds one layer.
+It does not reduce. A plain reduction @StepsTo sig g e n@ to a neutral
+term needs a reduction of @ECast e co@ for the cast closure. That
+reduction follows the trace of @e@ under the cast, as 'replaceCastStack'
+does for values. When the trace pushes the cast into a constructor
+('SPush'), the proof needs the readiness of the pushed fields, thus
+'SlotsOk', thus a typing derivation for each term of the trace.
+
+'forceNeVal' reduces a 'NeVal' under a pending 'CastStack' to a neutral
+term, as 'forceConValNorm' does for a constructor. A layer is a
+'NonCastSteps' trace, so it reduces below a cast by 'SCastCong' or
+'SCastRCong'. Then one fusion step ('SCastTrans', 'SCastNomR',
+'SCastRNom' or 'SCastRTrans') joins the layer to the pending cast. At the
+base, the pending cast and the neutral term give a neutral term, by
+'NeCast' or 'NeCastR' or by one fusion step.
+-}
+
+-- | A neutral reduct behind a stack of casts. See Note [Neutral reducts with cast layers].
+type NeVal :: Sig -> List Entry -> Expr -> Type
+data NeVal sig g e where
+    NVBase :: foreach (n :: Expr) -> Ne sig g n -> NonCastSteps sig g e n -> NeVal sig g e
+    NVNom :: foreach (e0 :: Expr) (c0 :: Co) -> NeVal sig g e0 -> NonCastSteps sig g e (ECast e0 c0) -> NeVal sig g e
+    NVRep :: foreach (e0 :: Expr) (r0 :: RCo) -> NeVal sig g e0 -> NonCastSteps sig g e (ECastR e0 r0) -> NeVal sig g e
+
+-- | A reduction to a neutral term.
+type NeReach :: Sig -> List Entry -> Expr -> Type
+data NeReach sig g e where
+    NeReach :: foreach (n :: Expr) -> StepsTo sig g e n -> Ne sig g n -> NeReach sig g e
+
+-- | A neutral term is its own neutral reduct.
+neVal :: foreach (n :: Expr) -> Ne sig g n -> NeVal sig g n
+neVal n ne = NVBase n ne NCSRefl
+
+-- | Backward expansion of a 'NeVal' along a non-cast trace.
+expandNeVal :: NonCastSteps sig g e1 e2 -> NeVal sig g e2 -> NeVal sig g e1
+expandNeVal s (NVBase n ne ncs) = NVBase n ne (ncsTrans s ncs)
+expandNeVal s (NVNom e0 c0 nv ncs) = NVNom e0 c0 nv (ncsTrans s ncs)
+expandNeVal s (NVRep e0 r0 nv ncs) = NVRep e0 r0 nv (ncsTrans s ncs)
+
+-- | Prepend a reduction to a 'NeReach'.
+prependNeReach :: StepsTo sig g e1 e2 -> NeReach sig g e2 -> NeReach sig g e1
+prependNeReach s (NeReach n st ne) = NeReach n (stepsTrans s st) ne
+
+{- | Reduce a 'NeVal' under a pending 'CastStack' to a neutral term
+(structural on 'NeVal'). See Note [Neutral reducts with cast layers].
+-}
+forceNeVal :: foreach (cs :: CastStack) -> NeVal sig g e -> NeReach sig g (wrapCS cs e)
+forceNeVal CSNone (NVBase n ne ncs) = NeReach n (ncsToSteps ncs) ne
+forceNeVal (CSNom c) (NVBase n ne ncs) = prependNeReach (liftCastNonCast c ncs) (castNe (CSNom c) n ne)
+forceNeVal (CSRep r) (NVBase n ne ncs) = prependNeReach (liftCastRNonCast r ncs) (castNe (CSRep r) n ne)
+forceNeVal CSNone (NVNom _ c0 nv ncs) = prependNeReach (ncsToSteps ncs) (forceNeVal (CSNom c0) nv)
+forceNeVal (CSNom c1) (NVNom _ c0 nv ncs) =
+    prependNeReach (stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastTrans)) (forceNeVal (CSNom (CoTrans c0 c1)) nv)
+forceNeVal (CSRep r1) (NVNom _ c0 nv ncs) =
+    prependNeReach (stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRNom)) (forceNeVal (CSRep (RCoTrans (RCoSub c0) r1)) nv)
+forceNeVal CSNone (NVRep _ r0 nv ncs) = prependNeReach (ncsToSteps ncs) (forceNeVal (CSRep r0) nv)
+forceNeVal (CSNom c1) (NVRep _ r0 nv ncs) =
+    prependNeReach (stepsTrans (liftCastNonCast c1 ncs) (stepsSingle SCastNomR)) (forceNeVal (CSRep (RCoTrans r0 (RCoSub c1))) nv)
+forceNeVal (CSRep r1) (NVRep _ r0 nv ncs) =
+    prependNeReach (stepsTrans (liftCastRNonCast r1 ncs) (stepsSingle SCastRTrans)) (forceNeVal (CSRep (RCoTrans r0 r1)) nv)
+
+-- | A cast of a neutral term reduces to a neutral term in at most one step.
+castNe :: foreach (cs :: CastStack) (n :: Expr) -> Ne sig g n -> NeReach sig g (wrapCS cs n)
+castNe CSNone n ne = NeReach n StarRefl ne
+castNe (CSNom c) n ne = case castView n of
+    NotCast eq -> NeReach (ECast n c) StarRefl (NeCast eq ne)
+    IsNomCast n0 c0 -> case ne of
+        NeCast eq0 ne0 -> NeReach (ECast n0 (CoTrans c0 c)) (stepsSingle SCastTrans) (NeCast eq0 ne0)
+    IsRepCast n0 r0 -> case ne of
+        NeCastR eq0 ne0 -> NeReach (ECastR n0 (RCoTrans r0 (RCoSub c))) (stepsSingle SCastNomR) (NeCastR eq0 ne0)
+castNe (CSRep r) n ne = case castView n of
+    NotCast eq -> NeReach (ECastR n r) StarRefl (NeCastR eq ne)
+    IsNomCast n0 c0 -> case ne of
+        NeCast eq0 ne0 -> NeReach (ECastR n0 (RCoTrans (RCoSub c0) r)) (stepsSingle SCastRNom) (NeCastR eq0 ne0)
+    IsRepCast n0 r0 -> case ne of
+        NeCastR eq0 ne0 -> NeReach (ECastR n0 (RCoTrans r0 r)) (stepsSingle SCastRTrans) (NeCastR eq0 ne0)
 
 -- | A shift keeps a neutral term that is not a cast out of the cast forms.
 notCastShift :: forall c sig g n. Ne sig g n -> isCast n :~: False -> isCast (shiftE c n) :~: False
