@@ -7,7 +7,8 @@
 "Data.Algebra.Combinatory.Morphism.Dependent" (dhcore-lib) at the term
 model 'combTermIsCombinatoryAlgebra', and the @{S, K}@ algebra, the
 lowering adjunction and the retraction of
-"Data.Algebra.Combinatory.Lowering.Dependent".
+"Data.Algebra.Combinatory.Lowering.Dependent", and the Iota algebra of
+"Data.Algebra.Combinatory.Iota.Dependent".
 
 The tests instantiate the generic definitions at 'CombTerm' and compare the
 realizers with the terms in Note [Applicative morphisms up to an
@@ -19,6 +20,7 @@ module DepCombMorphism (combMorphismTests) where
 import DHCore.Dep.Comb.Algebra (combTermIsCombinatoryAlgebra)
 import DHCore.Dep.Comb.Confluence (CombConv)
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
+import Data.Algebra.Combinatory.Iota.Dependent (SKIota, iotaIsCombinatoryAlgebra, skToIotaMorphism)
 import Data.Algebra.Combinatory.Lowering.Dependent (
     SKEq,
     SKIncl,
@@ -49,7 +51,10 @@ import Data.Algebra.Combinatory.Morphism.Dependent (
     idAM,
     quotientAdjunction,
  )
+import Data.Combinator.Iota.Dependent (IotaTerm (..), iotaOp (..))
+import Data.Combinator.Iota.Properties.Dependent (IotaStep)
 import Data.Kind (Type)
+import Data.Relation.Rewriting.Dependent (Conv)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -129,6 +134,9 @@ combMorphismTests =
     , ("14b retraction onto {S, K}: the combinator I witnesses both directions and the inclusion below the preimage", testRetraction)
     , ("14b round-trip composites: S (K (S K K)) (S K K I) through the term model, S (K I) (I (S K K)) through {S, K}", testComposites)
     , ("14b fixing lemma: the proof that lowering is idempotent runs at B", case lowerToSKIdem (CComb CB) of Refl -> True)
+    , ("14b Iota algebra: the identity morphism has the realizer S K K in pure Iota", testIotaIdentity)
+    , ("14b compilation of {S, K} to Iota: the realizer is iota iota, and the image of I is S K K in pure Iota", testSKToIota)
+    , ("14b composite of the lowering and the compilation to Iota: the realizer is S (K (iota iota)) (iota iota (S K K))", testMhsToIota)
     ]
 
 -- | The realizers of 'quotientComb' are all @I@.
@@ -174,3 +182,29 @@ testComposites = morphRealizer skRoundTrip == sKComp cI (CApp cI (CComb CI)) && 
     skRoundTrip = compAM combTermIsCombinatoryAlgebra (CComb CK) (CComb CS) skIsCombinatoryAlgebra skInclusion skLowering
     mhsRoundTrip :: ApplicativeMorphism CombTerm CombTerm CApp CombConv CApp CombConv (CompRel SKEq SKIncl)
     mhsRoundTrip = compAM skIsCombinatoryAlgebra (CComb CK) (CComb CS) combTermIsCombinatoryAlgebra skLowering skInclusion
+
+-- | @S K K@ in pure Iota.
+iotaSKK :: IotaTerm
+iotaSKK = IApp (IApp (iotaOp CS) (iotaOp CK)) (iotaOp CK)
+
+-- | The identity morphism of 'iotaIsCombinatoryAlgebra' has the realizer @S K K@.
+testIotaIdentity :: Bool
+testIotaIdentity = case idAM (iotaOp CK) (iotaOp CS) iotaIsCombinatoryAlgebra of
+    MkApplicativeMorphism (MkExists r _) _ _ _ -> r == iotaSKK
+
+-- | 'skToIotaMorphism' has the realizer @iotaOp CI@, and its totality maps @I@ to @S K K@ in pure Iota.
+testSKToIota :: Bool
+testSKToIota = case skToIotaMorphism of
+    MkApplicativeMorphism (MkExists r _) _ _ tot -> r == iotaOp CI && (case tot (CComb CI) of MkExists i _ -> i == iotaSKK)
+
+{- | The composite of 'skLowering' and 'skToIotaMorphism' ('compAM'). Its
+realizer is @S (K rd) (rd c0)@ in Iota, with @rd = iotaOp CI@ and @c0@ the
+compiled form of the lowering realizer @S K K@.
+-}
+testMhsToIota :: Bool
+testMhsToIota = case mhsToIota of
+    MkApplicativeMorphism (MkExists r _) _ _ _ ->
+        r == IApp (IApp (iotaOp CS) (IApp (iotaOp CK) (iotaOp CI))) (IApp (iotaOp CI) iotaSKK)
+  where
+    mhsToIota :: ApplicativeMorphism CombTerm IotaTerm CApp CombConv IApp (Conv IotaStep) (CompRel SKEq SKIota)
+    mhsToIota = compAM skIsCombinatoryAlgebra (iotaOp CK) (iotaOp CS) iotaIsCombinatoryAlgebra skLowering skToIotaMorphism
