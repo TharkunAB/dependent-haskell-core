@@ -52,6 +52,14 @@ module Data.Transformer.Number.Dependent (
     leZCheck,
     averageHardCheck,
     averageHardVecCheck,
+
+    -- * Parts of the scans (used by the attention proofs)
+    AccV (..),
+    andB (..),
+    scaleVecQ (..),
+    scanAccV (..),
+    stepAccV (..),
+    finishAccV (..),
 ) where
 
 import Data.Nat.Dependent (Nat (..), eqNat, minus, mul, plus)

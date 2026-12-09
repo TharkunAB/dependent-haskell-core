@@ -27,6 +27,9 @@ module Data.Transformer.Forward.Dependent (
     mapMatVec (..),
     attendHeads (..),
     mlpSeq (..),
+    takeN (..),
+    scores (..),
+    attendFrom (..),
 ) where
 
 import Data.Nat.Dependent (Nat (..))
