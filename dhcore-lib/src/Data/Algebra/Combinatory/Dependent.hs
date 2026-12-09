@@ -108,6 +108,13 @@ We expect these to move upstream:
     one-point basis and the substructural (BCI, BCK, BCIW) calculi with
     their abstraction theorems. Upstream they join the @Data.Logic@
     subtree.
+  * @Data.Logic.SystemT.Dependent@, @Data.Logic.SystemT.Open.Dependent@,
+    @Data.Logic.SystemT.Relation.Dependent@,
+    @Data.Logic.SystemT.StrongNormalization.Dependent@ and
+    @Data.Logic.SystemT.Confluence.Dependent@: Goedel System T as a
+    combinatory calculus, with its open terms and bracket abstraction, the
+    Tait relation (strong normalization) and confluence. Upstream they join
+    the @Data.Logic@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
@@ -119,13 +126,12 @@ We expect these to move upstream:
     affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
     and semirings with matrices indexed by their dimensions.
 
-Kernel modules that are candidates to move here first: the combinator
-syntax and its confluence (@DHCore.Dep.Comb.Syntax@,
-@DHCore.Dep.Comb.Confluence@), the Hilbert syntaxes, and
-@DHCore.Dep.Hilbert.FiniteModels@. None of them is free of the kernel by
-its import closure today. For example, @DHCore.Dep.Comb.Syntax@ imports
-@DHCore.Dep.Comb.Lambda@, which imports the kernel syntax. So each move
-needs a split first.
+The kernel keeps every definition that mentions the kernel syntax. The
+System T compiler (@DHCore.Dep.Hilbert.SystemTCompile@), the System T type
+descriptors and the runtime adequacy relation of
+@DHCore.Dep.Hilbert.SystemTCompileCore@ are of this kind. The kernel
+modules that held moved definitions are shims that re-export the library
+modules. The one remaining split is @DHCore.Dep.Comb.Realizability@.
 -}
 
 {- Note [Combinatory algebra up to an equivalence]
