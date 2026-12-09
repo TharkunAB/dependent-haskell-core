@@ -41,6 +41,7 @@ check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.
 check ListLitCert "GHC-83865" . -O1 -c ListLitCert.hs
 check DepMatchApp "GHC-62161" . -fno-code DepMatchApp.hs
 check NumeralUnderConstructor "GHC-83865" . -fno-code NumeralUnderConstructor.hs
+check CaseOnOrderingComputedArg "GHC-83865" CaseOnOrderingComputedArg --make -fno-code Client.hs
 check RetainedQuantInFamilyArg "GHC-43582" . -fno-code RetainedQuantInFamilyArg.hs
 check TypeAppFunctionVarInType "GHC-20967" . -fno-code TypeAppFunctionVarInType.hs
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
