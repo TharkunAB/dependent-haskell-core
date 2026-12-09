@@ -1560,7 +1560,8 @@ Order:
     paper model decides, when it resumes, whether its proof needs them:
     - `CFieldR` (`RolesSig`): the field-type kinding through `Project` and
       the prefix; est. 8 or more builds. The raw syntax has no unkinded
-      subterm that `SortedHyp` reads.
+      subterm that `SortedHyp` reads, but its fold needs a fold over
+      `SlotsOk` that does not exist yet.
     - `KCAllDom`: the kinding of both domain kinds. Kind coercions carry
       `WfKind` at `KCRefl`, which covers the raw leaves.
     - The `CAll` body-kind premise (Pico `Co_Forall`): the body is a
@@ -2357,7 +2358,18 @@ Rules for the whole slice:
    binder, and substitution puts a sorted replacement there. What
    remains is 11c: first a probe that adds the two premises to the
    checker only and measures whether every coercion of the importer and
-   the self-host satisfies them, then the constructor change. The
+   the self-host satisfies them, then the constructor change.
+   Update (2026-12-09, paused): the 11c premises that `SortedHyp` needs
+   are in (`Co_Coherence`, `Co_Con`, `KCRefl`, `Co_Refl`). Discharging
+   the three coercion folds is the next step, not started: 113
+   constructors in one recursive group with `hkS`, `tyS` and `wfkS`
+   (about 600 to 800 lines), in four slices of at most 4 builds, each
+   removing one field of `SortedHyp`: `KCoHas`; `CoArgs`/`RCoArgs`;
+   `RCoHas` (with an inversion of the `tConApp` spine for `RAPhant`);
+   `CoHas` (with inversions for `CCase`/`CCaseR`, `CCall` and `CCApp`, a
+   `SortedCtx (relCtx g)` lemma for `CAbsurd`, `CStep` and `CCall`, and a
+   fold over `SlotsOk` for `CFieldR`). The theorems need a `SortedCtx`
+   argument that the hypothesis fields do not take. The
    identity laws take `IdWf`; whether they need its typing or only the
    shape of the context is open. No existing scoping
    result gives sorts: `LocalScope g` uses one index space for all sorts.
@@ -3149,7 +3161,20 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
      normalizes logical terms under binders or unfolds a fixed point on
      a neutral argument. Such a part must treat `fix f ne` as stuck, as
      a recursor on a neutral is stuck.
-4. The retained forms and the import of `plusZ`.
+   - Done (2026-12-09): `LTyFixNat` in `Typing`; the closed case
+     `fixNatFund` in `FixNatFund`, called from `Fundamental`; the open
+     case in `Open.FixNatFund`; the `PEFix` leaf; `WkCommute` and
+     `SystemTCompile` need no case. Totality 0/0/0. The audit found no
+     part of the kernel that normalizes logical terms under binders. No
+     test builds a real `LTyFixNat` derivation yet: that is step 4a.
+4. The retained forms and the import of `plusZ`. Step 4a (next): wire
+   `natFixParts` into the code that builds `LogicalHasType` derivations,
+   so that the imported `plus` (real Core at -O0 and -O2) gets an
+   `LTyFixNat` derivation, with one negative control through the same
+   path. Step 4b: the retained forms (`ELamR` for `x`, `ECaseR`, an
+   `ECoLam` at the head of each alternative, `ELamR` for `pred`, the
+   dependent result type); a read-only plan comes first, because it may
+   need new closed and open lemmas.
    - The kernel computes binder modes itself. The fork marks the field
      at the recursive call as programmatic.
    - Add a rule for module entries.
@@ -3250,6 +3275,10 @@ type must be hereditarily strict:
   strict-field invariant, which is the same trust boundary as elsewhere.
   `StrictData` is set per module, so the check for hereditary strictness
   reads every declaration that the type reaches.
+
+Coverage gap (found 2026-12-09, older than 11c): real Core can contain
+`forall a. Int#`, a forall over an unboxed body. `KAll` requires a body
+of kind `Type`, so the kernel rejects such Core.
 
 Possible follow-up, very far off: the large design, full observational
 equality, where equality is defined by recursion on types and a cast
