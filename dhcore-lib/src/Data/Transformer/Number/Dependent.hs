@@ -85,6 +85,13 @@ There is no normal form: many pairs stand for one number. So the code
 compares with 'leZ', 'eqZ', 'leQ' and 'eqQ', and never with a derived
 equality.
 
+Numeral convention: library value code spells a 'Nat' with 'Succ' and
+'Zero', never with a numeral such as @3@. A numeral calls @fromInteger@ of
+the @Num Nat@ instance, and the totality reporter cannot see through
+@fromInteger@ at 'Nat'. So a definition with a numeral gets the verdict
+"unknown". Numerals in the types of Refl checks are fine, except under a
+constructor (repros/NumeralUnderConstructor).
+
 The later code takes an ordered-semiring record for the numbers. A faster
 carrier can then replace 'Nat'. This module is the reference carrier.
 -}
