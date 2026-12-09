@@ -2776,17 +2776,22 @@ Steps (each one is a decision point):
    exact linear combinator term at each leaf. In ternary models only
    the linear projections are quantized. BitNet b1.58 (weights in
    {-1, 0, +1} with one scale, 8-bit activations) keeps softmax
-   attention. Bonsai 27B (1-bit or ternary weights with one FP16 scale
-   for each group of 128) has the layout of Qwen3.6-27B: in each group
-   of four layers, three use Gated DeltaNet (Yang, Kautz and
-   Hatamizadeh, ICLR 2025) and one uses softmax attention. Gated
-   DeltaNet has no softmax: a decay gate and the delta rule update a
-   matrix state, and the query reads it, so its aggregation is linear
-   in the values with sigmoid gates between the linear steps. The
-   linear segments are integer additions and
-   subtractions, and an FP16 scale is a dyadic rational, so each
-   segment is exact in `Q` and matches the hardware when no accumulator
-   overflows. The link from the trained model to the rounded one then
+   attention. Ternary Bonsai 2.5 27B (PrismML, 2026-11-24; the
+   ternary format of the Bonsai models is one FP16 scale for each
+   group of 128 weights) is built on Qwen3.8-27B, which has the hybrid
+   layout of Qwen3.6-27B: in each group of four layers, three use Gated
+   DeltaNet (Yang, Kautz and Hatamizadeh, ICLR 2025) and one uses
+   softmax attention (48 and 16 of 64 layers). Gated DeltaNet has no
+   softmax: a decay gate and the delta rule update a matrix state, and
+   the query reads it, so its aggregation is linear in the values with
+   sigmoid gates between the linear steps. With ternary weights a
+   linear segment needs no multiplication: it adds and subtracts the
+   activations and then multiplies by the scale. An FP16 scale is a
+   dyadic rational, so each segment is exact in `Q`. With integer
+   activations (BitNet) a segment also matches the hardware when no
+   accumulator overflows; no source says that Bonsai quantizes its
+   activations, so for Bonsai the match with the hardware is up to
+   floating-point rounding. The link from the trained model to the rounded one then
    reduces to three named points: softmax replaced by hard attention,
    the norms, and the rounding of the activations. Selection is linear;
    aggregation is linear until it normalizes (an average over `r`
