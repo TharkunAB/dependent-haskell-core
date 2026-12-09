@@ -541,15 +541,15 @@ typedAltsRUsageBF (TARUCons _ _ d dr) =
 
 -- | Length invariant of 'TypedLitAltsUsageOk'.
 typedLitAltsUsageLen :: TypedLitAltsUsageOk sig g p q ks arms def r delta -> SameLen g delta
-typedLitAltsUsageLen (TLUNil d _) = case typedUsageLen d of SLCons _ _ sl -> sl
+typedLitAltsUsageLen (TLUNil d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedLitAltsUsageLen (TLUCons d _ dr) = case typedUsageLen d of
-    SLCons _ _ sl -> supCtxLen sl (typedLitAltsUsageLen dr)
+    SameLenCons _ _ sl -> supCtxLen sl (typedLitAltsUsageLen dr)
 
 -- | 'BotFreeCtx' invariant of 'TypedLitAltsUsageOk'.
 typedLitAltsUsageBF :: TypedLitAltsUsageOk sig g p q ks arms def r delta -> BotFreeCtx delta
 typedLitAltsUsageBF (TLUNil d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedLitAltsUsageBF (TLUCons d _ dr) = case (typedUsageLen d, typedUsageBF d) of
-    (SLCons _ _ sl, BFCCons _ _ bf) ->
+    (SameLenCons _ _ sl, BFCCons _ _ bf) ->
         supCtxBF (sameLenTrans (sameLenSym sl) (typedLitAltsUsageLen dr)) bf (typedLitAltsUsageBF dr)
 
 -- | Length invariant of 'TypedUsageOk'.
@@ -562,14 +562,14 @@ typedUsageLen (TUOMultOne (Is g)) = zeroCtxLen g
 typedUsageLen (TUOMultMany (Is g)) = zeroCtxLen g
 typedUsageLen (TUOMultMul dp dq) = addCtxLen (typedUsageLen dp) (typedUsageLen dq)
 typedUsageLen (TUOLit (Is g)) = zeroCtxLen g
-typedUsageLen (TUOLam _ _ d _) = case typedUsageLen d of SLCons _ _ sl -> sl
-typedUsageLen (TUOLamR _ _ d _) = case typedUsageLen d of SLCons _ _ sl -> sl
+typedUsageLen (TUOLam _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
+typedUsageLen (TUOLamR _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOApp (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
 typedUsageLen (TUOAppR (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
-typedUsageLen (TUOTLam d _) = case typedUsageLen d of SLCons _ _ sl -> sl
+typedUsageLen (TUOTLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOTApp d) = typedUsageLen d
-typedUsageLen (TUOCoLam d _) = case typedUsageLen d of SLCons _ _ sl -> sl
-typedUsageLen (TUOCoLamR d _) = case typedUsageLen d of SLCons _ _ sl -> sl
+typedUsageLen (TUOCoLam d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
+typedUsageLen (TUOCoLamR d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOCoApp d) = typedUsageLen d
 typedUsageLen (TUOCoAppR d) = typedUsageLen d
 typedUsageLen (TUOCast _ d) = typedUsageLen d
@@ -585,22 +585,22 @@ typedUsageLen (TUOCase (Is q) _ _ ds da) =
 typedUsageLen (TUOCaseR (Is q) _ _ ds da) =
     addCtxLen (scaleCtxLen q (typedUsageLen ds)) (typedAltsRUsageLen da)
 typedUsageLen (TUOLet (Is pm) _ de db _ _) = case typedUsageLen db of
-    SLCons _ _ slb -> addCtxLen slb (scaleCtxLen pm (typedUsageLen de))
+    SameLenCons _ _ slb -> addCtxLen slb (scaleCtxLen pm (typedUsageLen de))
 typedUsageLen (TUOFix d) = case typedUsageLen d of
-    SLCons _ _ sle -> scaleCtxLen MMany sle
+    SameLenCons _ _ sle -> scaleCtxLen MMany sle
 typedUsageLen (TUOPack d) = typedUsageLen d
 typedUsageLen (TUOUnpack (Is q) _ dp db _ _) = case typedUsageLen db of
-    SLCons _ _ (SLCons _ _ slb) -> addCtxLen slb (scaleCtxLen q (typedUsageLen dp))
+    SameLenCons _ _ (SameLenCons _ _ slb) -> addCtxLen slb (scaleCtxLen q (typedUsageLen dp))
 typedUsageLen (TUOUnpackPack (Is q) _ dp db _ _) = case typedUsageLen db of
-    SLCons _ _ (SLCons _ _ slb) -> addCtxLen slb (scaleCtxLen q (typedUsageLen dp))
+    SameLenCons _ _ (SameLenCons _ _ slb) -> addCtxLen slb (scaleCtxLen q (typedUsageLen dp))
 typedUsageLen (TUOUnpackCase _ dp da _) = case typedAltsUsageLen da of
-    SLCons _ _ sla -> addCtxLen (scaleCtxLen MMany (typedUsageLen dp)) sla
+    SameLenCons _ _ sla -> addCtxLen (scaleCtxLen MMany (typedUsageLen dp)) sla
 typedUsageLen (TUOUnpackNested _ dp da _ _) = case typedAltsUsageLen da of
-    SLCons _ _ (SLCons _ _ sla) -> addCtxLen (scaleCtxLen MMany (typedUsageLen dp)) sla
+    SameLenCons _ _ (SameLenCons _ _ sla) -> addCtxLen (scaleCtxLen MMany (typedUsageLen dp)) sla
 typedUsageLen (TUOPrivateField d) = typedUsageLen d
 typedUsageLen (TUOObservedField _ d) = typedUsageLen d
 typedUsageLen (TUOObservedCase (Is d0) _ _ dorig dp da _) = case typedAltsUsageLen da of
-    SLCons _ _ (SLCons _ _ sla) ->
+    SameLenCons _ _ (SameLenCons _ _ sla) ->
         addCtxLen (scaleCtxLen MMany (typedUsageLen dp)) (addCtxLen sla (scaleUCtxLen d0 (typedUsageLen dorig)))
 typedUsageLen (TUOAbsurd _ _ _ sl) = sl
 
@@ -657,7 +657,7 @@ typedUsageBF (TUOCaseR (Is q) _ _ ds da) =
         (scaleCtxBF q (typedUsageBF ds))
         (typedAltsRUsageBF da)
 typedUsageBF (TUOLet (Is pm) _ de db _ _) = case (typedUsageLen db, typedUsageBF db) of
-    (SLCons _ _ slb, BFCCons _ _ bfb) ->
+    (SameLenCons _ _ slb, BFCCons _ _ bfb) ->
         addCtxBF
             (sameLenTrans (sameLenSym slb) (scaleCtxLen pm (typedUsageLen de)))
             bfb
@@ -665,25 +665,25 @@ typedUsageBF (TUOLet (Is pm) _ de db _ _) = case (typedUsageLen db, typedUsageBF
 typedUsageBF (TUOFix d) = case typedUsageBF d of BFCCons _ _ bfe -> scaleCtxBF MMany bfe
 typedUsageBF (TUOPack d) = typedUsageBF d
 typedUsageBF (TUOUnpack (Is q) _ dp db _ _) = case (typedUsageLen db, typedUsageBF db) of
-    (SLCons _ _ (SLCons _ _ slb), BFCCons _ _ (BFCCons _ _ bfb)) ->
+    (SameLenCons _ _ (SameLenCons _ _ slb), BFCCons _ _ (BFCCons _ _ bfb)) ->
         addCtxBF
             (sameLenTrans (sameLenSym slb) (scaleCtxLen q (typedUsageLen dp)))
             bfb
             (scaleCtxBF q (typedUsageBF dp))
 typedUsageBF (TUOUnpackPack (Is q) _ dp db _ _) = case (typedUsageLen db, typedUsageBF db) of
-    (SLCons _ _ (SLCons _ _ slb), BFCCons _ _ (BFCCons _ _ bfb)) ->
+    (SameLenCons _ _ (SameLenCons _ _ slb), BFCCons _ _ (BFCCons _ _ bfb)) ->
         addCtxBF
             (sameLenTrans (sameLenSym slb) (scaleCtxLen q (typedUsageLen dp)))
             bfb
             (scaleCtxBF q (typedUsageBF dp))
 typedUsageBF (TUOUnpackCase _ dp da _) = case (typedAltsUsageLen da, typedAltsUsageBF da) of
-    (SLCons _ _ sla, BFCCons _ _ bfa) ->
+    (SameLenCons _ _ sla, BFCCons _ _ bfa) ->
         addCtxBF
             (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen dp))) sla)
             (scaleCtxBF MMany (typedUsageBF dp))
             bfa
 typedUsageBF (TUOUnpackNested _ dp da _ _) = case (typedAltsUsageLen da, typedAltsUsageBF da) of
-    (SLCons _ _ (SLCons _ _ sla), BFCCons _ _ (BFCCons _ _ bfa)) ->
+    (SameLenCons _ _ (SameLenCons _ _ sla), BFCCons _ _ (BFCCons _ _ bfa)) ->
         addCtxBF
             (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen dp))) sla)
             (scaleCtxBF MMany (typedUsageBF dp))
@@ -691,7 +691,7 @@ typedUsageBF (TUOUnpackNested _ dp da _ _) = case (typedAltsUsageLen da, typedAl
 typedUsageBF (TUOPrivateField d) = typedUsageBF d
 typedUsageBF (TUOObservedField _ d) = typedUsageBF d
 typedUsageBF (TUOObservedCase (Is d0) _ _ dorig dp da _) = case (typedAltsUsageLen da, typedAltsUsageBF da) of
-    (SLCons _ _ (SLCons _ _ sla), BFCCons _ bfd0 (BFCCons _ _ bfa)) ->
+    (SameLenCons _ _ (SameLenCons _ _ sla), BFCCons _ bfd0 (BFCCons _ _ bfa)) ->
         let lOrig = scaleUCtxLen d0 (typedUsageLen dorig)
             lRight = addCtxLen sla lOrig
             bfRight = addCtxBF (sameLenTrans (sameLenSym sla) lOrig) bfa (scaleUCtxBF d0 bfd0 (typedUsageBF dorig))
@@ -752,25 +752,25 @@ instantiateAbsurd g (ELam _ _ a body) delta (ABLams (Is pm) eq ab) bf sl =
     TUOLam
         (Is pm)
         eq
-        (instantiateAbsurd (ETerm a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SLCons (ETerm a) (UMult pm) sl))
+        (instantiateAbsurd (ETerm a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SameLenCons (ETerm a) (UMult pm) sl))
         (SUMult SMRefl)
 instantiateAbsurd g (ELamR _ _ _ a body) delta (ABLamR (Is pm) eq ab) bf sl =
     TUOLamR
         (Is pm)
         eq
-        (instantiateAbsurd (ERet a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SLCons (ERet a) (UMult pm) sl))
+        (instantiateAbsurd (ERet a : g) body (UMult pm : delta) ab (BFCCons (UMult pm) (BFMult pm) bf) (SameLenCons (ERet a) (UMult pm) sl))
         (SUMult SMRefl)
 instantiateAbsurd g (ETLam _ k body) delta (ABTLam ab) bf sl =
     TUOTLam
-        (instantiateAbsurd (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SLCons (EType k) UZero sl))
+        (instantiateAbsurd (EType k : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (EType k) UZero sl))
         SUZero
 instantiateAbsurd g (ECoLam t1 t2 body) delta (ABCoLam ab) bf sl =
     TUOCoLam
-        (instantiateAbsurd (ECoer t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SLCons (ECoer t1 t2) UZero sl))
+        (instantiateAbsurd (ECoer t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoer t1 t2) UZero sl))
         SUZero
 instantiateAbsurd g (ECoLamR t1 t2 body) delta (ABCoLamR ab) bf sl =
     TUOCoLamR
-        (instantiateAbsurd (ECoerR t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SLCons (ECoerR t1 t2) UZero sl))
+        (instantiateAbsurd (ECoerR t1 t2 : g) body (UZero : delta) ab (BFCCons UZero BFZero bf) (SameLenCons (ECoerR t1 t2) UZero sl))
         SUZero
 instantiateAbsurd g (ECast e0 _) delta (ABCast c ab) bf sl =
     TUOCast c (instantiateAbsurd g e0 delta ab bf sl)
@@ -1312,7 +1312,7 @@ checkTypedUsageRes sig g e d = case e of
                                         Just (URConcrete (Is r) (addCtx db (scaleCtx q dp)) (TUOUnpack (Is q) eq uP uB sub0 sub1))
                                     _ -> Nothing
                                 ConcreteUsage _ [] uB -> case typedUsageLen uB of {}
-                                ConcreteUsage _ [_] uB -> case typedUsageLen uB of SLCons _ _ sl -> case sl of {}
+                                ConcreteUsage _ [_] uB -> case typedUsageLen uB of SameLenCons _ _ sl -> case sl of {}
                             Nothing -> Nothing
                     Nothing -> Nothing
                 Nothing -> Nothing
@@ -1328,7 +1328,7 @@ checkTypedUsageRes sig g e d = case e of
                                         Just (URConcrete isR (addCtx db (scaleCtx q dp)) (TUOUnpackPack (Is q) eq uP uB sub0 sub1))
                                     _ -> Nothing
                                 ConcreteUsage _ [] uB -> case typedUsageLen uB of {}
-                                ConcreteUsage _ [_] uB -> case typedUsageLen uB of SLCons _ _ sl -> case sl of {}
+                                ConcreteUsage _ [_] uB -> case typedUsageLen uB of SameLenCons _ _ sl -> case sl of {}
                             Nothing -> Nothing
                     Nothing -> Nothing
                 Nothing -> Nothing
@@ -1355,7 +1355,7 @@ checkTypedUsageRes sig g e d = case e of
                                     Just (URConcrete (Is r) (addCtx (scaleCtx MMany dp) da) (TUOUnpackNested ld uP uA sub0 sub1))
                                 _ -> Nothing
                             CheckedTypedAlts [] uA -> case typedAltsUsageLen uA of {}
-                            CheckedTypedAlts [_] uA -> case typedAltsUsageLen uA of SLCons _ _ sl -> case sl of {}
+                            CheckedTypedAlts [_] uA -> case typedAltsUsageLen uA of SameLenCons _ _ sl -> case sl of {}
                         Nothing -> Nothing
                 Nothing -> Nothing
     EPrivateField schema orig cur -> case d of
@@ -1388,7 +1388,7 @@ checkTypedUsageRes sig g e d = case e of
                                                     )
                                             Nothing -> Nothing
                                         CheckedTypedAlts [] uA -> case typedAltsUsageLen uA of {}
-                                        CheckedTypedAlts [_] uA -> case typedAltsUsageLen uA of SLCons _ _ sl -> case sl of {}
+                                        CheckedTypedAlts [_] uA -> case typedAltsUsageLen uA of SameLenCons _ _ sl -> case sl of {}
                                     Nothing -> Nothing
                         Nothing -> Nothing
                 Nothing -> Nothing

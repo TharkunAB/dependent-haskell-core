@@ -91,7 +91,7 @@ testCloseFramesUsage =
         body :: NeedUsageOk (eraseLinSig natOnlySig) (eraseLEnv [LETerm (LCon Zero), LEIrrel]) (RVar Zero) (LCon (Succ Zero)) [UMult MOne, UZero]
         body = NUVar (Is (eraseLEnv [LETerm (LCon Zero), LEIrrel])) (Is Zero) LHere
         frames :: FramesUsageOk natOnlySig [LETerm (LCon Zero), LEIrrel] [] [testPkgExpr] [UMult MOne, UZero] []
-        frames = FramesCons (Is MOne) dp (SUMult SMRefl) SUZero (FramesNil SLNil)
+        frames = FramesCons (Is MOne) dp (SUMult SMRefl) SUZero (FramesNil SameLenNil)
      in case closeFramesUsageOk natOnlySig (testPkgExpr : []) frames body (subCtxRefl (UMult MOne : UZero : [])) of
             NeedStepResult _ (NUCon _ LHere (RFUsNil (Is []))) SCNil -> True
             NeedStepResult _ _ _ -> False

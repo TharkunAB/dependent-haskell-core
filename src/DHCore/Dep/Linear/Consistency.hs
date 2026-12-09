@@ -465,7 +465,7 @@ absurdWithDupNotLinear
                         FUsTm (Is MOne) (UVar _ (Is Zero) LHere) (FUsTm (Is MOne) (UVar _ (Is Zero) LHere) (FUsNil _)) ->
                             case da of
                                 AUsEmpty bfAltCtx slAlt -> case slAlt of
-                                    SLCons _ _ _ -> case bfAltCtx of
+                                    SameLenCons _ _ _ -> case bfAltCtx of
                                         BFCCons _ bfAlt _ ->
                                             case (uScaleManyEq pm, uScaleManyEq q) of
                                                 (Refl, Refl) -> case bfAlt of
@@ -489,7 +489,7 @@ lazyManyAbsurdDropNotLinear ::
     Void
 lazyManyAbsurdDropNotLinear (ULam (UApp (Is pm) (ULam (UCon _ _ (FUsNil _)) (SUZeroMany subManyPm)) (UAbsurd bfCtx sl)) subX) =
     case sl of
-        SLCons _ _ _ -> case bfCtx of
+        SameLenCons _ _ _ -> case bfCtx of
             BFCCons _ bf _ -> case bf of
                 BFZero -> case uScaleZeroEq pm of
                     Refl -> notZeroLeOne subX
@@ -610,7 +610,7 @@ absurdUntouchedLinearOk =
                 (UVar (Is [LETerm (LCon dNat), LETerm (LCon dEmpty)]) (Is (Succ Zero)) (LThere LHere))
                 ( AUsEmpty
                     (BFCCons (UMult MOne) (BFMult MOne) (BFCCons UZero BFZero BFCNil))
-                    (SLCons (LETerm (LCon dNat)) (UMult MOne) (SLCons (LETerm (LCon dEmpty)) UZero SLNil))
+                    (SameLenCons (LETerm (LCon dNat)) (UMult MOne) (SameLenCons (LETerm (LCon dEmpty)) UZero SameLenNil))
                 )
             )
             (SUMult SMRefl)

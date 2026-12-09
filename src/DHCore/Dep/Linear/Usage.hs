@@ -400,23 +400,23 @@ type UsageCtx = List Usage
 -- | Proof that two lists have the same length (retaining head elements for lemmas).
 type SameLen :: List a -> List b -> Type
 data SameLen xs ys where
-    SLNil :: SameLen [] []
-    SLCons :: foreach (x :: a) (y :: b) -> (xs' ~ (x : xs), ys' ~ (y : ys)) => SameLen xs ys -> SameLen xs' ys'
+    SameLenNil :: SameLen [] []
+    SameLenCons :: foreach (x :: a) (y :: b) -> (xs' ~ (x : xs), ys' ~ (y : ys)) => SameLen xs ys -> SameLen xs' ys'
 
 -- | Reflexivity of 'SameLen'.
 sameLenRefl :: forall a. foreach (xs :: List a) -> SameLen xs xs
-sameLenRefl [] = SLNil
-sameLenRefl (x : xs) = SLCons x x (sameLenRefl xs)
+sameLenRefl [] = SameLenNil
+sameLenRefl (x : xs) = SameLenCons x x (sameLenRefl xs)
 
 -- | Symmetry of 'SameLen'.
 sameLenSym :: SameLen xs ys -> SameLen ys xs
-sameLenSym SLNil = SLNil
-sameLenSym (SLCons x y p) = SLCons y x (sameLenSym p)
+sameLenSym SameLenNil = SameLenNil
+sameLenSym (SameLenCons x y p) = SameLenCons y x (sameLenSym p)
 
 -- | Transitivity of 'SameLen'.
 sameLenTrans :: SameLen xs ys -> SameLen ys zs -> SameLen xs zs
-sameLenTrans SLNil SLNil = SLNil
-sameLenTrans (SLCons x _ p) (SLCons _ z q) = SLCons x z (sameLenTrans p q)
+sameLenTrans SameLenNil SameLenNil = SameLenNil
+sameLenTrans (SameLenCons x _ p) (SameLenCons _ z q) = SameLenCons x z (sameLenTrans p q)
 
 -- | Proof that every usage in a context is 'BotFree'.
 type BotFreeCtx :: UsageCtx -> Type
@@ -470,8 +470,8 @@ data SubCtx us vs where
 
 -- | Length of 'zeroCtx'.
 zeroCtxLen :: forall a. foreach (xs :: List a) -> SameLen xs (zeroCtx xs)
-zeroCtxLen [] = SLNil
-zeroCtxLen (x : xs) = SLCons x UZero (zeroCtxLen xs)
+zeroCtxLen [] = SameLenNil
+zeroCtxLen (x : xs) = SameLenCons x UZero (zeroCtxLen xs)
 
 -- | 'zeroCtx' is 'BotFreeCtx'.
 zeroCtxBF :: forall a. foreach (xs :: List a) -> BotFreeCtx (zeroCtx xs)
@@ -480,9 +480,9 @@ zeroCtxBF (_ : xs) = BFCCons UZero BFZero (zeroCtxBF xs)
 
 -- | Length of 'singleCtx'.
 singleCtxLen :: forall a. foreach (xs :: List a) (x :: Nat) -> SameLen xs (singleCtx xs x)
-singleCtxLen [] _ = SLNil
-singleCtxLen (h : xs) Zero = SLCons h (UMult MOne) (zeroCtxLen xs)
-singleCtxLen (h : xs) (Succ n) = SLCons h UZero (singleCtxLen xs n)
+singleCtxLen [] _ = SameLenNil
+singleCtxLen (h : xs) Zero = SameLenCons h (UMult MOne) (zeroCtxLen xs)
+singleCtxLen (h : xs) (Succ n) = SameLenCons h UZero (singleCtxLen xs n)
 
 -- | 'singleCtx' is 'BotFreeCtx'.
 singleCtxBF :: forall a. foreach (xs :: List a) (x :: Nat) -> BotFreeCtx (singleCtx xs x)
@@ -492,30 +492,30 @@ singleCtxBF (_ : xs) (Succ n) = BFCCons UZero BFZero (singleCtxBF xs n)
 
 -- | Length of 'addCtx'.
 addCtxLen :: SameLen env d1 -> SameLen env d2 -> SameLen env (addCtx d1 d2)
-addCtxLen SLNil SLNil = SLNil
-addCtxLen (SLCons x u p) (SLCons _ v q) = SLCons x (uAdd u v) (addCtxLen p q)
+addCtxLen SameLenNil SameLenNil = SameLenNil
+addCtxLen (SameLenCons x u p) (SameLenCons _ v q) = SameLenCons x (uAdd u v) (addCtxLen p q)
 
 -- | 'addCtx' preserves 'BotFreeCtx'.
 addCtxBF :: SameLen d1 d2 -> BotFreeCtx d1 -> BotFreeCtx d2 -> BotFreeCtx (addCtx d1 d2)
-addCtxBF SLNil BFCNil BFCNil = BFCNil
-addCtxBF (SLCons _ _ p) (BFCCons u b1 r1) (BFCCons v b2 r2) =
+addCtxBF SameLenNil BFCNil BFCNil = BFCNil
+addCtxBF (SameLenCons _ _ p) (BFCCons u b1 r1) (BFCCons v b2 r2) =
     BFCCons (uAdd u v) (botFreeAdd b1 b2) (addCtxBF p r1 r2)
 
 -- | Length of 'supCtx'.
 supCtxLen :: SameLen env d1 -> SameLen env d2 -> SameLen env (supCtx d1 d2)
-supCtxLen SLNil SLNil = SLNil
-supCtxLen (SLCons x u p) (SLCons _ v q) = SLCons x (uSup u v) (supCtxLen p q)
+supCtxLen SameLenNil SameLenNil = SameLenNil
+supCtxLen (SameLenCons x u p) (SameLenCons _ v q) = SameLenCons x (uSup u v) (supCtxLen p q)
 
 -- | 'supCtx' preserves 'BotFreeCtx'.
 supCtxBF :: SameLen d1 d2 -> BotFreeCtx d1 -> BotFreeCtx d2 -> BotFreeCtx (supCtx d1 d2)
-supCtxBF SLNil BFCNil BFCNil = BFCNil
-supCtxBF (SLCons _ _ p) (BFCCons u b1 r1) (BFCCons v b2 r2) =
+supCtxBF SameLenNil BFCNil BFCNil = BFCNil
+supCtxBF (SameLenCons _ _ p) (BFCCons u b1 r1) (BFCCons v b2 r2) =
     BFCCons (uSup u v) (botFreeSup b1 b2) (supCtxBF p r1 r2)
 
 -- | Length of 'scaleCtx'.
 scaleCtxLen :: foreach (p :: Mult) -> SameLen env d -> SameLen env (scaleCtx p d)
-scaleCtxLen _ SLNil = SLNil
-scaleCtxLen p (SLCons x u r) = SLCons x (uScale p u) (scaleCtxLen p r)
+scaleCtxLen _ SameLenNil = SameLenNil
+scaleCtxLen p (SameLenCons x u r) = SameLenCons x (uScale p u) (scaleCtxLen p r)
 
 -- | 'scaleCtx' preserves 'BotFreeCtx'.
 scaleCtxBF :: foreach (p :: Mult) -> BotFreeCtx d -> BotFreeCtx (scaleCtx p d)
@@ -524,8 +524,8 @@ scaleCtxBF p (BFCCons u b r) = BFCCons (uScale p u) (botFreeScale p b) (scaleCtx
 
 -- | Length of 'scaleUCtx'.
 scaleUCtxLen :: foreach (s :: Usage) -> SameLen env d -> SameLen env (scaleUCtx s d)
-scaleUCtxLen _ SLNil = SLNil
-scaleUCtxLen s (SLCons x u r) = SLCons x (uScaleU s u) (scaleUCtxLen s r)
+scaleUCtxLen _ SameLenNil = SameLenNil
+scaleUCtxLen s (SameLenCons x u r) = SameLenCons x (uScaleU s u) (scaleUCtxLen s r)
 
 -- | 'scaleUCtx' preserves 'BotFreeCtx'.
 scaleUCtxBF :: foreach (s :: Usage) -> BotFree s -> BotFreeCtx d -> BotFreeCtx (scaleUCtx s d)
@@ -545,13 +545,13 @@ subCtxTrans (SCCons u v d1 r1) (SCCons _ w d2 r2) =
 
 -- | Left length preservation under 'SubCtx'.
 subCtxLenL :: SameLen env d1 -> SubCtx d1 d2 -> SameLen env d2
-subCtxLenL SLNil SCNil = SLNil
-subCtxLenL (SLCons x _ l) (SCCons _ v _ r) = SLCons x v (subCtxLenL l r)
+subCtxLenL SameLenNil SCNil = SameLenNil
+subCtxLenL (SameLenCons x _ l) (SCCons _ v _ r) = SameLenCons x v (subCtxLenL l r)
 
 -- | Right length preservation under 'SubCtx'.
 subCtxLenR :: SameLen env d2 -> SubCtx d1 d2 -> SameLen env d1
-subCtxLenR SLNil SCNil = SLNil
-subCtxLenR (SLCons x _ l) (SCCons u _ _ r) = SLCons x u (subCtxLenR l r)
+subCtxLenR SameLenNil SCNil = SameLenNil
+subCtxLenR (SameLenCons x _ l) (SCCons u _ _ r) = SameLenCons x u (subCtxLenR l r)
 
 -- | 'SubCtx' preserves 'BotFreeCtx' upward.
 subCtxBotFreeR :: BotFreeCtx d1 -> SubCtx d1 d2 -> BotFreeCtx d2
@@ -561,26 +561,26 @@ subCtxBotFreeR (BFCCons _ b r1) (SCCons _ v d r2) =
 
 -- | Left identity of 'addCtx'.
 addCtxZeroL :: SameLen env d -> addCtx (zeroCtx env) d :~: d
-addCtxZeroL SLNil = Refl
-addCtxZeroL (SLCons _ u r) = case addCtxZeroL r of
+addCtxZeroL SameLenNil = Refl
+addCtxZeroL (SameLenCons _ u r) = case addCtxZeroL r of
     Refl -> case uAddZeroL u of Refl -> Refl
 
 -- | Right identity of 'addCtx'.
 addCtxZeroR :: SameLen env d -> addCtx d (zeroCtx env) :~: d
-addCtxZeroR SLNil = Refl
-addCtxZeroR (SLCons _ u r) = case addCtxZeroR r of
+addCtxZeroR SameLenNil = Refl
+addCtxZeroR (SameLenCons _ u r) = case addCtxZeroR r of
     Refl -> case uAddZeroR u of Refl -> Refl
 
 -- | Commutativity of 'addCtx'.
 addCtxComm :: SameLen d1 d2 -> addCtx d1 d2 :~: addCtx d2 d1
-addCtxComm SLNil = Refl
-addCtxComm (SLCons u v r) = case addCtxComm r of
+addCtxComm SameLenNil = Refl
+addCtxComm (SameLenCons u v r) = case addCtxComm r of
     Refl -> case uAddComm u v of Refl -> Refl
 
 -- | Associativity of 'addCtx'.
 addCtxAssoc :: SameLen d1 d2 -> SameLen d2 d3 -> addCtx (addCtx d1 d2) d3 :~: addCtx d1 (addCtx d2 d3)
-addCtxAssoc SLNil SLNil = Refl
-addCtxAssoc (SLCons u v r1) (SLCons _ w r2) = case addCtxAssoc r1 r2 of
+addCtxAssoc SameLenNil SameLenNil = Refl
+addCtxAssoc (SameLenCons u v r1) (SameLenCons _ w r2) = case addCtxAssoc r1 r2 of
     Refl -> case uAddAssoc u v w of Refl -> Refl
 
 -- | Monotonicity of 'addCtx'.
@@ -592,13 +592,13 @@ subCtxAdd (SCCons u1 v1 d1 r1) (SCCons u2 v2 d2 r2) =
 
 -- | Left injection @d1 <= supCtx d1 d2@.
 subCtxSupL :: SameLen d1 d2 -> SubCtx d1 (supCtx d1 d2)
-subCtxSupL SLNil = SCNil
-subCtxSupL (SLCons u v r) = SCCons u (uSup u v) (subUsageSupL u v) (subCtxSupL r)
+subCtxSupL SameLenNil = SCNil
+subCtxSupL (SameLenCons u v r) = SCCons u (uSup u v) (subUsageSupL u v) (subCtxSupL r)
 
 -- | Right injection @d2 <= supCtx d1 d2@.
 subCtxSupR :: SameLen d1 d2 -> SubCtx d2 (supCtx d1 d2)
-subCtxSupR SLNil = SCNil
-subCtxSupR (SLCons u v r) = SCCons v (uSup u v) (subUsageSupR u v) (subCtxSupR r)
+subCtxSupR SameLenNil = SCNil
+subCtxSupR (SameLenCons u v r) = SCCons v (uSup u v) (subUsageSupR u v) (subCtxSupR r)
 
 -- | Least upper bound @supCtx d1 d2 <= w@.
 subCtxSupLub :: SubCtx d1 w -> SubCtx d2 w -> SubCtx (supCtx d1 d2) w
@@ -636,8 +636,8 @@ subCtxScaleAddDistBF ::
     BotFreeCtx d1 ->
     BotFreeCtx d2 ->
     SubCtx (scaleCtx p (addCtx d1 d2)) (addCtx (scaleCtx p d1) (scaleCtx p d2))
-subCtxScaleAddDistBF _ SLNil BFCNil BFCNil = SCNil
-subCtxScaleAddDistBF p (SLCons u v l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
+subCtxScaleAddDistBF _ SameLenNil BFCNil BFCNil = SCNil
+subCtxScaleAddDistBF p (SameLenCons u v l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
     SCCons
         (uScale p (uAdd u v))
         (uAdd (uScale p u) (uScale p v))
@@ -652,8 +652,8 @@ subCtxScaleUAddDistRBF ::
     BotFreeCtx d1 ->
     BotFreeCtx d2 ->
     SubCtx (scaleUCtx u (addCtx d1 d2)) (addCtx (scaleUCtx u d1) (scaleUCtx u d2))
-subCtxScaleUAddDistRBF _ _ SLNil BFCNil BFCNil = SCNil
-subCtxScaleUAddDistRBF u bfu (SLCons v1 v2 l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
+subCtxScaleUAddDistRBF _ _ SameLenNil BFCNil BFCNil = SCNil
+subCtxScaleUAddDistRBF u bfu (SameLenCons v1 v2 l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
     SCCons
         (uScaleU u (uAdd v1 v2))
         (uAdd (uScaleU u v1) (uScaleU u v2))
@@ -762,18 +762,18 @@ insertAtLen ::
     foreach (c :: Nat) (x :: a) (y :: b) ->
     SameLen xs ys ->
     SameLen (insertAt c x xs) (insertAt c y ys)
-insertAtLen Zero x y l = SLCons x y l
-insertAtLen (Succ _) x y SLNil = SLCons x y SLNil
-insertAtLen (Succ c) x y (SLCons hx hy l) = SLCons hx hy (insertAtLen c x y l)
+insertAtLen Zero x y l = SameLenCons x y l
+insertAtLen (Succ _) x y SameLenNil = SameLenCons x y SameLenNil
+insertAtLen (Succ c) x y (SameLenCons hx hy l) = SameLenCons hx hy (insertAtLen c x y l)
 
 -- | 'removeAt' preserves 'SameLen'.
 removeAtLen ::
     foreach (c :: Nat) ->
     SameLen xs ys ->
     SameLen (removeAt c xs) (removeAt c ys)
-removeAtLen _ SLNil = SLNil
-removeAtLen Zero (SLCons _ _ l) = l
-removeAtLen (Succ c) (SLCons hx hy l) = SLCons hx hy (removeAtLen c l)
+removeAtLen _ SameLenNil = SameLenNil
+removeAtLen Zero (SameLenCons _ _ l) = l
+removeAtLen (Succ c) (SameLenCons hx hy l) = SameLenCons hx hy (removeAtLen c l)
 
 -- | 'usageAt' of a 'BotFreeCtx' is 'BotFree'.
 usageAtBF :: foreach (c :: Nat) -> BotFreeCtx d -> BotFree (usageAt c d)
@@ -833,8 +833,8 @@ insertAtAddCtx ::
     SameLen d1 d2 ->
     insertAt c (uAdd u v) (addCtx d1 d2) :~: addCtx (insertAt c u d1) (insertAt c v d2)
 insertAtAddCtx Zero _ _ _ = Refl
-insertAtAddCtx (Succ _) _ _ SLNil = Refl
-insertAtAddCtx (Succ c) u v (SLCons _ _ l) = case insertAtAddCtx c u v l of Refl -> Refl
+insertAtAddCtx (Succ _) _ _ SameLenNil = Refl
+insertAtAddCtx (Succ c) u v (SameLenCons _ _ l) = case insertAtAddCtx c u v l of Refl -> Refl
 
 -- | 'insertAt' commutes with 'supCtx'.
 insertAtSupCtx ::
@@ -842,8 +842,8 @@ insertAtSupCtx ::
     SameLen d1 d2 ->
     insertAt c (uSup u v) (supCtx d1 d2) :~: supCtx (insertAt c u d1) (insertAt c v d2)
 insertAtSupCtx Zero _ _ _ = Refl
-insertAtSupCtx (Succ _) _ _ SLNil = Refl
-insertAtSupCtx (Succ c) u v (SLCons _ _ l) = case insertAtSupCtx c u v l of Refl -> Refl
+insertAtSupCtx (Succ _) _ _ SameLenNil = Refl
+insertAtSupCtx (Succ c) u v (SameLenCons _ _ l) = case insertAtSupCtx c u v l of Refl -> Refl
 
 -- | 'insertAt' commutes with 'scaleCtx'.
 insertAtScaleCtx ::
@@ -1201,15 +1201,15 @@ altsRUsageOkBF (ARUsCons d r) =
 
 -- | Length invariant of 'LitAltsUsageOk'.
 litAltsUsageOkLen :: LitAltsUsageOk lsig env q arms r delta -> SameLen env delta
-litAltsUsageOkLen (LUsNil d _) = case usageOkLen d of SLCons _ _ l -> l
+litAltsUsageOkLen (LUsNil d _) = case usageOkLen d of SameLenCons _ _ l -> l
 litAltsUsageOkLen (LUsCons d _ r) = case usageOkLen d of
-    SLCons _ _ l -> supCtxLen l (litAltsUsageOkLen r)
+    SameLenCons _ _ l -> supCtxLen l (litAltsUsageOkLen r)
 
 -- | 'BotFreeCtx' invariant of 'LitAltsUsageOk'.
 litAltsUsageOkBF :: LitAltsUsageOk lsig env q arms r delta -> BotFreeCtx delta
 litAltsUsageOkBF (LUsNil d _) = case usageOkBF d of BFCCons _ _ bf -> bf
 litAltsUsageOkBF (LUsCons d _ r) = case (usageOkLen d, usageOkBF d) of
-    (SLCons _ _ l, BFCCons _ _ bf) ->
+    (SameLenCons _ _ l, BFCCons _ _ bf) ->
         supCtxBF (sameLenTrans (sameLenSym l) (litAltsUsageOkLen r)) bf (litAltsUsageOkBF r)
 
 -- | Length invariant of 'UsageOk': every usage context matches its scope length.
@@ -1220,13 +1220,13 @@ usageOkLen (UMultOne (Is env)) = zeroCtxLen env
 usageOkLen (UMultMany (Is env)) = zeroCtxLen env
 usageOkLen (UMultMul dp dq) = addCtxLen (usageOkLen dp) (usageOkLen dq)
 usageOkLen (ULit (Is env)) = zeroCtxLen env
-usageOkLen (ULam d _) = case usageOkLen d of SLCons _ _ l -> l
-usageOkLen (ULamR d _) = case usageOkLen d of SLCons _ _ l -> l
+usageOkLen (ULam d _) = case usageOkLen d of SameLenCons _ _ l -> l
+usageOkLen (ULamR d _) = case usageOkLen d of SameLenCons _ _ l -> l
 usageOkLen (UApp (Is pm) df da) = addCtxLen (usageOkLen df) (scaleCtxLen pm (usageOkLen da))
-usageOkLen (UTLam d _) = case usageOkLen d of SLCons _ _ l -> l
+usageOkLen (UTLam d _) = case usageOkLen d of SameLenCons _ _ l -> l
 usageOkLen (UTApp d) = usageOkLen d
-usageOkLen (UCoLam d _) = case usageOkLen d of SLCons _ _ l -> l
-usageOkLen (UCoLamR d _) = case usageOkLen d of SLCons _ _ l -> l
+usageOkLen (UCoLam d _) = case usageOkLen d of SameLenCons _ _ l -> l
+usageOkLen (UCoLamR d _) = case usageOkLen d of SameLenCons _ _ l -> l
 usageOkLen (UCoApp d) = usageOkLen d
 usageOkLen (UCoAppR d) = usageOkLen d
 usageOkLen (USizeOrdApp d) = usageOkLen d
@@ -1239,17 +1239,17 @@ usageOkLen (UCase (Is q) _ ds da) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (a
 usageOkLen (UCaseR (Is q) _ ds da) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (altsRUsageOkLen da)
 usageOkLen (UCaseMatch (Is q) ds dm du) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (supCtxLen (usageOkLen dm) (usageOkLen du))
 usageOkLen (UCaseLit (Is q) _ _ ds da) = addCtxLen (scaleCtxLen q (usageOkLen ds)) (litAltsUsageOkLen da)
-usageOkLen (ULet (Is pm) _ de db _ _) = case usageOkLen db of SLCons _ _ lb -> addCtxLen lb (scaleCtxLen pm (usageOkLen de))
-usageOkLen (UFix de) = case usageOkLen de of SLCons _ _ l -> scaleCtxLen MMany l
+usageOkLen (ULet (Is pm) _ de db _ _) = case usageOkLen db of SameLenCons _ _ lb -> addCtxLen lb (scaleCtxLen pm (usageOkLen de))
+usageOkLen (UFix de) = case usageOkLen de of SameLenCons _ _ l -> scaleCtxLen MMany l
 usageOkLen (UPack d) = usageOkLen d
-usageOkLen (UUnpack (Is q) dp db _ _) = case usageOkLen db of SLCons _ _ (SLCons _ _ lb) -> addCtxLen lb (scaleCtxLen q (usageOkLen dp))
-usageOkLen (UUnpackPack (Is q) dp db _ _) = case usageOkLen db of SLCons _ _ (SLCons _ _ lb) -> addCtxLen lb (scaleCtxLen q (usageOkLen dp))
-usageOkLen (UUnpackCase (Is q) _ dp da _) = case altsUsageOkLen da of SLCons _ _ la -> addCtxLen (scaleCtxLen q (usageOkLen dp)) la
-usageOkLen (UUnpackNested (Is q) _ dp da _ _) = case altsUsageOkLen da of SLCons _ _ (SLCons _ _ la) -> addCtxLen (scaleCtxLen q (usageOkLen dp)) la
+usageOkLen (UUnpack (Is q) dp db _ _) = case usageOkLen db of SameLenCons _ _ (SameLenCons _ _ lb) -> addCtxLen lb (scaleCtxLen q (usageOkLen dp))
+usageOkLen (UUnpackPack (Is q) dp db _ _) = case usageOkLen db of SameLenCons _ _ (SameLenCons _ _ lb) -> addCtxLen lb (scaleCtxLen q (usageOkLen dp))
+usageOkLen (UUnpackCase (Is q) _ dp da _) = case altsUsageOkLen da of SameLenCons _ _ la -> addCtxLen (scaleCtxLen q (usageOkLen dp)) la
+usageOkLen (UUnpackNested (Is q) _ dp da _ _) = case altsUsageOkLen da of SameLenCons _ _ (SameLenCons _ _ la) -> addCtxLen (scaleCtxLen q (usageOkLen dp)) la
 usageOkLen (UPrivateField d) = usageOkLen d
 usageOkLen (UObservedField d) = usageOkLen d
 usageOkLen (UObservedCase (Is q) (Is d0) _ dorig dp da _) = case altsUsageOkLen da of
-    SLCons _ _ (SLCons _ _ la) -> addCtxLen (scaleCtxLen q (usageOkLen dp)) (addCtxLen la (scaleUCtxLen d0 (usageOkLen dorig)))
+    SameLenCons _ _ (SameLenCons _ _ la) -> addCtxLen (scaleCtxLen q (usageOkLen dp)) (addCtxLen la (scaleUCtxLen d0 (usageOkLen dorig)))
 usageOkLen (UAbsurd _ l) = l
 
 -- | 'BotFreeCtx' invariant of 'UsageOk': declarative usage contexts never contain 'UBot'.
@@ -1304,26 +1304,26 @@ usageOkBF (UCaseLit (Is q) _ _ ds da) =
         (scaleCtxBF q (usageOkBF ds))
         (litAltsUsageOkBF da)
 usageOkBF (ULet (Is pm) _ de db _ _) = case (usageOkLen db, usageOkBF db) of
-    (SLCons _ _ lb, BFCCons _ _ bfb) ->
+    (SameLenCons _ _ lb, BFCCons _ _ bfb) ->
         addCtxBF (sameLenTrans (sameLenSym lb) (scaleCtxLen pm (usageOkLen de))) bfb (scaleCtxBF pm (usageOkBF de))
 usageOkBF (UFix de) = case usageOkBF de of BFCCons _ _ bf -> scaleCtxBF MMany bf
 usageOkBF (UPack d) = usageOkBF d
 usageOkBF (UUnpack (Is q) dp db _ _) = case (usageOkLen db, usageOkBF db) of
-    (SLCons _ _ (SLCons _ _ lb), BFCCons _ _ (BFCCons _ _ bfb)) ->
+    (SameLenCons _ _ (SameLenCons _ _ lb), BFCCons _ _ (BFCCons _ _ bfb)) ->
         addCtxBF (sameLenTrans (sameLenSym lb) (scaleCtxLen q (usageOkLen dp))) bfb (scaleCtxBF q (usageOkBF dp))
 usageOkBF (UUnpackPack (Is q) dp db _ _) = case (usageOkLen db, usageOkBF db) of
-    (SLCons _ _ (SLCons _ _ lb), BFCCons _ _ (BFCCons _ _ bfb)) ->
+    (SameLenCons _ _ (SameLenCons _ _ lb), BFCCons _ _ (BFCCons _ _ bfb)) ->
         addCtxBF (sameLenTrans (sameLenSym lb) (scaleCtxLen q (usageOkLen dp))) bfb (scaleCtxBF q (usageOkBF dp))
 usageOkBF (UUnpackCase (Is q) _ dp da _) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ _ la, BFCCons _ _ bfa) ->
+    (SameLenCons _ _ la, BFCCons _ _ bfa) ->
         addCtxBF (sameLenTrans (sameLenSym (scaleCtxLen q (usageOkLen dp))) la) (scaleCtxBF q (usageOkBF dp)) bfa
 usageOkBF (UUnpackNested (Is q) _ dp da _ _) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ _ (SLCons _ _ la), BFCCons _ _ (BFCCons _ _ bfa)) ->
+    (SameLenCons _ _ (SameLenCons _ _ la), BFCCons _ _ (BFCCons _ _ bfa)) ->
         addCtxBF (sameLenTrans (sameLenSym (scaleCtxLen q (usageOkLen dp))) la) (scaleCtxBF q (usageOkBF dp)) bfa
 usageOkBF (UPrivateField d) = usageOkBF d
 usageOkBF (UObservedField d) = usageOkBF d
 usageOkBF (UObservedCase (Is q) (Is d0) _ dorig dp da _) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ _ (SLCons _ _ la), BFCCons _ b0 (BFCCons _ _ bfa)) ->
+    (SameLenCons _ _ (SameLenCons _ _ la), BFCCons _ b0 (BFCCons _ _ bfa)) ->
         let lOrig = scaleUCtxLen d0 (usageOkLen dorig)
             lTail = addCtxLen la lOrig
             bfTail = addCtxBF (sameLenTrans (sameLenSym la) lOrig) bfa (scaleUCtxBF d0 b0 (usageOkBF dorig))

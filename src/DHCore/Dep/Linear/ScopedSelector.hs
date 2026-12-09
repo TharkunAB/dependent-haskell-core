@@ -142,7 +142,7 @@ plugUsageOk ::
         (uScaleU df0 de0 : uScaleU df0 de1 : addCtx dFrame (scaleUCtx df0 dE))
 plugUsageOk e frame de dframe =
     case (usageOkLen de, usageOkLen dframe) of
-        (SLCons (LETerm b) de0 (SLCons LEIrrel de1 _), SLCons _ df0 _) ->
+        (SameLenCons (LETerm b) de0 (SameLenCons LEIrrel de1 _), SameLenCons _ df0 _) ->
             let f1 = usageShift (Succ Zero) LEIrrel dframe
                 f2 = usageShift (Succ Zero) (LETerm b) f1
              in case usageSubstTerm Zero (termRepl e) LHere de f2 of

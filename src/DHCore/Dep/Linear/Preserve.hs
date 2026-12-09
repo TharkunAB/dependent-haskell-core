@@ -169,13 +169,13 @@ This module proves the core metatheory of GraD (Choudhury et al., POPL 2021,
 
 -- | Recover the left list from a 'SameLen' witness.
 sameLenL :: SameLen xs ys -> Is xs
-sameLenL SLNil = Is []
-sameLenL (SLCons x _ r) = case sameLenL r of Is xs -> Is (x : xs)
+sameLenL SameLenNil = Is []
+sameLenL (SameLenCons x _ r) = case sameLenL r of Is xs -> Is (x : xs)
 
 -- | Recover the right list from a 'SameLen' witness.
 sameLenR :: SameLen xs ys -> Is ys
-sameLenR SLNil = Is []
-sameLenR (SLCons _ y r) = case sameLenR r of Is ys -> Is (y : ys)
+sameLenR SameLenNil = Is []
+sameLenR (SameLenCons _ y r) = case sameLenR r of Is ys -> Is (y : ys)
 
 -- | Shifting a lookup index across an inserted binder.
 lookupInsertAt ::
@@ -275,8 +275,8 @@ scaleZeroCtx p (_ : xs) = case uScaleZeroEq p of
 
 -- | Helper: @scaleUCtx UZero d == zeroCtx env@.
 scaleUZeroCtx :: SameLen env d -> scaleUCtx UZero d :~: zeroCtx env
-scaleUZeroCtx SLNil = Refl
-scaleUZeroCtx (SLCons _ _ r) = case scaleUZeroCtx r of Refl -> Refl
+scaleUZeroCtx SameLenNil = Refl
+scaleUZeroCtx (SameLenCons _ _ r) = case scaleUZeroCtx r of Refl -> Refl
 
 -- | Helper: @scaleUCtx (UMult MOne) d == d@.
 scaleUOneCtx :: foreach (d :: UsageCtx) -> scaleUCtx (UMult MOne) d :~: d
@@ -291,21 +291,21 @@ scaleUZeroRCtx s (_ : xs) bfs = case uScaleUZeroREq s bfs of
 
 -- | Helper: @removeAt c (addCtx d1 d2) == addCtx (removeAt c d1) (removeAt c d2)@.
 removeAtAddCtx :: foreach (c :: Nat) -> SameLen d1 d2 -> removeAt c (addCtx d1 d2) :~: addCtx (removeAt c d1) (removeAt c d2)
-removeAtAddCtx _ SLNil = Refl
-removeAtAddCtx Zero (SLCons _ _ _) = Refl
-removeAtAddCtx (Succ c) (SLCons _ _ r) = case removeAtAddCtx c r of Refl -> Refl
+removeAtAddCtx _ SameLenNil = Refl
+removeAtAddCtx Zero (SameLenCons _ _ _) = Refl
+removeAtAddCtx (Succ c) (SameLenCons _ _ r) = case removeAtAddCtx c r of Refl -> Refl
 
 -- | Helper: @usageAt c (addCtx d1 d2) == uAdd (usageAt c d1) (usageAt c d2)@.
 usageAtAddCtx :: foreach (c :: Nat) -> SameLen d1 d2 -> usageAt c (addCtx d1 d2) :~: uAdd (usageAt c d1) (usageAt c d2)
-usageAtAddCtx _ SLNil = Refl
-usageAtAddCtx Zero (SLCons _ _ _) = Refl
-usageAtAddCtx (Succ c) (SLCons _ _ r) = usageAtAddCtx c r
+usageAtAddCtx _ SameLenNil = Refl
+usageAtAddCtx Zero (SameLenCons _ _ _) = Refl
+usageAtAddCtx (Succ c) (SameLenCons _ _ r) = usageAtAddCtx c r
 
 -- | Helper: @removeAt c (supCtx d1 d2) == supCtx (removeAt c d1) (removeAt c d2)@.
 removeAtSupCtx :: foreach (c :: Nat) -> SameLen d1 d2 -> removeAt c (supCtx d1 d2) :~: supCtx (removeAt c d1) (removeAt c d2)
-removeAtSupCtx _ SLNil = Refl
-removeAtSupCtx Zero (SLCons _ _ _) = Refl
-removeAtSupCtx (Succ c) (SLCons _ _ r) = case removeAtSupCtx c r of Refl -> Refl
+removeAtSupCtx _ SameLenNil = Refl
+removeAtSupCtx Zero (SameLenCons _ _ _) = Refl
+removeAtSupCtx (Succ c) (SameLenCons _ _ r) = case removeAtSupCtx c r of Refl -> Refl
 
 -- | Helper: @removeAt c (scaleCtx p d) == scaleCtx p (removeAt c d)@.
 removeAtScaleCtx :: foreach (c :: Nat) (p :: Mult) (d :: UsageCtx) -> removeAt c (scaleCtx p d) :~: scaleCtx p (removeAt c d)
@@ -361,8 +361,8 @@ addCtxShuffle ::
     SameLen b c ->
     SameLen c d ->
     addCtx (addCtx a b) (addCtx c d) :~: addCtx (addCtx a c) (addCtx b d)
-addCtxShuffle SLNil SLNil SLNil = Refl
-addCtxShuffle (SLCons a b r1) (SLCons _ c r2) (SLCons _ d r3) =
+addCtxShuffle SameLenNil SameLenNil SameLenNil = Refl
+addCtxShuffle (SameLenCons a b r1) (SameLenCons _ c r2) (SameLenCons _ d r3) =
     case addCtxShuffle r1 r2 r3 of
         Refl -> case uAddAssoc (uAdd a b) c d of
             Refl -> case uAddAssoc a b (uAdd c d) of
@@ -520,7 +520,7 @@ litAltsUsageShift ::
     LitAltsUsageOk lsig (insertAt c ent env) q (shiftEs (Succ c) arms) r (insertAt c UZero delta)
 litAltsUsageShift c ent (LUsNil d sub) = LUsNil (usageShift (Succ c) ent d) sub
 litAltsUsageShift c ent (LUsCons d sub dr) = case usageOkLen d of
-    SLCons _ _ ld ->
+    SameLenCons _ _ ld ->
         let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
          in case insertAtSupCtx c UZero UZero l of
                 Refl -> LUsCons (usageShift (Succ c) ent d) sub (litAltsUsageShift c ent dr)
@@ -614,7 +614,7 @@ usageShift c ent (UCaseLit (Is q) (Is arms) (Is def) ds da) =
                         Refl -> case shiftAppendDef (Succ c) arms def of
                             Refl -> UCaseLit (Is q) (Is (shiftEs (Succ c) arms)) (Is (shiftE (Succ c) def)) (usageShift c ent ds) (litAltsUsageShift c ent da)
 usageShift c ent (ULet (Is pm) (Is b) de db sub ltv) = case usageOkLen db of
-    SLCons _ _ lb ->
+    SameLenCons _ _ lb ->
         let lde = usageOkLen de
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen pm lde)
             ltv' = case ltv of
@@ -626,12 +626,12 @@ usageShift c ent (ULet (Is pm) (Is b) de db sub ltv) = case usageOkLen db of
                         Refl -> case insertAtScaleCtx c pm UZero deltaE of
                             Refl -> ULet (Is pm) (Is (shiftE (Succ c) b)) (usageShift c ent de) (usageShift (Succ c) ent db) sub ltv'
 usageShift c ent (UFix de) = case usageOkLen de of
-    SLCons _ _ l -> case sameLenR l of
+    SameLenCons _ _ l -> case sameLenR l of
         Is deltaE -> case insertAtScaleCtx c MMany UZero deltaE of
             Refl -> UFix (usageShift (Succ c) ent de)
 usageShift c ent (UPack d) = UPack (usageShift c ent d)
 usageShift c ent (UUnpack (Is q) dp db sub0 sub1) = case usageOkLen db of
-    SLCons _ _ (SLCons _ _ lb) ->
+    SameLenCons _ _ (SameLenCons _ _ lb) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
          in case sameLenR ldp of
@@ -640,7 +640,7 @@ usageShift c ent (UUnpack (Is q) dp db sub0 sub1) = case usageOkLen db of
                         Refl -> case insertAtScaleCtx c q UZero deltaP of
                             Refl -> UUnpack (Is q) (usageShift c ent dp) (usageShift (Succ (Succ c)) ent db) sub0 sub1
 usageShift c ent (UUnpackPack (Is q) dp db sub0 sub1) = case usageOkLen db of
-    SLCons _ _ (SLCons _ _ lb) ->
+    SameLenCons _ _ (SameLenCons _ _ lb) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
          in case sameLenR ldp of
@@ -649,7 +649,7 @@ usageShift c ent (UUnpackPack (Is q) dp db sub0 sub1) = case usageOkLen db of
                         Refl -> case insertAtScaleCtx c q UZero deltaP of
                             Refl -> UUnpackPack (Is q) (usageShift c ent dp) (usageShift (Succ (Succ c)) ent db) sub0 sub1
 usageShift c ent (UUnpackCase (Is q) ld dp da sub0) = case altsUsageOkLen da of
-    SLCons _ _ la ->
+    SameLenCons _ _ la ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
          in case sameLenR ldp of
@@ -658,7 +658,7 @@ usageShift c ent (UUnpackCase (Is q) ld dp da sub0) = case altsUsageOkLen da of
                         Refl -> case insertAtScaleCtx c q UZero deltaP of
                             Refl -> UUnpackCase (Is q) ld (usageShift c ent dp) (altsUsageShift (Succ c) ent da) sub0
 usageShift c ent (UUnpackNested (Is q) ld dp da sub0 sub1) = case altsUsageOkLen da of
-    SLCons _ _ (SLCons _ _ la) ->
+    SameLenCons _ _ (SameLenCons _ _ la) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
          in case sameLenR ldp of
@@ -669,7 +669,7 @@ usageShift c ent (UUnpackNested (Is q) ld dp da sub0 sub1) = case altsUsageOkLen
 usageShift c ent (UPrivateField d) = UPrivateField (usageShift c ent d)
 usageShift c ent (UObservedField d) = UObservedField (usageShift c ent d)
 usageShift c ent (UObservedCase (Is q) (Is d0) ld dorig dp da sub1) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ _ (SLCons _ _ la), BFCCons _ b0 _) ->
+    (SameLenCons _ _ (SameLenCons _ _ la), BFCCons _ b0 _) ->
         let ldp = usageOkLen dp
             ldorig = usageOkLen dorig
             lScOrig = scaleUCtxLen d0 ldorig
@@ -840,7 +840,7 @@ litAltsUsageSubstIrrel c s lc (LUsNil d sub0) = case usageSubstIrrel (Succ c) (s
         _ : d' ->
             LitAltsSubstResult d' (LUsNil d'Der (subUsageTrans u0 subH sub0)) subT
 litAltsUsageSubstIrrel c s lc (LUsCons d sub0 dr) = case usageOkLen d of
-    SLCons _ _ ld ->
+    SameLenCons _ _ ld ->
         let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
          in case (usageSubstIrrel (Succ c) (shiftRepl Zero s) (LThere lc) d, litAltsUsageSubstIrrel c s lc dr) of
                 (UsageSubstResult dRes_ d' (SCCons _ u0 subH sub1), LitAltsSubstResult d2' dr' sub2) -> case dRes_ of
@@ -991,7 +991,7 @@ usageSubstIrrel c s lc (UCaseLit (Is q) (Is arms) (Is def) ds da) =
                                         (UCaseLit (Is q) (Is (substEs (Succ c) (shiftRepl Zero s) arms)) (Is (substE (Succ c) (shiftRepl Zero s) def)) dsD daD)
                                         (subCtxAdd (subCtxScaleBF q q (usageOkBF dsD) SMRefl subS) subA)
 usageSubstIrrel c s lc (ULet (Is pm) (Is b) de db sub0 ltv) = case usageOkLen db of
-    SLCons _ _ lb ->
+    SameLenCons _ _ lb ->
         let lde = usageOkLen de
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen pm lde)
          in case sameLenR lde of
@@ -1006,7 +1006,7 @@ usageSubstIrrel c s lc (ULet (Is pm) (Is b) de db sub0 ltv) = case usageOkLen db
                                             (ULet (Is pm) (Is (substE (Succ c) (shiftRepl Zero s) b)) deD dbD (subUsageTrans u0 subH sub0) (letTermVarSubst c s b ltv))
                                             (subCtxAdd subB (subCtxScaleBF pm pm (usageOkBF deD) SMRefl subE))
 usageSubstIrrel c s lc (UFix de) = case usageOkLen de of
-    SLCons _ _ l -> case sameLenR l of
+    SameLenCons _ _ l -> case sameLenR l of
         Is deltaE -> case usageSubstIrrel (Succ c) (shiftRepl Zero s) (LThere lc) de of
             UsageSubstResult dRes_ deD (SCCons _ _ _ subE) -> case dRes_ of
                 _ : de' ->
@@ -1020,7 +1020,7 @@ usageSubstIrrel c s lc (UFix de) = case usageOkLen de of
 usageSubstIrrel c s lc (UPack d) = case usageSubstIrrel c s lc d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UPack de') sub
 usageSubstIrrel c s lc (UUnpack (Is q) dp db sub0 sub1) = case usageOkLen db of
-    SLCons _ _ (SLCons _ _ lb) ->
+    SameLenCons _ _ (SameLenCons _ _ lb) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
          in case sameLenR ldp of
@@ -1037,7 +1037,7 @@ usageSubstIrrel c s lc (UUnpack (Is q) dp db sub0 sub1) = case usageOkLen db of
                                                     (UUnpack (Is q) dpD dbD (subUsageTrans u0 h0 sub0) (subUsageTrans u1 h1 sub1))
                                                     (subCtxAdd subB (subCtxScaleBF q q (usageOkBF dpD) SMRefl subP))
 usageSubstIrrel c s lc (UUnpackPack (Is q) dp db sub0 sub1) = case usageOkLen db of
-    SLCons _ _ (SLCons _ _ lb) ->
+    SameLenCons _ _ (SameLenCons _ _ lb) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
          in case sameLenR ldp of
@@ -1054,7 +1054,7 @@ usageSubstIrrel c s lc (UUnpackPack (Is q) dp db sub0 sub1) = case usageOkLen db
                                                     (UUnpackPack (Is q) dpD dbD (subUsageTrans u0 h0 sub0) (subUsageTrans u1 h1 sub1))
                                                     (subCtxAdd subB (subCtxScaleBF q q (usageOkBF dpD) SMRefl subP))
 usageSubstIrrel c s lc (UUnpackCase (Is q) ld dp da sub0) = case altsUsageOkLen da of
-    SLCons _ _ la ->
+    SameLenCons _ _ la ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
          in case sameLenR ldp of
@@ -1070,7 +1070,7 @@ usageSubstIrrel c s lc (UUnpackCase (Is q) ld dp da sub0) = case altsUsageOkLen 
                                                 (UUnpackCase (Is q) ld dpD daD (subUsageTrans u0 h0 sub0))
                                                 (subCtxAdd (subCtxScaleBF q q (usageOkBF dpD) SMRefl subP) subA)
 usageSubstIrrel c s lc (UUnpackNested (Is q) ld dp da sub0 sub1) = case altsUsageOkLen da of
-    SLCons _ _ (SLCons _ _ la) ->
+    SameLenCons _ _ (SameLenCons _ _ la) ->
         let ldp = usageOkLen dp
             l = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
          in case sameLenR ldp of
@@ -1091,7 +1091,7 @@ usageSubstIrrel c s lc (UPrivateField d) = case usageSubstIrrel c s lc d of
 usageSubstIrrel c s lc (UObservedField d) = case usageSubstIrrel c s lc d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UObservedField de') sub
 usageSubstIrrel c s lc (UObservedCase (Is q) (Is d0) ld dorig dp da sub1) = case altsUsageOkLen da of
-    SLCons _ _ (SLCons _ _ la) ->
+    SameLenCons _ _ (SameLenCons _ _ la) ->
         let ldp = usageOkLen dp
             ldorig = usageOkLen dorig
             lScOrig = scaleUCtxLen d0 ldorig
@@ -1259,7 +1259,7 @@ litAltsUsageSubstTerm ::
     LitAltsUsageOk lsig env q arms r delta ->
     LitAltsSubstResult lsig (removeAt c env) q (substEs (Succ c) (shiftRepl Zero s) arms) r (combineSubstCtx c delta deltaV)
 litAltsUsageSubstTerm c s lc dv (LUsNil d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons _ u0 ld, BFCCons _ _ bfd, Is deltaV) -> case sameLenR ld of
+    (SameLenCons _ u0 ld, BFCCons _ _ bfd, Is deltaV) -> case sameLenR ld of
         Is deltaD ->
             let dv' = shiftSubstArg s (LETerm LBase) dv
              in case combineSubstBinder c u0 deltaD deltaV bfd of
@@ -1268,7 +1268,7 @@ litAltsUsageSubstTerm c s lc dv (LUsNil d sub0) = case (usageOkLen d, usageOkBF 
                             _ : d' ->
                                 LitAltsSubstResult d' (LUsNil d'Der (subUsageTrans u0 subH sub0)) subT
 litAltsUsageSubstTerm c s lc dv (LUsCons d sub0 dr) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons _ u0 ld, BFCCons _ _ bfd, Is deltaV) ->
+    (SameLenCons _ u0 ld, BFCCons _ _ bfd, Is deltaV) ->
         let l2 = litAltsUsageOkLen dr
             l12 = sameLenTrans (sameLenSym ld) l2
          in case (sameLenR ld, sameLenR l2) of
@@ -1356,7 +1356,7 @@ usageSubstTerm c _ _ dv (ULit (Is env)) =
                     Refl -> case addCtxZeroR (zeroCtxLen (removeAt c env)) of
                         Refl -> UsageSubstResult (zeroCtx (removeAt c env)) (ULit (Is (removeAt c env))) (subCtxRefl (zeroCtx (removeAt c env)))
 usageSubstTerm c s lc dv (ULam d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons (LETerm a) u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
+    (SameLenCons (LETerm a) u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
             let dv' = shiftSubstArg s (LETerm a) dv
              in case combineSubstBinder c u0 deltaB deltaV bfb of
@@ -1365,7 +1365,7 @@ usageSubstTerm c s lc dv (ULam d sub0) = case (usageOkLen d, usageOkBF d, sameLe
                             _ : db' ->
                                 UsageSubstResult db' (ULam d' (subUsageTrans u0 subH sub0)) subT
 usageSubstTerm c s lc dv (ULamR d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons (LETerm a) u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
+    (SameLenCons (LETerm a) u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
             let dv' = shiftSubstArg s (LETerm a) dv
              in case combineSubstBinder c u0 deltaB deltaV bfb of
@@ -1391,7 +1391,7 @@ usageSubstTerm c s lc dv (UApp (Is pm) df da) =
                             subComb = combineSubstAdd c deltaF (scaleCtx pm deltaA) deltaV l12 lRemF bfF (scaleCtxBF pm bfA) bfV
                          in UsageSubstResult (addCtx df' (scaleCtx pm da')) (UApp (Is pm) dfD daD) (subCtxTrans (subCtxAdd subF subScale) subComb)
 usageSubstTerm c s lc dv (UTLam d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
+    (SameLenCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
             let dv' = shiftSubstArg s LEIrrel dv
              in case combineSubstBinder c u0 deltaB deltaV bfb of
@@ -1402,7 +1402,7 @@ usageSubstTerm c s lc dv (UTLam d sub0) = case (usageOkLen d, usageOkBF d, sameL
 usageSubstTerm c s lc dv (UTApp d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UTApp de') sub
 usageSubstTerm c s lc dv (UCoLam d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
+    (SameLenCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
             let dv' = shiftSubstArg s LEIrrel dv
              in case combineSubstBinder c u0 deltaB deltaV bfb of
@@ -1411,7 +1411,7 @@ usageSubstTerm c s lc dv (UCoLam d sub0) = case (usageOkLen d, usageOkBF d, same
                             _ : db' ->
                                 UsageSubstResult db' (UCoLam d' (subUsageTrans u0 subH sub0)) subT
 usageSubstTerm c s lc dv (UCoLamR d sub0) = case (usageOkLen d, usageOkBF d, sameLenR (usageOkLen dv)) of
-    (SLCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
+    (SameLenCons _ u0 lb, BFCCons _ _ bfb, Is deltaV) -> case sameLenR lb of
         Is deltaB ->
             let dv' = shiftSubstArg s LEIrrel dv
              in case combineSubstBinder c u0 deltaB deltaV bfb of
@@ -1519,7 +1519,7 @@ usageSubstTerm c s lc dv (UCaseLit (Is q) (Is arms) (Is def) ds da) =
                                         (UCaseLit (Is q) (Is (substEs (Succ c) (shiftRepl Zero s) arms)) (Is (substE (Succ c) (shiftRepl Zero s) def)) dsD daD)
                                         (subCtxTrans (subCtxAdd subScale subA) subComb)
 usageSubstTerm c s lc dv (ULet (Is pm) (Is b) de db sub0 ltv) = case (usageOkLen db, usageOkBF db) of
-    (SLCons (LETerm a) u0 lb, BFCCons _ _ bfb) ->
+    (SameLenCons (LETerm a) u0 lb, BFCCons _ _ bfb) ->
         let lde = usageOkLen de
             ldv = usageOkLen dv
             l12 = sameLenTrans (sameLenSym lb) (scaleCtxLen pm lde)
@@ -1541,7 +1541,7 @@ usageSubstTerm c s lc dv (ULet (Is pm) (Is b) de db sub0 ltv) = case (usageOkLen
                                                 (ULet (Is pm) (Is (substE (Succ c) (shiftRepl Zero s) b)) deD dbD (subUsageTrans u0 subH sub0) (letTermVarSubst c s b ltv))
                                                 (subCtxTrans (subCtxAdd subB subScale) subComb)
 usageSubstTerm c s lc dv (UFix de) = case (usageOkLen de, usageOkBF de) of
-    (SLCons (LETerm a) u0 l, BFCCons _ _ bfe) ->
+    (SameLenCons (LETerm a) u0 l, BFCCons _ _ bfe) ->
         let ldv = usageOkLen dv
          in case (sameLenR l, sameLenR ldv) of
                 (Is deltaE, Is deltaV) ->
@@ -1560,7 +1560,7 @@ usageSubstTerm c s lc dv (UFix de) = case (usageOkLen de, usageOkBF de) of
 usageSubstTerm c s lc dv (UPack d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UPack de') sub
 usageSubstTerm c s lc dv (UUnpack (Is q) dp db sub0 sub1) = case (usageOkLen db, usageOkBF db) of
-    (SLCons (LETerm a) u0 (SLCons _ u1 lb), BFCCons _ _ (BFCCons _ b1 bfb)) ->
+    (SameLenCons (LETerm a) u0 (SameLenCons _ u1 lb), BFCCons _ _ (BFCCons _ b1 bfb)) ->
         let ldp = usageOkLen dp
             ldv = usageOkLen dv
             l12 = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
@@ -1587,7 +1587,7 @@ usageSubstTerm c s lc dv (UUnpack (Is q) dp db sub0 sub1) = case (usageOkLen db,
                                                             (UUnpack (Is q) dpD dbD (subUsageTrans u0 h0 sub0) (subUsageTrans u1 h1 sub1))
                                                             (subCtxTrans (subCtxAdd subB subScale) subComb)
 usageSubstTerm c s lc dv (UUnpackPack (Is q) dp db sub0 sub1) = case (usageOkLen db, usageOkBF db) of
-    (SLCons (LETerm a) u0 (SLCons _ u1 lb), BFCCons _ _ (BFCCons _ b1 bfb)) ->
+    (SameLenCons (LETerm a) u0 (SameLenCons _ u1 lb), BFCCons _ _ (BFCCons _ b1 bfb)) ->
         let ldp = usageOkLen dp
             ldv = usageOkLen dv
             l12 = sameLenTrans (sameLenSym lb) (scaleCtxLen q ldp)
@@ -1614,7 +1614,7 @@ usageSubstTerm c s lc dv (UUnpackPack (Is q) dp db sub0 sub1) = case (usageOkLen
                                                             (UUnpackPack (Is q) dpD dbD (subUsageTrans u0 h0 sub0) (subUsageTrans u1 h1 sub1))
                                                             (subCtxTrans (subCtxAdd subB subScale) subComb)
 usageSubstTerm c s lc dv (UUnpackCase (Is q) ld dp da sub0) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ u0 la, BFCCons _ _ bfa) ->
+    (SameLenCons _ u0 la, BFCCons _ _ bfa) ->
         let ldp = usageOkLen dp
             ldv = usageOkLen dv
             l12 = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
@@ -1633,7 +1633,7 @@ usageSubstTerm c s lc dv (UUnpackCase (Is q) ld dp da sub0) = case (altsUsageOkL
                                             subComb = combineSubstAdd c (scaleCtx q deltaP) deltaA deltaV l12 lRemSc (scaleCtxBF q bfP) bfa bfV
                                          in UsageSubstResult (addCtx (scaleCtx q dp') da') (UUnpackCase (Is q) ld dpD daD (subUsageTrans u0 h0 sub0)) (subCtxTrans (subCtxAdd subScale subA) subComb)
 usageSubstTerm c s lc dv (UUnpackNested (Is q) ld dp da sub0 sub1) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons _ u0 (SLCons _ u1 la), BFCCons _ _ (BFCCons _ b1 bfa)) ->
+    (SameLenCons _ u0 (SameLenCons _ u1 la), BFCCons _ _ (BFCCons _ b1 bfa)) ->
         let ldp = usageOkLen dp
             ldv = usageOkLen dv
             l12 = sameLenTrans (sameLenSym (scaleCtxLen q ldp)) la
@@ -1660,7 +1660,7 @@ usageSubstTerm c s lc dv (UPrivateField d) = case usageSubstTerm c s lc dv d of
 usageSubstTerm c s lc dv (UObservedField d) = case usageSubstTerm c s lc dv d of
     UsageSubstResult d' de' sub -> UsageSubstResult d' (UObservedField de') sub
 usageSubstTerm c s lc dv (UObservedCase (Is q) (Is d0) ld dorig dp da sub1) = case (altsUsageOkLen da, altsUsageOkBF da) of
-    (SLCons (LETerm tCon) _ (SLCons _ u1 la), BFCCons _ b0 (BFCCons _ b1 bfa)) ->
+    (SameLenCons (LETerm tCon) _ (SameLenCons _ u1 la), BFCCons _ b0 (BFCCons _ b1 bfa)) ->
         let ldp = usageOkLen dp
             ldorig = usageOkLen dorig
             ldv = usageOkLen dv
@@ -1733,8 +1733,8 @@ addCtxRearrange3 ::
     SameLen a b ->
     SameLen b c ->
     addCtx a (addCtx b c) :~: addCtx (addCtx c a) b
-addCtxRearrange3 SLNil SLNil = Refl
-addCtxRearrange3 (SLCons a b r1) (SLCons _ c r2) =
+addCtxRearrange3 SameLenNil SameLenNil = Refl
+addCtxRearrange3 (SameLenCons a b r1) (SameLenCons _ c r2) =
     case addCtxRearrange3 r1 r2 of
         Refl -> case uAddComm b c of
             Refl -> case uAddAssoc a c b of
@@ -1860,8 +1860,8 @@ subCtxScaleAddDistRev ::
     BotFreeCtx d1 ->
     BotFreeCtx d2 ->
     SubCtx (addCtx (scaleCtx p d1) (scaleCtx p d2)) (scaleCtx p (addCtx d1 d2))
-subCtxScaleAddDistRev _ SLNil BFCNil BFCNil = SCNil
-subCtxScaleAddDistRev p (SLCons u v l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
+subCtxScaleAddDistRev _ SameLenNil BFCNil BFCNil = SCNil
+subCtxScaleAddDistRev p (SameLenCons u v l) (BFCCons _ b1 r1) (BFCCons _ b2 r2) =
     SCCons
         (uAdd (uScale p u) (uScale p v))
         (uScale p (uAdd u v))
@@ -1938,19 +1938,19 @@ branchAtLitUsage idx arms def da = case idx of
     Nothing -> case arms of
         [] -> case da of
             LUsNil d sub0 -> case usageOkLen d of
-                SLCons _ u0 ld -> case sameLenR ld of
+                SameLenCons _ u0 ld -> case sameLenR ld of
                     Is dArm -> LitBranchPicked u0 dArm d sub0 (subCtxRefl dArm)
         _ : rest -> case rest of
             [] -> case da of
                 LUsCons d _ dr -> case usageOkLen d of
-                    SLCons _ _ ld ->
+                    SameLenCons _ _ ld ->
                         let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                          in case branchAtLitUsage Nothing [] def dr of
                                 LitBranchPicked u0 dArm dPicked sub0 sub ->
                                     LitBranchPicked u0 dArm dPicked sub0 (subCtxTrans sub (subCtxSupR l))
             _ : _ -> case da of
                 LUsCons d _ dr -> case usageOkLen d of
-                    SLCons _ _ ld ->
+                    SameLenCons _ _ ld ->
                         let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                          in case branchAtLitUsage Nothing rest def dr of
                                 LitBranchPicked u0 dArm dPicked sub0 sub ->
@@ -1958,33 +1958,33 @@ branchAtLitUsage idx arms def da = case idx of
     Just k -> case arms of
         [] -> case da of
             LUsNil d sub0 -> case usageOkLen d of
-                SLCons _ u0 ld -> case sameLenR ld of
+                SameLenCons _ u0 ld -> case sameLenR ld of
                     Is dArm -> LitBranchPicked u0 dArm d sub0 (subCtxRefl dArm)
         _ : rest -> case k of
             Zero -> case rest of
                 [] -> case da of
                     LUsCons d sub0 dr -> case usageOkLen d of
-                        SLCons _ u0 ld -> case sameLenR ld of
+                        SameLenCons _ u0 ld -> case sameLenR ld of
                             Is dArm ->
                                 let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                                  in LitBranchPicked u0 dArm d sub0 (subCtxSupL l)
                 _ : _ -> case da of
                     LUsCons d sub0 dr -> case usageOkLen d of
-                        SLCons _ u0 ld -> case sameLenR ld of
+                        SameLenCons _ u0 ld -> case sameLenR ld of
                             Is dArm ->
                                 let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                                  in LitBranchPicked u0 dArm d sub0 (subCtxSupL l)
             Succ n -> case rest of
                 [] -> case da of
                     LUsCons d _ dr -> case usageOkLen d of
-                        SLCons _ _ ld ->
+                        SameLenCons _ _ ld ->
                             let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                              in case branchAtLitUsage (Just n) [] def dr of
                                     LitBranchPicked u0 dArm dPicked sub0 sub ->
                                         LitBranchPicked u0 dArm dPicked sub0 (subCtxTrans sub (subCtxSupR l))
                 _ : _ -> case da of
                     LUsCons d _ dr -> case usageOkLen d of
-                        SLCons _ _ ld ->
+                        SameLenCons _ _ ld ->
                             let l = sameLenTrans (sameLenSym ld) (litAltsUsageOkLen dr)
                              in case branchAtLitUsage (Just n) rest def dr of
                                     LitBranchPicked u0 dArm dPicked sub0 sub ->
@@ -2127,7 +2127,7 @@ usageStep sig e st d = case st of
     SBeta -> case e of
         EApp _ arg -> case d of
             UApp (Is pm) (ULam db sub0) da -> case (usageOkLen db, usageOkBF db, sameLenR (usageOkLen da)) of
-                (SLCons _ d0 lb, BFCCons _ b0 _, Is deltaA) -> case sameLenR lb of
+                (SameLenCons _ d0 lb, BFCCons _ b0 _, Is deltaA) -> case sameLenR lb of
                     Is deltaB -> case usageSubstTerm Zero (termRepl arg) LHere da db of
                         UsageSubstResult d' d'Der sub -> case scaleUCtxMultEq pm deltaA of
                             Refl ->
@@ -2138,7 +2138,7 @@ usageStep sig e st d = case st of
     SBetaR -> case e of
         EApp _ arg -> case d of
             UApp (Is pm) (ULamR db sub0) da -> case (usageOkLen db, usageOkBF db, sameLenR (usageOkLen da)) of
-                (SLCons _ d0 lb, BFCCons _ b0 _, Is deltaA) -> case sameLenR lb of
+                (SameLenCons _ d0 lb, BFCCons _ b0 _, Is deltaA) -> case sameLenR lb of
                     Is deltaB -> case usageSubstTerm Zero (termRepl arg) LHere da db of
                         UsageSubstResult d' d'Der sub -> case scaleUCtxMultEq pm deltaA of
                             Refl ->
@@ -2178,7 +2178,7 @@ usageStep sig e st d = case st of
     SUnpack _ -> case e of
         EUnpack _ schema p _ _ -> case d of
             UUnpack (Is q) dp db sub0 _ -> case (usageOkLen db, usageOkBF db) of
-                (SLCons _ d0 (SLCons _ _ lb), BFCCons _ _ _) -> case (sameLenR lb, sameLenR (usageOkLen dp)) of
+                (SameLenCons _ d0 (SameLenCons _ _ lb), BFCCons _ _ _) -> case (sameLenR lb, sameLenR (usageOkLen dp)) of
                     (Is _, Is deltaP) ->
                         let wRepl = typeRepl (THidden p)
                             pRepl = termRepl (EPrivateField schema p p)
@@ -2206,7 +2206,7 @@ usageStep sig e st d = case st of
     SObservedScrut st' -> case e of
         EObservedCase _ _ p _ _ -> case d of
             UObservedCase (Is q) (Is d0) ld dorig dp da sub1 -> case (altsUsageOkLen da, sameLenR (usageOkLen dorig)) of
-                (SLCons _ _ (SLCons _ _ la), Is deltaOrig) -> case sameLenR la of
+                (SameLenCons _ _ (SameLenCons _ _ la), Is deltaOrig) -> case sameLenR la of
                     Is deltaA -> case usageStep sig p st' dp of
                         UsageStepResult dp' dpD subP ->
                             UsageStepResult
@@ -2217,7 +2217,7 @@ usageStep sig e st d = case st of
         EObservedCase schema orig cur _ _ -> case cur of
             EPack _ w _ -> case d of
                 UObservedCase (Is q) (Is d0) ld dorig (UPack de) da _ -> case (altsUsageOkLen da, sameLenR (usageOkLen de), sameLenR (usageOkLen dorig)) of
-                    (SLCons _ _ (SLCons _ _ _), Is deltaE, Is deltaOrig) ->
+                    (SameLenCons _ _ (SameLenCons _ _ _), Is deltaE, Is deltaOrig) ->
                         let wRepl = typeRepl w
                             obsRepl = termRepl (EObservedField schema orig cur)
                          in case altsUsageSubstIrrel (Succ Zero) (shiftRepl Zero wRepl) (LThere LHere) da of
@@ -2262,7 +2262,7 @@ usageStep sig e st d = case st of
     SNestedScrut st' -> case e of
         EUnpackNested _ p _ _ -> case d of
             UUnpackNested (Is q) ld dp da sub0 sub1 -> case altsUsageOkLen da of
-                SLCons _ _ (SLCons _ _ la) -> case sameLenR la of
+                SameLenCons _ _ (SameLenCons _ _ la) -> case sameLenR la of
                     Is deltaA -> case usageStep sig p st' dp of
                         UsageStepResult dp' dpD subP ->
                             UsageStepResult (addCtx (scaleCtx q dp') deltaA) (UUnpackNested (Is q) ld dpD da sub0 sub1) (subCtxAdd (subCtxScaleBF q q (usageOkBF dpD) SMRefl subP) (subCtxRefl deltaA))
@@ -2290,7 +2290,7 @@ usageStep sig e st d = case st of
     SOpenCaseScrut st' -> case e of
         EUnpackCase _ p _ _ -> case d of
             UUnpackCase (Is q) ld dp da sub0 -> case altsUsageOkLen da of
-                SLCons _ _ la -> case sameLenR la of
+                SameLenCons _ _ la -> case sameLenR la of
                     Is deltaA -> case usageStep sig p st' dp of
                         UsageStepResult dp' dpD subP ->
                             UsageStepResult (addCtx (scaleCtx q dp') deltaA) (UUnpackCase (Is q) ld dpD da sub0) (subCtxAdd (subCtxScaleBF q q (usageOkBF dpD) SMRefl subP) (subCtxRefl deltaA))
@@ -2316,7 +2316,7 @@ usageStep sig e st d = case st of
     SUnpackPack -> case e of
         EUnpackPack _ _ w payload _ -> case d of
             UUnpackPack (Is q) dp db sub0 _ -> case (usageOkLen db, usageOkBF db) of
-                (SLCons _ d0 (SLCons _ _ _), BFCCons _ _ _) -> case sameLenR (usageOkLen dp) of
+                (SameLenCons _ d0 (SameLenCons _ _ _), BFCCons _ _ _) -> case sameLenR (usageOkLen dp) of
                     Is deltaP -> case usageSubstIrrel (Succ Zero) (shiftRepl Zero (typeRepl w)) (LThere LHere) db of
                         UsageSubstResult dRes_ db1D (SCCons _ _ h0 subB1) -> case dRes_ of
                             d0' : _ ->
@@ -2499,7 +2499,7 @@ usageStep sig e st d = case st of
                         Refl -> case branchAtLitUsage (findLit l ks) arms def da of
                             LitBranchPicked d0 _ dPicked _ subArm -> case usageOkBF dPicked of
                                 BFCCons _ b0 _ -> case usageOkLen dPicked of
-                                    SLCons _ _ ld -> case usageSubstTerm Zero (termRepl (ELit l)) LHere (ULit (Is env)) dPicked of
+                                    SameLenCons _ _ ld -> case usageSubstTerm Zero (termRepl (ELit l)) LHere (ULit (Is env)) dPicked of
                                         UsageSubstResult d' d'Der subS -> case scaleUZeroRCtx d0 env b0 of
                                             Refl -> case addCtxZeroR ld of
                                                 Refl -> UsageStepResult d' d'Der (subCtxTrans subS subArm)
@@ -2512,7 +2512,7 @@ usageStep sig e st d = case st of
                             Refl -> case branchAtLitUsage (findLit l ks) arms def da of
                                 LitBranchPicked d0 _ dPicked _ subArm -> case usageOkBF dPicked of
                                     BFCCons _ b0 _ -> case usageOkLen dPicked of
-                                        SLCons _ _ ld -> case usageSubstTerm Zero (termRepl (ELit l)) LHere (ULit (Is env)) dPicked of
+                                        SameLenCons _ _ ld -> case usageSubstTerm Zero (termRepl (ELit l)) LHere (ULit (Is env)) dPicked of
                                             UsageSubstResult d' d'Der subS -> case scaleUZeroRCtx d0 env b0 of
                                                 Refl -> case addCtxZeroR ld of
                                                     Refl -> UsageStepResult d' d'Der (subCtxTrans subS subArm)
@@ -2539,7 +2539,7 @@ usageStep sig e st d = case st of
     SLet -> case e of
         ELet _ _ e0 _ -> case d of
             ULet (Is pm) _ de db sub0 _ -> case (usageOkLen db, usageOkBF db, sameLenR (usageOkLen de)) of
-                (SLCons _ d0 lb, BFCCons _ b0 _, Is deltaE) -> case sameLenR lb of
+                (SameLenCons _ d0 lb, BFCCons _ b0 _, Is deltaE) -> case sameLenR lb of
                     Is deltaB -> case usageSubstTerm Zero (termRepl e0) LHere de db of
                         UsageSubstResult d' d'Der sub -> case scaleUCtxMultEq pm deltaE of
                             Refl ->
@@ -2550,7 +2550,7 @@ usageStep sig e st d = case st of
     SFix -> case e of
         EFix a e0 -> case d of
             UFix de -> case (usageOkLen de, usageOkBF de) of
-                (SLCons _ d0 _, BFCCons _ b0 bfe) -> case usageSubstTerm Zero (termRepl (EFix a e0)) LHere d de of
+                (SameLenCons _ d0 _, BFCCons _ b0 bfe) -> case usageSubstTerm Zero (termRepl (EFix a e0)) LHere d de of
                     UsageSubstResult d' d'Der sub -> UsageStepResult d' d'Der (subCtxTrans sub (subCtxFixAbsorbBF d0 b0 bfe))
     SSizeOrdBeta -> case d of
         USizeOrdApp df -> case df of {}
