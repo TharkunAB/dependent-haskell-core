@@ -3828,7 +3828,7 @@ declTypesFor families tc mask =
                             [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
                             | (_, (_, br)) <- Fam.specializedBranches mask decl
                             ]
-                    Left _ -> []
+                    Left _ -> map sub (lambdaDeclTypes tc)
                 else
                     if isNewTyCon tc
                         then
@@ -4640,6 +4640,10 @@ term lambda @L@, closed over the captures:
   * The equation is a reduction. 'trReducingAxiom' joins @L t1 .. tk@ and
     the right side by 'SAppL' and 'SBeta' steps ('CoStep').
   * A congruence on the arguments is 'CoCall' with the head @L@.
+  * The declaration walkers ('declTypesFor' and the two @declTypes@) visit
+    the right side and the binder kinds ('lambdaDeclTypes'). So a function
+    in the body of a lambda in a datatype field becomes a slot of the
+    datatype declaration.
   * @ScopedLambdaClosure@ relates two families with alpha-equal bodies. With
     the same captures, their heads translate to the same term, so
     'trReducingAxiom' gives 'CoRefl'.
@@ -4705,6 +4709,15 @@ lambdaApp :: [Bnd] -> TyCon -> CoAxBranch -> [R.Type] -> M Expr
 lambdaApp env tc b args = do
     (l, lTy) <- lambdaHead env tc b
     applyCallArgsKernelTy env lTy l args
+
+{- | The types in the equation of a type lambda: the right side and the kinds
+of the binders. The declaration walkers visit them as they visit the
+equations of a family. See Note [Type-level lambdas].
+-}
+lambdaDeclTypes :: TyCon -> [R.Type]
+lambdaDeclTypes tc = case Fam.lambdaBranch tc of
+    Just (Right b) -> coAxBranchRHS b : map tyVarKind (coAxBranchTyVars b)
+    _ -> []
 
 -- | Apply type-level call arguments according to the function's GHC type ('ETApp' for @forall@, 'EApp' for value arguments).
 applyCallArgs :: [Bnd] -> R.Type -> Expr -> [R.Type] -> M Expr
@@ -10010,7 +10023,7 @@ orderBindsForSlots families pinned binds =
                 ++ if isTypeFamilyTyCon tc
                     then case Fam.lookupFamily families tc of
                         Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
-                        Left _ -> []
+                        Left _ -> lambdaDeclTypes tc
                     else
                         if isNewTyCon tc
                             then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]
@@ -10134,7 +10147,7 @@ pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaq
             ++ if isTypeFamilyTyCon tc
                 then case Fam.lookupFamily families tc of
                     Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
-                    Left _ -> []
+                    Left _ -> lambdaDeclTypes tc
                 else
                     if isNewTyCon tc
                         then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]

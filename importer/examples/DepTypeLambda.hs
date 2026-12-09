@@ -99,3 +99,27 @@ namedBox = Box
 -- | The named function applied: a cast by its definition.
 namedBeta :: P (lamF (S Z)) -> P (S Z)
 namedBeta x = x
+
+-- | A lambda in a datatype field.
+data T = MkT (Box (\y -> plus y Z))
+
+-- | The declaration of T depends on plus through the lambda.
+mkT :: T
+mkT = MkT Box
+
+data Color = Red | Green
+
+fromC :: Color -> Nat -> Nat
+fromC Red y = y
+fromC Green _ = Z
+
+-- | The datatype Color and the function fromC occur only in the lambda.
+colorBox :: Box (\y -> fromC Red y)
+colorBox = Box
+
+-- | A lambda that uses a function defined after it.
+laterBox :: Box (\y -> later y)
+laterBox = Box
+
+later :: Nat -> Nat
+later y = S y

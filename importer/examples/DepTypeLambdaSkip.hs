@@ -18,10 +18,6 @@ data TBox (f :: Nat %Unmatchable -> Type) = TBox
 
 data P (n :: Nat) = P
 
-plus :: Nat -> Nat -> Nat
-plus Z m = m
-plus (S n) m = S (plus n m)
-
 -- | A codomain of kind Type has no term form.
 tboxed :: TBox (\y -> P y)
 tboxed = TBox
@@ -41,13 +37,6 @@ before it sees the eta equation.
 -}
 etaErased :: forall (f :: Nat -> Nat). (\y -> f y) :~: f
 etaErased = Refl
-
--- | A lambda in a datatype field.
-data T = MkT (Box (\y -> plus y Z))
-
--- | The declaration walkers do not visit the lambda equation yet.
-mkT :: T
-mkT = MkT Box
 
 -- | A binding without a type lambda.
 plain :: Nat
