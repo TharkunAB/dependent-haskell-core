@@ -13,10 +13,13 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
+import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
 import DHCore.Dep.Logical.NbE (logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
+import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
@@ -31,19 +34,22 @@ import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
 import DHCore.Dep.Logical.Open.SemSub (semSubId, semSubShift, semSubToSubOk, semSubWk, wkActE, wkActEntry, wkActKind, wkActTy)
 import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
-import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen)
+import DHCore.Dep.Logical.Positivity (checkLogicalSig)
+import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen, skel0)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
 import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
 import DHCore.Dep.Prim (PrimTy (..))
+import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Kind (..), Ty (..), tConApp)
+import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-import GHC.Tuple (Tuple2)
+import GHC.Tuple (Tuple2, Tuple3)
 
 -- | Instance: @lift (step id)@ keeps variable 0.
 liftStepVar0 :: wkVarAt (WkLift (WkStep WkId)) Zero Zero :~: Zero
@@ -222,6 +228,100 @@ testInh =
         ]
         == [0, 0, 0, 2, 2, 2, 2, 2, 2, 2]
 
+-- | The number of steps in a reduction.
+starLen :: Star step a b -> Int
+starLen StarRefl = 0
+starLen (StarStep _ rest) = 1 + starLen rest
+
+-- | The number of source steps in an observation, with the fields.
+sobsSteps :: SObs sig e o -> Int
+sobsSteps (SObsCon st fs) = starLen st + sobsListSteps fs
+sobsSteps (SObsLit st) = starLen st
+sobsSteps (SObsMatch st) = starLen st
+sobsSteps (SObsCast st o) = starLen st + sobsSteps o
+sobsSteps (SObsCastR st o) = starLen st + sobsSteps o
+
+-- | 'sobsSteps' over the fields.
+sobsListSteps :: SObsList sig es os -> Int
+sobsListSteps SObsNil = 0
+sobsListSteps (SObsCons o os) = sobsSteps o + sobsListSteps os
+
+-- | The number of runtime steps in an observation, with the fields.
+robsSteps :: RObs r o -> Int
+robsSteps (RObsCon st fs) = starLen st + robsListSteps fs
+robsSteps (RObsLit st) = starLen st
+
+-- | 'robsSteps' over the fields.
+robsListSteps :: RObsList rs os -> Int
+robsListSteps RObsNil = 0
+robsListSteps (RObsCons o os) = robsSteps o + robsListSteps os
+
+{- | Check a closed term, recognize its logical derivation, and observe it
+with 'eraseSoundFO'. 'Nothing' if the check or the recognition fails;
+@Just Nothing@ if the type is not first-order; else the observation and the
+numbers of source and runtime steps.
+-}
+eraseObs :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Maybe (Tuple3 Obs Int Int))
+eraseObs sig e = case checkClosed sig e of
+    Nothing -> Nothing
+    Just (Checked ws a d) -> case checkLogicalSig sig of
+        Nothing -> Nothing
+        Just ls -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr -> case recognizeLogicalHasType0 sig e a d of
+                Nothing -> Nothing
+                Just dl -> case firstOrder sig rt eraseFuel (skel0 sig rt a) of
+                    Nothing -> Just Nothing
+                    Just fo -> case eraseSoundFO sig rt ws ls lr e a fo dl of
+                        Observed o so ro -> Just (Just (o, sobsSteps so, robsSteps ro))
+
+-- | The fuel of 'firstOrder' in the tests: 16.
+eraseFuel :: Nat
+eraseFuel = iterate Succ Zero !! 16
+
+-- | Nat at index 0 (@Z@, @S n@) and @Box a@ at index 1 (@MkBox a@).
+eraseSig :: List Decl
+eraseSig =
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
+    , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
+    ]
+
+-- | @Z@ in 'eraseSig'.
+eraseZ :: Expr
+eraseZ = ECon Zero Zero [] [] [] [] []
+
+-- | @S x@ in 'eraseSig'.
+eraseS :: Expr -> Expr
+eraseS x = ECon Zero (Succ Zero) [] [TagTm] [] [] [x]
+
+-- | @MkBox \@Nat x@ in 'eraseSig'.
+eraseBox :: Expr -> Expr
+eraseBox x = ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [x]
+
+-- | A function on Nat with the given body.
+eraseLam :: Expr -> Expr
+eraseLam = ELam ModeP TMultMany (TCon Zero)
+
+{- | 'eraseSoundFO' on @(\\x. S x) (S Z)@, @S ((\\x. x) Z)@ and
+@MkBox ((\\x. S x) Z)@ gives the observations @S (S Z)@, @S Z@ and
+@MkBox (S Z)@ (runtime tags 1 for Nat and 2 for Box), with source and
+runtime steps. The Box case has a field at a base skeleton ('FOPBase').
+At @\\x. x@ the type is a function type, so it is not first-order. See
+Note [Erasure soundness] in "DHCore.Dep.Logical.Open.EraseSound".
+-}
+testEraseSound :: Bool
+testEraseSound =
+    let s1 = OCon (Succ Zero) (Succ Zero)
+        z1 = OCon (Succ Zero) Zero []
+        box o = OCon (Succ (Succ Zero)) Zero [o]
+        steps e = case eraseObs eraseSig e of
+            Just (Just (o, ns, nr)) -> Just (Just (o, ns > 0, nr > 0))
+            Just Nothing -> Just Nothing
+            Nothing -> Nothing
+     in steps (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ)) == Just (Just (s1 [s1 [z1]], True, True))
+            && steps (eraseS (EApp (eraseLam (EVar Zero)) eraseZ)) == Just (Just (s1 [z1], True, True))
+            && steps (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) == Just (Just (box (s1 [z1]), True, True))
+            && steps (eraseLam (EVar Zero)) == Just Nothing
+
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
@@ -286,6 +386,7 @@ kripkeTests =
     , ("Open.Fundamental, Open.WhnfSorted: weak head normalization at a context, at the empty context, and from sortedness", testOpenWhnf)
     , ("Open.Canonical: closed canonicity of datatypes from the open fundamental theorem", testOpenCanonical)
     , ("Open.Inhabited: inh gives Yes with a witness on Nat, Box (Box (Box Nat)) and Int#, and Unknown outside the hereditary universe or without an inhabitant", testInh)
+    , ("Open.EraseSound: a closed logical term at a first-order type and its erasure give the same observation (beta at the root, in a field, and in a field at a base skeleton); a function type is not first-order", testEraseSound)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
