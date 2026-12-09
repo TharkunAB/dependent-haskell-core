@@ -15,6 +15,7 @@ module DepKripke (kripkeTests) where
 
 import DHCore.Dep.Logical.NbE (logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
+import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
@@ -173,6 +174,11 @@ testOpenFundamental = case (fundamentalO, fundAltsO, fundAltsRO, fundSlotsO, fun
     (_, _, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
+testOpenCanonical :: Bool
+testOpenCanonical = case (neClosed, fieldsStuckClosed, red0ConAppClosed, logicalCanonicalDataO) of
+    (_, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
     (_, _, _) -> True
@@ -234,6 +240,7 @@ kripkeTests =
     , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
     , ("Open.Fundamental: the dispatcher of the open fundamental theorem", testOpenFundamental)
     , ("Open.Fundamental, Open.WhnfSorted: weak head normalization at a context, at the empty context, and from sortedness", testOpenWhnf)
+    , ("Open.Canonical: closed canonicity of datatypes from the open fundamental theorem", testOpenCanonical)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
