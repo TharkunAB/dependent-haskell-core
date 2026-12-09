@@ -2297,8 +2297,17 @@ Rules for the whole slice:
    its context entry, with a generic identity law for sorted syntax;
    then one fold that shows that typed syntax is sorted, over the kernel
    and the logical judgments, with about five lines per constructor.
-   Estimate: about 2,000 lines and 20 builds, after a one-build probe for
-   an existing extensionality lemma over `Desc`. No existing scoping
+   Status: the generic law (`DHCore.Dep.Logical.SortedId`), its
+   transport to the kernel sorts (`SortedIdKernel`) and the entry level
+   (`SortedIdEntry`: `IdFixes` from a sorted context, and `idSub` with
+   sortedness instead of `IdFixes`) are done. The fold "typed implies
+   sorted" remains: about 2,700 lines and 25 builds, because some rules
+   build their subject by substitution, which needs a lemma that
+   substitution keeps sortedness (`SortedSubst`). Order: the
+   combinators, then the logical fold with the kernel results as a
+   hypothesis record (`KernelSorted`), so that 13b-3 and 14e can use it
+   early, then `SortedSubst` and the kernel folds that discharge the
+   record. No existing scoping
    result gives sorts: `LocalScope g` uses one index space for all sorts.
    A change of the replacement type (a value for each sort at each index)
    was rejected: `RArg` is a sum that all kinds of evidence share, so a
