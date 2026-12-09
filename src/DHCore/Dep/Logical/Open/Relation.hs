@@ -25,6 +25,7 @@ module DHCore.Dep.Logical.Open.Relation (
     worldNoTypeVar,
     worldNoCoer,
     worldTarget,
+    extTarget,
 
     -- * Level-0 combinators
     PredEq (..),
