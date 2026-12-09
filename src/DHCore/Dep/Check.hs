@@ -3400,6 +3400,10 @@ endTerm :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -
     Maybe (Synth sig (relCtx g) (unreflect t))
 endTerm sig cr g wg (I.CoRefl raw) _ CRefl side = case sameEndpoint side of
     Refl -> unreflectedTerm sig cr g wg raw
+endTerm sig cr g wg (I.CoSym c) t (CSym d) LeftEnd = endTerm sig cr g wg c t d RightEnd
+endTerm sig cr g wg (I.CoSym c) t (CSym d) RightEnd = endTerm sig cr g wg c t d LeftEnd
+endTerm sig cr g wg (I.CoTrans c _) t (CTrans d _) LeftEnd = endTerm sig cr g wg c t d LeftEnd
+endTerm sig cr g wg (I.CoTrans _ c) t (CTrans _ d) RightEnd = endTerm sig cr g wg c t d RightEnd
 endTerm sig cr g wg (I.CoStep e _) _ (CStep _ _ _) LeftEnd = synthRelevant sig cr g wg e
 endTerm sig _ g wg (I.CoStep _ e) _ (CStep _ de _) RightEnd = case typedCanon sig (I.forgetE e) de of
     Refl -> case typeOfD sig (relCtx g) (I.forgetE e) de of
