@@ -3139,8 +3139,17 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
      data and size-change-terminating recursion. It needs its own
      semantic argument. Until then the kernel rejects such proofs
      (fail-closed): a gap in coverage, not a risk to soundness.
-     Size-change stays a hypothesis until the fork confirms what its
-     `funext` checks of `p`.
+   - 5d, later: recursion through a higher-order call over a nested
+     datatype (`roseSize (Rose _ ts) = S (sumN (map roseSize ts))`),
+     and recursion over function-typed fields (`Acc`).
+   The fork's totality walker proves all of 5a to 5d `Total` (dhc,
+   2026-12-09: structural and deeper subterms by size patterns;
+   lexicographic orders and the size-change closure of Lee, Jones and
+   Ben-Amram; mutual recursion by strongly connected components; nested
+   recursion by size summaries of callbacks). A funext proof must be
+   `Total`, so each of these forms can occur in a funext proof that the
+   fork accepts. The kernel rejects each form that it does not yet
+   cover.
 
 **What funext depends on, in order (2026-12-09).** Matti: no new
 slices; close out everything that funext needs, then apply funext in
