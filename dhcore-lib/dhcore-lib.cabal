@@ -26,6 +26,7 @@ library
     Data.Lambda.Substitution.Dependent
     Data.Retained.Dependent
     Data.Transformer.Attention.Dependent
+    Data.Transformer.Classes.Dependent
     Data.Transformer.Decompile.Dependent
     Data.Transformer.Example.Dependent
     Data.Transformer.Forward.Dependent

@@ -27,6 +27,7 @@ module Data.Transformer.Forward.Dependent (
     mapMatVec (..),
     attendHeads (..),
     mlpSeq (..),
+    nthRow (..),
     takeN (..),
     scores (..),
     attendFrom (..),
