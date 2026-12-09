@@ -2495,7 +2495,8 @@ Rules for the whole slice:
   only. Prior art: Hofmann, "Extensional concepts in intensional type
   theory" (PhD thesis, Edinburgh, 1995); Altenkirch, "Extensional
   equality in intensional type theory" (LICS 1999). Matti approved this
-  rule on 2026-12-09.
+  rule on 2026-12-09. Slice 15 can relax it for the logical fragment,
+  but only after the kernel proves its funext rule consistent.
 
 ### Slice 14a: the local library `dhcore-lib`
 
@@ -2798,6 +2799,66 @@ Steps (each one is a decision point):
    positions divides by `r`, and softmax needs `exp`). First target: a
    toy ternary model built by hand, no downloads. Not started; it comes
    after T4.
+
+## Slice 15: function extensionality through proof-carrying coercions
+
+**Status: planned (Matti chose the small design on 2026-12-09). The
+eta check (level 2) and the survey of extensional equality are in
+progress; the details below can change with them.**
+
+An equality proof in the fork is `Refl` with a coercion inside. So a
+primitive `funext` can return `Refl` with a new coercion, and a `case`
+on it still reduces: there is no stuck axiom. The kernel never looks at
+the form of a coercion when it steps a cast; it uses the two types that
+the coercion relates. This is the property that observational type
+theory needs (Altenkirch, McBride and Swierstra, "Observational
+Equality, Now!", PLPV 2007; Pujet and Tabareau, "Observational
+Equality: Now For Good", POPL 2022). Three levels:
+
+1. Congruence under a binder (`CoLam`, `CoLamR`, `CoTLam`): present.
+2. Eta, `f ~ \x. f x` at unmatchable arrows. With level 1 it gives
+   funext for every pointwise equality that a coercion proves for a
+   variable. The ICFP 2017 Coq development (System D/DC) has eta in its
+   definitional equality and eta-contraction in its parallel reduction,
+   inside its consistency proof; Pico does not. A paper check compares
+   our kernel with that proof.
+3. The small design: a coercion that carries a logical-mode proof
+   `p : foreach x -> f x :~: g x` and relates `f` and `g`. The proof and
+   every point where the equation is used must be logical-mode: in
+   program mode `p = \_ -> undefined` would give `Int ~ Bool`.
+   Pointwise equal functions are not joinable, so the consistency proof
+   (`completeN` and `completeR`, thesis C.62 and C.72) needs a semantic
+   argument for this case: a logical relation for the terminating
+   fragment, after Pujet and Tabareau. The thesis (5.10.5.4) reports
+   that a step-indexed attempt for full FC failed; the logical fragment
+   needs no step indexing.
+
+Rule: no proof in this repository uses a new equality rule before the
+kernel proves it consistent.
+
+Work in the fork (a request list for its owner). Now, with no soundness
+risk: partial application of a function in a type (rejected today with
+GHC-68947); beta through a lambda argument in a type; an audit that
+the generated lambda families and partial applications are never apart
+and never decomposed. A probe shows that the fork does not refute
+`(\y -> plus y Z) :~: (\y -> y)` with `-Werror=incomplete-patterns`.
+After the kernel rule is stated: a dedicated Core coercion constructor
+that carries the proof (not `UnivCo` with a plugin provenance, which is
+unchecked), with a Lint check that the proof is logical-mode, its kind,
+substitution, an opaque case in the coercion optimizer, an interface
+version and the export to the importer; then the surface primitive,
+logical mode only, behind a flag that is off by default. Quotients can
+use the same mechanism later (not scheduled).
+
+Work in the kernel (the long pole): the coercion rule, the semantic
+consistency proof for the logical fragment, and totality of logical
+mode beyond the Nat fragment of System T. It comes after 13b-3 step e
+and 11c.
+
+Possible follow-up, very far off: the large design, full observational
+equality, where equality is defined by recursion on types and a cast
+computes on the type structure (Pujet and Tabareau's system). It would
+replace the equality of the fork, not extend it. Not planned.
 
 ## Compiler limitations that shape the design
 
