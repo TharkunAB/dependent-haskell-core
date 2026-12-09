@@ -28,6 +28,7 @@ import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundIH, FundRes, LitIH (..), SlotsIH (..))
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
+import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
 import DHCore.Dep.Logical.Open.Relation (World (..))
 import DHCore.Dep.Logical.Open.SemSub (SemSub (..))
 import DHCore.Dep.Logical.Positivity (LogicalSig)
@@ -267,18 +268,22 @@ fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (EApp f u) _
                 de
                 (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TPi tm vis mp a b) wd ss df)
                 (fundamentalO sig rt ws ls lr pend gt g sl L0 u a wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ETLam _ k body) _ wd ss der@(LTyTLamIdx _ _ de) =
-    case typeOfD sig (EType k : g) body (logicalToHasType sig de) of
-        Is b -> pendBind pend gt sl wd ss der de (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType k : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ETApp e0 _) _ wd ss der@(LTyTAppIdx de _) =
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ETLam tm k body) _ wd ss (LTyTLamIdx lwik kb de) = case k of
+    KType -> case lwik of {}
+    KUnboxed _ -> case lwik of {}
+    KFun _ _ _ -> case lwik of {}
+    KCoFun _ _ _ -> case lwik of {}
+    KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
+        Is b -> fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType (KTy a) : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ETApp e0 t) _ wd ss der@(LTyTAppIdx de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl lvl e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L1 (ETLam _ _ body) _ wd ss der@(LTyTLamType _ de) =
+        Is (TAll tm mf (KTy a) b) -> fundTAppIdxO sig rt ws rsig gt g sl lvl e0 t tm mf a b wd ss der de kt (fundamentalO sig rt ws ls lr pend gt g sl lvl e0 (TAll tm mf (KTy a) b) wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl L1 (ETLam tm _ body) _ wd ss (LTyTLamType _ de) =
     case typeOfD sig (EType KType : g) body (logicalToHasType sig de) of
-        Is b -> pendBind pend gt sl wd ss der de (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType KType : g) sl1 L1 body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl L1 (ETApp e0 _) _ wd ss der@(LTyTAppType de _) =
+        Is b -> fundTLamTypeO sig rt rsig gt g sl tm body b ss (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType KType : g) sl1 L1 body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr pend gt g sl L1 (ETApp e0 t) _ wd ss der@(LTyTAppType de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl L1 e0 te wd ss de)
+        Is (TAll tm mf KType b) -> fundTAppTypeO sig rt ws gt g sl e0 t tm mf b wd ss der kt (fundamentalO sig rt ws ls lr pend gt g sl L1 e0 (TAll tm mf KType b) wd ss de)
 fundamentalO sig rt ws ls lr pend gt g sl lvl (ECoLam t1 t2 body) _ wd ss der@(LTyCoLam _ _ _ de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
         Is b -> pendBind pend gt sl wd ss der de (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
