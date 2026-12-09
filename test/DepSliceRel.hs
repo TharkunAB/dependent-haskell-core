@@ -16,10 +16,12 @@ import Data.Category.Slice.Rel.Adjunction.Dependent (SliceAdj (..))
 import Data.Category.Slice.Rel.Composite.Dependent (SCompArrow (..), sliceComp, sliceCompArrow)
 import Data.Category.Slice.Rel.Dependent (SHom (..))
 import Data.Category.Slice.Rel.Identity.Dependent (SIdArrow (..), sliceId, sliceIdArrow)
+import Data.Category.Slice.Rel.LCCC.Dependent (SliceLCCC (..))
 import Data.Category.Slice.Rel.Laws.Dependent (sliceIdLeftArrow)
 import Data.Category.Slice.Rel.Nat.Composite.Dependent (natCatComp, natCatId, natCompSound, natIdSound, natTriComp, natTriId)
-import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo, piAdjTwoThree)
+import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo, piAdjTwoThree, twoThree)
 import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatComp (..), NatIdRel (..), NatTri (..))
+import Data.Category.Slice.Rel.Nat.LCCC.Dependent (natLCCC)
 import Data.Category.Slice.Rel.Nat.Pi.Dependent (DichR (..), dichR)
 import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
@@ -35,9 +37,10 @@ arrowEnds (MkSHom (Reveal m _) _) = (natLEDom m, natLECod m)
 
 {- | The left identity law on the proofs that 'sliceIdArrow' and
 'sliceCompArrow' return, for the identity of the object @q : b -> 3@
-and the arrow @m1 : a -> b@. The arguments are retained variables: a
-literal arrow is not a retained index inside the alternative of a case
-(GHC-83605), so only the caller passes literals.
+and the arrow @m1 : a -> b@. A literal arrow inside the alternative of a
+match on a retained field is not accepted as a retained argument
+(GHC-83605; the cause is not isolated), so only the top-level caller
+passes literals.
 -}
 idLeftLaw ::
     forall {a :: Nat}.
@@ -64,6 +67,12 @@ idLeftWith m1 (Reveal j Refl) ii ti = case sliceCompArrow natCatComp natTriComp 
     MkSCompArrow _ ch _ -> case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound m1 ii ch of
         MkThinEq -> True
 
+-- | The adjunction @f* ⊣ Π_f@ that 'natLCCC' holds along @f@ evaluates.
+piThroughRecord :: forall {y :: Nat} {x :: Nat}. foreach (f :: NatLECat y x) -> Bool
+piThroughRecord f = case natLCCC of
+    MkSliceLCCC _ _ _ _ _ pa -> case pa f of
+        MkSliceAdj _ _ _ _ -> True
+
 -- | Whether a retained comparison says @m <= n@.
 isLeR :: forall {m :: Nat} {n :: Nat}. DichR m n -> Bool
 isLeR (DichLeR _) = True
@@ -86,4 +95,6 @@ sliceRelTests =
     , ("14c left identity law on the proofs from sliceIdArrow and sliceCompArrow, at 2 <= 3 and 1 <= 2: the proof evaluates", idLeftLaw (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero)))) (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))))
     , ("14c f* -| Pi_f along f = (2 <= 3) at NatLECat: the adjunction evaluates", case piAdjTwoThree of MkSliceAdj _ _ _ _ -> True)
     , ("14c retained comparison: 2 <= 3 holds and 3 <= 2 does not", isLeR (dichR (Succ (Succ Zero)) (Succ (Succ (Succ Zero)))) && not (isLeR (dichR (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))))
+    , ("14c slice composite of 2 <= 3 and 1 <= 2 over 3 through natLCCC: the arrow goes from 1 to 3", case natLCCC of MkSliceLCCC cc _ tc _ _ _ -> arrowEnds (sliceComp cc tc twoThree oneTwo) == (one, three))
+    , ("14c f* -| Pi_f along f = (2 <= 3) through natLCCC: the adjunction evaluates", piThroughRecord (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero)))))
     ]
