@@ -28,6 +28,16 @@ module Data.Transformer.Number.Dependent (
     mulQ (..),
     leQ (..),
     eqQ (..),
+    fromNatQ (..),
+    reluQ (..),
+
+    -- * Vectors and matrices over rationals
+    eqQs (..),
+    addVecQ (..),
+    dotQ (..),
+    matVecQ (..),
+    argmaxFirstQ (..),
+    averageHardVec (..),
 
     -- * Vectors and matrices
     dotZ (..),
@@ -41,6 +51,7 @@ module Data.Transformer.Number.Dependent (
     argmaxFirstCheck,
     leZCheck,
     averageHardCheck,
+    averageHardVecCheck,
 ) where
 
 import Data.Nat.Dependent (Nat (..), eqNat, minus, mul, plus)
@@ -205,6 +216,105 @@ scanAcc (MkAcc b c t) (s : ss) (v : vs) = scanAcc next ss vs
 finishAcc :: Acc -> Q
 finishAcc (MkAcc _ c t) = mulQ t (MkQ (MkZ (Succ Zero) Zero) c)
 
+-- | Embed a natural number as a rational.
+fromNatQ :: Nat -> Q
+fromNatQ n = MkQ (fromNatZ n) Zero
+
+-- | The rectifier on a rational. The denominator is positive, so it keeps its sign test.
+reluQ :: Q -> Q
+reluQ (MkQ z n) = MkQ (reluZ z) n
+
+-- | Conjunction by clauses on the first argument.
+andB :: Bool -> Bool -> Bool
+andB True b = b
+andB False _ = False
+
+{- | Test whether two lists of rationals have the same length and equal
+elements, by 'eqQ'.
+-}
+eqQs :: List Q -> List Q -> Bool
+eqQs [] [] = True
+eqQs [] (_ : _) = False
+eqQs (_ : _) [] = False
+eqQs (x : xs) (y : ys) = andB (eqQ x y) (eqQs xs ys)
+
+-- | Add two vectors. The shorter vector is extended with zeros.
+addVecQ :: List Q -> List Q -> List Q
+addVecQ [] ys = ys
+addVecQ (x : xs) [] = x : xs
+addVecQ (x : xs) (y : ys) = addQ x y : addVecQ xs ys
+
+-- | Multiply each element of a vector by a rational.
+scaleVecQ :: Q -> List Q -> List Q
+scaleVecQ _ [] = []
+scaleVecQ q (x : xs) = mulQ q x : scaleVecQ q xs
+
+-- | The dot product of two rational vectors. The extra elements of the longer one are ignored.
+dotQ :: List Q -> List Q -> Q
+dotQ [] _ = zeroQ
+dotQ (_ : _) [] = zeroQ
+dotQ (x : xs) (y : ys) = addQ (mulQ x y) (dotQ xs ys)
+
+-- | Multiply a matrix (a list of rows) by a vector.
+matVecQ :: List (List Q) -> List Q -> List Q
+matVecQ [] _ = []
+matVecQ (r : rs) v = dotQ r v : matVecQ rs v
+
+-- | The index of the best element so far, and its value.
+data ArgAcc = MkArgAcc Nat Q
+
+{- | The index of the largest element of a list of rationals. On a tie, it
+is the leftmost one. The empty list gives 'Nothing'.
+-}
+argmaxFirstQ :: List Q -> Maybe Nat
+argmaxFirstQ [] = Nothing
+argmaxFirstQ (x : xs) = Just (argIndex (scanArg (MkArgAcc Zero x) (Succ Zero) xs))
+
+-- | Read the index of an accumulator.
+argIndex :: ArgAcc -> Nat
+argIndex (MkArgAcc i _) = i
+
+-- | Scan a list. The second argument is the index of the next element.
+scanArg :: ArgAcc -> Nat -> List Q -> ArgAcc
+scanArg acc _ [] = acc
+scanArg (MkArgAcc b bv) i (y : ys) = scanArg (stepArg (leQ y bv) b bv i y) (Succ i) ys
+
+-- | Keep the best element when the new one is not larger. Otherwise take the new one.
+stepArg :: Bool -> Nat -> Q -> Nat -> Q -> ArgAcc
+stepArg True b bv _ _ = MkArgAcc b bv
+stepArg False _ _ i y = MkArgAcc i y
+
+-- | The best score so far, the count of maximal positions minus one, and the sum of their vectors.
+data AccV = MkAccV Q Nat (List Q)
+
+{- | Average-hard attention over vectors. Take the scores and the value
+vectors. The result is the mean of the value vectors at all positions of
+maximal score. The empty list gives the empty vector. The extra elements of
+the longer list are ignored. See Note [Integers as differences].
+-}
+averageHardVec :: List Q -> List (List Q) -> List Q
+averageHardVec [] _ = []
+averageHardVec (_ : _) [] = []
+averageHardVec (s : ss) (v : vs) = finishAccV (scanAccV (MkAccV s Zero v) ss vs)
+
+-- | Scan the scores and the vectors.
+scanAccV :: AccV -> List Q -> List (List Q) -> AccV
+scanAccV acc [] _ = acc
+scanAccV acc (_ : _) [] = acc
+scanAccV (MkAccV b c t) (s : ss) (v : vs) = scanAccV (stepAccV (leQ s b) (leQ b s) b c t s v) ss vs
+
+{- | One step. A smaller score keeps the accumulator. An equal score adds
+the vector. A larger score restarts the sum.
+-}
+stepAccV :: Bool -> Bool -> Q -> Nat -> List Q -> Q -> List Q -> AccV
+stepAccV False _ _ _ _ s v = MkAccV s Zero v
+stepAccV True True b c t _ v = MkAccV b (Succ c) (addVecQ t v)
+stepAccV True False b c t _ _ = MkAccV b c t
+
+-- | Divide the sum by the count of maximal positions.
+finishAccV :: AccV -> List Q
+finishAccV (MkAccV _ c t) = scaleVecQ (MkQ (MkZ (Succ Zero) Zero) c) t
+
 -- | The leftmost largest element of a list with a tie has index 1.
 argmaxFirstCheck :: argmaxFirst [MkZ 1 0, MkZ 3 0, MkZ 3 0] :~: Just (Succ Zero)
 argmaxFirstCheck = Refl
@@ -220,3 +330,11 @@ averageHardCheck ::
         (MkQ (MkZ 4 0) 0)
         :~: True
 averageHardCheck = Refl
+
+-- | The mean of the vectors [2, 0] and [4, 2] at the two maximal scores is [3, 1].
+averageHardVecCheck ::
+    eqQs
+        (averageHardVec [MkQ (MkZ 1 0) 0, MkQ (MkZ 3 0) 0, MkQ (MkZ 3 0) 0] [[MkQ (MkZ 1 0) 0, MkQ (MkZ 1 0) 0], [MkQ (MkZ 2 0) 0, MkQ (MkZ 0 0) 0], [MkQ (MkZ 4 0) 0, MkQ (MkZ 2 0) 0]])
+        [MkQ (MkZ 3 0) 0, MkQ (MkZ 1 0) 0]
+        :~: True
+averageHardVecCheck = Refl
