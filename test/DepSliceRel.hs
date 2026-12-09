@@ -18,8 +18,9 @@ import Data.Category.Slice.Rel.Dependent (SHom (..))
 import Data.Category.Slice.Rel.Identity.Dependent (SIdArrow (..), sliceId, sliceIdArrow)
 import Data.Category.Slice.Rel.Laws.Dependent (sliceIdLeftArrow)
 import Data.Category.Slice.Rel.Nat.Composite.Dependent (natCatComp, natCatId, natCompSound, natIdSound, natTriComp, natTriId)
-import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo)
+import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo, piAdjTwoThree)
 import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatComp (..), NatIdRel (..), NatTri (..))
+import Data.Category.Slice.Rel.Nat.Pi.Dependent (DichR (..), dichR)
 import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
@@ -63,6 +64,11 @@ idLeftWith m1 (Reveal j Refl) ii ti = case sliceCompArrow natCatComp natTriComp 
     MkSCompArrow _ ch _ -> case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound m1 ii ch of
         MkThinEq -> True
 
+-- | Whether a retained comparison says @m <= n@.
+isLeR :: forall {m :: Nat} {n :: Nat}. DichR m n -> Bool
+isLeR (DichLeR _) = True
+isLeR (DichGtR _) = False
+
 one, two, three :: Nat
 one = Succ Zero
 two = Succ one
@@ -78,4 +84,6 @@ sliceRelTests =
     , ("14c slice composite of the identity of 2 <= 3 and 1 <= 2 over 3: the arrow goes from 1 to 2", arrowEnds (sliceComp natCatComp natTriComp (sliceId natCatId natTriId (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero))))) oneTwo) == (one, two))
     , ("14c left identity law at NatLECat on the arrow 1 <= 2: the proof evaluates", case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))) MkNatIdRel MkNatComp of MkThinEq -> True)
     , ("14c left identity law on the proofs from sliceIdArrow and sliceCompArrow, at 2 <= 3 and 1 <= 2: the proof evaluates", idLeftLaw (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero)))) (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))))
+    , ("14c f* -| Pi_f along f = (2 <= 3) at NatLECat: the adjunction evaluates", case piAdjTwoThree of MkSliceAdj _ _ _ _ -> True)
+    , ("14c retained comparison: 2 <= 3 holds and 3 <= 2 does not", isLeR (dichR (Succ (Succ Zero)) (Succ (Succ (Succ Zero)))) && not (isLeR (dichR (Succ (Succ (Succ Zero))) (Succ (Succ Zero)))))
     ]
