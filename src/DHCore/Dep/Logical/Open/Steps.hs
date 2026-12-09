@@ -219,7 +219,7 @@ stepsCaseRScrut sig g q i e v co r alts ws de hco (StarStep st rest) =
                         alts
                         ws
                         de1
-                        (CTrans hco (CStep (relWkStep g st) (relWk g de1)))
+                        (CTrans hco (CStep (relWkStep g st) (relWk g de1) (relWk g de)))
                         rest of
                         CaseRScrutSteps co' hco' stepsRest ->
                             CaseRScrutSteps co' hco' (NCSStep Refl (SCaseRScrut st) stepsRest)

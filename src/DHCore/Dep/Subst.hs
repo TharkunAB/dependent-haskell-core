@@ -706,8 +706,8 @@ coSubst sig c g g' k0 e0 (CoAppR co) sub (CAppR h1 h2 d) = case coEnds sig g co 
     Is2 (TApp f1 _) (TApp f2 _) ->
         CAppR (matchHeadSubst sig c g g' k0 e0 f1 sub h1) (matchHeadSubst sig c g g' k0 e0 f2 sub h2) (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoPro _ _ _ kos) sub (CPro ks) = CPro (coArgsSubst sig c g g' k0 e0 kos sub ks)
-coSubst sig c g g' k0 e0 (CoStep e e') sub (CStep st de') = case substReflect c k0 e0 e' of
-    Refl -> CStep (stepSubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de')
+coSubst sig c g g' k0 e0 (CoStep e e') sub (CStep st de' de) = case substReflect c k0 e0 e' of
+    Refl -> CStep (stepSubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de') (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k of
     Is2 u1 u2 ->
         CNthCon

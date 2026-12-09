@@ -231,7 +231,7 @@ coUnique (CAppR _ _ d1) (CAppR _ _ d2) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CPro ds1) (CPro ds2) = case coArgsUnique ds1 ds2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-coUnique (CStep _ _) (CStep _ _) = Eq2 Refl Refl
+coUnique (CStep _ _ _) (CStep _ _ _) = Eq2 Refl Refl
 coUnique (CNthCon d1 e11 e12 l11 l12) (CNthCon d2 e21 e22 l21 l22) = case coUnique d1 d2 of
     Eq2 Refl Refl -> case e11 of
         Refl -> case e21 of

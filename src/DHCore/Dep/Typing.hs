@@ -665,7 +665,7 @@ data CoHas sig g co t1 t2 where
     CAppL :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
     CAppR :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
     CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
-    CStep :: Step sig (relCtx g) e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
+    CStep :: Step sig (relCtx g) e e' -> HasType sig (relCtx g) e' a -> HasType sig (relCtx g) e a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
         CoHas sig g co u1 u2 ->
         tConSpine u1 :~: IsConSpine d1 ts1 ->

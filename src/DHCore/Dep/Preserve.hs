@@ -2070,7 +2070,7 @@ preserveOpen sig g ws (ECaseR _ _ e _ _ _) (TyCaseR kq de ki dco l ka kr ok) (SC
     case stepReflect e st of
         Refl ->
             let de' = preserveOpen sig g ws e de st
-             in TyCaseR kq de' ki (CTrans dco (CStep (relWkStep g st) (relWk g de'))) l ka kr ok
+             in TyCaseR kq de' ki (CTrans dco (CStep (relWkStep g st) (relWk g de') (relWk g de))) l ka kr ok
 preserveOpen sig g _ (ELet _ a e b) (TyLet _ _ de db fr _) SLet =
     case freshIndepTy @(termRepl e) @('Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)) fr of
         Refl -> tySubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e b (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db

@@ -343,8 +343,8 @@ coWk sig c g (CoAppR co) ins (CAppR h1 h2 d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) ->
         CAppR (matchHeadWk sig c g f1 ins h1) (matchHeadWk sig c g f2 ins h2) (coWk sig c g co ins d)
 coWk sig c g (CoPro _ _ _ kos) ins (CPro ks) = CPro (coArgsWk sig c g kos ins ks)
-coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
-    Refl -> CStep (stepWk sig c (relCtx g) e (insertRel g ins) st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
+coWk sig c g (CoStep e e') ins (CStep st de' de) = case shiftReflect c e' of
+    Refl -> CStep (stepWk sig c (relCtx g) e (insertRel g ins) st) (tyWk sig c (relCtx g) e' (insertRel g ins) de') (tyWk sig c (relCtx g) e (insertRel g ins) de)
 coWk sig c g (CoNth _ co) ins (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k of
     Is2 u1 u2 ->
         CNthCon
@@ -2004,7 +2004,7 @@ snocCo r (CCApp d0 k1 k2) = CCApp (snocCo r d0) (snocKind r k1) (snocKind r k2)
 snocCo r (CAppL h1 h2 d) = CAppL (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
 snocCo r (CAppR h1 h2 d) = CAppR (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
 snocCo r (CPro cs) = CPro (snocCoArgs r cs)
-snocCo r (CStep st de) = CStep (snocStepWith (snocRel r) st) (snocTy (snocRel r) de)
+snocCo r (CStep st de dr) = CStep (snocStepWith (snocRel r) st) (snocTy (snocRel r) de) (snocTy (snocRel r) dr)
 snocCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (snocCo r c) eq1 eq2 l1 l2
 snocCo r (CNthPro c l1 l2) = CNthPro (snocCo r c) l1 l2
 snocCo r (CCaseR di dr ds ks dl du) = CCaseR (snocCo r di) (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)

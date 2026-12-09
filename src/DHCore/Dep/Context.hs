@@ -828,7 +828,7 @@ coEnds sig g (CoAppR co) (CAppR _ _ d) = case coEnds sig g co d of
     Is2 (TApp _ a1) (TApp _ a2) -> Is2 a1 a2
 coEnds sig g (CoPro d i ts kos) (CPro cs) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> Is2 (TPro d i ts fs1) (TPro d i ts fs2)
-coEnds _ _ (CoStep e e') (CStep _ _) = Is2 (TTm e) (reflect e')
+coEnds _ _ (CoStep e e') (CStep _ _ _) = Is2 (TTm e) (reflect e')
 coEnds sig g (CoCaseR q i k1 k2 r s ks) (CCaseR di dr ds da _ _) = case coEnds sig g i di of
     Is2 i1 i2 -> case coEnds sig g r dr of
         Is2 r1 r2 -> case coEnds sig g s ds of

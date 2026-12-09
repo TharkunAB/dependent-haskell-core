@@ -838,7 +838,7 @@ nominalEnd sig _ _ g c@(CoCaseR _ _ _ _ _ _ _) d@(CCaseR _ _ _ _ l _) LeftEnd = 
     Is2 (TTm e) _ -> case typeOfD sig (relCtx g) e l of Is t -> Just (SynthKind (KTy t) (KTm l Refl))
 nominalEnd sig _ _ g c@(CoCaseR _ _ _ _ _ _ _) d@(CCaseR _ _ _ _ _ r) RightEnd = case coEnds sig g c d of
     Is2 _ (TTm e) -> case typeOfD sig (relCtx g) e r of Is t -> Just (SynthKind (KTy t) (KTm r Refl))
-nominalEnd sig _ _ g (CoStep _ e) (CStep _ d) RightEnd = case typeOfD sig (relCtx g) e d of
+nominalEnd sig _ _ g (CoStep _ e) (CStep _ d _) RightEnd = case typeOfD sig (relCtx g) e d of
     Is t -> eqTy (reflect e) (TTm e) >>=? \Refl -> Just (SynthKind (KTy t) (KTm d Refl))
 nominalEnd sig _ _ g (CoLam tm mp ca cb) (CLam kmp da ka1 _ db du1 fr1 _ _) LeftEnd = case coEnds sig g ca da of
     Is2 a1 _ -> case coEnds sig (ETerm a1 : g) cb db of

@@ -230,8 +230,8 @@ rxCo r (CCApp d0 k1 k2) = CCApp (rxCo r d0) (rxKind r k1) (rxKind r k2)
 rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CPro cs) = CPro (rxCoArgs r cs)
-rxCo r (CStep st de) = case relaxRel r of
-    Refl -> CStep st de
+rxCo r (CStep st de dr) = case relaxRel r of
+    Refl -> CStep st de dr
 rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CCaseR di dr ds ks dl du) = case relaxRel r of

@@ -1398,10 +1398,14 @@ coStrengthenShift sig c g (CoPro d i ts kos) ins (CPro ks) =
     case coArgsStrengthenShift sig c g kos ins ks of
         StrengthenCoArgs (Is fs1) (Is fs2) Refl Refl ks0 ->
             StrengthenCo (Is (TPro d i ts fs1)) (Is (TPro d i ts fs2)) Refl Refl (CPro ks0)
-coStrengthenShift sig c g (CoStep e e') ins (CStep st de') =
+coStrengthenShift sig c g (CoStep e e') ins (CStep st de' de) =
     case tyStrengthenShift sig c (relCtx g) e' (insertRel g ins) de' of
-        StrengthenTy _ _ de0' -> case shiftReflect c e' of
-            Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c (relCtx g) e e' (insertRel g ins) st) de0')
+        StrengthenTy (Is a0') eq' de0' -> case tyStrengthenShift sig c (relCtx g) e (insertRel g ins) de of
+            StrengthenTy (Is a0) eq de0 -> case eq' of
+                Refl -> case eq of
+                  Refl -> case shiftTyInj c a0' a0 Refl of
+                    Refl -> case shiftReflect c e' of
+                      Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c (relCtx g) e e' (insertRel g ins) st) de0' de0)
 coStrengthenShift sig c g (CoNth _ co) ins (CNthCon d eq1 eq2 l1 l2) =
     case coStrengthenShift sig c g co ins d of
         StrengthenCo (Is u1) (Is u2) Refl Refl d0 ->

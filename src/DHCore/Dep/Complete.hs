@@ -1964,7 +1964,7 @@ completeNDevoid sig rt g (CoAppR co) ws lr (DCAppR ad) (CAppR _ _ d) = case coEn
                 TyAppJoinNom _ ja -> ja
 completeNDevoid sig rt g (CoPro d i _ kos) ws lr (DCPro ads) (CPro cs) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> joinNomCon (Succ d) i (eraseTys fs1) (eraseTys fs2) (completeNArgsDevoid sig rt g kos ws lr ads cs)
-completeNDevoid sig _ _ (CoStep e e') _ _ _ (CStep st _) = case eraseReflect e' of
+completeNDevoid sig _ _ (CoStep e e') _ _ _ (CStep st _ _) = case eraseReflect e' of
     Refl -> joinNomStep (stepParNom sig e st)
 completeNDevoid sig rt g (CoNth k co) ws lr (DCNth ad) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of

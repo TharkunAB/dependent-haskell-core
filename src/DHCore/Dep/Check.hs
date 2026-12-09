@@ -478,8 +478,8 @@ nominalKind sig _ g wg (I.CoVar _) t (CVar l) LeftEnd = case lookupEntryWf sig g
     NomEntry ka _ -> case kindOfD sig g t ka of Is k -> Just (SynthKind k ka)
 nominalKind sig _ g wg (I.CoVar _) t (CVar l) RightEnd = case lookupEntryWf sig g wg l of
     NomEntry _ kb -> case kindOfD sig g t kb of Is k -> Just (SynthKind k kb)
-nominalKind sig cr g wg (I.CoStep e _) _ (CStep _ _) LeftEnd = synthRelevant sig cr g wg e >>=? canonicalTermKind (I.forgetE e)
-nominalKind sig cr g wg (I.CoStep _ e) _ (CStep _ de) RightEnd = case typeOfD sig (relCtx g) (I.forgetE e) de of
+nominalKind sig cr g wg (I.CoStep e _) _ (CStep _ _ _) LeftEnd = synthRelevant sig cr g wg e >>=? canonicalTermKind (I.forgetE e)
+nominalKind sig cr g wg (I.CoStep _ e) _ (CStep _ de _) RightEnd = case typeOfD sig (relCtx g) (I.forgetE e) de of
     Is a -> reflectedKind sig cr g wg e de >>=? \k -> Just (SynthKind (KTy a) k)
 nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 as _ -> callKind sig cr g wg f cs as ds LeftEnd
@@ -2005,8 +2005,10 @@ coSynthFinite sig cr g wg (I.CoStep e e') =
         Refl ->
             stepFiniteIn sig cr (relCtx g) (relWfCtx g wg) e >>=? \(Stepped e'' st) ->
                 eqE e'' (I.forgetE e') >>=? \Refl ->
-                    synthFinite sig cr (relCtx g) (relWfCtx g wg) e' >>=? \(Synth _ de) ->
-                        Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de))
+                    synthFinite sig cr (relCtx g) (relWfCtx g wg) e' >>=? \(Synth t' de') ->
+                        synthFinite sig cr (relCtx g) (relWfCtx g wg) e >>=? \(Synth t de) ->
+                            eqTy t t' >>=? \Refl ->
+                                Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de' de))
 coSynthFinite sig cr g wg (I.CoNth k co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 dco) -> nthSynth k t1 t2 dco
 coSynthFinite sig cr g wg (I.CoCaseR q i k1 k2 r s ks) =
     coSynthFinite sig cr g wg i >>=? \(CoSynth i1 i2 di) ->
@@ -3395,8 +3397,8 @@ endTerm :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -
     Maybe (Synth sig (relCtx g) (unreflect t))
 endTerm sig cr g wg (I.CoRefl raw) _ CRefl side = case sameEndpoint side of
     Refl -> unreflectedTerm sig cr g wg raw
-endTerm sig cr g wg (I.CoStep e _) _ (CStep _ _) LeftEnd = synthRelevant sig cr g wg e
-endTerm sig _ g wg (I.CoStep _ e) _ (CStep _ de) RightEnd = case typedCanon sig (I.forgetE e) de of
+endTerm sig cr g wg (I.CoStep e _) _ (CStep _ _ _) LeftEnd = synthRelevant sig cr g wg e
+endTerm sig _ g wg (I.CoStep _ e) _ (CStep _ de _) RightEnd = case typedCanon sig (I.forgetE e) de of
     Refl -> case typeOfD sig (relCtx g) (I.forgetE e) de of
         Is a -> Just (Synth a de)
 endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds) LeftEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
@@ -3481,10 +3483,10 @@ endTermIn sig cr g wg (I.CoGRefl t c) _ b (CGRefl _ dc) _ RightEnd = case coEnds
             unreflectedTermIn sig cr g wg t a >>=? \de ->
                 isTrue (sourceResultForm (unreflect (I.forgetTy t))) Refl >>=? \Refl ->
                     castIn a b (sourceRuntime sig g (unreflect (I.forgetTy t)) wg Refl de) de dc (nominalAt sig cr g wg c b KType dc RightEnd)
-endTermIn sig cr g wg (I.CoStep e _) _ a (CStep _ _) _ LeftEnd =
+endTermIn sig cr g wg (I.CoStep e _) _ a (CStep _ _ _) _ LeftEnd =
     checkFinite sig cr g wg e a >>=? \de -> case typedCanon sig (I.forgetE e) de of
         Refl -> Just de
-endTermIn sig cr g wg (I.CoStep _ e) _ a (CStep _ _) _ RightEnd =
+endTermIn sig cr g wg (I.CoStep _ e) _ a (CStep _ _ _) _ RightEnd =
     checkFinite sig cr g wg e a >>=? \de -> case typedCanon sig (I.forgetE e) de of
         Refl -> Just de
 endTermIn sig _ g _ _ t a _ kt _ = termFromKind sig g t a kt
