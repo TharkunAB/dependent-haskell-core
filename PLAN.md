@@ -3099,12 +3099,23 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
      at the recursive call as programmatic.
    - Add a rule for module entries.
    - Check the shared-definition route of the importer.
-5. Later: other datatypes, then size-change termination over
-   first-order data. Prior art for size-change is Wahlstedt's thesis
-   (Chalmers, 2007): normalization for dependent type theory with
-   first-order data and size-change-terminating recursion. Size-change
-   stays a hypothesis until the fork confirms what its `funext` checks
-   of `p`.
+5. Other datatypes and other recursion schemes (Matti, 2026-12-09):
+   - 5a, next after step 4: structural recursion on any first-order
+     datatype (lists, trees), with one induction hypothesis for each
+     recursive field. The data relation of the closed model is already
+     generic in the declaration, so the lemma generalizes the induction
+     on `Nat`. Funext proofs over lists (for example map fusion) need
+     it.
+   - 5b, later: course-of-values recursion (`f (S (S n))` calls `f n`,
+     as Lean's `brecOn` allows), when the fork's Core needs it.
+   - 5c, later: size-change termination and mutual recursion over
+     first-order data. Prior art is Wahlstedt's thesis (Chalmers,
+     2007): normalization for dependent type theory with first-order
+     data and size-change-terminating recursion. It needs its own
+     semantic argument. Until then the kernel rejects such proofs
+     (fail-closed): a gap in coverage, not a risk to soundness.
+     Size-change stays a hypothesis until the fork confirms what its
+     `funext` checks of `p`.
 
 **What funext depends on, in order (2026-12-09).** Matti: no new
 slices; close out everything that funext needs, then apply funext in
@@ -3128,7 +3139,16 @@ the kernel's own proofs.
    and check them by self-hosting.
 
 **D2: mobile types (evaluated strict data is logical).** Matti approved
-D2 on 2026-12-09. It follows the mobile types of Zombie (Casinghino,
+D2 on 2026-12-09. Status: parked (Matti, 2026-12-09), not started. D2
+stays separate from D1: D1 adds a typing rule for recursion, but D2
+moves the boundary between the modes and changes evaluation (strict
+fields). They share only the lemma that a first-order value is a
+semantic value. The programs of funext do not need D2; it widens where
+funext applies to run-time data. Zombie's metatheory, Lemma 6 included,
+is checked in Coq with a step-indexed logical relation, and that proof
+uses a functional extensionality axiom of Coq. A small first version,
+if D2 resumes: enumeration types and `:~:` only, with only case binders
+as evaluated values. It needs no strictness marks. It follows the mobile types of Zombie (Casinghino,
 Sjöberg and Weirich, "Combining Proofs and Programs in a Dependently
 Typed Language", POPL 2014, section 3.3), which follow `A mobile` in ML5.
 In Zombie, rule TMVAL moves a programmatic value of a mobile type into
@@ -3156,7 +3176,7 @@ type must be hereditarily strict:
 - **Fork work:** the same rule in `isFiniteLogicalArgument`. Today it
   accepts constructor trees, logical variables, and the case binder and
   fields of a finite scrutinee.
-- **Order:** after D1 step 3.
+- **Order:** after D1 step 3 (now parked; see the status above).
 - **Limits:** unsafe code (`unsafeCoerce`, the FFI) can break the
   strict-field invariant, which is the same trust boundary as elsewhere.
   `StrictData` is set per module, so the check for hereditary strictness
