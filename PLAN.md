@@ -2829,8 +2829,11 @@ the repaired proof unsound as written (its relation must be typed); a
 third review found that the typed relation, as written, needs the
 consistency theorem that it proves. The proof now uses a separate
 semantic model; a fourth review found no attack on it for a fragment
-without recursion, conditional on three unchecked lemmas. The proof is
-open. No operational attack on the repaired rule is confirmed. The fork implements the surface form
+without recursion, conditional on three unchecked lemmas. Reviews five and six
+found no attack on the current model (without recursion); it has owed
+lemmas, and the case on `Refl` is not yet covered. Matti approved D1
+(below). The proof is open. No operational attack on the repaired rule
+is confirmed. The fork implements the surface form
 (`funext`, under `LogicalTypes`) and must not release it before the
 kernel proof is complete. No kernel code yet.**
 
@@ -2975,6 +2978,57 @@ in the logical fragment. The closed proof does not need `logicalWhnf`
 (13b-3); 13b-3 needs only the `NoFunExt` premise. The new coercion form
 is a syntax change; it waits for a batch boundary, because it touches
 every branch.
+
+**D1: structural recursion on `Nat` in the logical fragment.** Matti
+approved D1 on 2026-12-09. The premise of funext is "`p` is logical"
+(R1, `LogicalHasType`). So D1 extends `LogicalHasType` itself, not a
+copy for funext. Every user of the logical fragment gets the rule:
+funext, `reflectEq`, logical arguments and the 13b proofs. `ModeOk`
+keeps `noFixInLogicalMode` until a later step aligns the two judgments.
+The System T bridges (Layer 1 and Layer 2) do not change.
+
+- **The rule (candidate; the funext review attacks it).** Use the
+  recursor view. `EFix funTy (ELam ModeL mp Nat (ECase q (EVar 0) r [z,
+  ELam .. stepBody]))` is logical under two conditions:
+  - `z` is logical without `rec`;
+  - `stepBody = s[rec pred / ih]` for a logical `s`, where `rec` does
+    not occur in `s` and `ih : B[pred]` is an ordinary term variable.
+
+  The check is syntactic and decidable, so `rec` occurs only as
+  `rec pred`. The existing substitution lemma covers `[rec pred / ih]`,
+  and no role index on the judgment is needed. The retained forms
+  (`ELamR`, and `ECaseR` with the equation `x ~ S pred`) use the same
+  view.
+- **Negative controls:** `rec x`, `rec (S pred)`, `rec` in the zero
+  branch, `let r = rec in r pred`, and `map rec xs`.
+- **Acceptance test:** the fork's Core of `plusZ` at -O0 and -O2. It
+  has a retained case on `Nat` with an equation in each alternative, a
+  `let` of the recursive call at -O0, a case on `Refl`, and casts by the
+  equations of `plus`. `LogicalHasType` already types each of these forms
+  except the fixed point.
+
+Steps. Each step ends with the full gate green and totality at 0/0/0.
+
+1. The semantic lemma alone. A closed fixed point of this shape is
+   reducible when its branches are reducible, by induction on the
+   semantic numeral. It goes in a new module and changes no judgment.
+2. The shape check: a total function that splits `stepBody` into `s` and
+   the occurrences of `rec pred`, with the negative controls as tests.
+3. The rule. In one commit, add the new constructors and their cases to
+   every module that matches on `LogicalHasType`: `Typing`, `Weaken`,
+   `SubstTyping`, `WkCommute`, `NbE`, `SystemTCompile`, `Open.FundTerm`
+   and `Open.Fundamental`. The `Open` cases come after 13b-5 lands.
+4. The retained forms and the import of `plusZ`.
+   - The kernel computes binder modes itself. The fork marks the field
+     at the recursive call as programmatic.
+   - Add a rule for module entries.
+   - Check the shared-definition route of the importer.
+5. Later: other datatypes, then size-change termination over
+   first-order data. Prior art for size-change is Wahlstedt's thesis
+   (Chalmers, 2007): normalization for dependent type theory with
+   first-order data and size-change-terminating recursion. Size-change
+   stays a hypothesis until the fork confirms what its `funext` checks
+   of `p`.
 
 Possible follow-up, very far off: the large design, full observational
 equality, where equality is defined by recursion on types and a cast
