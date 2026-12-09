@@ -145,8 +145,19 @@ this kernel:
 
 Pass C1 (step 13b-5b, not in this module) also removes the scrutinee of a
 match. Its condition: the scrutinee has a 'LogicalHasType' derivation, and
-its datatype has exactly one constructor with no field slots. This is the
-erasure of 'J' and 'K' in graded (Graded.Erasure.Extraction, lines
+its datatype has exactly one constructor with no field slots. The relation
+'ProofErased' ("DHCore.Dep.Logical.Open.EraseRel") describes the erasure
+with this pass. It does not hold the condition: the fundamental lemma
+checks the condition at the 'LTyCase' node of the typing derivation, and a
+failed check (C1Mismatch) gives no result, before any substitution (Note
+[Erasure with proof cases]). So the theorem for 'ProofErased' says: the
+erasure fails the C1 condition at a case, or the source term and the
+runtime term give the same observation. The pipeline is fail-closed for
+each term: it applies the theorem to the output of the pass, uses the
+erased runtime term only for a positive result, and keeps the unerased
+term for C1Mismatch. A lemma that the pass never gives C1Mismatch would
+remove the check; it is a later strengthening. This is the erasure of 'J'
+and 'K' in graded (Graded.Erasure.Extraction, lines
 136-137), and the fork's @-ferase-total-proofs@ (Note [Erasing proven-total
 zero-payload proofs] in GHC/CoreToStg.hs). The fork also requires at least
 one coercion field, so that it does not erase @()@ or @Proxy@: a

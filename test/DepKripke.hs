@@ -21,7 +21,7 @@ import DHCore.Dep.Logical.NbE (logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
-import DHCore.Dep.Logical.Open.EraseRel (relCast, relExpandR, relExpandS)
+import DHCore.Dep.Logical.Open.EraseRel (peErase, relCast, relExpandR, relExpandS)
 import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
@@ -348,8 +348,8 @@ testRuntimePSubst = case (psubstRNil, psubstRCons, psubstRApplyOrdNil) of
 
 -- | The proofs are in the types, so the test only references them.
 testEraseRel :: Bool
-testEraseRel = case (relCast, relExpandS, relExpandR) of
-    (_, _, _) -> True
+testEraseRel = case (relCast, relExpandS, relExpandR, peErase) of
+    (_, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
@@ -417,7 +417,7 @@ kripkeTests =
     , ("Open.Inhabited: inh gives Yes with a witness on Nat, Box (Box (Box Nat)) and Int#, and Unknown outside the hereditary universe or without an inhabitant", testInh)
     , ("Open.EraseSound: a closed logical term at a first-order type and its erasure give the same observation (beta at the root, in a field, and in a field at a base skeleton); a function type is not first-order", testEraseSound)
     , ("EraseThm.RuntimePSubst: parallel runtime substitution avoids capture, lowers the tail and composes with one beta step", testRuntimePSubst)
-    , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side", testEraseRel)
+    , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side; eraseTerm is a ProofErased erasure (peErase)", testEraseRel)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)

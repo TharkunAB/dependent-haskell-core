@@ -38,9 +38,14 @@ module DHCore.Dep.Logical.Open.EraseRel (
     relCast,
     relExpandS,
     relExpandR,
+
+    -- * Erasure with proof cases
+    ProofErased (..),
+    PEList (..),
+    peErase,
 ) where
 
-import DHCore.Dep.EraseThm (RStepsTo, RTerm (..), substRTerm (..))
+import DHCore.Dep.EraseThm (RStepsTo, RTerm (..), eraseTerm (..), eraseTerms (..), rApplyOrd (..), substRTerm (..))
 import DHCore.Dep.Logical.Open.Relation (
     ArrValO (..),
     BoxValO (..),
@@ -56,10 +61,17 @@ import DHCore.Dep.Logical.Open.Relation (
  )
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), OuterCast (..), ncsToSteps, stepsTrans, wrapOC (..))
 import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..), declBases (..), declCodes (..), instOpenSkels (..))
+import DHCore.Dep.Logical.Typing (
+    LogicalAltsOk (..),
+    LogicalAltsROk (..),
+    LogicalHasType (..),
+    LogicalLitBranches (..),
+    LogicalSlotsOk (..),
+ )
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax
+import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -380,3 +392,149 @@ relExpandR _ _ (SKCoArr _) s (RelCoArr cv rst fn) = RelCoArr cv (starTrans s rst
 relExpandR _ _ (SKCoArrR _) s (RelCoArrR cv rst fn) = RelCoArrR cv (starTrans s rst) fn
 relExpandR _ _ (SKCon _ _) s (MkMuDataE j ts ord xs kos es rs codes lcode cv rst rdy ifs) =
     MkMuDataE j ts ord xs kos es rs codes lcode cv (starTrans s rst) rdy ifs
+
+{- Note [Erasure with proof cases]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@ProofErased sig e r@ says that the runtime term @r@ is an erasure of the
+logical term @e@. Each logical term former has one constructor, with the
+runtime former that 'eraseTerm' gives. So @ProofErased sig e (eraseTerm e)@
+holds for each logical term ('peErase'), and the statement for 'eraseTerm'
+is a special case of the statement for 'ProofErased'.
+
+'PECaseProof' adds Pass C1: it removes the scrutinee of an 'ECase' with
+one alternative. The runtime term applies the erased alternative to no
+fields, @rApplyOrd ord ra []@. This gives the markers 'RUnbox' and
+'RCoApp' for the type and coercion slots of the constructor.
+
+'ProofErased' has no context index and holds no typing. The C1 condition
+is a condition on the typing of the scrutinee, and the fundamental lemma
+checks it at the 'LTyCase' node of the derivation that it walks: the case
+has exactly one alternative, so 'LogicalAltsOk' gives exactly one
+constructor @MkCon slots@; @slots@ has no 'SField' and no 'SPrimField';
+and @ord@ is @slotOrder slots@. A failed check gives no result
+(C1Mismatch), before any substitution. See Note [Erasure soundness] in
+"DHCore.Dep.Logical.Open.EraseSound" for the form of the theorem and the
+fail-closed use in the pipeline.
+
+A copy of the typing inside 'ProofErased' does not work. The copy would
+need a context index, and at each binder the context of the copy must be
+equal to the context of the derivation. The arms of 'ECaseLit' bind
+@ETerm (TPrim p)@, and the term does not record @p@. So the lemma would
+need @p@ of the copy to be equal to @p@ of the derivation. That needs
+uniqueness of types, and the dependent typing does not have it (only the
+plain kernel has 'typeUnique', in "DHCore.Check").
+
+'PECaseProof' keeps the erasure @rp@ of the scrutinee, although the
+runtime term does not use it. The fundamental lemma recurses on
+@ProofErased sig p rp@ for the source side of the scrutinee, so the
+recursion stays structural.
+-}
+
+-- | The runtime term @r@ is an erasure of the logical term @e@. See Note [Erasure with proof cases].
+type ProofErased :: Sig -> Expr -> RTerm -> Type
+data ProofErased sig e r where
+    PEVar :: ProofErased sig (EVar x) (RVar x)
+    PEMatch :: ProofErased sig (EMatch m) (RCon Zero (matchFlagTag m) [] [])
+    PEMultOne :: ProofErased sig EMultOne (RCon Zero (Succ (Succ Zero)) [] [])
+    PEMultMany :: ProofErased sig EMultMany (RCon Zero (Succ (Succ (Succ Zero))) [] [])
+    PEMultMul ::
+        ProofErased sig p rp ->
+        ProofErased sig q rq ->
+        ProofErased sig (EMultMul p q) (RCon Zero (Succ (Succ (Succ (Succ Zero)))) [TagTm, TagTm] [rp, rq])
+    PELit :: ProofErased sig (ELit l) (RLit l)
+    PELam :: ProofErased sig b rb -> ProofErased sig (ELam tm mp a b) (RLam rb)
+    PELamR :: ProofErased sig b rb -> ProofErased sig (ELamR tm vis mp a b) (RLam rb)
+    PEApp :: ProofErased sig f rf -> ProofErased sig u ru -> ProofErased sig (EApp f u) (RApp rf ru)
+    PETLam :: ProofErased sig b rb -> ProofErased sig (ETLam tm k b) (RBox rb)
+    PETApp :: ProofErased sig f rf -> ProofErased sig (ETApp f t) (RUnbox rf)
+    PECoLam :: ProofErased sig b rb -> ProofErased sig (ECoLam t1 t2 b) (RCoLam rb)
+    PECoLamR :: ProofErased sig b rb -> ProofErased sig (ECoLamR t1 t2 b) (RCoLam rb)
+    PECoApp :: ProofErased sig f rf -> ProofErased sig (ECoApp f co) (RCoApp rf)
+    PECoAppR :: ProofErased sig f rf -> ProofErased sig (ECoAppR f rco) (RCoApp rf)
+    PECast :: ProofErased sig e r -> ProofErased sig (ECast e co) r
+    PECastR :: ProofErased sig e r -> ProofErased sig (ECastR e rco) r
+    PECon :: PEList sig es rs -> ProofErased sig (ECon d i ts ord xs kos es) (RCon (Succ d) i ord rs)
+    PECaseMatch ::
+        ProofErased sig e re ->
+        ProofErased sig m rm ->
+        ProofErased sig u ru ->
+        ProofErased sig (ECaseMatch e t m u) (RCase re [rm, ru])
+    PECaseLit ::
+        ProofErased sig e re ->
+        PEList sig arms rarms ->
+        ProofErased sig def rdef ->
+        ProofErased sig (ECaseLit e t keys arms def) (RCaseLit re keys rarms rdef)
+    PECase :: ProofErased sig e re -> PEList sig alts ralts -> ProofErased sig (ECase q e t alts) (RCase re ralts)
+    PECaseR :: ProofErased sig e re -> PEList sig alts ralts -> ProofErased sig (ECaseR q i e co t alts) (RCaseR re ralts)
+    PELet :: ProofErased sig e re -> ProofErased sig b rb -> ProofErased sig (ELet mp a e b) (RLet re rb)
+    PEAbsurd :: ProofErased sig (EAbsurd t co) RAbsurd
+    PECaseProof ::
+        foreach (ord :: List SlotTag) ->
+        ProofErased sig p rp ->
+        ProofErased sig alt ra ->
+        ProofErased sig (ECase q p t [alt]) (rApplyOrd ord ra [])
+
+-- | Pointwise 'ProofErased' on a list of terms.
+type PEList :: Sig -> List Expr -> List RTerm -> Type
+data PEList sig es rs where
+    PENil :: PEList sig [] []
+    PECons :: ProofErased sig e r -> PEList sig es rs -> PEList sig (e : es) (r : rs)
+
+-- | 'eraseTerm' is an erasure of each logical term. See Note [Erasure with proof cases].
+peErase :: LogicalHasType sig g lvl e a -> ProofErased sig e (eraseTerm e)
+peErase (LTyVar _ _) = PEVar
+peErase (LTyVarR _ _) = PEVar
+peErase (LTyVarTR _ _) = PEVar
+peErase LTyMatch = PEMatch
+peErase LTyMultOne = PEMultOne
+peErase LTyMultMany = PEMultMany
+peErase (LTyMultMul dp dq) = PEMultMul (peErase dp) (peErase dq)
+peErase LTyLit = PELit
+peErase (LTyLam _ _ de _) = PELam (peErase de)
+peErase (LTyLamR _ _ _ de) = PELamR (peErase de)
+peErase (LTyApp df de) = PEApp (peErase df) (peErase de)
+peErase (LTyAppR df de) = PEApp (peErase df) (peErase de)
+peErase (LTyTLamIdx _ _ de) = PETLam (peErase de)
+peErase (LTyTAppIdx de _) = PETApp (peErase de)
+peErase (LTyTLamType _ de) = PETLam (peErase de)
+peErase (LTyTAppType de _) = PETApp (peErase de)
+peErase (LTyCoLam _ _ _ de) = PECoLam (peErase de)
+peErase (LTyCoLamR _ _ _ de) = PECoLamR (peErase de)
+peErase (LTyCoApp de _) = PECoApp (peErase de)
+peErase (LTyCoAppR de _) = PECoAppR (peErase de)
+peErase (LTyCastPrim de _) = PECast (peErase de)
+peErase (LTyCast de _ _) = PECast (peErase de)
+peErase (LTyCastRPrim de _) = PECastR (peErase de)
+peErase (LTyCastR de _ _) = PECastR (peErase de)
+peErase (LTyCon _ _ _ dslots) = PECon (peSlots dslots)
+peErase (LTyCaseMatch de _ dm du) = PECaseMatch (peErase de) (peErase dm) (peErase du)
+peErase (LTyCaseLit de _ _ dlits ddef) = PECaseLit (peErase de) (peLits dlits) (peErase ddef)
+peErase (LTyCase _ de _ _ _ dalts) = PECase (peErase de) (peAlts dalts)
+peErase (LTyCaseR _ de _ _ _ _ _ dalts) = PECaseR (peErase de) (peAltsR dalts)
+peErase (LTyLet _ _ de db _ _) = PELet (peErase de) (peErase db)
+peErase (LTyAbsurd _ _ _) = PEAbsurd
+peErase (LTy0To1 d0) = peErase d0
+
+-- | 'peErase' on the runtime fields of a constructor.
+peSlots :: LogicalSlotsOk sig g slots xs kos es env -> PEList sig es (eraseTerms es)
+peSlots LSlotsNil = PENil
+peSlots (LSlotsExIdx _ rest) = peSlots rest
+peSlots (LSlotsEq _ rest) = peSlots rest
+peSlots (LSlotsEqR _ rest) = peSlots rest
+peSlots (LSlotsPrim de rest) = PECons (peErase de) (peSlots rest)
+peSlots (LSlotsField de rest) = PECons (peErase de) (peSlots rest)
+
+-- | 'peErase' on the arms of a literal case.
+peLits :: LogicalLitBranches sig g lvl ks es t -> PEList sig es (eraseTerms es)
+peLits LLBNil = PENil
+peLits (LLBCons de rest) = PECons (peErase de) (peLits rest)
+
+-- | 'peErase' on the alternatives of a case.
+peAlts :: LogicalAltsOk sig g q alts cs ts r -> PEList sig alts (eraseTerms alts)
+peAlts LAltsNil = PENil
+peAlts (LAltsCons _ de rest) = PECons (peErase de) (peAlts rest)
+
+-- | 'peErase' on the alternatives of a dependent case.
+peAltsR :: LogicalAltsROk sig g q alts cs ts i d j r -> PEList sig alts (eraseTerms alts)
+peAltsR LAltsRNil = PENil
+peAltsR (LAltsRCons _ _ de rest) = PECons (peErase de) (peAltsR rest)
