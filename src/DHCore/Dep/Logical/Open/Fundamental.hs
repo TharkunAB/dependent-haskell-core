@@ -10,7 +10,6 @@ in "DHCore.Dep.Logical.Open.FundBase" and Note [Pending cases].
 module DHCore.Dep.Logical.Open.Fundamental (
     PendCase,
     PendCaseR,
-    PendCon,
     FundPending (..),
     fundamentalO,
     fundAltsO,
@@ -24,6 +23,7 @@ import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundRes, LitIH (..), SlotsIH (..))
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO)
 import DHCore.Dep.Logical.Open.FundCoer (fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO)
+import DHCore.Dep.Logical.Open.FundData (fundConO)
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
@@ -49,9 +49,8 @@ and the list judgments early. A case that has no lemma yet calls a
 field of 'FundPending'. The field takes the derivation and the results
 that the final lemma takes, and the derivation of each premise, so that
 the indices of the premise are not ambiguous. Each field type fits all
-the rules with the same form of premises: 'PendCase' fits 'LTyCase', and
-'PendCon' fits 'LTyCon', for example. When the last rule of a form has its lemma, its
-field goes. When no field remains, 'FundPending' goes.
+the rules with the same form of premises: 'PendCase' fits 'LTyCase', for
+example. When the last rule of a form has its lemma, its field goes. When no field remains, 'FundPending' goes.
 -}
 
 -- | 'LTyCase': the scrutinee and the alternatives. See Note [Pending cases].
@@ -80,34 +79,19 @@ type PendCaseR sig rt =
     AltsRIH sig rt gt sl g q alts cs ts i d j r ->
     FundRes sig rt gt sl lvl e a
 
--- | 'LTyCon': the slots. See Note [Pending cases].
-type PendCon :: Sig -> RoleTable -> Type
-type PendCon sig rt =
-    forall (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg).
-    foreach (gt :: List Entry) (sl :: SubList) ->
-    World sig WkId gt gt ->
-    SemSub sig rt gt sl g ->
-    LogicalHasType sig g lvl e a ->
-    SlotsIH sig rt gt sl g slots xs kos es env ->
-    FundRes sig rt gt sl lvl e a
-
 -- | The cases of 'fundamentalO' that have no lemma yet. See Note [Pending cases].
 type FundPending :: Sig -> RoleTable -> Type
 data FundPending sig rt where
     FundPending ::
         PendCase sig rt ->
         PendCaseR sig rt ->
-        PendCon sig rt ->
         FundPending sig rt
 
 pendCase :: FundPending sig rt -> PendCase sig rt
-pendCase (FundPending p _ _) = p
+pendCase (FundPending p _) = p
 
 pendCaseR :: FundPending sig rt -> PendCaseR sig rt
-pendCaseR (FundPending _ p _) = p
-
-pendCon :: FundPending sig rt -> PendCon sig rt
-pendCon (FundPending _ _ p) = p
+pendCaseR (FundPending _ p) = p
 
 -- | The open fundamental theorem. See Note [The open fundamental theorem] in "DHCore.Dep.Logical.Open.FundBase".
 fundamentalO ::
@@ -231,8 +215,8 @@ fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCas
 fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastR de hrco kt2) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco kt2 (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECon _ _ _ _ _ _ es) _ wd ss der@(LTyCon _ _ _ slots) =
-    pendCon pend gt sl wd ss der (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss slots)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl L0 (ECon d j ts _ xs kos es) _ wd ss der@(LTyCon ld lcon lka slots) =
+    fundConO sig rt ws ls rsig gt g sl d j ts xs kos es wd ss ld lcon lka der (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss slots)
 fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseMatch e0 _ m u) r wd ss (LTyCaseMatch de _ dm du) =
     fundCaseMatchO
         sig
