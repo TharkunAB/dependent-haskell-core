@@ -35,6 +35,11 @@ functors by graph relations] in "Data.Category.Slice.Rel.Functor.Dependent").
 Each takes its object as a retained argument, because a morphism of the
 unit or the counit is built from the arrow of the object.
 
+'SliceAdj' also holds @f* ⊣ Π_f@. There the left adjoint is @f*@ from
+the slice over @x@ to the slice over @y@: the parameter @sigR@ is the
+graph of @f*@ and @pullR@ is the graph of @Π_f@ (see
+"Data.Category.Slice.Rel.Nat.Pi.Dependent").
+
 The probe at 'NatLECat' is thin, so the triangle identities hold for
 each choice of morphisms. A category that is not thin also needs the
 triangle identities as fields. They wait for the equality of slice

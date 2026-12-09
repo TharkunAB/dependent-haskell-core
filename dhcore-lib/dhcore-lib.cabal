@@ -35,6 +35,7 @@ library
     Data.Category.Slice.Rel.Nat.Dependent
     Data.Category.Slice.Rel.Nat.Example.Dependent
     Data.Category.Slice.Rel.Nat.Graph.Dependent
+    Data.Category.Slice.Rel.Nat.Pi.Dependent
     Data.Category.Slice.Rel.Nat.Pullback.Dependent
     Data.Combinator.Bracket.Dependent
     Data.Combinator.Confluence.Dependent

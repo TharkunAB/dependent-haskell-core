@@ -5,7 +5,7 @@
 
 {- | The relations of the slices over 'NatLECat': the triangle relation
 ('NatTri'), the graph of composition ('NatComp'), and the graphs of the
-object maps of @f*@ ('PullRel') and @Σ_f@ ('SigmaRel').
+object maps of @f*@ ('PullRel'), @Σ_f@ ('SigmaRel') and @Π_f@ ('PiRel').
 
 See Note [Slices as a positivity workaround] in
 "Data.Category.Slice.Rel.Dependent".
@@ -18,6 +18,7 @@ module Data.Category.Slice.Rel.Nat.Graph.Dependent (
     NatIdRel (..),
     PullRel (..),
     SigmaRel (..),
+    PiRel (..),
 ) where
 
 import Data.Category.Adjunction.Dependent (NatLECat (..))
@@ -26,7 +27,7 @@ import Data.Category.Limits.Dependent (MinLeftLE)
 import Data.Category.Slice.Rel.Dependent (SObj (..))
 import Data.Category.Slice.Rel.Nat.Pullback.Dependent (NatCompTy)
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..), minNat (..))
+import Data.Nat.Dependent (LTNat, Nat (..), minNat (..))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 
 {- Note [Relations of the slices of naturals]
@@ -35,8 +36,8 @@ import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 dependent-math relates them). Thus each triangle commutes, and
 'NatTri' has no field.
 
-The graph relations have no fields. Each index of a constructor gives
-the image at the type level:
+The graph relations other than 'PiRel' have no fields. Each index of a
+constructor gives the image at the type level:
 
   * 'NatComp': the composite of @g@ and @f@ is @'NatCompTy' g f@, the
     type-level composite of "Data.Category.Slice.Rel.Nat.Pullback.Dependent"
@@ -48,6 +49,10 @@ the image at the type level:
     naturals by specifications] in
     "Data.Category.Slice.Rel.Nat.Pullback.Dependent").
   * 'SigmaRel': @Σ_f@ maps the object @p : a -> y@ to @f . p@.
+  * 'PiRel': @Π_f@ maps the object @p : a -> y@ to the identity of @x@
+    if @a = y@, and to @f . p@ if @a < y@. The field of each constructor
+    holds the proof of its case (see Note [Dependent products of the
+    slices of naturals] in "Data.Category.Slice.Rel.Nat.Pi.Dependent").
 
 An index matches the object as @'MkSObj' ea ep@ and takes the domain and
 the arrow from the kinds of @ea@ and @ep@. It does not match the
@@ -103,3 +108,29 @@ data SigmaRel f s t where
             (ea :: Inspect a)
             (ep :: Inspect p).
         SigmaRel f (MkSObj ea ep) (MkSObj ea (Reveal (NatCompTy f p) Refl))
+
+-- | The graph of the object map of @Π_f@. See Note [Relations of the slices of naturals].
+type PiRel :: forall {y :: Nat} {x :: Nat}. NatLECat y x -> SObj NatLECat y -> SObj NatLECat x -> Type
+data PiRel f s t where
+    MkPiTop ::
+        forall
+            (y :: Nat)
+            (x :: Nat)
+            (f :: NatLECat y x)
+            (a :: Nat)
+            (p :: NatLECat a y)
+            (ea :: Inspect a)
+            (ep :: Inspect p).
+        a :~: y ->
+        PiRel f (MkSObj ea ep) (MkSObj (Reveal x Refl) (Reveal (MkNatLECat x x PreId) Refl))
+    MkPiBelow ::
+        forall
+            (y :: Nat)
+            (x :: Nat)
+            (f :: NatLECat y x)
+            (a :: Nat)
+            (p :: NatLECat a y)
+            (ea :: Inspect a)
+            (ep :: Inspect p).
+        LTNat a y ->
+        PiRel f (MkSObj ea ep) (MkSObj ea (Reveal (NatCompTy f p) Refl))
