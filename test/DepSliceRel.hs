@@ -10,12 +10,17 @@ this module.
 -}
 module DepSliceRel (sliceRelTests) where
 
-import Data.Category.Adjunction.Dependent (NatLECat, natLECod, natLEDom)
+import Data.Category.Adjunction.Dependent (NatLECat (..), natLECod, natLEDom)
+import Data.Category.Dependent (PreorderMor (..), ThinEq (..))
 import Data.Category.Slice.Rel.Adjunction.Dependent (SliceAdj (..))
+import Data.Category.Slice.Rel.Composite.Dependent (sliceComp)
 import Data.Category.Slice.Rel.Dependent (SHom (..))
+import Data.Category.Slice.Rel.Identity.Dependent (sliceId)
+import Data.Category.Slice.Rel.Laws.Dependent (sliceIdLeftArrow)
+import Data.Category.Slice.Rel.Nat.Composite.Dependent (natCatComp, natCatId, natCompSound, natIdSound, natTriComp, natTriId)
 import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo)
-import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatTri)
-import Data.Nat.Dependent (Nat (..))
+import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatComp (..), NatIdRel (..), NatTri)
+import Data.Nat.Dependent (LE (..), Nat (..))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
@@ -38,4 +43,7 @@ sliceRelTests =
     [ ("14c slice morphism 1 <= 2 over 3: the arrow goes from 1 to 2", arrowEnds oneTwo == (one, two))
     , ("14c slice composite of 2 <= 3 and 1 <= 2 over 3: the arrow goes from 1 to 3", arrowEnds oneThree == (one, three))
     , ("14c Sigma_f -| f* along f = (1 <= 3) at NatLECat: the adjunction evaluates", case adjOneThree of MkSliceAdj _ _ _ _ -> True)
+    , ("14c slice identity of the object 1 <= 3: the arrow goes from 1 to 1", arrowEnds (sliceId natCatId natTriId (Succ Zero) (MkNatLECat (Succ Zero) (Succ (Succ (Succ Zero))) (PreStep (LESucc LEZero)))) == (one, one))
+    , ("14c slice composite of the identity of 2 <= 3 and 1 <= 2 over 3: the arrow goes from 1 to 2", arrowEnds (sliceComp natCatComp natTriComp (sliceId natCatId natTriId (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero))))) oneTwo) == (one, two))
+    , ("14c left identity law at NatLECat on the arrow 1 <= 2: the proof evaluates", case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))) MkNatIdRel MkNatComp of MkThinEq -> True)
     ]
