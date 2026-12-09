@@ -13,6 +13,7 @@ module DepSmallTheorems (
 import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
+import DHCore.Dep.Logical.FixNat (fixNatRed, forceNat, natStepEq)
 import DHCore.Dep.Logical.Girard (girardCore)
 import DHCore.Dep.Logical.SortedComb (argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar)
 import DHCore.Dep.Logical.SortedId (headTm4, hitShiftN, lawTm4)
@@ -57,6 +58,7 @@ smallTheoremTests =
     , ("composition law of the list action for expressions and evidence (actEComp, actRArgComp)", testSubActionCompE)
     , ("helper commutations of the list action (tConApp, instTm, instTy, instCo, instRCo, lowerTy, mkRetFun)", testSubActionHelp)
     , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
+    , ("a recursor-shaped fixed point over Peano data is reducible (fixNatRed, Slice 15 D1)", testFixNat)
     ]
 
 -- | The proofs are in the types, so the test only references them.
@@ -66,6 +68,12 @@ testNontrivial = case (combNoStepRef, combKNotConvSRef) of
   where
     combNoStepRef = combNoStep
     combKNotConvSRef = combKNotConvS
+
+-- | The proofs are in the types, so the test only references them.
+testFixNat :: Bool
+testFixNat = case (natStepEq, forceNat) of
+    (_, _) -> case fixNatRed of
+        _ -> True
 
 -- | The proofs are in the types, so the test only references them.
 testFiniteModels :: Bool
