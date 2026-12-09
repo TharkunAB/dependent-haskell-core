@@ -1378,11 +1378,11 @@ check_dep_type_lambda() {
   # See Note [Type-level lambdas] in DHCore.DepImport.
   for lvl in $(ex_opts 0 2); do
     out=$(run_dep_example "$ROOT/importer/examples/DepTypeLambda.hs" "$lvl") || { echo "$out"; exit 1; }
-    for binding in boxed reflLam useEq betaApp inst captured congCap capTy betaUnder two twoPartial twoBeta constZ mkT colorBox laterBox; do
+    for binding in boxed reflLam useEq betaApp inst captured congCap capTy betaUnder two twoPartial twoBeta constZ mkT mkV mkK colorBox laterBox; do
       grep -q "^OK   $binding ::" <<<"$out" || { echo "FAIL DepTypeLambda.$binding at -O$lvl"; echo "$out"; exit 1; }
     done
-    grep -q '^27 checked, 0 failed, 0 outside the subset' <<<"$out" &&
-      grep -q '^17 changed bindings rejected, 0 accepted, 10 not changed' <<<"$out" || { echo "FAIL DepTypeLambda.hs at -O$lvl"; echo "$out"; exit 1; }
+    grep -q '^29 checked, 0 failed, 0 outside the subset' <<<"$out" &&
+      grep -q '^17 changed bindings rejected, 0 accepted, 12 not changed' <<<"$out" || { echo "FAIL DepTypeLambda.hs at -O$lvl"; echo "$out"; exit 1; }
   done
   echo "PASS DepTypeLambda.hs"
 }

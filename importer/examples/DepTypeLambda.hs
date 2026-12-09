@@ -106,6 +106,18 @@ data T = MkT (Box (\y -> plus y Z))
 mkT :: T
 mkT = MkT Box
 
+-- | A lambda in a datatype field that captures an index parameter.
+data V (n :: Nat) = MkV (Box (\y -> plus y n))
+
+mkV :: V Z
+mkV = MkV Box
+
+-- | A lambda in a datatype field that captures a type parameter.
+data K (a :: Type) = MkK (KBox a (\(y :: a) -> Z))
+
+mkK :: K Nat
+mkK = MkK KBox
+
 data Color = Red | Green
 
 fromC :: Color -> Nat -> Nat
