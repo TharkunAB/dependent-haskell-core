@@ -22,7 +22,7 @@ import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkO
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.EraseRel (peErase, relCast, relExpandR, relExpandS)
-import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eraseSoundFO, firstOrder)
+import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
@@ -316,14 +316,16 @@ testEraseSound =
     let s1 = OCon (Succ Zero) (Succ Zero)
         z1 = OCon (Succ Zero) Zero []
         box o = OCon (Succ (Succ Zero)) Zero [o]
-        steps e = case eraseObs eraseSig e of
-            Just (Just (o, ns, nr)) -> Just (Just (o, ns > 0, nr > 0))
-            Just Nothing -> Just Nothing
-            Nothing -> Nothing
-     in steps (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ)) == Just (Just (s1 [s1 [z1]], True, True))
-            && steps (eraseS (EApp (eraseLam (EVar Zero)) eraseZ)) == Just (Just (s1 [z1], True, True))
-            && steps (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) == Just (Just (box (s1 [z1]), True, True))
-            && steps (eraseLam (EVar Zero)) == Just Nothing
+        observes o e = case eraseObs eraseSig e of
+            Just (Just (o', ns, nr)) -> eqObs o o' && ns > 0 && nr > 0
+            _ -> False
+        notFirstOrder e = case eraseObs eraseSig e of
+            Just Nothing -> True
+            _ -> False
+     in observes (s1 [s1 [z1]]) (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ))
+            && observes (s1 [z1]) (eraseS (EApp (eraseLam (EVar Zero)) eraseZ))
+            && observes (box (s1 [z1])) (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ))
+            && notFirstOrder (eraseLam (EVar Zero))
 
 {- | 'psubstR' on open entries: the entry @RVar 0@ under a binder becomes
 @RVar 1@ (no capture), a variable past the end moves down by the length

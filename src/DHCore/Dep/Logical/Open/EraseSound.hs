@@ -8,6 +8,7 @@ soundness].
 -}
 module DHCore.Dep.Logical.Open.EraseSound (
     Obs (..),
+    eqObs,
     SObs (..),
     SObsList (..),
     RObs (..),
@@ -35,12 +36,13 @@ import DHCore.Dep.Logical.Open.Steps (ncsToSteps, preserveSteps)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), PosCode (..), SkelTy (..), declBases (..), declCodes (..), instOpenSkels (..), skel0 (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalWfCtx (..), logicalToHasType)
+import DHCore.Dep.Prim (eqPrimLit)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), eqNat)
 import Data.Relation.Rewriting.Dependent (starTrans)
 import Data.Void (Void, absurd)
 import GHC.List (List)
@@ -155,8 +157,10 @@ erasure fails the C1 condition at a case, or the source term and the
 runtime term give the same observation. The pipeline is fail-closed for
 each term: it applies the theorem to the output of the pass, uses the
 erased runtime term only for a positive result, and keeps the unerased
-term for C1Mismatch. A lemma that the pass never gives C1Mismatch would
-remove the check; it is a later strengthening. This is the erasure of 'J'
+term for each negative result: C1Mismatch, and (until step 13b-5b' covers
+Level 1) a 'let' whose bound term is at Level 1. A lemma that the pass
+never gives C1Mismatch would remove that check; it is a later
+strengthening. This is the erasure of 'J'
 and 'K' in graded (Graded.Erasure.Extraction, lines
 136-137), and the fork's @-ferase-total-proofs@ (Note [Erasing proven-total
 zero-payload proofs] in GHC/CoreToStg.hs). The fork also requires at least
@@ -167,9 +171,25 @@ terminates at the only constructor, and that constructor has no fields to
 observe.
 -}
 
--- | A first-order observation. See Note [Erasure soundness].
+{- | A first-order observation. See Note [Erasure soundness]. 'Obs' has no
+class instances: the derived 'Eq' and 'Show' methods are not total for the
+totality checker. 'eqObs' is the total equality.
+-}
 data Obs = OCon Nat Nat (List Obs) | OLit PrimLit
-    deriving (Eq, Show)
+
+-- | Structural equality of observations.
+eqObs :: Obs -> Obs -> Bool
+eqObs (OCon d i os) (OCon d' i' os') = eqNat d d' && eqNat i i' && eqObsList os os'
+eqObs (OLit l) (OLit l') = case eqPrimLit l l' of
+    Just _ -> True
+    Nothing -> False
+eqObs _ _ = False
+
+-- | 'eqObs' on lists.
+eqObsList :: List Obs -> List Obs -> Bool
+eqObsList [] [] = True
+eqObsList (o : os) (o' : os') = eqObs o o' && eqObsList os os'
+eqObsList _ _ = False
 
 -- | The observation of a closed source term, through cast layers. See Note [Erasure soundness].
 type SObs :: Sig -> Expr -> Obs -> Type
