@@ -81,7 +81,7 @@ import DHCore.Dep.Ends (
     pushXsOrdR (..),
  )
 import DHCore.Dep.Fresh (freshShiftedRepl)
-import DHCore.Dep.Linear.Mult hiding (lookupVal)
+import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Linear.Usage
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (

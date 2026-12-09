@@ -94,7 +94,7 @@ module DHCore.Dep.Linear.Mult (
     SemMult (..),
     SemUsage (..),
     Val (..),
-    lookupVal (..),
+    lookupMultVal (..),
     semMul (..),
     semAdd (..),
     semSup (..),
@@ -973,10 +973,10 @@ data Val
     deriving (Eq, Show)
 
 -- | Look up a multiplicity variable in an algebraic valuation.
-lookupVal :: Val -> Nat -> SemMult
-lookupVal (VConst s) _ = s
-lookupVal (VCons s _) Zero = s
-lookupVal (VCons _ vs) (Succ n) = lookupVal vs n
+lookupMultVal :: Val -> Nat -> SemMult
+lookupMultVal (VConst s) _ = s
+lookupMultVal (VCons s _) Zero = s
+lookupMultVal (VCons _ vs) (Succ n) = lookupMultVal vs n
 
 -- | Semantic multiplicity product (@max@ on @{1, ω}@).
 semMul :: SemMult -> SemMult -> SemMult
@@ -1046,7 +1046,7 @@ data SemSubUsage u v where
 evalMult :: Val -> Mult -> SemMult
 evalMult _ MOne = SOne
 evalMult _ MMany = SMany
-evalMult rho (MVar x) = lookupVal rho x
+evalMult rho (MVar x) = lookupMultVal rho x
 evalMult rho (MMul p q) = semMul (evalMult rho p) (evalMult rho q)
 
 -- | Embed a semantic multiplicity into 'SemUsage'.
@@ -1123,10 +1123,10 @@ mMulSound _ MMany MOne = Refl
 mMulSound _ MMany MMany = Refl
 mMulSound _ MMany (MVar _) = Refl
 mMulSound _ MMany (MMul _ _) = Refl
-mMulSound rho (MVar x) MOne = case lookupVal rho x of
+mMulSound rho (MVar x) MOne = case lookupMultVal rho x of
     SOne -> Refl
     SMany -> Refl
-mMulSound rho (MVar x) MMany = case lookupVal rho x of
+mMulSound rho (MVar x) MMany = case lookupMultVal rho x of
     SOne -> Refl
     SMany -> Refl
 mMulSound _ (MVar _) (MVar _) = Refl
@@ -1210,14 +1210,14 @@ uScaleSound _ MMany UZero = SSUZero
 uScaleSound rho MMany (UMult q) = case evalMult rho q of
     SOne -> SSUMany
     SMany -> SSUMany
-uScaleSound rho (MVar x) UBot = case lookupVal rho x of
+uScaleSound rho (MVar x) UBot = case lookupMultVal rho x of
     SOne -> SSUBot
     SMany -> SSUZero
-uScaleSound rho (MVar x) UZero = case lookupVal rho x of
+uScaleSound rho (MVar x) UZero = case lookupMultVal rho x of
     SOne -> SSUZero
     SMany -> SSUZero
 uScaleSound rho (MVar x) (UMult q) = case mMulSound rho (MVar x) q of
-    Refl -> case lookupVal rho x of
+    Refl -> case lookupMultVal rho x of
         SOne -> semSubUsageRefl (semMultToUsage (evalMult rho q))
         SMany -> case evalMult rho q of
             SOne -> SSUMany

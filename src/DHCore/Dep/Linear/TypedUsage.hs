@@ -63,7 +63,7 @@ import DHCore.Dep.Context (
  )
 import DHCore.Dep.Fresh (LetIndexOk (..))
 import DHCore.Dep.Linear.Bridge (subLevel (..))
-import DHCore.Dep.Linear.Mult hiding (lookupVal)
+import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (..),
     LetTermVarOk (..),

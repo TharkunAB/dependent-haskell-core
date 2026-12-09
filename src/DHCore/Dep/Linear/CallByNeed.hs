@@ -82,7 +82,7 @@ import DHCore.Dep.EraseThm.Step (
     eraseTerms (..),
     rApplyOrd (..),
  )
-import DHCore.Dep.Linear.Mult hiding (lookupVal)
+import DHCore.Dep.Linear.Mult
 import DHCore.Dep.Linear.Preserve
 import DHCore.Dep.Linear.Usage
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
