@@ -70,6 +70,10 @@ We expect these to move upstream:
     @Data.Combinator.Bracket.Dependent@: the elimination of combinators
     down to a basis (S, K), and the correctness of bracket abstraction.
     Upstream they join the @Data.Combinator@ subtree.
+  * @Data.Combinator.Iota.Dependent@ and
+    @Data.Combinator.Iota.Properties.Dependent@: Barker's Iota calculus,
+    the lowering from S, K, I and S, K, and its confluence and beta
+    lemmas. Upstream they join the @Data.Combinator@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
