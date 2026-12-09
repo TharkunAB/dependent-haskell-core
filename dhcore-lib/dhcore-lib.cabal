@@ -24,6 +24,8 @@ library
     Data.Combinator.Confluence.Dependent
     Data.Combinator.Dependent
     Data.Combinator.Elimination.Dependent
+    Data.Combinator.Iota.Dependent
+    Data.Combinator.Iota.Properties.Dependent
     Data.Combinator.Nontrivial.Dependent
     Data.Lambda.Dependent
     Data.Lambda.Substitution.Dependent
@@ -44,3 +46,4 @@ library
     base >=4.23 && <5,
     dependent-base >=0.1.4 && <0.2,
     dependent-math >=0.4.0.1 && <0.5,
+    ghc-prim >=0.14 && <1,
