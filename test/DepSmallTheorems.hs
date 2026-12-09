@@ -14,6 +14,7 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
+import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift, subOkVar)
 import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
 import DHCore.Dep.Logical.SubActionWk (actEntryShift, actTyShiftSL)
 import DHCore.Dep.Logical.Subst (closeToSubOk, logicalHasTypeSubstList)
@@ -33,6 +34,7 @@ smallTheoremTests =
     , ("a pair tau, sigma with the Girard law is inconsistent (girardCore)", testGirard)
     , ("single-insert weakening of the logical typing judgments (logicalHasTypeWk and its helpers)", testLogicalWeaken)
     , ("single-variable substitution in the logical typing judgments (logicalHasTypeSubst and its helpers)", testLogicalSubst)
+    , ("constructor commutations of the list action at a general target length, and the open variable lookup (subOkVar)", testSubActionCon)
     , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
     ]
 
@@ -75,3 +77,8 @@ compiled instances check the identity and composition laws by 'Refl'.
 testSubList :: Bool
 testSubList = case (logicalHasTypeSubstList, closeToSubOk, compSubOk, compSubLogTerms, actEntryShift, actTyShiftSL, hitWk, idSub, idSubLogTerms, wkSub, wkSubLogTerms, idZero, idOne, idFive, compInScope, compOutOfScope) of
     (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testSubActionCon :: Bool
+testSubActionCon = case (actEAtLam, actEAtCase, actTyAtPi, actEAtShift, actTyAtShift, actEntryAtShift, subOkVar) of
+    (_, _, _, _, _, _, _) -> True
