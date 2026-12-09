@@ -3043,9 +3043,17 @@ The System T bridges (Layer 1 and Layer 2) do not change.
 
 Steps. Each step ends with the full gate green and totality at 0/0/0.
 
-1. The semantic lemma alone. A closed fixed point of this shape is
-   reducible when its branches are reducible, by induction on the
-   semantic numeral. It goes in a new module and changes no judgment.
+1. The semantic lemma alone, in two versions. Each goes in a new module
+   and changes no judgment.
+   - 1a, closed (`Red0`, for `NbE.fundamental`): a closed fixed point of
+     this shape is reducible when its branches are reducible, by
+     induction on the semantic numeral. 1b adds more lambdas after the
+     recursion argument, which `plus` needs.
+   - 1c, open (`MuDataO` at any world, for `Open.fundamentalO`): the
+     same induction, with a base case for a neutral numeral (`MuNe`;
+     `case ne of ..` is neutral). The branch hypotheses have the
+     `FundRes` form, at every world and semantic substitution, with
+     `ih := fix pred`.
 2. The importer side: a total function that finds `s` for a given step
    branch, so that `s[rec pred / ih]` gives back the branch. The kernel
    rule does not trust it. The negative controls are its tests. Before
@@ -3053,9 +3061,23 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    the fixed point's binders commutes with `[rec pred / ih]` (the unrolled
    reduct needs it), and `LogicalRuntimeType` at `funTy`.
 3. The rule. In one commit, add the new constructors and their cases to
-   every module that matches on `LogicalHasType`: `Typing`, `Weaken`,
-   `SubstTyping`, `WkCommute`, `NbE`, `SystemTCompile`, `Open.FundTerm`
-   and `Open.Fundamental`. The `Open` cases come after 13b-5 lands.
+   every module that matches on `LogicalHasType`: `Typing`
+   (`logicalToHasType`), `Weaken`, `SubstTyping` (also
+   `logicalHasTypeTo1`), `WkCommute`, `NbE` (`fundamental`, `isLevelHT`,
+   `logicalRegularity0`), `SystemTCompile`, `Open.FundTerm`,
+   `Open.Fundamental`, `Open.EraseRel` (`peErase`, `peIs`) and
+   `Open.FundErase` (`fundE`).
+   - `ProofErased` gets a constructor for the fixed point,
+     `PEFix :: ProofErased sig e r -> ProofErased sig (EFix a e) (RFix r)`,
+     after `eraseTerm (EFix _ e) = RFix (eraseTerm e)`.
+   - `fundE` gives `NoResult` for the fixed point (fail-closed). A
+     binary fixed-point case is a follow-up.
+   - `SFix` unfolds without a condition, so a term with this fixed point
+     has no full normal form: the body has `fix pred` under the
+     alternative binder. Step 3 checks that no part of the kernel
+     normalizes logical terms under binders or unfolds a fixed point on
+     a neutral argument. Such a part must treat `fix f ne` as stuck, as
+     a recursor on a neutral is stuck.
 4. The retained forms and the import of `plusZ`.
    - The kernel computes binder modes itself. The fork marks the field
      at the recursive call as programmatic.
