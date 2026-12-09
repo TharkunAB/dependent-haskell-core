@@ -42,10 +42,8 @@ module DHCore.Dep.Logical.Consistency (
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Fresh (fEEMatch, fTyTArr, fTyTCon, fTyTMultMany, fTyTTm)
 import qualified DHCore.Dep.Indexed as I
-import DHCore.Dep.Logical.NbE (
-    CanonicalData (..),
-    logicalCanonicalData (..),
- )
+import DHCore.Dep.Logical.Fundamental (logicalCanonicalData (..))
+import DHCore.Dep.Logical.NbE (CanonicalData (..))
 import DHCore.Dep.Logical.Typing (
     LogicalHasType (..),
     LogicalWfSig (..),

@@ -81,11 +81,13 @@ module DHCore.Dep.Logical (
     module DHCore.Dep.Logical.Typing,
     module DHCore.Dep.Logical.Skeleton,
     module DHCore.Dep.Logical.NbE,
+    module DHCore.Dep.Logical.Fundamental,
     module DHCore.Dep.Logical.Consistency,
 ) where
 
 import DHCore.Dep.Logical.Consistency
-import DHCore.Dep.Logical.NbE
+import DHCore.Dep.Logical.Fundamental
+import DHCore.Dep.Logical.NbE hiding (skelUWithBounded)
 import DHCore.Dep.Logical.Positivity
 import DHCore.Dep.Logical.Skeleton
 import DHCore.Dep.Logical.Typing
