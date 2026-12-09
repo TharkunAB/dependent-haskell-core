@@ -110,7 +110,7 @@ act4 m c [] t = shiftTm4N m c t
 act4 m c (r : rs) t = substTm4 c (shiftReplN4 c r) (act4 m (Succ c) rs t)
 
 -- | The class of a position of the identity list.
-data Cls = CTm | CCo | CRCo
+data Cls = CTm | CCo | CRCo | CSzO | CSzS
 
 -- | The variable sorts that a class accepts.
 type Accepts :: Cls -> VarSort -> Type
@@ -119,6 +119,8 @@ data Accepts cls v where
     AccEx :: Accepts CTm VEx
     AccCo :: Accepts CCo VCo
     AccRCo :: Accepts CRCo VRCo
+    AccSzO :: Accepts CSzO VSizeOrd
+    AccSzS :: Accepts CSzS VSizeSub
 
 -- | Every occurrence of the variable @c@ has a sort that the class accepts.
 type OccTm4 :: forall {tag}. Nat -> Cls -> Tm4 tag -> Type

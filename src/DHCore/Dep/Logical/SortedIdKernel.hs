@@ -153,8 +153,8 @@ clsOf (ERet _) = CTm
 clsOf (ETypeR _) = CTm
 clsOf (ECoer _ _) = CCo
 clsOf (ECoerR _ _) = CRCo
-clsOf (ESizeOrd _) = CTm
-clsOf (ESizeSub _ _) = CTm
+clsOf (ESizeOrd _) = CSzO
+clsOf (ESizeSub _ _) = CSzS
 
 -- | The classes of the positions of a context.
 clsList :: List Entry -> List Cls
