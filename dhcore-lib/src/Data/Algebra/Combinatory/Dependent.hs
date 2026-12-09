@@ -94,6 +94,14 @@ We expect these to move upstream:
     logic (formulas, proof terms, unification, condensed detachment),
     the one-point bases, bracket abstraction for proofs, and the finite
     models. Upstream they get a @Data.Logic@ subtree.
+  * @Data.Logic.Hilbert.Certificate.Dependent@,
+    @Data.Logic.Hilbert.Certificate.Properties.Dependent@,
+    @Data.Logic.LF.Dependent@, @Data.Logic.LF.Properties.Dependent@,
+    @Data.Logic.LF.Dag.Dependent@ and
+    @Data.Logic.LF.Dag.Properties.Dependent@: the Hilbert proof
+    certificates and the logic-agnostic Edinburgh LF checker (tree and flat
+    DAG form), with their soundness proofs. Upstream they join the
+    @Data.Logic@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
