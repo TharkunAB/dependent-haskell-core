@@ -2248,7 +2248,12 @@ Rules for the whole slice:
    type as hypotheses (as `idSub` takes `IdFixes`). Steps (d) and (e)
    need the constructor commutations of the list action at a general
    target length (`DHCore.Dep.Logical.SubActionCon`; the ones through
-   helper functions are in progress).
+   helper functions are in progress). Steps (a), (b) and (c) are done
+   (`DHCore.Dep.Logical.Neutral` and the modules `Open.Steps`,
+   `Open.Relation`, `Open.Mono` and `Open.Elim`). `logicalWhnf`, the
+   forcing functions and reification take `NoCoer g` as a premise, next
+   to `IdWf`: a context that binds coercion variables is outside the
+   theorem, as in the thesis.
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
@@ -2300,14 +2305,19 @@ Rules for the whole slice:
    Status: the generic law (`DHCore.Dep.Logical.SortedId`), its
    transport to the kernel sorts (`SortedIdKernel`) and the entry level
    (`SortedIdEntry`: `IdFixes` from a sorted context, and `idSub` with
-   sortedness instead of `IdFixes`) are done. The fold "typed implies
-   sorted" remains: about 2,700 lines and 25 builds, because some rules
-   build their subject by substitution, which needs a lemma that
-   substitution keeps sortedness (`SortedSubst`). Order: the
-   combinators, then the logical fold with the kernel results as a
-   hypothesis record (`KernelSorted`), so that 13b-3 and 14e can use it
-   early, then `SortedSubst` and the kernel folds that discharge the
-   record. No existing scoping
+   sortedness instead of `IdFixes`) are done, and so are the combinators
+   of the fold, the hypothesis record `KernelSorted` and the logical
+   results (`SortedComb`, `SortedKernelSpec`, `SortedLogical`). The
+   logical judgments embed into the kernel judgments, so the logical
+   fold has no cases of its own. Typed does not imply sorted for two
+   coercion rules: `CStep` types only its reduct, and `CCall` does not
+   type its function. This is the gap of proposition regularity (C.44)
+   that 11c closes with the premises of `Co_Step` and `Co_AppRel`. Until
+   11c, the coercion folds are a hypothesis record (`CoSortedHyp`). What
+   remains: the subject-only folds for `HasKind`, `WfKind` and `HasType`
+   (about 900 lines), then the sortedness of result types, which needs a
+   lemma that substitution keeps sortedness (`SortedSubst`, about 450
+   lines). No existing scoping
    result gives sorts: `LocalScope g` uses one index space for all sorts.
    A change of the replacement type (a value for each sort at each index)
    was rejected: `RArg` is a sum that all kinds of evidence share, so a
@@ -2398,6 +2408,20 @@ Primary sources:
   the syntax is the initial model. The main theorem is about HoTT
   (intensional identity, univalence), so it does not apply to the kernel
   directly. We use its notion of a model.
+* Apol and Petrowitsch, "Elementary ∞-toposes from type theory",
+  arXiv:2512.18891: a model of HoTT with enough univalent universes
+  presents an elementary ∞-topos, through Joyal's tribes (a category
+  with a class of fibrations; for a model, the composites of context
+  projections). There is one subobject classifier for each universe; a
+  single one needs propositional resizing. Maruyama, "Homotopy Type
+  Theory and Elementary ∞-Toposes: Proof of the Internal Language
+  Conjecture", arXiv:2612.00624, proves the equivalence with universes
+  as a property of a model, where Petrowitsch takes a universe hierarchy
+  as structure; by Petrowitsch's comparison, neither theorem follows
+  from the other. None of the three is mechanized. The kernel is
+  set-level and has no function extensionality, so these results are
+  context. After 13b, the structure to compare with is the 1-categorical
+  form of a tribe (Joyal's clan; the π-clans of HoTTLean).
 * Clairambault and Dybjer, "The biequivalence of locally cartesian closed
   categories and Martin-Löf type theories" (TLCA 2011, MSCS 2014,
   arXiv:1112.3456). Democratic CwFs with Σ, Π and extensional identity
@@ -2435,6 +2459,20 @@ Rules for the whole slice:
   not required to respect `MorEq`). If it does not fit, the design note
   records a local law record instead, as `IsCombinatoryAlgebra` did in
   13c-1, and `NOTES.md` records the deviation.
+* No function extensionality and no quotient types. Neither Haskell nor
+  the fork has them, and the totality rule forbids postulates. Each
+  category in `dhcore-lib` is setoid-enriched: equality of morphisms is
+  an explicit relation (`MorEq`), and composition respects it (the law
+  `∘-resp-≈` of agda-categories; the local law record adds it, because
+  the `Category` class of dependent-math does not have it). A quotient
+  is an equivalence relation carried as data, and the exact completion
+  of assemblies (14f) is built in this way. The syntax of the kernel
+  needs neither, because substitutions are data. Lean templates that use
+  `funext` or `Quot` (EffectiveTopos, paperlib) guide the structure
+  only. Prior art: Hofmann, "Extensional concepts in intensional type
+  theory" (PhD thesis, Edinburgh, 1995); Altenkirch, "Extensional
+  equality in intensional type theory" (LICS 1999). Matti approved this
+  rule on 2026-12-09.
 
 ### Slice 14a: the local library `dhcore-lib`
 
