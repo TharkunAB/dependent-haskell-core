@@ -2996,7 +2996,11 @@ is a syntax change; it waits for a batch boundary, because it touches
 every branch.
 
 **D1: structural recursion on `Nat` in the logical fragment.** Matti
-approved D1 on 2026-12-09. The premise of funext is "`p` is logical"
+approved D1 on 2026-12-09. Prior art: rule TIND of Zombie (Casinghino,
+Sjöberg and Weirich, POPL 2014, Figure 3) types `ind f x.b` in the
+logical fragment with `f : (y : Nat) -> (S y = x) -> B`; their proofs
+are checked in Coq. GHC Core passes no such proof at the call, so D1
+uses the recursor view instead. The premise of funext is "`p` is logical"
 (R1, `LogicalHasType`). So D1 extends `LogicalHasType` itself, not a
 copy for funext. Every user of the logical fragment gets the rule:
 funext, `reflectEq`, logical arguments and the 13b proofs. `ModeOk`
@@ -3088,6 +3092,27 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    first-order data and size-change-terminating recursion. Size-change
    stays a hypothesis until the fork confirms what its `funext` checks
    of `p`.
+
+**What funext depends on, in order (2026-12-09).** Matti: no new
+slices; close out everything that funext needs, then apply funext in
+the kernel's own proofs.
+
+1. D1, steps 1 to 4 (recursion in the logical fragment).
+2. 11c, the thesis premises of the coercion rules: the semantic proof
+   reads the typing premises of each coercion.
+3. 13b-5, erasure soundness: the model needs that kernel steps and
+   parallel reduction on erasures agree on reaching a constructor.
+4. The paper model: the lemmas MA (mode agreement), (K) and L0
+   (reduction keeps logical typing).
+5. The kernel: the funext coercion form (a syntax change, at a batch
+   boundary), the overlay above `CoHas` and `HasKind`, the `NoFunExt`
+   premise on the open lemmas, and the semantic consistency proof.
+6. The importer: the fork's funext coercion in Core.
+7. The fork: the coercion constructor (built, not promoted), the
+   codomain projection at a logical arrow, and its answers on what it
+   checks of `p`.
+8. Use funext in the kernel's own proofs where they now work around it,
+   and check them by self-hosting.
 
 **D2: mobile types (evaluated strict data is logical).** Matti approved
 D2 on 2026-12-09. It follows the mobile types of Zombie (Casinghino,
