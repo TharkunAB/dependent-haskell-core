@@ -809,6 +809,8 @@ sigTests =
         (Just boolTy)
     , SigTest "KType equality sym (TyEq)" sigTypeEq symTyEqE (Just (TAll ModeP unmatchableTy KType (TAll ModeP unmatchableTy KType (TArr ModeP unmatchableTy TMultMany (tyEqTy (TVar n1) (TVar n0)) (tyEqTy (TVar n0) (TVar n1))))))
     , SigTest "KType equality cast (TyEq)" sigTypeEq castTyEqE (Just (TAll ModeP unmatchableTy KType (TAll ModeP unmatchableTy KType (TArr ModeP unmatchableTy TMultMany (tyEqTy (TVar n1) (TVar n0)) (TArr ModeP unmatchableTy TMultMany (TVar n1) (TVar n0))))))
+    , SigTest "reject TyRefl with a phantom equation slot (TyEq roles are nominal)" sigTypeEq (ECon (Succ n11) n0 [natTy, natTy] [TagCo] [] [RAPhant natTy natTy] []) Nothing
+    , SigTest "reject CoFieldR over TyBox with a phantom parameter" sigTypeEq (ECast zeroE (CoFieldR (Succ (Succ (Succ n11))) n0 [natTy] [RAPhant natTy boolTy] [zeroE] (RCoCon (Succ (Succ (Succ n11))) [RAPhant natTy boolTy]))) Nothing
     , SigTest "KType GADT match (TB Bool)" sigTypeEq useTBE (Just (TArr ModeP unmatchableTy TMultMany (tbTy boolTy) boolTy))
     , SigTest "ApartCon on impossible KType GADT (TB Nat)" sigTypeEq absurdTBE (Just (TArr ModeP unmatchableTy TMultMany (tbTy natTy) boolTy))
     , SigTest "ApartHead on arrow vs datatype (TyEq (Nat -> Nat) Bool)" sigTypeEq absurdArrConE (Just (TArr ModeP unmatchableTy TMultMany (tyEqTy (TArr ModeP unmatchableTy TMultMany natTy natTy) boolTy) boolTy))
