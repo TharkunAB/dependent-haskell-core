@@ -13,6 +13,7 @@ all small weakenings. See Note [Weakenings as one type] in
 -}
 module DepKripke (kripkeTests) where
 
+import DHCore.Dep.Logical.NbE (logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
@@ -136,8 +137,8 @@ testOpenElim = case (elimRedArr, elimRedBox, forceMuData, reify0, reify1) of
 
 -- | The proof is in the type, so the test only references it.
 testOpenRegularity :: Bool
-testOpenRegularity = case red1ToRed0 of
-    _ -> True
+testOpenRegularity = case (red1ToRed0, logicalRegularity0) of
+    (_, _) -> True
 
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
@@ -153,5 +154,5 @@ kripkeTests =
     , ("Open.Relation: the open relation, its cast closure and the InterpPos conversions", testOpenRelation)
     , ("Open.Mono: the open relation is monotone along a World", testOpenMono)
     , ("Open.Elim: cast closure, forcing, the Level-0 eliminators, reflection and reification at a context", testOpenElim)
-    , ("Open.Regularity: a Level-1 witness at a Level-0 type projects to Level 0", testOpenRegularity)
+    , ("Open.Regularity: a Level-1 witness at a Level-0 type projects to Level 0; regularity at a context", testOpenRegularity)
     ]

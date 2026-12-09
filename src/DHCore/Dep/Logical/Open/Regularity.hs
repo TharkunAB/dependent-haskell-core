@@ -15,14 +15,13 @@
 See Note [Projection to Level 0 at a context].
 -}
 module DHCore.Dep.Logical.Open.Regularity (
-    tConAppAbsurd,
     appLamRArg,
     red1ToRed0,
 ) where
 
-import DHCore.Dep.Context (tConSpineConApp, typeOfD)
+import DHCore.Dep.Context (typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), logicalKindSubst (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), logicalKindSubst (..), tConAppAbsurd (..))
 import DHCore.Dep.Logical.Open.Elim (reflect0)
 import DHCore.Dep.Logical.Open.Mono (skelWkRuntime)
 import DHCore.Dep.Logical.Open.Relation
@@ -85,21 +84,19 @@ of "DHCore.Dep.Logical.NbE" with three changes.
     substitution lemmas of "DHCore.Dep.Logical.Skeleton" show it. They need
     'NoTypeVarCtx' of the extended target, which the world gives.
 
-'tConAppAbsurd' and 'appLamRArg' are copies of the functions of
-"DHCore.Dep.Logical.NbE" that it does not export. 'appLamRArg' is stated
-at a general context. See Note [Slice 13b-3 design] in
+'appLamRArg' generalizes the function of the same name in
+"DHCore.Dep.Logical.NbE" from the empty context to a general context.
+The later trial (the closed theorems as the case of the empty context)
+can replace the function of NbE by it. The regularity lemma
+'logicalRegularity0' of NbE is already stated at a general context, so
+the open proofs import it. See Note [Slice 13b-3 design] in
 "DHCore.Dep.Logical.KripkeProbe", part 6.
 -}
 
--- | Refute a 'tConApp' equal to a type whose 'tConSpine' is 'NoConSpine'.
-tConAppAbsurd ::
-    foreach (d :: Nat) (ts :: List Ty) ->
-    tConSpine (tConApp d ts) :~: NoConSpine ->
-    a
-tConAppAbsurd d ts eq = case tConSpineConApp d ts of
-    Refl -> case eq of {}
-
--- | The argument derivation of an application of an 'ELamR', at the declared domain type.
+{- | The argument derivation of an application of an 'ELamR', at the
+declared domain type. It generalizes 'DHCore.Dep.Logical.NbE.appLamRArg'
+to a general context.
+-}
 appLamRArg ::
     foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (body :: Expr) ->
     HasType sig g (EApp (ELamR tm vis mp a body) u) res ->

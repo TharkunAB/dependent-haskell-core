@@ -512,7 +512,7 @@ The action of Slice 13b-4 replaces Section 6.
     Section 5 ('red1ToRed0' and regularity, about 300). About 800 lines.
     'red1ToRed0' is in "DHCore.Dep.Logical.Open.Regularity". The
     regularity lemma 'logicalRegularity0' of "DHCore.Dep.Logical.NbE" is
-    already stated at a general context.
+    already stated at a general context, and NbE exports it.
   * 13b-3e, 'fundamentalO' (about 2300) and 'logicalWhnf' (about 150).
     About 2450 lines.
 
@@ -526,10 +526,11 @@ extensions. With general worlds it is about 200 lines, over the limit.
 The open development is a copy of the closed one, because Slice 13b-3
 does not change "DHCore.Dep.Logical.NbE". The open modules also copy
 helpers that NbE does not export: 'algDeclVal'
-("DHCore.Dep.Logical.Open.Elim") and 'tConAppAbsurd'
-("DHCore.Dep.Logical.Open.Regularity") have no context, and
-'castConSlotsOk', 'castRConSlotsOk' (Elim) and 'appLamRArg' (Regularity)
-are stated at a general context. A trial after Slice 13b-3 gets
+("DHCore.Dep.Logical.Open.Elim") has no context, and 'castConSlotsOk' and
+'castRConSlotsOk' (Elim) are stated at a general context. 'appLamRArg'
+("DHCore.Dep.Logical.Open.Regularity") generalizes the function of NbE
+to a general context. The later trial (the closed theorems as the case
+of the empty context) can remove the copies. A trial after Slice 13b-3 gets
 the closed theorems as the instance @gt = []@: 'Ne' is empty there, so
 'Whnf' gives 'NormalizesTo'. If the closed public theorems follow, the
 trial removes Sections 2, 3, 4 and 7 of NbE (3641 lines) and the parts of
