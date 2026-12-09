@@ -377,7 +377,8 @@ eliminators of "DHCore.Dep.Logical.Open.Elim" take the identity world
 
 Part 4: the fundamental theorem.
 
-  -- 'SemHit' with the target @gt@ in place of @[]@.
+  -- 'SemHit' with the target @gt@ in place of @[]@: a 'Hit', a
+  -- 'LogicalTypeHit' and a semantic part, all at @gt@.
   data SemHitO sig rt gt k0 e0 en
 
   data SemSub sig rt gt sl g where
@@ -389,9 +390,17 @@ Part 4: the fundamental theorem.
 
   semSubToSubOk :: SemSub sig rt gt sl g -> SubOk sig gt sl g
   semSubWk ::
+      RolesSig sig rt ->
       World sig w gt' gt ->
       SemSub sig rt gt sl g -> SemSub sig rt gt' (wkSL w sl) g
-  semSubId :: World sig WkId g g -> SemSub sig rt g (idSL g) g
+  semSubId ::
+      RolesSig sig rt ->
+      World sig WkId g g -> IdFixes g -> SemSub sig rt g (idSL g) g
+
+'SemHitO', 'SemSub', 'semSubWk' and 'semSubId' are in
+"DHCore.Dep.Logical.Open.SemSub" (Note [Semantic substitutions] there).
+The semantic part of an 'ERet' or 'ETypeR' entry also holds the 'L0'
+kinding of its type at @gt@. The weakening needs it for the skeleton.
 
   fundamentalO ::
       foreach (sig :: Sig) (rt :: RoleTable) ->
@@ -405,12 +414,16 @@ Part 4: the fundamental theorem.
   logicalWhnf ::
       foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
       LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> NoCoer g ->
+      IdFixes g ->
       actEAt (lenEntries g) Zero (idSL g) e :~: e ->
       actTyAt (lenEntries g) Zero (idSL g) a :~: a ->
       LogicalHasType sig g lvl e a -> Whnf sig g e
 
 The two equations are the identity law of the action (part 5) on @e@
 and @a@. They are hypotheses, in the style of 'IdFixes' in 'idSub'.
+'logicalWhnf' also takes 'IdFixes' @g@ for 'semSubId'. Step 13b-3e
+replaces it by 'idFixes' from 'SortedCtx' when the result-type step of
+the sortedness work lands.
 Follow-up 13b-4b proves them from the sortedness of the kernel
 judgments. The Kripke fields keep the premises 'LogicalWfCtx',
 'NoTypeVarCtx' and 'NoCoer' only.
@@ -437,9 +450,10 @@ List D commutes an extension of the target with the action:
       WkExt w gt' gt ->
       wkXAt w c (actXAt (lenEntries gt) c sl x) :~: actXAt (lenEntries gt') c (wkSL w sl) x
 
-@wkSL w@ applies 'shiftSL' once for each 'WkStep' of @w@. The proof is an
-induction on 'WkExt'. 'ExtId' is 'Refl'. 'ExtStep' uses the induction
-hypothesis, then the law for one insertion at the head of the target
+@wkSL w@ weakens each replacement at cutoff 'Zero' (Note [List D] in
+"DHCore.Dep.Logical.Open.SemSub"). The proof is an induction on 'WkExt'.
+'ExtId' uses 'wkSLId'. 'ExtStep' uses the induction hypothesis and
+'wkSLStep', then the law for one insertion at the head of the target
 from "DHCore.Dep.Logical.SubActionWk":
 
   actTyShiftSL ::
@@ -448,10 +462,10 @@ from "DHCore.Dep.Logical.SubActionWk":
 
 The laws 'actKindShiftSL', 'actEShiftSL' and 'actEntryShift' are the
 same law for the other sorts. 'wkTyAt' at 'WkStep' is 'shiftTy' at the
-same cutoff, so each step uses the law one time. The Kripke fields and
-'semSubWk' need list D for four sorts: 'Expr' and 'Ty' (a binder body and
-its type), 'Kind' (the kind of 'TAll') and 'Entry' (the entries of
-'SemSub').
+same cutoff, so each step uses the law one time. The Kripke fields need
+list D for 'Expr' and 'Ty' (a binder body and its type) and 'Kind' (the
+kind of 'TAll'). List D for 'Entry' is also proved, but 'semSubWk' does
+not use it: it weakens one entry at a time with 'actEntryShift'.
 
 List D does not need an insertion at a depth @i > 0@ in the target. Only
 'WkLift' gives such an insertion, and a world has no 'WkLift'. If the
@@ -459,8 +473,8 @@ worlds are general 'WkOk' derivations, list D needs the law for an
 insertion at depth @i@. In that law the result shifts at @c + i@ and the
 replacements shift at @i@. Its nil case needs
 @shiftX (c + i) (shiftXAtN n c x) :~: shiftXAtN (Succ n) c x@ for
-@i <= n@. That form also needs actions of 'Wk' on one 'RArg' and on
-'Repl'. It is about 200 lines.
+@i <= n@. That form also needs the action of 'Wk' on 'Repl'. It is about
+200 lines.
 
 List D and the fundamental theorem need these parts of the action of
 Slice 13b-4:

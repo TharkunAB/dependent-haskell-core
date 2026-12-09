@@ -19,7 +19,7 @@ import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
-import DHCore.Dep.Logical.Open.SemSub (wkActE, wkActEntry, wkActKind, wkActTy)
+import DHCore.Dep.Logical.Open.SemSub (semSubId, semSubShift, semSubToSubOk, semSubWk, wkActE, wkActEntry, wkActKind, wkActTy)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
@@ -148,6 +148,11 @@ testOpenListD = case (wkActE, wkActTy, wkActKind, wkActEntry) of
     (_, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
+testOpenSemSub :: Bool
+testOpenSemSub = case (semSubToSubOk, semSubShift, semSubWk, semSubId) of
+    (_, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
 testSubActionAlt :: Bool
 testSubActionAlt = case (actTyAtGAltTy, actTyAtAltTy, actTyAtSubstParamsD, actArgsAtTyArgs, actTysAtRevTys, actArgsAtConsTy, actArgsAtConsCo, actTyAtFreshZero, actEAtBranchAt, sameLenActFieldPis) of
     (_, _, _, _, _, _, _, _, _, _) -> True
@@ -168,5 +173,6 @@ kripkeTests =
     , ("Open.Elim: cast closure, forcing, the Level-0 eliminators, reflection and reification at a context", testOpenElim)
     , ("Open.Regularity: a Level-1 witness at a Level-0 type projects to Level 0; regularity at a context", testOpenRegularity)
     , ("Open.SemSub: list D, an extension of the target commutes with the list action", testOpenListD)
+    , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
     , ("SubActionAlt: the list action commutes with galtTy, altTy, substParamsD, tyArgs, revTys, the heads of environments, freshness at Zero and branchAt, and keeps the field multiplicities", testSubActionAlt)
     ]
