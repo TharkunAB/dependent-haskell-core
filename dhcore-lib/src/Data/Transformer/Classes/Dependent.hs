@@ -173,7 +173,7 @@ snocApp ::
     foreach (rest :: List Nat) ->
     snoc acc x ++ rest :~: acc ++ (x : rest)
 snocApp [] _ _ = Refl
-snocApp (y : ys) x rest = consCong2 Refl (snocApp ys x rest)
+snocApp (_ : ys) x rest = consCong2 Refl (snocApp ys x rest)
 
 -- | A token at or above the number of rows has the same row as the class @V@.
 rowClamp :: foreach (te :: List (List Q)) -> foreach (t :: Nat) -> nthRow te t :~: nthRow te (minNat t (rowCount te))
