@@ -2245,12 +2245,28 @@ Rules for the whole slice:
    `logicalWhnf`. The estimate is about 6,500 lines. Matti approved the
    whole of 13b-3 on 2026-12-09, in parallel with Slice 14. Until 13b-4b
    lands, `logicalWhnf` takes the identity equations for the term and its
-   type as hypotheses (as `idSub` takes `IdFixes`). Steps (d) and (e)
-   need the constructor commutations of the list action at a general
-   target length (`DHCore.Dep.Logical.SubActionCon`; the ones through
-   helper functions are in progress). Steps (a), (b) and (c) are done
+   type as hypotheses, and `IdFixes g` (as `idSub` takes `IdFixes`).
+   Steps (d) and (e) need the constructor commutations of the list
+   action at a general target length (`DHCore.Dep.Logical.SubActionCon`
+   and `SubActionAlt`). Steps (a), (b) and (c) are done
    (`DHCore.Dep.Logical.Neutral` and the modules `Open.Steps`,
-   `Open.Relation`, `Open.Mono` and `Open.Elim`). `logicalWhnf`, the
+   `Open.Relation`, `Open.Mono` and `Open.Elim`). Step (d) is done
+   (`Open.SemSub`): list D is stated on the plain weakening `Wk`, where
+   the action of a world on a substitution is postcomposition, because a
+   function that matches on the `WkExt` witness does not reduce in a
+   type (`repros/PromotedGadtFunction.hs`). A semantic substitution
+   keeps the level-0 kinding of each `ERet` and `ETypeR` hit, because
+   the weakening of the hit needs it; the lambda rule of `LTyLamR`
+   supplies it. Step (e) goes in commits by judgment group: shared
+   lemmas, leaves, term binders, type binders, coercions, data, then
+   `fundamentalO`, `logicalWhnf` and its instance at the empty context,
+   which needs no hypotheses. The case lemmas take the induction
+   hypothesis as a function; a probe showed that the totality checker
+   accepts this shape through the alternatives and slots judgments.
+   Proofs at the empty context that only pass `[]` to general helpers
+   are generalized in place, not copied. Follow-up after (e): derive
+   the closed fundamental theorem of `NbE` from `fundamentalO` at the
+   empty context, so that one fundamental theorem remains. `logicalWhnf`, the
    forcing functions and reification take `NoCoer g` as a premise, next
    to `IdWf`: a context that binds coercion variables is outside the
    theorem, as in the thesis.
@@ -2313,11 +2329,17 @@ Rules for the whole slice:
    coercion rules: `CStep` types only its reduct, and `CCall` does not
    type its function. This is the gap of proposition regularity (C.44)
    that 11c closes with the premises of `Co_Step` and `Co_AppRel`. Until
-   11c, the coercion folds are a hypothesis record (`CoSortedHyp`). What
-   remains: the subject-only folds for `HasKind`, `WfKind` and `HasType`
-   (about 900 lines), then the sortedness of result types, which needs a
-   lemma that substitution keeps sortedness (`SortedSubst`, about 450
-   lines). No existing scoping
+   11c, the coercion folds are a hypothesis record (`SortedHyp`). The
+   subject folds and the sortedness of result types are done
+   (`SortedShift`, `SortedSubstAll`; every fold takes `SortedCtx g`), so
+   `SortedHyp` holds only the three coercion folds. A binder type is
+   sorted from cutoff 1: the sort of the bound variable comes from its
+   binder, and substitution puts a sorted replacement there. What
+   remains is 11c: first a probe that adds the two premises to the
+   checker only and measures whether every coercion of the importer and
+   the self-host satisfies them, then the constructor change. The
+   identity laws take `IdWf`; whether they need its typing or only the
+   shape of the context is open. No existing scoping
    result gives sorts: `LocalScope g` uses one index space for all sorts.
    A change of the replacement type (a value for each sort at each index)
    was rejected: `RArg` is a sum that all kinds of evidence share, so a
@@ -2640,7 +2662,10 @@ gate and totality pass.
 
 ### Side project: transformers and combinators
 
-**Status: design (Matti started it on 2026-12-09). No code yet.**
+**Status: in progress (Matti started it on 2026-12-09).** T0 and T1 are
+done. T2a is done: a one-layer model of the accepted shape decompiles to
+a vector term, and the term's denotation equals the logits for every
+input. T2b (exact match for position-only heads) is in progress.
 
 Huang, Bakalova, Bhattamishra, Merrill and Hahn, "Discovering
 Interpretable Algorithms by Decompiling Transformers to RASP" (ICML
@@ -2700,7 +2725,13 @@ Steps (each one is a decision point):
    paper's Theorem 3.2), the removal of paths that contribute exactly
    zero, and the replacement of a learned selector with a named
    primitive (for example "the previous position") when a proof shows
-   that it selects the same positions on every input.
+   that it selects the same positions on every input. T4 needs the
+   setoid laws of the rationals (`eqQ` is an equivalence; `addQ`, `mulQ`
+   and `leQ` respect it), about 25 lemmas on `Nat`, the integers and
+   `Q`, because `dependent-base` has no cancellation and no order
+   monotonicity. T2b does not need them: it states exact match as the
+   checked equality of the computed attention mask with the table, and
+   the reading "the mask is the set of maximal scores" moves to T4.
 6. T5, a proof for every input length for one task (most frequent
    token, or bounded Dyck).
 7. T6, compile untyped S/K terms. A forward pass does bounded work and
