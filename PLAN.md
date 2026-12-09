@@ -2285,13 +2285,24 @@ Rules for the whole slice:
    also fold the kernel judgments, because the logical rules carry
    `HasKind`, `HasType` and `CoHas` premises (37, 51 and 67 constructors,
    and 33 for `RCoHas`): about 3,500 to 4,500 lines and 30 or more
-   builds. Before that is scheduled, three checks on paper: whether the
-   identity-fixed fragment is closed under substitution; whether an
-   existing scoping result for the kernel judgments can be reused; and
-   whether a change of the list action (a replacement with a value for
-   each sort that can occur at an index) makes the law structural, with
-   no typing. Until 13b-4b lands, `logicalWhnf` (13b-3) and the category
-   of 14e take the identity equations as hypotheses. `LWCTerm` does not
+   builds. The chosen route is cheaper: a predicate on the syntax, over
+   `DHCore.Dep.Desc`, that says each variable occurrence has the sort of
+   its context entry, with a generic identity law for sorted syntax;
+   then one fold that shows that typed syntax is sorted, over the kernel
+   and the logical judgments, with about five lines per constructor.
+   Estimate: about 2,000 lines and 20 builds, after a one-build probe for
+   an existing extensionality lemma over `Desc`. No existing scoping
+   result gives sorts: `LocalScope g` uses one index space for all sorts.
+   A change of the replacement type (a value for each sort at each index)
+   was rejected: `RArg` is a sum that all kinds of evidence share, so a
+   variable of the wrong sort still meets a placeholder, and the change
+   would touch `Repl` in `Syntax.hs` and every generic substitution lemma.
+   The sort condition is part of Pico's single namespace. Until 13b-4b
+   lands, `logicalWhnf` (13b-3) takes the identity equations as
+   hypotheses, and the category of 14e is the sub-category with families
+   of fixed contexts, types, terms and replacements. It is closed under
+   substitution by the composition law, which needs the `Expr` and
+   `RArg` cases (the `Kind` and `Ty` cases are done). `LWCTerm` does not
    change.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
