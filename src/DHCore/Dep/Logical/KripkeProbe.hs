@@ -181,9 +181,25 @@ semantic substitution from @g@ to @gt@, as 'fundamental' in
 "DHCore.Dep.Logical.NbE" takes a 'CloseSub' from @g@ to @[]@. Thus the
 case @ETLam tm KType body@ puts a type of @gt@ for the bound variable,
 and @gt@ gets no type variable. Each Kripke field quantifies over a world
-@g'@ with @WkOk w g' gt@, @LogicalWfCtx sig g'@ and @NoTypeVarCtx g'@.
+@g'@ with @WkExt w g' gt@, @LogicalWfCtx sig g'@ and @NoTypeVarCtx g'@.
 'skelWk' needs the last premise to change @skel0 sig rt (wkTyAt w c t)@
 to @skel0 sig rt t@. The fields of the probe do not have this premise.
+
+Worlds. A world is an extension of the target: new entries at the head.
+'WkExt' is 'WkOk' without 'WkLift' (logrel-mltt's @_∷_⊆_@ with @step@
+only):
+
+  data WkExt w g' g where
+    ExtId :: WkExt WkId g g
+    ExtStep :: foreach (en :: Entry) -> WkExt w g' g -> WkExt (WkStep w) (en : g') g
+
+Extensions are sufficient. Reification stops at weak head normal form, so
+no proof weakens a target context below one of its binders. The
+composition of two extensions is an extension, and an extension is a
+'WkOk', so 'compWkOk' and the folds of "DHCore.Dep.Logical.WkTyping"
+apply. With extensions, list D needs only an insertion at the head of the
+target (part 5). The probe quantifies over 'WkOk'. The totality shape is
+the same, because the premise does not mention the predicate.
 
 Part 1: the relation.
 
@@ -216,8 +232,8 @@ has five simplifications. The relation changes them as follows.
   * Value witnesses. The witnesses keep their cast layers ('ArrVal',
     'BoxVal', 'CoArrVal' and 'CoArrRVal'). @StepsTo sig g@ and
     @NonCastSteps sig g@ replace the closed traces.
-  * Kripke fields. Each elimination field quantifies over a weakening, as
-    'RedArrK' does. These are the fields of 'RedArr', 'RedBox',
+  * Kripke fields. Each elimination field quantifies over an extension,
+    as 'RedArrK' quantifies over a weakening. These are the fields of 'RedArr', 'RedBox',
     'RedCoArr' and 'RedCoArrR', and of 'R1AllType', 'R1AllIdx', 'R1Arr',
     'R1Pi', 'R1CoArr' and 'R1CoArrR'. A field applies the weakened reduct
     @wkEAt w Zero f@. The premises of the closed fields move to the world
@@ -239,7 +255,9 @@ weakenings and does not recurse through a field.
 
 Part 2: the lemmas that replace 'KripkeLaws'.
 
-  * 'lawCompWkOk': 'compWkOk' ("DHCore.Dep.Logical.Wk").
+  * 'lawCompWkOk': 'compWkExt' (new). The composition of two extensions
+    is an extension, by induction on the first. For 'WkOk' the law is
+    'compWkOk' ("DHCore.Dep.Logical.Wk").
   * 'lawWkCompE': 'wkCompE'. The probe states the law in the opposite
     direction. A match @case wkCompE w1 w2 Zero lam of Refl@ rewrites in
     both directions, so 'sym' is not necessary.
@@ -247,8 +265,11 @@ Part 2: the lemmas that replace 'KripkeLaws'.
     'wkEAtVar', 'wkEAtApp', 'wkEAtCon', 'wkEsAtNil' and 'wkEsAtCons'
     ("DHCore.Dep.Logical.WkCommute"). These lemmas retain only the
     weakening. The caller gives the cutoff and the fields by type
-    application, for example @wkEAtApp \@Zero \@f \@u w@.
-  * 'lawStepsWk': a new fold of 'traceWk' along 'WkChain'. 'traceWk'
+    application, for example @wkEAtApp \@Zero \@f \@u w@. This erased
+    form is sufficient. In each planned use, the fields are retained
+    variables or expressions of them. The design needs no retained form.
+  * 'lawStepsWk': a new fold of 'traceWk' along 'WkChain'. An extension
+    gives a chain through 'WkOk' and 'wkOkChain'. 'traceWk'
     retains the signature, the context and the source expression. The
     fold retains them too:
 
@@ -336,7 +357,7 @@ Part 4: the fundamental theorem.
 
   semSubToSubOk :: SemSub sig rt gt sl g -> SubOk sig gt sl g
   semSubWk ::
-      WkOk w gt' gt -> NoTypeVarCtx gt' -> LogicalWfCtx sig gt' ->
+      WkExt w gt' gt -> NoTypeVarCtx gt' -> LogicalWfCtx sig gt' ->
       SemSub sig rt gt sl g -> SemSub sig rt gt' (wkSL w sl) g
   semSubId :: NoTypeVarCtx g -> LogicalWfCtx sig g -> SemSub sig rt g (idSL g) g
 
@@ -357,11 +378,11 @@ Part 4: the fundamental theorem.
 'semSubId' uses 'reflect0' and 'reflect1' for the term entries. It uses
 the lookup for the entries of index types and coercions. 'logicalWhnf'
 applies 'fundamentalO' to 'semSubId', then the identity law of the
-action, then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
+action on @e@ and @a@ (part 5), then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
 'Whnf' gives a closed value.
 
-A binder case (for example 'ELam') builds a Kripke field. For a
-weakening @w@ from @gt@ to @g'@ and an argument @u@, the field extends
+A binder case (for example 'ELam') builds a Kripke field. For an
+extension @w@ from @gt@ to @g'@ and an argument @u@, the field extends
 @semSubWk w s@ by @u@. List D (part 5) then equates the weakened body
 @wkEAt w (Succ Zero) (actEAt n (Succ Zero) sl body)@ with
 @actEAt n' (Succ Zero) (wkSL w sl) body@. Here @n@ and @n'@ are the
@@ -370,59 +391,58 @@ substitution, as in the closed proof.
 
 Part 5: list D and the action of Slice 13b-4.
 
-List D commutes a weakening of the target with the action:
+List D commutes an extension of the target with the action:
 
   wkActX ::
-      WkOk w gt' gt ->
+      WkExt w gt' gt ->
       wkXAt w c (actXAt (lenEntries gt) c sl x) :~: actXAt (lenEntries gt') c (wkSL w sl) x
 
-The Kripke fields and 'semSubWk' need it for four sorts: 'Expr' and 'Ty'
-(a binder body and its type), 'Kind' (the kind of 'TAll') and 'Entry'
-(the entries of 'SemSub'). @wkSL w@ weakens each replacement: @(k0, e0)@
-becomes @(wkRArgAt w Zero k0, wkEAt w Zero e0)@.
+@wkSL w@ applies 'shiftSL' once for each 'WkStep' of @w@. The proof is an
+induction on 'WkExt'. 'ExtId' is 'Refl'. 'ExtStep' uses the induction
+hypothesis, then the law for one insertion at the head of the target
+from "DHCore.Dep.Logical.SubActionWk":
 
-The proof is an induction on @sl@. It uses the equations that define the
-action:
+  actTyShiftSL ::
+      foreach (c :: Nat) (n :: Nat) (sl :: SubList) (x :: Ty) ->
+      actTyAt (Succ n) c (shiftSL sl) x :~: shiftTy c (actTyAt n c sl x)
 
-  actXAt n c SLNil x = shiftXAtN n c x
-  actXAt n c (SLCons k0 e0 rest) x =
-      substX c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actXAt n (Succ c) rest x)
+The laws 'actKindShiftSL', 'actEShiftSL' and 'actEntryShift' are the
+same law for the other sorts. 'wkTyAt' at 'WkStep' is 'shiftTy' at the
+same cutoff, so each step uses the law one time. The Kripke fields and
+'semSubWk' need list D for four sorts: 'Expr' and 'Ty' (a binder body and
+its type), 'Kind' (the kind of 'TAll') and 'Entry' (the entries of
+'SemSub').
 
-  * Nil: @wkXAt w c (shiftXAtN n c x) :~: shiftXAtN n' c x@. This is
-    false for a weakening @w@ and lengths @n@ and @n'@ without a relation.
-    With @WkOk w gt' gt@, @n = lenEntries gt@ and @n' = lenEntries gt'@, it
-    is true for each @x@. The proof is an induction on 'WkOk'. 'WkStep'
-    adds one shift at @c@, by definition. 'WkLift' uses 'wkShiftX' at the
-    cutoff @c@. No lemma about shifts above the scope is necessary.
-  * Cons: weakening against a substitution at an index @j@ at or below
-    the cutoff, @wkXAt w c (substX j r y) :~: substX j (wkReplAt w c r)
-    (wkXAt w (Succ c) y)@. Its proof iterates 'shiftInstX'.
-    "DHCore.Dep.Lemmas" has 'shiftInstX' for each sort except 'Entry' and
-    'Arg'. For 'Entry' it is a case split on 'shiftInstK' and
-    'shiftInstTy'. For 'Arg', "DHCore.Dep.Desc" has only
-    'shiftInstArgs4With'. Then 'wkReflect' ("DHCore.Dep.Logical.WkInst")
-    moves the weakening
-    into 'cohEvidence'. The equation @wkEAt w c (shiftEN c e0) :~: shiftEN
-    c (wkEAt w Zero e0)@ follows from 'wkShiftE' by induction on @c@.
-
-List D needs two new actions in "DHCore.Dep.Logical.Wk": 'wkRArgAt' (on
-one 'RArg') and 'wkReplAt' (on 'Repl'), with their shift laws.
+List D does not need an insertion at a depth @i > 0@ in the target. Only
+'WkLift' gives such an insertion, and a world has no 'WkLift'. If the
+worlds are general 'WkOk' derivations, list D needs the law for an
+insertion at depth @i@. In that law the result shifts at @c + i@ and the
+replacements shift at @i@. Its nil case needs
+@shiftX (c + i) (shiftXAtN n c x) :~: shiftXAtN (Succ n) c x@ for
+@i <= n@. That form also needs actions of 'Wk' on one 'RArg' and on
+'Repl'. It is about 200 lines.
 
 List D and the fundamental theorem need these parts of the action of
 Slice 13b-4:
 
-  * the action at a general target length ('actXAt', 'shiftXAtN') and
-    the equations that define it;
-  * the laws 'actXShift' and 'actXSubst' (for the instantiation in the
-    binder cases);
-  * the identity list @idSL g@ with @actXAt (lenEntries g) Zero (idSL g) x
-    :~: x@, for 'logicalWhnf';
+  * 'actXAt', 'shiftXAtN', 'actXShift' and 'actXSubst' (for the
+    instantiation in the binder cases), in "DHCore.Dep.Logical.SubAction";
+  * 'shiftSL' and the laws above, in "DHCore.Dep.Logical.SubActionWk";
+  * 'idSL', 'idK', 'idE' and the variable hits, for 'semSubId';
+  * the identity law on a typed term and its type, for 'logicalWhnf':
+    @actEAt (lenEntries g) Zero (idSL g) e :~: e@, and the same law for
+    @a@. The action of 'idSL' is the identity only on well-sorted syntax,
+    so the law needs the typing derivation. Slice 13b-4 takes the law for
+    the entries of a context as the hypothesis 'IdFixes', and follow-up
+    13b-4b proves it. 'logicalWhnf' needs the same proof for a term with a
+    'LogicalHasType' derivation;
   * the commutation of the action with each constructor of the logical
     fragment at a general target length ('closeEAtLam' and the other
     commutations of @close*At@ are the instances at length 0);
   * the variable case of the action, the open form of 'closeVar';
-  * the kernel typing along 'SubOk' ('HasType', 'HasKind', 'CoHas' and
-    'RCoHas'), the open forms of 'closeHasType' and the related lemmas.
+  * the kernel typing along 'SubOk' ('hasTypeSubstList' and the related
+    lemmas in "DHCore.Dep.Logical.SubstCompose"), the open forms of
+    'closeHasType' and the related lemmas.
 
 Part 6: expected size.
 
@@ -439,19 +459,19 @@ The action of Slice 13b-4 replaces Section 6.
     (about 1050), monotonicity (about 450), cast invariance and the
     eliminators (about 850). About 2350 lines.
   * 13b-3c, reflection and reification. About 350 lines.
-  * 13b-3d, substitutions: list D (about 200 for the four sorts above,
-    about 400 for all sorts of the action), 'SemHitO' and 'SemSub' with
-    weakening and identity (about 350), the closed parts of Section 5
-    ('red1ToRed0' and regularity, about 300). About 900 lines.
+  * 13b-3d, substitutions: 'WkExt' with its composition and its
+    conversion to 'WkOk', and list D (about 120), 'SemHitO' and 'SemSub'
+    with weakening and identity (about 350), the closed parts of
+    Section 5 ('red1ToRed0' and regularity, about 300). About 800 lines.
   * 13b-3e, 'fundamentalO' (about 2300) and 'logicalWhnf' (about 150).
     About 2450 lines.
 
-The total is about 6500 lines (5500 to 7500). Steps a to c do not need
+The total is about 6400 lines (5500 to 7500). Steps a to c do not need
 the action of Slice 13b-4. Steps d and e need it.
 
-List D is longer than the limit in PLAN.md, Slice 13b-4 (150 lines for
-the commutation of weakening with closing). Each lemma of list D is a
-short induction of one form.
+List D is within the limit in PLAN.md, Slice 13b-4 (150 lines for the
+commutation of weakening with closing), because the worlds are
+extensions. With general worlds it is about 200 lines, over the limit.
 
 The open development is a copy of the closed one, because Slice 13b-3
 does not change "DHCore.Dep.Logical.NbE". A trial after Slice 13b-3 gets
