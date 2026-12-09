@@ -1419,6 +1419,20 @@ check_dep_type_lambda_case() {
   echo "PASS DepTypeLambdaCase.hs"
 }
 
+check_dep_type_lambda_erased() {
+  local lvl out binding
+  # See Note [Type-level lambdas] in DHCore.DepImport.
+  for lvl in $(ex_opts 0 2); do
+    out=$(run_dep_example "$ROOT/importer/examples/DepTypeLambdaErased.hs" "$lvl") || { echo "$out"; exit 1; }
+    for binding in lamEqM betaM caseM twoM finCap; do
+      grep -q "^OK   $binding ::" <<<"$out" || { echo "FAIL DepTypeLambdaErased.$binding at -O$lvl"; echo "$out"; exit 1; }
+    done
+    grep -q '^12 checked, 0 failed, 0 outside the subset' <<<"$out" &&
+      grep -q '^11 changed bindings rejected, 0 accepted, 1 not changed' <<<"$out" || { echo "FAIL DepTypeLambdaErased.hs at -O$lvl"; echo "$out"; exit 1; }
+  done
+  echo "PASS DepTypeLambdaErased.hs"
+}
+
 check_ohs_decoupled() {
   local ohs_hk ohs_info ohs_trans ill_out group_out
   echo "=== decoupled .ohs export and GHC-free kernel check ==="
@@ -3006,6 +3020,7 @@ batch_add "DepUnliftedData" check_dep_unlifted
 batch_add "DepTypeLambda" check_dep_type_lambda
 batch_add "DepTypeLambdaSkip" check_dep_type_lambda_skip
 batch_add "DepTypeLambdaCase" check_dep_type_lambda_case
+batch_add "DepTypeLambdaErased" check_dep_type_lambda_erased
 batch_add "plain-demo" check_plain_demo
 batch_add "plain-outside" check_plain_outside
 batch_add "assumptions" check_assumptions
