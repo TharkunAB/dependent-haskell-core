@@ -22,13 +22,20 @@ module DHCore.Dep.Logical.Open.EraseSound (
     firstOrder,
     neValClosed,
     eraseSoundFO,
+    ObservedR (..),
+    ObservedListR (..),
+    eraseSoundB,
 ) where
 
 import DHCore.Dep.Context
 import DHCore.Dep.EraseThm (RStepsTo, RTerm (..), eraseSteps, eraseTerm (..), eraseTerms (..))
+import DHCore.Dep.EraseThm.RuntimePSubst (psubstRNil)
 import DHCore.Dep.Logical.NbE (SubList (..))
 import DHCore.Dep.Logical.Neutral (NeVal (..))
 import DHCore.Dep.Logical.Open.Canonical (neClosed)
+import DHCore.Dep.Logical.Open.EraseRel (InterpFieldsE (..), InterpPosE (..), MuDataE (..), PredEqE (..), ProofErased, RelE0, RelE0List, RelMatch (..), RelPrim (..), SrcVal (..), atRelE0List)
+import DHCore.Dep.Logical.Open.FundErase (NoResult, fundE)
+import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), RelSub (..))
 import DHCore.Dep.Logical.Open.Fundamental (fundamentalO)
 import DHCore.Dep.Logical.Open.Relation
 import DHCore.Dep.Logical.Open.SemSub (SemSub (..))
@@ -44,6 +51,7 @@ import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat)
 import Data.Relation.Rewriting.Dependent (starTrans)
+import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void, absurd)
 import GHC.List (List)
 
@@ -145,16 +153,20 @@ this kernel:
     variables do not occur at run time.
   * Here only: the result skeleton is first-order, and the level is 'L0'.
 
-Pass C1 (step 13b-5b, not in this module) also removes the scrutinee of a
+Pass C1 (step 13b-5b) also removes the scrutinee of a
 match. Its condition: the scrutinee has a 'LogicalHasType' derivation, and
 its datatype has exactly one constructor with no field slots. The relation
 'ProofErased' ("DHCore.Dep.Logical.Open.EraseRel") describes the erasure
 with this pass. It does not hold the condition: the fundamental lemma
 checks the condition at the 'LTyCase' node of the typing derivation, and a
 failed check (C1Mismatch) gives no result, before any substitution (Note
-[Erasure with proof cases]). So the theorem for 'ProofErased' says: the
-erasure fails the C1 condition at a case, or the source term and the
-runtime term give the same observation. The pipeline is fail-closed for
+[Erasure with proof cases]). So the theorem for 'ProofErased'
+('eraseSoundB') says: the erasure fails the C1 condition at a case, or the
+source term and the runtime term give the same observation. Its proof is
+the walk of 'eraseSoundFO' over the binary relation that 'fundE' gives at
+the empty substitution. The runtime reduction comes from the relation
+('MkMuDataE', 'RelPrim', 'RelMatch'), not from 'eraseSteps', because the
+runtime term is not 'eraseTerm' of the source term. The pipeline is fail-closed for
 each term: it applies the theorem to the output of the pass, uses the
 erased runtime term only for a positive result, and keeps the unerased
 term for each negative result: C1Mismatch, and (until step 13b-5b' covers
@@ -460,3 +472,99 @@ eraseSoundFO ::
     Observed sig e
 eraseSoundFO sig rt ws ls lr e a fo de =
     obsRed0 sig rt ws e fo (logicalToHasType sig de) (fundamentalO sig rt ws ls lr [] [] SLNil L0 e a (worldId LWCNil NTVNil NCNil) SSNil de)
+
+-- | The observations of a closed term and of a runtime term agree. See Note [Erasure soundness].
+type ObservedR :: Sig -> Expr -> RTerm -> Type
+data ObservedR sig e r where
+    ObservedR :: foreach (o :: Obs) -> SObs sig e o -> RObs r o -> ObservedR sig e r
+
+-- | 'ObservedR' across the fields of a constructor.
+type ObservedListR :: Sig -> List Expr -> List RTerm -> Type
+data ObservedListR sig es rs where
+    ObservedListR :: foreach (os :: List Obs) -> SObsList sig es os -> RObsList rs os -> ObservedListR sig es rs
+
+-- | Observe a closed term and a runtime term from their binary relation, as 'obsRed0'. See Note [Erasure soundness].
+obsRelE0 ::
+    forall s t r.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    foreach (e :: Expr) ->
+    FirstOrder sig rt s ->
+    HasType sig [] e t ->
+    RelE0 sig rt s e r ->
+    ObservedR sig e r
+obsRelE0 _ _ _ _ FOPrim _ rel = case rel of
+    RelPrim (Is l) _ (SVBare st) rst -> ObservedR (OLit l) (SObsLit st) (RObsLit rst)
+    RelPrim (Is l) _ (SVCast _ st) rst -> ObservedR (OLit l) (SObsCastR st (SObsLit StarRefl)) (RObsLit rst)
+obsRelE0 _ _ _ _ FOMatch _ rel = case rel of
+    RelMatch (Is m) (SVBare st) rst -> ObservedR (OCon Zero (matchFlagTag m) []) (SObsMatch st) (RObsCon rst RObsNil)
+    RelMatch (Is m) (SVCast _ st) rst -> ObservedR (OCon Zero (matchFlagTag m) []) (SObsCastR st (SObsMatch StarRefl)) (RObsCon rst RObsNil)
+obsRelE0 sig rt ws e (FOCon (Is d) fc) de rel = obsMuE sig rt ws d e fc de rel
+
+-- | Observe from the binary datatype relation, as 'obsMu'. See Note [Erasure soundness].
+obsMuE ::
+    forall ss codes t r.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    foreach (d :: Nat) (e :: Expr) ->
+    FOCons sig rt ss codes ->
+    HasType sig [] e t ->
+    MuDataE sig rt d (RelE0List sig rt ss) codes e r ->
+    ObservedR sig e r
+obsMuE sig rt ws d e fc de (MkMuDataE j ts ord xs kos es _ _ lcode cv rst _ ifields) =
+    case conReach sig ws d e j ts ord xs kos es de cv of
+        ConReach path _ dcon -> case dcon of
+            TyCon _ _ _ slotsOk -> case obsFieldsE sig rt ws d es fc ifields (foConsAt fc lcode) (slotsTypes slotsOk) of
+                ObservedListR os sobs robs -> ObservedR (OCon (Succ d) j os) (pathSObs path sobs) (RObsCon rst robs)
+
+-- | Observe each field from the binary relation, as 'obsFields'. See Note [Erasure soundness].
+obsFieldsE ::
+    forall ss codes cs rs.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    foreach (d :: Nat) (es :: List Expr) ->
+    FOCons sig rt ss codes ->
+    InterpFieldsE sig (RelE0List sig rt ss) (MuDataE sig rt d (RelE0List sig rt ss) codes) cs es rs ->
+    FOPosList sig rt ss cs ->
+    FieldTypes sig es ->
+    ObservedListR sig es rs
+obsFieldsE _ _ _ _ [] _ IFNilE _ _ = ObservedListR [] SObsNil RObsNil
+obsFieldsE sig rt ws d (e : es) fc (IFConsE ip ifs) (FOPosCons fp fps) (FTCons de dts) =
+    case obsPosE sig rt ws d e fc fp de ip of
+        ObservedR o so ro -> case obsFieldsE sig rt ws d es fc ifs fps dts of
+            ObservedListR os sos ros -> ObservedListR (o : os) (SObsCons so sos) (RObsCons ro ros)
+
+-- | Observe one field from the binary relation, as 'obsPos'. See Note [Erasure soundness].
+obsPosE ::
+    forall ss codes c t r.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    foreach (d :: Nat) (e :: Expr) ->
+    FOCons sig rt ss codes ->
+    FOPos sig rt ss c ->
+    HasType sig [] e t ->
+    InterpPosE sig (RelE0List sig rt ss) (MuDataE sig rt d (RelE0List sig rt ss) codes) c e r ->
+    ObservedR sig e r
+obsPosE sig rt ws d e fc FOPSelf de (IPSelfE md) = obsMuE sig rt ws d e fc de md
+obsPosE sig rt ws _ e _ (FOPBase l fo) de (IPBaseE _ rel) = case atRelE0List @sig @rt l of
+    PredReflE -> obsRelE0 sig rt ws e fo de rel
+
+{- | Erasure soundness for an erasure with proof cases ('ProofErased'), at
+first-order types: 'fundE' gives no result ('NoResult'), or the closed
+logical term and the runtime term give the same observation. See Note
+[Erasure soundness].
+-}
+eraseSoundB ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    LeastRoles sig rt ->
+    foreach (e :: Expr) (a :: Ty) (r :: RTerm) ->
+    FirstOrder sig rt (skel0 sig rt a) ->
+    LogicalHasType sig [] L0 e a ->
+    ProofErased sig e r ->
+    Either NoResult (ObservedR sig e r)
+eraseSoundB sig rt ws ls lr e a r fo de pe = case fundE sig rt ws ls lr [] e a r de pe of
+    Left nr -> Left nr
+    Right (FundE f) -> case psubstRNil Zero r of
+        Refl -> Right (obsRelE0 sig rt ws e fo (logicalToHasType sig de) (f SLNil [] RSubNil))

@@ -23,7 +23,7 @@ import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkO
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.EraseRel (PEList (..), ProofErased (..), peErase, relCast, relExpandR, relExpandS)
-import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundFO, firstOrder)
+import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), ObservedR (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundB, eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
@@ -44,6 +44,7 @@ import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen, skel0)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
@@ -425,6 +426,60 @@ testFundErase =
             && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (PECaseProof [TagTm] (PECon PENil) (PECon PENil)))
             && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []]) (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (EVar Zero)]) (PECaseProof [TagTm] (PECon (PECons (PECon PENil) PENil)) (PELam PEVar)))
 
+{- | Check a closed term, recognize its logical derivation, and observe it
+with 'eraseSoundB' at the erasure that the function gives. 'Nothing' if
+the check or the recognition fails; @Just Nothing@ if the type is not
+first-order; @Just (Just (Left nr))@ if 'fundE' gives no result; else the
+observation and the numbers of source and runtime steps.
+-}
+eraseObsB :: foreach (sig :: Sig) (e :: Expr) -> (forall (a :: Ty). LogicalHasType sig [] L0 e a -> ProofErased sig e r) -> Maybe (Maybe (Either NoResult (Tuple3 Obs Int Int)))
+eraseObsB sig e mkPe = case checkClosed sig e of
+    Nothing -> Nothing
+    Just (Checked ws a d) -> case checkLogicalSig sig of
+        Nothing -> Nothing
+        Just ls -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr -> case recognizeLogicalHasType0 sig e a d of
+                Nothing -> Nothing
+                Just dl -> case firstOrder sig rt eraseFuel (skel0 sig rt a) of
+                    Nothing -> Just Nothing
+                    Just fo -> case peIs e (mkPe dl) of
+                        Is r -> case eraseSoundB sig rt ws ls lr e a r fo dl (mkPe dl) of
+                            Left nr -> Just (Just (Left nr))
+                            Right (ObservedR o so ro) -> Just (Just (Right (o, sobsSteps so, robsSteps ro)))
+
+{- | 'eraseSoundB' at the ordinary erasure ('peErase') gives the
+observations of 'testEraseSound', with source and runtime steps. On
+@case MkUnit of MkUnit -> Z@, the ordinary erasure and the Pass C1 erasure
+both give @Z@. The Pass C1 erasure has no runtime step, because it removes
+the case. At the slot order @[TagTm]@ the Pass C1 erasure gives
+'C1Mismatch'. See Note [Erasure soundness] in
+"DHCore.Dep.Logical.Open.EraseSound".
+-}
+testEraseSoundB :: Bool
+testEraseSoundB =
+    let s1 = OCon (Succ Zero) (Succ Zero)
+        z1 = OCon (Succ Zero) Zero []
+        box o = OCon (Succ (Succ Zero)) Zero [o]
+        observes o x = case x of
+            Just (Just (Right (o', ns, nr))) -> eqObs o o' && ns > 0 && nr > 0
+            _ -> False
+        observesNoRuntimeStep o x = case x of
+            Just (Just (Right (o', ns, nr))) -> eqObs o o' && ns > 0 && nr == 0
+            _ -> False
+        c1 x = case x of
+            Just (Just (Left C1Mismatch)) -> True
+            _ -> False
+        notFirstOrder x = case x of
+            Just Nothing -> True
+            _ -> False
+     in observes (s1 [s1 [z1]]) (eraseObsB eraseSig (EApp (eraseLam (eraseS (EVar Zero))) (eraseS eraseZ)) peErase)
+            && observes (s1 [z1]) (eraseObsB eraseSig (eraseS (EApp (eraseLam (EVar Zero)) eraseZ)) peErase)
+            && observes (box (s1 [z1])) (eraseObsB eraseSig (eraseBox (EApp (eraseLam (eraseS (EVar Zero))) eraseZ)) peErase)
+            && notFirstOrder (eraseObsB eraseSig (eraseLam (EVar Zero)) peErase)
+            && observes z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECase (PECon PENil) (PECons (PECon PENil) PENil)))
+            && observesNoRuntimeStep z1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECaseProof [] (PECon PENil) (PECon PENil)))
+            && c1 (eraseObsB fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (\_ -> PECaseProof [TagTm] (PECon PENil) (PECon PENil)))
+
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
@@ -494,6 +549,7 @@ kripkeTests =
     , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side; eraseTerm is a ProofErased erasure (peErase)", testEraseRel)
     , ("Open.FundEraseTerm: the binary fundamental lemma for the leaves, the term, type and coercion abstractions, their eliminators and the casts", testFundEraseTerm)
     , ("Open.FundErase: the binary fundamental lemma before substitution, at the empty substitution: an ordinary erasure gives a result; a Pass C1 erasure gives a result at the right slot order and C1Mismatch at a wrong slot order or for a constructor with a field", testFundErase)
+    , ("Open.EraseSound (eraseSoundB): erasure soundness with proof cases; the ordinary erasure gives the observations of eraseSoundFO; the Pass C1 erasure of a Unit case gives the same observation with no runtime step, and C1Mismatch at a wrong slot order", testEraseSoundB)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
