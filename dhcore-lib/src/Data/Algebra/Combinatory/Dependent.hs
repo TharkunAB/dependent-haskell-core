@@ -87,6 +87,13 @@ We expect these to move upstream:
     calculus (the bit codec, the 25-bit fixed point, the optimizer) and
     the proofs that the codec round-trips and the optimizer is sound.
     Upstream they join the @Data.Lambda@ subtree.
+  * @Data.Logic.Hilbert.Dependent@, @Data.Logic.Hilbert.OnePoint.Dependent@,
+    @Data.Logic.Hilbert.Bracket.Dependent@,
+    @Data.Logic.Hilbert.Detachment.Dependent@ and
+    @Data.Logic.Hilbert.FiniteModels.Dependent@: Hilbert-style implicational
+    logic (formulas, proof terms, unification, condensed detachment),
+    the one-point bases, bracket abstraction for proofs, and the finite
+    models. Upstream they get a @Data.Logic@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
