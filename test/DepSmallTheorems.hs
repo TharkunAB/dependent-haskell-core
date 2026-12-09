@@ -14,6 +14,7 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.FixNat (fixNatRed, fixNatRedN, forceNat, natStepEq)
+import DHCore.Dep.Logical.FixNatFund (fixNatFund)
 import DHCore.Dep.Logical.FixShape (NatFixParts (..), natFixParts)
 import DHCore.Dep.Logical.Girard (girardCore)
 import DHCore.Dep.Logical.SortedComb (argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar)
@@ -78,7 +79,8 @@ testFixNat :: Bool
 testFixNat = case (natStepEq, forceNat) of
     (_, _) -> case fixNatRed of
         _ -> case fixNatRedN of
-            _ -> True
+            _ -> case fixNatFund of
+                _ -> True
 
 {- | The D1 shape recognizer (PLAN Slice 15 D1, step 2) on hand-written
 terms. Funext review 7a defines the controls. Each negative control is

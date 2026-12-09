@@ -97,11 +97,22 @@ module DHCore.Dep.Logical.FixNat (
     closeTyNComm (..),
     telLiftClose (..),
     arrsTyClose (..),
+
+    -- * Closing, skeletons and kinds for the closed fundamental theorem
+    closeTAtAppendShift (..),
+    closeTAtShiftNCancel (..),
+    closeEAtAppend (..),
+    closeTAtTCon (..),
+    skel0Arr (..),
+    skels (..),
+    skelArrsTy (..),
+    arrDomKind (..),
 ) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Insert (..), Is (..))
 import DHCore.Dep.Ends (conPushTy (..))
+import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Fresh (neqIrrefl)
 import DHCore.Dep.Lemmas (shiftInstE, shiftShiftE, shiftShiftRepl, shiftShiftTy, shiftSubstE, shiftSubstTy, substShiftE, substShiftTy, substSubstE)
@@ -149,6 +160,7 @@ import DHCore.Dep.Logical.NbE (
     closeEsAtNil (..),
     closeTAt (..),
     closeTAtArr (..),
+    closeTAtShift (..),
     liftCastNonCast (..),
     liftCastRNonCast (..),
     ncsToSteps (..),
@@ -160,15 +172,20 @@ import DHCore.Dep.Logical.NbE (
     stepsCaseScrut (..),
     stepsSingle (..),
     stepsTrans (..),
+    tConAppAbsurd (..),
     wrapCS (..),
  )
 import DHCore.Dep.Logical.Skeleton (
     PosCode (..),
     SkelTy (..),
     declCodes (..),
+    lenSig (..),
     lookupDeclAtSound (..),
+    skel0 (..),
+    skelUWithDropShift,
  )
 import DHCore.Dep.Logical.SubAction (lenSL (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalKind (..), LogicalRuntimeType (..))
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Reflect (shiftCohEvidence, shiftReflect)
 import DHCore.Dep.Sig (
@@ -1394,3 +1411,68 @@ telCoh (MkLamB _ _ _ : bs) k0 e0 =
             Refl -> case shiftReplNSucc (lamsLen Zero bs) (cohEvidence k0 e0) of
                 Refl -> case lamsLenSucc Zero bs of
                     Refl -> Refl
+
+-- | Closing with an appended list: the second list acts at the depth of the first.
+closeTAtAppend :: foreach (c :: Nat) (sl1 :: SubList) (sl2 :: SubList) (t :: Ty) -> closeTAt c (appSL sl1 sl2) t :~: closeTAt c sl1 (closeTAt (plus c (lenSL sl1)) sl2 t)
+closeTAtAppend c SLNil _ _ = case plusZero c of Refl -> Refl
+closeTAtAppend c (SLCons _ _ rest) sl2 t =
+    case closeTAtAppend (Succ c) rest sl2 t of
+        Refl -> case plusSucc c (lenSL rest) of
+            Refl -> Refl
+
+-- | Closing an expression with an appended list: the second list acts at the depth of the first.
+closeEAtAppend :: foreach (c :: Nat) (sl1 :: SubList) (sl2 :: SubList) (e :: Expr) -> closeEAt c (appSL sl1 sl2) e :~: closeEAt c sl1 (closeEAt (plus c (lenSL sl1)) sl2 e)
+closeEAtAppend c SLNil _ _ = case plusZero c of Refl -> Refl
+closeEAtAppend c (SLCons _ _ rest) sl2 e =
+    case closeEAtAppend (Succ c) rest sl2 e of
+        Refl -> case plusSucc c (lenSL rest) of
+            Refl -> Refl
+
+-- | Closing a type that is shifted past the whole closing list gives the type back.
+closeTAtShiftNCancel :: foreach (sl :: SubList) (t :: Ty) -> closeTAt Zero sl (shiftTyN (lenSL sl) t) :~: t
+closeTAtShiftNCancel SLNil _ = Refl
+closeTAtShiftNCancel (SLCons k0 e0 rest) t =
+    case closeTAtShift Zero rest (shiftTyN (lenSL rest) t) of
+        Refl -> case substShiftTy Zero (cohEvidence (shiftRArgN Zero k0) (shiftEN Zero e0)) (closeTAt Zero rest (shiftTyN (lenSL rest) t)) of
+            Refl -> case closeTAtShiftNCancel rest t of
+                Refl -> Refl
+
+{- | Closing with an appended list a type that is shifted past the first
+list: the first list cancels the shift.
+-}
+closeTAtAppendShift :: foreach (acc :: SubList) (sl :: SubList) (t :: Ty) -> closeTAt Zero (appSL acc sl) (shiftTyN (lenSL acc) t) :~: closeTAt Zero sl t
+closeTAtAppendShift acc sl t =
+    case closeTAtAppend Zero acc sl (shiftTyN (lenSL acc) t) of
+        Refl -> case closeTyNComm (lenSL acc) Zero sl t of
+            Refl -> case plusZero (lenSL acc) of
+                Refl -> closeTAtShiftNCancel acc (closeTAt Zero sl t)
+
+-- | Closing keeps a datatype without arguments.
+closeTAtTCon :: foreach (c :: Nat) (sl :: SubList) (d :: Nat) -> closeTAt c sl (TCon d) :~: TCon d
+closeTAtTCon _ SLNil _ = Refl
+closeTAtTCon c (SLCons _ _ rest) d = case closeTAtTCon (Succ c) rest d of Refl -> Refl
+
+-- | The skeleton of an arrow type.
+skel0Arr :: foreach (sig :: Sig) (rt :: RoleTable) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) -> skel0 sig rt (TArr tm mf mp a b) :~: SKArr (skel0 sig rt a) (skel0 sig rt b)
+skel0Arr sig rt _ _ _ _ b = case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy b) of
+    Refl -> Refl
+
+-- | The skeletons of the binder types of a telescope.
+skels :: Sig -> RoleTable -> List LamB -> List SkelTy
+skels _ _ [] = []
+skels sig rt (MkLamB _ _ a : bs) = skel0 sig rt a : skels sig rt bs
+
+-- | The skeleton of the arrows over a list of binder types.
+skelArrsTy :: foreach (sig :: Sig) (rt :: RoleTable) (cbs :: List LamB) (r :: Ty) -> skel0 sig rt (arrsTy cbs r) :~: skArrs (skels sig rt cbs) (skel0 sig rt r)
+skelArrsTy _ _ [] _ = Refl
+skelArrsTy sig rt (MkLamB tm mp a : cbs) r =
+    case skel0Arr sig rt tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs r) of
+        Refl -> case skelArrsTy sig rt cbs r of
+            Refl -> Refl
+
+-- | The domain of a logical arrow type has kind 'KType'.
+arrDomKind :: LogicalRuntimeType sig g L0 (TArr tm mf mp a b) -> LogicalKind sig g L0 a KType
+arrDomKind (LLiftedResult k) = case k of
+    LKArr _ _ ka _ -> ka
+    LKArrPrim _ _ ka -> ka
+    LKConApp (Is d) (Is ts) _ _ -> tConAppAbsurd d ts Refl
