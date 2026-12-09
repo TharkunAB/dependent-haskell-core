@@ -129,6 +129,8 @@ check ExistentialForeachMatchability "GHC-25897" . \
   -fno-code ExistentialForeachMatchability.hs
 check PromotedGadtFunction "GHC-05617" . \
   -fno-code PromotedGadtFunction.hs
+check ForeachBinderFamilyKind "GHC-83865" . \
+  -fno-code ForeachBinderFamilyKind.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
