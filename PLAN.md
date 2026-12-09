@@ -2216,7 +2216,10 @@ Rules for the whole slice:
    to a value or to a neutral term. First restriction: contexts without
    type variables of kind `KType` (`skel0` gives them no skeleton of their
    own). The extension (a neutral skeleton, or candidates for type
-   variables) is a follow-up.
+   variables) is a follow-up. Status: list A (the commutation of the
+   weakening action with each constructor that the logical rules use) is
+   done in `DHCore.Dep.Logical.WkCommute`. List B (`DHCore.Dep.Logical.WkInst`)
+   and the design note are next.
 4. **13b-4 Substitutions between contexts**. A judgment
    `SubOk sig d s g` (logrel-mltt `Δ ⊢ˢ σ ∷ Γ`: the head is typed under
    the whole tail), identity and composition, and the substitution
@@ -2229,7 +2232,10 @@ Rules for the whole slice:
    and about 270 constructor commutations in 13b-3), and `Entry` and
    `Arg` are not in `Desc`. Revisit it if the commutation of weakening
    with closing in 13b-3 grows well past 150 lines. Status: the
-   single-variable layer is done (`DHCore.Dep.Logical.SubstTyping`).
+   single-variable layer is done (`DHCore.Dep.Logical.SubstTyping`). The
+   list level is done: the list action (`DHCore.Dep.Logical.SubAction`),
+   `SubOk` with the list substitution theorem (`DHCore.Dep.Logical.Subst`),
+   and composition (`DHCore.Dep.Logical.SubstCompose`).
    `CloseSub` (`DHCore.Dep.Logical.NbE`) is the instance with an empty
    target context for the kernel and kind-level judgments. It is not the
    instance for `LogicalHasType`: its term replacements carry a kernel
@@ -2302,7 +2308,7 @@ could drop. The decision follows as a QUESTION.
 
 ## Slice 14: from our combinators to a topos, and the local library
 
-**Status: started on branch `team/cwf-realizability` (14a).**
+**Status: in progress on branch `team/cwf-realizability`. 14a is done.**
 
 Matti started this slice on 2026-12-09, after Slice 13c. It connects
 three parts that exist: the substitution structure of Slice 13b, the
@@ -2388,7 +2394,8 @@ dependent-math.
   what we expect to move upstream.
 * Acceptance: the fast gate passes, the totality reporter counts the
   library with 0 unknown, 0 partial and 0 assumed, and
-  `cabal build dhcore-lib` with the fork compiler passes.
+  `cabal build dhcore-lib` with the fork compiler passes. Status: done
+  (`3de7524`).
 
 ### Slice 14b: PCAs and applicative morphisms
 
