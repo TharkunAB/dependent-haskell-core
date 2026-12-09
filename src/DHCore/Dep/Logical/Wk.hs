@@ -4,8 +4,9 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Weakenings for the logical fragment (Slice 13b-1): the weakening type
-'Wk', its composition 'compWk', and its action on the syntax of
-"DHCore.Dep.Syntax".
+'Wk', its composition 'compWk', its action on the syntax of
+"DHCore.Dep.Syntax", the shift and composition laws of the action, and the
+typed weakenings 'WkOk' and 'WkChain' with their structure lemmas.
 
 See Note [Weakenings as one type].
 -}

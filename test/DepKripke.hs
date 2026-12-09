@@ -14,6 +14,7 @@ all small weakenings. See Note [Weakenings as one type] in
 module DepKripke (kripkeTests) where
 
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
+import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkTyping (logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
 import DHCore.Dep.Syntax (Ty (..))
 import Data.Nat.Dependent (Nat (..))
@@ -97,6 +98,11 @@ testWkTyping :: Bool
 testWkTyping = case (lookupWkOk, logicalKindWkOk, logicalHasTypeWkOk, logicalSlotsOkWkOk) of
     (_, _, _, _) -> True
 
+-- | The proofs are in the types, so the test only references them.
+testWkInst :: Bool
+testWkInst = case (wkInstTm, wkInstTy, wkTConApp, wkGAltTy, wkAltTy, skelWkOk) of
+    (_, _, _, _, _, _) -> True
+
 -- | The Slice 13b weakening tests.
 kripkeTests :: List (Tuple2 String Bool)
 kripkeTests =
@@ -105,4 +111,5 @@ kripkeTests =
     , ("Wk: composition law on all weakenings of depth <= 3, cutoffs 0..3", testWkCompSamples)
     , ("Wk: composition laws and typed weakenings (wkComp*, compWkOk, wkOkChain)", testWkLaws)
     , ("WkTyping: logical judgments weaken along WkOk (folds of the single-insert lemmas)", testWkTyping)
+    , ("WkInst: weakening moves into instantiation and the derived type forms; skel0 is invariant", testWkInst)
     ]
