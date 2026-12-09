@@ -668,7 +668,7 @@ depDerivCoGRefl ::
         (CoGRefl (TPro Zero Zero [] []) (CoRefl (TCon Zero)))
         (TPro Zero Zero [] [])
         (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
-depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) CRefl
+depDerivCoGRefl = CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) CRefl (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) CRefl (KCon LHere)) Refl)
 
 {- | A signature with @Nat@ (0), @Tag (n :: Nat) = MkTag Nat@ (1), and
 @TmBox (n :: Nat) = MkTmBox (Tag ((\x -> x) n))@ (2), containing a 'TTm'
@@ -962,7 +962,7 @@ depTeleInstCo =
             (KCon LHere)
             KMatchability
             ( TCVPi
-                (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
                 (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
                 (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
                 (TCVCoer CRefl CRefl TCVNil)

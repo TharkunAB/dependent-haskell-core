@@ -254,7 +254,7 @@ coSize (CInst d darg kt1 kt2) = 1 + coSize d + coSize darg + kindSize kt1 + kind
 coSize (CInstR d darg kt1 kt2) = 1 + coSize d + coSize darg + kindSize kt1 + kindSize kt2
 coSize (CCoInst d d1 d2) = 1 + coSize d + coSize d1 + coSize d2
 coSize (CGReflFun kt) = 1 + kindSize kt
-coSize (CGRefl kt d) = 1 + kindSize kt + coSize d
+coSize (CGRefl kt d kc) = 1 + kindSize kt + coSize d + kindSize kc
 coSize (CFieldR dr Refl Refl ld lc Refl sa ok Refl Refl) =
     1 + rcoSize dr + lookupAlgSize ld + lookupSize lc + slotAtSize sa + slotsOkSize ok
 coSize (CCoArrL dr) = 1 + rcoSize dr

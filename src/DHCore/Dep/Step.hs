@@ -311,7 +311,7 @@ coUnique (CInstR d1 a1 _ _) (CInstR d2 a2 _ _) = case coUnique d1 d2 of
 coUnique (CCoInst d1 _ _) (CCoInst d2 _ _) = case coUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 coUnique (CGReflFun _) (CGReflFun _) = Eq2 Refl Refl
-coUnique (CGRefl _ _) (CGRefl _ _) = Eq2 Refl Refl
+coUnique (CGRefl _ _ _) (CGRefl _ _ _) = Eq2 Refl Refl
 coUnique (CFieldR d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (CFieldR d2 e21 e22 ld2 lj2 _ _ _ i21 i22) =
     case rcoUnique d1 d2 of
         Eq2 Refl Refl -> case e11 of

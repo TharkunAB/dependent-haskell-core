@@ -98,7 +98,7 @@ endTerm ::
     End u v t ->
     Maybe (SynthKind sig g a) ->
     Maybe (HasType sig g (unreflect t) a)
-endTerm sig g (CoGRefl t1 c1) _ b (CGRefl kt1 dc1) kt RightEnd dom =
+endTerm sig g (CoGRefl t1 c1) _ b (CGRefl kt1 dc1 _) kt RightEnd dom =
     termFromKind sig g (TTm (ECast (unreflect t1) c1)) b kt
         <|> ( case coEnds sig g c1 dc1 of
                 Is2 a1 a2 ->
@@ -758,7 +758,7 @@ nominalEnd sig _ _ g (CoAllD _ _ kco cb) (CAllD skt _ _ km2 dk wk1 wk2 _ kb2 db)
         Is2 _ b2 -> Just (SynthKind KType (KAll km2 wk2 (adjustAllBodyKind sig g k1 k2 kco b2 skt wk1 dk kb2)))
 nominalEnd sig _ _ g (CoGReflFun h _) (CGReflFun (KCast _ kh _)) LeftEnd = Just (stored sig g h kh)
 nominalEnd sig _ _ g (CoGReflFun h c) (CGReflFun kt) RightEnd = Just (stored sig g (TCast h c) kt)
-nominalEnd sig _ _ g (CoGRefl t _) (CGRefl kt _) LeftEnd = Just (stored sig g t kt)
+nominalEnd sig _ _ g (CoGRefl t _) (CGRefl kt _ _) LeftEnd = Just (stored sig g t kt)
 nominalEnd sig _ _ g (CoPi tm vl _ mp a c) (CPi _ kmp ka kb _ d) LeftEnd = case coEnds sig (ERet a : g) c d of
     Is2 b _ -> Just (SynthKind KType (retainedKind sig g tm vl mp a b kmp ka kb))
 nominalEnd sig _ _ g (CoPiD tm vl _ cpi c c2) (CPiD _ dcpi kmp1 _ dc ka _ kb _ d) LeftEnd = case coEnds sig g cpi dcpi of

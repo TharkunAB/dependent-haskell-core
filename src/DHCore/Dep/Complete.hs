@@ -2195,7 +2195,7 @@ completeNDevoid sig rt g (CoCoInst co c1 c2) ws lr (DCCoInst ad _ _) (CCoInst d 
                         Refl -> case eraseInstCo b2 c2 of
                             Refl -> joinNomSubst Zero (nthU [] Zero) (eraseTy b1) (eraseTy b2) (bindJoinNom jb)
 completeNDevoid _ _ _ (CoGReflFun _ _) _ _ _ (CGReflFun _) = joinNomRefl
-completeNDevoid _ _ _ (CoGRefl t _) _ _ _ (CGRefl _ _) = case eraseUnreflect t of
+completeNDevoid _ _ _ (CoGRefl t _) _ _ _ (CGRefl _ _ _) = case eraseUnreflect t of
     Refl -> joinNomRefl
 completeNDevoid sig rt g (CoFieldR j _ xs kos es rco) ws lr (DCFieldR _ adrco) (CFieldR r eq1 eq2 ld lc slK sa slotsOk eqL eqR) =
     completeFieldNomDevoid sig rt g j xs kos es rco ws lr adrco r eq1 eq2 ld lc slK sa slotsOk eqL eqR

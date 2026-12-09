@@ -760,7 +760,7 @@ testTelescopes =
                 (KCon LHere)
                 KMatchability
                 ( TCVPi
-                    (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                    (CGRefl (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere) (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl))
                     (KPro (lookupAlgInd LHere) KArgsNil LHere FieldsOfNil KFieldsNil)
                     (KTm (TyCast (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
                     (TCVCoer CRefl CRefl TCVNil)

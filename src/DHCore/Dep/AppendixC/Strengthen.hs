@@ -1773,13 +1773,15 @@ coStrengthenShift sig c g (CoCoInst co c1 c2) ins (CCoInst d dc1 dc2) =
 coStrengthenShift sig c g (CoGReflFun h scoped) ins (CGReflFun kt) =
     case kindStrengthenShift sig c g (TCast h scoped) ins kt of
         StrengthenKind _ Refl kt0 -> StrengthenCo (Is h) (Is (TCast h scoped)) Refl Refl (CGReflFun kt0)
-coStrengthenShift sig c g (CoGRefl t co) ins (CGRefl kt d) =
+coStrengthenShift sig c g (CoGRefl t co) ins (CGRefl kt d kc) =
     case kindStrengthenShift sig c g t ins kt of
         StrengthenKind (Is (KTy a1)) Refl kt0 ->
             case coStrengthenShift sig c g co ins d of
-                StrengthenCo (Is a1') _ eq1 Refl d0 -> case shiftTyInj c a1 a1' eq1 of
+                StrengthenCo (Is a1') (Is a2'') eq1 Refl d0 -> case shiftTyInj c a1 a1' eq1 of
                     Refl -> case shiftUnreflect c t of
-                        Refl -> StrengthenCo (Is t) (Is (TTm (ECast (unreflect t) co))) Refl Refl (CGRefl kt0 d0)
+                        Refl -> case kindStrengthenShift sig c g (TTm (ECast (unreflect t) co)) ins kc of
+                            StrengthenKind (Is k2) eqk kc0 -> case shiftKindInj c (KTy a2'') k2 eqk of
+                                Refl -> StrengthenCo (Is t) (Is (TTm (ECast (unreflect t) co))) Refl Refl (CGRefl kt0 d0 kc0)
         StrengthenKind (Is KType) eq _ -> case eq of {}
         StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
         StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}

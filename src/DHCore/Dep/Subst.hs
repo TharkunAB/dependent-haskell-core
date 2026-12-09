@@ -906,9 +906,9 @@ coSubst sig c g g' k0 e0 (CoCoInst co c1 c2) sub (CCoInst d d1 d2) = case coEnds
                             (coSubst sig c g g' k0 e0 c1 sub d1)
                             (coSubst sig c g g' k0 e0 c2 sub d2)
 coSubst sig c g g' k0 e0 (CoGReflFun t co) sub (CGReflFun kt) = CGReflFun (kindSubst sig c g g' k0 e0 (TCast t co) sub kt)
-coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d) =
+coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d kc) =
     case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
-        Refl -> CGRefl (kindSubst sig c g g' k0 e0 t sub kt) (coSubst sig c g g' k0 e0 co sub d)
+        Refl -> CGRefl (kindSubst sig c g g' k0 e0 t sub kt) (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 (TTm (ECast (unreflect t) co)) sub kc)
 coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of

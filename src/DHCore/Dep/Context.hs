@@ -893,7 +893,7 @@ coEnds sig g (CoInstR co arg) (CInstR d darg _ _) = case coEnds sig g co d of
 coEnds sig g (CoCoInst co c1 c2) (CCoInst d _ _) = case coEnds sig g co d of
     Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> Is2 (instCo b1 c1) (instCo b2 c2)
 coEnds _ _ (CoGReflFun t co) (CGReflFun _) = Is2 t (TCast t co)
-coEnds _ _ (CoGRefl t co) (CGRefl _ _) = Is2 t (TTm (ECast (unreflect t) co))
+coEnds _ _ (CoGRefl t co) (CGRefl _ _ _) = Is2 t (TTm (ECast (unreflect t) co))
 coEnds sig g (CoNth _ co) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of

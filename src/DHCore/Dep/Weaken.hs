@@ -492,8 +492,8 @@ coWk sig c g (CoCoInst co c1 c2) ins (CCoInst d d1 d2) = case coEnds sig g co d 
         Refl -> case shiftInstTy Zero c LEZero (coerRepl c2) b2 of
             Refl -> CCoInst (coWk sig c g co ins d) (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoGReflFun t co) ins (CGReflFun kt) = CGReflFun (kindWk sig c g (TCast t co) ins kt)
-coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
-    Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d)
+coWk sig c g (CoGRefl t co) ins (CGRefl kt d kc) = case shiftUnreflect c t of
+    Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d) (kindWk sig c g (TTm (ECast (unreflect t) co)) ins kc)
 coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -2052,7 +2052,7 @@ snocCo r (CInst d da k1 k2) = CInst (snocCo r d) (snocCo r da) (snocKind r k1) (
 snocCo r (CInstR d da k1 k2) = CInstR (snocCo r d) (snocCo r da) (snocKind r k1) (snocKind r k2)
 snocCo r (CCoInst d d1 d2) = CCoInst (snocCo r d) (snocCo r d1) (snocCo r d2)
 snocCo r (CGReflFun kt) = CGReflFun (snocKind r kt)
-snocCo r (CGRefl kt d) = CGRefl (snocKind r kt) (snocCo r d)
+snocCo r (CGRefl kt d kc) = CGRefl (snocKind r kt) (snocCo r d) (snocKind r kc)
 snocCo r (CFieldR d eq1 eq2 ld lc sl sa ok e1 e2) = CFieldR (snocRCo r d) eq1 eq2 ld lc sl sa (snocSlotsOk r ok) e1 e2
 snocCo r (CCoArrL d) = CCoArrL (snocRCo r d)
 snocCo r (CCoArrR d) = CCoArrR (snocRCo r d)

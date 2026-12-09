@@ -914,7 +914,7 @@ pushSlotsOk sig g (SEx (KTy f) : slots) c (x : xs) kos es env1 env2 ps eok1 eok2
                                                     (EType (KTy f) : ps)
                                                     (EnvType kx sc eok1)
                                                     (EnvType kx' sc eok2)
-                                                    (CInst dc (CGRefl kx kco) kx kx')
+                                                    (CInst dc (CGRefl kx kco kx') kx kx')
                                                     wf
                                                     rest
                                                 )
@@ -1088,7 +1088,7 @@ pushSlotsOk sig g (SField mp f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2
                                                     (ERet f : ps)
                                                     (EnvRet (Is e) de scF eok1)
                                                     (EnvRet (Is e') de' scF eok2)
-                                                    (CInstR dc (CGRefl hk1 fco) hk1 hk2)
+                                                    (CInstR dc (CGRefl hk1 fco hk2) hk1 hk2)
                                                     wf
                                                     rest
                                                 )

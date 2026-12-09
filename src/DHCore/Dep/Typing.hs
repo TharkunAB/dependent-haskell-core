@@ -826,6 +826,7 @@ data CoHas sig g co t1 t2 where
     CGRefl ::
         HasKind sig g t (KTy a1) ->
         CoHas sig g co a1 a2 ->
+        HasKind sig g (TTm (ECast (unreflect t) co)) (KTy a2) ->
         CoHas sig g (CoGRefl t co) t (TTm (ECast (unreflect t) co))
     CFieldR ::
         RCoHas sig g rco u1 u2 ->

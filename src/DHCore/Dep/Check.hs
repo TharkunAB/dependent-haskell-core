@@ -485,9 +485,9 @@ nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) LeftEnd = case coEndsAr
     Is2 as _ -> callKind sig cr g wg f cs as ds LeftEnd
 nominalKind sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 _ bs -> callKind sig cr g wg f cs bs ds RightEnd
-nominalKind sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of
+nominalKind sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _ _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of
     Is k -> Just (SynthKind k kt)
-nominalKind sig cr g wg (I.CoGRefl t c) _ (CGRefl kt dc) RightEnd = coherentTerm sig cr g wg t c kt dc >>=? \(Synth a de) -> Just (SynthKind (KTy a) (KTm de Refl))
+nominalKind sig cr g wg (I.CoGRefl t c) _ (CGRefl kt dc _) RightEnd = coherentTerm sig cr g wg t c kt dc >>=? \(Synth a de) -> Just (SynthKind (KTy a) (KTm de Refl))
 nominalKind sig cr g wg co t dc side = case co of
     I.CoFieldR j _ xs kos es c -> case dc of
         CFieldR d le re ld lc sl sa ok _ _ -> knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
@@ -2128,7 +2128,7 @@ coSynthFinite sig cr g wg (I.CoGReflFun h kco) =
     kcoSynthFinite sig cr g wg kco >>=? \(KCoSynth k1 k2 d) ->
         tcastKindSynth sig cr g wg h k1 k2 d >>=? \(SynthKind _ kt) -> case kt of
             KCast{} -> Just (CoSynth (I.forgetTy h) (TCast (I.forgetTy h) (I.forgetKCo kco)) (CGReflFun kt))
-coSynthFinite sig cr g wg (I.CoGRefl t co) = synthFiniteKind sig cr g wg t >>=? \(SynthKind k kt) -> coGReflSynth (I.forgetTy t) (I.forgetCo co) k kt (coSynthFinite sig cr g wg co)
+coSynthFinite sig cr g wg (I.CoGRefl t co) = synthFiniteKind sig cr g wg t >>=? \(SynthKind k kt) -> coGReflSynth sig cr g wg t co k kt (coSynthFinite sig cr g wg co)
 coSynthFinite sig cr g wg (I.CoFieldR j k xs kos es rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> fieldRSynth sig cr j k (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) t1 t2 drco (\ss env -> checkFiniteSlots sig cr g wg ss xs kos es env)
 coSynthFinite sig cr g wg (I.CoCoArrL rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrLSynth t1 t2 drco
@@ -2560,12 +2560,14 @@ coCoInstSynth c1 c2 (TCoArr l1 r1 b1) (TCoArr l2 r2 b2) u1 v1 u2 v2 d d1 d2 =
 coCoInstSynth _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Heterogeneous nominal coherence coercion on a value-kinded type.
-coGReflSynth :: foreach (t :: Ty) (co :: Co) (k :: Kind) -> HasKind sig g t k ->
-    Maybe (CoSynth sig g co) -> Maybe (CoSynth sig g (CoGRefl t co))
-coGReflSynth t co (KTy a1) kt child =
-    child >>=? \(CoSynth u1 _ dco) -> eqTy a1 u1 >>=? \Refl ->
-        Just (CoSynth t (TTm (ECast (unreflect t) co)) (CGRefl kt dco))
-coGReflSynth _ _ _ _ _ = Nothing
+coGReflSynth :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (t :: I.Ty (LocalScope g)) (co :: I.Co (LocalScope g)) (k :: Kind) -> HasKind sig g (I.forgetTy t) k ->
+    Maybe (CoSynth sig g (I.forgetCo co)) -> Maybe (CoSynth sig g (CoGRefl (I.forgetTy t) (I.forgetCo co)))
+coGReflSynth sig cr g wg t co (KTy a1) kt child =
+    child >>=? \(CoSynth u1 u2 dco) -> eqTy a1 u1 >>=? \Refl ->
+        coherentTerm sig cr g wg t co kt dco >>=? \(Synth a2 de) -> eqTy a2 u2 >>=? \Refl ->
+            Just (CoSynth (I.forgetTy t) (TTm (ECast (unreflect (I.forgetTy t)) (I.forgetCo co))) (CGRefl kt dco (KTm de Refl)))
+coGReflSynth _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a decomposition: the arguments at a position.
 nthSynth :: foreach (k :: Nat) (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoNth k co))
@@ -3420,9 +3422,9 @@ endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) LeftEnd = case coEndsArgs s
 endTerm sig cr g wg (I.CoCall f cs) _ (CCall ds _ _) RightEnd = case coEndsArgs sig g (I.forgetCos cs) ds of
     Is2 _ as -> synthRelevant sig cr g wg f >>=? \hf ->
         callArguments sig cr g wg cs ds (I.forgetE f) hf RightEnd >>=? reflectTerm sig (applyArgs (I.forgetE f) (unreflects as))
-endTerm sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of
+endTerm sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _ _) LeftEnd = case kindOfD sig g (I.forgetTy t) kt of
     Is (KTy a) -> Just (Synth a (unreflectTyping g (I.forgetTy t) kt))
-endTerm sig cr g wg (I.CoGRefl t c) _ (CGRefl kt dc) RightEnd = coherentTerm sig cr g wg t c kt dc
+endTerm sig cr g wg (I.CoGRefl t c) _ (CGRefl kt dc _) RightEnd = coherentTerm sig cr g wg t c kt dc
 endTerm sig cr g wg co t dc side = case nominalKind sig cr g wg co t dc side of
     Just (SynthKind (KTy a) hk) -> Just (Synth a (unreflectTyping g t hk))
     _ -> Nothing
@@ -3488,9 +3490,9 @@ endTermIn sig cr g wg (I.CoTrans c _) t a (CTrans d _) kt LeftEnd =
     endTermIn sig cr g wg c t a d kt LeftEnd
 endTermIn sig cr g wg (I.CoTrans _ c) t a (CTrans _ d) kt RightEnd =
     endTermIn sig cr g wg c t a d kt RightEnd
-endTermIn sig cr g wg (I.CoGRefl t _) _ a (CGRefl _ _) _ LeftEnd =
+endTermIn sig cr g wg (I.CoGRefl t _) _ a (CGRefl _ _ _) _ LeftEnd =
     unreflectedTermIn sig cr g wg t a
-endTermIn sig cr g wg (I.CoGRefl t c) _ b (CGRefl _ dc) _ RightEnd = case coEnds sig g (I.forgetCo c) dc of
+endTermIn sig cr g wg (I.CoGRefl t c) _ b (CGRefl _ dc _) _ RightEnd = case coEnds sig g (I.forgetCo c) dc of
     Is2 a a2 ->
         eqTy a2 b >>=? \Refl ->
             unreflectedTermIn sig cr g wg t a >>=? \de ->
