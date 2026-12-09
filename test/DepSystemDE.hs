@@ -24,6 +24,7 @@ import DHCore.Dep.SystemDE (
     DCtxEntry (..),
     DCtxOk (..),
     DDefEq (..),
+    DELCon (..),
     DESteps,
     DHasType (..),
     DIsPolyBody (..),
@@ -35,7 +36,6 @@ import DHCore.Dep.SystemDE (
     DTm (..),
     DTmWrap (..),
     Delta (..),
-    LCon (..),
     LDecl (..),
     LEqConstraint (..),
     LFlag (..),
@@ -65,7 +65,7 @@ import DHCore.Dep.SystemDE (
     canonicalNatL,
     canonicalPiL,
     canonicalTreeL,
-    checkLogicalSig,
+    checkLogicalSigDE,
     checkLogicalTy,
     constL0Tm (..),
     constL0Typed,
@@ -413,22 +413,22 @@ systemDETests =
                                                                             , ("SystemDE call-by-need adequacy on copyTree sample (copyTreeNeedNorm)", checkNeedPack copyTreeNeedNorm)
                                                                             , ("SystemDE copyTreeTyped normalizes under weak norm", case logicalWeakNorm copyTreeTyped of MkDNormalizes _ _ _ -> True)
                                                                             , ("SystemDE all 9 cross-module certified Refl Variant A checker proofs", tCertifiedRefls)
-                                                                            , ("SystemDE checkLogicalSig accepts sigNatTreeListVec", checkLogicalSig sigNatTreeListVec == CheckOk)
-                                                                            , ("SystemDE checkLogicalSig accepts positive rose-tree wrapper (visited guard)", checkLogicalSig sigPositiveRose == CheckOk)
-                                                                            , ("SystemDE checkLogicalSig accepts positive FNewtype wrapper", checkLogicalSig sigPositiveNewtype == CheckOk)
-                                                                            , ("SystemDE checkLogicalSig rejects Bypass 1 (contravariant Op + Bad)", checkLogicalSig sigBypass1OpBad == CheckFail ErrNonPositiveWrapper)
-                                                                            , ("SystemDE checkLogicalSig rejects Bypass 2 (non-positive GADT theta)", checkLogicalSig sigBypass2BadTheta == CheckFail ErrNonPositiveTheta)
-                                                                            , ("SystemDE checkLogicalSig rejects Bypass 3 (impredicative GADT theta)", checkLogicalSig sigBypass3ImpredTheta == CheckFail ErrImpredicativeTheta)
-                                                                            , ("SystemDE checkLogicalSig rejects Bypass 4a (open type family in datatype)", checkLogicalSig sigBypass4BadOpenFam == CheckFail ErrOpenTypeFamily)
+                                                                            , ("SystemDE checkLogicalSig accepts sigNatTreeListVec", checkLogicalSigDE sigNatTreeListVec == CheckOk)
+                                                                            , ("SystemDE checkLogicalSig accepts positive rose-tree wrapper (visited guard)", checkLogicalSigDE sigPositiveRose == CheckOk)
+                                                                            , ("SystemDE checkLogicalSig accepts positive FNewtype wrapper", checkLogicalSigDE sigPositiveNewtype == CheckOk)
+                                                                            , ("SystemDE checkLogicalSig rejects Bypass 1 (contravariant Op + Bad)", checkLogicalSigDE sigBypass1OpBad == CheckFail ErrNonPositiveWrapper)
+                                                                            , ("SystemDE checkLogicalSig rejects Bypass 2 (non-positive GADT theta)", checkLogicalSigDE sigBypass2BadTheta == CheckFail ErrNonPositiveTheta)
+                                                                            , ("SystemDE checkLogicalSig rejects Bypass 3 (impredicative GADT theta)", checkLogicalSigDE sigBypass3ImpredTheta == CheckFail ErrImpredicativeTheta)
+                                                                            , ("SystemDE checkLogicalSig rejects Bypass 4a (open type family in datatype)", checkLogicalSigDE sigBypass4BadOpenFam == CheckFail ErrOpenTypeFamily)
                                                                             , ("SystemDE checkLogicalTy rejects Bypass 4b (standalone OpenF ())", checkLogicalTy sigOpenFOnly (LTCon n7 [LTCon n1 []]) == CheckFail ErrOpenTypeFamily)
-                                                                            , ("SystemDE checkLogicalSig rejects TRUSTED datatype", checkLogicalSig sigTrustedBypass == CheckFail ErrTrustedOrTerminating)
-                                                                            , ("SystemDE checkLogicalSig rejects TERMINATING datatype", checkLogicalSig sigTerminatingBypass == CheckFail ErrTrustedOrTerminating)
-                                                                            , ("SystemDE checkLogicalSig rejects direct negative Mu", checkLogicalSig sigDirectNegMu == CheckFail ErrNonPositiveDirect)
-                                                                            , ("SystemDE checkLogicalSig rejects double negation D = MkD ((D -> Void) -> Void)", checkLogicalSig sigDoubleNeg == CheckFail ErrNonPositiveDirect)
-                                                                            , ("SystemDE checkLogicalSig rejects two-hop contravariant wrapper", checkLogicalSig sigTwoHopNegWrapper == CheckFail ErrNonPositiveWrapper)
-                                                                            , ("SystemDE checkLogicalSig rejects impredicative GADT eqSpec", checkLogicalSig sigImpredEqSpec == CheckFail ErrImpredicativeTheta)
-                                                                            , ("SystemDE checkLogicalSig rejects recursive GADT eqSpec", checkLogicalSig sigRecEqSpec == CheckFail ErrNonPositiveTheta)
-                                                                            , ("SystemDE checkLogicalSig rejects open-family GADT eqSpec", checkLogicalSig sigOpenFamEqSpec == CheckFail ErrOpenTypeFamily)
+                                                                            , ("SystemDE checkLogicalSig rejects TRUSTED datatype", checkLogicalSigDE sigTrustedBypass == CheckFail ErrTrustedOrTerminating)
+                                                                            , ("SystemDE checkLogicalSig rejects TERMINATING datatype", checkLogicalSigDE sigTerminatingBypass == CheckFail ErrTrustedOrTerminating)
+                                                                            , ("SystemDE checkLogicalSig rejects direct negative Mu", checkLogicalSigDE sigDirectNegMu == CheckFail ErrNonPositiveDirect)
+                                                                            , ("SystemDE checkLogicalSig rejects double negation D = MkD ((D -> Void) -> Void)", checkLogicalSigDE sigDoubleNeg == CheckFail ErrNonPositiveDirect)
+                                                                            , ("SystemDE checkLogicalSig rejects two-hop contravariant wrapper", checkLogicalSigDE sigTwoHopNegWrapper == CheckFail ErrNonPositiveWrapper)
+                                                                            , ("SystemDE checkLogicalSig rejects impredicative GADT eqSpec", checkLogicalSigDE sigImpredEqSpec == CheckFail ErrImpredicativeTheta)
+                                                                            , ("SystemDE checkLogicalSig rejects recursive GADT eqSpec", checkLogicalSigDE sigRecEqSpec == CheckFail ErrNonPositiveTheta)
+                                                                            , ("SystemDE checkLogicalSig rejects open-family GADT eqSpec", checkLogicalSigDE sigOpenFamEqSpec == CheckFail ErrOpenTypeFamily)
                                                                             , ("SystemDE checkLogicalTy rejects unknown TyCon (fail-closed)", checkLogicalTy sigNatTreeListVec (LTCon n9 []) == CheckFail ErrUnknownCon)
                                                                             , ("SystemDE checkLogicalTy rejects Type0 in L0", checkLogicalTy sigNatTreeListVec LTType0 == CheckFail ErrTypeInType)
                                                                             , ("SystemDE checkLogicalTy rejects Type1 in L0", checkLogicalTy sigNatTreeListVec LTType1 == CheckFail ErrTypeInType)

@@ -33,7 +33,7 @@ module DHCore.Dep.SystemDE.Syntax (
     deltaLeTrans,
     deltaRel (..),
     deltaMode (..),
-    Level (..),
+    ULevel (..),
     LevelLe (..),
     maxLevel (..),
 
@@ -82,7 +82,7 @@ module DHCore.Dep.SystemDE.Syntax (
     DVal,
     ClosedDTm,
     ClosedVal (..),
-    lookupVal (..),
+    lookupDVal (..),
     substValAt (..),
     substValCoAt (..),
     substVal (..),
@@ -252,16 +252,16 @@ deltaMode :: Delta -> Mode
 deltaMode (MkDelta _ m) = m
 
 -- | Predicative logical universe level under Variant A ('UL0' < 'UL1').
-data Level = UL0 | UL1
+data ULevel = UL0 | UL1
     deriving (Eq, Show)
 
 -- | Ordering on predicative levels.
-data LevelLe (l1 :: Level) (l2 :: Level) where
+data LevelLe (l1 :: ULevel) (l2 :: ULevel) where
     LevelLeRefl :: LevelLe l l
     LevelLe01 :: LevelLe UL0 UL1
 
 -- | Maximum of two predicative levels.
-maxLevel :: Level -> Level -> Level
+maxLevel :: ULevel -> ULevel -> ULevel
 maxLevel UL0 l = l
 maxLevel UL1 _ = UL1
 
@@ -1174,16 +1174,16 @@ data ClosedVal (xi :: DVal) where
     ClosedValCons :: ClosedDTm a -> ClosedVal xi -> ClosedVal (a : xi)
 
 -- | Look up de Bruijn variable @x@ above binder depth @c@ in a valuation.
-lookupVal :: Nat -> DVal -> Nat -> DTm
-lookupVal Zero [] x = DVar x
-lookupVal Zero (a : _) Zero = a
-lookupVal Zero (_ : xi) (Succ x) = lookupVal Zero xi x
-lookupVal (Succ _) _ Zero = DVar Zero
-lookupVal (Succ c) xi (Succ x) = shiftDTm Zero (lookupVal c xi x)
+lookupDVal :: Nat -> DVal -> Nat -> DTm
+lookupDVal Zero [] x = DVar x
+lookupDVal Zero (a : _) Zero = a
+lookupDVal Zero (_ : xi) (Succ x) = lookupDVal Zero xi x
+lookupDVal (Succ _) _ Zero = DVar Zero
+lookupDVal (Succ c) xi (Succ x) = shiftDTm Zero (lookupDVal c xi x)
 
 -- | Apply a valuation at binder depth @c@ to a term in one traversal.
 substValAt :: Nat -> DVal -> DTm -> DTm
-substValAt c xi (DVar x) = lookupVal c xi x
+substValAt c xi (DVar x) = lookupDVal c xi x
 substValAt _ _ DType = DType
 substValAt _ _ DType0 = DType0
 substValAt _ _ DType1 = DType1
@@ -1250,7 +1250,7 @@ substClosedDTm :: foreach (c :: Nat) (s :: DTm) (t :: DTm) -> ClosedDTm t -> sub
 substClosedDTm c s t cl = case cl c of
     Refl -> substShiftDTm c s t
 
-lookupValNil :: foreach (c :: Nat) (x :: Nat) -> lookupVal c [] x :~: DVar x
+lookupValNil :: foreach (c :: Nat) (x :: Nat) -> lookupDVal c [] x :~: DVar x
 lookupValNil Zero _ = Refl
 lookupValNil (Succ _) Zero = Refl
 lookupValNil (Succ c) (Succ x) = case lookupValNil c x of Refl -> Refl
@@ -1352,13 +1352,13 @@ substValNil = substValAtNil Zero
 lookupValCons ::
     foreach (c :: Nat) (a :: DTm) (xi :: DVal) (x :: Nat) ->
     ClosedDTm a ->
-    substDTm c a (lookupVal (Succ c) xi x) :~: lookupVal c (a : xi) x
+    substDTm c a (lookupDVal (Succ c) xi x) :~: lookupDVal c (a : xi) x
 lookupValCons Zero _ _ Zero _ = Refl
-lookupValCons Zero a xi (Succ x) _ = substShiftDTm Zero a (lookupVal Zero xi x)
+lookupValCons Zero a xi (Succ x) _ = substShiftDTm Zero a (lookupDVal Zero xi x)
 lookupValCons (Succ _) _ _ Zero _ = Refl
 lookupValCons (Succ c) a xi (Succ x) clA =
     case clA Zero of
-        Refl -> case shiftSubstDTm Zero c LEZero a (lookupVal (Succ c) xi x) of
+        Refl -> case shiftSubstDTm Zero c LEZero a (lookupDVal (Succ c) xi x) of
             Refl -> case lookupValCons c a xi x clA of Refl -> Refl
 
 -- | Extending a valuation with a closed term factors through single substitution at depth @c@.
@@ -1497,11 +1497,11 @@ substValAtCons2 l r xi body clL clR =
 
 lookupValShiftAt ::
     foreach (c :: Nat) (u :: DVal) (x :: Nat) ->
-    lookupVal (Succ c) u (shiftVar c x) :~: shiftDTm c (lookupVal c u x)
+    lookupDVal (Succ c) u (shiftVar c x) :~: shiftDTm c (lookupDVal c u x)
 lookupValShiftAt Zero _ _ = Refl
 lookupValShiftAt (Succ _) _ Zero = Refl
 lookupValShiftAt (Succ c) u (Succ x) = case lookupValShiftAt c u x of
-    Refl -> case shiftShiftDTm (LEZero :: LE Zero c) (lookupVal c u x) of Refl -> Refl
+    Refl -> case shiftShiftDTm (LEZero :: LE Zero c) (lookupDVal c u x) of Refl -> Refl
 
 substValAtShift ::
     foreach (c :: Nat) (u :: DVal) (e :: DTm) ->

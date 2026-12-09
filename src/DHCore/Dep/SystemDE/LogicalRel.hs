@@ -53,13 +53,13 @@ module DHCore.Dep.SystemDE.LogicalRel (
     treeMotStepCo,
 
     -- * Logical soundness theorems
-    logicalNormalize,
+    logicalNormalizeDE,
     logicalCanonicalNat,
     logicalCanonicalTree,
     logicalCanonicalEq,
     logicalCanonicalPi,
     logicalCanonicalAllL0,
-    logicalConsistent,
+    logicalConsistentDE,
     logicalDefEqSound,
 ) where
 
@@ -194,7 +194,6 @@ import DHCore.Dep.SystemDE.Typing (
     l1TySubstTerm,
     l1TyWeaken,
     lenCtx (..),
-    maxNat (..),
     meetRelTyping,
     natStepCodInst,
     preserveABeta,
@@ -227,7 +226,7 @@ import DHCore.Dep.SystemDE.Typing (
     weakenPolyBody,
  )
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), maxNat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void, absurd)
 import GHC.List (List)
@@ -4133,10 +4132,10 @@ semDefEq g0 Refl (E_TreeIndCong d1 d2 d3 t1 _ _) vs =
 --------------------------------------------------------------------------------
 
 -- | Every closed logical term of an @L1@ type normalizes to a coercion-wrapped value.
-logicalNormalize ::
+logicalNormalizeDE ::
     DHasType [] ModeL e ty ->
     DNormalizes e
-logicalNormalize d =
+logicalNormalizeDE d =
     case termOfTyping d of
         MkDTmWrap e -> case substValAtNil Zero e of
             Refl -> case semTyping d VSNil of
@@ -4200,8 +4199,8 @@ logicalCanonicalAllL0 d =
                 SR_L1 (L1AllL0 _) (SN1Base (MkSNVoid v)) -> absurd v
 
 -- | Logical consistency: the empty type 'DVoid' is uninhabited in 'ModeL'.
-logicalConsistent :: DHasType [] ModeL e DVoid -> Void
-logicalConsistent d =
+logicalConsistentDE :: DHasType [] ModeL e DVoid -> Void
+logicalConsistentDE d =
     case termOfTyping d of
         MkDTmWrap e -> case substValAtNil Zero e of
             Refl -> case semTyping d VSNil of

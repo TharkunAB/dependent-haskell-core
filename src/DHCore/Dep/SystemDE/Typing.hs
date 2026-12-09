@@ -18,7 +18,6 @@ stratification ('DType0', 'DType1', 'DAllL0', 'DTLamL0', 'DTAppL0').
 module DHCore.Dep.SystemDE.Typing (
     -- * Promoted term/type and context helpers
     addNat (..),
-    maxNat (..),
     lenCtx (..),
     appCtx (..),
     shiftEntry (..),
@@ -270,7 +269,7 @@ import DHCore.Dep.SystemDE.Syntax (
     substValCoAtNil,
  )
 import DHCore.Type (shiftVar (..), thick (..))
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), maxNat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -308,12 +307,6 @@ only invoke a logical equality proof typed in 'g' (shifted past 'g0').
 addNat :: Nat -> Nat -> Nat
 addNat Zero n = n
 addNat (Succ m) n = Succ (addNat m n)
-
--- | Maximum of two Peano naturals.
-maxNat :: Nat -> Nat -> Nat
-maxNat Zero n = n
-maxNat (Succ m) Zero = Succ m
-maxNat (Succ m) (Succ n) = Succ (maxNat m n)
 
 -- | Length of a typing context.
 lenCtx :: DCtx -> Nat

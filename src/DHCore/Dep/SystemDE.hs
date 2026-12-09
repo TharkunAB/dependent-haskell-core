@@ -13,7 +13,7 @@ simulation, call-by-need adequacy, executable fail-closed Variant A
 counterexamples.
 
 Also certifies by cross-module type-level evaluation ('Refl') that
-'checkLogicalSig' / 'checkLogicalTy' accept the standard positive signature
+'checkLogicalSigDE' / 'checkLogicalTy' accept the standard positive signature
 and reject all four @SystemDELogicalSoundnessBypasses@ plus @TRUSTED@,
 @TERMINATING@, and direct negative recursion.
 
@@ -49,23 +49,23 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Certified proof that the standard positive signature passes.
-sigNatTreeListVecOk :: checkLogicalSig sigNatTreeListVec :~: CheckOk
+sigNatTreeListVecOk :: checkLogicalSigDE sigNatTreeListVec :~: CheckOk
 sigNatTreeListVecOk = Refl
 
 -- | Certified proof that Bypass 1 (@Op@ + @Bad@) is rejected.
-bypass1Rejected :: checkLogicalSig sigBypass1OpBad :~: CheckFail ErrNonPositiveWrapper
+bypass1Rejected :: checkLogicalSigDE sigBypass1OpBad :~: CheckFail ErrNonPositiveWrapper
 bypass1Rejected = Refl
 
 -- | Certified proof that Bypass 2 (@BadTheta@) is rejected.
-bypass2Rejected :: checkLogicalSig sigBypass2BadTheta :~: CheckFail ErrNonPositiveTheta
+bypass2Rejected :: checkLogicalSigDE sigBypass2BadTheta :~: CheckFail ErrNonPositiveTheta
 bypass2Rejected = Refl
 
 -- | Certified proof that Bypass 3 (@ImpredTheta@) is rejected.
-bypass3Rejected :: checkLogicalSig sigBypass3ImpredTheta :~: CheckFail ErrImpredicativeTheta
+bypass3Rejected :: checkLogicalSigDE sigBypass3ImpredTheta :~: CheckFail ErrImpredicativeTheta
 bypass3Rejected = Refl
 
 -- | Certified proof that Bypass 4a (@BadOpenFam@) is rejected.
-bypass4aRejected :: checkLogicalSig sigBypass4BadOpenFam :~: CheckFail ErrOpenTypeFamily
+bypass4aRejected :: checkLogicalSigDE sigBypass4BadOpenFam :~: CheckFail ErrOpenTypeFamily
 bypass4aRejected = Refl
 
 -- | Certified proof that Bypass 4b (@OpenF ()@) is rejected.
@@ -77,13 +77,13 @@ bypass4bRejected ::
 bypass4bRejected = Refl
 
 -- | Certified proof that @TRUSTED@ datatypes are rejected.
-trustedBypassRejected :: checkLogicalSig sigTrustedBypass :~: CheckFail ErrTrustedOrTerminating
+trustedBypassRejected :: checkLogicalSigDE sigTrustedBypass :~: CheckFail ErrTrustedOrTerminating
 trustedBypassRejected = Refl
 
 -- | Certified proof that @TERMINATING@ datatypes are rejected.
-terminatingBypassRejected :: checkLogicalSig sigTerminatingBypass :~: CheckFail ErrTrustedOrTerminating
+terminatingBypassRejected :: checkLogicalSigDE sigTerminatingBypass :~: CheckFail ErrTrustedOrTerminating
 terminatingBypassRejected = Refl
 
 -- | Certified proof that direct negative recursion @Mu = MkMu (Mu -> Void)@ is rejected.
-directNegRejected :: checkLogicalSig sigDirectNegMu :~: CheckFail ErrNonPositiveDirect
+directNegRejected :: checkLogicalSigDE sigDirectNegMu :~: CheckFail ErrNonPositiveDirect
 directNegRejected = Refl

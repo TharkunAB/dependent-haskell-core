@@ -66,12 +66,12 @@ module DHCore.Dep.SystemDE.Soundness (
     LFlag (..),
     LTyExpr (..),
     LEqConstraint (..),
-    LCon (..),
+    DELCon (..),
     LDecl (..),
     LSig,
     CheckError (..),
     CheckResult (..),
-    checkLogicalSig (..),
+    checkLogicalSigDE (..),
     checkLogicalTy (..),
     sigNatTreeListVec (..),
     sigBypass1OpBad (..),
@@ -152,9 +152,9 @@ import DHCore.Dep.SystemDE.LogicalRel (
     logicalCanonicalNat,
     logicalCanonicalPi,
     logicalCanonicalTree,
-    logicalConsistent,
+    logicalConsistentDE,
     logicalDefEqSound,
-    logicalNormalize,
+    logicalNormalizeDE,
     natMotStepCo,
     redToDefEq,
     termOfTyping,
@@ -258,7 +258,7 @@ modeSubsumptionClosed = subModeTyping ModeLeLP
 
 -- | Weak normalization for closed logical terms (ICFP 2023, Corollary 4.15).
 logicalWeakNorm :: DHasType [] ModeL e ty -> DNormalizes e
-logicalWeakNorm = logicalNormalize
+logicalWeakNorm = logicalNormalizeDE
 
 -- | Canonical forms for closed logical natural numbers.
 canonicalNatL :: DHasType [] ModeL e DNat -> SNatComp e
@@ -282,7 +282,7 @@ canonicalAllL0L = logicalCanonicalAllL0
 
 -- | Logical consistency: @Void@ is uninhabited in 'ModeL'.
 systemDEConsistent :: DHasType [] ModeL e DVoid -> Void
-systemDEConsistent = logicalConsistent
+systemDEConsistent = logicalConsistentDE
 
 -- | No closed logical term proves @0 ~ Succ n@ at either mode.
 noFalseEqL :: DHasType [] ModeL e (DEq m DZero (DSucc n)) -> Void
@@ -1691,7 +1691,7 @@ of its erased runtime term (via 'needCompleteDirect').
 -}
 systemDENeedNorm :: DHasType [] ModeL e ty -> DNeedNormalizes e
 systemDENeedNorm d = case termOfTyping d of
-    MkDTmWrap e -> case logicalNormalize d of
+    MkDTmWrap e -> case logicalNormalizeDE d of
         MkDNormalizes v reds cv ->
             case rSimReds d reds cv of
                 rSteps -> case coValEraseToRValue cv of
@@ -1755,13 +1755,13 @@ data LEqConstraint = MkLEqConstraint LTyExpr LTyExpr
 {- | A datatype constructor with universal count, existential count,
 equality specs, theta constraints, and field types.
 -}
-data LCon = MkLCon Nat Nat (List LEqConstraint) (List LTyExpr) (List LTyExpr)
+data DELCon = MkLCon Nat Nat (List LEqConstraint) (List LTyExpr) (List LTyExpr)
     deriving (Eq, Show)
 
 {- | A top-level datatype or type-family declaration with numeric identifier,
 flag, parameter arity, and constructors.
 -}
-data LDecl = MkLDecl Nat LFlag Nat (List LCon)
+data LDecl = MkLDecl Nat LFlag Nat (List DELCon)
     deriving (Eq, Show)
 
 -- | A closed signature of declarations.
@@ -1913,7 +1913,7 @@ argsVarNeg _ _ _ _ _ _ [] = False
 argsVarNeg sig fuel visited cid p idx (a : as) =
     argsVarNegStep (tyMentionsVar p a) sig fuel visited cid p idx a as
 
-paramOccursNegFlag :: LFlag -> LSig -> Nat -> List Nat -> Nat -> Nat -> List LCon -> Bool
+paramOccursNegFlag :: LFlag -> LSig -> Nat -> List Nat -> Nat -> Nat -> List DELCon -> Bool
 paramOccursNegFlag FNormal sig fuel visited cid p cons = consParamNeg sig fuel (cid : visited) p cons
 paramOccursNegFlag FNewtype sig fuel visited cid p cons = consParamNeg sig fuel (cid : visited) p cons
 paramOccursNegFlag FOpenFamily _ _ _ _ _ _ = True
@@ -1938,12 +1938,12 @@ paramOccursNeg _ Zero _ _ _ = True
 paramOccursNeg sig (Succ fuel) visited cid p =
     paramOccursNegVisited (elemNat cid visited) sig fuel visited cid p
 
-consParamNeg :: LSig -> Nat -> List Nat -> Nat -> List LCon -> Bool
+consParamNeg :: LSig -> Nat -> List Nat -> Nat -> List DELCon -> Bool
 consParamNeg _ _ _ _ [] = False
 consParamNeg sig fuel visited p (c : rest) =
     orBool (conParamNeg sig fuel visited p c) (consParamNeg sig fuel visited p rest)
 
-conParamNeg :: LSig -> Nat -> List Nat -> Nat -> LCon -> Bool
+conParamNeg :: LSig -> Nat -> List Nat -> Nat -> DELCon -> Bool
 conParamNeg sig fuel visited p (MkLCon _ _ eqs theta args) =
     orBool (eqsVarNeg p eqs) (orBool (tyListMentionsVar p theta) (tyListVarNeg sig fuel visited p args))
 
@@ -2087,15 +2087,15 @@ checkFieldList _ _ _ [] = CheckOk
 checkFieldList sig fuel target (t : ts) =
     andRes (checkStrictPosField sig fuel target t) (checkFieldList sig fuel target ts)
 
-checkCon :: LSig -> Nat -> Nat -> LCon -> CheckResult
+checkCon :: LSig -> Nat -> Nat -> DELCon -> CheckResult
 checkCon sig fuel target (MkLCon _ _ eqs theta args) =
     andRes (checkEqSpecs sig target eqs) (andRes (checkTheta sig target theta) (checkFieldList sig fuel target args))
 
-checkCons :: LSig -> Nat -> Nat -> List LCon -> CheckResult
+checkCons :: LSig -> Nat -> Nat -> List DELCon -> CheckResult
 checkCons _ _ _ [] = CheckOk
 checkCons sig fuel target (c : cs) = andRes (checkCon sig fuel target c) (checkCons sig fuel target cs)
 
-checkDeclFlag :: LFlag -> LSig -> Nat -> Nat -> List LCon -> CheckResult
+checkDeclFlag :: LFlag -> LSig -> Nat -> Nat -> List DELCon -> CheckResult
 checkDeclFlag FNormal sig fuel cid cons = checkCons sig fuel cid cons
 checkDeclFlag FNewtype sig fuel cid cons = checkCons sig fuel cid cons
 checkDeclFlag FOpenFamily _ _ _ _ = CheckFail ErrOpenTypeFamily
@@ -2114,14 +2114,14 @@ checkAllDecls _ _ [] = CheckOk
 checkAllDecls sig fuel (d : ds) = checkAllDeclsStep (checkDecl sig fuel d) sig fuel ds
 
 -- | Fail-closed Variant A signature checker.
-checkLogicalSig :: LSig -> CheckResult
-checkLogicalSig sig = checkAllDecls sig (Succ (Succ (sigLen sig))) sig
+checkLogicalSigDE :: LSig -> CheckResult
+checkLogicalSigDE sig = checkAllDecls sig (Succ (Succ (sigLen sig))) sig
 
 {- | Fail-closed Variant A logical type checker: checks the target type and
 every declaration in the closed signature.
 -}
 checkLogicalTy :: LSig -> LTyExpr -> CheckResult
-checkLogicalTy sig ty = andRes (checkL0TyExpr sig ty) (checkLogicalSig sig)
+checkLogicalTy sig ty = andRes (checkL0TyExpr sig ty) (checkLogicalSigDE sig)
 
 -- Numeric IDs for concrete signatures:
 -- 0 = Void, 1 = Unit, 2 = Bool, 3 = Nat, 4 = Tree, 5 = List, 6 = Vec,
