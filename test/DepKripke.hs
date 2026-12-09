@@ -19,6 +19,7 @@ import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, fundAppO, fundLamO, redAtExpandO)
+import DHCore.Dep.Logical.Open.Fundamental (fundAltsO, fundAltsRO, fundLitsO, fundSlotsO, fundamentalO)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
@@ -162,6 +163,11 @@ testOpenFundBase = case (worldHere, semSubVar, semSubExt, logicalRuntimeSubstLis
     (_, _, _, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
+testOpenFundamental :: Bool
+testOpenFundamental = case (fundamentalO, fundAltsO, fundAltsRO, fundSlotsO, fundLitsO) of
+    (_, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
 testOpenFundTerm :: Bool
 testOpenFundTerm = case (redAtExpandO, arrCodRuntime, fundLamO, fundAppO) of
     (_, _, _, _) -> True
@@ -194,6 +200,7 @@ kripkeTests =
     , ("Open.Regularity: a Level-1 witness at a Level-0 type projects to Level 0; regularity at a context", testOpenRegularity)
     , ("Open.SemSub: list D, an extension of the target commutes with the list action", testOpenListD)
     , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
+    , ("Open.Fundamental: the dispatcher of the open fundamental theorem, with the pending cases as an argument", testOpenFundamental)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam and LTyApp", testOpenFundTerm)
     , ("Open.FundLeaf: the open fundamental theorem for variables, literals, matchabilities, multiplicities, the change of level and EAbsurd", testOpenFundLeaf)
     , ("Open.FundBase: variable lookup and extension of a semantic substitution, runtime types along a list, skeletons along open coercions", testOpenFundBase)

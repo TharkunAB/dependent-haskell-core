@@ -6,7 +6,12 @@
 13b-3e). See Note [The open fundamental theorem].
 -}
 module DHCore.Dep.Logical.Open.FundBase (
+    FundRes,
     FundIH,
+    AltsIH (..),
+    AltsRIH (..),
+    SlotsIH (..),
+    LitIH (..),
     worldHere,
     SemVarRes (..),
     semSubVar,
@@ -23,7 +28,7 @@ import DHCore.Dep.Logical.SubAction (actEAt (..), actEntryAt (..), actTyAt (..))
 import DHCore.Dep.Logical.SubActionCon (actEAtShift, actEAtVarZero, actEntryAtShift, actTyAtPrim)
 import DHCore.Dep.Logical.Subst (SubOk (..), actEntryAtCons (..), actPreOff (..), ctxAppend (..))
 import DHCore.Dep.Logical.SubstCompose (actKindType, logicalKindSubstList)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalRuntimeType (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalRuntimeType (..))
 import DHCore.Dep.Logical.Wk (Wk (..), WkExt (..), wkEntryAt (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
@@ -49,6 +54,14 @@ each target and each 'SemSub' of the extended context. The recursive
 function 'fundamentalO' gives each lemma these results. Its recursive
 calls are on the premises of the derivation, so it is structural.
 
+A rule with a list judgment as a premise ('LogicalAltsOk',
+'LogicalAltsROk', 'LogicalSlotsOk' or 'LogicalLitBranches') takes the
+list judgment with the result of each term premise added ('AltsIH',
+'AltsRIH', 'SlotsIH' or 'LitIH'). A function that is mutually recursive
+with 'fundamentalO' makes this list, so the recursion stays structural.
+The results are lazy, so a lemma evaluates only the results that it
+uses.
+
 The lemmas share these parts:
 
   * 'worldHere' is the identity world at the target of a world. A Kripke
@@ -60,6 +73,10 @@ The lemmas share these parts:
   * 'logicalRuntimeSubstList' is the open form of 'closeLogicalRuntime'.
 -}
 
+-- | The result of the open fundamental theorem for @e : a@ at the target @gt@ and the list @sl@.
+type FundRes :: Sig -> RoleTable -> List Entry -> SubList -> Level -> Expr -> Ty -> Type
+type FundRes sig rt gt sl lvl e a = RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl a) gt (actEAt (lenEntries gt) Zero sl e)
+
 {- | The induction hypothesis of a premise @LogicalHasType sig g lvl e a@:
 the result at each target @gt@ and each 'SemSub' of @g@. See Note [The
 open fundamental theorem].
@@ -69,7 +86,67 @@ type FundIH sig rt g lvl e a =
     foreach (gt :: List Entry) (sl :: SubList) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
-    RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl a) gt (actEAt (lenEntries gt) Zero sl e)
+    FundRes sig rt gt sl lvl e a
+
+-- | 'LogicalAltsOk' with the result of each alternative. See Note [The open fundamental theorem].
+type AltsIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Type
+data AltsIH sig rt gt sl g q alts cs ts r where
+    AIHNil :: AltsIH sig rt gt sl g q [] [] ts r
+    AIHCons ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        LogicalHasType sig g L0 alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        FundRes sig rt gt sl L0 alt (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        AltsIH sig rt gt sl g q alts cs ts r ->
+        AltsIH sig rt gt sl g q (alt : alts) (MkCon slots : cs) ts r
+
+-- | 'LogicalAltsROk' with the result of each alternative. See Note [The open fundamental theorem].
+type AltsRIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Ty -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
+data AltsRIH sig rt gt sl g q alts cs ts i d j r where
+    ARIHNil :: AltsRIH sig rt gt sl g q [] [] ts i d j r
+    ARIHCons ::
+        FieldsOf slots mpis fs ->
+        FieldMultsOk q mpis (tyArgs (revTys ts)) pis ->
+        LogicalHasType sig g L0 alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
+        FundRes sig rt gt sl L0 alt (altTy pis fs (tyArgs (revTys ts)) i d j ts r []) ->
+        AltsRIH sig rt gt sl g q alts cs ts i d (Succ j) r ->
+        AltsRIH sig rt gt sl g q (alt : alts) (MkCon slots : cs) ts i d j r
+
+-- | 'LogicalSlotsOk' with the result of each field. See Note [The open fundamental theorem].
+type SlotsIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Arg -> Type
+data SlotsIH sig rt gt sl g slots xs kos es env where
+    SIHNil :: SlotsIH sig rt gt sl g [] [] [] [] env
+    SIHExIdx ::
+        HasKind sig g x (substParamsKindD Zero env (KTy a)) ->
+        SlotsIH sig rt gt sl g slots xs kos es (ArgTy x : env) ->
+        SlotsIH sig rt gt sl g (SEx (KTy a) : slots) (x : xs) kos es env
+    SIHEq ::
+        CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env r) ->
+        SlotsIH sig rt gt sl g slots xs kos es (ArgCo ko : env) ->
+        SlotsIH sig rt gt sl g (SEq (MkEqn l r) : slots) xs (RANom ko : kos) es env
+    SIHEqR ::
+        RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env r) ->
+        SlotsIH sig rt gt sl g slots xs kos es env ->
+        SlotsIH sig rt gt sl g (SEqR (MkEqn l r) : slots) xs (RARep ko : kos) es env
+    SIHPrim ::
+        LogicalHasType sig g L0 e (TPrim p) ->
+        FundRes sig rt gt sl L0 e (TPrim p) ->
+        SlotsIH sig rt gt sl g slots xs kos es env ->
+        SlotsIH sig rt gt sl g (SPrimField p : slots) xs kos (e : es) env
+    SIHField ::
+        LogicalHasType sig g L0 e (substParamsD Zero env f) ->
+        FundRes sig rt gt sl L0 e (substParamsD Zero env f) ->
+        SlotsIH sig rt gt sl g slots xs kos es (ArgTy (reflect e) : env) ->
+        SlotsIH sig rt gt sl g (SField mp f : slots) xs kos (e : es) env
+
+-- | 'LogicalLitBranches' with the result of each branch. See Note [The open fundamental theorem].
+type LitIH :: Sig -> RoleTable -> List Entry -> SubList -> List Entry -> Level -> List PrimLit -> List Expr -> Ty -> Type
+data LitIH sig rt gt sl g lvl ks es t where
+    LIHNil :: LitIH sig rt gt sl g lvl [] [] t
+    LIHCons ::
+        LogicalHasType sig g lvl e t ->
+        FundRes sig rt gt sl lvl e t ->
+        LitIH sig rt gt sl g lvl ks es t ->
+        LitIH sig rt gt sl g lvl (l : ks) (e : es) t
 
 -- | The identity world at the target of a world.
 worldHere :: World sig w g' g -> World sig WkId g' g'
