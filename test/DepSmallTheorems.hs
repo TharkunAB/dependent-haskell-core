@@ -15,6 +15,7 @@ import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, 
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
 import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp, actTyAtInstCo, actTyAtInstRCo, actTyAtInstTm, actTyAtInstTy, actTyAtLower, actTyAtRetFun)
+import DHCore.Dep.Logical.SortedIdKernel (fixId, idLawE, idLawK, idLawRArg, idLawTy, tgtId)
 import DHCore.Dep.Logical.SortedId (headTm4, hitShiftN, lawTm4)
 import DHCore.Dep.Logical.SubActionCompE (actEComp, actRArgComp)
 import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift, subOkVar)
@@ -39,6 +40,7 @@ smallTheoremTests =
     , ("single-variable substitution in the logical typing judgments (logicalHasTypeSubst and its helpers)", testLogicalSubst)
     , ("constructor commutations of the list action at a general target length, and the open variable lookup (subOkVar)", testSubActionCon)
     , ("generic identity law of the list action on Tm4 (lawTm4, headTm4)", testSortedId)
+    , ("identity law of the list action on kernel syntax for sorted values (idLawTy, idLawE, idLawK, idLawRArg)", testSortedIdKernel)
     , ("composition law of the list action for expressions and evidence (actEComp, actRArgComp)", testSubActionCompE)
     , ("helper commutations of the list action (tConApp, instTm, instTy, instCo, instRCo, lowerTy, mkRetFun)", testSubActionHelp)
     , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
@@ -102,3 +104,8 @@ testSubActionCompE = case (actEComp, actRArgComp) of
 testSortedId :: Bool
 testSortedId = case (lawTm4, headTm4, hitShiftN) of
     (_, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testSortedIdKernel :: Bool
+testSortedIdKernel = case (idLawTy, idLawE, idLawK, idLawRArg, fixId, tgtId) of
+    (_, _, _, _, _, _) -> True
