@@ -179,6 +179,7 @@ import DHCore.Dep.SystemDE.Typing (
     coRedsTrans,
     ctxOkMeetRel,
     ctxTyMask (..),
+    ctxTyMaskMeetRel,
     dIsTypeAtPiCod,
     defEqCtxOk,
     defEqParGrade,
@@ -1327,55 +1328,6 @@ isL1NotType0 (L1Base L0Eq) = Refl
 isL1NotType0 (L1Base (L0PiL _ _)) = Refl
 isL1NotType0 (L1Base (L0PiP _)) = Refl
 isL1NotType0 (L1AllL0 _) = Refl
-
-ctxTyMaskMeetRel :: foreach (g :: DCtx) -> ctxTyMask (meetCtxRel g) :~: ctxTyMask g
-ctxTyMaskMeetRel [] = Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DType0 : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DType : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DType1 : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DVar _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DPi _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DAbs _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DApp _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DAllL0 _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DTLamL0 _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DTAppL0 _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DEq _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DConv _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DReify _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DVoid : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DNat : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DZero : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DSucc _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DInd _ _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DTree : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) DLeaf : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DFork _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeL) (DTreeInd _ _ _ _) : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
-ctxTyMaskMeetRel (MkDCtxEntry (MkDelta _ ModeP) _ : g) =
-    case ctxTyMaskMeetRel g of Refl -> Refl
 
 valSemCtxWrap :: ValSem g xi -> DCtxWrap g
 valSemCtxWrap VSNil = MkDCtxWrap []

@@ -18,6 +18,7 @@ stratification ('DType0', 'DType1', 'DAllL0', 'DTLamL0', 'DTAppL0').
 module DHCore.Dep.SystemDE.Typing (
     -- * Promoted term/type and context helpers
     addNat (..),
+    ctxTyMaskMeetRel,
     DTmWrap (..),
     lenCtx (..),
     appCtx (..),
