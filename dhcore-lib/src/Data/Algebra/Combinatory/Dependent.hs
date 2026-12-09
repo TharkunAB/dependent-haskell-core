@@ -53,6 +53,10 @@ We expect these to move upstream:
   * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b): applicative
     morphisms, their preorder, adjunctions and equivalences of combinatory
     algebras.
+  * @Data.Algebra.Combinatory.Lowering.Dependent@ (14b): the @{S, K}@
+    algebra, its inclusion in the combinator term model, and the lemmas
+    that the round trip through @{S, K}@ is not comparable with the
+    identity. Upstream it sits next to the term model.
   * The rest of Slice 14 as it lands: slice categories and locally
     Cartesian closed categories (14c), assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
