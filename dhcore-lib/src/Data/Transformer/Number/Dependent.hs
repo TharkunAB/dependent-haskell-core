@@ -178,14 +178,24 @@ The empty list gives 'Nothing'. This is unique hard attention.
 -}
 argmaxFirst :: List Z -> Maybe Nat
 argmaxFirst [] = Nothing
-argmaxFirst (x : xs) = Just (argmaxFrom Zero x (Succ Zero) xs)
+argmaxFirst (x : xs) = Just (argIndexZ (scanArgZ (MkArgAccZ Zero x) (Succ Zero) xs))
 
--- | Scan a list. Keep the best index and the best value, and the index of the next element.
-argmaxFrom :: Nat -> Z -> Nat -> List Z -> Nat
-argmaxFrom best _ _ [] = best
-argmaxFrom best bv i (y : ys) = case leZ y bv of
-    True -> argmaxFrom best bv (Succ i) ys
-    False -> argmaxFrom i y (Succ i) ys
+-- | The index of the best element so far, and its value.
+data ArgAccZ = MkArgAccZ Nat Z
+
+-- | Read the index of an accumulator.
+argIndexZ :: ArgAccZ -> Nat
+argIndexZ (MkArgAccZ i _) = i
+
+-- | Scan a list. The second argument is the index of the next element.
+scanArgZ :: ArgAccZ -> Nat -> List Z -> ArgAccZ
+scanArgZ acc _ [] = acc
+scanArgZ (MkArgAccZ b bv) i (y : ys) = scanArgZ (stepArgZ (leZ y bv) b bv i y) (Succ i) ys
+
+-- | Keep the best element when the new one is not larger. Otherwise take the new one.
+stepArgZ :: Bool -> Nat -> Z -> Nat -> Z -> ArgAccZ
+stepArgZ True b bv _ _ = MkArgAccZ b bv
+stepArgZ False _ _ i y = MkArgAccZ i y
 
 -- | The best score so far, the count of maximal positions minus one, and the sum of their values.
 data Acc = MkAcc Z Nat Q
@@ -204,13 +214,15 @@ averageHard (s : ss) (v : vs) = finishAcc (scanAcc (MkAcc s Zero v) ss vs)
 scanAcc :: Acc -> List Z -> List Q -> Acc
 scanAcc acc [] _ = acc
 scanAcc acc (_ : _) [] = acc
-scanAcc (MkAcc b c t) (s : ss) (v : vs) = scanAcc next ss vs
-  where
-    next = case leZ s b of
-        False -> MkAcc s Zero v
-        True -> case leZ b s of
-            True -> MkAcc b (Succ c) (addQ t v)
-            False -> MkAcc b c t
+scanAcc (MkAcc b c t) (s : ss) (v : vs) = scanAcc (stepAcc (leZ s b) (leZ b s) b c t s v) ss vs
+
+{- | One step. A smaller score keeps the accumulator. An equal score adds
+the value. A larger score restarts the sum.
+-}
+stepAcc :: Bool -> Bool -> Z -> Nat -> Q -> Z -> Q -> Acc
+stepAcc False _ _ _ _ s v = MkAcc s Zero v
+stepAcc True True b c t _ v = MkAcc b (Succ c) (addQ t v)
+stepAcc True False b c t _ _ = MkAcc b c t
 
 -- | Divide the sum by the count of maximal positions.
 finishAcc :: Acc -> Q
