@@ -13,15 +13,15 @@ module DepSliceRel (sliceRelTests) where
 import Data.Category.Adjunction.Dependent (NatLECat (..), natLECod, natLEDom)
 import Data.Category.Dependent (PreorderMor (..), ThinEq (..))
 import Data.Category.Slice.Rel.Adjunction.Dependent (SliceAdj (..))
-import Data.Category.Slice.Rel.Composite.Dependent (sliceComp)
+import Data.Category.Slice.Rel.Composite.Dependent (SCompArrow (..), sliceComp, sliceCompArrow)
 import Data.Category.Slice.Rel.Dependent (SHom (..))
-import Data.Category.Slice.Rel.Identity.Dependent (sliceId)
+import Data.Category.Slice.Rel.Identity.Dependent (SIdArrow (..), sliceId, sliceIdArrow)
 import Data.Category.Slice.Rel.Laws.Dependent (sliceIdLeftArrow)
 import Data.Category.Slice.Rel.Nat.Composite.Dependent (natCatComp, natCatId, natCompSound, natIdSound, natTriComp, natTriId)
 import Data.Category.Slice.Rel.Nat.Example.Dependent (adjOneThree, oneThree, oneTwo)
-import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatComp (..), NatIdRel (..), NatTri)
+import Data.Category.Slice.Rel.Nat.Graph.Dependent (NatComp (..), NatIdRel (..), NatTri (..))
 import Data.Nat.Dependent (LE (..), Nat (..))
-import Data.Type.Equality.Dependent (Inspect (..))
+import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -31,6 +31,37 @@ arrowEnds ::
     SHom NatLECat (Succ (Succ (Succ Zero))) (NatTri (Succ (Succ (Succ Zero)))) s t ->
     Tuple2 Nat Nat
 arrowEnds (MkSHom (Reveal m _) _) = (natLEDom m, natLECod m)
+
+{- | The left identity law on the proofs that 'sliceIdArrow' and
+'sliceCompArrow' return, for the identity of the object @q : b -> 3@
+and the arrow @m1 : a -> b@. The arguments are retained variables: a
+literal arrow is not a retained index inside the alternative of a case
+(GHC-83605), so only the caller passes literals.
+-}
+idLeftLaw ::
+    forall {a :: Nat}.
+    foreach (b :: Nat) ->
+    foreach (q :: NatLECat b (Succ (Succ (Succ Zero)))) ->
+    foreach (m1 :: NatLECat a b) ->
+    Bool
+idLeftLaw b q m1 = case sliceIdArrow natCatId natTriId b q of
+    MkSIdArrow ei ii ti -> idLeftWith m1 ei ii ti
+
+-- | The body of 'idLeftLaw', after the match of the identity arrow.
+idLeftWith ::
+    forall
+        {a :: Nat}
+        {b :: Nat}
+        {q :: NatLECat b (Succ (Succ (Succ Zero)))}
+        {i :: NatLECat b b}.
+    foreach (m1 :: NatLECat a b) ->
+    Inspect i ->
+    NatIdRel i ->
+    NatTri (Succ (Succ (Succ Zero))) q q i ->
+    Bool
+idLeftWith m1 (Reveal j Refl) ii ti = case sliceCompArrow natCatComp natTriComp j m1 ti MkNatTri of
+    MkSCompArrow _ ch _ -> case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound m1 ii ch of
+        MkThinEq -> True
 
 one, two, three :: Nat
 one = Succ Zero
@@ -46,4 +77,5 @@ sliceRelTests =
     , ("14c slice identity of the object 1 <= 3: the arrow goes from 1 to 1", arrowEnds (sliceId natCatId natTriId (Succ Zero) (MkNatLECat (Succ Zero) (Succ (Succ (Succ Zero))) (PreStep (LESucc LEZero)))) == (one, one))
     , ("14c slice composite of the identity of 2 <= 3 and 1 <= 2 over 3: the arrow goes from 1 to 2", arrowEnds (sliceComp natCatComp natTriComp (sliceId natCatId natTriId (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero))))) oneTwo) == (one, two))
     , ("14c left identity law at NatLECat on the arrow 1 <= 2: the proof evaluates", case sliceIdLeftArrow @NatLECat @NatComp @NatIdRel natCompSound natIdSound (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))) MkNatIdRel MkNatComp of MkThinEq -> True)
+    , ("14c left identity law on the proofs from sliceIdArrow and sliceCompArrow, at 2 <= 3 and 1 <= 2: the proof evaluates", idLeftLaw (Succ (Succ Zero)) (MkNatLECat (Succ (Succ Zero)) (Succ (Succ (Succ Zero))) (PreStep (LESucc (LESucc LEZero)))) (MkNatLECat (Succ Zero) (Succ (Succ Zero)) (PreStep (LESucc LEZero))))
     ]
