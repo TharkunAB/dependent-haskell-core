@@ -3114,8 +3114,11 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    to the list above; it makes `logicalToHasType` trivial and types
    `q`, `r`, `mp`, `mp2` and `a2`); `LogicalKind` of `arrsTy cbs rB`;
    `z` and `s` as in the premise form above, lifted through the
-   telescope. Dependent result types come with the retained forms in
-   step 4. The recognizer of `SystemTCompile` does not produce the rule
+   telescope. The rule is at L0 only; `LTy0To1` covers L1. A clause
+   cannot match on `natFixN`, so `LTyFixNat` keeps the components of the
+   term as `Is` fields (a `foreach` field would hit the fork's error for
+   retained constructor fields). Dependent result types come with the
+   retained forms in step 4. The recognizer of `SystemTCompile` does not produce the rule
    yet (fail-closed; a gap in coverage). Preparatory commits come first
    and do not mention the rule: a leaf module `FixNatSyntax` with the
    syntax, a move of the closed fundamental theorem out of `NbE` into
@@ -3124,13 +3127,15 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    closed case as a lemma. Then, in one commit, add the new constructor
    and its cases to every module that matches on `LogicalHasType`: `Typing`
    (`logicalToHasType`), `Weaken`, `SubstTyping` (also
-   `logicalHasTypeTo1`), `WkCommute`, `NbE` (`fundamental`, `isLevelHT`,
-   `logicalRegularity0`), `SystemTCompile`, `Open.FundTerm`,
+   `logicalHasTypeTo1`), `WkCommute`, `NbE` (`isLevelHT`, `logicalRegularity0`),
+   `Fundamental` (the closed `fundamental`), `SystemTCompile`, `Open.FundTerm`,
    `Open.Fundamental`, `Open.EraseRel` (`peErase`, `peIs`) and
    `Open.FundErase` (`fundE`).
-   - `ProofErased` gets a constructor for the fixed point,
-     `PEFix :: ProofErased sig e r -> ProofErased sig (EFix a e) (RFix r)`,
-     after `eraseTerm (EFix _ e) = RFix (eraseTerm e)`.
+   - `ProofErased` gets a leaf for the fixed point,
+     `PEFix :: ProofErased sig (EFix a e) (RFix (eraseTerm e))`. It keeps
+     the proof cases inside a fixed point unerased; a sub-proof would need
+     lemmas that carry `ProofErased` through the shifts and substitutions
+     in `natFixN`.
    - `fundE` gives `NoResult` for the fixed point (fail-closed). A
      binary fixed-point case is a follow-up.
    - `SFix` unfolds without a condition, so a term with this fixed point
