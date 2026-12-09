@@ -2580,7 +2580,22 @@ the adjunctions of dependent-math. Acceptance: the slice category with
 its laws, `Σ_f ⊣ f*`, and an LCCC instance for setoids (`SetoidHom`), or
 the record and a recorded reason why the instance waits.
 
-Status: probe stage; the design waits for Matti. Each function must be
+Status: design decided (Matti, 2026-12-09): option (3), a
+positivity-aware category interface in `dhcore-lib`, after 14b's
+pattern. This is a workaround, and we hope to replace it. The aim stays
+"over the `Category` class of dependent-math". The fork has no
+"positivity modulo instances" for open type families (its design item
+C1), so dependent-math's category datatypes are not strictly positive
+under the fork's totality checker. When the fork gets that mechanism,
+or dependent-math gets a positive interface, 14c moves onto it. Each
+new module says so in a Note. A slice object is a retained (domain,
+arrow) pair behind an `Inspect` of a variable, and the commuting
+triangle is a relation parameter. Laws use the bare `MorEq` family. The
+slice composite at `NatLECat` also waits for a compiler fix: two matched
+arguments whose types share an index lose the reduction table
+(`repros/RetainedIndexCtorNoTable.hs`).
+
+Probe results that led to the decision. Each function must be
 total under the fork's totality checker, so each datatype that a
 function matches or builds must be strictly positive. Probes show: a
 constructor field that holds an `Inspect` of an open type family makes a
