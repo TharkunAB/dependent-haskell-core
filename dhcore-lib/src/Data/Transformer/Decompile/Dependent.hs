@@ -1,6 +1,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+-- See Note [Rewrite rules and type-level reduction].
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 
 {- | Decompile the weights of a one-layer transformer into a vector term,
@@ -57,6 +58,17 @@ import Data.Transformer.Number.Dependent
 import Data.Type.Equality.Dependent (sym, trans, (:~:) (Refl))
 import GHC.List (List)
 import Prelude (Bool (..), Maybe (..))
+
+{- Note [Rewrite rules and type-level reduction]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+This module switches off rewrite rules. The flag '-fenable-rewrite-rules'
+is on at -O1, and Cabal builds at -O1. With the flag on, the type checker
+does not reduce the functions of this module in the types of
+'exactCheckAccepts', 'exactCheckSound' and 'decompileExactSound'. At -O0, and
+with '-fno-code', it reduces them. The cause is a difference of the
+compiler. The flag is off for this module only. Check a change of this
+module with '-O1 -fno-code' as well as '-O0'.
+-}
 
 {- Note [Decompile, step one]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
