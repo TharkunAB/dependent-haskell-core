@@ -3,7 +3,8 @@
 
 {- | A case on a retained variable 'q' cannot refine the result type when
 'q' occurs there under a promoted constructor ('R (MkObj (Rev q Refl))')
-and the constructor of 'q' has a retained field ('MkPt').
+and 'q' has type 'Pt Z' (an indexed type whose constructor has a
+retained field).
 
 Expected: the module compiles.
 Actual:   GHC-83605 "Retained constructor refinement does not support

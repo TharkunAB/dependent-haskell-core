@@ -1,10 +1,10 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 
-{- | A function that matches on a constructor whose retained fields are the
-indices of its type ('MkCat') gets no checked equations. 'comp' has
-overlapping equations and reduces ('compOk'). 'compCat' only wraps 'comp'
-and does not reduce ('catOk').
+{- | A function that matches on and rebuilds a constructor with retained
+fields ('MkCat'; here the fields are also the indices) gets no checked
+equations. 'comp' has overlapping equations and reduces ('compOk').
+'compCat' only wraps 'comp' and does not reduce ('catOk').
 
 Expected: the module compiles.
 Actual:   'catOk' fails with GHC-83865: "No checked equations are
