@@ -2988,7 +2988,7 @@ keeps `noFixInLogicalMode` until a later step aligns the two judgments.
 The System T bridges (Layer 1 and Layer 2) do not change.
 
 - **The rule (candidate; the funext review attacks it).** Use the
-  recursor view. `EFix funTy (ELam ModeL mp Nat (ECase q (EVar 0) r [z,
+  recursor view. `EFix funTy (ELam tm mp Nat (ECase q (EVar 0) r [z,
   ELam .. stepBody]))` is logical under two conditions:
   - `z` is logical without `rec`;
   - `stepBody = s[rec pred / ih]` for a logical `s`, where `rec` does
@@ -2996,12 +2996,21 @@ The System T bridges (Layer 1 and Layer 2) do not change.
 
   The check is syntactic and decidable, so `rec` occurs only as
   `rec pred`. The existing substitution lemma covers `[rec pred / ih]`,
-  and no role index on the judgment is needed. The retained forms
+  and no role index on the judgment is needed. The binder can have
+  either mode, as in `LTyLam`: `LTyApp` already requires a logical
+  argument at every call. More parameters can follow the recursion
+  argument (`plus n m`), with the case directly under them. The rule has
+  a `LogicalKind` premise for the result type, because the unrolled
+  reduct needs one and no lemma maps `HasKind` to `LogicalKind`. The
+  retained forms
   (`ELamR`, and `ECaseR` with the equation `x ~ S pred`) use the same
   view.
 - **Negative controls:** `rec x`, `rec (S pred)`, `rec` in the zero
   branch, `let r = rec in r pred`, and `map rec xs`.
-- **Acceptance test:** the fork's Core of `plusZ` at -O0 and -O2. It
+- **Acceptance test:** the fork's Core of `plus` and `plusZ` at -O0 and
+  -O2. `plus` is `\ds m -> case ds of { Z -> m; S n -> S (plus n m) }`
+  with programmatic arrows. Funext needs it to be logical, because the
+  types of `plusZ` call it through `CoCall`. `plusZ`
   has a retained case on `Nat` with an equation in each alternative, a
   `let` of the recursive call at -O0, a case on `Refl`, and casts by the
   equations of `plus`. `LogicalHasType` already types each of these forms
