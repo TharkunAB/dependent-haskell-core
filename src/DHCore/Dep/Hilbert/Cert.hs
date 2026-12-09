@@ -55,9 +55,6 @@ module DHCore.Dep.Hilbert.Cert (
     certComposeBB_BCI,
 ) where
 
-import DHCore.Arith (LE (..), leSuccR, leTrans)
-import DHCore.Dep.EraseThm.CallByNeed (plusAssoc, plusZeroR)
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
 import DHCore.Dep.Hilbert.Bracket (
     AllEmpty (..),
     Hilbert (..),
@@ -144,11 +141,24 @@ import DHCore.Dep.Hilbert.Syntax (
     condensedDetach (..),
     eqForm (..),
  )
-import DHCore.Dep.Sig (Is (..))
-import Data.Codec.PrefixBit.Dependent (decodeNatUnaryAtFuel, lenEncodeNatUnaryAcc)
+import Data.Codec.PrefixBit.Dependent (
+    Bit (..),
+    decodeNatUnaryAtFuel,
+    lenBits (..),
+    lenEncodeNatUnaryAcc,
+ )
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
+import Data.Nat.Dependent.Properties (plusAssoc, plusZero)
+import Data.Nat.Order.Dependent (
+    LE (..),
+    leAddL,
+    leAddR,
+    leRefl,
+    leSuccR,
+    leTrans,
+ )
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -459,7 +469,7 @@ lenEncodeCertAcc (st : rest) acc =
 
 -- | Exact bit length of 'encodeCertBits' equals 'certBitLen'.
 certBitLenExact :: foreach (c :: HilbertCert) -> lenBits (encodeCertBits c) :~: certBitLen c
-certBitLenExact c = case lenEncodeCertAcc c [] of Refl -> plusZeroR (certBitLen c)
+certBitLenExact c = case lenEncodeCertAcc c [] of Refl -> plusZero (certBitLen c)
 
 -- | Fuel-bounded prefix decoding of 'Nat' recovers @(n, rest)@, re-exported from @dependent-math@.
 decodeNatAtFuel ::

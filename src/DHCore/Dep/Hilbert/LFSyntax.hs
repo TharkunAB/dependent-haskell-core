@@ -100,8 +100,8 @@ module DHCore.Dep.Hilbert.LFSyntax (
     checkLFObj (..),
 ) where
 
-import DHCore.Dep.Hilbert.Syntax (andBool (..))
-import DHCore.Type (shiftVar (..), thick (..))
+import DHCore.Dep.Comb.Syntax (andBool (..))
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)

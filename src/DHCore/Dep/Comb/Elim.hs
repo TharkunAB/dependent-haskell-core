@@ -189,7 +189,6 @@ import DHCore.Dep.Comb.Syntax (
     probeListC (..),
     tagToOp (..),
  )
-import DHCore.Dep.Sig (Is (..))
 import Data.Decision (Iff (..), Void, absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -201,6 +200,7 @@ import Data.Relation.Rewriting.Dependent (
     starSingle,
     starTrans,
  )
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)

@@ -19,6 +19,7 @@ library
   exposed-modules:
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.Morphism.Dependent
+    Data.Retained.Dependent
 
   hs-source-dirs: src
   default-language: GHC2024

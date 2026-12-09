@@ -47,12 +47,15 @@ module DHCore.Dep.Comb.BLCSyntax (
 ) where
 
 import DHCore.Dep.Comb.Lambda (LTerm (..), rtermToLam (..), shiftL (..), substL (..))
+import DHCore.Dep.Comb.Syntax (andBool (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
-import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax (Expr)
-import Data.Codec.PrefixBit.Dependent (decodeFinish (..))
+import Data.Codec.PrefixBit.Dependent (
+    Bit (..),
+    decodeFinish (..),
+    lenBits (..),
+ )
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)

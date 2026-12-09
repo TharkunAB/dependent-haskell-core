@@ -100,7 +100,6 @@ import DHCore.Dep.Hilbert.Syntax (
     unifyMGU (..),
     unifyStep (..),
  )
-import DHCore.Dep.Sig (Is (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..), eqNat (..), maxNat (..), plus (..))
 import Data.Nat.Dependent.Properties (
@@ -115,6 +114,7 @@ import Data.Nat.Dependent.Properties (
     leTrans,
  )
 import Data.Nat.Order.Dependent (maxNatLeL, maxNatLeR)
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality (sym, trans, (:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..), cong)
 import Data.Void (Void, absurd)

@@ -114,7 +114,7 @@ module DHCore.Dep.Hilbert.LFDagSyntax (
     decodeLFDagBits (..),
 ) where
 
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
+import DHCore.Dep.Comb.Syntax (andBool (..))
 import DHCore.Dep.Hilbert.LFSyntax (
     LFFam (..),
     LFObj (..),
@@ -122,9 +122,8 @@ import DHCore.Dep.Hilbert.LFSyntax (
     lookupFam (..),
     sigObjDecls (..),
  )
-import DHCore.Dep.Hilbert.Syntax (andBool (..))
-import DHCore.Type (shiftVar (..), thick (..))
 import Data.Codec.PrefixBit.Dependent (
+    Bit (..),
     decodeNatBinAt (..),
     decodeNatBinStep (..),
     decodeNatListAt (..),
@@ -137,11 +136,13 @@ import Data.Codec.PrefixBit.Dependent (
     encodeNatBinAt (..),
     encodeNatBinStep (..),
     encodeNatListAcc (..),
+    lenBits (..),
     natBinLen (..),
     natBinLenAt (..),
     natBinLenStep (..),
     natListBitLen (..),
  )
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)

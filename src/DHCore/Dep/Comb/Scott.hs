@@ -61,21 +61,6 @@ module DHCore.Dep.Comb.Scott (
     scottConProbe,
 ) where
 
-import DHCore.Arith (
-    LE (..),
-    LTNat,
-    Tri (..),
-    leSuccR,
-    leTrans,
-    shiftVarGe,
-    shiftVarLt,
-    shiftVarShiftVarE,
-    thickEq,
-    thickGt,
-    thickLt,
-    thickShiftVar,
-    tri,
- )
 import DHCore.Dep.Comb.Lambda (
     LTerm (..),
     appList (..),
@@ -105,7 +90,7 @@ import DHCore.Dep.Comb.Lambda (
  )
 import DHCore.Dep.Context (tConSpineConApp)
 import DHCore.Dep.EraseThm (eraseStep)
-import DHCore.Dep.EraseThm.CallByNeed (lookupAlt, plusAssoc, plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (lookupAlt)
 import DHCore.Dep.EraseThm.Runtime (
     RTerm (..),
     shiftRTerm (..),
@@ -128,7 +113,7 @@ import DHCore.Dep.EraseThm.Step (
     stepTarget,
  )
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), LookupAlg (..), Sig, lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
+import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), LookupAlg (..), Sig, lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.Step (Step (..), StepsTo, pushedParts)
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..), disjointFields)
 import DHCore.Dep.Syntax (
@@ -148,12 +133,35 @@ import DHCore.Dep.Syntax (
     unreflect (..),
  )
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), Entry (..), HasKind, HasType (..), KArgs (..), LookupEntry (..), WfSig)
-import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
-import Data.List.Thinning.Dependent (Len (..))
+import Data.List.Dependent.All (Lookup (..))
+import Data.List.Thinning.Dependent (
+    Len (..),
+    shiftVar (..),
+    shiftVarGe,
+    shiftVarLt,
+    shiftVarShiftVarE,
+    thick (..),
+    thickEq,
+    thickGt,
+    thickLt,
+    thickShiftVar,
+ )
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Order.Dependent (leAddR, leRefl, ltLeTrans)
+import Data.Nat.Dependent.Properties (plusSucc, plusZero)
+import Data.Nat.Order.Dependent (
+    LE (..),
+    LTNat,
+    Tri (..),
+    leAddR,
+    leRefl,
+    leSuccR,
+    leTrans,
+    ltLeTrans,
+    tri,
+ )
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSingle, starTrans)
+import Data.Retained.Dependent (Is (..), Is2 (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -397,14 +405,14 @@ shiftLWrapLams ::
     foreach (n :: Nat) (c :: Nat) (b :: LTerm) ->
     shiftL c (wrapLams n b) :~: wrapLams n (shiftL (plus n c) b)
 shiftLWrapLams Zero _ _ = Refl
-shiftLWrapLams (Succ n) c b = case plusSuccR n c of
+shiftLWrapLams (Succ n) c b = case plusSucc n c of
     Refl -> case shiftLWrapLams n (Succ c) b of Refl -> Refl
 
 substLWrapLams ::
     foreach (n :: Nat) (c :: Nat) (s :: LTerm) (b :: LTerm) ->
     substL c s (wrapLams n b) :~: wrapLams n (substL (plus n c) (shiftLN n s) b)
 substLWrapLams Zero _ _ _ = Refl
-substLWrapLams (Succ n) c s b = case plusSuccR n c of
+substLWrapLams (Succ n) c s b = case plusSucc n c of
     Refl -> case shiftLNShift0 n s of
         Refl -> case substLWrapLams n (Succ c) (shiftL Zero s) b of Refl -> Refl
   where
@@ -445,10 +453,10 @@ lookupAtDepthPlus origU origX es (Succ u) r = lookupAtDepthPlus origU origX es u
 psubstLNil :: foreach (u :: Nat) (t :: LTerm) -> psubstL u [] t :~: t
 psubstLNil u (LVar x) = case tri x u of
     TriLt lt -> lookupAtDepthLt u x [] u x lt
-    TriEq Refl -> case plusZeroR u of
+    TriEq Refl -> case plusZero u of
         Refl -> case lookupAtDepthPlus u u [] u Zero of Refl -> Refl
     TriGt y Refl le -> case splitGe u y le of
-        SplitGe r Refl -> case plusSuccR u r of
+        SplitGe r Refl -> case plusSucc u r of
             Refl -> case lookupAtDepthPlus u (Succ (plus u r)) [] u (Succ r) of Refl -> Refl
 psubstLNil u (LLam b) = case psubstLNil (Succ u) b of Refl -> Refl
 psubstLNil u (LApp f a) = case psubstLNil u f of
@@ -473,13 +481,13 @@ psubstLShift0 u es (LVar x) = case tri x u of
             Refl -> case lookupAtDepthLt u x es u x lt of
                 Refl -> case shiftVarLt u x lt of Refl -> Refl
     TriEq Refl -> case shiftVarGe u u (leRefl u) of
-        Refl -> case plusZeroR u of
+        Refl -> case plusZero u of
             Refl -> case lookupAtDepthPlus (Succ u) (Succ u) es (Succ u) Zero of
                 Refl -> case lookupAtDepthPlus u u es u Zero of
                     Refl -> shiftTail u es Zero
     TriGt y Refl le -> case shiftVarGe u (Succ y) (leSuccR le) of
         Refl -> case splitGe u y le of
-            SplitGe r Refl -> case plusSuccR u r of
+            SplitGe r Refl -> case plusSucc u r of
                 Refl -> case lookupAtDepthPlus (Succ u) (Succ (Succ (plus u r))) es (Succ u) (Succ r) of
                     Refl -> case lookupAtDepthPlus u (Succ (plus u r)) es u (Succ r) of
                         Refl -> shiftTail u es (Succ r)
@@ -506,10 +514,10 @@ psubstLCons u a es (LVar x) = case tri x u of
             Refl -> case lookupAtDepthLt u x (a : es) u x lt of Refl -> Refl
     TriEq Refl -> case lookupAtDepthLt (Succ u) u es (Succ u) u (leRefl (Succ u)) of
         Refl -> case thickEq u of
-            Refl -> case plusZeroR u of
+            Refl -> case plusZero u of
                 Refl -> case lookupAtDepthPlus u u (a : es) u Zero of Refl -> Refl
     TriGt y Refl le -> case splitGe u y le of
-        SplitGe r Refl -> case plusSuccR u r of
+        SplitGe r Refl -> case plusSucc u r of
             Refl -> case lookupAtDepthPlus (Succ u) (Succ (plus u r)) es (Succ u) r of
                 Refl -> case lookupAtDepthPlus u (Succ (plus u r)) (a : es) u (Succ r) of
                     Refl -> substTail u a es r
@@ -558,7 +566,7 @@ appWrapLamsGen ::
 appWrapLamsGen Zero _ _ [] LenNil = StarRefl
 appWrapLamsGen (Succ n) es body (a : as) (LenCons len) =
     case substLWrapLams n Zero a (psubstL (Succ n) es body) of
-        Refl -> case plusZeroR n of
+        Refl -> case plusZero n of
             Refl -> case psubstLCons n a es body of
                 Refl ->
                     StarStep
@@ -590,7 +598,7 @@ lookupTailRevAcc ::
     lookupTailL Zero (revAccL xs acc) (plus m j) :~: x
 lookupTailRevAcc [] acc Zero j x LenNil hit = lookupToTail acc j x hit
 lookupTailRevAcc (y : xs) acc (Succ m) j x (LenCons len) hit =
-    case plusSuccR m j of
+    case plusSucc m j of
         Refl -> lookupTailRevAcc xs (y : acc) m (Succ j) x len (LThere hit)
 
 lookupRevAccL ::
@@ -599,7 +607,7 @@ lookupRevAccL ::
     Lookup as i a ->
     lookupTailL Zero (revAccL as acc) (subNat n' i) :~: a
 lookupRevAccL (a : xs) acc n' Zero _ (LenCons len) LHere =
-    case plusZeroR n' of
+    case plusZero n' of
         Refl -> lookupTailRevAcc xs (a : acc) n' Zero a len LHere
 lookupRevAccL (_ : xs) _ Zero (Succ _) _ (LenCons len) (LThere hit) = case len of
     LenNil -> case hit of {}
@@ -987,11 +995,11 @@ scottCaseSim (Succ n') i args alts alt len hit =
         Len (revAccL xs acc) (plus m k)
     revAccLen [] _ Zero _ LenNil lAcc = lAcc
     revAccLen (x : xs) acc (Succ m) k (LenCons lXs) lAcc =
-        case plusSuccR m k of
+        case plusSucc m k of
             Refl -> revAccLen xs (x : acc) m (Succ k) lXs (LenCons lAcc)
 
     revLen :: foreach (xs :: List LTerm) (m :: Nat) -> Len xs m -> Len (revL xs) m
-    revLen xs m lenXs = case plusZeroR m of
+    revLen xs m lenXs = case plusZero m of
         Refl -> revAccLen xs [] m Zero lenXs LenNil
 
 -- | Stage 1 single-step simulation: every pure arity-safe runtime step simulates in 'LamStepsTo'.
@@ -1525,9 +1533,9 @@ probeListLLookup ::
     LTNat i n ->
     Lookup (probeListL k n) i (LProbe (plus k i))
 probeListLLookup _ Zero _ lt = case lt of {}
-probeListLLookup k (Succ _) Zero _ = case plusZeroR k of Refl -> LHere
+probeListLLookup k (Succ _) Zero _ = case plusZero k of Refl -> LHere
 probeListLLookup k (Succ n) (Succ i) (LESucc lt) =
-    case plusSuccR k i of
+    case plusSucc k i of
         Refl -> LThere (probeListLLookup (Succ k) n i lt)
 
 -- | Probing a Scott constructor with @n@ probes exposes @LProbe i@ applied to its lowered fields.

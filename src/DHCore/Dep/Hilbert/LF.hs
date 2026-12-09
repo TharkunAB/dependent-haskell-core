@@ -65,6 +65,7 @@ module DHCore.Dep.Hilbert.LF (
     lfBetaCastTy,
 ) where
 
+import DHCore.Dep.Comb.Syntax (andBool (..))
 import DHCore.Dep.Hilbert.LFSyntax (
     LFCtx,
     LFEq (..),
@@ -133,7 +134,7 @@ import DHCore.Dep.Hilbert.LFSyntax (
     wfLFKindAt (..),
     wfLFKindPi (..),
  )
-import DHCore.Dep.Hilbert.Syntax (Form (..), andBool (..))
+import DHCore.Dep.Hilbert.Syntax (Form (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), eqNat (..))
 import Data.Nat.Dependent.Properties (eqNatSound)

@@ -114,9 +114,9 @@ import DHCore.Dep.Hilbert.Syntax (
     shiftForm (..),
     unshiftH (..),
  )
-import DHCore.Dep.Sig (Is (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Retained.Dependent (Is (..))
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 

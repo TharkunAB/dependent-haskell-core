@@ -157,22 +157,6 @@ module DHCore.Dep.Hilbert.Substructural (
     lamStepsToPWhnf,
 ) where
 
-import DHCore.Arith (
-    LE (..),
-    LTNat,
-    Tri (..),
-    leSuccR,
-    leTrans,
-    ltLeTrans,
-    shiftVarGe,
-    shiftVarLt,
-    shiftVarShiftVarE,
-    thickEq,
-    thickGt,
-    thickLt,
-    thickShiftVar,
-    tri,
- )
 import DHCore.Dep.Comb.BLC (PureLam (..), lamStepTarget, pureLamShift, pureLamSubst)
 import DHCore.Dep.Comb.Lambda (LTerm (..), shiftL (..), subNat (..), substL (..), substLVar (..))
 import DHCore.Dep.Comb.Scott (LamStep (..), LamStepsTo)
@@ -292,14 +276,33 @@ import DHCore.Dep.Hilbert.Syntax (
     unshiftH (..),
     unshiftHVar (..),
  )
-import DHCore.Dep.Sig (Is (..))
-import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
+import Data.List.Thinning.Dependent (
+    shiftVar (..),
+    shiftVarGe,
+    shiftVarLt,
+    shiftVarShiftVarE,
+    thick (..),
+    thickEq,
+    thickGt,
+    thickLt,
+    thickShiftVar,
+ )
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
 import Data.Nat.Dependent.Properties (plusZero)
-import Data.Nat.Order.Dependent (addZeroR)
+import Data.Nat.Order.Dependent (
+    LE (..),
+    LTNat,
+    Tri (..),
+    addZeroR,
+    leSuccR,
+    leTrans,
+    ltLeTrans,
+    tri,
+ )
 import Data.Relation.Rewriting.Dependent (Star (..), StepTarget, starSingle, starTrans)
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality (sym, trans, (:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..), cong)
 import Data.Void (Void)

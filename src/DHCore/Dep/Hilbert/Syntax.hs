@@ -79,7 +79,7 @@ module DHCore.Dep.Hilbert.Syntax (
 
 import DHCore.Dep.Comb.Lambda (LTerm (..))
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..))
-import DHCore.Type (shiftVar (..), thick (..))
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), maxNat (..), plus (..))
 import GHC.List (List)
 

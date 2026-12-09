@@ -169,8 +169,8 @@ import DHCore.Dep.Hilbert.Syntax (
     substPVar (..),
     unifyMGU (..),
  )
-import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..), plus (..))
 import Data.Nat.Dependent.Properties (
     congSucc,

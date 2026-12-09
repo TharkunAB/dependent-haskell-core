@@ -41,10 +41,9 @@ module DHCore.Dep.Comb.Lambda (
 ) where
 
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
-import DHCore.Dep.Prim (PrimLit (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig)
 import DHCore.Dep.Syntax (SlotTag (..))
-import DHCore.Type (shiftVar (..), thick (..))
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import GHC.List (List)
 

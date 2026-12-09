@@ -49,6 +49,8 @@ We expect these to move upstream:
     Cartesian closed categories (14c), assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of
     assemblies that applicative morphisms induce (14g).
+  * @Data.Retained.Dependent@: retained copies of erased values (@Is@,
+    @Is2@). It can also go to dependent-base.
   * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
     affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
     and semirings with matrices indexed by their dimensions.

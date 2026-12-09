@@ -79,9 +79,7 @@ module DHCore.Dep.Hilbert.LFDag (
     dagHilbertExampleTy,
 ) where
 
-import DHCore.Arith (LE (..), LTNat, leSuccR, leTrans)
-import DHCore.Dep.EraseThm.CallByNeed (plusAssoc, plusZeroR)
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
+import DHCore.Dep.Comb.Syntax (andBool (..))
 import DHCore.Dep.Hilbert.LF (
     HasLFType (..),
     LookupFam (..),
@@ -183,21 +181,35 @@ import DHCore.Dep.Hilbert.LFSyntax (
     substFam (..),
     substObj (..),
  )
-import DHCore.Dep.Hilbert.Syntax (andBool (..))
-import DHCore.Dep.Sig (Is (..))
-import DHCore.Type (thick (..))
 import Data.Codec.PrefixBit.Dependent (
+    Bit (..),
     DivMod2Spec (..),
     decodeNatBinAtFuelGo,
     decodeNatListAtFuel,
     divMod2Spec,
+    lenBits (..),
     lenEncodeNatBinAt,
     lenEncodeNatListAcc,
  )
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (thick (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
-import Data.Nat.Dependent.Properties (eqNatLTFalse, eqNatRefl, eqNatSound)
-import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
+import Data.Nat.Dependent.Properties (
+    eqNatLTFalse,
+    eqNatRefl,
+    eqNatSound,
+    plusAssoc,
+    plusZero,
+ )
+import Data.Nat.Order.Dependent (
+    LE (..),
+    LTNat,
+    leAddL,
+    leAddR,
+    leRefl,
+    leSuccR,
+    leTrans,
+ )
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -1148,7 +1160,7 @@ lenEncodeLFDagAcc (e : es) acc =
 -- | Exact bit length of 'encodeLFDagBits'.
 lfDagBitLenExact :: foreach (dag :: LFDag) -> lenBits (encodeLFDagBits dag) :~: lfDagBitLen dag
 lfDagBitLenExact dag = case lenEncodeLFDagAcc dag [] of
-    Refl -> plusZeroR (lfDagBitLen dag)
+    Refl -> plusZero (lfDagBitLen dag)
 
 -- | Fuel-bounded prefix decoding of bijective-base-2 'Nat', re-exported from @dependent-math@.
 decodeBinNatAtFuel ::

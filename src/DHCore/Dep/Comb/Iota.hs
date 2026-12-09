@@ -100,7 +100,6 @@ module DHCore.Dep.Comb.Iota (
     iotaTotalIff,
 ) where
 
-import DHCore.Arith (LE (..), LTNat)
 import DHCore.Dep.Comb.Confluence (CombHeadStep (..), CombHeadStepsTo, CombStep (..), CombStepsTo)
 import DHCore.Dep.Comb.Elim (
     BasisSK,
@@ -138,10 +137,11 @@ import DHCore.Dep.Comb.Syntax (
     appSpine (..),
     probeListC (..),
  )
-import DHCore.Type (thick (..))
 import Data.Decision (Iff (..), Void, absurd)
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (thick (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (LE (..), LTNat)
 import Data.Relation.Rewriting.Dependent (
     ConfluentR,
     Join (..),

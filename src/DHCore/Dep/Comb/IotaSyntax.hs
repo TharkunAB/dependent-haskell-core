@@ -48,11 +48,9 @@ import DHCore.Dep.Comb.Syntax (
     lowerToSKI (..),
     lowerToSKIY (..),
  )
-import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
-import DHCore.Dep.Prim (Binary, PrimLit, Signed)
-import DHCore.Dep.Sig (Con, Decl, Sig)
-import DHCore.Dep.Syntax (Expr, MatchFlag, SlotTag)
+import DHCore.Dep.Sig (Sig)
+import DHCore.Dep.Syntax (Expr)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 

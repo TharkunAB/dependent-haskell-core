@@ -134,7 +134,6 @@ module DHCore.Dep.Hilbert.SystemTCompileCore (
     rAdeqMatchIntro,
 ) where
 
-import DHCore.Arith (LE (..), LTNat, leSuccR)
 import DHCore.Dep.EraseThm.Runtime (
     RTerm (..),
     shiftRTerm (..),
@@ -205,14 +204,21 @@ import DHCore.Dep.Hilbert.SystemTCompileSyntax (
     zeroOfTOpen (..),
  )
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (MatchFlag (..), SlotTag (..), matchFlagTag (..))
-import DHCore.Type (thick (..))
 import Data.Kind (Type)
+import Data.List.Dependent.All (Lookup (..))
+import Data.List.Thinning.Dependent (thick (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
-import Data.Nat.Order.Dependent (leRefl, ltZeroSucc)
+import Data.Nat.Order.Dependent (
+    LE (..),
+    LTNat,
+    leRefl,
+    leSuccR,
+    ltZeroSucc,
+ )
 import Data.Relation.Rewriting.Dependent (Star (..), starSingle, starTrans)
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import Data.Void (Void)

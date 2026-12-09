@@ -78,7 +78,6 @@ module DHCore.Dep.Hilbert.CertSyntax (
     decodeCertBits (..),
 ) where
 
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
 import DHCore.Dep.Hilbert.Syntax (
     FSubst (..),
     Form (..),
@@ -88,10 +87,12 @@ import DHCore.Dep.Hilbert.Syntax (
     eqForm (..),
  )
 import Data.Codec.PrefixBit.Dependent (
+    Bit (..),
     decodeFinish (..),
     decodeNatUnaryAt (..),
     decodeNatUnaryStep (..),
     encodeNatUnaryAcc (..),
+    lenBits (..),
     natUnaryLen (..),
  )
 import Data.Nat.Dependent (Nat (..), plus (..))

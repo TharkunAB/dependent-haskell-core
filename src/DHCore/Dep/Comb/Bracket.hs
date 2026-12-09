@@ -133,12 +133,12 @@ import DHCore.Dep.Comb.Syntax (
     psubstComb (..),
     tagToOp (..),
  )
-import DHCore.Dep.Sig (Is (..))
 import Data.Kind (Type)
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Dependent.Properties (eqNatSound)
 import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)

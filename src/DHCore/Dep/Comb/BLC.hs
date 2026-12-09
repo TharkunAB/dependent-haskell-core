@@ -84,7 +84,6 @@ module DHCore.Dep.Comb.BLC (
     typedStepsToBLCOpt,
 ) where
 
-import DHCore.Arith (LE (..), leSuccR, leTrans)
 import DHCore.Dep.Comb.BLCSyntax (
     blcBitLen (..),
     compileBLC (..),
@@ -129,20 +128,31 @@ import DHCore.Dep.Comb.Lambda (
     wrapLams (..),
  )
 import DHCore.Dep.Comb.Scott (LamStep (..), LamStepsTo, PureRTerm, substShiftL, typedStepsToLam)
-import DHCore.Dep.EraseThm.CallByNeed (plusAssoc, plusSuccR, plusZeroR)
+import DHCore.Dep.Comb.Syntax (andBool (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
-import DHCore.Dep.Hilbert.BetaSyntax (Bit (..), lenBits (..))
-import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Step (StepsTo)
 import DHCore.Dep.Syntax (Expr, SlotTag (..))
 import DHCore.Dep.Typing (HasType, WfSig)
-import DHCore.Type (thick (..))
+import Data.Codec.PrefixBit.Dependent (Bit (..), lenBits (..))
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (thick (..))
 import Data.Nat.Dependent (Nat (..), eqNat (..), plus (..))
-import Data.Nat.Dependent.Properties (eqNatSound)
-import Data.Nat.Order.Dependent (leAddL, leAddR, leRefl)
+import Data.Nat.Dependent.Properties (
+    eqNatSound,
+    plusAssoc,
+    plusSucc,
+    plusZero,
+ )
+import Data.Nat.Order.Dependent (
+    LE (..),
+    leAddL,
+    leAddR,
+    leRefl,
+    leSuccR,
+    leTrans,
+ )
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), StepTarget, starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
@@ -462,16 +472,16 @@ lenEncodeBLCAcc (LApp f a) acc (PLApp pf pa) =
 -- | Exact bit length of 'encodeBLC' equals 'blcBitLen'.
 blcBitLenExact :: foreach (t :: LTerm) -> PureLam t -> lenBits (encodeBLC t) :~: blcBitLen t
 blcBitLenExact t pt = case lenEncodeBLCAcc t [] pt of
-    Refl -> plusZeroR (blcBitLen t)
+    Refl -> plusZero (blcBitLen t)
 
 -- | Variable-tail decoder inverts 'encodeVarAcc' cleanly.
 decodeBLCVarRest ::
     foreach (k :: Nat) (n :: Nat) (rest :: List Bit) ->
     decodeBLCVar k (encodeVarAcc n rest) :~: Just (LVar (plus k (Succ n)), rest)
-decodeBLCVarRest k Zero _ = case plusSuccR k Zero of
-    Refl -> case plusZeroR k of Refl -> Refl
+decodeBLCVarRest k Zero _ = case plusSucc k Zero of
+    Refl -> case plusZero k of Refl -> Refl
 decodeBLCVarRest k (Succ n) rest = case decodeBLCVarRest (Succ k) n rest of
-    Refl -> case plusSuccR k (Succ n) of Refl -> Refl
+    Refl -> case plusSucc k (Succ n) of Refl -> Refl
 
 -- | Prefix-free decoding with fuel @>= blcBitLen t@ recovers @(t, rest)@ exactly.
 decodeBLCAtFuel ::

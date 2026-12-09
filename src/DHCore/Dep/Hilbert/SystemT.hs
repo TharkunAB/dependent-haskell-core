@@ -92,11 +92,11 @@ import DHCore.Dep.Hilbert.Bracket (
     bciwToSK,
     bckToSK,
  )
-import DHCore.Dep.Sig (Is (..))
-import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
+import Data.List.Thinning.Dependent (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..), starSingle, starTrans)
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..), cong)
 

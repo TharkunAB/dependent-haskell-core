@@ -40,11 +40,12 @@ module DHCore.Dep.Hilbert.FiniteModels (
     noPeirceSK (..),
 ) where
 
-import DHCore.Arith (LE (..), addLe, leAddL, leRefl, leTrans, maxNatLeL, maxNatLeR, plusAssoc, plusComm)
 import DHCore.Dep.Hilbert.Bracket (HilbertBCI (..), HilbertBCIW (..), HilbertBCK (..), HilbertSK (..), SplitLin (..), SplitRel (..))
 import DHCore.Dep.Hilbert.Syntax (Form (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), maxNat (..), plus (..))
+import Data.Nat.Dependent.Properties (leRefl, plusAssoc, plusComm)
+import Data.Nat.Order.Dependent (LE (..), addLe, leAddL, leTrans, maxNatLeL, maxNatLeR)
 import Data.Type.Equality (sym, trans, (:~:) (Refl))
 import Data.Type.Equality.Dependent (cong)
 import Data.Void (Void, absurd)

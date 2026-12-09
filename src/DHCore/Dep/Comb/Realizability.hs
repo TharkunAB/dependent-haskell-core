@@ -119,11 +119,12 @@ import DHCore.Dep.Hilbert.SystemTCompileSN (FullTStep (..), FullTSteps, fullStep
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc, descToSkel (..), descToTTy (..))
 import DHCore.Dep.Logical.Skeleton (skel0 (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType)
-import DHCore.Dep.Sig (Is (..), RoleTable, Sig)
+import DHCore.Dep.Sig (RoleTable, Sig)
 import DHCore.Dep.Syntax (Expr, Ty)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
+import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 
