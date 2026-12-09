@@ -21,6 +21,7 @@ import DHCore.Dep.Logical.SortedIdKernel (fixId, idLawE, idLawK, idLawRArg, idLa
 import DHCore.Dep.Logical.SortedKernelSpec (KernelSorted (..))
 import DHCore.Dep.Logical.SortedLogical (sortedLogicalHasType, sortedLogicalKind, sortedLogicalWfCtx)
 import DHCore.Dep.Logical.SortedSubst (substSorted)
+import DHCore.Dep.Logical.SortedSubstKernel (substSortedTy, termReplSorted, typeReplSorted)
 import DHCore.Dep.Logical.SubActionCompE (actEComp, actRArgComp)
 import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift, subOkVar)
 import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
@@ -130,5 +131,5 @@ testSortedLogical = case (argOne, argUnder, argsCons, argsNil, sCon, sTail, sVar
 
 -- | The proofs are in the types, so the test only references them.
 testSortedSubst :: Bool
-testSortedSubst = case substSorted of
-    _ -> True
+testSortedSubst = case (substSorted, substSortedTy, termReplSorted, typeReplSorted) of
+    (_, _, _, _) -> True
