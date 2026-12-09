@@ -28,6 +28,7 @@ import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
 import DHCore.Dep.Logical.Open.SemSub (semSubId, semSubShift, semSubToSubOk, semSubWk, wkActE, wkActEntry, wkActKind, wkActTy)
+import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
 import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
@@ -173,8 +174,8 @@ testOpenFundamental = case (fundamentalO, fundAltsO, fundAltsRO, fundSlotsO, fun
 
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
-testOpenWhnf = case (logicalWhnf, logicalWhnfClosed) of
-    (_, _) -> True
+testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
+    (_, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenFundTerm :: Bool
@@ -232,7 +233,7 @@ kripkeTests =
     , ("Open.SemSub: list D, an extension of the target commutes with the list action", testOpenListD)
     , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
     , ("Open.Fundamental: the dispatcher of the open fundamental theorem", testOpenFundamental)
-    , ("Open.Fundamental: weak head normalization at a context and at the empty context", testOpenWhnf)
+    , ("Open.Fundamental, Open.WhnfSorted: weak head normalization at a context, at the empty context, and from sortedness", testOpenWhnf)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
