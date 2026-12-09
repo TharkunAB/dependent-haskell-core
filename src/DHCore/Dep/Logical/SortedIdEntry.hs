@@ -47,6 +47,8 @@ data SortedEntry g en where
     SETypeR :: SortedL Zero (clsList g) (toDescTy a) -> SortedEntry g (ETypeR a)
     SECoer :: SortedL Zero (clsList g) (toDescTy t1) -> SortedL Zero (clsList g) (toDescTy t2) -> SortedEntry g (ECoer t1 t2)
     SECoerR :: SortedL Zero (clsList g) (toDescTy t1) -> SortedL Zero (clsList g) (toDescTy t2) -> SortedEntry g (ECoerR t1 t2)
+    SESizeOrd :: SortedL Zero (clsList g) (toDescTy p) -> SortedEntry g (ESizeOrd p)
+    SESizeSub :: SortedL Zero (clsList g) (toDescTy a) -> SortedL Zero (clsList g) (toDescTy b) -> SortedEntry g (ESizeSub a b)
 
 -- | Every entry of a context is sorted.
 type SortedCtx :: List Entry -> Type
