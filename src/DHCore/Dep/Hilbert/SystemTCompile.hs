@@ -58,6 +58,7 @@ module DHCore.Dep.Hilbert.SystemTCompile (
     SysTSigOk,
     RecognizedSysTSig (..),
     checkSysTSig,
+    decEqSlotTags,
 
     -- * Explicit inductive System T fragment witnesses
     IsTagBox (..),

@@ -14,6 +14,7 @@ all small weakenings. See Note [Weakenings as one type] in
 module DepKripke (kripkeTests) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
@@ -21,12 +22,13 @@ import DHCore.Dep.Logical.NbE (SubList (..), logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
-import DHCore.Dep.Logical.Open.EraseRel (peErase, relCast, relExpandR, relExpandS)
+import DHCore.Dep.Logical.Open.EraseRel (PEList (..), ProofErased (..), peErase, relCast, relExpandR, relExpandS)
 import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundData (evalSlotsO, fundCaseO, fundCaseRO, fundConO, logicalKArgsSubstList)
+import DHCore.Dep.Logical.Open.FundErase (NoResult (..), fundE, peIs)
 import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), RelSub (..), elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
 import DHCore.Dep.Logical.Open.FundEraseTerm (fundAbsurdE, fundAppE, fundAppRE, fundCastE, fundCastRE, fundCoAppE, fundCoAppRE, fundCoLamE, fundCoLamRE, fundLamE, fundLamRE, fundLitE, fundMatchE, fundMultManyE, fundMultMulE, fundMultOneE, fundTAppIdxE, fundTLamIdxE, fundVarE, fundVarRE, fundVarTRE)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
@@ -374,6 +376,55 @@ testFundEraseTerm = case (relSubToSubOk, relSubVar, elimRelArr, elimRelBox, elim
                 (_, _, _, _, _, _) -> case fundMultMulAt of
                     FundE f -> f SLNil [] RSubNil `seq` True
 
+-- | 'eraseSig' with @Unit@ at index 2: one constructor without fields.
+fundEraseSig :: List Decl
+fundEraseSig =
+    [ MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon Zero)]]
+    , MkDecl [KType] [MkCon [SField TMultMany (TVar Zero)]]
+    , MkDecl [] [MkCon []]
+    ]
+
+{- | Run 'fundE' on a closed term with the given erasure. Apply a result
+at the empty substitution and force it. 'Nothing': the term does not
+check at Level 0. @Just Nothing@: a result. @Just (Just nr)@: no result.
+-}
+fundEraseRun :: foreach (sig :: Sig) (e :: Expr) -> ProofErased sig e r -> Maybe (Maybe NoResult)
+fundEraseRun sig e pe = case checkClosed sig e of
+    Nothing -> Nothing
+    Just (Checked ws a d) -> case checkLogicalSig sig of
+        Nothing -> Nothing
+        Just ls -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr -> case recognizeLogicalHasType0 sig e a d of
+                Nothing -> Nothing
+                Just dl -> case peIs e pe of
+                    Is r -> case fundE sig rt ws ls lr [] e a r dl pe of
+                        Left nr -> Just (Just nr)
+                        Right (FundE f) -> f SLNil [] RSubNil `seq` Just Nothing
+
+{- | 'fundE' on @(\\x. S x) (S Z)@ and on @case MkUnit of MkUnit -> Z@
+with the ordinary erasure gives a result. The Pass C1 erasure of the
+Unit case gives a result at the slot order @[]@ and 'C1Mismatch' at
+@[TagTm]@. The Pass C1 erasure of @case MkBox Z of MkBox x -> x@ gives
+'C1Mismatch', because the constructor has a field. See Note [Erasure
+with proof cases] in "DHCore.Dep.Logical.Open.EraseRel". The terms are
+written out in constructors, because the index of a 'ProofErased'
+witness must match the term, and a helper such as 'eraseLam' does not
+reduce in a type.
+-}
+testFundErase :: Bool
+testFundErase =
+    let result x = case x of
+            Just Nothing -> True
+            _ -> False
+        c1 x = case x of
+            Just (Just C1Mismatch) -> True
+            _ -> False
+     in result (fundEraseRun fundEraseSig (EApp (ELam ModeP TMultMany (TCon Zero) (ECon Zero (Succ Zero) [] [TagTm] [] [] [EVar Zero])) (ECon Zero (Succ Zero) [] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []])) (PEApp (PELam (PECon (PECons PEVar PENil))) (PECon (PECons (PECon PENil) PENil))))
+            && result (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (PECase (PECon PENil) (PECons (PECon PENil) PENil)))
+            && result (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (PECaseProof [] (PECon PENil) (PECon PENil)))
+            && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ (Succ Zero)) Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []]) (PECaseProof [TagTm] (PECon PENil) (PECon PENil)))
+            && c1 (fundEraseRun fundEraseSig (ECase TMultMany (ECon (Succ Zero) Zero [TCon Zero] [TagTm] [] [] [ECon Zero Zero [] [] [] [] []]) (TCon Zero) [ELam ModeP TMultMany (TCon Zero) (EVar Zero)]) (PECaseProof [TagTm] (PECon (PECons (PECon PENil) PENil)) (PELam PEVar)))
+
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool
 testOpenWhnf = case (logicalWhnf, logicalWhnfClosed, logicalWhnfSorted) of
@@ -442,6 +493,7 @@ kripkeTests =
     , ("EraseThm.RuntimePSubst: parallel runtime substitution avoids capture, lowers the tail and composes with one beta step", testRuntimePSubst)
     , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side; eraseTerm is a ProofErased erasure (peErase)", testEraseRel)
     , ("Open.FundEraseTerm: the binary fundamental lemma for the leaves, the term, type and coercion abstractions, their eliminators and the casts", testFundEraseTerm)
+    , ("Open.FundErase: the binary fundamental lemma before substitution, at the empty substitution: an ordinary erasure gives a result; a Pass C1 erasure gives a result at the right slot order and C1Mismatch at a wrong slot order or for a constructor with a field", testFundErase)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
