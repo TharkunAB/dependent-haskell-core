@@ -3112,14 +3112,19 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    an instance. Premises: the `Lookup` of the `Nat`-shaped declaration;
    a kernel `HasType` derivation of the whole fixed point (an addition
    to the list above; it makes `logicalToHasType` trivial and types
-   `q`, `r`, `mp`, `mp2` and `a2`); `LogicalKind` of `arrsTy cbs rB`;
+   `q`, `r`, `mp`, `mp2` and `a2`); `LogicalKind` of the whole arrow
+   type (so that `logicalRegularity0` gets the kinding of the flags
+   without an inversion over `HasType`);
    `z` and `s` as in the premise form above, lifted through the
    telescope. The rule is at L0 only; `LTy0To1` covers L1. A clause
    cannot match on `natFixN`, so `LTyFixNat` keeps the components of the
    term as `Is` fields (a `foreach` field would hit the fork's error for
    retained constructor fields). Dependent result types come with the
-   retained forms in step 4. The recognizer of `SystemTCompile` does not produce the rule
-   yet (fail-closed; a gap in coverage). Preparatory commits come first
+   retained forms in step 4. `rec` in `mp`, `q`, `r`, `mp2` or `a2` is
+   accepted: the `HasType` premise types these parts, and no logical
+   premise and no step of the semantic proof reads them. The recognizer
+   of `SystemTCompile` does not produce the rule yet (fail-closed; a
+   gap in coverage). Preparatory commits come first
    and do not mention the rule: a leaf module `FixNatSyntax` with the
    syntax, a move of the closed fundamental theorem out of `NbE` into
    `DHCore.Dep.Logical.Fundamental` (above `FixNat`, so that it can call
