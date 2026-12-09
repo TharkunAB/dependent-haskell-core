@@ -2765,6 +2765,28 @@ Steps (each one is a decision point):
    T6 (one exact-match lookup for the chunk, one inside the chunk), and
    chunks that follow the binary application tree of a combinator term.
    Not started; it waits for T6.
+10. Candidate T9 (Matti, 2026-12-09), the gated linear form of a
+   quantized model. Between two nonlinear points a block is linear: the
+   attention scores are bilinear (`q^T A k`), and the value and output
+   maps are linear. The nonlinear points are gates: the choice of the
+   selected positions, the sign of each ReLU, the rounding of the
+   activations, and the norms. When every gate outcome is fixed, a
+   hard-attention ReLU network is one fixed linear map of its input. So
+   the decompile is a decision tree over the gate outcomes, with an
+   exact linear combinator term at each leaf. Ternary models (BitNet
+   b1.58: weights in {-1, 0, +1} with one scale, 8-bit activations;
+   Bonsai 27B: 1-bit or ternary weights with one FP16 scale for each
+   group of 128) keep softmax attention; only the linear projections
+   are quantized. Their linear segments are integer additions and
+   subtractions, and an FP16 scale is a dyadic rational, so each
+   segment is exact in `Q` and matches the hardware when no accumulator
+   overflows. The link from the trained model to the rounded one then
+   reduces to three named points: softmax replaced by hard attention,
+   the norms, and the rounding of the activations. Selection is linear;
+   aggregation is linear until it normalizes (an average over `r`
+   positions divides by `r`, and softmax needs `exp`). First target: a
+   toy ternary model built by hand, no downloads. Not started; it comes
+   after T4.
 
 ## Compiler limitations that shape the design
 
