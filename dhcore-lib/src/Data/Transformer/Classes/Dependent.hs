@@ -17,6 +17,7 @@ module Data.Transformer.Classes.Dependent (
     forallSeqs (..),
     forallSeqsK (..),
     forallLens (..),
+    checkLens (..),
     checkSound (..),
 
     -- * Lemmas
@@ -239,6 +240,10 @@ forallLensSound c v ts (Succ p) q eq = case leSuccCases (size ts) p q of
     Left e -> trans (forallSeqsCong c v [] e) (andBL (forallSeqs c v (Succ p) []) (forallLens c v p) eq)
     Right r -> forallLensSound c v ts p r (andBR (forallSeqs c v (Succ p) []) (forallLens c v p) eq)
 
+-- | The check on every token list of length at most the number of position rows.
+checkLens :: Check -> Bool
+checkLens (MkCheck te pe hs tbls) = forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe)
+
 -- | A passed check covers every token list of length at most the number of position rows.
 checkSound ::
     foreach (te :: List (List Q)) ->
@@ -247,7 +252,7 @@ checkSound ::
     foreach (tbls :: List Table) ->
     foreach (ts :: List Nat) ->
     LE (size ts) (rowCount pe) ->
-    forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe) :~: True ->
+    checkLens (MkCheck te pe hs tbls) :~: True ->
     exactAll hs tbls (embedFrom te pe Zero ts) :~: True
 checkSound te pe hs tbls ts q eq =
     trans

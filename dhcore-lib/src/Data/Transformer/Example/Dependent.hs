@@ -19,16 +19,27 @@ module Data.Transformer.Example.Dependent (
     prevDenote1,
     prevDenote2,
     prevDenote3,
+    prevTable (..),
+    prevCheck,
+    prevRows,
+    prevExact,
 ) where
 
-import Data.Nat.Dependent (Nat (..))
+import Data.List.Dependent (size (..))
+import Data.Nat.Dependent (
+    LE (..),
+    Nat (..),
+ )
+import Data.Transformer.Attention.Dependent
+import Data.Transformer.Classes.Dependent
+import Data.Transformer.Decompile.Dependent
 import Data.Transformer.Forward.Dependent
 import Data.Transformer.Number.Dependent
 import Data.Transformer.Rasp.Dependent
 
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-import Prelude (Bool (..))
+import Prelude (Bool (..), Maybe (..))
 
 {- Note [Previous token by hand]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -121,28 +132,46 @@ outRow t = row (zeroVec n3) (zeroVec n4) (unitVec n3 t)
 
 -- | The model: one layer, one head, an empty ReLU block.
 prevTokenModel :: Model
-prevTokenModel =
-    MkModel
-        [tokRow Zero, tokRow (Succ Zero), tokRow (Succ (Succ Zero))]
-        [posRow Zero, posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3]
-        [MkLayer [MkHead wq wk wv wo] [] []]
-        [outRow Zero, outRow (Succ Zero), outRow (Succ (Succ Zero))]
-  where
-    wq = [posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3, zeroRow]
-    wk = [posRow Zero, posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3]
-    wv = [tokRow Zero, tokRow (Succ Zero), tokRow (Succ (Succ Zero))]
-    wo =
-        [ zeroVec n3
-        , zeroVec n3
-        , zeroVec n3
-        , zeroVec n3
-        , zeroVec n3
-        , zeroVec n3
-        , zeroVec n3
-        , unitVec n3 Zero
-        , unitVec n3 (Succ Zero)
-        , unitVec n3 (Succ (Succ Zero))
-        ]
+prevTokenModel = modelOf prevCheck prevRo
+
+-- | The token embedding of the previous-token model.
+prevTe :: List (List Q)
+prevTe = [tokRow Zero, tokRow (Succ Zero), tokRow (Succ (Succ Zero))]
+
+-- | The position embedding of the previous-token model.
+prevPe :: List (List Q)
+prevPe = [posRow Zero, posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3]
+
+-- | The read-out of the previous-token model.
+prevRo :: List (List Q)
+prevRo = [outRow Zero, outRow (Succ Zero), outRow (Succ (Succ Zero))]
+
+-- | The query matrix of the previous-token model.
+prevWq :: List (List Q)
+prevWq = [posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3, zeroRow]
+
+-- | The key matrix of the previous-token model.
+prevWk :: List (List Q)
+prevWk = [posRow Zero, posRow (Succ Zero), posRow (Succ (Succ Zero)), posRow n3]
+
+-- | The value matrix of the previous-token model.
+prevWv :: List (List Q)
+prevWv = [tokRow Zero, tokRow (Succ Zero), tokRow (Succ (Succ Zero))]
+
+-- | The output matrix of the previous-token model.
+prevWo :: List (List Q)
+prevWo =
+    [ zeroVec n3
+    , zeroVec n3
+    , zeroVec n3
+    , zeroVec n3
+    , zeroVec n3
+    , zeroVec n3
+    , zeroVec n3
+    , unitVec n3 Zero
+    , unitVec n3 (Succ Zero)
+    , unitVec n3 (Succ (Succ Zero))
+    ]
 
 -- | The token @c@ positions before, or the default 0 if there is none.
 lagTokens :: Nat -> SOp
@@ -179,3 +208,28 @@ prevDenote2 = Refl
 -- | The denotation of the term on the input 0 1 1 2 is 0 0 1 1.
 prevDenote3 :: eqQs (den prevTokenTerm [Zero, Succ Zero, Succ Zero, Succ (Succ Zero)]) [MkQ (MkZ Zero Zero) Zero, MkQ (MkZ Zero Zero) Zero, MkQ (MkZ (Succ Zero) Zero) Zero, MkQ (MkZ (Succ Zero) Zero) Zero] :~: True
 prevDenote3 = Refl
+
+{- | The selector table of the head of 'prevTokenModel'. Row @i@ selects
+position @i - 1@, and row 0 selects the BOS position.
+-}
+prevTable :: Table
+prevTable =
+    [ [True]
+    , [True, False]
+    , [False, True, False]
+    , [False, False, True, False]
+    ]
+
+-- | The check data of the previous-token model. See Note [Check data as a constant].
+prevCheck :: Check
+prevCheck = MkCheck prevTe prevPe [MkHead prevWq prevWk prevWv prevWo] [prevTable]
+
+-- | The check data has 4 position rows.
+prevRows :: checkRows prevCheck :~: n4
+prevRows = Refl
+
+{- | The head is exact for the table at every token list of length at most 4
+over the classes 0 to 3. This is a check by reduction.
+-}
+prevExact :: checkLens prevCheck :~: True
+prevExact = Refl
