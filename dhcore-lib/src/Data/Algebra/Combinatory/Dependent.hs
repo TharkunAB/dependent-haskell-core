@@ -43,11 +43,12 @@ We expect these to move upstream:
 
   * This module: combinatory algebras whose laws hold up to an
     equivalence.
-  * The rest of Slice 14 as it lands: applicative morphisms (14b), slice
-    categories and locally Cartesian closed categories (14c), assemblies
-    and modest sets (14d), the realizability topos (14f), and the functors
-    between categories of assemblies that applicative morphisms induce
-    (14g).
+  * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b): applicative
+    morphisms, their preorder, and equivalences of combinatory algebras.
+  * The rest of Slice 14 as it lands: slice categories and locally
+    Cartesian closed categories (14c), assemblies and modest sets (14d),
+    the realizability topos (14f), and the functors between categories of
+    assemblies that applicative morphisms induce (14g).
   * Linear algebra (14h), with priority (Matti, 2026-12-09): linear,
     affine and relevant combinatory algebras (the BCI, BCK and BCIW tiers),
     and semirings with matrices indexed by their dimensions.
