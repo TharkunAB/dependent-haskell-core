@@ -74,6 +74,11 @@ We expect these to move upstream:
     @Data.Combinator.Iota.Properties.Dependent@: Barker's Iota calculus,
     the lowering from S, K, I and S, K, and its confluence and beta
     lemmas. Upstream they join the @Data.Combinator@ subtree.
+  * @Data.Lambda.Binary.Dependent@ and
+    @Data.Lambda.Binary.Properties.Dependent@: Tromp's binary lambda
+    calculus (the bit codec, the 25-bit fixed point, the optimizer) and
+    the proofs that the codec round-trips and the optimizer is sound.
+    Upstream they join the @Data.Lambda@ subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
