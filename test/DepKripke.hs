@@ -18,6 +18,7 @@ import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkO
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
+import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, fundAppO, fundLamO, redAtExpandO)
 import DHCore.Dep.Logical.Open.Mono (monoMuData, monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Regularity (red1ToRed0)
 import DHCore.Dep.Logical.Open.Relation (castClosedArr, castClosedMatch, fromInterpPos, red1Expand, toInterpPos)
@@ -161,6 +162,11 @@ testOpenFundBase = case (worldHere, semSubVar, semSubExt, logicalRuntimeSubstLis
     (_, _, _, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
+testOpenFundTerm :: Bool
+testOpenFundTerm = case (redAtExpandO, arrCodRuntime, fundLamO, fundAppO) of
+    (_, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
 testOpenFundLeaf :: Bool
 testOpenFundLeaf = case (fundVarO, fundVarRO, fundVarTRO, fund0To1O, fundAbsurdO) of
     (_, _, _, _, _) -> case (fundMatchO, fundMultOneO, fundMultManyO, fundMultMulO, fundLitO) of
@@ -188,6 +194,7 @@ kripkeTests =
     , ("Open.Regularity: a Level-1 witness at a Level-0 type projects to Level 0; regularity at a context", testOpenRegularity)
     , ("Open.SemSub: list D, an extension of the target commutes with the list action", testOpenListD)
     , ("Open.SemSub: semantic substitutions, their weakening along a World and the identity", testOpenSemSub)
+    , ("Open.FundTerm: the open fundamental theorem for LTyLam and LTyApp", testOpenFundTerm)
     , ("Open.FundLeaf: the open fundamental theorem for variables, literals, matchabilities, multiplicities, the change of level and EAbsurd", testOpenFundLeaf)
     , ("Open.FundBase: variable lookup and extension of a semantic substitution, runtime types along a list, skeletons along open coercions", testOpenFundBase)
     , ("SubActionAlt: the list action commutes with galtTy, altTy, substParamsD, tyArgs, revTys, the heads of environments, freshness at Zero and branchAt, and keeps the field multiplicities", testSubActionAlt)
