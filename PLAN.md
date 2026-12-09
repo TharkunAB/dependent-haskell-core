@@ -2802,10 +2802,10 @@ Steps (each one is a decision point):
 
 ## Slice 15: function extensionality through proof-carrying coercions
 
-**Status: design (Matti chose the small design on 2026-12-09). A paper
-consistency proof exists, with a known gap in the simulation lemma; an
-independent review refuted the first restrictions, and the repaired
-design is under a second review. The fork implements the surface form
+**Status: design (Matti chose the small design on 2026-12-09). An
+independent review refuted the first restrictions; a second review found
+the repaired proof unsound as written (its relation must be typed), with
+no confirmed operational attack on the repaired rule. The fork implements the surface form
 (`funext`, under `LogicalTypes`) and must not release it before the
 kernel proof is complete. No kernel code yet.**
 
@@ -2884,14 +2884,15 @@ The repaired design (not yet proved consistent) has these restrictions:
 - R9: parameter modes of families and datatypes, inferred from the
   signature (no syntax change).
 
-The proof has one closed, binary logical relation on the logical
+The proof plan has one closed, binary logical relation on the logical
 fragment, with equality reflection at `:~:`, and one fundamental lemma
 for terms and coercions together. Consistency becomes a consequence of
 that lemma, not an input to it, as in Danielsson's graded-type-theory
-development (arXiv 2609.08578). Invariance under binders is closed on
-paper. The simulation lemma has a known gap (a hole whose argument
-contains holes); the expected repair is Howe's method, which is not
-written. The kernel changes are an overlay judgment above `CoHas` and
+development (arXiv 2609.08578). A second review found the written proof
+unsound: an untyped relation relates `True` and `False` (two lambdas that
+are related at the empty type, applied to a looping term). The relation
+must be typed: related pairs at a type, and every binder discharged only
+by a related instance at the binder's type. The kernel changes are an overlay judgment above `CoHas` and
 `HasKind` (as `ModeOk` sits above `HasType`) and a `NoFunExt` premise
 beside `NoCoer` on the open lemmas. The decided version covers
 reflected term functions at logical arrow types. Type-level functions
