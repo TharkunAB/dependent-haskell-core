@@ -26,6 +26,7 @@ import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0
 import DHCore.Dep.Logical.Open.EraseRel (PEList (..), ProofErased (..), peErase, relCast, relExpandR, relExpandS)
 import DHCore.Dep.Logical.Open.EraseSound (Obs (..), Observed (..), ObservedR (..), RObs (..), RObsList (..), SObs (..), SObsList (..), eqObs, eraseSoundB, eraseSoundFO, firstOrder)
 import DHCore.Dep.Logical.Open.FixNat (actNatFix, actNatLam, actNatUnfold, fixNatRedO, forceNatO, natIndO, natNeApp, natRedAt)
+import DHCore.Dep.Logical.Open.FixNatN (fixNatRedNO, natLeafRedO, natStepEqNO, natTelO, wkNatLeafO)
 import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, semSubVar, worldHere)
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
@@ -199,6 +200,11 @@ testOpenRegularity = case (red1ToRed0, logicalRegularity0) of
 testOpenFixNat :: Bool
 testOpenFixNat = case (actNatFix, actNatLam, actNatUnfold, forceNatO, natIndO, natNeApp, natRedAt, fixNatRedO) of
     (_, _, _, _, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testOpenFixNatN :: Bool
+testOpenFixNatN = case (natStepEqNO, wkNatLeafO, natLeafRedO, natTelO, fixNatRedNO) of
+    (_, _, _, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenListD :: Bool
@@ -643,6 +649,7 @@ kripkeTests =
     , ("Open.EraseSound (eraseSoundB): erasure soundness with proof cases; the ordinary erasure gives the observations of eraseSoundFO; the Pass C1 erasure of a Unit case gives the same observation with no runtime step, and C1Mismatch at a wrong slot order", testEraseSoundB)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FixNat: the open fundamental theorem at a fixed point of recursor shape over a Peano datatype; the list action commutes with natFix; induction on the open semantic numeral has a neutral case", testOpenFixNat)
+    , ("Open.FixNatN: the open reducibility of a fixed point of recursor shape with more leading lambdas; the telescope relation moves along worlds; the step body gets rec p for ih", testOpenFixNatN)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)
     , ("Open.FundCase: the open fundamental theorem for LTyCaseMatch and LTyCaseLit", testOpenFundCase)

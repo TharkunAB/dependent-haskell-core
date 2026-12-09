@@ -126,7 +126,9 @@ The proof has three parts.
     numeral ('MuNe') needs no hypothesis. The application unfolds the fixed
     point once ('SFix' and 'SBeta'), and the case on the neutral argument
     is neutral ('NeCase'). Thus the fixed point does not unfold again on a
-    neutral argument.
+    neutral argument. The neutral case also gets the typing and the
+    relation of the numeral: "DHCore.Dep.Logical.Open.FixNatN" uses them
+    to go through the telescope before the case.
 -}
 
 --------------------------------------------------------------------------------
@@ -452,7 +454,13 @@ natIndO ::
       Red0O sig rt skR g (EApp f p) ->
       Red0O sig rt skR g (EApp f w)
     ) ->
-    (forall (w :: Expr). Is w -> NeReach sig g w -> Red0O sig rt skR g (EApp f w)) ->
+    ( forall (w :: Expr).
+      Is w ->
+      HasType sig g w (TCon d) ->
+      Red0O sig rt (SKCon d []) g w ->
+      NeReach sig g w ->
+      Red0O sig rt skR g (EApp f w)
+    ) ->
     foreach (cs :: CastStack) (e :: Expr) ->
     HasType sig g (wrapCS cs e) (TCon d) ->
     Red0O sig rt (SKCon d []) g e ->
@@ -474,7 +482,7 @@ natIndO sig rt g ws nc d m lNat Refl skR f cZ cS cN cs e de (MkMuData j ts ord x
                     (wrapMuO cs2 p0 md2)
                     (natIndO sig rt g ws nc d m lNat Refl skR f cZ cS cN cs2 p0 dp md2)
 natIndO _ _ _ _ _ _ _ _ Refl _ _ _ _ _ _ _ _ (MkMuData _ _ _ _ _ _ _ (LThere (LThere l)) _ _) = case l of {}
-natIndO _ _ _ _ _ _ _ _ Refl _ _ _ _ cN cs e _ (MuNe nv) = cN (Is (wrapCS cs e)) (forceNeVal cs nv)
+natIndO _ _ _ _ _ _ _ _ Refl _ _ _ _ cN cs e de (MuNe nv) = cN (Is (wrapCS cs e)) de (wrapMuO cs e (MuNe nv)) (forceNeVal cs nv)
 
 {- | A neutral argument: the application unfolds the fixed point and stops
 at the case on the argument. See Note [Open recursor-shaped fixed points].
@@ -670,7 +678,7 @@ natRedAt sig rt g ws nc d m lNat a tm mp q r z tm2 mp2 a2 s skB dF hZ hS u du mu
                             )
                             (hS (Is v) (Is p) dv dp (TyApp dF dp) rv rp (red0Expand sig rt skB (NCSStep Refl (SAppL SFix) NCSRefl) ih))
                 )
-                (\(Is v) nr -> natNeApp sig rt skB d a tm mp q r z tm2 mp2 a2 s v nr)
+                (\(Is v) _ _ nr -> natNeApp sig rt skB d a tm mp q r z tm2 mp2 a2 s v nr)
                 CSNone
                 u
                 du
