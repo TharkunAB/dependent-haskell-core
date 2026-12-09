@@ -3039,6 +3039,41 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
    stays a hypothesis until the fork confirms what its `funext` checks
    of `p`.
 
+**D2: mobile types (evaluated strict data is logical).** Matti approved
+D2 on 2026-12-09. It follows the mobile types of Zombie (Casinghino,
+Sjöberg and Weirich, "Combining Proofs and Programs in a Dependently
+Typed Language", POPL 2014, section 3.3), which follow `A mobile` in ML5.
+In Zombie, rule TMVAL moves a programmatic value of a mobile type into
+the logical fragment. The mobile types are `Nat`, equalities, `A@θ`, and
+sums and pairs of mobile types; function types are never mobile. Lemma
+6 of the paper shows that a mobile type has the same values in both
+fragments. Zombie is call-by-value, so a variable always holds a value.
+Haskell is lazy, so D2 replaces "value" with "evaluated", and a mobile
+type must be hereditarily strict:
+
+- **Mobile:** an index type whose fields are all strict, recursively, or
+  an equality type (`:~:`, whose WHNF is its normal form). For such a
+  type, WHNF is a finite normal form.
+- **Evaluated:** a case binder, a variable that a bang pattern binds (a
+  case in Core), or a field of a strict constructor in a matched value
+  (GHC's strict-field invariant).
+- **Rule:** an evaluated variable of a mobile type can occur at a
+  logical position, as in TMVAL.
+- **Model:** at index types, the relation is "both sides reach the same
+  finite tree". An evaluated value of a mobile type is such a tree. This
+  is the counterpart of Zombie's Lemma 6.
+- **Kernel work:** strictness marks on constructor fields; the
+  strict-field invariant in the typing or step relation; the mode rule.
+  The kernel has no strictness marks today.
+- **Fork work:** the same rule in `isFiniteLogicalArgument`. Today it
+  accepts constructor trees, logical variables, and the case binder and
+  fields of a finite scrutinee.
+- **Order:** after D1 step 3.
+- **Limits:** unsafe code (`unsafeCoerce`, the FFI) can break the
+  strict-field invariant, which is the same trust boundary as elsewhere.
+  `StrictData` is set per module, so the check for hereditary strictness
+  reads every declaration that the type reaches.
+
 Possible follow-up, very far off: the large design, full observational
 equality, where equality is defined by recursion on types and a cast
 computes on the type structure (Pujet and Tabareau's system). It would
