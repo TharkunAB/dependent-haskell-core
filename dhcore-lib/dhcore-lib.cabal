@@ -52,6 +52,7 @@ library
     Data.Logic.SystemT.Open.Dependent
     Data.Logic.SystemT.Relation.Dependent
     Data.Logic.SystemT.StrongNormalization.Dependent
+    Data.Realizability.SystemT.Dependent
     Data.Retained.Dependent
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
