@@ -978,35 +978,27 @@ nominalEnd sig entries ws g (CoSizeLe s c1 c2) (CSizeLe d1 d2) RightEnd =
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLtL d) LeftEnd =
     nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeLt ki _) -> Just (SynthKind (KTy TSize) ki)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLtL d) RightEnd =
     nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeLt ki _) -> Just (SynthKind (KTy TSize) ki)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLtR d) LeftEnd = case coEnds sig g c d of
     Is2 (TSizeLt s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLtR d) RightEnd = case coEnds sig g c d of
     Is2 _ (TSizeLt s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeLt _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLeL d) LeftEnd = case coEnds sig g c d of
     Is2 (TSizeLe s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s1) ki)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdL c) (CSizeOrdLeL d) RightEnd = case coEnds sig g c d of
     Is2 _ (TSizeLe s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeLe ki _) -> Just (SynthKind (sizeSortKind s2) ki)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLeR d) LeftEnd = case coEnds sig g c d of
     Is2 (TSizeLe s1 _ _) _ -> nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s1) kj)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeOrdR c) (CSizeOrdLeR d) RightEnd = case coEnds sig g c d of
     Is2 _ (TSizeLe s2 _ _) -> nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeLe _ kj) -> Just (SynthKind (sizeSortKind s2) kj)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSub c1 c2) (CSizeSub d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \case
         SynthKind KType k1 -> nominalEnd sig entries ws g c2 d2 LeftEnd >>=? \case
@@ -1022,19 +1014,15 @@ nominalEnd sig entries ws g (CoSizeSub c1 c2) (CSizeSub d1 d2) RightEnd =
 nominalEnd sig entries ws g (CoSizeSubL c) (CSizeSubL d) LeftEnd =
     nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeSub ka _) -> Just (SynthKind KType ka)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSubL c) (CSizeSubL d) RightEnd =
     nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeSub ka _) -> Just (SynthKind KType ka)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSubR c) (CSizeSubR d) LeftEnd =
     nominalEnd sig entries ws g c d LeftEnd >>=? \case
         SynthKind _ (KSizeSub _ kb) -> Just (SynthKind KType kb)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoSizeSubR c) (CSizeSubR d) RightEnd =
     nominalEnd sig entries ws g c d RightEnd >>=? \case
         SynthKind _ (KSizeSub _ kb) -> Just (SynthKind KType kb)
-        _ -> Nothing
 nominalEnd sig entries ws g (CoDelayed s c1 c2) (CDelayed d1 d2) LeftEnd =
     nominalEnd sig entries ws g c1 d1 LeftEnd >>=? \(SynthKind k1j k1) ->
         eqKind (sizeSortKind s) k1j >>=? \Refl ->
