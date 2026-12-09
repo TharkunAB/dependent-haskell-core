@@ -2802,9 +2802,10 @@ Steps (each one is a decision point):
 
 ## Slice 15: function extensionality through proof-carrying coercions
 
-**Status: planned (Matti chose the small design on 2026-12-09). The
-eta check (level 2) and the survey of extensional equality are in
-progress; the details below can change with them.**
+**Status: design (Matti chose the small design on 2026-12-09). A paper
+consistency proof exists, with open lemmas; an independent review and a
+widening for usability are in progress. The fork implements the surface
+form (`funext`, under `LogicalTypes`). No kernel code yet.**
 
 An equality proof in the fork is `Refl` with a coercion inside. So a
 primitive `funext` can return `Refl` with a new coercion, and a `case`
@@ -2844,6 +2845,39 @@ Equality: Now For Good", POPL 2022). Three levels:
    that a step-indexed attempt for full FC failed; the logical fragment
    needs no step indexing.
 
+The paper proof (2026-12-09) found that the rule without restrictions
+is inconsistent, even in the empty context with a closed logical proof:
+the kernel can apply `f` and `g` to a program term (for example a
+looping term through `CoCall`), and a pointwise equation over logical
+arguments says nothing about it. This gives `True ~ False`. The rule
+is consistent under seven restrictions, if two open lemmas hold:
+
+- R1: the proof is in `LogicalHasType`, and its free term and index
+  variables are logical; free coercion variables are allowed.
+- R2: `f` and `g` have logical, unmatchable arrow kinds, with a closed
+  index type as domain (version 1).
+- R3: every application at such a kind takes a logical argument (type
+  and term application, instantiation, family right-hand sides).
+- R4: in every lemma about open contexts, a coercion that contains the
+  new form is opaque, as a coercion variable is. In the context
+  `h : Empty`, a total proof gives any pointwise equation.
+- R5: index terms in family right-hand sides and slot types contain no
+  coercions.
+- R6: the equation uses a declaration with the shape of `:~:`.
+- R7: logical binders have index-universe types only.
+
+The proof has one closed, binary logical relation on the logical
+fragment, with equality reflection at `:~:`, and one fundamental lemma
+for terms and coercions together. Consistency becomes a consequence of
+that lemma, not an input to it, as in Danielsson's graded-type-theory
+development (arXiv 2609.08578). The open lemmas are the simulation
+lemma and invariance under binders. The kernel changes are a mode on
+`KFun`, an overlay judgment above `CoHas` and `HasKind` (as `ModeOk`
+sits above `HasType`), and a `NoFunExt` premise beside `NoCoer` on the
+open lemmas. Two limits on use: `LogicalHasType` has no recursion, so
+proofs by induction do not import yet; and a closed index domain
+excludes the category-theory uses, which quantify over `a :: Type`.
+
 Rule: no proof in this repository uses a new equality rule before the
 kernel proves it consistent.
 
@@ -2853,18 +2887,19 @@ GHC-68947); beta through a lambda argument in a type; an audit that
 the generated lambda families and partial applications are never apart
 and never decomposed. A probe shows that the fork does not refute
 `(\y -> plus y Z) :~: (\y -> y)` with `-Werror=incomplete-patterns`.
-After the kernel rule is stated: a dedicated Core coercion constructor
-that carries the proof (not `UnivCo` with a plugin provenance, which is
-unchecked), with a Lint check that the proof is logical-mode, its kind,
-substitution, an opaque case in the coercion optimizer, an interface
-version and the export to the importer; then the surface primitive,
-logical mode only, behind a flag that is off by default. Quotients can
-use the same mechanism later (not scheduled).
+The fork implements a dedicated Core coercion constructor that carries
+the proof (not `UnivCo` with a plugin provenance, which is unchecked),
+opaque in the optimizer, and a saturated surface form `funext` under
+`LogicalTypes` (Matti decided: no extra flag). The proof must be total
+by the fork's totality checker, R2 and R3 are checked in the fork, and
+local proofs are allowed. Quotients can use the same mechanism later
+(not scheduled).
 
-Work in the kernel (the long pole): the coercion rule, the semantic
-consistency proof for the logical fragment, and totality of logical
-mode beyond the Nat fragment of System T. It comes after 13b-3 step e
-and 11c.
+Work in the kernel (the long pole): the coercion rule, the overlay,
+the semantic consistency proof for the logical fragment, and recursion
+in the logical fragment. The closed proof does not need `logicalWhnf`
+(13b-3); 13b-3 needs only the `NoFunExt` premise. The syntax changes
+wait for a batch boundary, because they touch every branch.
 
 Possible follow-up, very far off: the large design, full observational
 equality, where equality is defined by recursion on types and a cast
