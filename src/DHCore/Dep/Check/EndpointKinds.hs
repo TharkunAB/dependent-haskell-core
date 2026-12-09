@@ -6,7 +6,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, termFromKind, Entries, End (..), localEnd, kcoEnd, nominalEnd, repEnd, appKind, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, funMultKind, arrCodomain, indexDomain) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, termFromKind, Entries, End (..), localEnd, kcoEnd, nominalEnd, repEnd, appKind, functionKind, instKind, instantiateForall, instantiateForallBody, instantiateFun, instantiateNomCo, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, funMultKind, arrCodomain, indexDomain) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
@@ -349,6 +349,15 @@ instantiateForall ::
     foreach (g :: List Entry) (k :: Kind) (b :: Ty) (t :: Ty) ->
     Maybe (HasKind sig g t k) -> Maybe (SynthKind sig g (TAll tm m k b)) -> Maybe (SynthKind sig g (instTy b t))
 instantiateForall sig entries g k b t kt whole =
+    instantiateForallBody sig entries g k b t kt (whole >>=? \(SynthKind _ (KAll _ _ kb)) -> Just (SynthKind KType kb))
+
+-- | Instantiate a forall body whose kind is given directly. The body need not have kind 'KType'.
+instantiateForallBody ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (k :: Kind) (b :: Ty) (t :: Ty) ->
+    Maybe (HasKind sig g t k) -> Maybe (SynthKind sig (EType k : g) b) -> Maybe (SynthKind sig g (instTy b t))
+instantiateForallBody sig entries g k b t kt known =
     instantiateBody
         sig
         entries
@@ -358,7 +367,7 @@ instantiateForall sig entries g k b t kt whole =
         (RANom (replCo (termRepl (unreflect t))))
         (unreflect t)
         (HitType (Is t) <$> kt)
-        (whole >>=? \(SynthKind _ (KAll _ _ kb)) -> Just (SynthKind KType kb))
+        known
 
 -- | An inserted cast must also pass the checker's source representation check.
 castTarget :: Maybe (SynthKind sig g src) -> Maybe (SynthKind sig g dst) -> Maybe (WfKind sig g (KTy dst))

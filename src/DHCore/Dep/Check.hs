@@ -64,7 +64,7 @@ import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..)
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (repProjection)
-import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, funMultKind, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kcoEnd, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
+import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, funMultKind, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateForallBody, instantiateFun, instantiateNomCo, kcoEnd, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
 import DHCore.Dep.Context (Insert (InsZ), Relax (RSame), coEnds, coEndsArgs, kcoEnds, rcoEnds, kindOfD, relaxAll, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.AppendixC.Strengthen (kindStrengthenShiftEq)
@@ -495,6 +495,12 @@ nominalKind sig cr g wg co t dc side = case co of
                 LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
                 RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
+    I.CoInst (I.CoAll _ _ kk body) arg -> case dc of
+        CInst (CAll _ wk db) darg kt1 kt2 -> case coEnds sig (EType (I.forgetK kk) : g) (I.forgetCo body) db of
+            Is2 b1 b2 -> case coEnds sig g (I.forgetCo arg) darg of
+                Is2 t1 t2 -> case side of
+                    LeftEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b1 t1 (Just kt1) (nominalKind sig cr (EType (I.forgetK kk) : g) (ExtendCtx (TypeEntry wk) wg) body b1 db LeftEnd) <|> existing
+                    RightEnd -> instantiateForallBody sig lookupEntry g (I.forgetK kk) b2 t2 (Just kt2) (nominalKind sig cr (EType (I.forgetK kk) : g) (ExtendCtx (TypeEntry wk) wg) body b2 db RightEnd) <|> existing
     I.CoInst c arg -> case dc of
         CInst d darg kt1 kt2 -> case coEnds sig g (I.forgetCo c) d of
             Is2 left@(TAll _ _ k1 b1) right@(TAll _ _ k2 b2) -> case coEnds sig g (I.forgetCo arg) darg of
