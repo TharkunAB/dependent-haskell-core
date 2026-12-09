@@ -58,8 +58,6 @@ import Data.Combinator.Confluence.Dependent (
     CombStep (..),
     combConvApp,
     combConvAppL,
-    combConvAppR,
-    combConvAppSpine,
     combConvToProbe,
     combConvTrans,
     combStandardize,
@@ -68,35 +66,17 @@ import Data.Combinator.Dependent (
     CombOp (..),
     CombTerm (..),
     aB (..),
-    aBAfterO (..),
-    aBAfterY (..),
     aC (..),
-    aC' (..),
-    aCApp (..),
-    aK (..),
     aS (..),
-    aS' (..),
-    aSAfterK (..),
-    aSCheckB (..),
-    aSK (..),
-    aSNonK1 (..),
     abstract0 (..),
     andBool (..),
     appProbesC (..),
     appSpine (..),
-    chooseComb (..),
-    chooseMaybe (..),
     compileOpen (..),
     compileOpt (..),
     eqCombOp (..),
-    eqNat (..),
-    fromMaybeComb (..),
     improveT (..),
     improveTApp (..),
-    improveTKApp (..),
-    improveTKApp2 (..),
-    improveTKApp3 (..),
-    improveTOp (..),
     isComb (..),
     isOpOp (..),
     lookupTailC (..),
@@ -127,7 +107,6 @@ import Data.Lambda.Dependent (
     LTerm (..),
     appList (..),
     appProbesL (..),
-    lookupAtDepthL (..),
     lookupTailL (..),
     probeListL (..),
     psubstL (..),
@@ -236,7 +215,7 @@ andBoolTrueL True _ _ = Refl
 andBoolTrueL False _ eq = case eq of {}
 
 andBoolTrueR :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> b :~: True
-andBoolTrueR True b eq = eq
+andBoolTrueR True _ eq = eq
 andBoolTrueR False _ eq = case eq of {}
 
 isCombTrue :: foreach (c :: CombOp) (t :: CombTerm) -> isComb c t :~: True -> t :~: CComb c
@@ -249,7 +228,7 @@ matchOpAppHeadJust ::
     foreach (c :: CombOp) (f :: CombTerm) (a :: CombTerm) (e :: CombTerm) ->
     matchOpAppHead c f a :~: Just e ->
     CApp f a :~: CApp (CComb c) e
-matchOpAppHeadJust c (CComb op) a e eq = case reveal (eqCombOp op c) of
+matchOpAppHeadJust c (CComb op) _ _ eq = case reveal (eqCombOp op c) of
     Reveal b beq -> case b of
         True -> case beq of
             Refl -> case eqCombOpTrue op c Refl of
@@ -285,7 +264,7 @@ matchOpOpAppJust ::
     foreach (c1 :: CombOp) (c2 :: CombOp) (t :: CombTerm) (e :: CombTerm) ->
     matchOpOpApp c1 c2 t :~: Just e ->
     t :~: CApp (CApp (CComb c1) (CComb c2)) e
-matchOpOpAppJust c1 c2 (CApp f a) e eq = case reveal (isOpOp c1 c2 f) of
+matchOpOpAppJust c1 c2 (CApp f _) _ eq = case reveal (isOpOp c1 c2 f) of
     Reveal b beq -> case b of
         True -> case beq of
             Refl -> case isOpOpTrue c1 c2 f Refl of

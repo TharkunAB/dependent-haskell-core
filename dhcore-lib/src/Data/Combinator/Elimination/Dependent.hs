@@ -131,11 +131,8 @@ import Data.Combinator.Confluence.Dependent (
     HeadNF,
     SomeHeadLe (..),
     chPosAppL,
-    chPosAppSpine,
     chPosToStar,
     chStepAppSpine,
-    chStepsAppL,
-    chStepsAppSpine,
     combHeadLeToSteps,
     combHeadStepProbe,
     combHeadStepToComb,
@@ -145,19 +142,16 @@ import Data.Combinator.Confluence.Dependent (
     combJoinTrans,
     combStandardize,
     combStepTarget,
-    combStepsApp,
     combStepsAppL,
     combStepsAppR,
     detHeadNFUnique,
     detHeadPosLe,
-    detHeadStepLe,
  )
 import Data.Combinator.Dependent (
     CombOp (..),
     CombTerm (..),
     appProbesC (..),
     appSpine (..),
-    chooseComb (..),
     defOf (..),
     elimA (..),
     elimB (..),
@@ -165,7 +159,6 @@ import Data.Combinator.Dependent (
     elimC (..),
     elimC' (..),
     elimC'B (..),
-    elimI (..),
     elimJ (..),
     elimK2 (..),
     elimK3 (..),
@@ -174,9 +167,7 @@ import Data.Combinator.Dependent (
     elimOp (..),
     elimP (..),
     elimR (..),
-    elimS' (..),
     elimU (..),
-    elimY (..),
     elimZ (..),
     eqCombOp (..),
     eqNat (..),
@@ -395,7 +386,7 @@ elimOpBasis _ _ (CVar _) _ IBVar = IBVar
 elimOpBasis _ _ (CProbe _) _ IBProbe = IBProbe
 elimOpBasis c def (CApp f a) ibDef (IBApp ibf iba) =
     IBApp (elimOpBasis c def f ibDef ibf) (elimOpBasis c def a ibDef iba)
-elimOpBasis c def (CComb op) ibDef (IBComb m) = case eqCombOpDec op c of
+elimOpBasis c _ (CComb op) ibDef (IBComb m) = case eqCombOpDec op c of
     EqOpYes Refl eqB -> case eqB of Refl -> ibDef
     EqOpNo eqB -> case eqB of
         Refl -> case m of

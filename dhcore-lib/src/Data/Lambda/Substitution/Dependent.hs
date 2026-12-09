@@ -138,7 +138,6 @@ substShiftL _ _ (LProbe _) = Refl
 
 -- | Shifting above a substitution cutoff commutes with substitution.
 shiftSubstL ::
-    forall {c1 :: Nat} {c2 :: Nat}.
     foreach (c1 :: Nat) (c2 :: Nat) ->
     LE c1 c2 ->
     foreach (s :: LTerm) (t :: LTerm) ->
@@ -499,7 +498,7 @@ lookupRevAccL ::
 lookupRevAccL (a : xs) acc n' Zero _ (LenCons len) LHere =
     case plusZero n' of
         Refl -> lookupTailRevAcc xs (a : acc) n' Zero a len LHere
-lookupRevAccL (_ : xs) _ Zero (Succ _) _ (LenCons len) (LThere hit) = case len of
+lookupRevAccL (_ : _) _ Zero (Succ _) _ (LenCons len) (LThere hit) = case len of
     LenNil -> case hit of {}
 lookupRevAccL (x : xs) acc (Succ n'') (Succ i) a (LenCons len) (LThere hit) =
     lookupRevAccL xs (x : acc) n'' i a len hit

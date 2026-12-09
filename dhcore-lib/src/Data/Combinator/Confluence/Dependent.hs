@@ -587,13 +587,13 @@ detHeadStepLe h (HLStep h' rest) = case combHeadStepUnique h h' of Refl -> rest
 -- | Strip a deterministic head trace from a bounded trace ending at a probe.
 detHeadStarLe :: CombHeadStepsTo a b -> CombHeadStepsLe n a (CProbe i) -> CombHeadStepsLe n b (CProbe i)
 detHeadStarLe StarRefl steps = steps
-detHeadStarLe (StarStep h more) HLRefl = combHeadStepProbe h
+detHeadStarLe (StarStep h _) HLRefl = combHeadStepProbe h
 detHeadStarLe (StarStep h more) (HLStep h' rest) = case combHeadStepUnique h h' of
     Refl -> hlWeaken (detHeadStarLe more rest)
 
 -- | Strip a non-empty deterministic head trace, strictly decreasing the fuel bound.
 detHeadPosLe :: CombHeadStepsPos a b -> CombHeadStepsLe (Succ n) a (CProbe i) -> CombHeadStepsLe n b (CProbe i)
-detHeadPosLe (PosHead h more) HLRefl = combHeadStepProbe h
+detHeadPosLe (PosHead h _) HLRefl = combHeadStepProbe h
 detHeadPosLe (PosHead h more) (HLStep h' rest) = case combHeadStepUnique h h' of
     Refl -> detHeadStarLe more rest
 
