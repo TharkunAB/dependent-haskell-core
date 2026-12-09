@@ -50,7 +50,8 @@ We expect these to move upstream:
     separate retained argument (@foldrAppend@ in @Data.Algebra.Dependent@).
     We must make the two forms agree when this module moves upstream.
   * @Data.Algebra.Combinatory.Morphism.Dependent@ (14b): applicative
-    morphisms, their preorder, and equivalences of combinatory algebras.
+    morphisms, their preorder, adjunctions and equivalences of combinatory
+    algebras.
   * The rest of Slice 14 as it lands: slice categories and locally
     Cartesian closed categories (14c), assemblies and modest sets (14d),
     the realizability topos (14f), and the functors between categories of

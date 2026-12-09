@@ -1,4 +1,3 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE NoListTuplePuns #-}
@@ -6,16 +5,15 @@
 
 {- | Applicative morphisms between total combinatory algebras whose laws hold
 up to an equivalence ('ApplicativeMorphism'), the preorder on them ('AMLe',
-'AMIso'), and equivalences of combinatory algebras ('CombEquivalence').
+'AMIso'), and adjunctions and equivalences of combinatory algebras
+('CombAdjunction', 'CombEquivalence').
 
 See Note [Applicative morphisms up to an equivalence],
+Note [Adjunctions of applicative morphisms],
 Note [Existentials in applicative morphisms] and
 Note [Term-level application].
 -}
 module Data.Algebra.Combinatory.Morphism.Dependent (
-    -- * Term-level application
-    Apply,
-
     -- * Applicative morphisms
     Exists (..),
     CompRel (..),
@@ -34,7 +32,8 @@ module Data.Algebra.Combinatory.Morphism.Dependent (
     amIsoSym,
     amIsoTrans,
 
-    -- * Equivalences of combinatory algebras
+    -- * Adjunctions and equivalences of combinatory algebras
+    CombAdjunction (..),
     CombEquivalence (..),
 ) where
 
@@ -82,18 +81,54 @@ Each element argument is retained ('foreach'). The proofs of an instance
 can need the elements: for example, a symmetry proof keeps its left
 endpoint (see Note [Combinatory algebra up to an equivalence]).
 
-'CombEquivalence' takes the two relations as parameters, so that it has no
-existential type variables (see Note [Existentials in applicative
-morphisms]).
+'CombAdjunction' and 'CombEquivalence' take the two relations as
+parameters, so that they have no existential type variables (see
+Note [Existentials in applicative morphisms]).
 
 This module does not prove the category laws up to isomorphism
 (associativity and the unit laws).
 -}
 
+{- Note [Adjunctions of applicative morphisms]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The applicative morphisms between two algebras form a preorder (see
+Note [Applicative morphisms up to an equivalence]). @γ : A -> B@ is left
+adjoint to @δ : B -> A@ (@γ ⊣ δ@) if @id ≼ δγ@ (the unit) and @γδ ≼ id@
+(the counit). 'CombAdjunction' holds the two morphisms, the unit and the
+counit. An equivalence ('CombEquivalence') gives an adjunction in each
+direction.
+
+A quotient by a coarser congruence has the preimage relation as its right
+adjoint. Let @eqA@ and @eqB@ be two congruences on one carrier with one
+application, such that @eqA x y@ gives @eqB x y@. Let @A@ and @B@ be the
+two algebras. The quotient @γ : A -> B@ relates @x@ to each @y@ with
+@eqB x y@. The preimage relation @δ : B -> A@ relates @y@ to each @x@ with
+@eqB x y@. Then @γ ⊣ δ@, and @I@ realizes the unit and the counit:
+@δγ(x)@ is the class of @x@ under @eqB@, which contains the class of @x@
+under @eqA@, and @γδ(y)@ is the class of @y@ under @eqB@. This module states
+this fact. It does not prove it.
+
+Faber and van Oosten (arXiv:1408.3984, section 1.3) give the consequences
+for realizability toposes that Slice 14g uses. We cite them, and the
+kernel does not check them:
+
+  * Theorem 1.5: a computationally dense applicative morphism
+    @γ : A -> B@ induces a geometric morphism from the realizability topos
+    of @B@ to the realizability topos of @A@. The functor of @γ@ is its
+    inverse image.
+  * Theorem 1.6 (Johnstone): @γ@ is computationally dense if and only if
+    there are an @r@ in @B@ and a function @g@ from @B@ to @A@ such that
+    @r b' = b@ for each @b@ and each @b'@ in @γ(g(b))@.
+  * Corollary 1.12: the geometric morphism is regular if @γ@ has a right
+    adjoint.
+  * Theorem 1.10 (i) (Longley): if @γδ ≼ id@, then @γ@ is decidable and
+    @δ@ is discrete.
+-}
+
 {- Note [Existentials in applicative morphisms]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The realizer of a morphism and the witness of @≼@ are existentials, not
-indices: the realizer of a composite depends on a witness of totality.
+parameters: the realizer of a composite depends on a witness of totality.
 Two rules of the compiler fix their form:
 
   * A data type whose kind quantifies over a matchability (the kind of
@@ -107,48 +142,31 @@ Two rules of the compiler fix their form:
     existential. See Note [Sealed equational-law existentials in
     positivity] in @GHC.Core.Positivity@ of the compiler.
 
-Thus the existentials are retained, in 'Exists', whose kind has no
-matchability. The laws are data types indexed by the element:
-'AMRealizer' for the realizer and 'AMLeBy' for the witness of @≼@. A
-morphism holds @Exists (AMRealizer appA appB rel)@, and @AMLe@ is
+Thus the realizer is an index of the law type 'AMRealizer', and 'Exists'
+retains it. 'Exists' has a kind without a matchability, and 'AMRealizer'
+has no existential, so neither rule applies. The witness of @≼@ is an index
+of 'AMLeBy' in the same way. A morphism holds
+@Exists (AMRealizer appA appB rel)@, and @AMLe@ is
 @Exists (AMLeBy appB relG relD)@. Totality is @Exists (rel x)@.
 -}
 
 {- Note [Term-level application]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-In 'IsCombinatoryAlgebra', the application @app@ and the elements @k@ and
-@s@ are erased type indices. The generic proofs in this module must build
-new elements (the realizers above) and give them to the retained arguments
-of the laws (for example 'caS' and 'caSym'). A type index cannot be applied
-at the term level. Thus each function that builds an element takes up to
-three more arguments:
+The proofs in this module build new elements (the realizers above) and
+give them to the retained arguments of the laws (for example 'caS' and
+'caSym'). They apply the algebra at the term level with the evaluator
+'caApply' of the law record (see Note [Combinatory algebra up to an
+equivalence] in "Data.Algebra.Combinatory.Dependent").
 
-  * an evaluator of type @'Apply' app@. It returns the value of @app x y@
-    together with a proof of the equation. This is the 'Inspect' idiom of
-    "Data.Type.Equality.Dependent" (see Note [The Inspect view idiom]
-    there). The method @compSpec@ of the class @GenCat@ in
-    "Data.Category.Functor.Dependent" (dependent-math) uses it for the
-    composition of morphisms;
-  * @k@ and @s@ as retained arguments, next to the law record. @foldrAppend@
-    in "Data.Algebra.Dependent" (dependent-math) takes its operation and its
-    unit in the same way.
+The elements @k@ and @s@ are erased indices of the record. Thus each
+function that builds an element takes them as retained arguments, next to
+the record. @foldrAppend@ in "Data.Algebra.Dependent" (dependent-math)
+takes its operation and its unit in the same way.
 
-For a term model whose application is a constructor, the evaluator is
-@\x y -> Reveal (CApp x y) Refl@.
-
-'compAM' needs the evaluator of the middle algebra too: the middle element
-of 'CompRel' is retained, and in the tracker law it is @rγ y y'@.
-
-The helper 'apply2' mentions @app@ only under applications, so GHC cannot
-infer @app@ from its arguments. Each call gives @app@ as a type argument.
-The module enables @AllowAmbiguousTypes@ for this helper.
+'compAM' also takes the law record of the middle algebra. The middle
+element of 'CompRel' is retained, and in the tracker law it is
+@rγ y y'@, an application in the middle algebra.
 -}
-
-{- | A term-level evaluator for the application @app@.
-See Note [Term-level application].
--}
-type Apply :: forall a {m :: Matchability}. (a %m -> a %m -> a) -> Type
-type Apply @a app = foreach (x :: a) (y :: a) -> Inspect (app x y)
 
 {- | A retained element @y@ with the property @p y@.
 See Note [Existentials in applicative morphisms].
@@ -278,6 +296,40 @@ data AMIso appB relG relD where
         AMLe appB relD relG ->
         AMIso appB relG relD
 
+{- | An adjunction @γ ⊣ δ@ of the applicative morphisms @γ@ (relation
+@relG@) and @δ@ (relation @relD@): the unit @id ≼ δγ@ and the counit
+@γδ ≼ id@. @γ@ is the left adjoint.
+See Note [Adjunctions of applicative morphisms].
+-}
+type CombAdjunction ::
+    forall (a :: Type) (b :: Type) ->
+    forall {m :: Matchability} {n :: Matchability}.
+    (a %m -> a %m -> a) ->
+    (a -> a -> Type) ->
+    (b %n -> b %n -> b) ->
+    (b -> b -> Type) ->
+    (a -> b -> Type) ->
+    (b -> a -> Type) ->
+    Type
+data CombAdjunction a b appA eqA appB eqB relG relD where
+    MkCombAdjunction ::
+        forall
+            (a :: Type)
+            (b :: Type)
+            {m :: Matchability}
+            {n :: Matchability}
+            (appA :: a %m -> a %m -> a)
+            (eqA :: a -> a -> Type)
+            (appB :: b %n -> b %n -> b)
+            (eqB :: b -> b -> Type)
+            (relG :: a -> b -> Type)
+            (relD :: b -> a -> Type).
+        ApplicativeMorphism a b appA eqA appB eqB relG ->
+        ApplicativeMorphism b a appB eqB appA eqA relD ->
+        AMLe appA eqA (CompRel relG relD) ->
+        AMLe appB (CompRel relD relG) eqB ->
+        CombAdjunction a b appA eqA appB eqB relG relD
+
 {- | An equivalence of the algebras @(a, appA, eqA)@ and @(b, appB, eqB)@
 through the relations @relG@ and @relD@: two applicative morphisms whose
 composites are isomorphic to the identities.
@@ -312,14 +364,14 @@ data CombEquivalence a b appA eqA appB eqB relG relD where
         AMIso appB (CompRel relD relG) eqB ->
         CombEquivalence a b appA eqA appB eqB relG relD
 
--- | Evaluate @app (app x y) z@. See Note [Term-level application].
+-- | Evaluate @app (app x y) z@ with 'caApply'. See Note [Term-level application].
 apply2 ::
-    forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a).
-    Apply app ->
+    forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (k :: a) (s :: a) (eqv :: a -> a -> Type).
+    IsCombinatoryAlgebra a app k s eqv ->
     foreach (x :: a) (y :: a) (z :: a) ->
     Inspect (app (app x y) z)
-apply2 apply x y z = case apply x y of
-    Reveal xy Refl -> case apply xy z of
+apply2 ca x y z = case caApply ca x y of
+    Reveal xy Refl -> case caApply ca xy z of
         Reveal xyz Refl -> Reveal xyz Refl
 
 -- | The I law: @S K K y ~ y@.
@@ -334,13 +386,12 @@ iLaw k ca y = caTrans ca (caS ca k k y) (caK ca @(app k y) y)
 -- | The B law: @S (K f) g z ~ f (g z)@.
 bLaw ::
     forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (s :: a) (eqv :: a -> a -> Type).
-    Apply app ->
     foreach (k :: a) ->
     IsCombinatoryAlgebra a app k s eqv ->
     foreach (f :: a) (g :: a) (z :: a) ->
     eqv (app (app (app s (app k f)) g) z) (app f (app g z))
-bLaw apply k ca f g z = case apply k f of
-    Reveal kf Refl -> case apply g z of
+bLaw k ca f g z = case caApply ca k f of
+    Reveal kf Refl -> case caApply ca g z of
         Reveal gz Refl -> caTrans ca (caS ca kf g z) (caAppL ca gz (caK ca @z f))
 
 {- | The identity morphism: the relation is the equivalence, and the
@@ -348,17 +399,16 @@ realizer is @I@.
 -}
 idAM ::
     forall (a :: Type) {m :: Matchability} (app :: a %m -> a %m -> a) (eqv :: a -> a -> Type).
-    Apply app ->
     foreach (k :: a) (s :: a) ->
     IsCombinatoryAlgebra a app k s eqv ->
     ApplicativeMorphism a a app eqv app eqv eqv
-idAM apply k s ca = case apply2 @a @app apply s k k of
+idAM k s ca = case apply2 ca s k k of
     Reveal i Refl ->
         MkApplicativeMorphism
             ( MkExists
                 i
                 ( MkAMRealizer
-                    ( \_ x' y y' exy ex'y' -> case apply2 @a @app apply i y y' of
+                    ( \_ x' y y' exy ex'y' -> case apply2 ca i y y' of
                         Reveal iyy' Refl ->
                             caTrans
                                 ca
@@ -372,8 +422,8 @@ idAM apply k s ca = case apply2 @a @app apply s k k of
             (\x -> MkExists x (caRefl ca x))
 
 {- | The composite of @γ@ (relation @g@) and @δ@ (relation @d@). It needs
-the evaluator of the middle algebra, and the evaluator and the laws of the
-target algebra.
+the law record of the middle algebra, and the law record of the target
+algebra with its @k@ and @s@.
 See Note [Term-level application].
 -}
 compAM ::
@@ -387,30 +437,30 @@ compAM ::
         (appA :: a %l -> a %l -> a)
         (eqA :: a -> a -> Type)
         (appB :: b %m -> b %m -> b)
+        (kB :: b)
+        (sB :: b)
         (eqB :: b -> b -> Type)
         (appC :: c %n -> c %n -> c)
         (eqC :: c -> c -> Type)
         (g :: a -> b -> Type)
         (d :: b -> c -> Type).
-    Apply appB ->
-    Apply appC ->
+    IsCombinatoryAlgebra b appB kB sB eqB ->
     foreach (k :: c) (s :: c) ->
     IsCombinatoryAlgebra c appC k s eqC ->
     ApplicativeMorphism a b appA eqA appB eqB g ->
     ApplicativeMorphism b c appB eqB appC eqC d ->
     ApplicativeMorphism a c appA eqA appC eqC (CompRel g d)
 compAM
-    applyB
-    applyC
+    caB
     k
     s
     ca
     (MkApplicativeMorphism (MkExists rg (MkAMRealizer gTr)) gA _ gTot)
     (MkApplicativeMorphism (MkExists rd (MkAMRealizer dTr)) _ dB dTot) =
         case dTot rg of
-            MkExists c0 dc0 -> case applyC k rd of
-                Reveal krd Refl -> case applyC rd c0 of
-                    Reveal rdc0 Refl -> case apply2 @c @appC applyC s krd rdc0 of
+            MkExists c0 dc0 -> case caApply ca k rd of
+                Reveal krd Refl -> case caApply ca rd c0 of
+                    Reveal rdc0 Refl -> case apply2 ca s krd rdc0 of
                         Reveal t Refl ->
                             MkApplicativeMorphism
                                 ( MkExists
@@ -418,11 +468,11 @@ compAM
                                     ( MkAMRealizer
                                         ( \x x' z z' rxz rx'z' -> case rxz of
                                             MkCompRel y gxy dyz -> case rx'z' of
-                                                MkCompRel y' gx'y' dy'z' -> case applyB rg y of
-                                                    Reveal rgy Refl -> case applyB rgy y' of
-                                                        Reveal mid Refl -> case applyC rdc0 z of
-                                                            Reveal w1 Refl -> case apply2 @c @appC applyC rd w1 z' of
-                                                                Reveal w Refl -> case apply2 @c @appC applyC t z z' of
+                                                MkCompRel y' gx'y' dy'z' -> case caApply caB rg y of
+                                                    Reveal rgy Refl -> case caApply caB rgy y' of
+                                                        Reveal mid Refl -> case caApply ca rdc0 z of
+                                                            Reveal w1 Refl -> case apply2 ca rd w1 z' of
+                                                                Reveal w Refl -> case apply2 ca t z z' of
                                                                     Reveal tzz' Refl ->
                                                                         MkCompRel
                                                                             mid
@@ -431,7 +481,7 @@ compAM
                                                                                 mid
                                                                                 w
                                                                                 tzz'
-                                                                                (caSym ca tzz' (caAppL ca z' (bLaw applyC k ca rd rdc0 z)))
+                                                                                (caSym ca tzz' (caAppL ca z' (bLaw k ca rd rdc0 z)))
                                                                                 (dTr rgy y' w1 z' (dTr rg y c0 z dc0 dyz) dy'z')
                                                                             )
                                         )
@@ -462,17 +512,16 @@ amLeRefl ::
         (appB :: b %n -> b %n -> b)
         (eqB :: b -> b -> Type)
         (rel :: a -> b -> Type).
-    Apply appB ->
     foreach (k :: b) (s :: b) ->
     IsCombinatoryAlgebra b appB k s eqB ->
     ApplicativeMorphism a b appA eqA appB eqB rel ->
     AMLe appB rel rel
-amLeRefl apply k s ca (MkApplicativeMorphism _ _ closeB _) = case apply2 @b @appB apply s k k of
+amLeRefl k s ca (MkApplicativeMorphism _ _ closeB _) = case apply2 ca s k k of
     Reveal i Refl ->
         MkExists
             i
             ( MkAMLeBy
-                ( \x y rxy -> case apply i y of
+                ( \x y rxy -> case caApply ca i y of
                     Reveal iy Refl -> closeB x y iy (caSym ca iy (iLaw k ca y)) rxy
                 )
             )
@@ -493,29 +542,28 @@ amLeTrans ::
         (relG :: a -> b -> Type)
         (relD :: a -> b -> Type)
         (relE :: a -> b -> Type).
-    Apply appB ->
     foreach (k :: b) (s :: b) ->
     IsCombinatoryAlgebra b appB k s eqB ->
     ApplicativeMorphism a b appA eqA appB eqB relE ->
     AMLe appB relG relD ->
     AMLe appB relD relE ->
     AMLe appB relG relE
-amLeTrans apply k s ca (MkApplicativeMorphism _ _ closeB _) (MkExists s1 (MkAMLeBy le1)) (MkExists s2 (MkAMLeBy le2)) =
-    case apply k s2 of
-        Reveal ks2 Refl -> case apply2 @b @appB apply s ks2 s1 of
+amLeTrans k s ca (MkApplicativeMorphism _ _ closeB _) (MkExists s1 (MkAMLeBy le1)) (MkExists s2 (MkAMLeBy le2)) =
+    case caApply ca k s2 of
+        Reveal ks2 Refl -> case apply2 ca s ks2 s1 of
             Reveal t Refl ->
                 MkExists
                     t
                     ( MkAMLeBy
-                        ( \x y rxy -> case apply s1 y of
-                            Reveal s1y Refl -> case apply s2 s1y of
-                                Reveal s2s1y Refl -> case apply t y of
+                        ( \x y rxy -> case caApply ca s1 y of
+                            Reveal s1y Refl -> case caApply ca s2 s1y of
+                                Reveal s2s1y Refl -> case caApply ca t y of
                                     Reveal ty Refl ->
                                         closeB
                                             x
                                             s2s1y
                                             ty
-                                            (caSym ca ty (bLaw apply k ca s2 s1 y))
+                                            (caSym ca ty (bLaw k ca s2 s1 y))
                                             (le2 x s1y (le1 x y rxy))
                         )
                     )
@@ -532,12 +580,11 @@ amIsoRefl ::
         (appB :: b %n -> b %n -> b)
         (eqB :: b -> b -> Type)
         (rel :: a -> b -> Type).
-    Apply appB ->
     foreach (k :: b) (s :: b) ->
     IsCombinatoryAlgebra b appB k s eqB ->
     ApplicativeMorphism a b appA eqA appB eqB rel ->
     AMIso appB rel rel
-amIsoRefl apply k s ca am = MkAMIso (amLeRefl apply k s ca am) (amLeRefl apply k s ca am)
+amIsoRefl k s ca am = MkAMIso (amLeRefl k s ca am) (amLeRefl k s ca am)
 
 -- | Symmetry of isomorphism.
 amIsoSym ::
@@ -560,7 +607,6 @@ amIsoTrans ::
         (relG :: a -> b -> Type)
         (relD :: a -> b -> Type)
         (relE :: a -> b -> Type).
-    Apply appB ->
     foreach (k :: b) (s :: b) ->
     IsCombinatoryAlgebra b appB k s eqB ->
     ApplicativeMorphism a b appA eqA appB eqB relG ->
@@ -568,5 +614,5 @@ amIsoTrans ::
     AMIso appB relG relD ->
     AMIso appB relD relE ->
     AMIso appB relG relE
-amIsoTrans apply k s ca amG amE (MkAMIso gd dg) (MkAMIso de ed) =
-    MkAMIso (amLeTrans apply k s ca amE gd de) (amLeTrans apply k s ca amG ed dg)
+amIsoTrans k s ca amG amE (MkAMIso gd dg) (MkAMIso de ed) =
+    MkAMIso (amLeTrans k s ca amE gd de) (amLeTrans k s ca amG ed dg)
