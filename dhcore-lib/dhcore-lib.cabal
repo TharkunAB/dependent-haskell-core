@@ -57,6 +57,8 @@ library
     Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
+    Data.Transformer.Compile.Dependent
+    Data.Transformer.Compile.Example.Dependent
     Data.Transformer.Decompile.Dependent
     Data.Transformer.Example.Dependent
     Data.Transformer.Forward.Dependent
