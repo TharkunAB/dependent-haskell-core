@@ -14,6 +14,10 @@ each entry.
 A typed context is sorted. The proof of this is the fold of 13b-4b, slice 3.
 Until it exists, 'SortedCtx' is a hypothesis in the same way as 'IdFixes'.
 Size entries have no constructor, as for 'IdWf'.
+
+'idFixes' reads the context only through 'LogicalWfCtx', for the class of each
+entry. It needs no 'IdWf'. 'idSubSorted' still needs 'IdWf' for 'idSub', which
+uses the runtime types of 'IdWf'.
 -}
 module DHCore.Dep.Logical.SortedIdEntry (
     SortedEntry (..),
@@ -29,6 +33,7 @@ import DHCore.Dep.Logical.SortedIdKernel
 import DHCore.Dep.Logical.Subst (SubLogTerms (..), SubOk (..))
 import DHCore.Dep.Logical.SubstId
 import DHCore.Dep.Logical.SubstIdList
+import DHCore.Dep.Logical.Typing (LogicalWfCtx (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Syntax.Desc (toDescK, toDescTy)
@@ -56,26 +61,26 @@ data SortedCtx g where
     SCNil :: SortedCtx []
     SCCons :: SortedEntry g en -> SortedCtx g -> SortedCtx (en : g)
 
--- | A sorted 'IdWf' context satisfies 'IdFixes'.
-idFixes :: forall sig. foreach (g :: List Entry) -> IdWf sig g -> SortedCtx g -> IdFixes g
-idFixes [] IWNil SCNil = IFNil
+-- | A sorted 'LogicalWfCtx' satisfies 'IdFixes'.
+idFixes :: forall sig. foreach (g :: List Entry) -> LogicalWfCtx sig g -> SortedCtx g -> IdFixes g
+idFixes [] LWCNil SCNil = IFNil
 idFixes (EType k : g) wf (SCCons (SEType s) sc) =
-    IFCons (case idLawK g k (idWfTail wf) s of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawK g k (lwcTail wf) s of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 idFixes (ETerm a : g) wf (SCCons (SETerm s) sc) =
-    IFCons (case idLawTy g a (idWfTail wf) s of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawTy g a (lwcTail wf) s of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 idFixes (ERet a : g) wf (SCCons (SERet s) sc) =
-    IFCons (case idLawTy g a (idWfTail wf) s of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawTy g a (lwcTail wf) s of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 idFixes (ETypeR a : g) wf (SCCons (SETypeR s) sc) =
-    IFCons (case idLawTy g a (idWfTail wf) s of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawTy g a (lwcTail wf) s of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 idFixes (ECoer t1 t2 : g) wf (SCCons (SECoer s1 s2) sc) =
-    IFCons (case idLawTy g t1 (idWfTail wf) s1 of Refl -> case idLawTy g t2 (idWfTail wf) s2 of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawTy g t1 (lwcTail wf) s1 of Refl -> case idLawTy g t2 (lwcTail wf) s2 of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 idFixes (ECoerR t1 t2 : g) wf (SCCons (SECoerR s1 s2) sc) =
-    IFCons (case idLawTy g t1 (idWfTail wf) s1 of Refl -> case idLawTy g t2 (idWfTail wf) s2 of Refl -> Refl) (idFixes g (idWfTail wf) sc)
+    IFCons (case idLawTy g t1 (lwcTail wf) s1 of Refl -> case idLawTy g t2 (lwcTail wf) s2 of Refl -> Refl) (idFixes g (lwcTail wf) sc)
 
 -- | The identity typed list of a sorted context.
-idSubSorted :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> IdWf sig g -> SubOk sig g (idSL g) g
-idSubSorted sig g sc wf = idSub sig g (idFixes g wf sc) wf
+idSubSorted :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> LogicalWfCtx sig g -> IdWf sig g -> SubOk sig g (idSL g) g
+idSubSorted sig g sc lw wf = idSub sig g (idFixes g lw sc) wf
 
 -- | The identity term hits of a sorted context.
-idSubLogTermsSorted :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> IdWf sig g -> SubLogTerms sig g (idSL g) g
-idSubLogTermsSorted sig g sc wf = idSubLogTerms sig g (idFixes g wf sc) wf
+idSubLogTermsSorted :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> LogicalWfCtx sig g -> IdWf sig g -> SubLogTerms sig g (idSL g) g
+idSubLogTermsSorted sig g sc lw wf = idSubLogTerms sig g (idFixes g lw sc) wf

@@ -28,7 +28,10 @@ Two hypotheses are retained, and both are obligations, not laws.
     well-sorted syntax. The kernel has no sortedness predicate (Note [The list
     action] in "DHCore.Dep.Logical.SubAction"). To discharge 'IdFixes' for
     every well-formed logical context is follow-up 13b-4b.
-  * 'IdWf' @sig g@ holds the data that the logical half needs. It is
+  * 'IdWf' @sig g@ holds the data that the logical half needs. 'idSub' and
+    'idSubLogTerms' keep it. The identity law ('IdFixes') does not need it: it
+    reads only the class of each entry, from 'LogicalWfCtx' (see
+    "DHCore.Dep.Logical.SortedIdEntry"). It is
     'LogicalWfCtx' with the level fixed to 'L0' for term entries. A
     'LogicalWfCtx' entry for a term has a kinding at an arbitrary level, but
     a variable of 'LogicalTermHit' needs a runtime type at 'L0'. 'IdWf' has no

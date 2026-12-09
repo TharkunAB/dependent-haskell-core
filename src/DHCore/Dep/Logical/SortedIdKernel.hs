@@ -14,7 +14,10 @@ shifted replacement of the cons clause is the shifted image of the
 replacement ('descCohN').
 
 The identity list 'idSL' of a context without size entries satisfies
-'FixL' for the classes of its entries ('fixId'). The tail of 'idSL' is the
+'FixL' for the classes of its entries ('fixId'). The proof reads only the
+class of each entry, not the typing content of 'LogicalWfCtx'. The
+constructors of 'LogicalWfCtx' exclude size entries, and a size variable has
+no hit. The tail of 'idSL' is the
 shifted list. So its image is the shifted image ('descRsShift'), and
 'fixShift' moves the offset by one.
 
@@ -42,6 +45,7 @@ module DHCore.Dep.Logical.SortedIdKernel (
     descRsShift (..),
     fixShift (..),
     fixId (..),
+    lwcTail (..),
     tgtGen (..),
     lenShiftSL (..),
     lenIdSL (..),
@@ -66,8 +70,8 @@ import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..), shiftEN (..), shif
 import DHCore.Dep.Logical.SortedId
 import DHCore.Dep.Logical.SubAction
 import DHCore.Dep.Logical.SubActionWk
-import DHCore.Dep.Logical.SubstId (IdWf (..))
 import DHCore.Dep.Logical.SubstIdList
+import DHCore.Dep.Logical.Typing (LogicalWfCtx (..))
 import DHCore.Dep.Reflect (shiftCohEvidence (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Syntax.Desc
@@ -179,16 +183,28 @@ fixShift :: forall {tag} cs (rs :: List (Repl4 tag)) k. FixL cs rs k -> FixL cs 
 fixShift FixNil = FixNil
 fixShift (FixCons h t) = FixCons (hitShift h) (fixShift t)
 
+-- | The tail of a 'LogicalWfCtx'.
+lwcTail :: LogicalWfCtx sig (en : g) -> LogicalWfCtx sig g
+lwcTail (LWCType w) = w
+lwcTail (LWCTypeIdx _ w) = w
+lwcTail (LWCTerm _ w) = w
+lwcTail (LWCTermPrim w) = w
+lwcTail (LWCRet _ w) = w
+lwcTail (LWCTypeR _ w) = w
+lwcTail (LWCCoer _ _ w) = w
+lwcTail (LWCCoerR _ _ w) = w
+
 -- | The identity list of a context without size entries fixes its classes.
-fixId :: forall sig. foreach (g :: List Entry) -> IdWf sig g -> FixL (clsList g) (descRs (idSL g)) Zero
-fixId [] IWNil = FixNil
-fixId (_ : g) (IWType w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (IWTypeIdx w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (IWTerm _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (IWRet _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (IWTypeR _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
-fixId (_ : g) (IWCoer w) = case descRsShift (idSL g) of Refl -> FixCons HitCo (fixShift (fixId g w))
-fixId (_ : g) (IWCoerR w) = case descRsShift (idSL g) of Refl -> FixCons HitRCo (fixShift (fixId g w))
+fixId :: forall sig. foreach (g :: List Entry) -> LogicalWfCtx sig g -> FixL (clsList g) (descRs (idSL g)) Zero
+fixId [] LWCNil = FixNil
+fixId (_ : g) (LWCType w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCTypeIdx _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCTerm _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCTermPrim w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCRet _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCTypeR _ w) = case descRsShift (idSL g) of Refl -> FixCons HitTm (fixShift (fixId g w))
+fixId (_ : g) (LWCCoer _ _ w) = case descRsShift (idSL g) of Refl -> FixCons HitCo (fixShift (fixId g w))
+fixId (_ : g) (LWCCoerR _ _ w) = case descRsShift (idSL g) of Refl -> FixCons HitRCo (fixShift (fixId g w))
 
 -- | The target length of the image of a list.
 tgtGen :: foreach (sl :: SubList) (k :: Nat) -> Target (plus (lenSL sl) k) k (descRs sl)
@@ -230,7 +246,7 @@ toActK n c (SLCons k0 e0 rest) t =
                 Refl -> case eqShiftReplN c (toDescRepl (cohEvidence k0 e0)) of Refl -> Refl
 
 -- | The identity law of the list action on 'Kind' for sorted values.
-idLawK :: forall sig. foreach (g :: List Entry) (t :: Kind) -> IdWf sig g -> SortedL Zero (clsList g) (toDescK t) -> actKindAt (lenEntries g) Zero (idSL g) t :~: t
+idLawK :: forall sig. foreach (g :: List Entry) (t :: Kind) -> LogicalWfCtx sig g -> SortedL Zero (clsList g) (toDescK t) -> actKindAt (lenEntries g) Zero (idSL g) t :~: t
 idLawK g t w s =
     toDescKInj (actKindAt (lenEntries g) Zero (idSL g) t) t $
         case toActK (lenEntries g) Zero (idSL g) t of
@@ -255,7 +271,7 @@ toActTy n c (SLCons k0 e0 rest) t =
                 Refl -> case eqShiftReplN c (toDescRepl (cohEvidence k0 e0)) of Refl -> Refl
 
 -- | The identity law of the list action on 'Ty' for sorted values.
-idLawTy :: forall sig. foreach (g :: List Entry) (t :: Ty) -> IdWf sig g -> SortedL Zero (clsList g) (toDescTy t) -> actTyAt (lenEntries g) Zero (idSL g) t :~: t
+idLawTy :: forall sig. foreach (g :: List Entry) (t :: Ty) -> LogicalWfCtx sig g -> SortedL Zero (clsList g) (toDescTy t) -> actTyAt (lenEntries g) Zero (idSL g) t :~: t
 idLawTy g t w s =
     toDescTyInj (actTyAt (lenEntries g) Zero (idSL g) t) t $
         case toActTy (lenEntries g) Zero (idSL g) t of
@@ -280,7 +296,7 @@ toActE n c (SLCons k0 e0 rest) t =
                 Refl -> case eqShiftReplN c (toDescRepl (cohEvidence k0 e0)) of Refl -> Refl
 
 -- | The identity law of the list action on 'Expr' for sorted values.
-idLawE :: forall sig. foreach (g :: List Entry) (t :: Expr) -> IdWf sig g -> SortedL Zero (clsList g) (toDescE t) -> actEAt (lenEntries g) Zero (idSL g) t :~: t
+idLawE :: forall sig. foreach (g :: List Entry) (t :: Expr) -> LogicalWfCtx sig g -> SortedL Zero (clsList g) (toDescE t) -> actEAt (lenEntries g) Zero (idSL g) t :~: t
 idLawE g t w s =
     toDescEInj (actEAt (lenEntries g) Zero (idSL g) t) t $
         case toActE (lenEntries g) Zero (idSL g) t of
@@ -305,7 +321,7 @@ toActRArg n c (SLCons k0 e0 rest) t =
                 Refl -> case eqShiftReplN c (toDescRepl (cohEvidence k0 e0)) of Refl -> Refl
 
 -- | The identity law of the list action on 'RArg' for sorted values.
-idLawRArg :: forall sig. foreach (g :: List Entry) (t :: RArg) -> IdWf sig g -> SortedL Zero (clsList g) (toDescRArg t) -> actRArgAt (lenEntries g) Zero (idSL g) t :~: t
+idLawRArg :: forall sig. foreach (g :: List Entry) (t :: RArg) -> LogicalWfCtx sig g -> SortedL Zero (clsList g) (toDescRArg t) -> actRArgAt (lenEntries g) Zero (idSL g) t :~: t
 idLawRArg g t w s =
     toDescRArgInj (actRArgAt (lenEntries g) Zero (idSL g) t) t $
         case toActRArg (lenEntries g) Zero (idSL g) t of
