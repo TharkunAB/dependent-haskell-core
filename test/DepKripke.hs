@@ -17,6 +17,7 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
+import DHCore.Dep.Fresh (FreshTy (..))
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
 import DHCore.Dep.Logical.NbE (SubList (..), logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
@@ -29,7 +30,29 @@ import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranch
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundData (evalSlotsO, fundCaseO, fundCaseRO, fundConO, logicalKArgsSubstList)
 import DHCore.Dep.Logical.Open.FundErase (NoResult (..), fundE, peIs)
-import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), RelSub (..), elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
+import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), FundE1 (..), RelSub (..), elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
+import DHCore.Dep.Logical.Open.FundEraseL1 (
+    elimRelE1All,
+    elimRelE1AllIdx,
+    elimRelE1Arr,
+    elimRelE1CoArr,
+    elimRelE1CoArrR,
+    elimRelE1Pi,
+    fund0To1E,
+    fundAppE1,
+    fundAppRE1,
+    fundCoAppE1,
+    fundCoAppRE1,
+    fundCoLamE1,
+    fundCoLamRE1,
+    fundLamE1,
+    fundLamRE1,
+    fundTAppIdxE1,
+    fundTAppTypeE1,
+    fundTLamIdxE1,
+    fundTLamTypeE1,
+    fundVarE1,
+ )
 import DHCore.Dep.Logical.Open.FundEraseTerm (fundAbsurdE, fundAppE, fundAppRE, fundCastE, fundCastRE, fundCoAppE, fundCoAppRE, fundCoLamE, fundCoLamRE, fundLamE, fundLamRE, fundLitE, fundMatchE, fundMultManyE, fundMultMulE, fundMultOneE, fundTAppIdxE, fundTLamIdxE, fundVarE, fundVarRE, fundVarTRE)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, freshInstLower, fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO, redAtExpandO, redAtToRed1O)
@@ -44,15 +67,16 @@ import DHCore.Dep.Logical.Open.WhnfSorted (logicalWhnfSorted)
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Skeleton (coPreservesSkelOpen, rcoPreservesSkelOpen, skel0)
 import DHCore.Dep.Logical.SubActionAlt (actArgsAtConsCo, actArgsAtConsTy, actArgsAtTyArgs, actEAtBranchAt, actTyAtAltTy, actTyAtFreshZero, actTyAtGAltTy, actTyAtSubstParamsD, actTysAtRevTys, sameLenActFieldPis)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType, LogicalKind (..))
 import DHCore.Dep.Logical.Wk (Wk (..), compWk (..), compWkOk, wkCompE, wkCompEntry, wkCompTy, wkOkChain (..), wkTyAt (..), wkVarAt (..))
 import DHCore.Dep.Logical.WkInst (skelWkOk, wkAltTy, wkGAltTy, wkInstTm, wkInstTy, wkTConApp)
 import DHCore.Dep.Logical.WkStep (nonCastWkOk, readyWkAt, stepsWkOk, valueWkOk)
 import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalHasTypeWkOk, logicalKindWkOk, logicalSlotsOkWkOk, lookupWkOk)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), RoleTable, Sig, Slot (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), tConApp)
+import DHCore.Dep.Typing (Entry (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -377,6 +401,66 @@ testFundEraseTerm = case (relSubToSubOk, relSubVar, elimRelArr, elimRelBox, elim
                 (_, _, _, _, _, _) -> case fundMultMulAt of
                     FundE f -> f SLNil [] RSubNil `seq` True
 
+{- | The polymorphic identity at Level 1 as a 'FundE1' result, built
+from 'fundTLamTypeE1', 'fundLamE1' and 'fundVarE1'. The runtime indices occur in the results only under 'psubstR', which is not
+injective. Thus this definition type checks only if the lemmas take the
+indices as arguments.
+-}
+fundIdAt ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    FundE1
+        sig
+        rt
+        []
+        (ETLam ModeP KType (ELam ModeP TMultMany (TVar Zero) (EVar Zero)))
+        (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))
+        (RBox (RLam (RVar Zero)))
+fundIdAt sig rt =
+    FundE1
+        ( \sl rl rs ->
+            fundTLamTypeE1
+                sig
+                rt
+                sl
+                rl
+                ModeP
+                (ELam ModeP TMultMany (TVar Zero) (EVar Zero))
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))
+                (RLam (RVar Zero))
+                rs
+                ( FundE1
+                    ( \sl1 rl1 rs1 ->
+                        fundLamE1
+                            sig
+                            rt
+                            [EType KType]
+                            sl1
+                            rl1
+                            ModeP
+                            TMultMany
+                            (TVar Zero)
+                            (EVar Zero)
+                            (TVar (Succ Zero))
+                            (RVar Zero)
+                            rs1
+                            (LKVarT EHere)
+                            (FreshTyFlag Zero (TVar (Succ Zero)) Refl)
+                            (FundE1 (\sl2 _ rs2 -> fundVarE1 [ETerm (TVar Zero), EType KType] sl2 Zero rs2 EHere))
+                    )
+                )
+        )
+
+{- | The proofs are in the types, so the test references the Level 1
+lemmas. It also applies 'fundIdAt' at the empty substitution.
+-}
+testFundEraseL1 :: Bool
+testFundEraseL1 = case (elimRelE1Arr, elimRelE1Pi, elimRelE1AllIdx, elimRelE1All, elimRelE1CoArr, elimRelE1CoArrR) of
+    (_, _, _, _, _, _) -> case (fundVarE1, fund0To1E, fundLamE1, fundLamRE1, fundAppE1, fundAppRE1) of
+        (_, _, _, _, _, _) -> case (fundTLamIdxE1, fundTLamTypeE1, fundTAppIdxE1, fundTAppTypeE1) of
+            (_, _, _, _) -> case (fundCoLamE1, fundCoLamRE1, fundCoAppE1, fundCoAppRE1) of
+                (_, _, _, _) -> case fundIdAt eraseSig [] of
+                    FundE1 f -> f SLNil [] RSubNil `seq` True
+
 -- | 'eraseSig' with @Unit@ at index 2: one constructor without fields.
 fundEraseSig :: List Decl
 fundEraseSig =
@@ -548,6 +632,7 @@ kripkeTests =
     , ("EraseThm.RuntimePSubst: parallel runtime substitution avoids capture, lowers the tail and composes with one beta step", testRuntimePSubst)
     , ("Open.EraseRel: the binary erasure relation, its cast closure and its expansion on each side; eraseTerm is a ProofErased erasure (peErase)", testEraseRel)
     , ("Open.FundEraseTerm: the binary fundamental lemma for the leaves, the term, type and coercion abstractions, their eliminators and the casts", testFundEraseTerm)
+    , ("Open.FundEraseL1: the binary fundamental lemma at Level 1 for the variable, the embedding of Level 0, the term, type and coercion abstractions and their eliminators; the polymorphic identity at the empty substitution", testFundEraseL1)
     , ("Open.FundErase: the binary fundamental lemma before substitution, at the empty substitution: an ordinary erasure gives a result; a Pass C1 erasure gives a result at the right slot order and C1Mismatch at a wrong slot order or for a constructor with a field", testFundErase)
     , ("Open.EraseSound (eraseSoundB): erasure soundness with proof cases; the ordinary erasure gives the observations of eraseSoundFO; the Pass C1 erasure of a Unit case gives the same observation with no runtime step, and C1Mismatch at a wrong slot order", testEraseSoundB)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)

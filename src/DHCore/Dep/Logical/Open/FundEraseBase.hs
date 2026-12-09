@@ -19,6 +19,8 @@ module DHCore.Dep.Logical.Open.FundEraseBase (
     relSubVar,
     RelRes,
     FundE (..),
+    RelRes1,
+    FundE1 (..),
     elimRelArr,
     elimRelBox,
     elimRelCoArr,
@@ -160,6 +162,19 @@ data FundE sig rt g e a r where
     FundE ::
         (foreach (sl :: SubList) (rl :: List RTerm) -> RelSub sig rt g sl rl -> RelRes sig rt sl rl e a r) ->
         FundE sig rt g e a r
+
+{- | The binary fundamental lemma at Level 1 at one pair of substitutions.
+See Note [The erasure relation at Level 1] in "DHCore.Dep.Logical.Open.EraseRel".
+-}
+type RelRes1 :: Sig -> RoleTable -> SubList -> List RTerm -> Expr -> Ty -> RTerm -> Type
+type RelRes1 sig rt sl rl e a r = RelE1 sig rt (actTyAt Zero Zero sl a) (actEAt Zero Zero sl e) (psubstR Zero rl r)
+
+-- | The binary fundamental lemma at Level 1 at each pair of related substitutions.
+type FundE1 :: Sig -> RoleTable -> List Entry -> Expr -> Ty -> RTerm -> Type
+data FundE1 sig rt g e a r where
+    FundE1 ::
+        (foreach (sl :: SubList) (rl :: List RTerm) -> RelSub sig rt g sl rl -> RelRes1 sig rt sl rl e a r) ->
+        FundE1 sig rt g e a r
 
 -- | Use the typing of the term under a representational cast.
 underCastR :: HasType sig g (ECastR e rco) res -> (forall r. HasType sig g e r -> x) -> x

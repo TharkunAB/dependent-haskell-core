@@ -216,15 +216,17 @@ fundLitE sl l _ = case actEAtLit Zero Zero sl l of
         Refl -> case primFromTagTag (litType l) of
             Refl -> RelPrim (Is l) Refl (SVBare StarRefl) StarRefl
 
--- | 'LTyAbsurd': the empty context has no coercion variables, so the coercion is consistent.
+{- | 'LTyAbsurd' at each level: the empty context has no coercion
+variables, so the coercion is consistent.
+-}
 fundAbsurdE ::
-    forall rl a res.
+    forall lvl rl a res.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (g :: List Entry) (sl :: SubList) (r :: Ty) (co :: Co) ->
     RelSub sig rt g sl rl ->
-    LogicalHasType sig g L0 (EAbsurd r co) a ->
+    LogicalHasType sig g lvl (EAbsurd r co) a ->
     res
 fundAbsurdE sig rt ws lr g sl r co rs der =
     case actEAtAbsurd Zero Zero sl r co of
