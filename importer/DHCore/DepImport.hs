@@ -5967,6 +5967,16 @@ abstractFixAxiom :: [Bnd] -> R.Type -> R.Type -> Ty -> Bool -> M (Maybe Co)
 abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
     mf <- sourceFun env tc
     f <- maybe (failM "not a source-table function") pure mf
+    let callKind e = trKind e (typeKind (R.TyConApp tc args))
+        -- Note [Proxy-wrapped calculations]: a calculation relates two
+        -- terms of a value kind. CoAll needs a body of kind Type, so
+        -- wrap the calculation in Proxy and select it with CoNth.
+        wrapCalc e binders c = do
+            kd <- tryM (callKind e)
+            proxyD <- ensureProxyDecl
+            pure $ case kd of
+                Right (KTy res) -> Just (foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl res, c]) binders)
+                _ -> Nothing
     mShared <- M $ \st ->
         Right
             ( case Map.lookup (idName f) (stSharedDefs st) of
@@ -5998,14 +6008,20 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
                 rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
                 cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
-                let cA = foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
+                wA <- wrapCalc mEnv (map KTy mCurriedTys) cA0
+                let cA = case wA of
+                        Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w (map reflect methods))
+                        Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
                     scoped = BGroup d members : env
                 leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
                 rightB <- trTy scoped r
                 case joinCall sig leftB rightB of
-                    Just cB0 ->
-                        let cB = CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
-                         in pure (Just (CoTrans cA cB))
+                    Just cB0 -> do
+                        wB <- wrapCalc scoped [KTy groupTy] cB0
+                        let cB = case wB of
+                                Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect closedG)))
+                                Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
+                        pure (Just (CoTrans cA cB))
                     Nothing | apart -> pure Nothing
                     Nothing -> failM "no open reduction for shared group method"
         _ -> do
@@ -6050,9 +6066,16 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                             inputField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (select values) selfArg) args
                             targetField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (params !! j) selfArg) args
                             selected <- maybe (failM "method table projection did not reduce") pure (joinCall sig inputField targetField)
-                            let abstractFields = foldr (CoAll ModeP unmatchableTy . KTy) selected tys
-                                instanceFields = foldl (\acc t -> CoInst acc (CoRefl t)) abstractFields (map reflect bodies)
-                            pure (CoInst (CoAll ModeP unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable)), Just instanceFields, EApp (bodies !! j) (EVar Zero))
+                            wSmall <- wrapCalc (BAnon : env) [KTy methodTy] small
+                            wSel <- wrapCalc argsEnv (map KTy tys) selected
+                            let nthOf = CoNth (nat 1)
+                                instSmall = case wSmall of
+                                    Just w -> nthOf (CoInst w (CoRefl (reflect methodTable)))
+                                    Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable))
+                                abstractFields = fromMaybe (foldr (CoAll ModeP unmatchableTy . KTy) selected tys) wSel
+                                instantiated = foldl (\acc t -> CoInst acc (CoRefl t)) abstractFields (map reflect bodies)
+                                instanceFields = maybe instantiated (const (nthOf instantiated)) wSel
+                            pure (instSmall, Just instanceFields, EApp (bodies !! j) (EVar Zero))
                         _ -> do
                             (small, _) <- maybe (failM "fixed point did not step") pure (stepTy sig t1)
                             pure (small, Nothing, open)
@@ -6060,7 +6083,10 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     case joinCall sig left right of
                         Just c -> do
                             let calculation = maybe c (\p -> CoTrans p c) entry
-                            pure (Just (CoTrans front (CoInst (CoAll ModeP unmatchableTy (KTy t) calculation) (CoRefl (reflect table)))))
+                            wCalc <- wrapCalc scoped [KTy t] calculation
+                            pure . Just . CoTrans front $ case wCalc of
+                                Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect table)))
+                                Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy t) calculation) (CoRefl (reflect table))
                         Nothing | apart -> pure Nothing
                         Nothing -> failM "no open reduction for method"
                 _ -> failM "not a fixed-point projection"
