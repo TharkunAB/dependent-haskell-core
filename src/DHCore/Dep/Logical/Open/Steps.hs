@@ -131,7 +131,6 @@ data CastStack
     = CSNone
     | CSNom Co
     | CSRep RCo
-    deriving (Eq, Show)
 
 -- | Apply a 'CastStack' to an expression.
 wrapCS :: CastStack -> Expr -> Expr
@@ -143,7 +142,6 @@ wrapCS (CSRep r) e = ECastR e r
 data OuterCast
     = OCNom Co
     | OCRep RCo
-    deriving (Eq, Show)
 
 -- | Apply an 'OuterCast' to an expression.
 wrapOC :: OuterCast -> Expr -> Expr

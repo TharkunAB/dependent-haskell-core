@@ -136,7 +136,6 @@ data Inh sig t where
 
 -- | The constructor choices of a Yes answer, one subtree for each field.
 data SkTree = SkLeaf | SkNode Nat (List SkTree)
-    deriving (Eq, Show)
 
 -- | The answer of 'tyAns' at a closed type.
 data Ans
@@ -144,7 +143,6 @@ data Ans
       AOut
     | -- | In the universe, with a tree of constructor choices if the answer is Yes.
       AIn (Maybe SkTree)
-    deriving (Eq, Show)
 
 -- | The answer at a field type of a constructor.
 data FieldAns
