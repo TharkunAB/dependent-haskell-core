@@ -2356,7 +2356,10 @@ Rules for the whole slice:
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
    closed term of a first-order type does not change its value. Its
    conditions follow graded-type-theory's list. Then call Pass C1
-   (`eraseProofCase`) with open termination witnesses.
+   (`eraseProofCase`) with open termination witnesses. First-order types
+   are read on type skeletons. A datatype that is positive only through
+   another datatype (nested positivity, for example a rose tree through a
+   list) is not first-order here; it is a strict extension.
 
 ### Slice 13c: realizability over our combinators
 
@@ -2405,9 +2408,10 @@ could drop. The decision follows as a QUESTION.
 
 ## Slice 14: from our combinators to a topos, and the local library
 
-**Status: in progress on branch `team/cwf-realizability`. 14a is done.
-14b has its design note, with its acceptance restated; 14i is being
-mapped.**
+**Status: in progress on branch `team/cwf-realizability`. 14a and 14b
+are done. 14i slices 0 to 8 are done. 14c is at the probe stage: its
+datatypes must be strictly positive under the fork's totality checker,
+and that constrains the design (see 14c).**
 
 Matti started this slice on 2026-12-09, after Slice 13c. It connects
 three parts that exist: the substitution structure of Slice 13b, the
@@ -2563,6 +2567,10 @@ dependent-math.
    adjunction record (two preorder proofs). Where the instances live
    follows the move of the combinator theory into the library (14i).
 
+Status: done. The applicative morphisms, the three compiler instances,
+the retraction, both no-go lemmas, `δ'` and the adjunction are in
+`dhcore-lib`.
+
 ### Slice 14c: slice categories and LCCC (library)
 
 Over the `Category` class of dependent-math: the slice category `C/X`,
@@ -2571,6 +2579,19 @@ any category with pullbacks, `f* ⊣ Π_f`, and an `LCCC` record that uses
 the adjunctions of dependent-math. Acceptance: the slice category with
 its laws, `Σ_f ⊣ f*`, and an LCCC instance for setoids (`SetoidHom`), or
 the record and a recorded reason why the instance waits.
+
+Status: probe stage; the design waits for Matti. Each function must be
+total under the fork's totality checker, so each datatype that a
+function matches or builds must be strictly positive. Probes show: a
+constructor field that holds an `Inspect` of an open type family makes a
+datatype non-positive (the same field through a closed family does not);
+a constructor with a class context cannot be promoted; laws stated with
+the bare family `MorEq` give total law proofs, but building the newtype
+`EqMor` is a cast through a non-positive datatype. So the slice
+morphisms need a design that 14b's pattern suggests (relations as type
+parameters, retained values behind an `Inspect` of a variable). In a
+probe, the natural-number pullbacks written in the
+family-and-specification pattern of dependent-math are total.
 
 ### Slice 14d: assemblies (library)
 
