@@ -961,7 +961,7 @@ data SemMult
 -- | Semantic usage lattice @{⊥, 0, 1, ω}@.
 data SemUsage
     = SBot
-    | SZero
+    | SZeroU
     | SOneU
     | SManyU
     deriving (Eq, Show)
@@ -986,14 +986,14 @@ semMul SMany _ = SMany
 -- | Semantic usage addition.
 semAdd :: SemUsage -> SemUsage -> SemUsage
 semAdd SBot SBot = SBot
-semAdd SBot SZero = SBot
-semAdd SZero SBot = SBot
+semAdd SBot SZeroU = SBot
+semAdd SZeroU SBot = SBot
 semAdd SBot SOneU = SOneU
 semAdd SOneU SBot = SOneU
 semAdd SBot SManyU = SManyU
 semAdd SManyU SBot = SManyU
-semAdd SZero u = u
-semAdd u SZero = u
+semAdd SZeroU u = u
+semAdd u SZeroU = u
 semAdd SOneU SOneU = SManyU
 semAdd SOneU SManyU = SManyU
 semAdd SManyU SOneU = SManyU
@@ -1003,10 +1003,10 @@ semAdd SManyU SManyU = SManyU
 semSup :: SemUsage -> SemUsage -> SemUsage
 semSup SBot u = u
 semSup u SBot = u
-semSup SZero SZero = SZero
-semSup SZero SOneU = SManyU
-semSup SZero SManyU = SManyU
-semSup SOneU SZero = SManyU
+semSup SZeroU SZeroU = SZeroU
+semSup SZeroU SOneU = SManyU
+semSup SZeroU SManyU = SManyU
+semSup SOneU SZeroU = SManyU
 semSup SOneU SOneU = SOneU
 semSup SOneU SManyU = SManyU
 semSup SManyU _ = SManyU
@@ -1014,15 +1014,15 @@ semSup SManyU _ = SManyU
 -- | Semantic scaling by a non-zero multiplicity.
 semScale :: SemMult -> SemUsage -> SemUsage
 semScale SOne u = u
-semScale SMany SBot = SZero
-semScale SMany SZero = SZero
+semScale SMany SBot = SZeroU
+semScale SMany SZeroU = SZeroU
 semScale SMany SOneU = SManyU
 semScale SMany SManyU = SManyU
 
 -- | Semantic scaling by a usage.
 semScaleU :: SemUsage -> SemUsage -> SemUsage
 semScaleU SBot _ = SBot
-semScaleU SZero _ = SZero
+semScaleU SZeroU _ = SZeroU
 semScaleU SOneU u = u
 semScaleU SManyU u = semScale SMany u
 
@@ -1036,8 +1036,8 @@ data SemSubMult p q where
 type SemSubUsage :: SemUsage -> SemUsage -> Type
 data SemSubUsage u v where
     SSUBot :: SemSubUsage SBot v
-    SSUZero :: SemSubUsage SZero SZero
-    SSUZeroMany :: SemSubUsage SZero SManyU
+    SSUZero :: SemSubUsage SZeroU SZeroU
+    SSUZeroMany :: SemSubUsage SZeroU SManyU
     SSUOne :: SemSubUsage SOneU SOneU
     SSUOneMany :: SemSubUsage SOneU SManyU
     SSUMany :: SemSubUsage SManyU SManyU
@@ -1057,7 +1057,7 @@ semMultToUsage SMany = SManyU
 -- | Evaluate a syntactic 'Usage' under an algebraic valuation.
 evalUsage :: Val -> Usage -> SemUsage
 evalUsage _ UBot = SBot
-evalUsage _ UZero = SZero
+evalUsage _ UZero = SZeroU
 evalUsage rho (UMult p) = semMultToUsage (evalMult rho p)
 
 -- | Transitivity of 'SemSubMult'.
@@ -1196,7 +1196,7 @@ uSupSound rho (UMult p) (UMult q) = case mMulSound rho p q of
 -- | Reflexivity of 'SemSubUsage'.
 semSubUsageRefl :: foreach (u :: SemUsage) -> SemSubUsage u u
 semSubUsageRefl SBot = SSUBot
-semSubUsageRefl SZero = SSUZero
+semSubUsageRefl SZeroU = SSUZero
 semSubUsageRefl SOneU = SSUOne
 semSubUsageRefl SManyU = SSUMany
 
@@ -1267,29 +1267,29 @@ notManyLeZero d = case d of {}
 
 semSupManyL :: foreach (x :: SemUsage) -> semSup SManyU x :~: SManyU
 semSupManyL SBot = Refl
-semSupManyL SZero = Refl
+semSupManyL SZeroU = Refl
 semSupManyL SOneU = Refl
 semSupManyL SManyU = Refl
 
 semSupAssoc :: foreach (x :: SemUsage) (y :: SemUsage) (z :: SemUsage) -> semSup (semSup x y) z :~: semSup x (semSup y z)
 semSupAssoc SBot _ _ = Refl
-semSupAssoc SZero SBot _ = Refl
-semSupAssoc SZero SZero SBot = Refl
-semSupAssoc SZero SZero SZero = Refl
-semSupAssoc SZero SZero SOneU = Refl
-semSupAssoc SZero SZero SManyU = Refl
-semSupAssoc SZero SOneU SBot = Refl
-semSupAssoc SZero SOneU SZero = Refl
-semSupAssoc SZero SOneU SOneU = Refl
-semSupAssoc SZero SOneU SManyU = Refl
-semSupAssoc SZero SManyU z = case semSupManyL z of Refl -> Refl
+semSupAssoc SZeroU SBot _ = Refl
+semSupAssoc SZeroU SZeroU SBot = Refl
+semSupAssoc SZeroU SZeroU SZeroU = Refl
+semSupAssoc SZeroU SZeroU SOneU = Refl
+semSupAssoc SZeroU SZeroU SManyU = Refl
+semSupAssoc SZeroU SOneU SBot = Refl
+semSupAssoc SZeroU SOneU SZeroU = Refl
+semSupAssoc SZeroU SOneU SOneU = Refl
+semSupAssoc SZeroU SOneU SManyU = Refl
+semSupAssoc SZeroU SManyU z = case semSupManyL z of Refl -> Refl
 semSupAssoc SOneU SBot _ = Refl
-semSupAssoc SOneU SZero SBot = Refl
-semSupAssoc SOneU SZero SZero = Refl
-semSupAssoc SOneU SZero SOneU = Refl
-semSupAssoc SOneU SZero SManyU = Refl
+semSupAssoc SOneU SZeroU SBot = Refl
+semSupAssoc SOneU SZeroU SZeroU = Refl
+semSupAssoc SOneU SZeroU SOneU = Refl
+semSupAssoc SOneU SZeroU SManyU = Refl
 semSupAssoc SOneU SOneU SBot = Refl
-semSupAssoc SOneU SOneU SZero = Refl
+semSupAssoc SOneU SOneU SZeroU = Refl
 semSupAssoc SOneU SOneU SOneU = Refl
 semSupAssoc SOneU SOneU SManyU = Refl
 semSupAssoc SOneU SManyU z = case semSupManyL z of Refl -> Refl
@@ -1299,31 +1299,31 @@ semSupAssoc SManyU y z = case semSupManyL y of
 
 semSupComm :: foreach (x :: SemUsage) (y :: SemUsage) -> semSup x y :~: semSup y x
 semSupComm SBot SBot = Refl
-semSupComm SBot SZero = Refl
+semSupComm SBot SZeroU = Refl
 semSupComm SBot SOneU = Refl
 semSupComm SBot SManyU = Refl
-semSupComm SZero SBot = Refl
-semSupComm SZero SZero = Refl
-semSupComm SZero SOneU = Refl
-semSupComm SZero SManyU = Refl
+semSupComm SZeroU SBot = Refl
+semSupComm SZeroU SZeroU = Refl
+semSupComm SZeroU SOneU = Refl
+semSupComm SZeroU SManyU = Refl
 semSupComm SOneU SBot = Refl
-semSupComm SOneU SZero = Refl
+semSupComm SOneU SZeroU = Refl
 semSupComm SOneU SOneU = Refl
 semSupComm SOneU SManyU = Refl
 semSupComm SManyU SBot = Refl
-semSupComm SManyU SZero = Refl
+semSupComm SManyU SZeroU = Refl
 semSupComm SManyU SOneU = Refl
 semSupComm SManyU SManyU = Refl
 
 semSupIdem :: foreach (x :: SemUsage) -> semSup x x :~: x
 semSupIdem SBot = Refl
-semSupIdem SZero = Refl
+semSupIdem SZeroU = Refl
 semSupIdem SOneU = Refl
 semSupIdem SManyU = Refl
 
 semSupBotR :: foreach (x :: SemUsage) -> semSup x SBot :~: x
 semSupBotR SBot = Refl
-semSupBotR SZero = Refl
+semSupBotR SZeroU = Refl
 semSupBotR SOneU = Refl
 semSupBotR SManyU = Refl
 
@@ -1335,67 +1335,67 @@ semUsageIsBoundedJoinSemilattice =
         (\_ -> Refl)
         semSupBotR
 
-semAddZeroL :: foreach (x :: SemUsage) -> semAdd SZero x :~: x
+semAddZeroL :: foreach (x :: SemUsage) -> semAdd SZeroU x :~: x
 semAddZeroL SBot = Refl
-semAddZeroL SZero = Refl
+semAddZeroL SZeroU = Refl
 semAddZeroL SOneU = Refl
 semAddZeroL SManyU = Refl
 
-semAddZeroR :: foreach (x :: SemUsage) -> semAdd x SZero :~: x
+semAddZeroR :: foreach (x :: SemUsage) -> semAdd x SZeroU :~: x
 semAddZeroR SBot = Refl
-semAddZeroR SZero = Refl
+semAddZeroR SZeroU = Refl
 semAddZeroR SOneU = Refl
 semAddZeroR SManyU = Refl
 
 semAddAssoc :: foreach (x :: SemUsage) (y :: SemUsage) (z :: SemUsage) -> semAdd (semAdd x y) z :~: semAdd x (semAdd y z)
 semAddAssoc SBot SBot SBot = Refl
-semAddAssoc SBot SBot SZero = Refl
+semAddAssoc SBot SBot SZeroU = Refl
 semAddAssoc SBot SBot SOneU = Refl
 semAddAssoc SBot SBot SManyU = Refl
-semAddAssoc SBot SZero SBot = Refl
-semAddAssoc SBot SZero SZero = Refl
-semAddAssoc SBot SZero SOneU = Refl
-semAddAssoc SBot SZero SManyU = Refl
+semAddAssoc SBot SZeroU SBot = Refl
+semAddAssoc SBot SZeroU SZeroU = Refl
+semAddAssoc SBot SZeroU SOneU = Refl
+semAddAssoc SBot SZeroU SManyU = Refl
 semAddAssoc SBot SOneU SBot = Refl
-semAddAssoc SBot SOneU SZero = Refl
+semAddAssoc SBot SOneU SZeroU = Refl
 semAddAssoc SBot SOneU SOneU = Refl
 semAddAssoc SBot SOneU SManyU = Refl
 semAddAssoc SBot SManyU SBot = Refl
-semAddAssoc SBot SManyU SZero = Refl
+semAddAssoc SBot SManyU SZeroU = Refl
 semAddAssoc SBot SManyU SOneU = Refl
 semAddAssoc SBot SManyU SManyU = Refl
-semAddAssoc SZero y z = case semAddZeroL y of
+semAddAssoc SZeroU y z = case semAddZeroL y of
     Refl -> case semAddZeroL (semAdd y z) of Refl -> Refl
 semAddAssoc SOneU SBot SBot = Refl
-semAddAssoc SOneU SBot SZero = Refl
+semAddAssoc SOneU SBot SZeroU = Refl
 semAddAssoc SOneU SBot SOneU = Refl
 semAddAssoc SOneU SBot SManyU = Refl
-semAddAssoc SOneU SZero SBot = Refl
-semAddAssoc SOneU SZero SZero = Refl
-semAddAssoc SOneU SZero SOneU = Refl
-semAddAssoc SOneU SZero SManyU = Refl
+semAddAssoc SOneU SZeroU SBot = Refl
+semAddAssoc SOneU SZeroU SZeroU = Refl
+semAddAssoc SOneU SZeroU SOneU = Refl
+semAddAssoc SOneU SZeroU SManyU = Refl
 semAddAssoc SOneU SOneU SBot = Refl
-semAddAssoc SOneU SOneU SZero = Refl
+semAddAssoc SOneU SOneU SZeroU = Refl
 semAddAssoc SOneU SOneU SOneU = Refl
 semAddAssoc SOneU SOneU SManyU = Refl
 semAddAssoc SOneU SManyU SBot = Refl
-semAddAssoc SOneU SManyU SZero = Refl
+semAddAssoc SOneU SManyU SZeroU = Refl
 semAddAssoc SOneU SManyU SOneU = Refl
 semAddAssoc SOneU SManyU SManyU = Refl
 semAddAssoc SManyU SBot SBot = Refl
-semAddAssoc SManyU SBot SZero = Refl
+semAddAssoc SManyU SBot SZeroU = Refl
 semAddAssoc SManyU SBot SOneU = Refl
 semAddAssoc SManyU SBot SManyU = Refl
-semAddAssoc SManyU SZero SBot = Refl
-semAddAssoc SManyU SZero SZero = Refl
-semAddAssoc SManyU SZero SOneU = Refl
-semAddAssoc SManyU SZero SManyU = Refl
+semAddAssoc SManyU SZeroU SBot = Refl
+semAddAssoc SManyU SZeroU SZeroU = Refl
+semAddAssoc SManyU SZeroU SOneU = Refl
+semAddAssoc SManyU SZeroU SManyU = Refl
 semAddAssoc SManyU SOneU SBot = Refl
-semAddAssoc SManyU SOneU SZero = Refl
+semAddAssoc SManyU SOneU SZeroU = Refl
 semAddAssoc SManyU SOneU SOneU = Refl
 semAddAssoc SManyU SOneU SManyU = Refl
 semAddAssoc SManyU SManyU SBot = Refl
-semAddAssoc SManyU SManyU SZero = Refl
+semAddAssoc SManyU SManyU SZeroU = Refl
 semAddAssoc SManyU SManyU SOneU = Refl
 semAddAssoc SManyU SManyU SManyU = Refl
 
@@ -1414,27 +1414,27 @@ semAddMonoL ::
 semAddMonoL _ x2 y d = case d of
     SSUBot -> case y of
         SBot -> SSUBot
-        SZero -> SSUBot
+        SZeroU -> SSUBot
         SOneU -> case x2 of
             SBot -> SSUOne
-            SZero -> SSUOne
+            SZeroU -> SSUOne
             SOneU -> SSUOneMany
             SManyU -> SSUOneMany
         SManyU -> case x2 of
             SBot -> SSUMany
-            SZero -> SSUMany
+            SZeroU -> SSUMany
             SOneU -> SSUMany
             SManyU -> SSUMany
-    SSUZero -> semSubUsageRefl (semAdd SZero y)
+    SSUZero -> semSubUsageRefl (semAdd SZeroU y)
     SSUZeroMany -> case y of
         SBot -> SSUBot
-        SZero -> SSUZeroMany
+        SZeroU -> SSUZeroMany
         SOneU -> SSUOneMany
         SManyU -> SSUMany
     SSUOne -> semSubUsageRefl (semAdd SOneU y)
     SSUOneMany -> case y of
         SBot -> SSUOneMany
-        SZero -> SSUOneMany
+        SZeroU -> SSUOneMany
         SOneU -> SSUMany
         SManyU -> SSUMany
     SSUMany -> semSubUsageRefl (semAdd SManyU y)
@@ -1446,33 +1446,33 @@ semAddMonoR ::
 semAddMonoR x _ y2 d = case d of
     SSUBot -> case x of
         SBot -> SSUBot
-        SZero -> SSUBot
+        SZeroU -> SSUBot
         SOneU -> case y2 of
             SBot -> SSUOne
-            SZero -> SSUOne
+            SZeroU -> SSUOne
             SOneU -> SSUOneMany
             SManyU -> SSUOneMany
         SManyU -> case y2 of
             SBot -> SSUMany
-            SZero -> SSUMany
+            SZeroU -> SSUMany
             SOneU -> SSUMany
             SManyU -> SSUMany
-    SSUZero -> semSubUsageRefl (semAdd x SZero)
+    SSUZero -> semSubUsageRefl (semAdd x SZeroU)
     SSUZeroMany -> case x of
         SBot -> SSUBot
-        SZero -> SSUZeroMany
+        SZeroU -> SSUZeroMany
         SOneU -> SSUOneMany
         SManyU -> SSUMany
     SSUOne -> semSubUsageRefl (semAdd x SOneU)
     SSUOneMany -> case x of
         SBot -> SSUOneMany
-        SZero -> SSUOneMany
+        SZeroU -> SSUOneMany
         SOneU -> SSUMany
         SManyU -> SSUMany
     SSUMany -> semSubUsageRefl (semAdd x SManyU)
 
--- | The 4-element usage algebra @(SemUsage, semAdd, SZero, SemSubUsage)@ is an ordered monoid.
-semUsageIsOrderedMonoid :: IsOrderedMonoid SemUsage semAdd SZero SemSubUsage
+-- | The 4-element usage algebra @(SemUsage, semAdd, SZeroU, SemSubUsage)@ is an ordered monoid.
+semUsageIsOrderedMonoid :: IsOrderedMonoid SemUsage semAdd SZeroU SemSubUsage
 semUsageIsOrderedMonoid =
     MkIsOrderedMonoid
         (MkIsMonoid (MkIsSemigroup semAddAssoc) semAddZeroL semAddZeroR)
@@ -1493,7 +1493,7 @@ data SemBFUsage
 
 -- | Embed a bottom-free usage grade into 'SemUsage'.
 semBFToUsage :: SemBFUsage -> SemUsage
-semBFToUsage SBFZero = SZero
+semBFToUsage SBFZero = SZeroU
 semBFToUsage SBFOne = SOneU
 semBFToUsage SBFMany = SManyU
 
