@@ -2213,10 +2213,17 @@ Rules for the whole slice:
    neutral terms, reflection and reification, and a fundamental theorem
    for open logical contexts. Acceptance: every term with a
    `LogicalHasType` derivation in a well-formed logical context reduces
-   to a value or to a neutral term. First restriction: contexts without
+   to a value or to a neutral term. First restrictions: contexts without
    type variables of kind `KType` (`skel0` gives them no skeleton of their
-   own). The extension (a neutral skeleton, or candidates for type
-   variables) is a follow-up. Status: list A (the commutation of the
+   own), and contexts without coercion variables (`NoCoer`). The second is
+   the thesis's own restriction (Lemma C.74, consistency, and Theorem
+   C.78, progress: "We restrict Γ not to have any coercion variables
+   bound. Otherwise, a coercion assumption might relate, say, Int and
+   Bool"). A cast by such a variable can be stuck and not neutral, and
+   the open proof uses `progressOpen` (C.78) where the closed proof uses
+   `progress`. The extensions (a neutral skeleton or candidates for type
+   variables; neutral forms for casts that a coercion variable blocks)
+   are follow-ups. Status: list A (the commutation of the
    weakening action with each constructor that the logical rules use) is
    done in `DHCore.Dep.Logical.WkCommute`, and list B in
    `DHCore.Dep.Logical.WkInst`. The design is `Note [Slice 13b-3 design]`
