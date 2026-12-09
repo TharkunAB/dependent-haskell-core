@@ -5,12 +5,9 @@
 {- | The open fundamental theorem of Slice 13b-3 (step 13b-3e): the
 dispatcher 'fundamentalO' and the functions on the list judgments that
 are mutually recursive with it. See Note [The open fundamental theorem]
-in "DHCore.Dep.Logical.Open.FundBase" and Note [Pending cases].
+in "DHCore.Dep.Logical.Open.FundBase".
 -}
 module DHCore.Dep.Logical.Open.Fundamental (
-    PendCase,
-    PendCaseR,
-    FundPending (..),
     fundamentalO,
     fundAltsO,
     fundAltsRO,
@@ -23,7 +20,7 @@ import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundRes, LitIH (..), SlotsIH (..))
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO)
 import DHCore.Dep.Logical.Open.FundCoer (fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO)
-import DHCore.Dep.Logical.Open.FundData (fundConO)
+import DHCore.Dep.Logical.Open.FundData (fundCaseO, fundCaseRO, fundConO)
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
@@ -40,89 +37,35 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
-{- Note [Pending cases]
-~~~~~~~~~~~~~~~~~~~~~~~
-Step 13b-3e adds the case lemmas of 'fundamentalO' in several commits.
-'fundamentalO' has its final form from the first commit, so that the
-totality checker checks the recursion through the induction hypotheses
-and the list judgments early. A case that has no lemma yet calls a
-field of 'FundPending'. The field takes the derivation and the results
-that the final lemma takes, and the derivation of each premise, so that
-the indices of the premise are not ambiguous. Each field type fits all
-the rules with the same form of premises: 'PendCase' fits 'LTyCase', for
-example. When the last rule of a form has its lemma, its field goes. When no field remains, 'FundPending' goes.
--}
-
--- | 'LTyCase': the scrutinee and the alternatives. See Note [Pending cases].
-type PendCase :: Sig -> RoleTable -> Type
-type PendCase sig rt =
-    forall (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) (e1 :: Expr) (a1 :: Ty) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty).
-    foreach (gt :: List Entry) (sl :: SubList) ->
-    World sig WkId gt gt ->
-    SemSub sig rt gt sl g ->
-    LogicalHasType sig g lvl e a ->
-    LogicalHasType sig g L0 e1 a1 ->
-    FundRes sig rt gt sl L0 e1 a1 ->
-    AltsIH sig rt gt sl g q alts cs ts r ->
-    FundRes sig rt gt sl lvl e a
-
--- | 'LTyCaseR': the scrutinee and the alternatives. See Note [Pending cases].
-type PendCaseR :: Sig -> RoleTable -> Type
-type PendCaseR sig rt =
-    forall (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) (e1 :: Expr) (a1 :: Ty) (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty).
-    foreach (gt :: List Entry) (sl :: SubList) ->
-    World sig WkId gt gt ->
-    SemSub sig rt gt sl g ->
-    LogicalHasType sig g lvl e a ->
-    LogicalHasType sig g L0 e1 a1 ->
-    FundRes sig rt gt sl L0 e1 a1 ->
-    AltsRIH sig rt gt sl g q alts cs ts i d j r ->
-    FundRes sig rt gt sl lvl e a
-
--- | The cases of 'fundamentalO' that have no lemma yet. See Note [Pending cases].
-type FundPending :: Sig -> RoleTable -> Type
-data FundPending sig rt where
-    FundPending ::
-        PendCase sig rt ->
-        PendCaseR sig rt ->
-        FundPending sig rt
-
-pendCase :: FundPending sig rt -> PendCase sig rt
-pendCase (FundPending p _) = p
-
-pendCaseR :: FundPending sig rt -> PendCaseR sig rt
-pendCaseR (FundPending _ p) = p
-
 -- | The open fundamental theorem. See Note [The open fundamental theorem] in "DHCore.Dep.Logical.Open.FundBase".
 fundamentalO ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    FundPending sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (e :: Expr) (a :: Ty) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalHasType sig g lvl e a ->
     FundRes sig rt gt sl lvl e a
-fundamentalO sig rt _ _ (MkLeastRoles rsig _) _ gt g sl lvl (EVar x) a wd ss (LTyVar l lrt) =
+fundamentalO sig rt _ _ (MkLeastRoles rsig _) gt g sl lvl (EVar x) a wd ss (LTyVar l lrt) =
     fundVarO sig rt rsig gt g sl lvl x a wd ss l lrt
-fundamentalO sig rt _ _ _ _ gt g sl L0 (EVar x) _ _ ss (LTyVarR l _) = fundVarRO sig rt gt g sl x ss l
-fundamentalO sig rt _ _ _ _ gt g sl L0 (EVar x) _ _ ss (LTyVarTR l _) = fundVarTRO sig rt gt g sl x ss l
-fundamentalO sig rt _ _ _ _ gt _ sl L0 (EMatch m) _ _ _ LTyMatch = fundMatchO sig rt gt sl m
-fundamentalO sig rt _ _ _ _ gt _ sl L0 EMultOne _ _ _ LTyMultOne = fundMultOneO sig rt gt sl
-fundamentalO sig rt _ _ _ _ gt _ sl L0 EMultMany _ _ _ LTyMultMany = fundMultManyO sig rt gt sl
-fundamentalO sig rt _ _ _ _ gt _ sl L0 (EMultMul p q) _ _ _ (LTyMultMul _ _) = fundMultMulO sig rt gt sl p q
-fundamentalO sig rt _ _ _ _ gt _ sl L0 (ELit l) _ _ _ LTyLit = fundLitO sig rt gt sl l
-fundamentalO sig rt ws ls lr pend gt g sl L1 e a wd ss (LTy0To1 d0) =
-    fund0To1O sig rt gt g sl e a ss d0 (fundamentalO sig rt ws ls lr pend gt g sl L0 e a wd ss d0)
-fundamentalO sig rt ws _ lr _ gt g sl _ (EAbsurd r co) _ wd ss der@(LTyAbsurd _ _ _) =
+fundamentalO sig rt _ _ _ gt g sl L0 (EVar x) _ _ ss (LTyVarR l _) = fundVarRO sig rt gt g sl x ss l
+fundamentalO sig rt _ _ _ gt g sl L0 (EVar x) _ _ ss (LTyVarTR l _) = fundVarTRO sig rt gt g sl x ss l
+fundamentalO sig rt _ _ _ gt _ sl L0 (EMatch m) _ _ _ LTyMatch = fundMatchO sig rt gt sl m
+fundamentalO sig rt _ _ _ gt _ sl L0 EMultOne _ _ _ LTyMultOne = fundMultOneO sig rt gt sl
+fundamentalO sig rt _ _ _ gt _ sl L0 EMultMany _ _ _ LTyMultMany = fundMultManyO sig rt gt sl
+fundamentalO sig rt _ _ _ gt _ sl L0 (EMultMul p q) _ _ _ (LTyMultMul _ _) = fundMultMulO sig rt gt sl p q
+fundamentalO sig rt _ _ _ gt _ sl L0 (ELit l) _ _ _ LTyLit = fundLitO sig rt gt sl l
+fundamentalO sig rt ws ls lr gt g sl L1 e a wd ss (LTy0To1 d0) =
+    fund0To1O sig rt gt g sl e a ss d0 (fundamentalO sig rt ws ls lr gt g sl L0 e a wd ss d0)
+fundamentalO sig rt ws _ lr gt g sl _ (EAbsurd r co) _ wd ss der@(LTyAbsurd _ _ _) =
     fundAbsurdO sig rt ws lr gt g sl r co wd ss der
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ELam tm mp a body) _ _ ss der@(LTyLam _ ka de fr) =
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ELam tm mp a body) _ _ ss der@(LTyLam _ ka de fr) =
     case typeOfD sig (ETerm a : g) body (logicalToHasType sig de) of
         Is b ->
-            fundLamO sig rt rsig gt g sl lvl tm mp a body b ss ka fr der (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ETerm a : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (EApp f u) b wd ss der@(LTyApp df de) =
+            fundLamO sig rt rsig gt g sl lvl tm mp a body b ss ka fr der (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm a : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr gt g sl lvl (EApp f u) b wd ss der@(LTyApp df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TArr tm mf mp a _) ->
             fundAppO
@@ -143,13 +86,13 @@ fundamentalO sig rt ws ls lr pend gt g sl lvl (EApp f u) b wd ss der@(LTyApp df 
                 wd
                 ss
                 der
-                (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TArr tm mf mp a b) wd ss df)
-                (fundamentalO sig rt ws ls lr pend gt g sl L0 u a wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ELamR tm vis mp a body) _ wd ss der@(LTyLamR _ ka kb de) =
+                (fundamentalO sig rt ws ls lr gt g sl lvl f (TArr tm mf mp a b) wd ss df)
+                (fundamentalO sig rt ws ls lr gt g sl L0 u a wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ELamR tm vis mp a body) _ wd ss der@(LTyLamR _ ka kb de) =
     case typeOfD sig (ERet a : g) body (logicalToHasType sig de) of
         Is b ->
-            fundLamRO sig rt rsig gt g sl lvl tm vis mp a body b wd ss ka kb der (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ERet a : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (EApp f u) _ wd ss der@(LTyAppR df de) =
+            fundLamRO sig rt rsig gt g sl lvl tm vis mp a body b wd ss ka kb der (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ERet a : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (EApp f u) _ wd ss der@(LTyAppR df de) =
     case typeOfD sig g f (logicalToHasType sig df) of
         Is (TPi tm vis mp a b) ->
             fundAppRO
@@ -173,51 +116,51 @@ fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (EApp f u) _
                 der
                 df
                 de
-                (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TPi tm vis mp a b) wd ss df)
-                (fundamentalO sig rt ws ls lr pend gt g sl L0 u a wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ETLam tm k body) _ wd ss (LTyTLamIdx lwik kb de) = case k of
+                (fundamentalO sig rt ws ls lr gt g sl lvl f (TPi tm vis mp a b) wd ss df)
+                (fundamentalO sig rt ws ls lr gt g sl L0 u a wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ETLam tm k body) _ wd ss (LTyTLamIdx lwik kb de) = case k of
     KType -> case lwik of {}
     KUnboxed _ -> case lwik of {}
     KFun _ _ _ -> case lwik of {}
     KCoFun _ _ _ -> case lwik of {}
     KTy a -> case typeOfD sig (EType (KTy a) : g) body (logicalToHasType sig de) of
-        Is b -> fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType (KTy a) : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ETApp e0 t) _ wd ss der@(LTyTAppIdx de kt) =
+        Is b -> fundTLamIdxO sig rt rsig gt g sl lvl tm a body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (EType (KTy a) : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ETApp e0 t) _ wd ss der@(LTyTAppIdx de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is (TAll tm mf (KTy a) b) -> fundTAppIdxO sig rt ws rsig gt g sl lvl e0 t tm mf a b wd ss der de kt (fundamentalO sig rt ws ls lr pend gt g sl lvl e0 (TAll tm mf (KTy a) b) wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl L1 (ETLam tm _ body) _ wd ss (LTyTLamType _ de) =
+        Is (TAll tm mf (KTy a) b) -> fundTAppIdxO sig rt ws rsig gt g sl lvl e0 t tm mf a b wd ss der de kt (fundamentalO sig rt ws ls lr gt g sl lvl e0 (TAll tm mf (KTy a) b) wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L1 (ETLam tm _ body) _ wd ss (LTyTLamType _ de) =
     case typeOfD sig (EType KType : g) body (logicalToHasType sig de) of
-        Is b -> fundTLamTypeO sig rt rsig gt g sl tm body b ss (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (EType KType : g) sl1 L1 body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl L1 (ETApp e0 t) _ wd ss der@(LTyTAppType de kt) =
+        Is b -> fundTLamTypeO sig rt rsig gt g sl tm body b ss (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (EType KType : g) sl1 L1 body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr gt g sl L1 (ETApp e0 t) _ wd ss der@(LTyTAppType de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is (TAll tm mf KType b) -> fundTAppTypeO sig rt ws gt g sl e0 t tm mf b wd ss der kt (fundamentalO sig rt ws ls lr pend gt g sl L1 e0 (TAll tm mf KType b) wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoLam t1 t2 body) _ wd ss (LTyCoLam _ _ kb de) =
+        Is (TAll tm mf KType b) -> fundTAppTypeO sig rt ws gt g sl e0 t tm mf b wd ss der kt (fundamentalO sig rt ws ls lr gt g sl L1 e0 (TAll tm mf KType b) wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoLam t1 t2 body) _ wd ss (LTyCoLam _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoLamR t1 t2 body) _ wd ss (LTyCoLamR _ _ kb de) =
+        Is b -> fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoLamR t1 t2 body) _ wd ss (LTyCoLamR _ _ kb de) =
     case typeOfD sig (ECoerR t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> fundCoLamRO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoerR t1 t2 : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoApp f co) _ wd ss der@(LTyCoApp df hco) =
+        Is b -> fundCoLamRO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ECoerR t1 t2 : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoApp f co) _ wd ss der@(LTyCoApp df hco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArr t1 t2 b) -> fundCoAppO sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TCoArr t1 t2 b) wd ss df)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoAppR f rco) _ wd ss der@(LTyCoAppR df hrco) =
+        Is (TCoArr t1 t2 b) -> fundCoAppO sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco (fundamentalO sig rt ws ls lr gt g sl lvl f (TCoArr t1 t2 b) wd ss df)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl lvl (ECoAppR f rco) _ wd ss der@(LTyCoAppR df hrco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is (TCoArrR t1 t2 b) -> fundCoAppRO sig rt ws rsig gt g sl lvl f rco t1 t2 b wd ss der df hrco (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TCoArrR t1 t2 b) wd ss df)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 co) a wd ss der@(LTyCastPrim de hco) =
+        Is (TCoArrR t1 t2 b) -> fundCoAppRO sig rt ws rsig gt g sl lvl f rco t1 t2 b wd ss der df hrco (fundamentalO sig rt ws ls lr gt g sl lvl f (TCoArrR t1 t2 b) wd ss df)
+fundamentalO sig rt ws ls lr gt g sl L0 (ECast e0 co) a wd ss der@(LTyCastPrim de hco) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco LKPrim (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 co) a wd ss der@(LTyCast de hco kt2) =
+        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco LKPrim (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr gt g sl L0 (ECast e0 co) a wd ss der@(LTyCast de hco kt2) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco kt2 (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastRPrim de hrco) =
+        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco kt2 (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastRPrim de hrco) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco LKPrim (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastR de hrco kt2) =
+        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco LKPrim (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastR de hrco kt2) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco kt2 (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl L0 (ECon d j ts _ xs kos es) _ wd ss der@(LTyCon ld lcon lka slots) =
-    fundConO sig rt ws ls rsig gt g sl d j ts xs kos es wd ss ld lcon lka der (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss slots)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseMatch e0 _ m u) r wd ss (LTyCaseMatch de _ dm du) =
+        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco kt2 (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (ECon d j ts _ xs kos es) _ wd ss der@(LTyCon ld lcon lka slots) =
+    fundConO sig rt ws ls rsig gt g sl d j ts xs kos es wd ss ld lcon lka der (fundSlotsO sig rt ws ls lr gt g sl es wd ss slots)
+fundamentalO sig rt ws ls lr gt g sl lvl (ECaseMatch e0 _ m u) r wd ss (LTyCaseMatch de _ dm du) =
     fundCaseMatchO
         sig
         rt
@@ -228,10 +171,10 @@ fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseMatch e0 _ m u) r wd ss (LTy
         r
         m
         u
-        (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 TMatchability wd ss de)
-        (fundamentalO sig rt ws ls lr pend gt g sl lvl m r wd ss dm)
-        (fundamentalO sig rt ws ls lr pend gt g sl lvl u r wd ss du)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseLit e0 _ ks arms def) r wd ss (LTyCaseLit de _ _ lbs ddef) =
+        (fundamentalO sig rt ws ls lr gt g sl L0 e0 TMatchability wd ss de)
+        (fundamentalO sig rt ws ls lr gt g sl lvl m r wd ss dm)
+        (fundamentalO sig rt ws ls lr gt g sl lvl u r wd ss du)
+fundamentalO sig rt ws ls lr gt g sl lvl (ECaseLit e0 _ ks arms def) r wd ss (LTyCaseLit de _ _ lbs ddef) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is (TPrim p) ->
             fundCaseLitO
@@ -251,36 +194,18 @@ fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseLit e0 _ ks arms def) r wd s
                 wd
                 ss
                 de
-                (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 (TPrim p) wd ss de)
-                (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ETerm (TPrim p) : g) sl1 lvl def (shiftTy Zero r) wd1 ss1 ddef)
-                (\gt1 sl1 wd1 ss1 -> fundLitsO sig rt ws ls lr pend gt1 (ETerm (TPrim p) : g) sl1 lvl arms wd1 ss1 lbs)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECase _ e0 _ alts) _ wd ss der@(LTyCase _ de _ _ _ lalts) =
+                (fundamentalO sig rt ws ls lr gt g sl L0 e0 (TPrim p) wd ss de)
+                (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm (TPrim p) : g) sl1 lvl def (shiftTy Zero r) wd1 ss1 ddef)
+                (\gt1 sl1 wd1 ss1 -> fundLitsO sig rt ws ls lr gt1 (ETerm (TPrim p) : g) sl1 lvl arms wd1 ss1 lbs)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (ECase q e0 r alts) _ wd ss (LTyCase _ de ld lka _ lalts) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te ->
-            pendCase
-                pend
-                gt
-                sl
-                wd
-                ss
-                der
-                de
-                (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-                (fundAltsO sig rt ws ls lr pend gt g sl alts wd ss lalts)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECaseR _ _ e0 _ _ alts) _ wd ss der@(LTyCaseR _ de _ _ _ _ _ lalts) =
+            fundCaseO sig rt ws ls rsig gt g sl q e0 r alts wd ss de ld lka (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de) (fundAltsO sig rt ws ls lr gt g sl alts wd ss lalts)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (ECaseR q i e0 co r alts) _ wd ss der@(LTyCaseR _ de _ hco ld lka _ lalts) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is te ->
-            pendCaseR
-                pend
-                gt
-                sl
-                wd
-                ss
-                der
-                de
-                (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-                (fundAltsRO sig rt ws ls lr pend gt g sl alts wd ss lalts)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ELet mp a e0 body) _ wd ss (LTyLet _ ka de db fr _) =
+            fundCaseRO sig rt ws ls rsig gt g sl q i e0 co r alts wd ss der de hco ld lka (fundamentalO sig rt ws ls lr gt g sl L0 e0 te wd ss de) (fundAltsRO sig rt ws ls lr gt g sl alts wd ss lalts)
+fundamentalO sig rt ws ls lr gt g sl lvl (ELet mp a e0 body) _ wd ss (LTyLet _ ka de db fr _) =
     case isLevel ka of
         Is lvl1 -> case typeOfD sig (ETerm a : g) body (logicalToHasType sig db) of
             Is r ->
@@ -302,8 +227,8 @@ fundamentalO sig rt ws ls lr pend gt g sl lvl (ELet mp a e0 body) _ wd ss (LTyLe
                     ka
                     de
                     fr
-                    (fundamentalO sig rt ws ls lr pend gt g sl lvl1 e0 a wd ss de)
-                    (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ETerm a : g) sl1 lvl body r wd1 ss1 db)
+                    (fundamentalO sig rt ws ls lr gt g sl lvl1 e0 a wd ss de)
+                    (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm a : g) sl1 lvl body r wd1 ss1 db)
 
 -- | The alternatives of 'LTyCase' with their results.
 fundAltsO ::
@@ -311,16 +236,15 @@ fundAltsO ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    FundPending sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (alts :: List Expr) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalAltsOk sig g q alts cs ts r ->
     AltsIH sig rt gt sl g q alts cs ts r
-fundAltsO _ _ _ _ _ _ _ _ _ [] _ _ LAltsNil = AIHNil
-fundAltsO sig rt ws ls lr pend gt g sl (alt : alts) wd ss (LAltsCons sm da rest) =
+fundAltsO _ _ _ _ _ _ _ _ [] _ _ LAltsNil = AIHNil
+fundAltsO sig rt ws ls lr gt g sl (alt : alts) wd ss (LAltsCons sm da rest) =
     case typeOfD sig g alt (logicalToHasType sig da) of
-        Is ta -> AIHCons sm da (fundamentalO sig rt ws ls lr pend gt g sl L0 alt ta wd ss da) (fundAltsO sig rt ws ls lr pend gt g sl alts wd ss rest)
+        Is ta -> AIHCons sm da (fundamentalO sig rt ws ls lr gt g sl L0 alt ta wd ss da) (fundAltsO sig rt ws ls lr gt g sl alts wd ss rest)
 
 -- | The alternatives of 'LTyCaseR' with their results.
 fundAltsRO ::
@@ -328,16 +252,15 @@ fundAltsRO ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    FundPending sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (alts :: List Expr) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalAltsROk sig g q alts cs ts i d j r ->
     AltsRIH sig rt gt sl g q alts cs ts i d j r
-fundAltsRO _ _ _ _ _ _ _ _ _ [] _ _ LAltsRNil = ARIHNil
-fundAltsRO sig rt ws ls lr pend gt g sl (alt : alts) wd ss (LAltsRCons fo fm da rest) =
+fundAltsRO _ _ _ _ _ _ _ _ [] _ _ LAltsRNil = ARIHNil
+fundAltsRO sig rt ws ls lr gt g sl (alt : alts) wd ss (LAltsRCons fo fm da rest) =
     case typeOfD sig g alt (logicalToHasType sig da) of
-        Is ta -> ARIHCons fo fm da (fundamentalO sig rt ws ls lr pend gt g sl L0 alt ta wd ss da) (fundAltsRO sig rt ws ls lr pend gt g sl alts wd ss rest)
+        Is ta -> ARIHCons fo fm da (fundamentalO sig rt ws ls lr gt g sl L0 alt ta wd ss da) (fundAltsRO sig rt ws ls lr gt g sl alts wd ss rest)
 
 -- | The slots of 'LTyCon' with the results of the fields.
 fundSlotsO ::
@@ -345,25 +268,24 @@ fundSlotsO ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    FundPending sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (es :: List Expr) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalSlotsOk sig g slots xs kos es env ->
     SlotsIH sig rt gt sl g slots xs kos es env
-fundSlotsO _ _ _ _ _ _ _ _ _ [] _ _ LSlotsNil = SIHNil
-fundSlotsO sig rt ws ls lr pend gt g sl es wd ss (LSlotsExIdx kx rest) =
-    SIHExIdx kx (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss rest)
-fundSlotsO sig rt ws ls lr pend gt g sl es wd ss (LSlotsEq kco rest) =
-    SIHEq kco (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss rest)
-fundSlotsO sig rt ws ls lr pend gt g sl es wd ss (LSlotsEqR kco rest) =
-    SIHEqR kco (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss rest)
-fundSlotsO sig rt ws ls lr pend gt g sl (e : es) wd ss (LSlotsPrim de rest) =
+fundSlotsO _ _ _ _ _ _ _ _ [] _ _ LSlotsNil = SIHNil
+fundSlotsO sig rt ws ls lr gt g sl es wd ss (LSlotsExIdx kx rest) =
+    SIHExIdx kx (fundSlotsO sig rt ws ls lr gt g sl es wd ss rest)
+fundSlotsO sig rt ws ls lr gt g sl es wd ss (LSlotsEq kco rest) =
+    SIHEq kco (fundSlotsO sig rt ws ls lr gt g sl es wd ss rest)
+fundSlotsO sig rt ws ls lr gt g sl es wd ss (LSlotsEqR kco rest) =
+    SIHEqR kco (fundSlotsO sig rt ws ls lr gt g sl es wd ss rest)
+fundSlotsO sig rt ws ls lr gt g sl (e : es) wd ss (LSlotsPrim de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
-        Is te -> SIHPrim de (fundamentalO sig rt ws ls lr pend gt g sl L0 e te wd ss de) (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss rest)
-fundSlotsO sig rt ws ls lr pend gt g sl (e : es) wd ss (LSlotsField de rest) =
+        Is te -> SIHPrim de (fundamentalO sig rt ws ls lr gt g sl L0 e te wd ss de) (fundSlotsO sig rt ws ls lr gt g sl es wd ss rest)
+fundSlotsO sig rt ws ls lr gt g sl (e : es) wd ss (LSlotsField de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
-        Is te -> SIHField de (fundamentalO sig rt ws ls lr pend gt g sl L0 e te wd ss de) (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss rest)
+        Is te -> SIHField de (fundamentalO sig rt ws ls lr gt g sl L0 e te wd ss de) (fundSlotsO sig rt ws ls lr gt g sl es wd ss rest)
 
 -- | The literal branches of 'LTyCaseLit' with their results.
 fundLitsO ::
@@ -371,13 +293,12 @@ fundLitsO ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    FundPending sig rt ->
     foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (es :: List Expr) ->
     World sig WkId gt gt ->
     SemSub sig rt gt sl g ->
     LogicalLitBranches sig g lvl ks es t ->
     LitIH sig rt gt sl g lvl ks es t
-fundLitsO _ _ _ _ _ _ _ _ _ _ [] _ _ LLBNil = LIHNil
-fundLitsO sig rt ws ls lr pend gt g sl lvl (e : es) wd ss (LLBCons de rest) =
+fundLitsO _ _ _ _ _ _ _ _ _ [] _ _ LLBNil = LIHNil
+fundLitsO sig rt ws ls lr gt g sl lvl (e : es) wd ss (LLBCons de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
-        Is te -> LIHCons de (fundamentalO sig rt ws ls lr pend gt g sl lvl e te wd ss de) (fundLitsO sig rt ws ls lr pend gt g sl lvl es wd ss rest)
+        Is te -> LIHCons de (fundamentalO sig rt ws ls lr gt g sl lvl e te wd ss de) (fundLitsO sig rt ws ls lr gt g sl lvl es wd ss rest)
