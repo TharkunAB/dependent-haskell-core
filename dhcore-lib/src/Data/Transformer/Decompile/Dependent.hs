@@ -97,10 +97,11 @@ gives 'Nothing'. So the accepted heads are the position-only heads, and the
 tables name their selectors. 'exactCheckSound' is the soundness theorem. It
 is generic in the check data. See Note [Check data as a constant].
 
-Not done in part 1: the link of the exact term to a term of the basis of
-"Data.Transformer.Rasp.Dependent", and the soundness statement for the
-example. Both belong to T2c. The order-theory reading of exact match
-belongs to T4.
+The link of the exact term to a term of the basis of
+"Data.Transformer.Rasp.Dependent" is in "Data.Transformer.Agree.Dependent"
+(T2c, 'linkSound'). It is a finite check, not a proof about the order of
+the rationals. The order-theory reading of exact match, and the basis
+additions for table selectors, belong to T4.
 -}
 
 -- | A term of vectors. 'EmbedV' has the token and position tables of the model.

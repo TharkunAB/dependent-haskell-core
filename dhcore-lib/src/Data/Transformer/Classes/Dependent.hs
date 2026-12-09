@@ -21,6 +21,7 @@ module Data.Transformer.Classes.Dependent (
     checkSound (..),
 
     -- * Lemmas
+    snoc (..),
     snocApp (..),
     rowClamp (..),
     embedClamp (..),

@@ -48,6 +48,7 @@ library
     Data.Logic.LF.Dependent
     Data.Logic.LF.Properties.Dependent
     Data.Retained.Dependent
+    Data.Transformer.Agree.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
     Data.Transformer.Decompile.Dependent
