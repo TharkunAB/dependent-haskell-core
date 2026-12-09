@@ -2582,7 +2582,20 @@ the adjunctions of dependent-math. Acceptance: the slice category with
 its laws, `Σ_f ⊣ f*`, and an LCCC instance for setoids (`SetoidHom`), or
 the record and a recorded reason why the instance waits.
 
-Status: design decided (Matti, 2026-12-09): option (3), a
+Status: done (2026-12-09) at `NatLECat`, with the workaround below.
+The library has the slice category with its laws, `f*` from pullbacks,
+`Σ_f ⊣ f*`, `f* ⊣ Π_f`, and the record `SliceLCCC` with the instance
+`natLCCC` (after the 1lab's `Cat.CartesianClosed.Locally`). Coverage
+limit: the types and the totality checker check the object maps, the
+morphism maps, the units and the counits, but no test executes them,
+because a test cannot pass a literal slice object to a retained
+argument. The setoid instance waits for a construction: dependent-math
+has finite limits and exponentials for setoids, but no dependent
+product along a setoid map. Note [Setoids wait for the record] gives
+the reasons and marks each as verified or unconfirmed. The final
+handoff lists the follow-ups.
+
+Design (Matti, 2026-12-09): option (3), a
 positivity-aware category interface in `dhcore-lib`, after 14b's
 pattern. This is a workaround, and we hope to replace it. The aim stays
 "over the `Category` class of dependent-math". The fork has no
