@@ -91,6 +91,16 @@ module DHCore.Dep.Logical.NbE (
     -- * Regularity
     logicalRegularity0 (..),
     tConAppAbsurd (..),
+    isLevel (..),
+
+    -- * Data types and case alternatives
+    skel0ConAppEq (..),
+    tConAppInj (..),
+    applyOrdSlotOrder (..),
+    multProdVal (..),
+    slotMultsPis (..),
+    fieldMultsPis (..),
+    sameLenFieldMults (..),
 
     -- * Field multiplicities of retained case alternatives
     SameLenTy (..),
