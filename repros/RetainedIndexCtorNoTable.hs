@@ -2,14 +2,14 @@
 {-# LANGUAGE GADTs #-}
 
 {- | A function gets no checked equations when two of its arguments have
-types that share an index ('Cat n p', 'Cat m n') and it matches both on a
-constructor whose retained fields are the indices ('MkCat'). 'comp' has
-overlapping equations and reduces ('compOk'). 'compCat' only wraps 'comp'
-and does not reduce ('catOk').
+types that share an index ('A2 n p', 'A2 m n') and it matches both on a
+constructor whose retained fields are the indices ('MkA2'). A match alone
+is enough ('shared'). With independent indices the same match reduces
+('independent'). Found as 'compNatLE' of dependent-math.
 
 Expected: the module compiles.
-Actual:   'catOk' fails with GHC-83865: "No checked equations are
-          available for this call to 'compCat'".
+Actual:   'sharedOk' fails with GHC-83865: "No checked equations are
+          available for this call to 'shared'".
 -}
 module RetainedIndexCtorNoTable where
 
@@ -17,23 +17,17 @@ import Data.Type.Equality ((:~:) (Refl))
 
 data N = Z | S N
 
-data Mor (m :: N) (n :: N) where
-    Id :: Mor a a
-    Step :: Mor a b
+data A2 (m :: N) (n :: N) where
+    MkA2 :: foreach (m :: N) -> foreach (n :: N) -> A2 m n
 
-comp :: Mor n p -> Mor m n -> Mor m p
-comp Id f = f
-comp g Id = g
-comp Step Step = Step
+shared :: A2 n p -> A2 m n -> N
+shared (MkA2 _ _) (MkA2 _ _) = Z
 
-data Cat (m :: N) (n :: N) where
-    MkCat :: foreach (m :: N) -> foreach (n :: N) -> Mor m n -> Cat m n
+independent :: A2 a b -> A2 c d -> N
+independent (MkA2 _ _) (MkA2 _ _) = Z
 
-compCat :: Cat n p -> Cat m n -> Cat m p
-compCat (MkCat _ p g) (MkCat m _ f) = MkCat m p (comp g f)
+sharedOk :: shared (MkA2 (S Z) Z) (MkA2 Z (S Z)) :~: Z
+sharedOk = Refl
 
-compOk :: comp (Id :: Mor Z Z) (Id :: Mor Z Z) :~: Id
-compOk = Refl
-
-catOk :: compCat (MkCat Z Z Id) (MkCat Z Z Id) :~: MkCat Z Z Id
-catOk = Refl
+independentOk :: independent (MkA2 (S Z) Z) (MkA2 Z (S Z)) :~: Z
+independentOk = Refl
