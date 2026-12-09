@@ -22,6 +22,8 @@ module DHCore.Dep.Logical.Open.Relation (
     worldComp,
     worldOk,
     worldWk,
+    worldNoTypeVar,
+    worldNoCoer,
 
     -- * Level-0 combinators
     PredEq (..),
@@ -139,7 +141,8 @@ a coercion variable can make a typed cast stuck. For example, with
 constructor of @d1@ cast by the variable takes no step ('SPush' needs the
 datatype @d1@ on the right, and 'SCastCon' needs a cast spine), and it is
 neither a value nor neutral. The proofs use a world only through
-'worldId', 'worldComp', 'worldOk' and 'worldWk'.
+'worldId', 'worldComp', 'worldOk', 'worldWk', 'worldNoTypeVar' and
+'worldNoCoer'.
 -}
 
 -- | A Kripke world: an extension from @g@ to @g'@, and the facts about @g'@. See Note [The open relation].
@@ -162,6 +165,14 @@ worldOk (World we _ _ _) = wkExtOk we
 -- | The weakening of a world.
 worldWk :: World sig w g' g -> Is w
 worldWk wd = wkOkWk (worldOk wd)
+
+-- | The target of a world has no type variable of kind 'KType'.
+worldNoTypeVar :: World sig w g' g -> NoTypeVarCtx g'
+worldNoTypeVar (World _ _ ntv _) = ntv
+
+-- | The target of a world has no coercion variable.
+worldNoCoer :: World sig w g' g -> NoCoer g'
+worldNoCoer (World _ _ _ nc) = nc
 
 -- | Predicate-level equality witness on @(List Entry -> Expr -> Type)@.
 type PredEq :: (List Entry -> Expr -> Type) -> (List Entry -> Expr -> Type) -> Type

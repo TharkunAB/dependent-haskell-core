@@ -456,7 +456,7 @@ skelWkRuntime ::
     World sig w g' g ->
     LogicalRuntimeType sig g L0 t ->
     skel0 sig rt (wkTyAt w Zero t) :~: skel0 sig rt t
-skelWkRuntime sig rt rsig w g t wd@(World _ _ ntv _) (LLiftedResult kt) = skelWkOk sig rt rsig w g t (worldOk wd) ntv kt
+skelWkRuntime sig rt rsig w g t wd (LLiftedResult kt) = skelWkOk sig rt rsig w g t (worldOk wd) (worldNoTypeVar wd) kt
 skelWkRuntime _ _ _ w _ (TPrim p) _ LPrimitiveResult = case wkTyAtPrim @Zero @p w of Refl -> Refl
 
 -- | The skeleton of a weakened type of kind 'KType' is the skeleton of the type.
@@ -468,7 +468,7 @@ skelWkKind ::
     World sig w g' g ->
     LogicalKind sig g L0 t KType ->
     skel0 sig rt (wkTyAt w Zero t) :~: skel0 sig rt t
-skelWkKind sig rt rsig w g t wd@(World _ _ ntv _) kt = skelWkOk sig rt rsig w g t (worldOk wd) ntv kt
+skelWkKind sig rt rsig w g t wd kt = skelWkOk sig rt rsig w g t (worldOk wd) (worldNoTypeVar wd) kt
 
 {- | Monotonicity of 'Red1O'. Each Kripke field composes the worlds. See
 Note [Monotonicity of the open relation].

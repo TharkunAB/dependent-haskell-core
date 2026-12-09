@@ -166,8 +166,11 @@ monotonicity of a function predicate is a composition of weakenings.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 This Note gives the design of Slice 13b-3 (open-term normalization). Step
 13b-3a is in "DHCore.Dep.Logical.Neutral" and
-"DHCore.Dep.Logical.WkStep". The other signatures are targets. The code
-can refine their indices.
+"DHCore.Dep.Logical.WkStep". Steps 13b-3b and 13b-3c are in
+"DHCore.Dep.Logical.Open.Steps", "DHCore.Dep.Logical.Open.Relation",
+"DHCore.Dep.Logical.Open.Mono" and "DHCore.Dep.Logical.Open.Elim". The
+signatures of steps 13b-3d and 13b-3e are targets. The code can refine
+their indices.
 
 Aim. A term with a 'LogicalHasType' derivation in a well-formed logical
 context reduces to a weak head normal form: a value or a neutral term
@@ -182,7 +185,12 @@ semantic substitution from @g@ to @gt@, as 'fundamental' in
 "DHCore.Dep.Logical.NbE" takes a 'CloseSub' from @g@ to @[]@. Thus the
 case @ETLam tm KType body@ puts a type of @gt@ for the bound variable,
 and @gt@ gets no type variable. Each Kripke field quantifies over a world
-@g'@ with @WkExt w g' gt@, @LogicalWfCtx sig g'@ and @NoTypeVarCtx g'@.
+@World sig w g' gt@. A world holds @WkExt w g' gt@, @LogicalWfCtx sig g'@,
+@NoTypeVarCtx g'@ and @NoCoer g'@ (Note [The open relation] in
+"DHCore.Dep.Logical.Open.Relation"). 'progressOpen' needs 'NoCoer': a
+coercion variable can make a cast of a constructor stuck. The other
+design is a neutral form for a cast that a coercion variable blocks. It
+is not used.
 'skelWk' needs the last premise to change @skel0 sig rt (wkTyAt w c t)@
 to @skel0 sig rt t@. The fields of the probe do not have this premise.
 
@@ -213,8 +221,13 @@ has five simplifications. The relation changes them as follows.
     'RedCoArrR'), 'MuData' and 'Red1' gets one constructor for an
     expression that reduces to a neutral term, as 'MuNeK' does:
 
-      RANe :: Ne sig g n -> StepsTo sig g e n -> RedArrO sig pa pb g e
-      R1Ne :: Ne sig g n -> StepsTo sig g e n -> Red1O sig rt t g e
+      RANe :: NeVal sig g e -> RedArrO sig pa pb g e
+      R1Ne :: NeVal sig g e -> Red1O sig rt t g e
+
+    'NeVal' is a neutral reduct behind cast layers, in the form of
+    'ConVal'. Thus the cast closure adds one layer and takes no step.
+    'forceNeVal' reduces the layers to a neutral term (Note [Neutral
+    reducts with cast layers] in "DHCore.Dep.Logical.Neutral").
 
     Then reflection is a case split without recursion (part 3). The other
     design is reflection by recursion on the type, as in logrel-mltt. At
@@ -330,21 +343,26 @@ this:
 
   reflect0 ::
       foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
-      Ne sig g n -> Red0O sig rt s g n
-  reflect1 :: Ne sig g n -> Red1O sig rt t g n
+      NeVal sig g e -> Red0O sig rt s g e
   reify0 ::
-      foreach (sig :: Sig) (rt :: RoleTable) -> WfSig sig ->
+      foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+      WfSig sig -> NoCoer g ->
       foreach (s :: SkelTy) (e :: Expr) ->
       HasType sig g e a -> Red0O sig rt s g e -> Whnf sig g e
   reify1 ::
-      foreach (sig :: Sig) (rt :: RoleTable) -> WfSig sig ->
+      foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+      WfSig sig -> NoCoer g ->
       foreach (t :: Ty) (e :: Expr) ->
       HasType sig g e a -> Red1O sig rt t g e -> Whnf sig g e
 
 'reflect0' splits on the skeleton and uses the neutral constructor of
-the combinator. 'reflect1' is 'R1Ne'. 'reify0' forces the primitive
-fields of a constructor, as 'forceConValNorm' does. A neutral field gives
-'NeConField'.
+the combinator. Reflection at Level 1 is the constructor 'R1Ne'. 'reify0'
+forces the cast layers of a constructor value, as 'forceConValNorm'
+does, and the layers of a 'NeVal' with 'forceNeVal'. The fields of a
+constructor value are ready. The constructor case of 'fundamentalO' gives
+'NeConField' when a primitive field reduces to a neutral term. The
+eliminators of "DHCore.Dep.Logical.Open.Elim" take the identity world
+@World sig WkId g g@, the argument of the Kripke field.
 
 Part 4: the fundamental theorem.
 
@@ -360,31 +378,31 @@ Part 4: the fundamental theorem.
 
   semSubToSubOk :: SemSub sig rt gt sl g -> SubOk sig gt sl g
   semSubWk ::
-      WkExt w gt' gt -> NoTypeVarCtx gt' -> LogicalWfCtx sig gt' ->
+      World sig w gt' gt ->
       SemSub sig rt gt sl g -> SemSub sig rt gt' (wkSL w sl) g
-  semSubId :: NoTypeVarCtx g -> LogicalWfCtx sig g -> SemSub sig rt g (idSL g) g
+  semSubId :: World sig WkId g g -> SemSub sig rt g (idSL g) g
 
   fundamentalO ::
       foreach (sig :: Sig) (rt :: RoleTable) ->
       WfSig sig -> LogicalSig sig -> LeastRoles sig rt ->
       foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (e :: Expr) (a :: Ty) ->
-      NoTypeVarCtx gt -> LogicalWfCtx sig gt ->
+      World sig WkId gt gt ->
       SemSub sig rt gt sl g ->
       LogicalHasType sig g lvl e a ->
       RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl a) gt (actEAt (lenEntries gt) Zero sl e)
 
   logicalWhnf ::
       foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
-      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> IdWf sig g ->
+      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g -> NoCoer g -> IdWf sig g ->
       LogicalHasType sig g lvl e a -> Whnf sig g e
 
 The premise 'IdWf' ("DHCore.Dep.Logical.SubstId") is for the identity
 law (part 5). The law holds only for a context whose term entries have
 runtime types at 'L0' and that has no size entries. 'LogicalWfCtx' does
-not imply 'IdWf'. The Kripke fields keep the premises 'LogicalWfCtx'
-and 'NoTypeVarCtx' only.
+not imply 'IdWf'. The Kripke fields keep the premises 'LogicalWfCtx',
+'NoTypeVarCtx' and 'NoCoer' only.
 
-'semSubId' uses 'reflect0' and 'reflect1' for the term entries. It uses
+'semSubId' uses 'reflect0' and 'R1Ne' for the term entries. It uses
 the lookup for the entries of index types and coercions. 'logicalWhnf'
 applies 'fundamentalO' to 'semSubId', then the identity law of the
 action on @e@ and @a@ (part 5), then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
@@ -467,8 +485,14 @@ The action of Slice 13b-4 replaces Section 6.
     "DHCore.Dep.Logical.WkTyping").
   * 13b-3b, relation: the combinators, the data predicates and 'Red1O'
     (about 1050), monotonicity (about 450), cast invariance and the
-    eliminators (about 850). About 2350 lines.
-  * 13b-3c, reflection and reification. About 350 lines.
+    eliminators (about 850). About 2350 lines (done: about 2900 lines.
+    "DHCore.Dep.Logical.Open.Steps" has 328, Relation 1040, Mono 573 and
+    Elim about 900. 'NeVal' adds about 100 lines to
+    "DHCore.Dep.Logical.Neutral").
+  * 13b-3c, reflection and reification. About 350 lines (done: about 80
+    lines in "DHCore.Dep.Logical.Open.Elim". The neutral constructors
+    make reflection a case split and reification a case split with one
+    forcing lemma).
   * 13b-3d, substitutions: 'WkExt' with its composition and its
     conversion to 'WkOk', and list D (about 120), 'SemHitO' and 'SemSub'
     with weakening and identity (about 350), the closed parts of

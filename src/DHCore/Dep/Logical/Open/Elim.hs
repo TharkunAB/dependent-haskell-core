@@ -9,8 +9,9 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Cast closure, forcing and the Level-0 eliminators of the open relation
-of Slice 13b-3 (step 13b-3b). This module copies Section 4 of
-"DHCore.Dep.Logical.NbE" at a general context.
+of Slice 13b-3 (step 13b-3b), and reflection and reification (step
+13b-3c). This module copies Section 4 of "DHCore.Dep.Logical.NbE" at a
+general context.
 
 See Note [Eliminators of the open relation].
 -}
@@ -43,8 +44,11 @@ module DHCore.Dep.Logical.Open.Elim (
     ForcedMuDataO (..),
     forceConValWhnf,
     forceMuData,
+
+    -- * Reflection and reification
     reflect0,
-    red0Whnf,
+    reify0,
+    reify1,
 
     -- * Eliminators
     elimRedArr,
@@ -68,7 +72,7 @@ import DHCore.Dep.Ends (
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), Whnf (..), forceNeVal (..), prependNeReach, prependWhnf)
 import DHCore.Dep.Logical.Open.Relation
 import DHCore.Dep.Logical.Open.Steps
-import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..))
+import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..), skel0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..), wkEAt (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
@@ -103,8 +107,13 @@ This module copies Section 4 of "DHCore.Dep.Logical.NbE" at a context
     trace into the head of the elimination, and gives the neutral result
     to 'reflect0'.
 
-'reflect0' is the neutral constructor at each skeleton. Thus reflection at
-Level 0 takes no recursion.
+'reflect0' is the neutral constructor at each skeleton, and reflection at
+Level 1 is the constructor 'R1Ne'. Thus reflection takes no recursion.
+Reification goes to a weak head normal form ('Whnf') only. 'reify0'
+forces a constructor value with 'forceConValWhnf' and a neutral reduct
+with 'forceNeVal'. 'reify1' takes the lambda of a function witness as a
+value, and calls 'reify0' at 'R1Base'. See Note [Slice 13b-3 design] in
+"DHCore.Dep.Logical.KripkeProbe", part 3.
 -}
 
 --------------------------------------------------------------------------------
@@ -728,8 +737,8 @@ arrValWhnf (AVBareLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st) = WhnfVal (ELa
 arrValWhnf (AVCastLam (Is tm) (Is mp) (Is a) (Is b) (Is r0) st) = WhnfVal (ECastR (ELam tm mp a b) r0) st (VCastR (CRVLam LVLam))
 arrValWhnf (AVCastLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) (Is r0) st) = WhnfVal (ECastR (ELamR tm vis mp a b) r0) st (VCastR (CRVLam LVLamR))
 
--- | Escape at Level 0: each 'Red0O' witness reduces to a value or to a neutral term.
-red0Whnf ::
+-- | Reification at Level 0: each 'Red0O' witness reduces to a value or to a neutral term.
+reify0 ::
     foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
     WfSig sig ->
     NoCoer g ->
@@ -737,36 +746,56 @@ red0Whnf ::
     HasType sig g e a ->
     Red0O sig rt s g e ->
     Whnf sig g e
-red0Whnf _ _ _ _ _ SKMatch _ _ (MVBare (Is m) st) = WhnfVal (EMatch m) st VMatch
-red0Whnf _ _ _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = WhnfVal (ECastR (EMatch m) r0) st (VCastR CRVMatch)
-red0Whnf _ _ _ _ _ SKMatch _ _ (MVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVOneBare st) = WhnfVal EMultOne st VMultOne
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = WhnfVal (ECastR EMultOne r0) st (VCastR CRVMultOne)
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVManyBare st) = WhnfVal EMultMany st VMultMany
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = WhnfVal (ECastR EMultMany r0) st (VCastR CRVMultMany)
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = WhnfVal (EMultMul p q) st VMultMul
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = WhnfVal (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
-red0Whnf _ _ _ _ _ SKMult _ _ (MLVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = WhnfVal (ELit l) st VLit
-red0Whnf _ _ _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = WhnfVal (ECastR (ELit l) r0) st (VCastR CRVLit)
-red0Whnf _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ (SKArr _ _) _ _ (RedArrO _ av _) = arrValWhnf av
-red0Whnf _ _ _ _ _ (SKArr _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
+reify0 _ _ _ _ _ SKMatch _ _ (MVBare (Is m) st) = WhnfVal (EMatch m) st VMatch
+reify0 _ _ _ _ _ SKMatch _ _ (MVCast (Is m) (Is r0) st) = WhnfVal (ECastR (EMatch m) r0) st (VCastR CRVMatch)
+reify0 _ _ _ _ _ SKMatch _ _ (MVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ SKMult _ _ (MLVOneBare st) = WhnfVal EMultOne st VMultOne
+reify0 _ _ _ _ _ SKMult _ _ (MLVOneCast (Is r0) st) = WhnfVal (ECastR EMultOne r0) st (VCastR CRVMultOne)
+reify0 _ _ _ _ _ SKMult _ _ (MLVManyBare st) = WhnfVal EMultMany st VMultMany
+reify0 _ _ _ _ _ SKMult _ _ (MLVManyCast (Is r0) st) = WhnfVal (ECastR EMultMany r0) st (VCastR CRVMultMany)
+reify0 _ _ _ _ _ SKMult _ _ (MLVMulBare (Is p) (Is q) st) = WhnfVal (EMultMul p q) st VMultMul
+reify0 _ _ _ _ _ SKMult _ _ (MLVMulCast (Is p) (Is q) (Is r0) st) = WhnfVal (ECastR (EMultMul p q) r0) st (VCastR CRVMultMul)
+reify0 _ _ _ _ _ SKMult _ _ (MLVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKPrim _) _ _ (PVBare (Is l) _ st) = WhnfVal (ELit l) st VLit
+reify0 _ _ _ _ _ (SKPrim _) _ _ (PVCast (Is l) (Is r0) _ st) = WhnfVal (ECastR (ELit l) r0) st (VCastR CRVLit)
+reify0 _ _ _ _ _ (SKPrim _) _ _ (PVNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKArr _ _) _ _ (RedArrO _ av _) = arrValWhnf av
+reify0 _ _ _ _ _ (SKArr _ _) _ _ (RANe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKBox _) _ _ (RedBoxO _ bv _) = case bv of
     BVBare (Is tm) (Is a) (Is b) st -> WhnfVal (ETLam tm (KTy a) b) st VTLam
     BVCast (Is tm) (Is a) (Is b) (Is r0) st -> WhnfVal (ECastR (ETLam tm (KTy a) b) r0) st (VCastR (CRVLam LVTLam))
-red0Whnf _ _ _ _ _ (SKBox _) _ _ (RBNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ (SKCoArr _) _ _ (RedCoArrO _ cv _) = case cv of
+reify0 _ _ _ _ _ (SKBox _) _ _ (RBNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKCoArr _) _ _ (RedCoArrO _ cv _) = case cv of
     CAVBare (Is t1) (Is t2) (Is b) st -> WhnfVal (ECoLam t1 t2 b) st VCoLam
     CAVCast (Is t1) (Is t2) (Is b) (Is r0) st -> WhnfVal (ECastR (ECoLam t1 t2 b) r0) st (VCastR (CRVLam LVCoLam))
-red0Whnf _ _ _ _ _ (SKCoArr _) _ _ (RCNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf _ _ _ _ _ (SKCoArrR _) _ _ (RedCoArrRO _ cv _) = case cv of
+reify0 _ _ _ _ _ (SKCoArr _) _ _ (RCNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKCoArrR _) _ _ (RedCoArrRO _ cv _) = case cv of
     CARBare (Is t1) (Is t2) (Is b) st -> WhnfVal (ECoLamR t1 t2 b) st VCoLamR
     CARCast (Is t1) (Is t2) (Is b) (Is r0) st -> WhnfVal (ECastR (ECoLamR t1 t2 b) r0) st (VCastR (CRVLam LVCoLamR))
-red0Whnf _ _ _ _ _ (SKCoArrR _) _ _ (RCRNe nv) = neReachWhnf (forceNeVal CSNone nv)
-red0Whnf sig _ g ws nc (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
+reify0 _ _ _ _ _ (SKCoArrR _) _ _ (RCRNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 sig _ g ws nc (SKCon d _) e de (MkMuData j ts ord xs kos es _ _ cv _) =
     forceConValWhnf sig g d ws nc CSNone e j ts ord xs kos es de cv
-red0Whnf _ _ _ _ _ (SKCon _ _) _ _ (MuNe nv) = neReachWhnf (forceNeVal CSNone nv)
+reify0 _ _ _ _ _ (SKCon _ _) _ _ (MuNe nv) = neReachWhnf (forceNeVal CSNone nv)
+
+-- | Reification at Level 1: each 'Red1O' witness reduces to a value or to a neutral term.
+reify1 ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    NoCoer g ->
+    foreach (t :: Ty) (e :: Expr) ->
+    HasType sig g e a ->
+    Red1O sig rt t g e ->
+    Whnf sig g e
+reify1 sig rt g ws nc t e de (R1Base _ r0) = reify0 sig rt g ws nc (skel0 sig rt t) e de r0
+reify1 _ _ _ _ _ _ _ _ (R1AllType (Is tm) (Is body) st _) = WhnfVal (ETLam tm KType body) st VTLam
+reify1 _ _ _ _ _ (TAll _ _ (KTy a) _) _ _ (R1AllIdx (Is tm) (Is body) st _) = WhnfVal (ETLam tm (KTy a) body) st VTLam
+reify1 _ _ _ _ _ _ _ _ (R1Arr _ bav _ _) = case bav of
+    BAVLam (Is tm) (Is mp) (Is a) (Is b) st -> WhnfVal (ELam tm mp a b) st VLam
+    BAVLamR (Is tm) (Is vis) (Is mp) (Is a) (Is b) st -> WhnfVal (ELamR tm vis mp a b) st VLamR
+reify1 _ _ _ _ _ (TPi _ vis mp a _) _ _ (R1Pi (Is tm) (Is body) st _ _) = WhnfVal (ELamR tm vis mp a body) st VLamR
+reify1 _ _ _ _ _ (TCoArr t1 t2 _) _ _ (R1CoArr (Is body) st _) = WhnfVal (ECoLam t1 t2 body) st VCoLam
+reify1 _ _ _ _ _ (TCoArrR t1 t2 _) _ _ (R1CoArrR (Is body) st _) = WhnfVal (ECoLamR t1 t2 body) st VCoLamR
+reify1 _ _ _ _ _ _ _ _ (R1Ne nv) = neReachWhnf (forceNeVal CSNone nv)
 
 --------------------------------------------------------------------------------
 -- Eliminators
@@ -851,7 +880,7 @@ elimRedBox ::
     Red0O sig rt sB g (ETApp f t)
 elimRedBox sig rt _ _ _ sB _ t _ (RBNe nv) = case forceNeVal CSNone nv of
     NeReach n st ne -> reflect0 sig rt sB (NVBase (ETApp n t) (NeTApp ne) (stepsTAppL st))
-elimRedBox sig rt g ws wid@(World _ _ _ nc) sB f t dtapp (RedBoxO _ bv fn) =
+elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
     case bv of
         BVBare (Is tm) (Is a) (Is b) st ->
             let stepsL = stepsTAppL st
@@ -860,7 +889,7 @@ elimRedBox sig rt g ws wid@(World _ _ _ nc) sB f t dtapp (RedBoxO _ bv fn) =
         BVCast (Is tm) (Is a) (Is b) (Is r0) st ->
             let stepsL = stepsTAppL st
                 dCastApp = preserveNcs sig g ws (ETApp f t) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dtapp stepsL
-             in case progressOpen sig g ws nc (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dCastApp of
+             in case progressOpen sig g ws (worldNoCoer wid) (ETApp (ECastR (ETLam tm (KTy a) b) r0) t) dCastApp of
                     OpenDone v -> case v of {}
                     OpenBlocked _ act -> tlamCastNoActive act
                     OpenNext _ stPush -> case stPush of
