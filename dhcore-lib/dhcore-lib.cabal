@@ -33,6 +33,11 @@ library
     Data.Lambda.Binary.Properties.Dependent
     Data.Lambda.Dependent
     Data.Lambda.Substitution.Dependent
+    Data.Logic.Hilbert.Bracket.Dependent
+    Data.Logic.Hilbert.Dependent
+    Data.Logic.Hilbert.Detachment.Dependent
+    Data.Logic.Hilbert.FiniteModels.Dependent
+    Data.Logic.Hilbert.OnePoint.Dependent
     Data.Retained.Dependent
     Data.Transformer.Attention.Dependent
     Data.Transformer.Classes.Dependent
