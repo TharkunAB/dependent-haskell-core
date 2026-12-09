@@ -57,7 +57,7 @@ module DHCore.Dep.Sized.Algebra (
     -- * Ordinal evaluation and soundness
     SizeEnv,
     natToSize (..),
-    nthNat (..),
+    nthSize (..),
     insertNat (..),
     evalSize (..),
     evalExtSize (..),
@@ -422,14 +422,14 @@ sizeLtSubst _ _ SFinInf = SFinInf
 type SizeEnv = List Nat
 
 -- | Look up variable @x@ in a 'SizeEnv', defaulting to 'Zero' out of range.
-nthNat :: SizeEnv -> Nat -> Nat
-nthNat [] _ = Zero
-nthNat (n : _) Zero = n
-nthNat (_ : rest) (Succ x) = nthNat rest x
+nthSize :: SizeEnv -> Nat -> Nat
+nthSize [] _ = Zero
+nthSize (n : _) Zero = n
+nthSize (_ : rest) (Succ x) = nthSize rest x
 
 -- | Evaluate a bounded 'SizeExpr' in a 'SizeEnv'.
 evalSize :: SizeEnv -> SizeExpr -> Nat
-evalSize rho (SVar x) = nthNat rho x
+evalSize rho (SVar x) = nthSize rho x
 evalSize _ Size0 = Zero
 evalSize rho (SizeUp i) = Succ (evalSize rho i)
 evalSize rho (SizeMax i j) = maxNat (evalSize rho i) (evalSize rho j)
@@ -448,7 +448,7 @@ insertNat (Succ c) v (n : rho) = n : insertNat c v rho
 -- | Looking up a shifted variable in an inserted 'SizeEnv' reads the original entry.
 nthNatInsertShift ::
     foreach (c :: Nat) (v :: Nat) (rho :: SizeEnv) (x :: Nat) ->
-    nthNat (insertNat c v rho) (shiftVar c x) :~: nthNat rho x
+    nthSize (insertNat c v rho) (shiftVar c x) :~: nthSize rho x
 nthNatInsertShift Zero _ _ _ = Refl
 nthNatInsertShift (Succ _) _ [] Zero = Refl
 nthNatInsertShift (Succ c) v [] (Succ x) = nthNatInsertShift c v [] x
@@ -476,7 +476,7 @@ evalExtSizeShift _ _ _ EInfty = Refl
 nthNatInsertLt ::
     foreach (c :: Nat) (v :: Nat) (rho :: SizeEnv) (x :: Nat) ->
     LTNat x c ->
-    nthNat (insertNat c v rho) x :~: nthNat rho x
+    nthSize (insertNat c v rho) x :~: nthSize rho x
 nthNatInsertLt (Succ _) _ [] Zero _ = Refl
 nthNatInsertLt (Succ _) _ (_ : _) Zero _ = Refl
 nthNatInsertLt (Succ c) v [] (Succ x) (LESucc lt) = nthNatInsertLt c v [] x lt
@@ -485,7 +485,7 @@ nthNatInsertLt (Succ c) v (_ : rho) (Succ x) (LESucc lt) = nthNatInsertLt c v rh
 -- | Lookup at insertion point @c@ reads @v@.
 nthNatInsertEq ::
     foreach (c :: Nat) (v :: Nat) (rho :: SizeEnv) ->
-    nthNat (insertNat c v rho) c :~: v
+    nthSize (insertNat c v rho) c :~: v
 nthNatInsertEq Zero _ _ = Refl
 nthNatInsertEq (Succ c) v [] = nthNatInsertEq c v []
 nthNatInsertEq (Succ c) v (_ : rho) = nthNatInsertEq c v rho
@@ -494,7 +494,7 @@ nthNatInsertEq (Succ c) v (_ : rho) = nthNatInsertEq c v rho
 nthNatInsertGe ::
     foreach (c :: Nat) (v :: Nat) (rho :: SizeEnv) (k :: Nat) ->
     LE c k ->
-    nthNat (insertNat c v rho) (Succ k) :~: nthNat rho k
+    nthSize (insertNat c v rho) (Succ k) :~: nthSize rho k
 nthNatInsertGe Zero _ _ _ LEZero = Refl
 nthNatInsertGe (Succ c) v [] (Succ k) (LESucc le) = nthNatInsertGe c v [] k le
 nthNatInsertGe (Succ c) v (_ : rho) (Succ k) (LESucc le) = nthNatInsertGe c v rho k le
@@ -502,7 +502,7 @@ nthNatInsertGe (Succ c) v (_ : rho) (Succ k) (LESucc le) = nthNatInsertGe c v rh
 -- | Helper evaluating 'substSizeVar' at arbitrary cutoff @c@ inside 'insertNat'.
 evalSubstSizeVarAt ::
     foreach (c :: Nat) (r :: SizeExpr) (rho :: SizeEnv) (x :: Nat) ->
-    evalSize rho (substSizeVar r (thick c x)) :~: nthNat (insertNat c (evalSize rho r) rho) x
+    evalSize rho (substSizeVar r (thick c x)) :~: nthSize (insertNat c (evalSize rho r) rho) x
 evalSubstSizeVarAt c r rho x = case tri x c of
     TriLt lt -> case thickLt c x lt of
         Refl -> case nthNatInsertLt c (evalSize rho r) rho x lt of Refl -> Refl

@@ -20,7 +20,7 @@ module DHCore.Dep.Sized.Consistency (
     sizedConsistentCoind,
 
     -- * Negative signature controls (rejected by checkSizedSig)
-    voidSig (..),
+    sizedVoidSig (..),
     agda1946Sig (..),
     agda1946Rejected,
     agda1946LtSig (..),
@@ -129,7 +129,7 @@ Design authority throughout Slice 10a-2 is Agda's sized-types theory:
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Each counterexample below weakens exactly one soundness wall while keeping
 every other rule intact, and constructs a total closed derivation inhabiting
-the empty inductive type @Void@ (@STMu Zero EInfty []@ in 'voidSig'):
+the empty inductive type @Void@ (@STMu Zero EInfty []@ in 'sizedVoidSig'):
 
   1. Wall 1 ('BadInftyHasType', 'badInftyInhabitsVoid'): adding a rule
      allowing @EInfty <# EInfty@ (violating the two-kind @Size@ / @ExtSize@
@@ -185,8 +185,8 @@ sizedConsistentCoind sig lvl d s e ws ld deriv =
 --------------------------------------------------------------------------------
 
 -- | Minimal signature containing only the empty inductive type @Void@ at index 0.
-voidSig :: SSig
-voidSig = MkSDecl InductiveDecl Zero [] : []
+sizedVoidSig :: SSig
+sizedVoidSig = MkSDecl InductiveDecl Zero [] : []
 
 {- | Agda #1946 contravariant-inductive control: a coinductive @Stream@ at
 index 0 followed by an inductive type at index 1 storing @Stream j Nat@
@@ -338,7 +338,7 @@ badInftyTerm :: SExpr
 badInftyTerm = SESApp (SEFixSize (SELtApp (SESApp (SEVar Zero))))
 
 -- | Formal derivation showing that allowing @EInfty <# EInfty@ inhabits @Void@.
-badInftyInhabitsVoid :: BadInftyHasType voidSig [] Zero [] badInftyTerm (STMu Zero EInfty [])
+badInftyInhabitsVoid :: BadInftyHasType sizedVoidSig [] Zero [] badInftyTerm (STMu Zero EInfty [])
 badInftyInhabitsVoid =
     BadInftyInstInfty
         ( BadInftyFix
@@ -391,7 +391,7 @@ badAgda1946Term =
         )
 
 -- | Formal derivation showing that Agda #1946's contravariant inductive inhabits @Void@.
-badAgda1946InhabitsVoid :: BadAgda1946HasType voidSig [] [] badAgda1946Term (STMu Zero EInfty [])
+badAgda1946InhabitsVoid :: BadAgda1946HasType sizedVoidSig [] [] badAgda1946Term (STMu Zero EInfty [])
 badAgda1946InhabitsVoid =
     Bad1946LtApp
         (SUpLt :: SizeLt [] Size0 (EFin (SizeUp Size0)))
@@ -450,7 +450,7 @@ badSymSubTerm :: SExpr
 badSymSubTerm = SEForce (SECoerceSize (SEDelay SEAbsurdSize))
 
 -- | Formal derivation showing that adding symmetry to 'SizeSub' inhabits @Void@.
-badSymmetricSubInhabitsVoid :: BadSymHasType voidSig [] [] badSymSubTerm (STMu Zero EInfty [])
+badSymmetricSubInhabitsVoid :: BadSymHasType sizedVoidSig [] [] badSymSubTerm (STMu Zero EInfty [])
 badSymmetricSubInhabitsVoid =
     BadSymForce
         Size0

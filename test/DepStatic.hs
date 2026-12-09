@@ -1965,14 +1965,14 @@ depYTrompBitLen = yTrompBitLen
 depBLCRoundTripYTromp :: decodeBLC (encodeBLC (elimYLam LY)) :~: Just (elimYLam LY)
 depBLCRoundTripYTromp = blcRoundTrip (elimYLam LY) yTrompPure
 
--- | Slice 10a-2 compile-time check: logical consistency of 'voidSig' (inductive).
+-- | Slice 10a-2 compile-time check: logical consistency of 'sizedVoidSig' (inductive).
 depSizedConsistent ::
     foreach (lvl :: Sz.SLevel) (s :: Sz.ExtSizeExpr) (e :: Sz.SExpr) ->
-    Sz.SHasType Sz.voidSig [] Zero [] lvl e (Sz.STMu Zero s []) ->
+    Sz.SHasType Sz.sizedVoidSig [] Zero [] lvl e (Sz.STMu Zero s []) ->
     a
 depSizedConsistent lvl s e deriv =
     Sz.sizedConsistent
-        Sz.voidSig
+        Sz.sizedVoidSig
         lvl
         Zero
         s
@@ -2014,15 +2014,15 @@ depSizedCheckLt :: Maybe (Sz.SizeLt [] Sz.Size0 (Sz.EFin (Sz.SizeUp Sz.Size0)))
 depSizedCheckLt = Sz.checkSizeLt [] Sz.Size0 (Sz.EFin (Sz.SizeUp Sz.Size0))
 
 -- | Slice 10a-2 compile-time check: necessity counterexample 1 (Wall 1, @Infty <# Infty@).
-depBadInftyVoid :: Sz.BadInftyHasType Sz.voidSig [] Zero [] Sz.badInftyTerm (Sz.STMu Zero Sz.EInfty [])
+depBadInftyVoid :: Sz.BadInftyHasType Sz.sizedVoidSig [] Zero [] Sz.badInftyTerm (Sz.STMu Zero Sz.EInfty [])
 depBadInftyVoid = Sz.badInftyInhabitsVoid
 
 -- | Slice 10a-2 compile-time check: necessity counterexample 2 (Wall 3, Agda #1946).
-depBadAgda1946Void :: Sz.BadAgda1946HasType Sz.voidSig [] [] Sz.badAgda1946Term (Sz.STMu Zero Sz.EInfty [])
+depBadAgda1946Void :: Sz.BadAgda1946HasType Sz.sizedVoidSig [] [] Sz.badAgda1946Term (Sz.STMu Zero Sz.EInfty [])
 depBadAgda1946Void = Sz.badAgda1946InhabitsVoid
 
 -- | Slice 10a-2 compile-time check: necessity counterexample 3 (Wall 6, symmetric 'SizeSub').
-depBadSymSubVoid :: Sz.BadSymHasType Sz.voidSig [] [] Sz.badSymSubTerm (Sz.STMu Zero Sz.EInfty [])
+depBadSymSubVoid :: Sz.BadSymHasType Sz.sizedVoidSig [] [] Sz.badSymSubTerm (Sz.STMu Zero Sz.EInfty [])
 depBadSymSubVoid = Sz.badSymmetricSubInhabitsVoid
 
 -- | Slice 10b (System DE): closed logical consistency ('DVoid' uninhabited).
