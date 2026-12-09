@@ -2192,7 +2192,9 @@ Rules for the whole slice:
    relation; an internal `WkChain` (a chain of `Insert`s) carries the
    typed theorems, each a fold of a single-insert lemma. The single-insert
    layer for the five logical judgments is done
-   (`DHCore.Dep.Logical.Weaken`). The laws and the folds remain.
+   (`DHCore.Dep.Logical.Weaken`). The laws (`wkShift*`, `wkComp*` for
+   each sort), `compWkOk`, `WkChain` with `wkOkChain`, and the folds of
+   13 judgments along a chain (`DHCore.Dep.Logical.WkTyping`) are done.
 2. **13b-2 Totality probe** (before the proofs of 13b-1; it needs only
    the `WkOk` declaration and the syntax action). A
    standalone module with a context-indexed reducibility predicate whose
@@ -2237,7 +2239,16 @@ Rules for the whole slice:
    takes the target length, and its nil case shifts by it; at length 0
    it has the equations of `closeEAt`. Then a trial: rebuild the `close*` helpers on
    `SubOk`. Adopt the trial only if it removes more lines than it adds.
-   Record the count either way.
+   Record the count either way. The identity law is not untyped: the
+   kernel shares indices between sorts, and the identity replacement for
+   a type or term entry is a variable only in its own sort (a coercion
+   variable at a term index becomes `CoRefl unitBody`). Thus `idSub`
+   takes a retained hypothesis `IdFixes g` (the identity law on the
+   entries of `g`), checked by `Refl` for concrete contexts.
+   **13b-4b**: discharge `IdFixes` for each well-formed logical context
+   (a sortedness predicate, or a typed induction over the syntax).
+   Slice 14e needs it, because a category with families needs the
+   identity law.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
    closed term of a first-order type does not change its value. Its
@@ -2281,13 +2292,185 @@ Rules for the whole slice:
    `compileSystemT` and `compiledRealizes`).
 
 The topos as a category (assemblies, then the tripos-to-topos
-construction) is not part of this slice.
+construction) is not part of this slice. Slice 14 takes it.
 
 ### Slice 13d: substitutions in the main kernel (after Merge #25b)
 
 A measurement trial first: `Wk` and `SubOk` for kinds only, and a count
 of the lines that `Weaken.hs`, `Subst.hs` and `AppendixC/VecSubst.hs`
 could drop. The decision follows as a QUESTION.
+
+## Slice 14: from our combinators to a topos, and the local library
+
+**Status: started on branch `team/cwf-realizability` (14a).**
+
+Matti started this slice on 2026-12-09, after Slice 13c. It connects
+three parts that exist: the substitution structure of Slice 13b, the
+combinator term model and the realizability of Slice 13c, and the
+category theory of dependent-math (categories, limits, adjunctions,
+Cartesian closed categories, subobject classifiers, elementary topoi).
+The goal is a realizability topos over our own combinators, with the
+logical fragment of the kernel interpreted in it as a morphism of
+models. dependent-math has no slice categories, no locally Cartesian
+closed categories (LCCC), no PCAs and no assemblies. This slice adds
+them.
+
+Primary sources:
+
+* Petrowitsch, "Homotopy Type Theory as the Internal Language of
+  Elementary ∞-Toposes", arXiv:2612.10708. A model of a type theory is a
+  representable map (Nguyen and Uemura), "an ∞-categorical version of a
+  natural model or of a category with families". A model is democratic
+  when each context is an iterated extension of the empty context, and
+  the syntax is the initial model. The main theorem is about HoTT
+  (intensional identity, univalence), so it does not apply to the kernel
+  directly. We use its notion of a model.
+* Clairambault and Dybjer, "The biequivalence of locally cartesian closed
+  categories and Martin-Löf type theories" (TLCA 2011, MSCS 2014,
+  arXiv:1112.3456). Democratic CwFs with Σ, Π and extensional identity
+  are biequivalent to LCCCs. Without Π, they are biequivalent to
+  categories with finite limits. This corrects Seely (1984), whose proof
+  interprets substitution as pullback without a coherence step.
+* Longley, PhD thesis (Edinburgh, 1995): applicative morphisms between
+  PCAs, and the functors between categories of assemblies that they
+  induce. Johnstone, "Geometric morphisms of realizability toposes"
+  (TAC 28, 2013), and Faber and van Oosten, "More on geometric morphisms
+  between realizability toposes" (TAC 29, 2014, arXiv:1408.3984), refine
+  the relation to geometric morphisms.
+* van Oosten, "Realizability: an introduction to its categorical side"
+  (2008): assemblies, modest sets, triposes and realizability toposes.
+* Lean templates: paperlib (`PartialCombinatoryAlgebra`,
+  `PartialCombinatoryAlgebra.ofCombinatoryAlgebra`,
+  `Realizability.Assembly`, `Tripos.effectiveTopos`), the EffectiveTopos
+  repository (the exact completion of assemblies), and HoTTLean
+  (`NaturalModel.Universe`).
+
+Rules for the whole slice:
+
+* General definitions go into the local library `dhcore-lib` (14a).
+  Instances for the syntax of the kernel (the combinator term model, the
+  logical fragment) stay in `src/DHCore`. A library module never imports
+  a `DHCore` module.
+* The module rules of Slice 13 apply: new modules,
+  `-Werror=incomplete-patterns`, formatted, imported by a test module,
+  totality 0 unknown, 0 partial and 0 assumed, no `TRUSTED` or
+  `TERMINATING` declarations.
+* A design note comes before the code of each sub-slice. 14c and 14d
+  start with a spike of one build. The spike decides whether the
+  structure fits the `Category` class of dependent-math (type-level
+  `IdMor` and `CompMor`, morphism equivalence `MorEq`; composition is
+  not required to respect `MorEq`). If it does not fit, the design note
+  records a local law record instead, as `IsCombinatoryAlgebra` did in
+  13c-1, and `NOTES.md` records the deviation.
+
+### Slice 14a: the local library `dhcore-lib`
+
+A local counterpart of dependent-math in this repository. It is there
+for speed: a change to it goes into the same commit as the kernel change
+that needs it, with no release of dependent-libraries. Later it can be
+released to the dependent Hackage overlay, or its modules can move into
+dependent-math.
+
+* Layout: `dhcore-lib/dhcore-lib.cabal`, `dhcore-lib/src/`, and a
+  `cabal.project` at the root that lists `dhcore-lib` and the sibling
+  packages `dependent-base` and `dependent-math`. Module names follow
+  dependent-math (`Data.<Topic>.Dependent`), so that a module can move
+  upstream with no rename.
+* The scripts put `dhcore-lib/src` on the search path (variable
+  `DHCORE_LIB`), as they do for `DEPENDENT_MATH`. The totality reporter
+  also reads `dhcore-lib/src`. The fast gate checks that no library
+  module imports a `DHCore` module, and that `exposed-modules` lists
+  exactly the modules under `dhcore-lib/src`.
+* First module: `Data.Algebra.Combinatory.Dependent`, with the law
+  record `IsCombinatoryAlgebra` from `DHCore.Dep.Comb.Algebra`. The
+  kernel module re-exports it and keeps the term model instance.
+* `Note [Upstreaming to dependent-math]` (in the first module) lists
+  what we expect to move upstream.
+* Acceptance: the fast gate passes, the totality reporter counts the
+  library with 0 unknown, 0 partial and 0 assumed, and
+  `cabal build dhcore-lib` with the fork compiler passes.
+
+### Slice 14b: PCAs and applicative morphisms
+
+1. A total combinatory algebra is a PCA. All our instances are total,
+   so the library uses `IsCombinatoryAlgebra`. A partial version comes
+   only when an instance needs it.
+2. Applicative morphisms (Longley) in the library: a total relation
+   from the carrier of `A` to the carrier of `B`, closed under the two
+   equivalences, with a tracker `r` in `B` such that `r · b · b'` is
+   related to `a · a'` when `b` is related to `a` and `b'` to `a'`. The
+   identity, composition, and the preorder on morphisms (`γ ≤ δ` when a
+   realizer sends each `γ`-image to a `δ`-image).
+3. Kernel instances for the verified compilers: the MicroHs basis to
+   `{S, K}`, `{S, K}` to Iota, and the inclusion of `{S, K}` in the
+   MicroHs basis. Acceptance: each is an applicative morphism, and the
+   MicroHs and `{S, K}` algebras are equivalent (the two composites are
+   isomorphic to the identity in the preorder).
+
+### Slice 14c: slice categories and LCCC (library)
+
+Over the `Category` class of dependent-math: the slice category `C/X`,
+the pullback functor `f*` from pullbacks, `Σ_f ⊣ f*` (by composition) for
+any category with pullbacks, `f* ⊣ Π_f`, and an `LCCC` record that uses
+the adjunctions of dependent-math. Acceptance: the slice category with
+its laws, `Σ_f ⊣ f*`, and an LCCC instance for setoids (`SetoidHom`), or
+the record and a recorded reason why the instance waits.
+
+### Slice 14d: assemblies (library)
+
+`Asm(A)` for a total combinatory algebra `A`: an object is a carrier
+with a realizability relation (each element has a realizer, and the
+relation is closed under the equivalence of `A`); a morphism is a
+function with a tracker. Acceptance: the category with its laws, the
+terminal object, binary products, equalizers and exponentials. The LCCC
+structure follows 14c. Modest sets (each realizer realizes at most one
+element) are a full subcategory; they model System F, the type system of
+the plain kernel.
+
+### Slice 14e: the logical fragment in assemblies (kernel)
+
+Needs 13b-3, 13b-4 and 13b-4b. Logical contexts become assemblies over
+the `{S, K}` term model, substitutions become tracked morphisms, types
+become families of assemblies, and terms become sections. Soundness is
+a morphism of CwFs from the syntax to the CwF of assemblies. Acceptance:
+the interpretation of open terms with its substitution lemma; at the
+closed case it gives `logicalRealizes` (13c-3).
+
+### Slice 14f: the realizability topos (library)
+
+The design note chooses the route: the tripos of a PCA (paperlib) or the
+exact completion of assemblies (EffectiveTopos). Acceptance: the
+subobject classifier and an `ElementaryTopos` instance of dependent-math
+(or a local record with the recorded reason), and the embedding of
+assemblies.
+
+### Slice 14g: Longley's correspondence
+
+An applicative morphism induces a functor between the categories of
+assemblies that preserves finite limits; an adjoint pair of applicative
+morphisms induces an adjunction. Kernel instance: the compilers of 14b
+give functors between `Asm(MicroHs)`, `Asm({S, K})` and `Asm(Iota)`.
+
+### Slice 14h: linear algebra (library, later)
+
+Law records for linear, affine and relevant combinatory algebras (the
+BCI, BCK and BCIW tiers of `DHCore.Dep.Hilbert.FiniteModels`), after
+Abramsky, Haghverdi and Scott, "Geometry of Interaction and linear
+combinatory algebras" (MSCS 2002). Semirings with matrices indexed by
+their dimensions; the multiplicity semiring of `DHCore.Dep.Linear.Mult`
+is the first instance. The side project below also uses the matrices.
+
+### Side project (not started): transformers and RASP
+
+Huang, Bakalova, Bhattamishra, Merrill and Hahn, "Discovering
+Interpretable Algorithms by Decompiling Transformers to RASP" (ICML
+2026, arXiv:2602.08857), translate a transformer exactly into a RASP
+program (their Theorem 3.2, under a linear layer-norm assumption), and
+then prune the program with checks on test data. A fragment of their
+dialect equals C-RASP (their Theorem 2.1). A possible first spike: a
+typed C-RASP in Dependent Haskell, with proofs that two extracted
+programs (most frequent token, bounded Dyck) compute their task at each
+input length. It starts only after Matti decides.
 
 ## Compiler limitations that shape the design
 

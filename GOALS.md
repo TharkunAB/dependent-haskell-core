@@ -52,6 +52,15 @@ and check real compiled modules against that kernel.
   generation closer to GHC Core so less elaboration lives in the untrusted
   importer.
 
+- **Slices 13 and 14 — a category with families and a topos for the logical
+  fragment:** Give the logical fragment the structure of a category with
+  families (weakenings and substitutions between contexts, with identity and
+  composition; Slice 13b), and interpret it in assemblies over our own
+  combinator term model, then in the realizability topos (Slice 14). The
+  general category theory (slice categories, locally Cartesian closed
+  categories, PCAs, applicative morphisms, assemblies) goes into the local
+  library `dhcore-lib`, which can later move into dependent-math.
+
 ## Long-term goals: from type safety to logical soundness
 
 Today the kernel proves **type safety and erasure**: well-typed programs do not
