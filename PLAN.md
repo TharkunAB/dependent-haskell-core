@@ -2987,26 +2987,34 @@ funext, `reflectEq`, logical arguments and the 13b proofs. `ModeOk`
 keeps `noFixInLogicalMode` until a later step aligns the two judgments.
 The System T bridges (Layer 1 and Layer 2) do not change.
 
-- **The rule (candidate; the funext review attacks it).** Use the
-  recursor view. `EFix funTy (ELam tm mp Nat (ECase q (EVar 0) r [z,
-  ELam .. stepBody]))` is logical under two conditions:
-  - `z` is logical without `rec`;
-  - `stepBody = s[rec pred / ih]` for a logical `s`, where `rec` does
-    not occur in `s` and `ih : B[pred]` is an ordinary term variable.
+- **The rule (candidate; review 7a found no attack and gave the form
+  below).** Use the recursor view. The term is `EFix funTy (λ a1 .. λ ak.
+  ECase q x r [z, ELam .. t])`, where `x` is one of the lambda binders, of
+  type `Nat`, and the lambdas can have either mode, as in `LTyLam`. The
+  rule types it as logical from these premises:
+  - `z` is logical in a context without `rec`;
+  - `s` is logical in a context without `rec` that has one more
+    ordinary term variable `ih : B[pred]`. Here `B` is the type of
+    `rec pred`, any logical type, arrows included (recursion at a
+    higher type, as in System T);
+  - the conclusion's step branch is the computed index
+    `t = s[rec pred / ih]`, by the kernel's own substitution;
+  - a `LogicalKind` premise for the result type, because the unrolled
+    reduct needs one and no lemma maps `HasKind` to `LogicalKind`.
 
-  The check is syntactic and decidable, so `rec` occurs only as
-  `rec pred`. The existing substitution lemma covers `[rec pred / ih]`,
-  and no role index on the judgment is needed. The binder can have
-  either mode, as in `LTyLam`: `LTyApp` already requires a logical
-  argument at every call. More parameters can follow the recursion
-  argument (`plus n m`), with the case directly under them. The rule has
-  a `LogicalKind` premise for the result type, because the unrolled
-  reduct needs one and no lemma maps `HasKind` to `LogicalKind`. The
-  retained forms
-  (`ELamR`, and `ECaseR` with the equation `x ~ S pred`) use the same
-  view.
+  The premise contexts do not contain `rec`, so the rule needs no
+  occurrence check and no trusted splitter. `rec` occurs only as
+  `rec pred`. Other arguments of a call are ordinary applications of
+  `ih` (for `plus`, `rec n m` is `ih m` with `ih : Nat -> Nat`). `LTyApp`
+  already requires a logical argument at every call. A cast around
+  `rec pred` is accepted. The retained forms (`ELamR`, and `ECaseR`, whose
+  equation is `i ~ S pred` with `i` the index of the `ECaseR`) use the
+  same view.
 - **Negative controls:** `rec x`, `rec (S pred)`, `rec` in the zero
-  branch, `let r = rec in r pred`, and `map rec xs`.
+  branch, `let r = rec in r pred`, `map rec xs`, `half`, a `Stream`
+  producer, `mkSingleFixCombinator`, `rec` in a coercion, in a type and in
+  the `ECaseR` index, `(ECastR rec γ) pred`, `rec (ECastR pred γ)`, and
+  an index-shift case under an `ECoLam` binder.
 - **Acceptance test:** the fork's Core of `plus` and `plusZ` at -O0 and
   -O2. `plus` is `\ds m -> case ds of { Z -> m; S n -> S (plus n m) }`
   with programmatic arrows. Funext needs it to be logical, because the
@@ -3021,8 +3029,12 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
 1. The semantic lemma alone. A closed fixed point of this shape is
    reducible when its branches are reducible, by induction on the
    semantic numeral. It goes in a new module and changes no judgment.
-2. The shape check: a total function that splits `stepBody` into `s` and
-   the occurrences of `rec pred`, with the negative controls as tests.
+2. The importer side: a total function that finds `s` for a given step
+   branch, so that `s[rec pred / ih]` gives back the branch. The kernel
+   rule does not trust it. The negative controls are its tests. Before
+   step 1, look up whether the tree has the lemma that substitution under
+   the fixed point's binders commutes with `[rec pred / ih]` (the unrolled
+   reduct needs it), and `LogicalRuntimeType` at `funTy`.
 3. The rule. In one commit, add the new constructors and their cases to
    every module that matches on `LogicalHasType`: `Typing`, `Weaken`,
    `SubstTyping`, `WkCommute`, `NbE`, `SystemTCompile`, `Open.FundTerm`
