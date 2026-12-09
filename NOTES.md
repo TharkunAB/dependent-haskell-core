@@ -2395,3 +2395,7 @@ and Barker Iota.
   * `DHCore.DepImport` translates real GHC `-XLogicalTypes` and `-XSizedTypes`
     Core (`DepLogicalMode.hs` 10/10, `DepSized.hs` 11/11) and fails closed on
     Phase-2 `sizeSubCov#`, `sizeSubContra#`, and `closeCo#`.
+
+## Duplicated private helpers kept on purpose (R6)
+
+The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each define a private `orBool` with the same two clauses. The copies stay. A shared copy would add imports between standalone subsystems, and the use of the base `||` in types has not been probed in this compiler. The inductive and coinductive twin lemmas in `DHCore.Dep.Sized.NbE` (`muDecl*` and `nuDecl*`, `red0ShiftFwd` and `red0ShiftBwd`, `red0SubstFwd` and `red0SubstBwd`) also stay separate. Merging them needs proofs that are generic in the data constructor.
