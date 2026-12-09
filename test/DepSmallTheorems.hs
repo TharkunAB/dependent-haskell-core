@@ -14,6 +14,7 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
+import DHCore.Dep.Logical.SubActionHelp (actTyAtConApp, actTyAtInstCo, actTyAtInstRCo, actTyAtInstTm, actTyAtInstTy, actTyAtLower, actTyAtRetFun)
 import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtShift, actEntryAtShift, actTyAtPi, actTyAtShift, subOkVar)
 import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
 import DHCore.Dep.Logical.SubActionWk (actEntryShift, actTyShiftSL)
@@ -35,6 +36,7 @@ smallTheoremTests =
     , ("single-insert weakening of the logical typing judgments (logicalHasTypeWk and its helpers)", testLogicalWeaken)
     , ("single-variable substitution in the logical typing judgments (logicalHasTypeSubst and its helpers)", testLogicalSubst)
     , ("constructor commutations of the list action at a general target length, and the open variable lookup (subOkVar)", testSubActionCon)
+    , ("helper commutations of the list action (tConApp, instTm, instTy, instCo, instRCo, lowerTy, mkRetFun)", testSubActionHelp)
     , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
     ]
 
@@ -82,3 +84,7 @@ testSubList = case (logicalHasTypeSubstList, closeToSubOk, compSubOk, compSubLog
 testSubActionCon :: Bool
 testSubActionCon = case (actEAtLam, actEAtCase, actTyAtPi, actEAtShift, actTyAtShift, actEntryAtShift, subOkVar) of
     (_, _, _, _, _, _, _) -> True
+
+testSubActionHelp :: Bool
+testSubActionHelp = case (actTyAtConApp, actTyAtInstTm, actTyAtInstTy, actTyAtInstCo, actTyAtInstRCo, actTyAtLower, actTyAtRetFun) of
+    _ -> True
