@@ -12,28 +12,33 @@ module DHCore.DepImport.Family (
     lookupFamily,
     specializedBranches,
     decodeFamily,
-    lambdaBranch,
+    LambdaFamily (..),
+    isLambdaFamily,
+    lambdaBranches,
+    lambdaFamily,
 ) where
 
 import Control.Monad (unless, zipWithM_)
 import Data.Function (on)
-import Data.List (findIndex, isPrefixOf, sortBy, tails)
+import Data.List (findIndex, isPrefixOf, nub, sortBy, tails)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Set as Set
 import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
 import GHC.Core.Coercion.Axiom
+import GHC.Core.DataCon (DataCon, dataConOrigArgTys, dataConUnivTyVars, isVanillaDataCon)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPrimTyCon, isPromotedDataCon, tyConArity, tyConName)
-import GHC.Core.Type (coreFullView, isLiftedTypeKind, mkTyVarTys, splitTyConApp_maybe, typeKind)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, splitTyConApp_maybe, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, stableNameCmp)
 import GHC.Types.TypeEnv (TypeEnv, typeEnvCoAxioms, typeEnvIds, typeEnvTyCons)
-import GHC.Types.Var (tyVarKind)
+import GHC.Types.Var (TyVar, tyVarKind)
 import GHC.Types.Var.Set (isEmptyVarSet, mkVarSet, sizeVarSet)
 import GHC.Unit.External (eps_PTE, eps_fam_inst_env)
 import GHC.Unit.Home.ModInfo (hm_details)
@@ -195,29 +200,81 @@ instantiate tc b ts = do
   where
     check i (v, t) = unless (eqType (typeKind t) (Subst.substTy (Subst.zipTvSubst (take i (coAxBranchTyVars b)) (take i ts)) (tyVarKind v))) (Left "family argument kind mismatch")
 
-{- | The equation of a type lambda that the compiler lowered to a family.
-'Nothing' means that the family is not a lowered lambda. Otherwise the result
-is the one nominal equation, whose left side is every binder of the family
-as a distinct variable, in order, or the reason why the family has another
-shape. See Note [Type-level lambdas] in "DHCore.DepImport".
+{- | A scoped family that the compiler made from a type lambda or a
+type-level case. See Note [Type-level lambdas] in "DHCore.DepImport".
 -}
-lambdaBranch :: TyCon -> Maybe (Either String CoAxBranch)
-lambdaBranch tc = case famTyConFlav_maybe tc of
+data LambdaFamily
+    = -- | One equation whose left side is every binder as a distinct variable.
+      LambdaBody [TyVar] Type
+    | {- | A match on the binder at the given column. Each equation gives the
+      variables of the other columns in order, the constructor, the variables
+      of its fields, and the right side.
+      -}
+      LambdaCase Int [([TyVar], DataCon, [TyVar], Type)]
+
+{- | The equations of a scoped family that the compiler made from a type
+lambda (@$lambda:@), a type-level case (@$case:@) or a node of a compiled
+case (@$case-node:@). 'Nothing' for any other type constructor.
+-}
+scopedBranches :: TyCon -> Maybe [CoAxBranch]
+scopedBranches tc = case famTyConFlav_maybe tc of
     Just (ClosedTypeFamilyTyCon (CTF_Scoped _ False ax))
-        | any (`isPrefixOf` getOccString (tyConName tc)) ["$lambda:", "$lambda$", "$callback:"] ->
-            Just $ case fromBranches (coAxiomBranches ax) of
-                [b]
-                    | curried b -> Right b
-                    | otherwise -> Left "type lambda equation is not a curried lambda"
-                _ -> Left "type lambda with more than one equation"
-      where
-        curried b =
-            let vs = coAxBranchTyVars b
-             in coAxiomRole ax == Nominal
-                    && null (coAxBranchCoVars b)
-                    && null (cab_eta_tvs b)
-                    && coAxBranchRoles b == replicate (length vs) Nominal
-                    && length vs == tyConArity tc
-                    && sizeVarSet (mkVarSet vs) == length vs
-                    && eqTypes (coAxBranchLHS b) (mkTyVarTys vs)
+        | any (`isPrefixOf` getOccString (tyConName tc)) ["$lambda:", "$lambda$", "$callback:", "$case:", "$case-node:"]
+        , coAxiomRole ax == Nominal ->
+            Just (fromBranches (coAxiomBranches ax))
     _ -> Nothing
+
+-- | Whether the compiler made the family from a type lambda or a type-level case.
+isLambdaFamily :: TyCon -> Bool
+isLambdaFamily = isJust . scopedBranches
+
+{- | The equations of a family from 'isLambdaFamily', read from the
+declaration with the same name in the compiler environment. A type in the
+Core of a binding can refer to an earlier copy of a case family, whose
+equations are the source rows of the case. The declaration has the decision
+tree, and the casts use its axioms.
+-}
+lambdaBranches :: FamilyEnv -> TyCon -> Maybe [CoAxBranch]
+lambdaBranches families = scopedBranches . declaredTyCon families
+
+-- | The declaration with the name of @tc@, or @tc@ if the environment does not have one.
+declaredTyCon :: FamilyEnv -> TyCon -> TyCon
+declaredTyCon (FamilyEnv types _ _) tc = Map.findWithDefault tc (tyConName tc) types
+
+{- | The shape of a family from 'lambdaBranches', or the reason why the
+importer cannot translate it.
+-}
+lambdaFamily :: FamilyEnv -> TyCon -> Maybe (Either String LambdaFamily)
+lambdaFamily families claimed = shape <$> scopedBranches tc
+  where
+    tc = declaredTyCon families claimed
+    shape bs = do
+        unless (all plain bs) (Left "type lambda equation with coercion variables or a non-nominal role")
+        case bs of
+            [b] | Just vs <- distinctVars (coAxBranchLHS b) -> Right (LambdaBody vs (coAxBranchRHS b))
+            _ -> do
+                col <- case nub [i | b <- bs, (i, t) <- zip [0 :: Int ..] (coAxBranchLHS b), isNothing (getTyVar_maybe t)] of
+                    [c] -> Right c
+                    [] -> Left "type lambda with more than one equation and no constructor column"
+                    _ -> Left "type lambda case on more than one column"
+                LambdaCase col <$> mapM (equation col) bs
+    plain b =
+        let vs = coAxBranchTyVars b
+         in null (coAxBranchCoVars b)
+                && null (cab_eta_tvs b)
+                && coAxBranchRoles b == replicate (length vs) Nominal
+                && length (coAxBranchLHS b) == tyConArity tc
+    equation col b = case splitAt col (coAxBranchLHS b) of
+        (pre, p : post)
+            | Just (pc, args) <- splitTyConApp_maybe p
+            , Just dc <- isPromotedDataCon_maybe pc
+            , isVanillaDataCon dc
+            , let fields = drop (length (dataConUnivTyVars dc)) args
+            , length fields == length (dataConOrigArgTys dc)
+            , Just vs <- distinctVars (pre ++ post ++ fields) ->
+                let (others, fs) = splitAt (length pre + length post) vs
+                 in Right (others, dc, fs, coAxBranchRHS b)
+        _ -> Left "type lambda case equation is not a constructor with distinct variables"
+    distinctVars ts = do
+        vs <- mapM getTyVar_maybe ts
+        if sizeVarSet (mkVarSet vs) == length vs then Just vs else Nothing

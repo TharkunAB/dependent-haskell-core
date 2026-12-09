@@ -1392,11 +1392,12 @@ check_dep_type_lambda_skip() {
   for lvl in $(ex_opts 0 2); do
     out=$(run_dep_example "$ROOT/importer/examples/DepTypeLambdaSkip.hs" "$lvl") || { echo "$out"; exit 1; }
     grep -q '^SKIP tboxed: type lambda with a Type codomain: ' <<<"$out" &&
-      grep -q '^SKIP predBox: type lambda with more than one equation: ' <<<"$out" &&
+      grep -q '^SKIP partial: non-exhaustive type lambda case: no equation for S in ' <<<"$out" &&
+      grep -q '^SKIP typeCase: not an algebraic datatype: TYPE' <<<"$out" &&
       grep -Eq '^SKIP etaL \(assumed :: .*\): no reduction for the axiom: ScopedLambdaEta' <<<"$out" &&
       grep -q '^SKIP etaErased: type lambda with a dependent index binder: ' <<<"$out" &&
       grep -q '^OK   plain ::' <<<"$out" &&
-      grep -q '^2 checked, 0 failed, 4 outside the subset' <<<"$out" &&
+      grep -q '^2 checked, 0 failed, 5 outside the subset' <<<"$out" &&
       grep -q '^1 changed bindings rejected, 0 accepted' <<<"$out" || { echo "FAIL DepTypeLambdaSkip.hs at -O$lvl"; echo "$out"; exit 1; }
   done
   echo "PASS DepTypeLambdaSkip.hs"

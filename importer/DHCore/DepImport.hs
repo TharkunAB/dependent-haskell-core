@@ -2541,7 +2541,7 @@ trTyBridge envC envO eqs t
                         Just _ -> bridgeTerm envC envO eqs t
                         Nothing
                             | isJust (lookupUpSlotTc envO tc) -> bridgeTerm envC envO eqs t
-                            | isJust (lambdaEquation tc) -> bridgeTerm envC envO eqs t
+                            | isJust (lambdaFamily tc) -> bridgeTerm envC envO eqs t
                             | isTypeFamilyTyCon tc -> do
                                 let mask = maskOf tc args
                                 (f, declSlots) <- tyConInfoMasked tc mask
@@ -3828,7 +3828,7 @@ declTypesFor families tc mask =
                             [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
                             | (_, (_, br)) <- Fam.specializedBranches mask decl
                             ]
-                    Left _ -> map sub (lambdaDeclTypes tc)
+                    Left _ -> map sub (lambdaDeclTypes families tc)
                 else
                     if isNewTyCon tc
                         then
@@ -4463,7 +4463,7 @@ trTy' env t = case t of
             Just _ -> callTy env t
             Nothing
                 | isJust (lookupUpSlotTc env tc) -> callTy env t
-                | Just getB <- lambdaEquation tc -> getB >>= \b -> reflect <$> lambdaApp env tc b args
+                | Just getB <- lambdaFamily tc -> getB >>= \b -> reflect <$> lambdaApp env tc b args
                 | isTypeFamilyTyCon tc -> do
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
@@ -4622,7 +4622,21 @@ family has one binder for each captured variable, then one binder for each
 binder of the lambda. It has one nominal equation, and the left side of that
 equation is every binder as a distinct variable. Every arrow of the family
 kind is unmatchable. An occurrence of the lambda applies the family to the
-captured arguments only. 'Fam.lambdaBranch' recognizes such a family.
+captured arguments only.
+
+A type-level @case@ gives a scoped family too ('build_case_lambda' and
+'compileOrderedSynthCase'). A case lambda is a @$lambda:@ family, and a case
+on another scrutinee or in a signature is a @$case:@ family. Each equation
+matches one column, the scrutinee, with a constructor applied to distinct
+variables. Every other column is a distinct variable. A wildcard row, a
+variable row or a nested pattern gives a decision tree: each node is a
+@$case-node:@ family of the same form, and the right side of a node is a
+leaf or a child node applied to variables. The binders of a node are named,
+but no later kind mentions them. 'Fam.lambdaFamily' recognizes all these
+families and gives their shape. It reads the equations from the declaration
+with the same name in the compiler environment. A type in the Core of a
+binding can refer to an earlier copy of a case family, whose equations are
+the source rows of the case. The casts use the axioms of the decision tree.
 
 The kernel has no type-level lambda. Its families are saturated and return
 'KType'. But a lambda with an index codomain is a term, and the importer
@@ -4638,13 +4652,22 @@ term lambda @L@, closed over the captures:
     kind that no later kind mentions is also an 'ELam'. The same walk gives
     the kernel type of @L@: 'TArr' for each 'ELam' and 'TAll' for each
     'ETLam'.
+  * The body of a case family is 'ECase' on the scrutinee binder, with one
+    alternative for each constructor of its datatype, in order
+    ('lambdaCase'). An alternative uses the first equation for its
+    constructor; a later equation for the same constructor is dead. The
+    alternative binds the fields as 'defaultAlt' does, with the variables
+    of the equation. A child node in a right side is an occurrence, so it
+    becomes its own head.
   * An occurrence @F t1 .. tj@, for any @j@ up to the arity, is the
     reflected application of @L@ to the translated arguments ('lambdaApp').
-  * The equation is a reduction. 'trReducingAxiom' joins @L t1 .. tk@ and
-    the right side by 'SAppL' and 'SBeta' steps ('CoStep').
+  * Each equation is a reduction. 'trReducingAxiom' joins @L t1 .. tk@ and
+    the right side by 'SAppL', 'SBeta' and 'SCase' steps ('CoStep'). The
+    index of the equation does not matter.
   * A congruence on the arguments is 'CoCall' with the head @L@.
   * The declaration walkers ('declTypesFor' and the two @declTypes@) visit
-    the right side and the binder kinds ('lambdaDeclTypes'). So a function
+    the right sides and the kinds of the variables of every equation
+    ('lambdaDeclTypes'). So a function
     in the body of a lambda in a datatype field becomes a slot of the
     datatype declaration.
   * @ScopedLambdaClosure@ relates two families with alpha-equal bodies. With
@@ -4657,36 +4680,54 @@ in @P (f Z)@, instantiated at @L@, gives @P (L Z)@. The compiler writes the
 same type as @P (F Z)@, and it supplies no coercion to a reduct.
 
 The kernel checks the result as any other term in a type ('KTm', 'TyLam',
-'TyTLam'). Soundness does not depend on 'Fam.lambdaBranch'. These forms stay
-outside the subset:
+'TyTLam', 'TyCase'). Soundness does not depend on 'Fam.lambdaFamily'. These
+forms stay outside the subset:
 
   * a 'Type' codomain, which has no term form;
   * a named binder of an index kind (a later kind depends on it), for
     example the inferred matchability @t@ in the family kind
     @forall {t :: Matchability}. (Nat %t -> Nat) -> Nat -> Nat@ of a
     lambda that captures @f :: Nat -> Nat@;
-  * a family with more than one equation (a lambda over a @case@);
+  * a case without an equation for some constructor, because 'ECase' needs
+    every alternative;
+  * a case on a binder of kind 'Type'. A kind such as @Type -> Nat@ has no
+    kernel form, and the compiler classifies the type with a node of kind
+    @Type -> Bool@;
+  * a case on a binder whose kind is not a datatype of the kernel;
+  * a case on a constructor with slots other than fields;
   * @ScopedLambdaEta@, because the kernel has no eta rule;
   * a decomposition of a lambda application ('CAppL' needs a matchable head).
 -}
 
--- | The equation of a lowered type lambda, or 'Nothing' for any other type constructor.
-lambdaEquation :: TyCon -> Maybe (M CoAxBranch)
-lambdaEquation tc = either (\why -> failM (why ++ ": " ++ pp tc)) pure <$> Fam.lambdaBranch tc
+{- | The shape of a lowered type lambda or case, or 'Nothing' for any other
+type constructor. The shape comes from the declaration in the compiler
+environment ('Fam.lambdaBranches').
+-}
+lambdaFamily :: TyCon -> Maybe (M Fam.LambdaFamily)
+lambdaFamily tc
+    | Fam.isLambdaFamily tc = Just $ do
+        families <- M (\st -> Right (stFamily st, st))
+        case Fam.lambdaFamily families tc of
+            Just (Right lf) -> pure lf
+            Just (Left why) -> failM (why ++ ": " ++ pp tc)
+            Nothing -> failM ("type lambda family with another declaration: " ++ pp tc)
+    | otherwise = Nothing
 
 {- | The head of a type lambda and its kernel type. The walk over the binders
 of the family builds both. The term binds every binder. The type binds only
 the binders of 'TAll', because 'TArr' binds no variable in 'Ty'. See
 Note [Type-level lambdas].
 -}
-lambdaHead :: [Bnd] -> TyCon -> CoAxBranch -> M (Expr, Ty)
-lambdaHead env tc b = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders tc]
+lambdaHead :: [Bnd] -> TyCon -> Fam.LambdaFamily -> M (Expr, Ty)
+lambdaHead env tc lf = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders tc]
   where
     go envE envT k vs
         | Just k' <- coreView k = go envE envT k' vs
-    go _ envT k [] = do
+    go envE envT k [] = do
         when (isTypeRetGhcKind k) $ failM ("type lambda with a Type codomain: " ++ pp tc)
-        body <- tyExpr (reverse (map BVar (coAxBranchTyVars b)) ++ env) (coAxBranchRHS b)
+        body <- case lf of
+            Fam.LambdaBody vs rhs -> tyExpr (reverse (map BVar vs) ++ env) rhs
+            Fam.LambdaCase col eqns -> lambdaCase env envE tc col eqns k
         (,) body <$> trTy envT k
     go envE envT (R.FunTy af m mult _ res) (v : vs)
         | af == R.FTF_T_T || af == R.FTF_Logical = do
@@ -4724,19 +4765,56 @@ lambdaHead env tc b = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders tc
         pure flag
 
 -- | A type lambda applied to some of its arguments. See Note [Type-level lambdas].
-lambdaApp :: [Bnd] -> TyCon -> CoAxBranch -> [R.Type] -> M Expr
-lambdaApp env tc b args = do
-    (l, lTy) <- lambdaHead env tc b
+lambdaApp :: [Bnd] -> TyCon -> Fam.LambdaFamily -> [R.Type] -> M Expr
+lambdaApp env tc lf args = do
+    (l, lTy) <- lambdaHead env tc lf
     applyCallArgsKernelTy env lTy l args
 
-{- | The types in the equation of a type lambda: the right side and the kinds
-of the binders. The declaration walkers visit them as they visit the
-equations of a family. See Note [Type-level lambdas].
+{- | The body of a type lambda that matches on the binder at column @col@. It
+has one alternative for each constructor of the datatype, in order, from the
+first equation for that constructor. @env@ is the environment of the use
+site, and @envE@ binds the binders of the family. See Note [Type-level
+lambdas].
 -}
-lambdaDeclTypes :: TyCon -> [R.Type]
-lambdaDeclTypes tc = case Fam.lambdaBranch tc of
-    Just (Right b) -> coAxBranchRHS b : map tyVarKind (coAxBranchTyVars b)
-    _ -> []
+lambdaCase :: [Bnd] -> [Bnd] -> TyCon -> Int -> [([Var], DataCon, [Var], R.Type)] -> R.Type -> M Expr
+lambdaCase env envE tc col eqns resK = do
+    let binders = [v | Bndr v _ <- tyConBinders tc]
+    (dtc, dargs) <- case splitTyConApp_maybe (tyVarKind (binders !! col)) of
+        Just r -> pure r
+        Nothing -> failM ("type lambda case on a binder that is not a datatype: " ++ pp tc)
+    supportedAlgTyCon dtc
+    let mask = maskOf dtc dargs
+    (d, declSlots) <- tyConInfoMasked dtc mask
+    decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
+    cons <- case decl of
+        Just (MkDecl _ cs) -> pure cs
+        _ -> failM ("type lambda case on a datatype without constructors: " ++ pp dtc)
+    r <- trTy envE resK
+    slotArgs <- mapM (slotArgIn envE) declSlots
+    ts <- (slotArgs ++) <$> mapM (trTy envE) (unmasked mask dargs)
+    let argEnv = Syn.tyArgs (revTys ts)
+    alts <- forM (zip (tyConDataCons dtc) cons) $ \(dc, MkCon slots) ->
+        case [(vs, fs, rhs) | (vs, dc', fs, rhs) <- eqns, dc' == dc] of
+            (vs, fs, rhs) : _ -> do
+                unless (length fs == length slots && all isFieldSlot slots) $
+                    failM ("type lambda case on a constructor with slots other than fields: " ++ pp dc)
+                let (pre, post) = splitAt col vs
+                    envEq = reverse (map BVar pre ++ [BAnon] ++ map BVar post) ++ env
+                    ty = galtTy slots (slotFieldPis TMultMany slots argEnv) argEnv r
+                defaultAltWith (map BVar fs) envEq dc slots ty (\env' -> tyExpr env' rhs)
+            [] -> failM ("non-exhaustive type lambda case: no equation for " ++ pp dc ++ " in " ++ pp tc)
+    pure (ECase TMultMany (EVar (nat (length binders - 1 - col))) r alts)
+  where
+    isFieldSlot SField{} = True
+    isFieldSlot _ = False
+
+{- | The types in the equations of a type lambda or case: the right sides and
+the kinds of the variables. The declaration walkers visit them as they visit
+the equations of a family. See Note [Type-level lambdas].
+-}
+lambdaDeclTypes :: Fam.FamilyEnv -> TyCon -> [R.Type]
+lambdaDeclTypes families tc =
+    concat [coAxBranchRHS b : map tyVarKind (coAxBranchTyVars b) | b <- fromMaybe [] (Fam.lambdaBranches families tc)]
 
 -- | Apply type-level call arguments according to the function's GHC type ('ETApp' for @forall@, 'EApp' for value arguments).
 applyCallArgs :: [Bnd] -> R.Type -> Expr -> [R.Type] -> M Expr
@@ -4826,7 +4904,7 @@ tyExpr' env t = case t of
             Nothing
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
                     applyCallArgsKernelTy env upTy (EVar (nat i)) args
-                | Just getB <- lambdaEquation tc -> getB >>= \b -> lambdaApp env tc b args
+                | Just getB <- lambdaFamily tc -> getB >>= \b -> lambdaApp env tc b args
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -5725,7 +5803,7 @@ trCo' env co = case co of
                 Just _ -> trReducingAxiom env co cos
                 Nothing
                     | isJust (lookupUpSlotTc env tc) -> trReducingAxiom env co cos
-                    | Just getB <- lambdaEquation tc -> getB >> trReducingAxiom env co cos
+                    | Just getB <- lambdaFamily tc -> getB >> trReducingAxiom env co cos
                     | otherwise -> trRegisteredAxiom env rule cos
     R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
@@ -5810,7 +5888,7 @@ trCo' env co = case co of
                     if all isReflCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else trCallCoKernelTy env co (EVar (nat i)) upTy cos
-                | Just getB <- lambdaEquation tc ->
+                | Just getB <- lambdaFamily tc ->
                     if all isReflCo cos
                         then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                         else do
@@ -6866,7 +6944,7 @@ trRCo' env co = case co of
     R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
     R.TyConAppCo R.Representational tc [c1, c2] | tc `hasKey` multMulTyConKey -> RCoSub <$> (CoMultMul <$> trMultCo env c1 <*> trMultCo env c2)
     R.TyConAppCo R.Representational tc cos | Size.isSizePrimTyCon tc -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
-    R.TyConAppCo R.Representational tc cos | isJust (lambdaEquation tc) -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
+    R.TyConAppCo R.Representational tc cos | isJust (lambdaFamily tc) -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
     R.TyConAppCo R.Representational tc cos | isTypeFamilyTyCon tc -> RCoSub <$> trFamilyCong env tc cos
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
@@ -8979,15 +9057,19 @@ slots of the constructor and the type @ty@ of the alternative
 'TArr' does not bind a variable in 'Ty'.
 -}
 defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
-defaultAlt env _ [] _ k = k env
-defaultAlt env dc (SEx _ : slots) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) k = ETLam ModeP kd <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
-defaultAlt env dc (SField _ _ : slots) (TPi ModeP Required mp a b) k = ELamR ModeP Required mp a <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SPrimField _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
-defaultAlt env dc (SSizeOrd{} : slots) (TSizeArr p b) k = ESizeOrdLam p <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
-defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
+defaultAlt = defaultAltWith (repeat BAnon)
+
+-- | 'defaultAlt' with the given environment entry for each slot.
+defaultAltWith :: [Bnd] -> [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
+defaultAltWith _ env _ [] _ k = k env
+defaultAltWith (x : xs) env dc (SEx _ : slots) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) k = ETLam ModeP kd <$> defaultAltWith xs (x : env) dc slots b k
+defaultAltWith (x : xs) env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
+defaultAltWith (x : xs) env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
+defaultAltWith (x : xs) env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
+defaultAltWith (x : xs) env dc (SField _ _ : slots) (TPi ModeP Required mp a b) k = ELamR ModeP Required mp a <$> defaultAltWith xs (x : env) dc slots b k
+defaultAltWith (x : xs) env dc (SPrimField _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
+defaultAltWith (x : xs) env dc (SSizeOrd{} : slots) (TSizeArr p b) k = ESizeOrdLam p <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
+defaultAltWith _ _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
 {- | An omitted alternative: binders along the telescope, up to the first
 point where the equations in scope (both outer coercion variables from
@@ -10042,7 +10124,7 @@ orderBindsForSlots families pinned binds =
                 ++ if isTypeFamilyTyCon tc
                     then case Fam.lookupFamily families tc of
                         Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
-                        Left _ -> lambdaDeclTypes tc
+                        Left _ -> lambdaDeclTypes families tc
                     else
                         if isNewTyCon tc
                             then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]
@@ -10166,7 +10248,7 @@ pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaq
             ++ if isTypeFamilyTyCon tc
                 then case Fam.lookupFamily families tc of
                     Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
-                    Left _ -> lambdaDeclTypes tc
+                    Left _ -> lambdaDeclTypes families tc
                 else
                     if isNewTyCon tc
                         then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]
