@@ -8,7 +8,8 @@ description:
   counterpart of @dependent-math@, and its modules can move there later. See
   Note [Upstreaming to dependent-math] in "Data.Algebra.Combinatory.Dependent".
 
-license: NONE
+license: MIT
+license-file: LICENSE
 author: Matthias Pall Gissurarson
 maintainer: mpg@mpg.is
 category: Math, Dependent Types
