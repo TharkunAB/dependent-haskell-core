@@ -17,7 +17,7 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
-import DHCore.Dep.Logical.NbE (logicalRegularity0)
+import DHCore.Dep.Logical.NbE (SubList (..), logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
 import DHCore.Dep.Logical.Open.Elim (elimRedArr, elimRedBox, forceMuData, reify0, reify1)
@@ -27,7 +27,7 @@ import DHCore.Dep.Logical.Open.FundBase (logicalRuntimeSubstList, semSubExt, sem
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO, litBranchO, reflectAtO)
 import DHCore.Dep.Logical.Open.FundCoer (coSkelO, fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO, rcoSkelO)
 import DHCore.Dep.Logical.Open.FundData (evalSlotsO, fundCaseO, fundCaseRO, fundConO, logicalKArgsSubstList)
-import DHCore.Dep.Logical.Open.FundEraseBase (elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
+import DHCore.Dep.Logical.Open.FundEraseBase (FundE (..), RelSub (..), elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR, relSubToSubOk, relSubVar)
 import DHCore.Dep.Logical.Open.FundEraseTerm (fundAbsurdE, fundAppE, fundAppRE, fundCastE, fundCastRE, fundCoAppE, fundCoAppRE, fundCoLamE, fundCoLamRE, fundLamE, fundLamRE, fundLitE, fundMatchE, fundMultManyE, fundMultMulE, fundMultOneE, fundTAppIdxE, fundTLamIdxE, fundVarE, fundVarRE, fundVarTRE)
 import DHCore.Dep.Logical.Open.FundLeaf (fund0To1O, fundAbsurdO, fundLitO, fundMatchO, fundMultManyO, fundMultMulO, fundMultOneO, fundVarO, fundVarRO, fundVarTRO)
 import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime, freshInstLower, fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO, redAtExpandO, redAtToRed1O)
@@ -355,13 +355,24 @@ testEraseRel :: Bool
 testEraseRel = case (relCast, relExpandS, relExpandR, peErase) of
     (_, _, _, _) -> True
 
--- | The proofs are in the types, so the test only references them.
+{- | 'fundMultMulE' as a 'FundE' result at the erasures of @One@ and
+@Many@. The runtime indices of the factors occur in the result only
+under 'psubstR', which is not injective. Thus this definition type
+checks only if the lemma takes the indices as arguments.
+-}
+fundMultMulAt :: FundE sig rt [] (EMultMul EMultOne EMultMany) TMultiplicity (RCon Zero (Succ (Succ (Succ (Succ Zero)))) [TagTm, TagTm] [RCon Zero (Succ (Succ Zero)) [] [], RCon Zero (Succ (Succ (Succ Zero))) [] []])
+fundMultMulAt = FundE (\sl _ rs -> fundMultMulE sl EMultOne EMultMany (RCon Zero (Succ (Succ Zero)) [] []) (RCon Zero (Succ (Succ (Succ Zero))) [] []) rs)
+
+{- | The proofs are in the types, so the test references the lemmas. It
+also applies 'fundMultMulAt' at the empty substitution.
+-}
 testFundEraseTerm :: Bool
 testFundEraseTerm = case (relSubToSubOk, relSubVar, elimRelArr, elimRelBox, elimRelCoArr, elimRelCoArrR) of
     (_, _, _, _, _, _) -> case (fundVarE, fundVarRE, fundVarTRE, fundMatchE, fundMultOneE, fundMultManyE, fundMultMulE, fundLitE, fundAbsurdE) of
         (_, _, _, _, _, _, _, _, _) -> case (fundLamE, fundLamRE, fundAppE, fundAppRE, fundTLamIdxE, fundTAppIdxE) of
             (_, _, _, _, _, _) -> case (fundCoLamE, fundCoLamRE, fundCoAppE, fundCoAppRE, fundCastE, fundCastRE) of
-                (_, _, _, _, _, _) -> True
+                (_, _, _, _, _, _) -> case fundMultMulAt of
+                    FundE f -> f SLNil [] RSubNil `seq` True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenWhnf :: Bool

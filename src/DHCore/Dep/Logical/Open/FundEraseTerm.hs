@@ -186,10 +186,10 @@ fundMultManyE sl _ = case actEAtMultMany Zero Zero sl of
 
 -- | 'LTyMultMul'. The relation at 'SKMult' does not relate the factors.
 fundMultMulE ::
-    foreach (sl :: SubList) (p :: Expr) (q :: Expr) ->
+    foreach (sl :: SubList) (p :: Expr) (q :: Expr) (rp :: RTerm) (rq :: RTerm) ->
     RelSub sig rt g sl rl ->
     RelRes sig rt sl rl (EMultMul p q) TMultiplicity (RCon Zero (Succ (Succ (Succ (Succ Zero)))) [TagTm, TagTm] [rp, rq])
-fundMultMulE sl p q _ = case actEAtMultMul Zero Zero sl p q of
+fundMultMulE sl p q _ _ _ = case actEAtMultMul Zero Zero sl p q of
     Refl -> case actTyAtMultiplicity Zero Zero sl of
         Refl -> RelMultMul (Is (actEAt Zero Zero sl p)) (Is (actEAt Zero Zero sl q)) (SVBare StarRefl) StarRefl
 
@@ -336,13 +336,13 @@ fundLamRE sig rt rsig g sl rl tm vis mp a body b rb rs kb fe =
 fundAppE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
-    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (ru :: RTerm) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (rf :: RTerm) (ru :: RTerm) (tm :: TermMode) (mf :: Ty) (mp :: Ty) (a :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (EApp f u) b ->
     RelRes sig rt sl rl f (TArr tm mf mp a b) rf ->
     RelRes sig rt sl rl u a ru ->
     RelRes sig rt sl rl (EApp f u) b (RApp rf ru)
-fundAppE sig rt ws g sl rl f u ru tm mf mp a b rs der relF relU =
+fundAppE sig rt ws g sl rl f u _ ru tm mf mp a b rs der relF relU =
     case actEAtApp Zero Zero sl f u of
         Refl -> case actTyAtArr Zero Zero sl tm mf mp a b of
             Refl -> case skelUWithDropShift sig rt (lenSig sig) [] SKMatch [] (eraseTy (actTyAt Zero Zero sl b)) of
@@ -365,14 +365,14 @@ fundAppRE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (ru :: RTerm) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (rl :: List RTerm) (f :: Expr) (u :: Expr) (rf :: RTerm) (ru :: RTerm) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (EApp f u) (instTm b u) ->
     LogicalHasType sig g L0 f (TPi tm vis mp a b) ->
     RelRes sig rt sl rl f (TPi tm vis mp a b) rf ->
     RelRes sig rt sl rl u a ru ->
     RelRes sig rt sl rl (EApp f u) (instTm b u) (RApp rf ru)
-fundAppRE sig rt ws rsig g sl rl f u ru tm vis mp a b rs der df relF relU =
+fundAppRE sig rt ws rsig g sl rl f u _ ru tm vis mp a b rs der df relF relU =
     case actEAtApp Zero Zero sl f u of
         Refl -> case actTyAtPi Zero Zero sl tm vis mp a b of
             Refl -> case actTyAtInstTm Zero Zero sl b u of
@@ -448,13 +448,13 @@ fundTAppIdxE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (t :: Ty) (tm :: TermMode) (mf :: Ty) (a :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (t :: Ty) (tm :: TermMode) (mf :: Ty) (a :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (ETApp f t) (instTy b t) ->
     LogicalHasType sig g L0 f (TAll tm mf (KTy a) b) ->
     RelRes sig rt sl rl f (TAll tm mf (KTy a) b) rf ->
     RelRes sig rt sl rl (ETApp f t) (instTy b t) (RUnbox rf)
-fundTAppIdxE sig rt ws rsig g sl f t tm mf a b rs der df relF =
+fundTAppIdxE sig rt ws rsig g sl f _ t tm mf a b rs der df relF =
     case actEAtTApp Zero Zero sl f t of
         Refl -> case actTyAtAll Zero Zero sl tm mf (KTy a) b of
             Refl -> case actKindAtTy Zero Zero sl a of
@@ -570,13 +570,13 @@ fundCoAppE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (co :: Co) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (co :: Co) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (ECoApp f co) (instCo b co) ->
     LogicalHasType sig g L0 f (TCoArr t1 t2 b) ->
     RelRes sig rt sl rl f (TCoArr t1 t2 b) rf ->
     RelRes sig rt sl rl (ECoApp f co) (instCo b co) (RCoApp rf)
-fundCoAppE sig rt ws rsig g sl f co t1 t2 b rs der df relF =
+fundCoAppE sig rt ws rsig g sl f _ co t1 t2 b rs der df relF =
     case actEAtCoApp Zero Zero sl f co of
         Refl -> case actTyAtCoArr Zero Zero sl t1 t2 b of
             Refl -> case actTyAtInstCo Zero Zero sl b co of
@@ -601,13 +601,13 @@ fundCoAppRE ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (f :: Expr) (rf :: RTerm) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 (ECoAppR f rco) (instRCo b rco) ->
     LogicalHasType sig g L0 f (TCoArrR t1 t2 b) ->
     RelRes sig rt sl rl f (TCoArrR t1 t2 b) rf ->
     RelRes sig rt sl rl (ECoAppR f rco) (instRCo b rco) (RCoApp rf)
-fundCoAppRE sig rt ws rsig g sl f rco t1 t2 b rs der df relF =
+fundCoAppRE sig rt ws rsig g sl f _ rco t1 t2 b rs der df relF =
     case actEAtCoAppR Zero Zero sl f rco of
         Refl -> case actTyAtCoArrR Zero Zero sl t1 t2 b of
             Refl -> case actTyAtInstRCo Zero Zero sl b rco of
@@ -640,14 +640,14 @@ fundCastE ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (e :: Expr) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (e :: Expr) (r :: RTerm) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 e t1 ->
     CoHas sig g co t1 t2 ->
     LogicalKind sig g L0 t2 k2 ->
     RelRes sig rt sl rl e t1 r ->
     RelRes sig rt sl rl (ECast e co) t2 r
-fundCastE sig rt ws ls lr g sl e co t1 t2 rs de hco kt2 relE =
+fundCastE sig rt ws ls lr g sl e _ co t1 t2 rs de hco kt2 relE =
     case actEAtCast Zero Zero sl e co of
         Refl -> case coSkelO
             sig
@@ -671,14 +671,14 @@ fundCastRE ::
     WfSig sig ->
     LogicalSig sig ->
     LeastRoles sig rt ->
-    foreach (g :: List Entry) (sl :: SubList) (e :: Expr) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (sl :: SubList) (e :: Expr) (r :: RTerm) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
     RelSub sig rt g sl rl ->
     LogicalHasType sig g L0 e t1 ->
     RCoHas sig g rco t1 t2 ->
     LogicalKind sig g L0 t2 k2 ->
     RelRes sig rt sl rl e t1 r ->
     RelRes sig rt sl rl (ECastR e rco) t2 r
-fundCastRE sig rt ws ls lr g sl e rco t1 t2 rs de hrco kt2 relE =
+fundCastRE sig rt ws ls lr g sl e _ rco t1 t2 rs de hrco kt2 relE =
     case actEAtCastR Zero Zero sl e rco of
         Refl -> case rcoSkelO
             sig
