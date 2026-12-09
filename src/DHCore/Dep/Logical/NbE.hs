@@ -41,6 +41,27 @@ module DHCore.Dep.Logical.NbE (
     logicalKindSubst (..),
     logicalRuntimeSubst (..),
 
+    -- * Closing substitutions
+    SubList (..),
+    CloseSub (..),
+    SemHit (..),
+    semHitToHit (..),
+    semHitToLth (..),
+    closeEAt (..),
+    closeEsAt (..),
+    closeTAt (..),
+    closeTsAt (..),
+    closeKAt (..),
+    closeCoAt (..),
+    closeRCoAt (..),
+    closeRArgsAt (..),
+    closeArgsAt (..),
+    closeEntryAt (..),
+    shiftEN (..),
+    shiftRArgN (..),
+    shiftEntryN (..),
+    lenEntries (..),
+
     -- * Semantic domain (Level 0 and Level 1)
     At,
     MatchVal (..),

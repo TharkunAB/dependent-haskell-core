@@ -14,6 +14,9 @@ import DHCore.Dep.Comb.Nontrivial (combKNotConvS, combNoStep)
 import DHCore.Dep.Hilbert.FiniteModels (noBCIDerivK, noBCIDerivW, noBCIWDerivK, noBCKDerivW, noPeirceSK)
 import DHCore.Dep.Hilbert.SystemTConfluence (fullTOpenConfluentSN, fullTOpenLocalConfl, fullTOpenTypedConfluent)
 import DHCore.Dep.Logical.Girard (girardCore)
+import DHCore.Dep.Logical.SubActionExamples (compInScope, compOutOfScope, idFive, idOne, idZero)
+import DHCore.Dep.Logical.Subst (closeToSubOk, logicalHasTypeSubstList)
+import DHCore.Dep.Logical.SubstCompose (compSubLogTerms, compSubOk)
 import DHCore.Dep.Logical.SubstTyping (logicalAltsOkSubst, logicalAltsROkSubst, logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst)
 import DHCore.Dep.Logical.Weaken (logicalAltsOkWk, logicalAltsROkWk, logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOkWk)
 import GHC.List (List)
@@ -28,6 +31,7 @@ smallTheoremTests =
     , ("a pair tau, sigma with the Girard law is inconsistent (girardCore)", testGirard)
     , ("single-insert weakening of the logical typing judgments (logicalHasTypeWk and its helpers)", testLogicalWeaken)
     , ("single-variable substitution in the logical typing judgments (logicalHasTypeSubst and its helpers)", testLogicalSubst)
+    , ("list substitution theorem, closeToSubOk and composition of typed lists (Slice 13b-4 list level)", testSubList)
     ]
 
 -- | The proofs are in the types, so the test only references them.
@@ -62,3 +66,10 @@ testLogicalWeaken = case (logicalHasTypeWk, logicalLitBranchesWk, logicalSlotsOk
 testLogicalSubst :: Bool
 testLogicalSubst = case (logicalHasTypeSubst, logicalLitBranchesSubst, logicalSlotsOkSubst, logicalAltsOkSubst, logicalAltsROkSubst) of
     (_, _, _, _, _) -> True
+
+{- | The proofs are in the types, so the test only references them. The
+compiled instances check the identity and composition laws by 'Refl'.
+-}
+testSubList :: Bool
+testSubList = case (logicalHasTypeSubstList, closeToSubOk, compSubOk, compSubLogTerms, idZero, idOne, idFive, compInScope, compOutOfScope) of
+    (_, _, _, _, _, _, _, _, _) -> True
