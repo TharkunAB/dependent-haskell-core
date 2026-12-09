@@ -2818,10 +2818,21 @@ Equality: Now For Good", POPL 2022). Three levels:
 1. Congruence under a binder (`CoLam`, `CoLamR`, `CoTLam`): present.
 2. Eta, `f ~ \x. f x` at unmatchable arrows. With level 1 it gives
    funext for every pointwise equality that a coercion proves for a
-   variable. The ICFP 2017 Coq development (System D/DC) has eta in its
-   definitional equality and eta-contraction in its parallel reduction,
-   inside its consistency proof; Pico does not. A paper check compares
-   our kernel with that proof.
+   variable. Pico has no eta. The Coq development of System D/DC has
+   eta in its definitional equality and eta-contraction in its parallel
+   reduction, inside its consistency proof. These rules come from
+   Kravchuk-Kirilyuk, Voizard and Weirich, "Eta-Equivalence in Core
+   Dependent Haskell" (TYPES 2019), which extends the ICFP 2017 system;
+   its consistency result covers only `Star`, `Pi` and `CPi`, with no
+   constants, families or roles. The paper check (2026-12-09) found:
+   eta for `ELam`, `ELamR` and `ETLam` at unmatchable arrows needs an
+   eta step in `ParNom` and a reworked development triangle, and looks
+   consistent on paper (not checked in code); eta for coercion and size
+   binders is blocked, because `ECoLam` erases to `ULam` and a coercion
+   argument erases to a constant node, so beta and eta do not join;
+   the importer must first translate the fork's closure families; and
+   the library gains nothing until the fork reduces under binders.
+   Level 2 is a deviation from Pico and is not scheduled.
 3. The small design: a coercion that carries a logical-mode proof
    `p : foreach x -> f x :~: g x` and relates `f` and `g`. The proof and
    every point where the equation is used must be logical-mode: in
