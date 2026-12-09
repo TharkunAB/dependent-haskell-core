@@ -27,6 +27,7 @@ library
     Data.Retained.Dependent
     Data.Transformer.Forward.Dependent
     Data.Transformer.Number.Dependent
+    Data.Transformer.Rasp.Dependent
 
   hs-source-dirs: src
   default-language: GHC2024
