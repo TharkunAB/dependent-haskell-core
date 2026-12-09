@@ -716,8 +716,8 @@ from Pico.
 
 The rules of `CoHas` and `RCoHas` (`DHCore.Dep.Typing`) give the two
 endpoints of a coercion. They do not check the kinds of all endpoints. For
-example, `CRefl` and `RCRefl` accept any type, and `RCoArgsPhant` accepts
-any two types. Pico's rules carry kinding premises. The kernel instead
+example, `RCoArgsPhant` accepts any two types. (`CRefl`, `RCRefl`, `CCon`,
+`CPro` and `RCCon` carry kinding premises since Slice 11c.) Pico's rules carry kinding premises. The kernel instead
 checks endpoint kinds only in selected rules. Today these rules check
 endpoint kinds or types:
 
@@ -753,9 +753,8 @@ not check the kinds of its endpoints:
   or `SEqR` slot of the constructor.
 * Structural and conversion rules: `CSym`, `CTrans`, `RCSym`, `RCTrans`,
   `RCSub`, `CoArgsCons`, `RCoArgsNom`, and `RCoArgsRep`.
-* Congruence rules without full endpoint kinding: `CCon`, `CPro`,
-  `CArr` (checks `mf` only), `CAll` (checks `mf` and `k` only), `RCCon`,
-  `RCArr` (checks `mf` only), and `RCAll` (checks `mf` and `k` only).
+* Congruence rules without full endpoint kinding: `CArr` (checks `mf`
+  only), `CAll` (checks `mf` and `k` only), `RCArr` (checks `mf` only), and `RCAll` (checks `mf` and `k` only).
 * Projection, instantiation, and push rules: `CAppL` and `CAppR`
   (`MatchHead` checks a head kind only in `MHTyped`), `CNthCon`,
   `CNthPro`, `CField`, `CFieldR`, `CPiDom`, `CDom`, `CCod`, `CInst`

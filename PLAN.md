@@ -1540,18 +1540,36 @@ Order:
   - Acceptance: each statement matches the code.
 * **11c: kinded coercions and regularity.**
   - Add Pico's kinding premises:
-    - `Co_Refl` (`CRefl`);
-    - `Co_NthRel` and `Co_NthIrrel` (`CNthCon`, `CNthPro`);
-    - `Co_Left`, `Co_RightRel` and `Co_RightIrrel` (`CAppL`, `CAppR`,
-      with the η premise);
-    - `Co_Coherence` (the right endpoint of `CGRefl`);
-    - `Co_Con` (`CCon`, `CPro`);
+    - `Co_Refl` (`CRefl`, `RCRefl`; done: each carries `HasKind t k`, and
+      the checker, the LF reflection and the DAG export carry it);
+    - `KCRefl` (done: it carries `WfKind k`);
+    - `Co_Coherence` (the right endpoint of `CGRefl`; done in step 1);
+    - `Co_Con` (`CCon`, `CPro`, `RCCon`; done: both endpoints are kinded,
+      and the importer wraps calculations in `Proxy` so that the `CoAll`
+      body has kind `Type`);
+    - `RAPhant` (covered by the `RCCon` endpoint premises: each phantom
+      argument is kinded through the `tConApp` spine);
     - `Co_AppRel` (`CCall`; done: it types the call at each side, at its own
       type, and the checker does the same);
     - `Co_Step` (`CStep`; done: it types its redex at the type of its reduct,
       and the checker compares the two types with `eqTy`);
-    - `RAPhant`;
-    - `CFieldR` (`RolesSig`).
+  - Remainder of 11c (alignment with the thesis lemma C.44, regularity of
+    propositions). `SortedHyp` states the sortedness of raw coercion
+    syntax, and a premise is needed only where a raw subterm has no kinding
+    evidence. The items below are not needed for `SortedHyp`. The funext
+    paper model decides, when it resumes, whether its proof needs them:
+    - `CFieldR` (`RolesSig`): the field-type kinding through `Project` and
+      the prefix; est. 8 or more builds. The raw syntax has no unkinded
+      subterm that `SortedHyp` reads.
+    - `KCAllDom`: the kinding of both domain kinds. Kind coercions carry
+      `WfKind` at `KCRefl`, which covers the raw leaves.
+    - The `CAll` body-kind premise (Pico `Co_Forall`): the body is a
+      coercion, so its sortedness follows from the body derivation.
+    - `Co_NthRel`, `Co_NthIrrel`, `Co_Left`, `Co_RightRel` and
+      `Co_RightIrrel` (`CNthCon`, `CNthPro`, `CAppL`, `CAppR`): they have
+      no raw subterm without evidence. They matter only for C.44.
+    - Not audited: the `CoAllD` and `RCoAll` importer paths for the
+      `Proxy` wrap.
   - Prove proposition regularity (C.44), kind regularity for every form
     (C.43), and both parts of completeness (C.62), then add irreducible
     `KCoKind` (Pico `Co_Kind`, deferred from Slice 9b item 3 under Option A)

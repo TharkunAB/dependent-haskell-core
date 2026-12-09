@@ -5971,6 +5971,9 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
         -- Note [Proxy-wrapped calculations]: a calculation relates two
         -- terms of a value kind. CoAll needs a body of kind Type, so
         -- wrap the calculation in Proxy and select it with CoNth.
+        -- When the call kind is not a value kind, the fallback emits
+        -- the old unwrapped form. The kernel rejects that form, so the
+        -- fallback is a coverage gap and not a soundness risk.
         wrapCalc e binders c = do
             kd <- tryM (callKind e)
             proxyD <- ensureProxyDecl
