@@ -10,10 +10,11 @@
 (Slice 13b-2). This module is temporary. It becomes the base of Slice 13b-3,
 or it is deleted.
 
-See Note [Kripke totality probe].
+See Note [Kripke totality probe]. Note [Slice 13b-3 design] gives the design
+of Slice 13b-3.
 -}
 module DHCore.Dep.Logical.KripkeProbe (
-    -- * Laws that are not proved yet
+    -- * Laws of weakening, as a record
     KripkeLaws (..),
 
     -- * Context-indexed predicates
@@ -102,9 +103,10 @@ of conversion for type theory in type theory", POPL 2018): the fields
 @[F]@ and @[G]@ of @_⊩¹B⟨_⟩_@ in Definition/LogicalRelation.agda quantify
 over @ρ : Wk@, @Δ@, @[ρ] : ρ ∷ Δ ⊆ Γ@ and @⊢Δ : ⊢ Δ@.
 
-The laws of weakening are not proved yet (Slice 13b-1). Each function that
-needs one takes the record 'KripkeLaws'. The record fields have the planned
-signatures. The module has no TRUSTED or TERMINATING pragma.
+The probe does not import the proofs of the laws of weakening. Each
+function that needs a law takes the record 'KripkeLaws'. Part 2 of
+Note [Slice 13b-3 design] gives the lemma that replaces each field. The
+module has no TRUSTED or TERMINATING pragma.
 
 Simplifications. They do not change the recursion structure:
 
@@ -160,7 +162,291 @@ recursion on the value. Monotonicity does not need this, because the
 monotonicity of a function predicate is a composition of weakenings.
 -}
 
-{- | The laws of weakening that the probe uses. They are not proved yet.
+{- Note [Slice 13b-3 design]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+This Note gives the design of Slice 13b-3 (open-term normalization). No
+code of Slice 13b-3 exists yet. The signatures are targets. The code can
+refine their indices.
+
+Aim. A term with a 'LogicalHasType' derivation in a well-formed logical
+context reduces to a weak head normal form: a value or a neutral term
+(PLAN.md, Slice 13b-3). Reification goes to weak head normal form only.
+It does not go under a binder, as 'NfK' does. A normal form under a binder
+of kind 'KType' is outside the class of contexts below.
+
+Contexts. The relation is indexed by a target context @gt@ with
+@NoTypeVarCtx gt@: @gt@ has no entry @EType KType@. The context @g@ of
+the derivation has no restriction. The fundamental theorem takes a
+semantic substitution from @g@ to @gt@, as 'fundamental' in
+"DHCore.Dep.Logical.NbE" takes a 'CloseSub' from @g@ to @[]@. Thus the
+case @ETLam tm KType body@ puts a type of @gt@ for the bound variable,
+and @gt@ gets no type variable. Each Kripke field quantifies over a world
+@g'@ with @WkOk w g' gt@, @LogicalWfCtx sig g'@ and @NoTypeVarCtx g'@.
+'skelWk' needs the last premise to change @skel0 sig rt (wkTyAt w c t)@
+to @skel0 sig rt t@. The fields of the probe do not have this premise.
+
+Part 1: the relation.
+
+The relation copies the closed relation of "DHCore.Dep.Logical.NbE" and
+adds the context index @g :: List Entry@, as the probe does. The probe
+has five simplifications. The relation changes them as follows.
+
+  * Neutral constructors. Each Level-0 combinator ('RedMatch',
+    'RedMult', 'RedPrim', 'RedArr', 'RedBox', 'RedCoArr' and
+    'RedCoArrR'), 'MuData' and 'Red1' gets one constructor for an
+    expression that reduces to a neutral term, as 'MuNeK' does:
+
+      RANe :: Ne sig g n -> StepsTo sig g e n -> RedArrO sig pa pb g e
+      R1Ne :: Ne sig g n -> StepsTo sig g e n -> Red1O sig rt t g e
+
+    Then reflection is a case split without recursion (part 3). The other
+    design is reflection by recursion on the type, as in logrel-mltt. At
+    'Red1' that recursion goes to @instTm (wkTyAt w (Succ Zero) b) u@,
+    which is not a subterm of @TPi tm vis mp a b@. Thus it needs a
+    reducibility relation for Level-1 types with Kripke fields, and a
+    fundamental theorem for types. The neutral constructors make both
+    unnecessary. The cost is one clause in each eliminator. That clause
+    gives a neutral result, because an elimination of a neutral term is
+    neutral.
+  * Value witnesses. The witnesses keep their cast layers ('ArrVal',
+    'BoxVal', 'CoArrVal' and 'CoArrRVal'). @StepsTo sig g@ and
+    @NonCastSteps sig g@ replace the closed traces.
+  * Kripke fields. Each elimination field quantifies over a weakening, as
+    'RedArrK' does. These are the fields of 'RedArr', 'RedBox',
+    'RedCoArr' and 'RedCoArrR', and of 'R1AllType', 'R1AllIdx', 'R1Arr',
+    'R1Pi', 'R1CoArr' and 'R1CoArrR'. A field applies the weakened reduct
+    @wkEAt w Zero f@. The premises of the closed fields move to the world
+    @g'@: @HasType sig g' (EApp (wkEAt w Zero f) u) res@,
+    @LogicalKind sig g' L0 u KType@ ('R1AllType'),
+    @HasKind sig g' t (KTy (wkTyAt w Zero a))@ ('R1AllIdx') and
+    @CoHas sig g' co (wkTyAt w Zero t1) (wkTyAt w Zero t2)@ ('R1CoArr').
+    The result type is @wkTyAt w Zero b@ for 'R1Arr'. For a binder it is
+    'instTy', 'instTm', 'instCo' or 'instRCo' of @wkTyAt w (Succ Zero) b@.
+    'R1Base' takes @LogicalRuntimeType sig g L0 t@.
+  * 'InterpPos' gets the constructors for 'PCBox', 'PCCoArr' and
+    'PCCoArrR'.
+  * 'Red1O' has the seven closed constructors and 'R1Ne'. 'RedAtO' is
+    'RedAt' with the context index.
+
+The verdicts of the probe apply. Each Kripke field returns 'Red1O' or a
+parameter of a combinator without recursion. Monotonicity composes
+weakenings and does not recurse through a field.
+
+Part 2: the lemmas that replace 'KripkeLaws'.
+
+  * 'lawCompWkOk': 'compWkOk' ("DHCore.Dep.Logical.Wk").
+  * 'lawWkCompE': 'wkCompE'. The probe states the law in the opposite
+    direction. A match @case wkCompE w1 w2 Zero lam of Refl@ rewrites in
+    both directions, so 'sym' is not necessary.
+  * 'lawWkVar', 'lawWkApp', 'lawWkCon', 'lawWkEsNil' and 'lawWkEsCons':
+    'wkEAtVar', 'wkEAtApp', 'wkEAtCon', 'wkEsAtNil' and 'wkEsAtCons'
+    (list A, "DHCore.Dep.Logical.WkCommute"). These lemmas retain only the
+    weakening. The caller gives the cutoff and the fields by type
+    application, for example @wkEAtApp \@Zero \@f \@u w@.
+  * 'lawStepsWk': a new fold of 'traceWk' along 'WkChain'. 'traceWk'
+    retains the signature, the context and the source expression. The
+    fold retains them too:
+
+      stepsWkChain ::
+          foreach (sig :: Sig) (c :: Nat) (w :: Wk) (g :: List Entry) (e :: Expr) ->
+          WkChain c w g' g ->
+          StepsTo sig g e v ->
+          StepsTo sig g' (wkEAt w c e) (wkEAt w c v)
+
+    Thus each monotonicity lemma retains the context and the expression.
+    The probe law has them erased.
+
+The relation needs more folds along 'WkChain'. They do not exist yet:
+the kernel 'HasType' (from the lemma for one insert in
+"DHCore.Dep.Weaken"), 'Value' ('valueWk'), 'NonCastSteps' ('stepWk' and
+'isCastShift'), 'FieldsReady' and 'Ne'. "DHCore.Dep.Logical.WkTyping"
+has the folds for the kind and coercion judgments and for the logical
+judgments.
+
+Part 3: neutral terms, reflection and reification.
+
+The neutral terms follow the congruence rules of 'Step' that stop at a
+neutral subterm: 'SAppL', 'STAppL', 'SCoAppL', 'SCoAppLR', 'SCastCong',
+'SCastRCong', 'SCaseScrut', 'SCaseRScrut', 'SCaseMatchScrut',
+'SCaseLitScrut' and 'SConField'.
+
+  data Ne sig g e where
+    NeVar :: LookupEntry g x en -> Ne sig g (EVar x)
+    -- NeApp, NeTApp, NeCoApp, NeCoAppR: a neutral head.
+    -- NeCase, NeCaseR, NeCaseMatch, NeCaseLit: a neutral scrutinee.
+    -- NeCast, NeCastR: a neutral that is not a cast ('isCast').
+    -- NeConField: a constructor whose first primitive field that is
+    --   not a literal is neutral.
+
+'NeConField' is necessary. 'LWCTermPrim' allows a variable of a
+primitive type. A constructor with this variable in a 'TagPrim' slot
+does not step, because 'SConField' needs a step of the field. It is not a
+value, because 'VCon' needs 'FieldsReady' with 'ELit'. The premise of
+'NeVar' makes @Ne sig [] e@ empty.
+
+  data Whnf sig g e where
+    WhnfVal :: foreach (v :: Expr) -> StepsTo sig g e v -> Value sig g v -> Whnf sig g e
+    WhnfNe :: foreach (n :: Expr) -> StepsTo sig g e n -> Ne sig g n -> Whnf sig g e
+
+  reflect0 ::
+      foreach (sig :: Sig) (rt :: RoleTable) (s :: SkelTy) ->
+      Ne sig g n -> Red0O sig rt s g n
+  reflect1 :: Ne sig g n -> Red1O sig rt t g n
+  reify0 ::
+      foreach (sig :: Sig) (rt :: RoleTable) -> WfSig sig ->
+      foreach (s :: SkelTy) (e :: Expr) ->
+      HasType sig g e a -> Red0O sig rt s g e -> Whnf sig g e
+  reify1 ::
+      foreach (sig :: Sig) (rt :: RoleTable) -> WfSig sig ->
+      foreach (t :: Ty) (e :: Expr) ->
+      HasType sig g e a -> Red1O sig rt t g e -> Whnf sig g e
+
+'reflect0' splits on the skeleton and uses the neutral constructor of
+the combinator. 'reflect1' is 'R1Ne'. 'reify0' forces the primitive
+fields of a constructor, as 'forceConValNorm' does. A neutral field gives
+'NeConField'.
+
+Part 4: the fundamental theorem.
+
+  -- 'SemHit' with the target @gt@ in place of @[]@.
+  data SemHitO sig rt gt k0 e0 en
+
+  data SemSub sig rt gt sl g where
+    SSNil :: SemSub sig rt gt SLNil []
+    SSCons ::
+        SemSub sig rt gt rest g ->
+        SemHitO sig rt gt k0 e0 (actEntryAt (lenEntries gt) Zero rest en) ->
+        SemSub sig rt gt (SLCons k0 e0 rest) (en : g)
+
+  semSubToSubOk :: SemSub sig rt gt sl g -> SubOk sig gt sl g
+  semSubWk ::
+      WkOk w gt' gt -> NoTypeVarCtx gt' -> LogicalWfCtx sig gt' ->
+      SemSub sig rt gt sl g -> SemSub sig rt gt' (wkSL w sl) g
+  semSubId :: NoTypeVarCtx g -> LogicalWfCtx sig g -> SemSub sig rt g (idSL g) g
+
+  fundamentalO ::
+      foreach (sig :: Sig) (rt :: RoleTable) ->
+      WfSig sig -> LogicalSig sig -> LeastRoles sig rt ->
+      foreach (gt :: List Entry) (g :: List Entry) (sl :: SubList) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+      NoTypeVarCtx gt -> LogicalWfCtx sig gt ->
+      SemSub sig rt gt sl g ->
+      LogicalHasType sig g lvl e a ->
+      RedAtO sig rt lvl (actTyAt (lenEntries gt) Zero sl a) gt (actEAt (lenEntries gt) Zero sl e)
+
+  logicalWhnf ::
+      foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+      LogicalWfSig sig -> NoTypeVarCtx g -> LogicalWfCtx sig g ->
+      LogicalHasType sig g lvl e a -> Whnf sig g e
+
+'semSubId' uses 'reflect0' and 'reflect1' for the term entries. It uses
+the lookup for the entries of index types and coercions. 'logicalWhnf'
+applies 'fundamentalO' to 'semSubId', then the identity law of the
+action, then 'reify0' or 'reify1'. At @g = []@, 'Ne' is empty, so
+'Whnf' gives a closed value.
+
+A binder case (for example 'ELam') builds a Kripke field. For a
+weakening @w@ from @gt@ to @g'@ and an argument @u@, the field extends
+@semSubWk w s@ by @u@. List D (part 5) then equates the weakened body
+@wkEAt w (Succ Zero) (actEAt n (Succ Zero) sl body)@ with
+@actEAt n' (Succ Zero) (wkSL w sl) body@. Here @n@ and @n'@ are the
+lengths of @gt@ and @g'@. Then 'SBeta' gives the body under the extended
+substitution, as in the closed proof.
+
+Part 5: list D and the action of Slice 13b-4.
+
+List D commutes a weakening of the target with the action:
+
+  wkActX ::
+      WkOk w gt' gt ->
+      wkXAt w c (actXAt (lenEntries gt) c sl x) :~: actXAt (lenEntries gt') c (wkSL w sl) x
+
+The Kripke fields and 'semSubWk' need it for four sorts: 'Expr' and 'Ty'
+(a binder body and its type), 'Kind' (the kind of 'TAll') and 'Entry'
+(the entries of 'SemSub'). @wkSL w@ weakens each replacement: @(k0, e0)@
+becomes @(wkRArgAt w Zero k0, wkEAt w Zero e0)@.
+
+The proof is an induction on @sl@. It uses the equations that define the
+action:
+
+  actXAt n c SLNil x = shiftXAtN n c x
+  actXAt n c (SLCons k0 e0 rest) x =
+      substX c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (actXAt n (Succ c) rest x)
+
+  * Nil: @wkXAt w c (shiftXAtN n c x) :~: shiftXAtN n' c x@. This is
+    false for a weakening @w@ and lengths @n@ and @n'@ without a relation.
+    With @WkOk w gt' gt@, @n = lenEntries gt@ and @n' = lenEntries gt'@, it
+    is true for each @x@. The proof is an induction on 'WkOk'. 'WkStep'
+    adds one shift at @c@, by definition. 'WkLift' uses 'wkShiftX' at the
+    cutoff @c@. No lemma about shifts above the scope is necessary.
+  * Cons: weakening against a substitution at an index @j@ at or below
+    the cutoff, @wkXAt w c (substX j r y) :~: substX j (wkReplAt w c r)
+    (wkXAt w (Succ c) y)@. Its proof iterates 'shiftInstX'.
+    "DHCore.Dep.Lemmas" has 'shiftInstX' for each sort except 'Entry' and
+    'Arg'. For 'Entry' it is a case split on 'shiftInstK' and
+    'shiftInstTy'. For 'Arg', "DHCore.Dep.Desc" has only
+    'shiftInstArgs4With'. Then 'wkReflect' (list B) moves the weakening
+    into 'cohEvidence'. The equation @wkEAt w c (shiftEN c e0) :~: shiftEN
+    c (wkEAt w Zero e0)@ follows from 'wkShiftE' by induction on @c@.
+
+List D needs two new actions in "DHCore.Dep.Logical.Wk": 'wkRArgAt' (on
+one 'RArg') and 'wkReplAt' (on 'Repl'), with their shift laws.
+
+List D and the fundamental theorem need these parts of the action of
+Slice 13b-4:
+
+  * the action at a general target length ('actXAt', 'shiftXAtN') and
+    the equations that define it;
+  * the laws 'actXShift' and 'actXSubst' (for the instantiation in the
+    binder cases);
+  * the identity list @idSL g@ with @actXAt (lenEntries g) Zero (idSL g) x
+    :~: x@, for 'logicalWhnf';
+  * the commutation of the action with each constructor of the logical
+    fragment at a general target length ('closeEAtLam' and the other
+    commutations of @close*At@ are the instances at length 0);
+  * the variable case of the action, the open form of 'closeVar';
+  * the kernel typing along 'SubOk' ('HasType', 'HasKind', 'CoHas' and
+    'RCoHas'), the open forms of 'closeHasType' and the related lemmas.
+
+Part 6: expected size.
+
+The closed sections of "DHCore.Dep.Logical.NbE" have these lengths in
+lines: Section 2 (Level-0 combinators) 546, Section 3 (data and 'Red1')
+331, Section 4 (cast invariance and Level-0 eliminators) 750, Section 6
+(closing substitutions) 983, Section 7 (fundamental theorem) 2014. The
+open development copies Sections 1 to 5 and 7 with the context index.
+The action of Slice 13b-4 replaces Section 6.
+
+  * 13b-3a, operational layer: 'Ne', 'Whnf' and the folds of part 2.
+    About 400 lines.
+  * 13b-3b, relation: the combinators, the data predicates and 'Red1O'
+    (about 1050), monotonicity (about 450), cast invariance and the
+    eliminators (about 850). About 2350 lines.
+  * 13b-3c, reflection and reification. About 350 lines.
+  * 13b-3d, substitutions: list D (about 200 for the four sorts above,
+    about 400 for all sorts of the action), 'SemHitO' and 'SemSub' with
+    weakening and identity (about 350), the closed parts of Section 5
+    ('red1ToRed0' and regularity, about 300). About 900 lines.
+  * 13b-3e, 'fundamentalO' (about 2300) and 'logicalWhnf' (about 150).
+    About 2450 lines.
+
+The total is about 6500 lines (5500 to 7500). Steps a to c do not need
+the action of Slice 13b-4. Steps d and e need it.
+
+List D is longer than the limit in PLAN.md, Slice 13b-4 (150 lines for
+the commutation of weakening with closing). Each lemma of list D is a
+short induction of one form.
+
+The open development is a copy of the closed one, because Slice 13b-3
+does not change "DHCore.Dep.Logical.NbE". A trial after Slice 13b-3 gets
+the closed theorems as the instance @gt = []@: 'Ne' is empty there, so
+'Whnf' gives 'NormalizesTo'. If the closed public theorems follow, the
+trial removes Sections 2, 3, 4 and 7 of NbE (3641 lines) and the parts of
+Sections 5 and 6 that only the closed proof uses. Adopt the trial only if
+it removes more lines than it adds.
+-}
+
+{- | The laws of weakening that the probe uses, as a record. Part 2 of
+Note [Slice 13b-3 design] gives the lemma that replaces each field.
 See Note [Kripke totality probe].
 -}
 type KripkeLaws :: Sig -> Type
