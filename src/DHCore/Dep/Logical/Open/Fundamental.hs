@@ -4,8 +4,10 @@
 
 {- | The open fundamental theorem of Slice 13b-3 (step 13b-3e): the
 dispatcher 'fundamentalO' and the functions on the list judgments that
-are mutually recursive with it. See Note [The open fundamental theorem]
-in "DHCore.Dep.Logical.Open.FundBase".
+are mutually recursive with it, and weak head normalization
+('logicalWhnf'). See Note [The open fundamental theorem] in
+"DHCore.Dep.Logical.Open.FundBase" and Note [Open weak head
+normalization].
 -}
 module DHCore.Dep.Logical.Open.Fundamental (
     fundamentalO,
@@ -13,10 +15,14 @@ module DHCore.Dep.Logical.Open.Fundamental (
     fundAltsRO,
     fundSlotsO,
     fundLitsO,
+    logicalWhnf,
+    logicalWhnfClosed,
 ) where
 
 import DHCore.Dep.Context
-import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
+import DHCore.Dep.Logical.NbE (SubList (..), isLevel, lenEntries (..))
+import DHCore.Dep.Logical.Neutral (Whnf)
+import DHCore.Dep.Logical.Open.Elim (reify0, reify1)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundRes, LitIH (..), SlotsIH (..))
 import DHCore.Dep.Logical.Open.FundCase (fundCaseLitO, fundCaseMatchO)
 import DHCore.Dep.Logical.Open.FundCoer (fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO)
@@ -24,10 +30,13 @@ import DHCore.Dep.Logical.Open.FundData (fundCaseO, fundCaseRO, fundConO)
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
-import DHCore.Dep.Logical.Open.Relation (World (..))
-import DHCore.Dep.Logical.Open.SemSub (SemSub (..))
+import DHCore.Dep.Logical.Open.Relation (World (..), worldId)
+import DHCore.Dep.Logical.Open.SemSub (SemSub (..), semSubId)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalSlotsOk (..), logicalToHasType)
+import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), skel0 (..))
+import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..))
+import DHCore.Dep.Logical.SubstIdList (IdFixes (..), idSL (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalSlotsOk (..), LogicalWfCtx (..), LogicalWfSig (..), logicalToHasType)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
@@ -35,6 +44,7 @@ import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The open fundamental theorem. See Note [The open fundamental theorem] in "DHCore.Dep.Logical.Open.FundBase".
@@ -302,3 +312,68 @@ fundLitsO _ _ _ _ _ _ _ _ _ [] _ _ LLBNil = LIHNil
 fundLitsO sig rt ws ls lr gt g sl lvl (e : es) wd ss (LLBCons de rest) =
     case typeOfD sig g e (logicalToHasType sig de) of
         Is te -> LIHCons de (fundamentalO sig rt ws ls lr gt g sl lvl e te wd ss de) (fundLitsO sig rt ws ls lr gt g sl lvl es wd ss rest)
+
+{- Note [Open weak head normalization]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'logicalWhnf' gives a weak head normal form for each well-typed term at
+a context without coercion variables. It applies 'fundamentalO' at the
+identity semantic substitution ('semSubId'). It then rewrites the result
+with the two identity equations of the action, and reifies it ('reify0'
+at 'L0', 'reify1' at 'L1').
+
+The identity equations and 'IdFixes' are hypotheses. Follow-up 13b-4b
+proves them from the sortedness of the kernel judgments. At the empty
+context they hold by computation, so 'logicalWhnfClosed' needs no
+hypotheses.
+
+The premises 'NoTypeVarCtx', 'LogicalWfCtx' and 'NoCoer' make the
+identity world. A context that binds a coercion variable is outside the
+theorem, as in the thesis.
+-}
+
+-- | A weak head normal form for each well-typed term. See Note [Open weak head normalization].
+logicalWhnf ::
+    foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    NoTypeVarCtx g ->
+    LogicalWfCtx sig g ->
+    NoCoer g ->
+    IdFixes g ->
+    actEAt (lenEntries g) Zero (idSL g) e :~: e ->
+    actTyAt (lenEntries g) Zero (idSL g) a :~: a ->
+    LogicalHasType sig g lvl e a ->
+    Whnf sig g e
+logicalWhnf sig g lvl e a (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) ntv wf nc ifs eqE eqA der =
+    case eqE of
+        Refl -> case eqA of
+            Refl -> case lvl of
+                L0 ->
+                    reify0
+                        sig
+                        rt
+                        g
+                        ws
+                        nc
+                        (skel0 sig rt a)
+                        e
+                        (logicalToHasType sig der)
+                        (fundamentalO sig rt ws ls lr g g (idSL g) L0 e a (worldId wf ntv nc) (semSubId sig rt rsig g (worldId wf ntv nc) ifs) der)
+                L1 ->
+                    reify1
+                        sig
+                        rt
+                        g
+                        ws
+                        nc
+                        a
+                        e
+                        (logicalToHasType sig der)
+                        (fundamentalO sig rt ws ls lr g g (idSL g) L1 e a (worldId wf ntv nc) (semSubId sig rt rsig g (worldId wf ntv nc) ifs) der)
+
+-- | 'logicalWhnf' at the empty context. See Note [Open weak head normalization].
+logicalWhnfClosed ::
+    foreach (sig :: Sig) (lvl :: Level) (e :: Expr) (a :: Ty) ->
+    LogicalWfSig sig ->
+    LogicalHasType sig [] lvl e a ->
+    Whnf sig [] e
+logicalWhnfClosed sig lvl e a lws der = logicalWhnf sig [] lvl e a lws NTVNil LWCNil NCNil IFNil Refl Refl der
