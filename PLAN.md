@@ -2460,11 +2460,19 @@ dependent-math.
    to both `I` and `S K K`, but these are distinct normal forms, and
    confluence (`combChurchRosser`) forbids it. The plan first asked for
    an equivalence of the two algebras; the no-go lemma shows that this
-   pair does not give one. Whether another pair does is open. Whether
-   this pair is an adjunction (the identity below the MicroHs round
-   trip) decides what 14g gets, and is checked first. Where the instances
-   live follows the move of the combinator theory into the library
-   (14i).
+   pair does not give one. Whether another pair does is open. The pair
+   is not an adjunction in either order: the identity is not below the
+   MicroHs round trip either (a realizer `s` with `s · a` convertible to
+   the lowering of `a` for every `a` gives, at a variable and at `I`,
+   after substituting `I` for the variable, `I` convertible to `S K K`).
+   But lowering has another right adjoint `δ'`: it relates `x` to every
+   MicroHs term with the same lowering (the preimage), and the unit and
+   the counit both have the realizer `I`. A general fact gives it: a
+   quotient by a coarser congruence has the preimage relation as its
+   right adjoint. Acceptance adds `δ'`, the adjunction, and the lemma
+   that lowering fixes `{S, K}` terms. The library module holds the
+   adjunction record (two preorder proofs). Where the instances live
+   follows the move of the combinator theory into the library (14i).
 
 ### Slice 14c: slice categories and LCCC (library)
 
@@ -2510,6 +2518,12 @@ An applicative morphism induces a functor between the categories of
 assemblies that preserves finite limits; an adjoint pair of applicative
 morphisms induces an adjunction. Kernel instance: the compilers of 14b
 give functors between `Asm(MicroHs)`, `Asm({S, K})` and `Asm(Iota)`.
+With lowering left adjoint to `δ'` (14b), Johnstone's density criterion
+(as Faber and van Oosten state it, arXiv:1408.3984, section 1.3) makes
+lowering computationally dense, so it induces a geometric morphism from
+the realizability topos of `{S, K}` to that of the MicroHs basis, with
+the lowering functor as its inverse image. The design note of 14g checks
+this against the primary sources before any code.
 
 ### Slice 14h: linear algebra (library, later)
 
