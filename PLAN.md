@@ -2804,8 +2804,10 @@ Steps (each one is a decision point):
 
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found
-the repaired proof unsound as written (its relation must be typed), with
-no confirmed operational attack on the repaired rule. The fork implements the surface form
+the repaired proof unsound as written (its relation must be typed); a
+third review found that the typed relation, as written, needs the
+consistency theorem that it proves. The proof is open. No operational
+attack on the repaired rule is confirmed. The fork implements the surface form
 (`funext`, under `LogicalTypes`) and must not release it before the
 kernel proof is complete. No kernel code yet.**
 
@@ -2892,7 +2894,15 @@ development (arXiv 2609.08578). A second review found the written proof
 unsound: an untyped relation relates `True` and `False` (two lambdas that
 are related at the empty type, applied to a looping term). The relation
 must be typed: related pairs at a type, and every binder discharged only
-by a related instance at the binder's type. The kernel changes are an overlay judgment above `CoHas` and
+by a related instance at the binder's type. A third review found a cycle
+in the typed version: once a closed logical term of an empty type
+exists, the relation relates `True` and `False` (through `f w` and
+`g w`, with `f` and `g` related at the empty domain), so the lemma that
+related index terms are equal needs consistency itself. The proposed
+repair is a typed validity condition on every rule of the relation; it
+is checked first on a small fragment. A coercion variable bound by a
+coercion abstraction may have to be absent from its body (a candidate
+restriction on the overlay). The kernel changes are an overlay judgment above `CoHas` and
 `HasKind` (as `ModeOk` sits above `HasType`) and a `NoFunExt` premise
 beside `NoCoer` on the open lemmas. The decided version covers
 reflected term functions at logical arrow types. Type-level functions
