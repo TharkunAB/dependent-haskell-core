@@ -8,8 +8,6 @@ are mutually recursive with it. See Note [The open fundamental theorem]
 in "DHCore.Dep.Logical.Open.FundBase" and Note [Pending cases].
 -}
 module DHCore.Dep.Logical.Open.Fundamental (
-    PendBind,
-    PendOne,
     PendThree,
     PendCaseLit,
     PendCase,
@@ -26,13 +24,14 @@ module DHCore.Dep.Logical.Open.Fundamental (
 import DHCore.Dep.Context
 import DHCore.Dep.Logical.NbE (SubList (..), isLevel)
 import DHCore.Dep.Logical.Open.FundBase (AltsIH (..), AltsRIH (..), FundIH, FundRes, LitIH (..), SlotsIH (..))
+import DHCore.Dep.Logical.Open.FundCoer (fundCastO, fundCastRO, fundCoAppO, fundCoAppRO, fundCoLamO, fundCoLamRO)
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
 import DHCore.Dep.Logical.Open.Relation (World (..))
 import DHCore.Dep.Logical.Open.SemSub (SemSub (..))
 import DHCore.Dep.Logical.Positivity (LogicalSig)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalLitBranches (..), LogicalSlotsOk (..), logicalToHasType)
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalSlotsOk (..), logicalToHasType)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
@@ -51,34 +50,10 @@ and the list judgments early. A case that has no lemma yet calls a
 field of 'FundPending'. The field takes the derivation and the results
 that the final lemma takes, and the derivation of each premise, so that
 the indices of the premise are not ambiguous. Each field type fits all
-the rules with the same form of premises: 'PendBind' fits each rule with
-one premise under a binder, for example. When the last rule of a form has its lemma, its
+the rules with the same form of premises: 'PendCase' fits 'LTyCase', and
+'PendThree' fits each rule with three premises, for example. When the last rule of a form has its lemma, its
 field goes. When no field remains, 'FundPending' goes.
 -}
-
--- | A rule with one premise under a binder. See Note [Pending cases].
-type PendBind :: Sig -> RoleTable -> Type
-type PendBind sig rt =
-    forall (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) (en :: Entry) (lvl1 :: Level) (e1 :: Expr) (a1 :: Ty).
-    foreach (gt :: List Entry) (sl :: SubList) ->
-    World sig WkId gt gt ->
-    SemSub sig rt gt sl g ->
-    LogicalHasType sig g lvl e a ->
-    LogicalHasType sig (en : g) lvl1 e1 a1 ->
-    FundIH sig rt (en : g) lvl1 e1 a1 ->
-    FundRes sig rt gt sl lvl e a
-
--- | A rule with one premise. See Note [Pending cases].
-type PendOne :: Sig -> RoleTable -> Type
-type PendOne sig rt =
-    forall (g :: List Entry) (lvl :: Level) (e :: Expr) (a :: Ty) (lvl1 :: Level) (e1 :: Expr) (a1 :: Ty).
-    foreach (gt :: List Entry) (sl :: SubList) ->
-    World sig WkId gt gt ->
-    SemSub sig rt gt sl g ->
-    LogicalHasType sig g lvl e a ->
-    LogicalHasType sig g lvl1 e1 a1 ->
-    FundRes sig rt gt sl lvl1 e1 a1 ->
-    FundRes sig rt gt sl lvl e a
 
 -- | A rule with three premises. See Note [Pending cases].
 type PendThree :: Sig -> RoleTable -> Type
@@ -156,8 +131,6 @@ type PendCon sig rt =
 type FundPending :: Sig -> RoleTable -> Type
 data FundPending sig rt where
     FundPending ::
-        PendBind sig rt ->
-        PendOne sig rt ->
         PendThree sig rt ->
         PendCaseLit sig rt ->
         PendCase sig rt ->
@@ -165,26 +138,20 @@ data FundPending sig rt where
         PendCon sig rt ->
         FundPending sig rt
 
-pendBind :: FundPending sig rt -> PendBind sig rt
-pendBind (FundPending p _ _ _ _ _ _) = p
-
-pendOne :: FundPending sig rt -> PendOne sig rt
-pendOne (FundPending _ p _ _ _ _ _) = p
-
 pendThree :: FundPending sig rt -> PendThree sig rt
-pendThree (FundPending _ _ p _ _ _ _) = p
+pendThree (FundPending p _ _ _ _) = p
 
 pendCaseLit :: FundPending sig rt -> PendCaseLit sig rt
-pendCaseLit (FundPending _ _ _ p _ _ _) = p
+pendCaseLit (FundPending _ p _ _ _) = p
 
 pendCase :: FundPending sig rt -> PendCase sig rt
-pendCase (FundPending _ _ _ _ p _ _) = p
+pendCase (FundPending _ _ p _ _) = p
 
 pendCaseR :: FundPending sig rt -> PendCaseR sig rt
-pendCaseR (FundPending _ _ _ _ _ p _) = p
+pendCaseR (FundPending _ _ _ p _) = p
 
 pendCon :: FundPending sig rt -> PendCon sig rt
-pendCon (FundPending _ _ _ _ _ _ p) = p
+pendCon (FundPending _ _ _ _ p) = p
 
 -- | The open fundamental theorem. See Note [The open fundamental theorem] in "DHCore.Dep.Logical.Open.FundBase".
 fundamentalO ::
@@ -284,30 +251,30 @@ fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl L1 (ETLam tm _ b
 fundamentalO sig rt ws ls lr pend gt g sl L1 (ETApp e0 t) _ wd ss der@(LTyTAppType de kt) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
         Is (TAll tm mf KType b) -> fundTAppTypeO sig rt ws gt g sl e0 t tm mf b wd ss der kt (fundamentalO sig rt ws ls lr pend gt g sl L1 e0 (TAll tm mf KType b) wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECoLam t1 t2 body) _ wd ss der@(LTyCoLam _ _ _ de) =
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoLam t1 t2 body) _ wd ss (LTyCoLam _ _ kb de) =
     case typeOfD sig (ECoer t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> pendBind pend gt sl wd ss der de (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECoLamR t1 t2 body) _ wd ss der@(LTyCoLamR _ _ _ de) =
+        Is b -> fundCoLamO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoer t1 t2 : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoLamR t1 t2 body) _ wd ss (LTyCoLamR _ _ kb de) =
     case typeOfD sig (ECoerR t1 t2 : g) body (logicalToHasType sig de) of
-        Is b -> pendBind pend gt sl wd ss der de (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoerR t1 t2 : g) sl1 lvl body b wd1 ss1 de)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECoApp f _) _ wd ss der@(LTyCoApp df _) =
+        Is b -> fundCoLamRO sig rt rsig gt g sl lvl t1 t2 body b wd ss kb (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr pend gt1 (ECoerR t1 t2 : g) sl1 lvl body b wd1 ss1 de)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoApp f co) _ wd ss der@(LTyCoApp df hco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is tf -> pendOne pend gt sl wd ss der df (fundamentalO sig rt ws ls lr pend gt g sl lvl f tf wd ss df)
-fundamentalO sig rt ws ls lr pend gt g sl lvl (ECoAppR f _) _ wd ss der@(LTyCoAppR df _) =
+        Is (TCoArr t1 t2 b) -> fundCoAppO sig rt ws rsig gt g sl lvl f co t1 t2 b wd ss der df hco (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TCoArr t1 t2 b) wd ss df)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) pend gt g sl lvl (ECoAppR f rco) _ wd ss der@(LTyCoAppR df hrco) =
     case typeOfD sig g f (logicalToHasType sig df) of
-        Is tf -> pendOne pend gt sl wd ss der df (fundamentalO sig rt ws ls lr pend gt g sl lvl f tf wd ss df)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 _) _ wd ss der@(LTyCastPrim de _) =
+        Is (TCoArrR t1 t2 b) -> fundCoAppRO sig rt ws rsig gt g sl lvl f rco t1 t2 b wd ss der df hrco (fundamentalO sig rt ws ls lr pend gt g sl lvl f (TCoArrR t1 t2 b) wd ss df)
+fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 co) a wd ss der@(LTyCastPrim de hco) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 _) _ wd ss der@(LTyCast de _ _) =
+        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco LKPrim (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr pend gt g sl L0 (ECast e0 co) a wd ss der@(LTyCast de hco kt2) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 _) _ wd ss der@(LTyCastRPrim de _) =
+        Is te -> fundCastO sig rt ws ls lr gt g sl e0 co te a wd ss der de hco kt2 (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastRPrim de hrco) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
-fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 _) _ wd ss der@(LTyCastR de _ _) =
+        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco LKPrim (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
+fundamentalO sig rt ws ls lr pend gt g sl L0 (ECastR e0 rco) a wd ss der@(LTyCastR de hrco kt2) =
     case typeOfD sig g e0 (logicalToHasType sig de) of
-        Is te -> pendOne pend gt sl wd ss der de (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
+        Is te -> fundCastRO sig rt ws ls lr gt g sl e0 rco te a wd ss der de hrco kt2 (fundamentalO sig rt ws ls lr pend gt g sl L0 e0 te wd ss de)
 fundamentalO sig rt ws ls lr pend gt g sl L0 (ECon _ _ _ _ _ _ es) _ wd ss der@(LTyCon _ _ _ slots) =
     pendCon pend gt sl wd ss der (fundSlotsO sig rt ws ls lr pend gt g sl es wd ss slots)
 fundamentalO sig rt ws ls lr pend gt g sl lvl (ECaseMatch e0 _ m u) r wd ss der@(LTyCaseMatch de _ dm du) =
