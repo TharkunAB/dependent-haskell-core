@@ -20,6 +20,13 @@ module Data.Transformer.Forward.Dependent (
     forward (..),
     logits (..),
     predict (..),
+
+    -- * Parts of the forward pass (used by the decompile proofs)
+    embedFrom (..),
+    addSeq (..),
+    mapMatVec (..),
+    attendHeads (..),
+    mlpSeq (..),
 ) where
 
 import Data.Nat.Dependent (Nat (..))
