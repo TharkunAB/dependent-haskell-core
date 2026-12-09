@@ -168,6 +168,8 @@ module DHCore.Dep.Logical.Skeleton (
     joinRepValidU (..),
     coPreservesSkel (..),
     rcoPreservesSkel (..),
+    coPreservesSkelOpen (..),
+    rcoPreservesSkelOpen (..),
     lookupAppendOpenLeft (..),
     lookupDeclAtSound (..),
     lookupLtLenSig (..),
@@ -4261,7 +4263,24 @@ coPreservesSkel ::
     LogicalKind sig [] L0 t2 k2 ->
     CoHas sig [] co t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-coPreservesSkel sig rt co t1 t2 ws ls lr@(MkLeastRoles rsig _) kt1 kt2 hco =
+coPreservesSkel sig rt co t1 t2 ws ls lr = coPreservesSkelOpen sig rt [] co t1 t2 ws ls lr NCNil NTVNil
+
+{- | Nominal coercions preserve 'skel0' between Level-0 logical types, in a
+context without coercion variables and without type variables of kind
+'KType'.
+-}
+coPreservesSkelOpen ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    NoTypeVarCtx g ->
+    LogicalKind sig g L0 t1 k1 ->
+    LogicalKind sig g L0 t2 k2 ->
+    CoHas sig g co t1 t2 ->
+    skel0 sig rt t1 :~: skel0 sig rt t2
+coPreservesSkelOpen sig rt g co t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt1 kt2 hco =
     joinRepValidU
         sig
         rt
@@ -4272,11 +4291,11 @@ coPreservesSkel sig rt co t1 t2 ws ls lr@(MkLeastRoles rsig _) kt1 kt2 hco =
         (uHeight0 sig rt (eraseTy t2))
         (eraseTy t1)
         (eraseTy t2)
-        (logicalKindToValidU sig rt rsig t1 NTVNil kt1)
-        (logicalKindToValidU sig rt rsig t2 NTVNil kt2)
+        (logicalKindToValidU sig rt rsig t1 ntv kt1)
+        (logicalKindToValidU sig rt rsig t2 ntv kt2)
         (leRefl (uHeight0 sig rt (eraseTy t1)))
         (leRefl (uHeight0 sig rt (eraseTy t2)))
-        (joinNomToRep sig rt (eraseTy t1) (eraseTy t2) (completeN sig rt [] co ws lr NCNil hco))
+        (joinNomToRep sig rt (eraseTy t1) (eraseTy t2) (completeN sig rt g co ws lr nc hco))
 
 -- | Closed representational coercions preserve 'skel0' between Level-0 logical types.
 rcoPreservesSkel ::
@@ -4288,7 +4307,24 @@ rcoPreservesSkel ::
     LogicalKind sig [] L0 t2 k2 ->
     RCoHas sig [] rco t1 t2 ->
     skel0 sig rt t1 :~: skel0 sig rt t2
-rcoPreservesSkel sig rt rco t1 t2 ws ls lr@(MkLeastRoles rsig _) kt1 kt2 hrco =
+rcoPreservesSkel sig rt rco t1 t2 ws ls lr = rcoPreservesSkelOpen sig rt [] rco t1 t2 ws ls lr NCNil NTVNil
+
+{- | Representational coercions preserve 'skel0' between Level-0 logical
+types, in a context without coercion variables and without type variables
+of kind 'KType'.
+-}
+rcoPreservesSkelOpen ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
+    WfSig sig ->
+    LogicalSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    NoTypeVarCtx g ->
+    LogicalKind sig g L0 t1 k1 ->
+    LogicalKind sig g L0 t2 k2 ->
+    RCoHas sig g rco t1 t2 ->
+    skel0 sig rt t1 :~: skel0 sig rt t2
+rcoPreservesSkelOpen sig rt g rco t1 t2 ws ls lr@(MkLeastRoles rsig _) nc ntv kt1 kt2 hrco =
     joinRepValidU
         sig
         rt
@@ -4299,11 +4335,11 @@ rcoPreservesSkel sig rt rco t1 t2 ws ls lr@(MkLeastRoles rsig _) kt1 kt2 hrco =
         (uHeight0 sig rt (eraseTy t2))
         (eraseTy t1)
         (eraseTy t2)
-        (logicalKindToValidU sig rt rsig t1 NTVNil kt1)
-        (logicalKindToValidU sig rt rsig t2 NTVNil kt2)
+        (logicalKindToValidU sig rt rsig t1 ntv kt1)
+        (logicalKindToValidU sig rt rsig t2 ntv kt2)
         (leRefl (uHeight0 sig rt (eraseTy t1)))
         (leRefl (uHeight0 sig rt (eraseTy t2)))
-        (completeR sig rt [] rco ws lr NCNil hrco)
+        (completeR sig rt g rco ws lr nc hrco)
 
 --------------------------------------------------------------------------------
 -- Declaration-boundedness of SkelTy, OpenSkel, and compiled PosCodes
