@@ -74,10 +74,20 @@ The equality is propositional (':~:'). The proof needs no law of the
 rationals: it unfolds the definitions and uses induction on the heads and
 on the stream.
 
-Step two (T2b) rewrites a head into a selector of the basis of
-"Data.Transformer.Rasp.Dependent". It accepts only heads whose queries and
-keys read the position block (position-only heads). A head whose scores
-depend on the tokens gives 'Nothing' and belongs to T4.
+Step two (T2b, part 1) is 'decompileExact'. It takes one selector table for
+each head. It accepts the model only if every head is exact for its table
+on every token list of length at most the number of position rows. The
+check is a finite computation (see Note [Token classes] in
+"Data.Transformer.Classes.Dependent"). A head whose scores depend on the
+tokens in a way that changes the selected positions fails the check and
+gives 'Nothing'. So the accepted heads are the position-only heads, and the
+tables name their selectors. 'exactCheckSound' is the soundness theorem. It
+is generic in the check data. See Note [Check data as a constant].
+
+Not done in part 1: the link of the exact term to a term of the basis of
+"Data.Transformer.Rasp.Dependent", and the soundness statement for the
+example. Both belong to T2c. The order-theory reading of exact match
+belongs to T4.
 -}
 
 -- | A term of vectors. 'EmbedV' has the token and position tables of the model.
