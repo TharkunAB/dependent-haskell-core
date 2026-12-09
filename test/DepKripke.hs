@@ -19,6 +19,7 @@ import DHCore.Dep.EraseThm (RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstR (..), psubstRApplyOrdNil, psubstRCons, psubstRNil)
 import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..))
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalHasType0)
+import DHCore.Dep.Logical.FixNatAct (actLamsE, actNatCaseAt, actNatFixN)
 import DHCore.Dep.Logical.NbE (SubList (..), logicalRegularity0)
 import DHCore.Dep.Logical.Neutral (fieldsStuckNoStep, forceNeVal, neStuck, neWkOk, readyNotStuck)
 import DHCore.Dep.Logical.Open.Canonical (fieldsStuckClosed, logicalCanonicalDataO, neClosed, red0ConAppClosed)
@@ -200,6 +201,11 @@ testOpenRegularity = case (red1ToRed0, logicalRegularity0) of
 testOpenFixNat :: Bool
 testOpenFixNat = case (actNatFix, actNatLam, actNatUnfold, forceNatO, natIndO, natNeApp, natRedAt, fixNatRedO) of
     (_, _, _, _, _, _, _, _) -> True
+
+-- | The proofs are in the types, so the test only references them.
+testFixNatAct :: Bool
+testFixNatAct = case (actLamsE, actNatCaseAt, actNatFixN) of
+    (_, _, _) -> True
 
 -- | The proofs are in the types, so the test only references them.
 testOpenFixNatN :: Bool
@@ -733,6 +739,7 @@ kripkeTests =
     , ("Open.EraseSound: Pass C1 on a derivation (eraseProofCasesL) then eraseSoundB: the proof case at a field-free single constructor (no runtime step), the ordinary case for a constructor with a field", testEraseProofCases)
     , ("Open.FundTerm: the open fundamental theorem for LTyLam, LTyLamR, LTyApp, LTyAppR and LTyLet", testOpenFundTerm)
     , ("Open.FixNat: the open fundamental theorem at a fixed point of recursor shape over a Peano datatype; the list action commutes with natFix; induction on the open semantic numeral has a neutral case", testOpenFixNat)
+    , ("FixNatAct: the list action commutes with natFixN at any depth, with leading lambdas", testFixNatAct)
     , ("Open.FixNatN: the open reducibility of a fixed point of recursor shape with more leading lambdas; the telescope relation moves along worlds; the step body gets rec p for ih", testOpenFixNatN)
     , ("Open.FundType: the open fundamental theorem for LTyTLamIdx, LTyTAppIdx, LTyTLamType and LTyTAppType", testOpenFundType)
     , ("Open.FundCoer: the open fundamental theorem for the coercion binders, their eliminators and the casts", testOpenFundCoer)

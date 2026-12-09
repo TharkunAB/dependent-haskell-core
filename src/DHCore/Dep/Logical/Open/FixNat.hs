@@ -14,11 +14,8 @@ See Note [Open recursor-shaped fixed points].
 -}
 module DHCore.Dep.Logical.Open.FixNat (
     -- * Action lemmas
-    actEAtFix,
-    actTyAtTCon,
     wkTyAtTCon,
     actEAtVarTwo,
-    actReplAtTerm,
     actTyAtConsShift,
     actNatLam,
     actNatFix,
@@ -45,7 +42,8 @@ import DHCore.Dep.Erase (eraseTy (..))
 import DHCore.Dep.Fresh (neqIrrefl)
 import DHCore.Dep.Lemmas (substShiftE (..), substShiftTy (..))
 import DHCore.Dep.Logical.FixNat (NatCodes, NatDecl, natCase (..), natCodes (..), natFix (..), natLam (..), natStepEq (..))
-import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), closeEAt (..), lenEntries (..), shiftEN (..), shiftRArgN (..), skel0ConAppEq (..))
+import DHCore.Dep.Logical.FixNatAct (actEAtFix, actReplAtTerm, actTyAtTCon)
+import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), closeEAt (..), lenEntries (..), skel0ConAppEq (..))
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), forceNeVal (..))
 import DHCore.Dep.Logical.Open.Elim (castConNoActive, castRConNoActive, reflect0)
 import DHCore.Dep.Logical.Open.FundBase (FundIH, FundRes, semSubExt, worldHere)
@@ -54,16 +52,15 @@ import DHCore.Dep.Logical.Open.Relation
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..), semSubToSubOk, wkActE, wkActTy, wkSL (..), wkSLId)
 import DHCore.Dep.Logical.Open.Steps (CastStack (..), liftCastNonCast, liftCastRNonCast, ncsToSteps, ncsTrans, preserveSteps, stepsCaseScrut, stepsSingle, stepsTrans, wrapCS (..))
 import DHCore.Dep.Logical.Skeleton (SkelTy (..), declCodes (..), lenSig (..), skel0 (..), skelUWithDropShift)
-import DHCore.Dep.Logical.SubAction (actEAt (..), actEShift, actReplAt (..), actReplAtCoh, actTyAt (..))
+import DHCore.Dep.Logical.SubAction (actEAt (..), actEShift, actTyAt (..))
 import DHCore.Dep.Logical.SubActionCompE (actESubst)
 import DHCore.Dep.Logical.SubActionCon (actEAtApp, actEAtCase, actEAtLam, actEAtVarZero, actEsAtCons, actEsAtNil, actTyAtArr, actTyAtShift)
-import DHCore.Dep.Logical.SubstCompose (actCoRefl, actKindType, actRArgNom, actTyUnit, logicalKindSubstList)
+import DHCore.Dep.Logical.SubstCompose (actKindType, logicalKindSubstList)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..))
 import DHCore.Dep.Logical.Wk (Wk (..), wkEAt (..), wkTyAt (..))
 import DHCore.Dep.Logical.WkCommute (wkEntryAtTerm, wkKindAtType)
 import DHCore.Dep.Logical.WkTyping (hasTypeWkOk, logicalKindWkOk)
 import DHCore.Dep.Preserve (preserveOpen)
-import DHCore.Dep.Reflect (shiftCohEvidence (..))
 import DHCore.Dep.ScopedSelector.OpenReflect (OpenProgress (..), progressOpen)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (CastRValue (..), Eq2 (..), LamValue (..), Star (..), Step (..), StepsTo, Value (..), rcoUnique, valueNoStep)
@@ -135,20 +132,6 @@ The proof has three parts.
 -- Action lemmas
 --------------------------------------------------------------------------------
 
--- | The list action on 'EFix'.
-actEAtFix :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (a :: Ty) (e :: Expr) -> actEAt n c sl (EFix a e) :~: EFix (actTyAt n c sl a) (actEAt n (Succ c) sl e)
-actEAtFix Zero _ SLNil _ _ = Refl
-actEAtFix (Succ n) c SLNil a e = case actEAtFix n c SLNil a e of Refl -> Refl
-actEAtFix n c (SLCons k0 e0 rest) a e =
-    case actEAtFix n (Succ c) rest a e of
-        Refl -> case shiftCohEvidence Zero (shiftRArgN c k0) (shiftEN c e0) of Refl -> Refl
-
--- | The list action fixes a datatype without arguments.
-actTyAtTCon :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (d :: Nat) -> actTyAt n c sl (TCon d) :~: TCon d
-actTyAtTCon Zero _ SLNil _ = Refl
-actTyAtTCon (Succ n) c SLNil d = case actTyAtTCon n c SLNil d of Refl -> Refl
-actTyAtTCon n c (SLCons _ _ rest) d = case actTyAtTCon n (Succ c) rest d of Refl -> Refl
-
 -- | A weakening fixes a datatype without arguments.
 wkTyAtTCon :: foreach (w :: Wk) (c :: Nat) (d :: Nat) -> wkTyAt w c (TCon d) :~: TCon d
 wkTyAtTCon WkId _ _ = Refl
@@ -160,15 +143,6 @@ actEAtVarTwo :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actEAt n (Succ 
 actEAtVarTwo Zero _ SLNil = Refl
 actEAtVarTwo (Succ n) c SLNil = case actEAtVarTwo n c SLNil of Refl -> Refl
 actEAtVarTwo n c (SLCons _ _ rest) = case actEAtVarTwo n (Succ c) rest of Refl -> Refl
-
--- | The list action on the replacement of a term.
-actReplAtTerm :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (x :: Expr) -> actReplAt n c sl (termRepl x) :~: termRepl (actEAt n c sl x)
-actReplAtTerm n c sl x =
-    case actReplAtCoh n c sl (RANom (CoRefl unitBody)) x of
-        Refl -> case actRArgNom n c sl (CoRefl unitBody) of
-            Refl -> case actCoRefl n c sl unitBody of
-                Refl -> case actTyUnit n c sl of
-                    Refl -> Refl
 
 -- | The head of the list replaces a variable that a shifted type does not contain.
 actTyAtConsShift :: foreach (n :: Nat) (k0 :: RArg) (e0 :: Expr) (rest :: SubList) (t :: Ty) -> actTyAt n Zero (SLCons k0 e0 rest) (shiftTy Zero t) :~: actTyAt n Zero rest t
