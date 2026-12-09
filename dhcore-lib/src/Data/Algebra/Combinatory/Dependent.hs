@@ -102,6 +102,12 @@ We expect these to move upstream:
     certificates and the logic-agnostic Edinburgh LF checker (tree and flat
     DAG form), with their soundness proofs. Upstream they join the
     @Data.Logic@ subtree.
+  * @Data.Logic.Hilbert.OnePoint.LinearBasis.Dependent@,
+    @Data.Logic.Hilbert.Substructural.Dependent@ and
+    @Data.Logic.Hilbert.Substructural.Properties.Dependent@: the linear
+    one-point basis and the substructural (BCI, BCK, BCIW) calculi with
+    their abstraction theorems. Upstream they join the @Data.Logic@
+    subtree.
   * @Data.Algebra.Combinatory.Term.Dependent@: the combinator terms as a
     combinatory algebra up to convertibility. Upstream it sits next to
     this module.
