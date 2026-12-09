@@ -2773,11 +2773,17 @@ Steps (each one is a decision point):
    activations, and the norms. When every gate outcome is fixed, a
    hard-attention ReLU network is one fixed linear map of its input. So
    the decompile is a decision tree over the gate outcomes, with an
-   exact linear combinator term at each leaf. Ternary models (BitNet
-   b1.58: weights in {-1, 0, +1} with one scale, 8-bit activations;
-   Bonsai 27B: 1-bit or ternary weights with one FP16 scale for each
-   group of 128) keep softmax attention; only the linear projections
-   are quantized. Their linear segments are integer additions and
+   exact linear combinator term at each leaf. In ternary models only
+   the linear projections are quantized. BitNet b1.58 (weights in
+   {-1, 0, +1} with one scale, 8-bit activations) keeps softmax
+   attention. Bonsai 27B (1-bit or ternary weights with one FP16 scale
+   for each group of 128) has the layout of Qwen3.6-27B: in each group
+   of four layers, three use Gated DeltaNet (Yang, Kautz and
+   Hatamizadeh, ICLR 2025) and one uses softmax attention. Gated
+   DeltaNet has no softmax: a decay gate and the delta rule update a
+   matrix state, and the query reads it, so its aggregation is linear
+   in the values with sigmoid gates between the linear steps. The
+   linear segments are integer additions and
    subtractions, and an FP16 scale is a dyadic rational, so each
    segment is exact in `Q` and matches the hardware when no accumulator
    overflows. The link from the trained model to the rounded one then
