@@ -17,7 +17,6 @@ stratification ('DType0', 'DType1', 'DAllL0', 'DTLamL0', 'DTAppL0').
 -}
 module DHCore.Dep.SystemDE.Typing (
     -- * Promoted term/type and context helpers
-    addNat (..),
     ctxTyMaskMeetRel,
     DTmWrap (..),
     lenCtx (..),
@@ -271,7 +270,7 @@ import DHCore.Dep.SystemDE.Syntax (
     substValCoAtNil,
  )
 import DHCore.Type (shiftVar (..), thick (..))
-import Data.Nat.Dependent (Nat (..), maxNat (..))
+import Data.Nat.Dependent (Nat (..), maxNat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -305,11 +304,6 @@ only invoke a logical equality proof typed in 'g' (shifted past 'g0').
 -- Promoted arithmetic, context, and syntactic helpers
 --------------------------------------------------------------------------------
 
--- | Addition on Peano naturals.
-addNat :: Nat -> Nat -> Nat
-addNat Zero n = n
-addNat (Succ m) n = Succ (addNat m n)
-
 -- | Length of a typing context.
 lenCtx :: DCtx -> Nat
 lenCtx [] = Zero
@@ -331,13 +325,13 @@ substEntry c s (MkDCtxEntry d ty) = MkDCtxEntry d (substDTm c s ty)
 -- | Shift every entry type in an inner prefix context @g0@ above outer cutoff @c@.
 shiftCtxAt :: Nat -> DCtx -> DCtx
 shiftCtxAt _ [] = []
-shiftCtxAt c (e : g0) = shiftEntry (addNat (lenCtx g0) c) e : shiftCtxAt c g0
+shiftCtxAt c (e : g0) = shiftEntry (plus (lenCtx g0) c) e : shiftCtxAt c g0
 
 -- | Substitute @s@ at outer cutoff @c@ into every entry type of inner prefix @g0@.
 substCtxAt :: Nat -> DTm -> DCtx -> DCtx
 substCtxAt _ _ [] = []
 substCtxAt c s (e : g0) =
-    substEntry (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) e : substCtxAt c s g0
+    substEntry (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) e : substCtxAt c s g0
 
 -- | Rebind index 0 to @DConv (DVar Zero) (DCoSym (shiftDCo Zero g1))@ inside a term.
 type RebindCast g1 body =
@@ -423,10 +417,10 @@ meetCtxRelSubstAt c s (MkDCtxEntry (MkDelta _ _) _ : g0) =
 
 shiftDTmNShiftAt ::
     foreach (k :: Nat) (c :: Nat) (t :: DTm) ->
-    shiftDTm (addNat k c) (shiftDTmN k Zero t) :~: shiftDTmN k Zero (shiftDTm c t)
+    shiftDTm (plus k c) (shiftDTmN k Zero t) :~: shiftDTmN k Zero (shiftDTm c t)
 shiftDTmNShiftAt Zero _ _ = Refl
 shiftDTmNShiftAt (Succ k) c t =
-    case shiftShiftDTm (LEZero :: LE Zero (addNat k c)) (shiftDTmN k Zero t) of
+    case shiftShiftDTm (LEZero :: LE Zero (plus k c)) (shiftDTmN k Zero t) of
         Refl -> case shiftDTmNShiftAt k c t of Refl -> Refl
 
 shiftDTmNShiftTop ::
@@ -441,10 +435,10 @@ shiftDTmNShiftTop (Succ c) (Succ k) (LESucc le) t =
 
 shiftDTmNSubstAt ::
     foreach (k :: Nat) (c :: Nat) (s :: DTm) (t :: DTm) ->
-    substDTm (addNat k c) (shiftDTmN k Zero s) (shiftDTmN k Zero t) :~: shiftDTmN k Zero (substDTm c s t)
+    substDTm (plus k c) (shiftDTmN k Zero s) (shiftDTmN k Zero t) :~: shiftDTmN k Zero (substDTm c s t)
 shiftDTmNSubstAt Zero _ _ _ = Refl
 shiftDTmNSubstAt (Succ k) c s t =
-    case shiftSubstDTm Zero (addNat k c) LEZero (shiftDTmN k Zero s) (shiftDTmN k Zero t) of
+    case shiftSubstDTm Zero (plus k c) LEZero (shiftDTmN k Zero s) (shiftDTmN k Zero t) of
         Refl -> case shiftDTmNSubstAt k c s t of Refl -> Refl
 
 shiftDTmNSubstG0 ::
@@ -788,7 +782,7 @@ dCtxInsAppG ::
     forall c d0 ty0 g g'.
     foreach (g0 :: DCtx) ->
     DCtxIns c d0 ty0 g g' ->
-    DCtxIns (addNat (lenCtx g0) c) d0 ty0 (appCtx g0 g) (appCtx (shiftCtxAt c g0) g')
+    DCtxIns (plus (lenCtx g0) c) d0 ty0 (appCtx g0 g) (appCtx (shiftCtxAt c g0) g')
 dCtxInsAppG [] ins = ins
 dCtxInsAppG (MkDCtxEntry (MkDelta _ _) _ : g0) ins = DCInsS (dCtxInsAppG g0 ins)
 
@@ -878,7 +872,7 @@ dCtxSubstAppG ::
     forall c d0 ty0 g' g.
     foreach (g0 :: DCtx) (s :: DTm) ->
     DCtxSubst c d0 ty0 s g' g ->
-    DCtxSubst (addNat (lenCtx g0) c) d0 ty0 (shiftDTmN (lenCtx g0) Zero s) (appCtx g0 g') (appCtx (substCtxAt c s g0) g)
+    DCtxSubst (plus (lenCtx g0) c) d0 ty0 (shiftDTmN (lenCtx g0) Zero s) (appCtx g0 g') (appCtx (substCtxAt c s g0) g)
 dCtxSubstAppG [] _ sub = sub
 dCtxSubstAppG (MkDCtxEntry (MkDelta _ _) _ : g0) s sub = DCSubS (shiftDTmN (lenCtx g0) Zero s) (dCtxSubstAppG g0 s sub)
 
@@ -2860,7 +2854,7 @@ weakenDefEqG ::
     DCtxIns c (MkDelta r0 m0) ty0 g g' ->
     DCtxOk (appCtx (shiftCtxAt c g0) g') ->
     DDefEq g g0 m co a b ->
-    DDefEq g' (shiftCtxAt c g0) m (shiftDCo (addNat (lenCtx g0) c) co) (shiftDTm (addNat (lenCtx g0) c) a) (shiftDTm (addNat (lenCtx g0) c) b)
+    DDefEq g' (shiftCtxAt c g0) m (shiftDCo (plus (lenCtx g0) c) co) (shiftDTm (plus (lenCtx g0) c) a) (shiftDTm (plus (lenCtx g0) c) b)
 weakenDefEqG c g0 g' ins ok' (E_Reflect _ a0 a b le _ da0 da db) =
     case lenCtxShiftAt c g0 of
         Refl -> case shiftDTmNShiftAt (lenCtx g0) c a0 of
@@ -2878,40 +2872,40 @@ weakenDefEqG c g0 g' ins ok' (E_Reflect _ a0 a b le _ da0 da db) =
                             (weakenTyping c g' ins (ctxOkDropPrefix (shiftCtxAt c g0) ok') da)
                             (weakenTyping c g' ins (ctxOkDropPrefix (shiftCtxAt c g0) ok') db)
 weakenDefEqG c g0 g' ins ok' (E_Refl d) =
-    E_Refl (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d)
+    E_Refl (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d)
 weakenDefEqG c g0 g' ins ok' (E_Sym d) = E_Sym (weakenDefEqG c g0 g' ins ok' d)
 weakenDefEqG c g0 g' ins ok' (E_Trans d1 d2) =
     E_Trans (weakenDefEqG c g0 g' ins ok' d1) (weakenDefEqG c g0 g' ins ok' d2)
 weakenDefEqG c g0 g' ins ok' (E_Red ab d) =
     E_Red
-        (weakenABeta (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' ab)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d)
+        (weakenABeta (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' ab)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d)
 weakenDefEqG c g0 g' ins ok' (E_ConvCong d d1 d2) =
     E_ConvCong
         (weakenDefEqG c g0 g' ins ok' d)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d2)
 weakenDefEqG c g0 g' ins ok' (E_EqCong m0 d1 d2 dEq) =
     E_EqCong
         m0
         (weakenDefEqG c g0 g' ins ok' d1)
         (weakenDefEqG c g0 g' ins ok' d2)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dEq)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dEq)
 weakenDefEqG c g0 g' ins ok' (E_ReifyCong m0 _ d1 d2) =
     E_ReifyCong
         m0
         ok'
-        (weakenDefEqG (addNat (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d1)
-        (weakenDefEqG (addNat (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d2)
+        (weakenDefEqG (plus (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d1)
+        (weakenDefEqG (plus (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' d2)
 weakenDefEqG c g0 g' ins ok' (E_PiCong r0 m0 g1 a1 b2 d1 d2 t1 t2) =
-    case rebindCastShift (addNat (lenCtx g0) c) g1 b2 of
+    case rebindCastShift (plus (lenCtx g0) c) g1 b2 of
         Refl ->
             E_PiCong
                 r0
                 m0
-                (shiftDCo (addNat (lenCtx g0) c) g1)
-                (shiftDTm (addNat (lenCtx g0) c) a1)
-                (shiftDTm (Succ (addNat (lenCtx g0) c)) b2)
+                (shiftDCo (plus (lenCtx g0) c) g1)
+                (shiftDTm (plus (lenCtx g0) c) a1)
+                (shiftDTm (Succ (plus (lenCtx g0) c)) b2)
                 (weakenDefEqG c g0 g' ins ok' d1)
                 ( weakenDefEqG
                     c
@@ -2922,20 +2916,20 @@ weakenDefEqG c g0 g' ins ok' (E_PiCong r0 m0 g1 a1 b2 d1 d2 t1 t2) =
                         ok'
                         ( meetRelIsTypeAt
                             (appCtx (shiftCtxAt c g0) g')
-                            (dIsTypeAtPiDom (weakenIsTypeAt (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1))
+                            (dIsTypeAtPiDom (weakenIsTypeAt (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1))
                         )
                     )
                     d2
                 )
-                (weakenIsTypeAt (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-                (weakenIsTypeAt (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+                (weakenIsTypeAt (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+                (weakenIsTypeAt (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
 weakenDefEqG c g0 g' ins ok' (E_AbsCong r0 m0 ty dTy d dAbs) =
     E_AbsCong
         r0
         m0
-        (shiftDTm (addNat (lenCtx g0) c) ty)
+        (shiftDTm (plus (lenCtx g0) c) ty)
         ( weakenIsTypeAt
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
@@ -2949,7 +2943,7 @@ weakenDefEqG c g0 g' ins ok' (E_AbsCong r0 m0 ty dTy d dAbs) =
             ( CtxCons
                 ok'
                 ( weakenIsTypeAt
-                    (addNat (lenCtx g0) c)
+                    (plus (lenCtx g0) c)
                     (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
                     (dCtxInsMeetRel (dCtxInsAppG g0 ins))
                     (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
@@ -2958,16 +2952,16 @@ weakenDefEqG c g0 g' ins ok' (E_AbsCong r0 m0 ty dTy d dAbs) =
             )
             d
         )
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dAbs)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dAbs)
 weakenDefEqG c g0 g' ins ok' (E_AppCong m0 d1 d2 t1 t2 d3) =
     E_AppCong
         m0
         (weakenDefEqG c g0 g' ins ok' d1)
         (weakenDefEqG c g0 g' ins ok' d2)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
         ( weakenDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
@@ -2979,23 +2973,23 @@ weakenDefEqG c g0 g' ins ok' (E_AppCongIrrel m0 d1 b1 b2 t1 t2 d3) =
         m0
         (weakenDefEqG c g0 g' ins ok' d1)
         ( weakenTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
             b1
         )
         ( weakenTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
             b2
         )
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
         ( weakenDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
@@ -3006,14 +3000,14 @@ weakenDefEqG c g0 g' ins ok' (E_AllL0Cong d b1 b2) =
     E_AllL0Cong
         (weakenDefEqG c (MkDCtxEntry (MkDelta RRel ModeL) DType0 : g0) g' ins (CtxConsL0Var ok') d)
         ( weakenPolyBody
-            (Succ (addNat (lenCtx g0) c))
+            (Succ (plus (lenCtx g0) c))
             (MkDCtxEntry (MkDelta RRel ModeL) DType0 : appCtx (shiftCtxAt c g0) g')
             (DCInsS (dCtxInsAppG g0 ins))
             (CtxConsL0Var ok')
             b1
         )
         ( weakenPolyBody
-            (Succ (addNat (lenCtx g0) c))
+            (Succ (plus (lenCtx g0) c))
             (MkDCtxEntry (MkDelta RRel ModeL) DType0 : appCtx (shiftCtxAt c g0) g')
             (DCInsS (dCtxInsAppG g0 ins))
             (CtxConsL0Var ok')
@@ -3022,28 +3016,28 @@ weakenDefEqG c g0 g' ins ok' (E_AllL0Cong d b1 b2) =
 weakenDefEqG c g0 g' ins ok' (E_TLamL0Cong d dLam) =
     E_TLamL0Cong
         (weakenDefEqG c (MkDCtxEntry (MkDelta RIrrel ModeL) DType0 : g0) g' ins (CtxConsL0Var ok') d)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dLam)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dLam)
 weakenDefEqG c g0 g' ins ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
     E_TAppL0Cong
         (weakenDefEqG c g0 g' ins ok' d1)
         ( weakenTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
             a1
         )
         ( weakenTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
             (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')
             a2
         )
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
         ( weakenDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
@@ -3052,36 +3046,36 @@ weakenDefEqG c g0 g' ins ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
         )
 weakenDefEqG c g0 g' ins ok' (E_PiFst m0 leM d) = E_PiFst m0 leM (weakenDefEqG c g0 g' ins ok' d)
 weakenDefEqG c g0 g' ins ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
-    case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero (DConv a1 g2) b1 of
-        Refl -> case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero a2 b2 of
+    case shiftInstDTm Zero (plus (lenCtx g0) c) LEZero (DConv a1 g2) b1 of
+        Refl -> case shiftInstDTm Zero (plus (lenCtx g0) c) LEZero a2 b2 of
             Refl ->
                 E_PiSnd
                     m0
-                    (shiftDTm (addNat (lenCtx g0) c) a1)
-                    (shiftDTm (addNat (lenCtx g0) c) a2)
-                    (shiftDTm (Succ (addNat (lenCtx g0) c)) b1)
-                    (shiftDTm (Succ (addNat (lenCtx g0) c)) b2)
-                    (shiftDCo (addNat (lenCtx g0) c) g2)
+                    (shiftDTm (plus (lenCtx g0) c) a1)
+                    (shiftDTm (plus (lenCtx g0) c) a2)
+                    (shiftDTm (Succ (plus (lenCtx g0) c)) b1)
+                    (shiftDTm (Succ (plus (lenCtx g0) c)) b2)
+                    (shiftDCo (plus (lenCtx g0) c) g2)
                     leM
                     (weakenDefEqG c g0 g' ins ok' d)
                     (weakenDefEqG c g0 g' ins ok' d1)
-                    (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da2)
-                    (weakenDefEqG (addNat (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dg2)
-                    (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dconv)
+                    (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da2)
+                    (weakenDefEqG (plus (lenCtx g0) c) [] (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dg2)
+                    (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dconv)
 weakenDefEqG c g0 g' ins ok' (E_AllL0Inst a b1 b2 d da) =
-    case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero a b1 of
-        Refl -> case shiftInstDTm Zero (addNat (lenCtx g0) c) LEZero a b2 of
+    case shiftInstDTm Zero (plus (lenCtx g0) c) LEZero a b1 of
+        Refl -> case shiftInstDTm Zero (plus (lenCtx g0) c) LEZero a b2 of
             Refl ->
                 E_AllL0Inst
-                    (shiftDTm (addNat (lenCtx g0) c) a)
-                    (shiftDTm (Succ (addNat (lenCtx g0) c)) b1)
-                    (shiftDTm (Succ (addNat (lenCtx g0) c)) b2)
+                    (shiftDTm (plus (lenCtx g0) c) a)
+                    (shiftDTm (Succ (plus (lenCtx g0) c)) b1)
+                    (shiftDTm (Succ (plus (lenCtx g0) c)) b2)
                     (weakenDefEqG c g0 g' ins ok' d)
-                    (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da)
+                    (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da)
 weakenDefEqG c g0 g' ins ok' (E_SuccCong d da) =
     E_SuccCong
         (weakenDefEqG c g0 g' ins ok' d)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' da)
 weakenDefEqG c g0 g' ins ok' (E_IndCong d1 d2 d3 t1 t2 d4) =
     E_IndCong
         (weakenDefEqG c g0 g' ins ok' d1)
@@ -3094,10 +3088,10 @@ weakenDefEqG c g0 g' ins ok' (E_IndCong d1 d2 d3 t1 t2 d4) =
             (CtxCons ok' (IsTyPoly (PolyBase (T_Nat (ctxOkMeetRel (appCtx (shiftCtxAt c g0) g') ok')))))
             d3
         )
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
         ( weakenDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
@@ -3108,8 +3102,8 @@ weakenDefEqG c g0 g' ins ok' (E_ForkCong d1 d2 dl dr) =
     E_ForkCong
         (weakenDefEqG c g0 g' ins ok' d1)
         (weakenDefEqG c g0 g' ins ok' d2)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dl)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dr)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dl)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' dr)
 weakenDefEqG c g0 g' ins ok' (E_TreeIndCong d1 d2 d3 t1 t2 d4) =
     E_TreeIndCong
         (weakenDefEqG c g0 g' ins ok' d1)
@@ -3136,10 +3130,10 @@ weakenDefEqG c g0 g' ins ok' (E_TreeIndCong d1 d2 d3 t1 t2 d4) =
             )
             d3
         )
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
-        (weakenTyping (addNat (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t1)
+        (weakenTyping (plus (lenCtx g0) c) (appCtx (shiftCtxAt c g0) g') (dCtxInsAppG g0 ins) ok' t2)
         ( weakenDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (shiftCtxAt c g0) g'))
             (dCtxInsMeetRel (dCtxInsAppG g0 ins))
@@ -3209,14 +3203,14 @@ lookupDCtxLt :: LookupDCtx g x d ty -> LTNat x (lenCtx g)
 lookupDCtxLt (LDHere _) = ltZeroSucc
 lookupDCtxLt (LDThere _ lk) = LESucc (lookupDCtxLt lk)
 
-lenCtxApp :: forall g. foreach (g0 :: DCtx) -> lenCtx (appCtx g0 g) :~: addNat (lenCtx g0) (lenCtx g)
+lenCtxApp :: forall g. foreach (g0 :: DCtx) -> lenCtx (appCtx g0 g) :~: plus (lenCtx g0) (lenCtx g)
 lenCtxApp [] = Refl
 lenCtxApp (_ : g0) = case lenCtxApp @g g0 of Refl -> Refl
 
 data SubAdd (k :: Nat) (m :: Nat) (c :: Nat) where
-    MkSubAdd :: forall k m c. foreach (c' :: Nat) -> addNat k c' :~: c -> LE m c' -> SubAdd k m c
+    MkSubAdd :: forall k m c. foreach (c' :: Nat) -> plus k c' :~: c -> LE m c' -> SubAdd k m c
 
-subAdd :: forall m. foreach (k :: Nat) (c :: Nat) -> LE (addNat k m) c -> SubAdd k m c
+subAdd :: forall m. foreach (k :: Nat) (c :: Nat) -> LE (plus k m) c -> SubAdd k m c
 subAdd Zero c le = MkSubAdd c Refl le
 subAdd (Succ k) (Succ c1) (LESucc le) = case subAdd @m k c1 le of
     MkSubAdd c' Refl le' -> MkSubAdd c' Refl le'
@@ -3408,18 +3402,18 @@ closedDTmOf d c = typingShiftAt c LEZero d
 -- Substitution (ICFP 2023, Lemma A.3) and closed valuations
 --------------------------------------------------------------------------------
 
-addNatZeroR :: foreach (n :: Nat) -> addNat n Zero :~: n
+addNatZeroR :: foreach (n :: Nat) -> plus n Zero :~: n
 addNatZeroR Zero = Refl
 addNatZeroR (Succ n) = case addNatZeroR n of Refl -> Refl
 
-addNatSuccR :: foreach (n :: Nat) (m :: Nat) -> addNat n (Succ m) :~: Succ (addNat n m)
+addNatSuccR :: foreach (n :: Nat) (m :: Nat) -> plus n (Succ m) :~: Succ (plus n m)
 addNatSuccR Zero _ = Refl
 addNatSuccR (Succ n) m = case addNatSuccR n m of Refl -> Refl
 
 shiftDTmNAdd ::
     forall t.
     foreach (k1 :: Nat) (k2 :: Nat) ->
-    shiftDTmN k1 Zero (shiftDTmN k2 Zero t) :~: shiftDTmN (addNat k1 k2) Zero t
+    shiftDTmN k1 Zero (shiftDTmN k2 Zero t) :~: shiftDTmN (plus k1 k2) Zero t
 shiftDTmNAdd Zero _ = Refl
 shiftDTmNAdd (Succ k1) k2 = case shiftDTmNAdd @t k1 k2 of Refl -> Refl
 
@@ -4042,7 +4036,7 @@ weakenCHasTypeForSubstG ::
     DCtxSubst c (MkDelta r0 m0) ty0 s g' g ->
     DCtxOk (appCtx (substCtxAt c s g0) g) ->
     DCHasType g (MkDelta r0 m0) s (shiftDTmN c Zero ty0) ->
-    DCHasType (appCtx (substCtxAt c s g0) g) (MkDelta r0 m0) (shiftDTmN (lenCtx g0) Zero s) (shiftDTmN (addNat (lenCtx g0) c) Zero ty0)
+    DCHasType (appCtx (substCtxAt c s g0) g) (MkDelta r0 m0) (shiftDTmN (lenCtx g0) Zero s) (shiftDTmN (plus (lenCtx g0) c) Zero ty0)
 weakenCHasTypeForSubstG c g0 g s' Refl _ ok' ds =
     case lenCtxSubstAt c s' g0 of
         Refl -> case shiftDTmNAdd @ty0 (lenCtx g0) c of
@@ -4061,9 +4055,9 @@ substDefEqG ::
         g
         (substCtxAt c s g0)
         m
-        (substDCo (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) co)
-        (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) a)
-        (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) b)
+        (substDCo (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) co)
+        (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) a)
+        (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s) b)
 substDefEqG c g0 g s' Refl sub ds ok' (E_Reflect _ a0 a b le _ da0 da db) =
     case lenCtxSubstAt c s' g0 of
         Refl -> case shiftDTmNSubstAt (lenCtx g0) c s' a0 of
@@ -4083,7 +4077,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_Reflect _ a0 a b le _ da0 da db) =
 substDefEqG c g0 g s' Refl sub ds ok' (E_Refl d) =
     E_Refl
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4098,7 +4092,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_Trans d1 d2) =
 substDefEqG c g0 g s' Refl sub ds ok' (E_Red ab d) =
     E_Red
         ( substABeta
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4108,7 +4102,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_Red ab d) =
             ab
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4121,7 +4115,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ConvCong d d1 d2) =
     E_ConvCong
         (substDefEqG c g0 g s' Refl sub ds ok' d)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4131,7 +4125,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ConvCong d d1 d2) =
             d1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4146,7 +4140,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_EqCong m1 d1 d2 dEq) =
         (substDefEqG c g0 g s' Refl sub ds ok' d1)
         (substDefEqG c g0 g s' Refl sub ds ok' d2)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4160,7 +4154,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ReifyCong m1 _ d1 d2) =
         m1
         ok'
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4171,7 +4165,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ReifyCong m1 _ d1 d2) =
             d1
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4182,14 +4176,14 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ReifyCong m1 _ d1 d2) =
             d2
         )
 substDefEqG c g0 g s' Refl sub ds ok' (E_PiCong r1 m1 g1 a1 b2 d1 d2 t1 t2) =
-    case rebindCastSubst (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g1 b2 of
+    case rebindCastSubst (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g1 b2 of
         Refl ->
             E_PiCong
                 r1
                 m1
-                (substDCo (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g1)
-                (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a1)
-                (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
+                (substDCo (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g1)
+                (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a1)
+                (substDTm (Succ (plus (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
                 (substDefEqG c g0 g s' Refl sub ds ok' d1)
                 ( substDefEqG
                     c
@@ -4205,7 +4199,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiCong r1 m1 g1 a1 b2 d1 d2 t1 t2) =
                             (appCtx (substCtxAt c s' g0) g)
                             ( dIsTypeAtPiDom
                                 ( substIsTypeAt
-                                    (addNat (lenCtx g0) c)
+                                    (plus (lenCtx g0) c)
                                     (appCtx (substCtxAt c s' g0) g)
                                     (shiftDTmN (lenCtx g0) Zero s')
                                     Refl
@@ -4220,7 +4214,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiCong r1 m1 g1 a1 b2 d1 d2 t1 t2) =
                     d2
                 )
                 ( substIsTypeAt
-                    (addNat (lenCtx g0) c)
+                    (plus (lenCtx g0) c)
                     (appCtx (substCtxAt c s' g0) g)
                     (shiftDTmN (lenCtx g0) Zero s')
                     Refl
@@ -4230,7 +4224,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiCong r1 m1 g1 a1 b2 d1 d2 t1 t2) =
                     t1
                 )
                 ( substIsTypeAt
-                    (addNat (lenCtx g0) c)
+                    (plus (lenCtx g0) c)
                     (appCtx (substCtxAt c s' g0) g)
                     (shiftDTmN (lenCtx g0) Zero s')
                     Refl
@@ -4243,9 +4237,9 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AbsCong r1 m1 ty dTy d dAbs) =
     E_AbsCong
         r1
         m1
-        (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') ty)
+        (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') ty)
         ( substIsTypeAt
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4265,7 +4259,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AbsCong r1 m1 ty dTy d dAbs) =
             ( CtxCons
                 ok'
                 ( substIsTypeAt
-                    (addNat (lenCtx g0) c)
+                    (plus (lenCtx g0) c)
                     (meetCtxRel (appCtx (substCtxAt c s' g0) g))
                     (shiftDTmN (lenCtx g0) Zero s')
                     Refl
@@ -4278,7 +4272,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AbsCong r1 m1 ty dTy d dAbs) =
             d
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4293,7 +4287,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCong m1 d1 d2 t1 t2 d3) =
         (substDefEqG c g0 g s' Refl sub ds ok' d1)
         (substDefEqG c g0 g s' Refl sub ds ok' d2)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4303,7 +4297,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCong m1 d1 d2 t1 t2 d3) =
             t1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4313,7 +4307,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCong m1 d1 d2 t1 t2 d3) =
             t2
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4328,7 +4322,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCongIrrel m1 d1 b1 b2 t1 t2 d3) =
         m1
         (substDefEqG c g0 g s' Refl sub ds ok' d1)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4338,7 +4332,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCongIrrel m1 d1 b1 b2 t1 t2 d3) =
             b1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4348,7 +4342,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCongIrrel m1 d1 b1 b2 t1 t2 d3) =
             b2
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4358,7 +4352,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCongIrrel m1 d1 b1 b2 t1 t2 d3) =
             t1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4368,7 +4362,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AppCongIrrel m1 d1 b1 b2 t1 t2 d3) =
             t2
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4382,7 +4376,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AllL0Cong d b1 b2) =
     E_AllL0Cong
         (substDefEqG c (MkDCtxEntry (MkDelta RRel ModeL) DType0 : g0) g s' Refl sub ds (CtxConsL0Var ok') d)
         ( substPolyBody
-            (Succ (addNat (lenCtx g0) c))
+            (Succ (plus (lenCtx g0) c))
             (MkDCtxEntry (MkDelta RRel ModeL) DType0 : appCtx (substCtxAt c s' g0) g)
             (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s'))
             Refl
@@ -4398,7 +4392,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_AllL0Cong d b1 b2) =
             b1
         )
         ( substPolyBody
-            (Succ (addNat (lenCtx g0) c))
+            (Succ (plus (lenCtx g0) c))
             (MkDCtxEntry (MkDelta RRel ModeL) DType0 : appCtx (substCtxAt c s' g0) g)
             (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s'))
             Refl
@@ -4417,7 +4411,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TLamL0Cong d dLam) =
     E_TLamL0Cong
         (substDefEqG c (MkDCtxEntry (MkDelta RIrrel ModeL) DType0 : g0) g s' Refl sub ds (CtxConsL0Var ok') d)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4430,7 +4424,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
     E_TAppL0Cong
         (substDefEqG c g0 g s' Refl sub ds ok' d1)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4440,7 +4434,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             a1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4450,7 +4444,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             a2
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4460,7 +4454,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             t1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4470,7 +4464,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
             t2
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4482,21 +4476,21 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TAppL0Cong d1 a1 a2 t1 t2 d3) =
         )
 substDefEqG c g0 g s' Refl sub ds ok' (E_PiFst m0 leM d) = E_PiFst m0 leM (substDefEqG c g0 g s' Refl sub ds ok' d)
 substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg2 dconv) =
-    case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') (DConv a1 g2) b1 of
-        Refl -> case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a2 b2 of
+    case substSubstDTm Zero (plus (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') (DConv a1 g2) b1 of
+        Refl -> case substSubstDTm Zero (plus (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a2 b2 of
             Refl ->
                 E_PiSnd
                     m0
-                    (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a1)
-                    (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a2)
-                    (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b1)
-                    (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
-                    (substDCo (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g2)
+                    (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a1)
+                    (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a2)
+                    (substDTm (Succ (plus (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b1)
+                    (substDTm (Succ (plus (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
+                    (substDCo (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') g2)
                     leM
                     (substDefEqG c g0 g s' Refl sub ds ok' d)
                     (substDefEqG c g0 g s' Refl sub ds ok' d1)
                     ( substTyping
-                        (addNat (lenCtx g0) c)
+                        (plus (lenCtx g0) c)
                         (appCtx (substCtxAt c s' g0) g)
                         (shiftDTmN (lenCtx g0) Zero s')
                         Refl
@@ -4506,7 +4500,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg
                         da2
                     )
                     ( substDefEqG
-                        (addNat (lenCtx g0) c)
+                        (plus (lenCtx g0) c)
                         []
                         (appCtx (substCtxAt c s' g0) g)
                         (shiftDTmN (lenCtx g0) Zero s')
@@ -4517,7 +4511,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg
                         dg2
                     )
                     ( substTyping
-                        (addNat (lenCtx g0) c)
+                        (plus (lenCtx g0) c)
                         (appCtx (substCtxAt c s' g0) g)
                         (shiftDTmN (lenCtx g0) Zero s')
                         Refl
@@ -4527,16 +4521,16 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_PiSnd m0 a1 a2 b1 b2 g2 leM d d1 da2 dg
                         dconv
                     )
 substDefEqG c g0 g s' Refl sub ds ok' (E_AllL0Inst a b1 b2 d da) =
-    case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a b1 of
-        Refl -> case substSubstDTm Zero (addNat (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a b2 of
+    case substSubstDTm Zero (plus (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a b1 of
+        Refl -> case substSubstDTm Zero (plus (lenCtx g0) c) LEZero (shiftDTmN (lenCtx g0) Zero s') a b2 of
             Refl ->
                 E_AllL0Inst
-                    (substDTm (addNat (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a)
-                    (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b1)
-                    (substDTm (Succ (addNat (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
+                    (substDTm (plus (lenCtx g0) c) (shiftDTmN (lenCtx g0) Zero s') a)
+                    (substDTm (Succ (plus (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b1)
+                    (substDTm (Succ (plus (lenCtx g0) c)) (shiftDTm Zero (shiftDTmN (lenCtx g0) Zero s')) b2)
                     (substDefEqG c g0 g s' Refl sub ds ok' d)
                     ( substTyping
-                        (addNat (lenCtx g0) c)
+                        (plus (lenCtx g0) c)
                         (appCtx (substCtxAt c s' g0) g)
                         (shiftDTmN (lenCtx g0) Zero s')
                         Refl
@@ -4549,7 +4543,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_SuccCong d da) =
     E_SuccCong
         (substDefEqG c g0 g s' Refl sub ds ok' d)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4574,7 +4568,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_IndCong d1 d2 d3 t1 t2 d4) =
             d3
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4584,7 +4578,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_IndCong d1 d2 d3 t1 t2 d4) =
             t1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4594,7 +4588,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_IndCong d1 d2 d3 t1 t2 d4) =
             t2
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4609,7 +4603,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ForkCong d1 d2 dl dr) =
         (substDefEqG c g0 g s' Refl sub ds ok' d1)
         (substDefEqG c g0 g s' Refl sub ds ok' d2)
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4619,7 +4613,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_ForkCong d1 d2 dl dr) =
             dl
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4658,7 +4652,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TreeIndCong d1 d2 d3 t1 t2 d4) =
             d3
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4668,7 +4662,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TreeIndCong d1 d2 d3 t1 t2 d4) =
             t1
         )
         ( substTyping
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             (appCtx (substCtxAt c s' g0) g)
             (shiftDTmN (lenCtx g0) Zero s')
             Refl
@@ -4678,7 +4672,7 @@ substDefEqG c g0 g s' Refl sub ds ok' (E_TreeIndCong d1 d2 d3 t1 t2 d4) =
             t2
         )
         ( substDefEqG
-            (addNat (lenCtx g0) c)
+            (plus (lenCtx g0) c)
             []
             (meetCtxRel (appCtx (substCtxAt c s' g0) g))
             (shiftDTmN (lenCtx g0) Zero s')
@@ -4865,7 +4859,7 @@ snocDCtx (e0 : g0) e = e0 : snocDCtx g0 e
 substValCtxAt :: Nat -> DVal -> DCtx -> DCtx
 substValCtxAt _ _ [] = []
 substValCtxAt c xi (MkDCtxEntry d ty : g0) =
-    MkDCtxEntry d (substValAt (addNat (lenCtx g0) c) xi ty) : substValCtxAt c xi g0
+    MkDCtxEntry d (substValAt (plus (lenCtx g0) c) xi ty) : substValCtxAt c xi g0
 
 appCtxNilR :: foreach (g0 :: DCtx) -> appCtx g0 [] :~: g0
 appCtxNilR [] = Refl
@@ -4886,7 +4880,7 @@ lenCtxSubstValCtxAt c xi (MkDCtxEntry _ _ : g0) = case lenCtxSubstValCtxAt c xi 
 substValCtxAtNil :: foreach (c :: Nat) (g0 :: DCtx) -> substValCtxAt c [] g0 :~: g0
 substValCtxAtNil _ [] = Refl
 substValCtxAtNil c (MkDCtxEntry _ ty : g0) =
-    case substValAtNil (addNat (lenCtx g0) c) ty of
+    case substValAtNil (plus (lenCtx g0) c) ty of
         Refl -> case substValCtxAtNil c g0 of Refl -> Refl
 
 substValCtxAtSnoc ::

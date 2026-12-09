@@ -171,7 +171,6 @@ import DHCore.Dep.SystemDE.Typing (
     RebindCast,
     ValTyped (..),
     aBetaJoins,
-    addNat (..),
     allL0Depth (..),
     appCtx (..),
     closedDTmOf,
@@ -228,7 +227,7 @@ import DHCore.Dep.SystemDE.Typing (
     weakenPolyBody,
  )
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..), maxNat (..))
+import Data.Nat.Dependent (Nat (..), maxNat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void, absurd)
 import GHC.List (List)
