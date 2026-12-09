@@ -19,6 +19,18 @@ module Data.Transformer.Decompile.Dependent (
     decompile (..),
     decompileSound (..),
     decompileExact (..),
+    exactTerm (..),
+    exactPasses (..),
+    posRows (..),
+    exactTermSound (..),
+    modelOf (..),
+    tablesOf (..),
+    checkRows (..),
+    exactTermC (..),
+    exactCheckSound (..),
+    exactCheckAccepts (..),
+    checkOfModel (..),
+    checkPasses (..),
     decompileExactSound (..),
 
     -- * Lemmas
@@ -183,6 +195,28 @@ headsTermT _ _ acc [] = acc
 headsTermT [] e acc (h : hs) = headsTermT [] e (AddV acc (AttendV h e)) hs
 headsTermT (t : ts) e acc (h : hs) = headsTermT ts e (AddV acc (AttendTableV t h e)) hs
 
+-- | The term of 'decompileExact' for a model of the accepted shape. Other shapes give the embedding.
+exactTerm :: Model -> List Table -> SOpV
+exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls = LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs)
+exactTerm (MkModel te pe _ _) _ = EmbedV te pe
+
+-- | The check data of a model of the accepted shape. Other shapes give 'Nothing'.
+checkOfModel :: Model -> List Table -> Maybe Check
+checkOfModel (MkModel _ _ [] _) _ = Nothing
+checkOfModel (MkModel te pe [MkLayer hs [] []] _) tbls = Just (MkCheck te pe hs tbls)
+checkOfModel (MkModel _ _ [MkLayer _ [] (_ : _)] _) _ = Nothing
+checkOfModel (MkModel _ _ [MkLayer _ (_ : _) _] _) _ = Nothing
+checkOfModel (MkModel _ _ (_ : _ : _) _) _ = Nothing
+
+-- | Run the check, if there is one.
+checkPasses :: Maybe Check -> Bool
+checkPasses Nothing = False
+checkPasses (Just c) = checkLens c
+
+-- | The check of 'decompileExact': every head is exact on every token list that fits.
+exactPasses :: Model -> List Table -> Bool
+exactPasses m tbls = checkPasses (checkOfModel m tbls)
+
 -- | Keep the term if the check passed.
 exactResult :: Bool -> SOpV -> Maybe SOpV
 exactResult True t = Just t
@@ -197,8 +231,8 @@ decompileExact :: Model -> List Table -> Maybe SOpV
 decompileExact (MkModel te pe [] ro) _ = Nothing
 decompileExact (MkModel te pe [MkLayer hs [] []] ro) tbls =
     exactResult
-        (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe))
-        (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs))
+        (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls)
+        (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls)
 decompileExact (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ = Nothing
 decompileExact (MkModel te pe [MkLayer hs (_ : _) _] ro) _ = Nothing
 decompileExact (MkModel te pe (_ : _ : _) ro) _ = Nothing
@@ -262,6 +296,74 @@ headsTermTDen (h : hs) (t : tbls) te pe acc ts eq =
             (addSeqCong (denV acc ts) (sym (attendExact h t (embedFrom te pe Zero ts) (andBL (exactHeadAt h t (embedFrom te pe Zero ts)) (exactAll hs tbls (embedFrom te pe Zero ts)) eq))))
         )
 
+{- | The term of an exact model has the meaning of the model, for every token
+list that fits in the position table, if the check passed.
+-}
+exactTermSound ::
+    foreach (te :: List (List Q)) ->
+    foreach (pe :: List (List Q)) ->
+    foreach (hs :: List Head) ->
+    foreach (ro :: List (List Q)) ->
+    foreach (tbls :: List Table) ->
+    foreach (ts :: List Nat) ->
+    LE (size ts) (rowCount pe) ->
+    checkLens (MkCheck te pe hs tbls) :~: True ->
+    logits (MkModel te pe [MkLayer hs [] []] ro) ts
+        :~: denV (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls) ts
+exactTermSound te pe hs ro tbls ts q ok =
+    mapMatVecCong
+        ro
+        ( trans
+            (mlpEmptyResidual (attendHeads hs (embedFrom te pe Zero ts) (embedFrom te pe Zero ts)))
+            (sym (headsTermTDen hs tbls te pe (EmbedV te pe) ts (checkSound te pe hs tbls ts q ok)))
+        )
+
+{- Note [Check data as a constant]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A closed evaluation of 'checkLens' on a check that the evaluator builds from
+the pieces of a model takes more than ten minutes. The same evaluation on
+a top-level constant of type 'Check' takes one second. The evaluator
+computes a constant once. Also, a constant does not unfold in a type
+equation (see TopLevelConstantTypeMismatch in repros). So an example states
+its theorem about 'modelOf' applied to the constant. The theorem
+'exactCheckSound' is generic in the check, and the constant is never
+unfolded by the type checker. Only 'checkLens' of the constant is evaluated.
+-}
+
+-- | The model with one layer, the heads and tables of a check, and a read-out.
+modelOf :: Check -> List (List Q) -> Model
+modelOf (MkCheck te pe hs _) ro = MkModel te pe [MkLayer hs [] []] ro
+
+-- | The tables of a check.
+tablesOf :: Check -> List Table
+tablesOf (MkCheck _ _ _ tbls) = tbls
+
+-- | The number of position rows of a check.
+checkRows :: Check -> Nat
+checkRows (MkCheck _ pe _ _) = rowCount pe
+
+-- | The term of the decompile for the model of a check.
+exactTermC :: Check -> List (List Q) -> SOpV
+exactTermC c ro = exactTerm (modelOf c ro) (tablesOf c)
+
+-- | The theorem of 'exactTermSound' for the model of a check.
+exactCheckSound ::
+    foreach (c :: Check) ->
+    foreach (ro :: List (List Q)) ->
+    foreach (ts :: List Nat) ->
+    LE (size ts) (checkRows c) ->
+    checkLens c :~: True ->
+    logits (modelOf c ro) ts :~: denV (exactTermC c ro) ts
+exactCheckSound (MkCheck te pe hs tbls) ro ts q ok = exactTermSound te pe hs ro tbls ts q ok
+
+-- | With a passed check, the decompile of the model of a check gives its term.
+exactCheckAccepts ::
+    foreach (c :: Check) ->
+    foreach (ro :: List (List Q)) ->
+    checkLens c :~: True ->
+    decompileExact (modelOf c ro) (tablesOf c) :~: Just (exactTermC c ro)
+exactCheckAccepts (MkCheck te pe hs tbls) ro ok = case ok of Refl -> Refl
+
 {- | A decompiled exact term has the same meaning as the forward pass, for
 every token list that fits in the position table.
 -}
@@ -275,24 +377,8 @@ decompileExactSound ::
     logits m ts :~: denV t ts
 decompileExactSound (MkModel te pe [] ro) _ t ts eq _ = case eq of {}
 decompileExactSound (MkModel te pe [MkLayer hs [] []] ro) tbls t ts eq q =
-    case exactResultVal (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe)) (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs)) t eq of
-        Refl ->
-            mapMatVecCong
-                ro
-                ( trans
-                    (mlpEmptyResidual (attendHeads hs (embedFrom te pe Zero ts) (embedFrom te pe Zero ts)))
-                    ( sym
-                        ( headsTermTDen
-                            hs
-                            tbls
-                            te
-                            pe
-                            (EmbedV te pe)
-                            ts
-                            (checkSound te pe hs tbls ts q (exactResultTrue (forallLens (MkCheck te pe hs tbls) (rowCount te) (rowCount pe)) (LinV ro (headsTermT tbls (EmbedV te pe) (EmbedV te pe) hs)) t eq))
-                        )
-                    )
-                )
+    case exactResultVal (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls) (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls) t eq of
+        Refl -> exactTermSound te pe hs ro tbls ts q (exactResultTrue (exactPasses (MkModel te pe [MkLayer hs [] []] ro) tbls) (exactTerm (MkModel te pe [MkLayer hs [] []] ro) tbls) t eq)
 decompileExactSound (MkModel te pe [MkLayer hs [] (_ : _)] ro) _ t ts eq _ = case eq of {}
 decompileExactSound (MkModel te pe [MkLayer hs (_ : _) _] ro) _ t ts eq _ = case eq of {}
 decompileExactSound (MkModel te pe (_ : _ : _) ro) _ t ts eq _ = case eq of {}
