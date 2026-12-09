@@ -4655,6 +4655,15 @@ term lambda @L@, closed over the captures:
     kind that no later kind mentions is also an 'ELam'. The same walk gives
     the kernel type of @L@: 'TArr' for each 'ELam' and 'TAll' for each
     'ETLam'.
+  * A named binder of an index kind that a later kind mentions is an
+    'ETLam' over its 'KTy' kind, with 'TAll' in the type of @L@. 'trTy''
+    encodes a @forall@ over an index kind in the same way. In later kinds
+    the binder is a 'TVar', and in the right side a term use is an 'EVar'.
+    An occurrence applies @L@ to the argument with 'ETApp'. Examples: the
+    inferred matchability @t@ in @forall {t :: Matchability}. (Nat %t ->
+    Nat) -> Nat -> Nat@, the kind of a lambda that captures an erased
+    @f :: Nat -> Nat@; and @n@ in @forall (n :: Nat) -> Fin n -> Nat ->
+    Nat@, the kind of a lambda that captures @i :: Fin n@.
   * The body of a case family is 'ECase' on the scrutinee binder, with one
     alternative for each constructor of its datatype, in order
     ('lambdaCase'). An alternative uses the first equation for its
@@ -4687,10 +4696,6 @@ The kernel checks the result as any other term in a type ('KTm', 'TyLam',
 forms stay outside the subset:
 
   * a 'Type' codomain, which has no term form;
-  * a named binder of an index kind (a later kind depends on it), for
-    example the inferred matchability @t@ in the family kind
-    @forall {t :: Matchability}. (Nat %t -> Nat) -> Nat -> Nat@ of a
-    lambda that captures @f :: Nat -> Nat@;
   * a case without an equation for some constructor, because 'ECase' needs
     every alternative;
   * a case on a binder of kind 'Type'. A kind such as @Type -> Nat@ has no
@@ -4741,9 +4746,7 @@ lambdaHead env tc lf = go env env (tyConKind tc) [v | Bndr v _ <- tyConBinders t
             let tm = trTermMode (Var.forAllTermMode fl)
             dom <- trKind envE (tyVarKind v)
             case dom of
-                KTy _
-                    | v `elemVarSet` tyCoVarsOfType res -> failM ("type lambda with a dependent index binder: " ++ pp tc)
-                    | otherwise -> indexBinder tm m envE envT v res vs
+                KTy _ | not (v `elemVarSet` tyCoVarsOfType res) -> indexBinder tm m envE envT v res vs
                 KUnboxed _ -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
                 _ -> do
                     flag <- unmatchable envE m

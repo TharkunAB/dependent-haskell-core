@@ -39,9 +39,8 @@ etaL :: foreach (f :: Nat -> Nat) -> (\y -> f y) :~: f
 etaL _ = Refl
 
 {- | A capture whose kind has an inferred matchability. The family kind is
-@forall {t :: Matchability}. (Nat %t -> Nat) -> Nat -> Nat@. The binder @t@
-is an index, and a later binder depends on it. The importer stops there,
-before it sees the eta equation.
+@forall {t :: Matchability}. (Nat %t -> Nat) -> Nat -> Nat@. The importer
+translates the binder @t@, and then it stops at the eta equation.
 -}
 etaErased :: forall (f :: Nat -> Nat). (\y -> f y) :~: f
 etaErased = Refl

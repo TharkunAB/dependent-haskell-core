@@ -1395,7 +1395,7 @@ check_dep_type_lambda_skip() {
       grep -q '^SKIP partial: non-exhaustive type lambda case: no equation for S in ' <<<"$out" &&
       grep -q '^SKIP typeCase: not an algebraic datatype: TYPE' <<<"$out" &&
       grep -Eq '^SKIP etaL \(assumed :: .*\): no reduction for the axiom: ScopedLambdaEta' <<<"$out" &&
-      grep -q '^SKIP etaErased: type lambda with a dependent index binder: ' <<<"$out" &&
+      grep -Eq '^SKIP etaErased \(assumed :: .*\): no reduction for the axiom: ScopedLambdaEta' <<<"$out" &&
       grep -q '^OK   plain ::' <<<"$out" &&
       grep -q '^2 checked, 0 failed, 5 outside the subset' <<<"$out" &&
       grep -q '^1 changed bindings rejected, 0 accepted' <<<"$out" || { echo "FAIL DepTypeLambdaSkip.hs at -O$lvl"; echo "$out"; exit 1; }
