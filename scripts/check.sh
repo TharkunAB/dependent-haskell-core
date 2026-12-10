@@ -174,7 +174,7 @@ run_compile_time() {
   # The closed evaluator runs the kernel while GHC compiles this module. It
   # reuses _build/O0's -dynamic-too objects without rebuilding the kernel.
   DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 \
-    "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs"
+    "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs" "$ROOT/test/FunExtObservation.hs"
   echo "PASS CompileTime.hs"
 }
 
