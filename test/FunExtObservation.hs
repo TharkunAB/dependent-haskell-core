@@ -9,15 +9,21 @@ module FunExtObservation (
     oneTwoApartAtTwo,
     betaObservation,
     recoverBetaTree,
+    closedBetaTerm,
+    closedBetaReduct,
+    recoverSettlement,
+    settlementObservations,
 ) where
 
 import DHCore.Dep.Erase (eraseE (..))
+import DHCore.Dep.Fresh (fTyTCon)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
-import DHCore.Dep.FunExt.Tree (ConstructorTree (..), reachesObservedTree)
+import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree (..), SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), fromConNom, parNomRefl)
-import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Syntax (Expr (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..))
 import Data.List.Dependent.All (All (..), All2 (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
@@ -66,15 +72,19 @@ oneTwoApartAtTwo (ObserveSucc forward _) =
 betaTerm :: Expr
 betaTerm = natSucc (EApp (ELam ModeP TMultMany (TCon Zero) (EVar Zero)) natZero)
 
--- | A term and its beta reduct agree even when we inspect the field.
-betaObservation :: ConstructorObservation natSig (Succ (Succ Zero)) (eraseE betaTerm) (eraseE (natSucc natZero))
-betaObservation =
+-- | The field reduction supplies agreement at every depth.
+betaObservations :: AllObservations natSig (eraseE betaTerm) (eraseE (natSucc natZero))
+betaObservations depth =
     observeJoin
         natSig
-        (Succ (Succ Zero))
+        depth
         (eraseE betaTerm)
         (eraseE (natSucc natZero))
         (MkJoin (StarStep (PNCon (PNCons (PNBeta PNVar (parNomRefl (eraseE natZero))) PNNil)) StarRefl) StarRefl)
+
+-- | A term and its beta reduct agree even when we inspect the field.
+betaObservation :: ConstructorObservation natSig (Succ (Succ Zero)) (eraseE betaTerm) (eraseE (natSucc natZero))
+betaObservation = betaObservations (Succ (Succ Zero))
 
 -- | One successor is a constructor tree of depth two.
 oneTree :: ConstructorTree (Succ (Succ Zero)) (eraseE (natSucc natZero))
@@ -88,3 +98,32 @@ oneTree =
 -- | Depth-two agreement recovers the exact tree from a term with a redex.
 recoverBetaTree :: ParNomStar natSig (eraseE betaTerm) (eraseE (natSucc natZero))
 recoverBetaTree = reachesObservedTree oneTree (observeSym betaObservation)
+
+-- | Type a successor of a closed Nat term.
+typeNatSucc :: HasType natSig [] e (TCon Zero) -> HasType natSig [] (natSucc e) (TCon Zero)
+typeNatSucc e = TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil (SlotsField e SlotsNil)
+
+-- | Type zero in the empty context.
+typeNatZero :: HasType natSig [] natZero (TCon Zero)
+typeNatZero = TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil
+
+-- | The term with the beta redex is a closed Nat term.
+closedBetaTerm :: HasType natSig [] betaTerm (TCon Zero)
+closedBetaTerm = typeNatSucc (TyApp (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)) typeNatZero)
+
+-- | Its reduct is a closed term of the same type.
+closedBetaReduct :: HasType natSig [] (natSucc natZero) (TCon Zero)
+closedBetaReduct = typeNatSucc typeNatZero
+
+-- | Transfer settlement from the constructor tree to the term with a redex.
+recoverSettlement :: SameTree natSig (eraseE (natSucc natZero)) (eraseE betaTerm)
+recoverSettlement =
+    observationsSameTree
+        natSig
+        (eraseE (natSucc natZero))
+        (SameTree (Succ (Succ Zero)) (eraseE (natSucc natZero)) oneTree StarRefl StarRefl)
+        (\depth -> observeSym (betaObservations depth))
+
+-- | The recovered common tree gives agreement at every finite depth.
+settlementObservations :: AllObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm)
+settlementObservations = sameTreeObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm) recoverSettlement
