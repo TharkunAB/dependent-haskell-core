@@ -20,6 +20,9 @@ module DHCore.Dep.Logical.FixNatSyntax (
     lamsLen (..),
     natCaseN (..),
     natFixN (..),
+    natStepBodyR (..),
+    natCaseR (..),
+    natFixR (..),
     substLamBs (..),
     telLift (..),
     arrsTy (..),
@@ -33,10 +36,12 @@ module DHCore.Dep.Logical.FixNatSyntax (
 
 import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..))
 import DHCore.Dep.Syntax (
+    Co,
     Expr (..),
     MatchFlag (..),
     RArg,
     Repl,
+    RetVis,
     TermMode,
     Ty (..),
     shiftE (..),
@@ -109,6 +114,54 @@ scrutinee binder and the case. The annotations of @bs@ do not mention
 natFixN :: Nat -> Ty -> TermMode -> Ty -> List LamB -> Ty -> Ty -> Expr -> TermMode -> Ty -> Ty -> Expr -> Expr
 natFixN d a tm mp bs q r z tm2 mp2 a2 s =
     EFix a (ELam tm mp (TCon d) (lamsE (shiftLamBs (Succ Zero) bs) (natCaseN (lamsLen Zero bs) q r z tm2 mp2 a2 s)))
+
+{- | Insert the recursive call into the successor body. At the head of
+the result, the equation is at 0, the predecessor at 1, and the original
+scrutinee at @n + 2@. The call replaces the induction hypothesis from the
+premise. The original expression contains no free occurrence of @rec@.
+-}
+natStepBodyR :: Nat -> Expr -> Expr
+natStepBodyR n s =
+    substE
+        Zero
+        (termRepl (EApp (EVar (Succ (Succ (Succ n)))) (EVar (Succ Zero))))
+        (shiftE (Succ (Succ (Succ (Succ n)))) s)
+
+{- | The retained case below the extra @n@ lambdas. The case index @i@
+comes from the scope without @rec@. The case equation @co@ and the
+annotations are in the scope of the whole case.
+-}
+natCaseR :: Nat -> Nat -> Ty -> Ty -> Co -> Ty -> Expr -> TermMode -> RetVis -> Ty -> Ty -> Expr -> Expr
+natCaseR d n q i co r z tm2 vis2 mp2 a2 s =
+    ECaseR
+        q
+        (shiftTy (Succ n) i)
+        (EVar n)
+        co
+        r
+        [ ECoLam (shiftTy (Succ n) i) (TPro d Zero [] []) (shiftE (Succ (Succ n)) z)
+        , ELamR
+            tm2
+            vis2
+            mp2
+            a2
+            (ECoLam (shiftTy Zero (shiftTy (Succ n) i)) (TPro d (Succ Zero) [] [TVar Zero]) (natStepBodyR n s))
+        ]
+
+{- | A recursor-shaped fixed point with a retained scrutinee and a case
+equation in each branch. The extra binders do not refer to @rec@.
+-}
+natFixR :: Nat -> Ty -> TermMode -> RetVis -> Ty -> List LamB -> Ty -> Ty -> Co -> Ty -> Expr -> TermMode -> RetVis -> Ty -> Ty -> Expr -> Expr
+natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s =
+    EFix
+        a
+        ( ELamR
+            tm
+            vis
+            mp
+            (TCon d)
+            (lamsE (shiftLamBs (Succ Zero) bs) (natCaseR d (lamsLen Zero bs) q i co r z tm2 vis2 mp2 a2 s))
+        )
 
 {- | Substitute in a telescope: binder @j@ at cutoff @c + j@, with the
 replacement shifted once under each earlier binder.

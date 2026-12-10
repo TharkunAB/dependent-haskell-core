@@ -2,6 +2,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE LogicalTypes #-}
 {-# LANGUAGE TypeOperators #-}
 
 {- | Non-reflexive dependent function coercions ('CoPiD', 'RCoPiD', 'CoPiDom')
@@ -109,3 +110,8 @@ evalCastPiStepAndNewtype :: Bool
 evalCastPiStepAndNewtype =
     case castPiStepAndNewtype (S Z) (\_ -> MkBoxKeep (MkKeep True)) (MkTag False) of
         MkKeep b -> b
+
+-- | The same proof with a logical retained recursion argument.
+plusZeroL :: foreach (n %L :: Nat) -> plus n Z :~: n
+plusZeroL Z = Refl
+plusZeroL (S n) = case plusZeroL n of Refl -> Refl

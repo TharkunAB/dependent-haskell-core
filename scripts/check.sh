@@ -654,11 +654,13 @@ check_dep_depfun_opt() {
   depdepfun=$(run_dep_example "$ROOT/importer/examples/DepDepFunCo.hs" "$lvl") || { echo "$depdepfun"; exit 1; }
   echo "$depdepfun"
   case "$lvl" in
-    0) count_re='^(15|16) checked, 0 failed, 0 outside the subset' ;;
-    1) count_re='^(17|19) checked, 0 failed, 0 outside the subset' ;;
-    *) count_re='^(16|19) checked, 0 failed, 0 outside the subset' ;;
+    0) count_re='^(16|17) checked, 0 failed, 0 outside the subset' ;;
+    1) count_re='^(18|20) checked, 0 failed, 0 outside the subset' ;;
+    *) count_re='^(17|20) checked, 0 failed, 0 outside the subset' ;;
   esac
-  if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
+  if grep -q "^OK   plusZero " <<<"$depdepfun" &&
+    grep -q "^OK   plusZeroL " <<<"$depdepfun" &&
+    grep -q "^OK   castPiDom " <<<"$depdepfun" &&
     grep -q "^OK   castPiPoly " <<<"$depdepfun" &&
     grep -q "^OK   castPiStep " <<<"$depdepfun" &&
     grep -q "^OK   castPiBox " <<<"$depdepfun" &&
@@ -857,6 +859,21 @@ check_dep_plus_logical() {
     fi
   done
   echo "PASS DepPlus.hs --check-logical (plus is LTyFixNat, half is not logical)"
+}
+
+# Check the retained recursion shape on both imported proofs. The raw
+# check also tests single changes to the first imported proof.
+check_dep_retained_fix() {
+  local lvl out_dir artifact
+  for lvl in $(ex_opts 0 2); do
+    out_dir="$build_dir/import-retained-fix-O$lvl"
+    mkdir -p "$out_dir"
+    artifact="$out_dir/DepDepFunCo.ohs"
+    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$artifact" \
+      "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepDepFunCo.hs"
+    "$build_dir/raw-checks" --retained-fix "$artifact"
+  done
+  echo "PASS DepDepFunCo.hs retained recursion controls"
 }
 
 check_dep_logical_mode() {
@@ -3007,6 +3024,7 @@ batch_add "DepRepBinders" check_dep_rep_binders
 batch_add "SourceCoherence" check_source_coherence
 batch_add "DepPlus" check_dep_plus
 batch_add "DepPlusLogical" check_dep_plus_logical
+batch_add "DepRetainedFix" check_dep_retained_fix
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy

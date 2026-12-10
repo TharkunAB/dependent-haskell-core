@@ -11,6 +11,7 @@ import qualified RawLocalGroup
 import qualified RawMatch
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
+import qualified RawRetainedFix
 import qualified RawScopedMethod
 import qualified RawScopedSelector
 import qualified RawStrictFields
@@ -24,6 +25,7 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        ["--retained-fix", artifact] -> RawRetainedFix.run artifact
         ["--raw11g", libdir, raw11gOut, aliasFile, helperFile, globalFile] ->
             Raw11g.run libdir raw11gOut aliasFile helperFile globalFile
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile, withheldOut, withheldUpFile, withheldUnFile, withheldUnClientFile, raw11gOut, aliasFile, helperFile, globalFile] -> do

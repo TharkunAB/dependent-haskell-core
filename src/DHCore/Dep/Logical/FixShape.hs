@@ -11,14 +11,17 @@ module DHCore.Dep.Logical.FixShape (
     NatFixParts (..),
     natFixOf,
     natFixParts,
+    NatFixPartsR (..),
+    natFixOfR,
+    natFixPartsR,
     FixArrow (..),
     fixArrow,
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..))
 import DHCore.Dep.Eq (eqE)
-import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixN)
-import DHCore.Dep.Syntax (Co (..), Expr (..), RArg (..), Repl (..), TermMode, Ty (..), substE, substTy, unitBody)
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixN, natFixR)
+import DHCore.Dep.Syntax (Co (..), Expr (..), RArg (..), Repl (..), RetVis, TermMode, Ty (..), substE, substTy, unitBody)
 import DHCore.Dep.Syntax.Desc (SynTag (..), fromDescE, toDescE)
 import Data.Nat.Dependent (Nat (..), plus)
 import GHC.List (List)
@@ -62,12 +65,12 @@ multiplicity, the return type, and the multiplicity and the annotation
 of @pred@ without a change. So the comparison does not show that these
 do not mention @rec@. The D1 rule decides that (step 3).
 
+'natFixPartsR' handles the retained form. The case equation in the
+successor branch puts the predecessor at index 1. The index of the
+retained case comes from the scope without @rec@, like the zero body.
+
 Coverage gaps. The search fails on these shapes for now:
 
-* a leading retained lambda ('ELamR'), and the retained forms of the
-  case ('ECaseR', and an equation 'ECoLam' at the head of each
-  alternative). The fork's Core of a proof such as @plusZ@ has these
-  forms (D1 step 4);
 * a recursion argument @x@ that is not the first binder;
 * a call @rec \@t pred@ with a type argument.
 
@@ -96,7 +99,7 @@ Note [Recognizing recursor-shaped fixed points].
 natFixParts :: Expr -> Maybe NatFixParts
 natFixParts e = case e of
     EFix a (ELam tm mp (TCon d) body) -> case lamsBody body of
-        ECase q (EVar n) r [z0, ELam tm2 mp2 a2 t] -> case abstractRec (Succ (Succ n)) Zero (toDescE t) of
+        ECase q (EVar n) r [z0, ELam tm2 mp2 a2 t] -> case abstractRec (Succ (Succ n)) Zero Zero (toDescE t) of
             Just s ->
                 checkParts
                     e
@@ -110,6 +113,53 @@ the derived equality of 'Expr' is not total for the totality checker.
 -}
 checkParts :: Expr -> NatFixParts -> Maybe NatFixParts
 checkParts e p = case eqE (natFixOf p) e of
+    Just _ -> Just p
+    Nothing -> Nothing
+
+-- | The arguments of 'natFixR', in its order.
+data NatFixPartsR = MkNatFixPartsR Nat Ty TermMode RetVis Ty (List LamB) Ty Ty Co Ty Expr TermMode RetVis Ty Ty Expr
+
+-- | The retained fixed point that the arguments describe.
+natFixOfR :: NatFixPartsR -> Expr
+natFixOfR (MkNatFixPartsR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) =
+    natFixR d a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s
+
+{- | Read a retained fixed point. Check the reconstructed expression, which
+includes both equation binders and every recursive call.
+-}
+natFixPartsR :: Expr -> Maybe NatFixPartsR
+natFixPartsR e = case e of
+    EFix a (ELamR tm vis mp (TCon d) body) -> case lamsBody body of
+        ECaseR q i (EVar n) co r [ECoLam _ _ z0, ELamR tm2 vis2 mp2 a2 (ECoLam _ _ t)] ->
+            case abstractRec (Succ (Succ (Succ n))) (Succ Zero) Zero (toDescE t) of
+                Just s ->
+                    checkPartsR
+                        e
+                        ( MkNatFixPartsR
+                            d
+                            a
+                            tm
+                            vis
+                            mp
+                            (unshiftLamBs (Succ Zero) (lamsBinders body))
+                            q
+                            (substTy (Succ n) closedRepl i)
+                            co
+                            r
+                            (substE (Succ (Succ n)) closedRepl z0)
+                            tm2
+                            vis2
+                            mp2
+                            a2
+                            (fromDescE s)
+                        )
+                Nothing -> Nothing
+        _ -> Nothing
+    _ -> Nothing
+
+-- | Return the arguments if they reconstruct the original expression.
+checkPartsR :: Expr -> NatFixPartsR -> Maybe NatFixPartsR
+checkPartsR e p = case eqE (natFixOfR p) e of
     Just _ -> Just p
     Nothing -> Nothing
 
@@ -155,40 +205,40 @@ unshiftLamBs c (MkLamB tm mp a : bs) = MkLamB tm (substTy c closedRepl mp) (subs
 closedRepl :: Repl
 closedRepl = Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)
 
-{- | Replace each call @rec pred@ by @ih@. @pred@ is at index @d@, @rec@ is
-at index @d + k@, and @d@ counts the binders crossed in the branch. The
-result has @ih@ at index @d@. Nothing if @rec@ occurs in another form.
+{- | Replace each call @rec pred@ by @ih@. The predecessor starts at
+@p@, the fixed point at @k@, and @d@ counts the binders crossed in the
+branch. The result has @ih@ at @d@. Any other use of @rec@ fails.
 -}
-abstractRec :: Nat -> Nat -> Tm4 SynTag -> Maybe (Tm4 SynTag)
-abstractRec k d (DCon STTm [AOne (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx p)])])
-    | isRecCall k d f p = Just (DVar VTy d)
-abstractRec k d (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx p)])
-    | isRecCall k d f p = Just (DVar VEx d)
-abstractRec k d (DVar v x) = fmap (DVar v) (abstractVar k d x)
-abstractRec k d (DCon tag args) = fmap (DCon tag) (abstractArgs k d args)
+abstractRec :: Nat -> Nat -> Nat -> Tm4 SynTag -> Maybe (Tm4 SynTag)
+abstractRec k p d (DCon STTm [AOne (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])])
+    | isRecCall k p d f x = Just (DVar VTy d)
+abstractRec k p d (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])
+    | isRecCall k p d f x = Just (DVar VEx d)
+abstractRec k _ d (DVar v x) = fmap (DVar v) (abstractVar k d x)
+abstractRec k p d (DCon tag args) = fmap (DCon tag) (abstractArgs k p d args)
 
--- | Whether @f p@ is the call @rec pred@ under @d@ binders.
-isRecCall :: Nat -> Nat -> Nat -> Nat -> Bool
-isRecCall k d f p = f == plus d k && p == d
+-- | Whether @f x@ is the call @rec pred@ under @d@ binders.
+isRecCall :: Nat -> Nat -> Nat -> Nat -> Nat -> Bool
+isRecCall k p d f x = f == plus d k && x == plus d p
 
 -- | 'abstractRec' on each constructor field.
-abstractArgs :: Nat -> Nat -> List (Arg4 SynTag) -> Maybe (List (Arg4 SynTag))
-abstractArgs _ _ [] = Just []
-abstractArgs k d (a : as) = case abstractArg k d a of
-    Just a' -> fmap (a' :) (abstractArgs k d as)
+abstractArgs :: Nat -> Nat -> Nat -> List (Arg4 SynTag) -> Maybe (List (Arg4 SynTag))
+abstractArgs _ _ _ [] = Just []
+abstractArgs k p d (a : as) = case abstractArg k p d a of
+    Just a' -> fmap (a' :) (abstractArgs k p d as)
     Nothing -> Nothing
 
 -- | 'abstractRec' on one constructor field.
-abstractArg :: Nat -> Nat -> Arg4 SynTag -> Maybe (Arg4 SynTag)
-abstractArg k d (AOne t) = fmap AOne (abstractRec k d t)
-abstractArg k d (AMany ts) = fmap AMany (abstractTms k d ts)
-abstractArg k d (AUnder a) = fmap AUnder (abstractArg k (Succ d) a)
+abstractArg :: Nat -> Nat -> Nat -> Arg4 SynTag -> Maybe (Arg4 SynTag)
+abstractArg k p d (AOne t) = fmap AOne (abstractRec k p d t)
+abstractArg k p d (AMany ts) = fmap AMany (abstractTms k p d ts)
+abstractArg k p d (AUnder a) = fmap AUnder (abstractArg k p (Succ d) a)
 
 -- | 'abstractRec' on each term of a list.
-abstractTms :: Nat -> Nat -> List (Tm4 SynTag) -> Maybe (List (Tm4 SynTag))
-abstractTms _ _ [] = Just []
-abstractTms k d (t : ts) = case abstractRec k d t of
-    Just t' -> fmap (t' :) (abstractTms k d ts)
+abstractTms :: Nat -> Nat -> Nat -> List (Tm4 SynTag) -> Maybe (List (Tm4 SynTag))
+abstractTms _ _ _ [] = Just []
+abstractTms k p d (t : ts) = case abstractRec k p d t of
+    Just t' -> fmap (t' :) (abstractTms k p d ts)
     Nothing -> Nothing
 
 {- | The new index of a variable under @d@ binders. A bound variable keeps
