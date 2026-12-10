@@ -16,18 +16,24 @@ module FunExtObservation (
     closedNatValueKind,
     logicalNatApplicationKind,
     logicalNatApplicationObservations,
+    forwardedNatIdentityType,
+    natIdentityObservations,
+    constantNatZeroType,
+    identityConstantNatApart,
 ) where
 
 import DHCore.Dep.Erase (eraseE (..), eraseReflect, eraseTy (..))
 import DHCore.Dep.Fresh (fTyTCon)
 import DHCore.Dep.FunExt.Nat (natValue (..), natValueHasKind, natValueHasType, natValueTree)
+import DHCore.Dep.FunExt.NatArrow (NatArrowObservations, NatRelatedApplications, NatSettlement (..), natArrowObservations)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
 import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
-import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), fromConNom, parNomRefl)
+import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), conJoinNom, confluenceNom, fromConNom, parNomRefl)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), reflect (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..))
 import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..))
+import DHCore.Dep.Untyped (U (..))
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
@@ -127,14 +133,24 @@ recoverSettlement =
 settlementObservations :: AllObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm)
 settlementObservations = sameTreeObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm) recoverSettlement
 
--- | Apply a logical identity lambda to a canonical Nat argument.
+-- | The logical arrow over the test Nat declaration.
+type LogicalNatArrow = TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)
+
+-- | The identity lambda at the logical Nat arrow.
+logicalNatIdentity :: Expr
+logicalNatIdentity = ELam ModeL TMultMany (TCon Zero) (EVar Zero)
+
+-- | The identity can be typed both at the top level and under another lambda.
+logicalNatIdentityType :: HasType natSig g logicalNatIdentity LogicalNatArrow
+logicalNatIdentityType = TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)
+
+-- | Apply the identity lambda to a canonical Nat argument.
 logicalNatApplication :: Nat -> Expr
 logicalNatApplication n = EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) (natValue Zero n)
 
 -- | The kernel types the application in the empty context for every numeral.
 logicalNatApplicationType :: foreach (n :: Nat) -> HasType natSig [] (logicalNatApplication n) (TCon Zero)
-logicalNatApplicationType n =
-    TyApp (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)) (natValueHasType n LHere)
+logicalNatApplicationType n = TyApp logicalNatIdentityType (natValueHasType n LHere)
 
 -- | The reflected argument has Nat as its index kind.
 closedNatValueKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (natValue Zero n)) (KTy (TCon Zero))
@@ -158,6 +174,57 @@ logicalNatApplicationObservations n = case eraseReflect (natValue Zero n) of
                 (Succ n)
                 (eraseE (natValue Zero n))
                 (natValueTree Zero n)
-                (StarStep (PNBeta PNVar (parNomRefl (eraseE (natValue Zero n)))) StarRefl)
+                (identityBeta (eraseE (natValue Zero n)))
                 StarRefl
             )
+
+-- | An application of the erased identity reduces to its argument.
+identityBeta :: foreach (a :: U) -> ParNomStar natSig (UApp (eraseE logicalNatIdentity) a) a
+identityBeta a = StarStep (PNBeta PNVar (parNomRefl a)) StarRefl
+
+-- | A second lambda forwards its argument to the closed identity.
+forwardedNatIdentity :: Expr
+forwardedNatIdentity = ELam ModeL TMultMany (TCon Zero) (EApp logicalNatIdentity (EVar Zero))
+
+-- | The forwarding lambda has the same closed logical arrow type.
+forwardedNatIdentityType :: HasType natSig [] forwardedNatIdentity LogicalNatArrow
+forwardedNatIdentityType =
+    TyLam KMultMany (KCon LHere) (TyApp logicalNatIdentityType (TyVar EHere)) (fTyTCon Zero)
+
+-- | Each application preserves the settlement of its own argument.
+relatedNatIdentities :: NatRelatedApplications natSig Zero logicalNatIdentity forwardedNatIdentity
+relatedNatIdentities a b _ _ (NatSettlement n left right) =
+    NatSettlement
+        n
+        (starTrans (identityBeta (eraseE a)) left)
+        ( StarStep
+            (PNBeta (PNApp (PNLam PNVar) PNVar) (parNomRefl (eraseE b)))
+            (starTrans (identityBeta (eraseE b)) right)
+        )
+
+-- | The bridge gives every canonical input the same observations on both sides.
+natIdentityObservations :: NatArrowObservations natSig Zero (eraseE logicalNatIdentity) (eraseE forwardedNatIdentity)
+natIdentityObservations = natArrowObservations natSig Zero logicalNatIdentity forwardedNatIdentity LHere relatedNatIdentities
+
+-- | A logical lambda that returns zero for every argument.
+constantNatZero :: Expr
+constantNatZero = ELam ModeL TMultMany (TCon Zero) natZero
+
+-- | The constant lambda has the same type as the identities.
+constantNatZeroType :: HasType natSig [] constantNatZero LogicalNatArrow
+constantNatZeroType =
+    TyLam KMultMany (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero)
+
+-- | Identity and constant zero disagree at input one and depth one.
+identityConstantNatApart :: NatArrowObservations natSig Zero (eraseE logicalNatIdentity) (eraseE constantNatZero) -> Void
+identityConstantNatApart observations =
+    case observations (Succ Zero) (Succ Zero) of
+        ObserveSucc forward _ ->
+            case forward (Succ Zero) (Succ Zero) [eraseE natZero] (identityBeta (eraseE (natValue Zero (Succ Zero)))) of
+                MatchConstructor fields right _ ->
+                    case confluenceNom
+                        natSig
+                        (UApp (eraseE constantNatZero) (eraseE (natValue Zero (Succ Zero))))
+                        (StarStep (PNBeta (parNomRefl (eraseE natZero)) (parNomRefl (eraseE (natValue Zero (Succ Zero))))) StarRefl)
+                        right of
+                        MkJoin fromZero fromSucc -> case conJoinNom [] fields (MkJoin fromZero fromSucc) of {}
