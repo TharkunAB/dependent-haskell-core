@@ -13,18 +13,22 @@ module FunExtObservation (
     closedBetaReduct,
     recoverSettlement,
     settlementObservations,
+    closedNatValueKind,
+    logicalNatApplicationKind,
+    logicalNatApplicationObservations,
 ) where
 
-import DHCore.Dep.Erase (eraseE (..))
+import DHCore.Dep.Erase (eraseE (..), eraseReflect, eraseTy (..))
 import DHCore.Dep.Fresh (fTyTCon)
+import DHCore.Dep.FunExt.Nat (natValue (..), natValueHasKind, natValueHasType, natValueTree)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
-import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree (..), SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
+import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), fromConNom, parNomRefl)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
-import DHCore.Dep.Syntax (Expr (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), SlotTag (..), TermMode (..), Ty (..), reflect (..))
 import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..))
-import Data.List.Dependent.All (All (..), All2 (..))
+import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
 import Data.Type.Equality ((:~:) (Refl))
@@ -40,7 +44,7 @@ natDeclaration = Refl
 
 -- | Zero in kernel syntax.
 natZero :: Expr
-natZero = ECon Zero Zero [] [] [] [] []
+natZero = natValue Zero Zero
 
 -- | Successor in kernel syntax.
 natSucc :: Expr -> Expr
@@ -88,12 +92,7 @@ betaObservation = betaObservations (Succ (Succ Zero))
 
 -- | One successor is a constructor tree of depth two.
 oneTree :: ConstructorTree (Succ (Succ Zero)) (eraseE (natSucc natZero))
-oneTree =
-    TreeCon
-        (Succ Zero)
-        (Succ Zero)
-        [eraseE natZero]
-        (AllCons (TreeCon (Succ Zero) Zero [] AllNil) AllNil)
+oneTree = natValueTree Zero (Succ Zero)
 
 -- | Depth-two agreement recovers the exact tree from a term with a redex.
 recoverBetaTree :: ParNomStar natSig (eraseE betaTerm) (eraseE (natSucc natZero))
@@ -105,7 +104,7 @@ typeNatSucc e = TyCon (lookupAlgInd LHere) (LThere LHere) KArgsNil (SlotsField e
 
 -- | Type zero in the empty context.
 typeNatZero :: HasType natSig [] natZero (TCon Zero)
-typeNatZero = TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil
+typeNatZero = natValueHasType Zero LHere
 
 -- | The term with the beta redex is a closed Nat term.
 closedBetaTerm :: HasType natSig [] betaTerm (TCon Zero)
@@ -113,7 +112,7 @@ closedBetaTerm = typeNatSucc (TyApp (TyLam KMultMany (KCon LHere) (TyVar EHere) 
 
 -- | Its reduct is a closed term of the same type.
 closedBetaReduct :: HasType natSig [] (natSucc natZero) (TCon Zero)
-closedBetaReduct = typeNatSucc typeNatZero
+closedBetaReduct = natValueHasType (Succ Zero) LHere
 
 -- | Transfer settlement from the constructor tree to the term with a redex.
 recoverSettlement :: SameTree natSig (eraseE (natSucc natZero)) (eraseE betaTerm)
@@ -127,3 +126,38 @@ recoverSettlement =
 -- | The recovered common tree gives agreement at every finite depth.
 settlementObservations :: AllObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm)
 settlementObservations = sameTreeObservations natSig (eraseE (natSucc natZero)) (eraseE betaTerm) recoverSettlement
+
+-- | Apply a logical identity lambda to a canonical Nat argument.
+logicalNatApplication :: Nat -> Expr
+logicalNatApplication n = EApp (ELam ModeL TMultMany (TCon Zero) (EVar Zero)) (natValue Zero n)
+
+-- | The kernel types the application in the empty context for every numeral.
+logicalNatApplicationType :: foreach (n :: Nat) -> HasType natSig [] (logicalNatApplication n) (TCon Zero)
+logicalNatApplicationType n =
+    TyApp (TyLam KMultMany (KCon LHere) (TyVar EHere) (fTyTCon Zero)) (natValueHasType n LHere)
+
+-- | The reflected argument has Nat as its index kind.
+closedNatValueKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (natValue Zero n)) (KTy (TCon Zero))
+closedNatValueKind n = natValueHasKind n LHere
+
+-- | The reflected application has the same index kind as its argument.
+logicalNatApplicationKind :: foreach (n :: Nat) -> HasKind natSig [] (reflect (logicalNatApplication n)) (KTy (TCon Zero))
+logicalNatApplicationKind n = KTm (logicalNatApplicationType n) Refl
+
+-- | After reflection, the application and its numeral agree at every depth.
+logicalNatApplicationObservations ::
+    foreach (n :: Nat) ->
+    AllObservations natSig (eraseTy (reflect (logicalNatApplication n))) (eraseTy (reflect (natValue Zero n)))
+logicalNatApplicationObservations n = case eraseReflect (natValue Zero n) of
+    Refl ->
+        sameTreeObservations
+            natSig
+            (eraseE (logicalNatApplication n))
+            (eraseE (natValue Zero n))
+            ( SameTree
+                (Succ n)
+                (eraseE (natValue Zero n))
+                (natValueTree Zero n)
+                (StarStep (PNBeta PNVar (parNomRefl (eraseE (natValue Zero n)))) StarRefl)
+                StarRefl
+            )
