@@ -93,6 +93,8 @@ module DHCore.Dep.Par (
     FromConNom (..),
     fromConNom (..),
     starArgsNomTarget (..),
+    starArgsNomToPars (..),
+    parsNomStarCon (..),
     ConJoinNom (..),
     conJoinNom (..),
     TyAppJoinNom (..),
