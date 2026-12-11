@@ -2192,9 +2192,17 @@ check_iota_emit() {
     echo "FAIL emit-iota.sh certBadApp must have assumed=0"
     exit 1
   }
-  expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
+  expect_ohs_reject "$build_dir/iota-emit/int-add-reject.log" 'combinator lowering does not support target-width RIntAdd' \
     env DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
-    --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
+    --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/int-add-reject.iota"
+  expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'bundled closure contains 1 assumed binding' \
+    env DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+    --hs "$ROOT/importer/examples/OpaqueDependency.hs" --hi-dir "$build_dir/iota-emit/hi-assumed" \
+    --entry caller -o "$build_dir/iota-emit/assumed-reject.iota"
+  if [[ -e "$build_dir/iota-emit/int-add-reject.iota" || -e "$build_dir/iota-emit/assumed-reject.iota" ]]; then
+    echo "FAIL emit-iota.sh wrote output for a rejected entry"
+    exit 1
+  fi
   echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
 }
 
