@@ -324,6 +324,7 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
             alts' <- mapM (go env) alts
             pure (LApp (foldl' LApp scrut' alts') (LComb CI))
         RLit l -> pure (lowerPrimLit l)
+        RIntAdd{} -> failGen "combinator lowering does not support target-width RIntAdd"
         RCaseLit scrut keys arms def -> do
             scrut' <- go env scrut
             x <- freshVar

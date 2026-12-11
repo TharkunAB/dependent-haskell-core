@@ -333,18 +333,19 @@ hasUnsupportedLit = \case
     RFix b -> hasUnsupportedLit b
     RCaseLit{} -> True
     RLit{} -> True
+    RIntAdd{} -> True
     RAbsurd -> False
 
 -- | Lower a literal-free 'RTerm' to unoptimized Tromp BLC via the verified kernel pipeline.
 rtermToBLC :: Sig -> RTerm -> Either String BLCTerm
 rtermToBLC sig rt
-    | hasUnsupportedLit rt = Left "BLC requires the literal-free pure RTerm fragment (found RLit/RCaseLit/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
     | otherwise = fromKernelLTerm (KBLC.elimYLam (KLam.rtermToLam sig rt))
 
 -- | Lower a literal-free 'RTerm' to optimized Tromp BLC (verified 'optLamIter' + 'hoistDup').
 rtermToBLCOpt :: Sig -> RTerm -> Either String BLCTerm
 rtermToBLCOpt sig rt
-    | hasUnsupportedLit rt = Left "BLC-opt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC-opt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
     | otherwise =
         let base = KBLC.elimYLam (KLam.rtermToLam sig rt)
             n4 = Succ (Succ (Succ (Succ Zero)))
@@ -1405,7 +1406,7 @@ mineHoistPlan = snd . mineAt 0
 -- | Run kernel-verified BLC superoptimization ('KSup.verifySuperoptBLCWithPlan') on a host 'RTerm' via 'mineHoistPlan'.
 superoptHostRTerm :: Sig -> RTerm -> Either String (BLCTerm, Int)
 superoptHostRTerm sig rt
-    | hasUnsupportedLit rt = Left "BLC superopt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC superopt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
     | otherwise =
         let lowered = KLam.rtermToLam sig rt
             np = KBLCProof.rtermToLamNoProbe sig rt
