@@ -11,6 +11,8 @@ module DHCore.Dep.Logical.DeclaredPremises (
     Nullary,
     ReturnsNullary (..),
     Actual (..),
+    actualExpr,
+    actualTyping,
     Body (..),
     EnumArms (..),
     Certificate,

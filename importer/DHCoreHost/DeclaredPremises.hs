@@ -13,9 +13,11 @@ import DHCore.Dep.Logical.DeclaredPremises
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (MkCon), Decl (MkDecl), Found (Found), Is (Is), LookupAlg (LookupAlg), Sig, lookupAlgInd, lookupAt, lookupVal)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Entry (ETerm), HasType (TyCase), KArgs (KArgsNil))
+import DHCoreHost.DeclaredBinaryPremises (isBinaryArrow, rederiveBinary)
 import DHCoreHost.Link (LinkedModule (..), LinkedOhs (..), bindingSlotWidth)
 import DHCoreHost.OHS (OhsBinding (..), OhsStatus (..))
 import qualified Data.IntMap.Strict as IntMap
+import Data.Maybe (fromMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
@@ -48,10 +50,10 @@ data UnaryCertificate sig where
         Certificate sig p tm a b f ->
         UnaryCertificate sig
 
--- | Report independently checked unary premises on each linked row.
+-- | Report independently checked first-order premises on each linked row.
 rederivePremises :: LinkedOhs -> Either String (List String)
 rederivePremises linked = case wfSig sig of
-    Nothing -> Left "unary premises: invalid linked signature"
+    Nothing -> Left "declared premises: invalid linked signature"
     Just ws -> Right (deriveRows sig (checkedRolesOf sig ws) 0 IntMap.empty rows)
   where
     sig = loSig linked
@@ -73,15 +75,26 @@ deriveRows sig roles level prior ((modName, row) : rest) =
                 | status == OhsVerified || status == OhsTransparent ->
                     deriveUnary sig roles resolve ty body
             _ -> Nothing
-     in case attempt of
-            Just proof@(UnaryCertificate policy mode _ _ _ _) ->
-                let result = case policy of
-                        DeclaredPremises -> case mode of
-                            ModeP -> "proved with programmatic input"
-                            ModeL -> "proved with logical input"
-                        AllFinitePremises -> "proved for finite input"
-                 in (name ++ result) : deriveRows sig roles next (IntMap.insert level proof prior) rest
-            Nothing -> (name ++ "unsupported") : deriveRows sig roles next prior rest
+        binaryReport ty =
+            let result = case ohbBody row of
+                    Just body
+                        | status == OhsVerified || status == OhsTransparent ->
+                            fromMaybe "unsupported" (rederiveBinary sig roles ty body)
+                    _ -> "unsupported"
+             in "BINARY " ++ modName ++ "." ++ ohbName row ++ ": " ++ result
+     in case ohbType row of
+            Just ty
+                | isBinaryArrow ty ->
+                    binaryReport ty : deriveRows sig roles next prior rest
+            _ -> case attempt of
+                Just proof@(UnaryCertificate policy mode _ _ _ _) ->
+                    let result = case policy of
+                            DeclaredPremises -> case mode of
+                                ModeP -> "proved with programmatic input"
+                                ModeL -> "proved with logical input"
+                            AllFinitePremises -> "proved for finite input"
+                     in (name ++ result) : deriveRows sig roles next (IntMap.insert level proof prior) rest
+                Nothing -> (name ++ "unsupported") : deriveRows sig roles next prior rest
 
 -- | Derive from the verified row's exact arrow and body.
 deriveUnary ::
