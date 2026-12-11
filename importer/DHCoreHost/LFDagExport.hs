@@ -4069,6 +4069,7 @@ emitAltsROk _ _ _ _ _ _ _ _ _ _ = failDag "internal error: mismatched AltsROk"
 
 emitRuntimeLifted :: Sig -> [Entry] -> Ty -> RuntimeType sig g r -> DagM NodeId
 emitRuntimeLifted sig g r (LiftedResult kr) = fst <$> emitHasKind sig g r kr
+emitRuntimeLifted _ _ _ (SoloResult _) = failDag "unsupported RuntimeType SoloResult in LF fragment"
 emitRuntimeLifted _ _ _ PrimitiveResult = failDag "unsupported RuntimeType PrimitiveResult in LF fragment"
 
 emitHasType :: Sig -> [Entry] -> Expr -> HasType sig g e a -> DagM (NodeId, Ty)
