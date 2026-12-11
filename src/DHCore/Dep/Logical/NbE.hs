@@ -3403,7 +3403,7 @@ logicalRegularity0 sig g (ELet _ a _ body) _ (LTyLet _ ka _ db fr _) =
 logicalRegularity0 _ _ _ _ (LTyAbsurd _ _ kr) = LLiftedResult kr
 logicalRegularity0 _ _ _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
 logicalRegularity0 _ _ _ _ (LTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _) = LLiftedResult kF
-logicalRegularity0 _ _ _ _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _ _) = LLiftedResult kF
+logicalRegularity0 _ _ _ _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ kF _ _ _) = LLiftedResult kF
 
 -- | Convert a Level-0 'LogicalRuntimeType' into 'ValidU'.
 logicalRuntimeToValidU ::

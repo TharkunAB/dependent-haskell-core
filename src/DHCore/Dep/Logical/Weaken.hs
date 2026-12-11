@@ -44,7 +44,10 @@ module DHCore.Dep.Logical.Weaken (
     logicalAltsROkWk (..),
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (
+    LE (..),
+    plusAssoc,
+ )
 import DHCore.Dep.AlmostDevoid (devoidKShift, devoidShift)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
@@ -52,14 +55,10 @@ import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy, letIndexShift)
 import DHCore.Dep.Lemmas
-import DHCore.Arith (plusAssoc)
 import DHCore.Dep.Logical.FixDataAct (actDataFix, actStructuralAlts (..))
 import DHCore.Dep.Logical.FixDataShape (actFixAltsShapeAt, fixAltScope)
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), dataFix (..), ihContext (..), positionCount (..))
 import DHCore.Dep.Logical.FixDataTransport (actWeakLamBs, branchCutoffTransport, ihInsert)
-import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
-import DHCore.Dep.Logical.FixNatRTransport (shiftNatFixR, shiftRetIhTy)
-import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixR (..), retZeroCtx (..), retSuccCtx (..))
 import DHCore.Dep.Logical.FixNat (
     arrsTy (..),
     arrsTyShift,
@@ -68,11 +67,11 @@ import DHCore.Dep.Logical.FixNat (
     lamsLenPlus,
     lamsLenShift,
     lamsLenShiftCbs,
-    shiftLamBs (..),
     lamsLenSucc,
     lamsLenTelLift,
     natFixN (..),
     shiftCbs (..),
+    shiftLamBs (..),
     shiftNatFixN,
     shiftTyNComm,
     telCtx (..),
@@ -80,9 +79,12 @@ import DHCore.Dep.Logical.FixNat (
     telLift (..),
     telLiftShift,
  )
+import DHCore.Dep.Logical.FixNatRTransport (shiftNatFixR, shiftRetIhTy)
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixR (..), retSuccCtx (..), retZeroCtx (..))
 import DHCore.Dep.Logical.NbE (SubList (SLNil), logicalKArgsWk (..), logicalKindWk (..), logicalRuntimeWk (..), logicalWfIdxWk (..))
-import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
+import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.Typing
+import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
 import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -269,21 +271,47 @@ logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (
                                                                         (insTerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (insTerm (TCon d) (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins))))
                                                                         ds
                                                                     )
-logicalHasTypeWk sig c g _ ins (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
-    case actDataFix (Succ Zero) c SLNil a dom tm mp [] q r alts (fixAltScope Zero alts shape) of
-        Refl -> case actTyAtConApp (Succ Zero) c SLNil d ts of
-                Refl -> LTyFixData
-                    (Is d) (Is ks) (Is (shiftTys c ts)) (Is (shiftTy c b))
-                    (Is (shiftTy c a)) (Is (shiftTy (Succ c) dom)) (Is tm) (Is (shiftTy (Succ c) mp))
-                    (Is (shiftTy (Succ (Succ c)) q)) (Is (shiftTy (Succ (Succ c)) r))
-                    (Is (actStructuralAlts (Succ Zero) (Succ c) SLNil alts))
-                    (Is tmA) (Is (shiftTy c mfA)) (Is (shiftTy c mpA))
-                    ld
-                    (tyWk sig c g (dataFix a dom tm mp [] q r alts) ins df)
-                    (logicalKindWk sig c g (TArr tmA mfA mpA (tConApp d ts) b) ins kf)
-                    (logicalKArgsWk sig c g ts ks [] ins lka)
-                    (actFixAltsShapeAt (Succ Zero) c Zero SLNil (tConApp d ts) alts shape)
-                    (weakenStructuralPremises sig c g (tConApp d ts) b alts ins branches)
+logicalHasTypeWk sig c g _ ins (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+    let bs = telLift (Succ Zero) cbs
+        width = lamsLen Zero cbs
+        base = lamsLen (Succ Zero) cbs
+        cutoff = plus base c
+        src = tConApp d ts
+        rec = arrsTy cbs b
+     in case lamsLenTelLift Zero (Succ Zero) cbs of
+            Refl -> case actDataFix (Succ Zero) c SLNil a dom tm mp bs q r alts (fixAltScope width alts shape) of
+                Refl -> case actTyAtConApp (Succ Zero) c SLNil d ts of
+                    Refl -> case actWeakLamBs (Succ c) bs of
+                        Refl -> case telLiftShift (Succ Zero) c cbs of
+                            Refl -> case arrsTyShift c cbs b of
+                                Refl -> case lamsLenShiftCbs Zero c cbs of
+                                    Refl -> case lamsLenShiftCbs (Succ Zero) c cbs of
+                                        Refl -> case lamsLenTelLift (Succ c) (Succ Zero) cbs of
+                                            Refl -> case lamsLenPlus (Succ Zero) c cbs of
+                                                Refl -> case lamsLenSucc Zero cbs of
+                                                    Refl ->
+                                                        LTyFixData
+                                                            (Is d)
+                                                            (Is ks)
+                                                            (Is (shiftTys c ts))
+                                                            (Is (shiftCbs c cbs))
+                                                            (Is (shiftTy c b))
+                                                            (Is (shiftTy c a))
+                                                            (Is (shiftTy (Succ c) dom))
+                                                            (Is tm)
+                                                            (Is (shiftTy (Succ c) mp))
+                                                            (Is (shiftTy (Succ cutoff) q))
+                                                            (Is (shiftTy (Succ cutoff) r))
+                                                            (Is (actStructuralAlts (Succ Zero) cutoff SLNil alts))
+                                                            (Is tmA)
+                                                            (Is (shiftTy c mfA))
+                                                            (Is (shiftTy c mpA))
+                                                            ld
+                                                            (tyWk sig c g (dataFix a dom tm mp bs q r alts) ins df)
+                                                            (logicalKindWk sig c g (TArr tmA mfA mpA src rec) ins kf)
+                                                            (logicalKArgsWk sig c g ts ks [] ins lka)
+                                                            (actFixAltsShapeAt (Succ Zero) c width SLNil src alts shape)
+                                                            (weakenStructuralPremises sig c base (telCtx bs (ETerm src : g)) rec b alts (telIns bs (insTerm src ins)) branches)
 logicalHasTypeWk sig c g _ ins (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
     case shiftNatFixR c d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s of
         Refl -> case telLiftShift Zero (Succ c) cbs of
@@ -440,33 +468,32 @@ weakenStructuralFields sig c g (MkLamB _ _ a : bs) ins (FieldKindsCons k rest) =
 
 -- | Weaken each branch below the scrutinee, fields and hypotheses.
 weakenStructuralPremises ::
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
-    Insert c en g g' ->
-    DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts ->
-    DataPremises (FieldKinds sig) (LogicalBranch sig) (shiftTy c dom) (shiftTy c b) g' (actStructuralAlts (Succ Zero) (Succ c) SLNil alts)
-weakenStructuralPremises _ _ _ _ _ [] _ PremisesEnd = PremisesEnd
-weakenStructuralPremises sig c g dom b (MkDataFixAlt bs ps e : as) ins (PremiseCons kinds (LogicalBranch de) rest) =
-    let depth = lamsLen (Succ Zero) bs
+    foreach (sig :: Sig) (c :: Nat) (base :: Nat) (g :: List Entry) (rec :: Ty) (result :: Ty) (alts :: List DataFixAlt) ->
+    Insert (plus base c) en g g' ->
+    DataPremises (FieldKinds sig) (LogicalBranch sig) base rec result g alts ->
+    DataPremises (FieldKinds sig) (LogicalBranch sig) base (shiftTy c rec) (shiftTy c result) g' (actStructuralAlts (Succ Zero) (plus base c) SLNil alts)
+weakenStructuralPremises _ _ _ _ _ _ [] _ PremisesEnd = PremisesEnd
+weakenStructuralPremises sig c base g rec result (MkDataFixAlt bs ps e : as) ins (PremiseCons kinds (LogicalBranch de) rest) =
+    let depth = lamsLen base bs
         ihs = positionCount ps
         total = plus ihs depth
-        insScrut = insTerm dom ins
-     in case actWeakLamBs (Succ c) bs of
-            Refl -> case lamsLenShift (Succ Zero) (Succ c) bs of
-                Refl -> case lamsLenPlus (Succ Zero) c bs of
-                    Refl -> case branchCutoffTransport c bs ps of
-                        Refl -> case shiftTyNComm total c b of
+     in case actWeakLamBs (plus base c) bs of
+            Refl -> case lamsLenShift base (plus base c) bs of
+                Refl -> case lamsLenPlus base c bs of
+                    Refl -> case branchCutoffTransport base c bs ps of
+                        Refl -> case shiftTyNComm total c result of
                             Refl -> case plusAssoc ihs depth c of
                                 Refl ->
                                     PremiseCons
-                                        (weakenStructuralFields sig (Succ c) (ETerm dom : g) bs insScrut kinds)
+                                        (weakenStructuralFields sig (plus base c) g bs ins kinds)
                                         ( LogicalBranch
                                             ( logicalHasTypeWk
                                                 sig
                                                 (plus total c)
-                                                (ihContext depth b ihs (telCtx bs (ETerm dom : g)))
+                                                (ihContext depth rec ihs (telCtx bs g))
                                                 e
-                                                (ihInsert c depth b ihs (telIns bs insScrut))
+                                                (ihInsert c depth rec ihs (telIns bs ins))
                                                 de
                                             )
                                         )
-                                        (weakenStructuralPremises sig c g dom b as ins rest)
+                                        (weakenStructuralPremises sig c base g rec result as ins rest)

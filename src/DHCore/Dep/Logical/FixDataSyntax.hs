@@ -113,17 +113,17 @@ positionCount [] = Zero
 positionCount (_ : ps) = Succ (positionCount ps)
 
 -- | The context of the branch before the fixed-point binder is inserted.
-type BranchContext d b g bs ps = ihContext (lamsLen (Succ Zero) bs) b (positionCount ps) (telCtx bs (ETerm d : g))
+type BranchContext depth recursive g bs ps = ihContext (lamsLen depth bs) recursive (positionCount ps) (telCtx bs g)
 
 -- | The body result under the scrutinee, fields, and recursive result binders.
-type BranchResult b bs ps = shiftTyN (plus (positionCount ps) (lamsLen (Succ Zero) bs)) b
+type BranchResult depth result bs ps = shiftTyN (plus (positionCount ps) (lamsLen depth bs)) result
 
 -- | One field telescope and one body premise for every alternative.
-type DataPremises :: (List Entry -> List LamB -> Type) -> (List Entry -> Expr -> Ty -> Type) -> Ty -> Ty -> List Entry -> List DataFixAlt -> Type
-data DataPremises k h d b g alts where
-    PremisesEnd :: DataPremises k h d b g []
+type DataPremises :: (List Entry -> List LamB -> Type) -> (List Entry -> Expr -> Ty -> Type) -> Nat -> Ty -> Ty -> List Entry -> List DataFixAlt -> Type
+data DataPremises k h depth recursive result g alts where
+    PremisesEnd :: DataPremises k h depth recursive result g []
     PremiseCons ::
-        k (ETerm d : g) bs ->
-        h (BranchContext d b g bs ps) e (BranchResult b bs ps) ->
-        DataPremises k h d b g as ->
-        DataPremises k h d b g (MkDataFixAlt bs ps e : as)
+        k g bs ->
+        h (BranchContext depth recursive g bs ps) e (BranchResult depth result bs ps) ->
+        DataPremises k h depth recursive result g as ->
+        DataPremises k h depth recursive result g (MkDataFixAlt bs ps e : as)

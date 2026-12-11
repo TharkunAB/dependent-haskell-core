@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Interpret a branch premise after extending the semantic substitution.
-module DHCore.Dep.Logical.FixDataPremise (closeDataPremise, openDataPremise, openDataPremiseResult) where
+module DHCore.Dep.Logical.FixDataPremise (actEAtAppend, closeDataPremise, openDataPremise, openDataPremiseResult) where
 
 import DHCore.Arith (plusSucc, plusZero)
 import DHCore.Dep.Logical.FixDataFields (actDropTy)

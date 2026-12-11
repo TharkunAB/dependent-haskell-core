@@ -140,10 +140,19 @@ import DHCore.Dep.Hilbert.SystemTCompileSN
 import DHCore.Dep.Hilbert.SystemTCompileSyntax
 import DHCore.Dep.Logical.FixDataFields (checkFixAltsShape)
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), dataFix (..), ihContext (..), positionCount (..))
-import DHCore.Dep.Logical.FixNatSyntax (LamB (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
-import DHCore.Dep.Logical.FixShape (DataFixParts (..), dataFixParts, FixArrow (..), FixPi (..), NatFixParts (..), NatFixPartsR (..), fixArrow, fixPi, natFixParts, natFixPartsR)
 import DHCore.Dep.Logical.FixNatRIh (retIhTy)
-import DHCore.Dep.Logical.FixNatSyntax (natFixR (..), retSuccCtx (..), retZeroCtx (..))
+import DHCore.Dep.Logical.FixNatSyntax (
+    LamB (..),
+    arrsTy (..),
+    lamsLen (..),
+    natFixN (..),
+    natFixR (..),
+    retSuccCtx (..),
+    retZeroCtx (..),
+    telCtx (..),
+    telLift (..),
+ )
+import DHCore.Dep.Logical.FixShape (DataFixParts (..), FixArrow (..), FixPi (..), NatFixParts (..), NatFixPartsR (..), dataFixParts, fixArrow, fixPi, natFixParts, natFixPartsR)
 import DHCore.Dep.Logical.Positivity (
     DeclBoundTy (..),
     LogicalSig,
@@ -159,11 +168,12 @@ import DHCore.Dep.Logical.Skeleton (
     logicalKindToValidU,
     skel0 (..),
  )
-import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
 import DHCore.Dep.Logical.Typing (
+    FieldKinds (..),
     Level (..),
     LogicalAltsOk (..),
     LogicalAltsROk (..),
+    LogicalBranch (..),
     LogicalHasType (..),
     LogicalKArgs (..),
     LogicalKind (..),
@@ -3722,24 +3732,25 @@ recognizeFixData ::
     HasKind sig g ty KType ->
     HasType sig g e ty ->
     Maybe (LogicalHasType sig g L0 e ty)
-recognizeFixData sig cr g e ty@(S.TArr tmA mfA mpA domain b) kf df =
-    case dataFixParts sig e of
-        Just (MkDataFixParts a dom tm mp [] q r alts) ->
-            case eqE (dataFix a dom tm mp [] q r alts) e of
-                Nothing -> Nothing
-                Just Refl -> case reveal (tConSpine domain) of
-                    Reveal (IsConSpine d ts) sp -> case tConSpineSound domain sp of
-                        Refl -> case lookupAt sig d of
-                            Just (Found (MkDecl ks cs) ld) -> do
-                                shape <- checkFixAltsShape d domain Zero cs alts
-                                lf <- recognizeLogicalKind0 sig g ty kf
-                                ka <- checkKind sig cr g domain KType
-                                let kar = kindToKArgs domain Refl (Is ks) ld ka sp
-                                lka <- recognizeLogicalKArgs0 sig g ts ks [] kar
-                                premises <- recognizeStructuralPremises sig cr g domain b alts
-                                pure (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df lf lka shape premises)
-                            _ -> Nothing
-                    _ -> Nothing
+recognizeFixData sig cr g e ty@(S.TArr _ _ _ domain _) kf df = do
+    MkDataFixParts a dom tm mp bs q r alts <- dataFixParts sig e
+    MkFixArrow tmA mfA mpA cbs b <- fixArrow bs ty
+    Refl <- eqTy ty (S.TArr tmA mfA mpA domain (arrsTy cbs b))
+    let sourceBs = telLift (Succ Zero) cbs
+    Refl <- eqE (dataFix a dom tm mp sourceBs q r alts) e
+    case reveal (tConSpine domain) of
+        Reveal (IsConSpine d ts) sp -> case tConSpineSound domain sp of
+            Refl -> case lookupAt sig d of
+                Just (Found (MkDecl ks cs) ld) -> do
+                    shape <- checkFixAltsShape d domain (lamsLen Zero cbs) cs alts
+                    lf <- recognizeLogicalKind0 sig g ty kf
+                    ka <- checkKind sig cr g domain KType
+                    let kar = kindToKArgs domain Refl (Is ks) ld ka sp
+                        ctx = telCtx sourceBs (ETerm domain : g)
+                    lka <- recognizeLogicalKArgs0 sig g ts ks [] kar
+                    premises <- recognizeStructuralPremises sig cr ctx (lamsLen (Succ Zero) cbs) (arrsTy cbs b) b alts
+                    pure (LTyFixData (Is d) (Is ks) (Is ts) (Is cbs) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df lf lka shape premises)
+                _ -> Nothing
         _ -> Nothing
 recognizeFixData _ _ _ _ _ _ _ = Nothing
 
@@ -3760,22 +3771,22 @@ recognizeStructuralFields sig cr g (MkLamB _ _ a : bs) = do
 recognizeStructuralPremises ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
-    Maybe (DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts)
-recognizeStructuralPremises _ _ _ _ _ [] = Just PremisesEnd
-recognizeStructuralPremises sig cr g dom b (MkDataFixAlt bs ps e : as) = do
-    fields <- recognizeStructuralFields sig cr (ETerm dom : g) bs
-    let depth = lamsLen (Succ Zero) bs
+    foreach (g :: List Entry) (base :: Nat) (recursive :: Ty) (result :: Ty) (alts :: List DataFixAlt) ->
+    Maybe (DataPremises (FieldKinds sig) (LogicalBranch sig) base recursive result g alts)
+recognizeStructuralPremises _ _ _ _ _ _ [] = Just PremisesEnd
+recognizeStructuralPremises sig cr g base recursive result (MkDataFixAlt bs ps e : as) = do
+    fields <- recognizeStructuralFields sig cr g bs
+    let depth = lamsLen base bs
         ihs = positionCount ps
-        ctx = ihContext depth b ihs (telCtx bs (ETerm dom : g))
-        expected = S.shiftTyN (plus ihs depth) b
+        ctx = ihContext depth recursive ihs (telCtx bs g)
+        expected = S.shiftTyN (plus ihs depth) result
     cko <- ctxKindOk sig cr ctx
     Synth actual de <- synth sig cr ctx e
     case eqTy actual expected of
         Nothing -> Nothing
         Just Refl -> do
             le <- recognizeLogicalHasTypeWithCtx sig ctx e expected cko de
-            tailProof <- recognizeStructuralPremises sig cr g dom b as
+            tailProof <- recognizeStructuralPremises sig cr g base recursive result as
             pure (PremiseCons fields (LogicalBranch le) tailProof)
 
 -- | Recognize the retained fixed point at the head of a checked binding.

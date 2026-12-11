@@ -23,7 +23,7 @@ import DHCore.Dep.Logical.FixDataBranch (FieldIHs (..))
 import DHCore.Dep.Logical.FixDataFieldSub (FieldKinds)
 import DHCore.Dep.Logical.FixDataHypSub (CallArgs (..), callArgLen (..), ihContext (..))
 import DHCore.Dep.Logical.FixDataShape (cutoffArgLen)
-import DHCore.Dep.Logical.FixDataSteps (LamArgs (..))
+import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), appSLNil)
 import DHCore.Dep.Logical.FixDataSyntax (BranchContext, BranchResult, DataFixAlt (..), DataPremises (..), positionCount (..))
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
@@ -39,34 +39,36 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The original branch premise that corresponds to one instantiated alternative.
-type ChosenPremise :: Sig -> (List Entry -> Expr -> Ty -> Type) -> Ty -> Ty -> List Entry -> Nat -> SubList -> List LamB -> List Nat -> Expr -> Type
-data ChosenPremise sig h d b g n ambient bs ps e where
+type ChosenPremise :: Sig -> (List Entry -> Expr -> Ty -> Type) -> Nat -> Nat -> Ty -> Ty -> List Entry -> Nat -> SubList -> List LamB -> List Nat -> Expr -> Type
+data ChosenPremise sig h depth cutoff rec result g n ambient bs ps e where
     ChosenPremise ::
         Is origBs ->
         Is origE ->
-        FieldKinds sig (ETerm d : g) origBs ->
-        h (BranchContext d b g origBs ps) origE (BranchResult b origBs ps) ->
+        FieldKinds sig g origBs ->
+        h (BranchContext depth rec g origBs ps) origE (BranchResult depth result origBs ps) ->
         ChosenPremise
             sig
             h
-            d
-            b
+            depth
+            cutoff
+            rec
+            result
             g
             n
             ambient
-            (actLamBs n (Succ Zero) ambient origBs)
+            (actLamBs n cutoff ambient origBs)
             ps
-            (actEAt n (hypothesisCutoff Zero (lamsLen (Succ Zero) origBs) ps) ambient origE)
+            (actEAt n (hypothesisCutoff Zero (lamsLen cutoff origBs) ps) ambient origE)
 
 -- | Follow the instantiated constructor index to its source premise.
 selectPremise ::
-    foreach (n :: Nat) (ambient :: SubList) (alts :: List DataFixAlt) ->
-    DataPremises (FieldKinds sig) h d b g alts ->
-    Lookup (actStructuralAlts n (Succ Zero) ambient alts) j (MkDataFixAlt bs ps e) ->
-    ChosenPremise sig h d b g n ambient bs ps e
-selectPremise _ _ [] PremisesEnd at = case at of {}
-selectPremise _ _ (MkDataFixAlt bs _ e : _) (PremiseCons kinds hyp _) LHere = ChosenPremise (Is bs) (Is e) kinds hyp
-selectPremise n ambient (_ : as) (PremiseCons _ _ ps) (LThere at) = selectPremise n ambient as ps at
+    foreach (n :: Nat) (cutoff :: Nat) (ambient :: SubList) (alts :: List DataFixAlt) ->
+    DataPremises (FieldKinds sig) h depth rec result g alts ->
+    Lookup (actStructuralAlts n cutoff ambient alts) j (MkDataFixAlt bs ps e) ->
+    ChosenPremise sig h depth cutoff rec result g n ambient bs ps e
+selectPremise _ _ _ [] PremisesEnd at = case at of {}
+selectPremise _ _ _ (MkDataFixAlt bs _ e : _) (PremiseCons kinds hyp _) LHere = ChosenPremise (Is bs) (Is e) kinds hyp
+selectPremise n cutoff ambient (_ : as) (PremiseCons _ _ ps) (LThere at) = selectPremise n cutoff ambient as ps at
 
 -- | Acting on field annotations preserves the length of the field telescope.
 unactLamArgs ::
@@ -83,11 +85,6 @@ boundArgLen ::
     callArgLen es :~: positionCount ps
 boundArgLen [] [] NoBoundFields = Refl
 boundArgLen (_ : ps) (_ : es) (BoundField _ tail) = case boundArgLen ps es tail of Refl -> Refl
-
--- | Appending an empty list leaves the branch substitution alone.
-appSLNil :: foreach (pre :: SubList) -> appSL pre SLNil :~: pre
-appSLNil SLNil = Refl
-appSLNil (SLCons _ _ pre) = case appSLNil pre of Refl -> Refl
 
 -- | Keep the typings and proofs at all selected recursive inputs.
 toCallArgs :: FieldIHs sig g a p mask fs recs -> CallArgs sig g a p recs

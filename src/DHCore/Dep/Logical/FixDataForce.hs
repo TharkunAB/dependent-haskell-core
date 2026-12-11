@@ -10,6 +10,8 @@ module DHCore.Dep.Logical.FixDataForce (
     CastIH (..),
     inductTypedData,
     inductTypedDataO,
+    forceDataCon,
+    wrapOpenCon,
     sameConstructorFields,
 ) where
 

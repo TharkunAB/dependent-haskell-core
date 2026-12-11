@@ -893,6 +893,7 @@ check_dep_data_fix() {
     out=$("$build_dir/dhcore-import-dep" --no-eval --check-logical --emit-ohs "$artifact" \
       "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepStructuralFix.hs") || { echo "$out"; exit 1; }
     if ! grep -q '^OK   listLength :: .* \[logical fix\]' <<<"$out" ||
+       ! grep -q '^OK   listAppend :: .* \[logical fix\]' <<<"$out" ||
        ! grep -q '^OK   treeMirror :: .* \[logical fix\]' <<<"$out" ||
        ! grep -q '^OK   listRebuild :: ' <<<"$out" ||
        grep -q '^OK   listRebuild :: .*\[logical' <<<"$out"; then
@@ -902,7 +903,7 @@ check_dep_data_fix() {
     fi
     "$build_dir/raw-checks" --data-fix "$artifact"
   done
-  echo "PASS DepStructuralFix.hs logical list and tree recursion, and mutation controls"
+  echo "PASS DepStructuralFix.hs logical unary and curried recursion, mutation and demand controls"
 }
 
 check_dep_logical_mode() {
