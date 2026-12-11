@@ -1466,7 +1466,7 @@ check_family_witnesses() {
 }
 
 check_strict_primitive() {
-  local lvl strict wordbox packed
+  local lvl strict wordbox packed scalar
   # Primitive field order and the three wired boxes at the normal importer entry point.
   for lvl in $(ex_opts 0 1 2); do
     strict=$(run_dep_example "$ROOT/importer/examples/DepStrictPrimitive.hs" "$lvl") || { echo "$strict"; exit 1; }
@@ -1494,6 +1494,17 @@ check_strict_primitive() {
     }; then
       echo "$packed"
       echo "FAIL unpacked Int worker and demand at -O$lvl"
+      exit 1
+    fi
+    scalar=$(run_dep_example "$ROOT/importer/examples/DepScalarUnpack.hs" "$lvl") || { echo "$scalar"; exit 1; }
+    if ! {
+      grep -Eq '^OK +packPrefix :: ' <<<"$scalar" &&
+      grep -Eq '^OK +storedPrefix :: ' <<<"$scalar" &&
+      grep -Eq '^ +prefixFinite = ECon .* \[TagPrim\].*ELit \(LInt \(Nonnegative \(B1 \(B1 \(B1 BZero\)\)\)\)\)' <<<"$scalar" &&
+      grep -Eq '^ +prefixDemand = out of fuel$' <<<"$scalar"
+    }; then
+      echo "$scalar"
+      echo "FAIL unpacked scalar worker and demand at -O$lvl"
       exit 1
     fi
   done
