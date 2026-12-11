@@ -46,6 +46,7 @@ library
     Data.Combinator.Iota.Dependent
     Data.Combinator.Iota.Properties.Dependent
     Data.Combinator.Nontrivial.Dependent
+    Data.Combinator.Tag.Dependent
     Data.Lambda.Binary.Dependent
     Data.Lambda.Binary.Properties.Dependent
     Data.Lambda.Dependent

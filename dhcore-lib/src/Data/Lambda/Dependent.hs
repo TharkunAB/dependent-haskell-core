@@ -1,4 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE LogicalData #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
