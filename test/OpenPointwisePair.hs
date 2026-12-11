@@ -35,19 +35,17 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 import GHC.Tuple (Unit)
 
--- | Bool, nominal equality, SBool and Pair with separate singleton fields.
+-- | Bool, nominal equality, and Pair with the native retained Bool fields.
 fixtureSig :: Sig
 fixtureSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (MkEqn (TVar Zero) (TVar (Succ Zero)))]]
-    , MkDecl [KTy (TCon Zero)]
-        [ MkCon [SEq (MkEqn (TVar Zero) (TPro Zero Zero [] []))]
-        , MkCon [SEq (MkEqn (TVar Zero) (TPro Zero (Succ Zero) [] []))]
-        ]
     , MkDecl [KTy (TCon Zero), KTy (TCon Zero)]
         [ MkCon
-            [ SField TMultMany (TApp (TCon (Succ (Succ Zero))) (TVar (Succ Zero)))
-            , SField TMultMany (TApp (TCon (Succ (Succ Zero))) (TVar (Succ Zero)))
+            [ SField TMultMany (TCon Zero)
+            , SField TMultMany (TCon Zero)
+            , SEq (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
+            , SEq (MkEqn (TVar (Succ (Succ (Succ Zero)))) (TVar (Succ Zero)))
             ]
         ]
     ]
@@ -55,7 +53,7 @@ fixtureSig =
 -- | The signature indices of the checked equality and pair.
 nominal, pair :: Nat
 nominal = Succ Zero
-pair = Succ (Succ (Succ Zero))
+pair = Succ (Succ Zero)
 
 -- | The lookup expected by the open nominal equality theorem.
 eqDecl :: Lookup fixtureSig (Succ Zero) NominalEqualityDecl
@@ -85,14 +83,14 @@ witness =
 -- | The retained Pair cast, after weakening the payload under both slots.
 pairCasesSyntax ::
     foreach (p1 :: Expr) (l1 :: Ty) (r1 :: Ty) (p2 :: Expr) (l2 :: Ty) (r2 :: Ty) ->
-    Is (PairCases (Succ (Succ (Succ Zero))) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2)
+    Is (PairCases (Succ (Succ Zero)) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2)
 pairCasesSyntax p1 l1 r1 p2 l2 r2 =
     Is
-        ( ECase TMultMany p1 (tConApp (Succ (Succ (Succ Zero))) [r1, r2])
+        ( ECase TMultMany p1 (tConApp (Succ (Succ Zero)) [r1, r2])
             [ ECoLam r1 l1
-                ( ECase TMultMany (shiftE Zero p2) (shiftTy Zero (tConApp (Succ (Succ (Succ Zero))) [r1, r2]))
+                ( ECase TMultMany (shiftE Zero p2) (shiftTy Zero (tConApp (Succ (Succ Zero)) [r1, r2]))
                     [ ECoLam (shiftTy Zero r2) (shiftTy Zero l2)
-                        (ECastR (EVar (Succ (Succ Zero))) (RCoSub (CoCon (Succ (Succ (Succ Zero))) [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
+                        (ECastR (EVar (Succ (Succ Zero))) (RCoSub (CoCon (Succ (Succ Zero)) [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
                     ]
                 )
             ]
@@ -184,11 +182,11 @@ checkInstances ::
     IO Unit
 checkInstances rt g p1 l1 r1 p2 l2 r2 ws wd one two expect =
     let roles = checkedRolesOf fixtureSig ws
-        out = tConApp (Succ (Succ (Succ Zero))) [r1, r2]
+        out = tConApp (Succ (Succ Zero)) [r1, r2]
      in case pairCasesSyntax p1 l1 r1 p2 l2 r2 of
             Is body -> case (check fixtureSig roles g body out, check fixtureSig roles g (swapSlots body) out) of
                 (Just typed, Nothing) ->
-                    case (expect, openPairTransport fixtureSig rt g (Succ Zero) (Succ (Succ (Succ Zero))) (EVar Zero) TMultMany p1 (TCon Zero) l1 r1 TMultMany p2 (TCon Zero) l2 r2 ws wd eqDecl one two typed) of
+                    case (expect, openPairTransport fixtureSig rt g (Succ Zero) (Succ (Succ Zero)) (EVar Zero) TMultMany p1 (TCon Zero) l1 r1 TMultMany p2 (TCon Zero) l2 r2 ws wd eqDecl one two typed) of
                         (FirstNeutral, PairFirstNeutral _ (NeCase (NeCase (NeVar (EThere (EThere EHere))))) steps _) -> do
                             unless (stepsCount steps == 1) (fail "first neutral trace demands the wrong index")
                             putStrLn "PASS outer neutral: only the older retained Bool was demanded"

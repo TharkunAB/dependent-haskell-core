@@ -18,15 +18,11 @@ doubleNegation :: foreach (b %L :: Bool) -> flipB (flipB b) :~: b
 doubleNegation False = Refl
 doubleNegation True = Refl
 
-data SBool (b :: Bool) where
-  SFalse :: SBool False
-  STrue :: SBool True
-
 data Pair (b :: Bool) (c :: Bool) where
-  Pair :: SBool b -> SBool c -> Pair b c
+  Pair :: foreach (b :: Bool) -> foreach (c :: Bool) -> Pair b c
 
 example :: Pair (NotNot True) (NotNot False)
-example = Pair STrue SFalse
+example = Pair True False
 
 observeTF :: Pair True False -> (Bool, Bool)
-observeTF (Pair STrue SFalse) = (True, False)
+observeTF (Pair b c) = (b, c)

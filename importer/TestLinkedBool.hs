@@ -143,7 +143,6 @@ checkTransport index provider transport = do
     b <- declSlot linked "GHC.Internal.Types" "Bool"
     d <- declSlot linked "GHC.Internal.Data.Type.Equality" ":~:"
     p <- declSlot linked "BoolIndexed" "Pair"
-    s <- declSlot linked "BoolIndexed" "SBool"
     let false = ECon b Zero [] [] [] [] []
         true = ECon b (Succ Zero) [] [] [] [] []
         app = EApp (EApp (EApp (EVar transportSlot) true) false) (EVar payloadSlot)
@@ -157,8 +156,8 @@ checkTransport index provider transport = do
                 Evaluated value steps _ final -> do
                     unless (derivSize final > 0) (fail "missing preserved result typing")
                     case eraseE value of
-                        UCon pp Zero [UCon ss1 (Succ Zero) [_], UCon ss2 Zero [_]]
-                            | pp == Succ p && ss1 == Succ s && ss2 == Succ s -> pure ()
+                        UCon pp Zero [UCon bool1 (Succ Zero) [], UCon bool2 Zero [], _, _]
+                            | pp == Succ p && bool1 == Succ b && bool2 == Succ b -> pure ()
                         other -> fail ("unexpected transported payload: " ++ show other)
                     evidence <- either fail pure (selectedIndices sig ws b d closed typed steps)
                     unless (evidence == [Succ Zero, Zero]) $
