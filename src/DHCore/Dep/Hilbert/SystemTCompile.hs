@@ -3688,15 +3688,16 @@ the existing fixed-point recognizers in one direction. They re-synthesize the
 branch premises and do not call the closure traversal.
 -}
 
--- | Recognize the logical Nat proof in a verified closed term.
+-- | Recognize a linked Nat proof in a checked context.
 recognizeLogicalNatClosure ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (e :: Expr) (ty :: Ty) ->
-    HasType sig [] e ty ->
-    Maybe (LogicalHasType sig [] L0 e ty)
-recognizeLogicalNatClosure sig cr e ty =
-    recognizeNatClosureBody sig cr [] e ty CKONil
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeLogicalNatClosure sig cr g e ty typed = case ctxKindOk sig cr g of
+    Nothing -> Nothing
+    Just cko -> recognizeNatClosureBody sig cr g e ty cko typed
 
 -- | Traverse the checked wrappers that can enclose a structural Nat proof.
 recognizeNatClosureBody ::

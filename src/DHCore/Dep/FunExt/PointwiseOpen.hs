@@ -7,6 +7,7 @@ module DHCore.Dep.FunExt.PointwiseOpen (
     OpenPointwiseMatch (..),
     matchAtTarget,
     openPointwiseMatch,
+    retainedSub,
     closedRetainedPointwiseMatch,
 ) where
 
