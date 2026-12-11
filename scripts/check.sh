@@ -1501,7 +1501,12 @@ check_strict_primitive() {
       grep -Eq '^OK +packPrefix :: ' <<<"$scalar" &&
       grep -Eq '^OK +storedPrefix :: ' <<<"$scalar" &&
       grep -Eq '^ +prefixFinite = ECon .* \[TagPrim\].*ELit \(LInt \(Nonnegative \(B1 \(B1 \(B1 BZero\)\)\)\)\)' <<<"$scalar" &&
-      grep -Eq '^ +prefixDemand = out of fuel$' <<<"$scalar"
+      grep -Eq '^ +prefixDemand = out of fuel$' <<<"$scalar" &&
+      grep -Eq '^OK +packPair :: ' <<<"$scalar" &&
+      grep -Eq '^OK +storedWord :: ' <<<"$scalar" &&
+      grep -Eq '^ +pairFinite = ECon .* \[TagPrim\].*ELit \(LWord BZero\)' <<<"$scalar" &&
+      grep -Eq '^ +pairDemandInt = out of fuel$' <<<"$scalar" &&
+      grep -Eq '^ +pairDemandWord = out of fuel$' <<<"$scalar"
     }; then
       echo "$scalar"
       echo "FAIL unpacked scalar worker and demand at -O$lvl"

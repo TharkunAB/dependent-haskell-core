@@ -60,7 +60,7 @@ import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
@@ -5173,13 +5173,19 @@ An ordinary Core case binds the worker fields. Use a worker telescope
 only when each changed source field has one observed primitive operand.
 A boxed Int can unpack directly. A scalar newtype over Int must first
 cast with its own representational axiom, in the source-to-Int direction.
+The Int and Word pair unpacks each field in the wrapper's case order.
 
 Keep the source telescope for promoted constructor syntax. The
 worker layout supplies no nominal equality at the original index.
 -}
 
 -- | The boxed input to a supported primitive wrapper case.
-data ScalarBox = BoxedInt | NewtypeInt !TyCon
+data ScalarBox = BoxedInt | NewtypeInt !TyCon | BoxedWord
+
+-- | The constructor and primitive sort of a checked scalar field.
+scalarBoxInfo :: ScalarBox -> (DataCon, TyCon, PrimTy, LitNumType)
+scalarBoxInfo BoxedWord = (wordDataCon, wordPrimTyCon, PWord, LitNumWord)
+scalarBoxInfo _ = (intDataCon, intPrimTyCon, PInt, LitNumInt)
 
 -- | The unpacked fields whose source types are lifted at this kind mask.
 unpackedLiftedFields :: [Maybe R.Type] -> DataCon -> [Int]
@@ -5210,7 +5216,7 @@ intUnpackNewtype _ _ = Nothing
 checkedScalarLayout :: [Maybe R.Type] -> DataCon -> M [(Int, ScalarBox)]
 checkedScalarLayout mask dc = case unpackedLiftedFields mask dc of
     [] -> pure []
-    [pos]
+    positions
         | isVanillaDataCon dc
         , not (retainedTele dc)
         , dataConUserTyVars dc == dataConUnivTyVars dc
@@ -5220,24 +5226,32 @@ checkedScalarLayout mask dc = case unpackedLiftedFields mask dc of
         , length original == length worker
         , length bangs == length original
         , dataConRepFieldCounts dc == replicate (length original) 1
-        , Just fields <- sequence (zipWith3 (fieldMatches pos) [0 ..] (zip original bangs) worker) ->
-            pure [entry | Just entry <- fields]
+        , Just fields <- sequence (zipWith3 (fieldMatches positions) [0 ..] (zip original bangs) worker)
+        , let layout = [entry | Just entry <- fields]
+        , supported layout ->
+            pure layout
     _ -> failM ("unsupported unpacked lifted constructor layout: " ++ pp dc)
   where
     original = dataConOrigArgTys dc
     worker = dataConRepArgTys dc
     bangs = dataConImplBangs dc
-    fieldMatches pos i (source, bang) rep = do
+    supported [(_, BoxedInt)] = True
+    supported [(_, NewtypeInt _)] = True
+    supported [(0, BoxedInt), (1, BoxedWord)] = length original == 2
+    supported _ = False
+    fieldMatches positions i (source, bang) rep = do
         guard (R.scaledMult source `eqType` R.scaledMult rep)
         let src = R.scaledThing source
             dst = R.scaledThing rep
-        if i == pos
+        if i `elem` positions
             then do
-                guard (dst `eqType` R.TyConApp intPrimTyCon [])
                 box <- case bang of
                     HsUnpack Nothing | src `eqType` intTy -> Just BoxedInt
+                    HsUnpack Nothing | src `eqType` wordTy -> Just BoxedWord
                     HsUnpack (Just co) -> NewtypeInt <$> intUnpackNewtype src co
                     _ -> Nothing
+                let (_, primitive, _, _) = scalarBoxInfo box
+                guard (dst `eqType` R.TyConApp primitive [])
                 pure (Just (i, box))
             else do
                 guard (isLiftedTypeKind (typeKind src) && src `eqType` dst)
@@ -5253,7 +5267,7 @@ checkCachedWorkerLayout tc mask decl = do
             _ -> []
         mismatch = failM ("upstream .ohs constructor worker layout disagrees with live GHC: " ++ pp tc)
         slotMatches layout (i, slot) = case (lookup i layout, slot) of
-            (Just _, SPrimField PInt) -> True
+            (Just box, SPrimField p) -> let (_, _, expected, _) = scalarBoxInfo box in p == expected
             (Nothing, SField _ _) -> True
             _ -> False
         boxedAsPrim dc field slot = case slot of
@@ -8647,16 +8661,18 @@ checkUnpackedWorkerArgs env dc layout tyArgs args = do
     let rep = dataConRepArgTys dc
         subst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs
         fits a field = exprType a `eqType` TySubst.substTy subst (R.scaledThing field)
-    when inType $ failM ("unpacked Int worker is only supported in ordinary Core: " ++ pp dc)
+    when inType $ failM ("scalar worker is only supported in ordinary Core: " ++ pp dc)
     unless (length args == length rep && and (zipWith fits args rep)) $
-        failM ("unpacked Int worker arguments disagree with the representation: " ++ pp dc)
-    forM_ layout $ \(pos, _) -> case args !! pos of
-        Core.Lit (LitNumber LitNumInt _) -> pure ()
-        Core.Var v | Just (_, BPrimVar _) <- bndOf v env -> pure ()
-        _ -> failM ("unpacked Int worker requires an observed Int# argument: " ++ pp dc)
+        failM ("scalar worker arguments disagree with the representation: " ++ pp dc)
+    forM_ layout $ \(pos, scalar) -> do
+        let (_, primitive, _, litType) = scalarBoxInfo scalar
+        case args !! pos of
+            Core.Lit (LitNumber actual _) | actual == litType -> pure ()
+            Core.Var v | Just (_, BPrimVar bound) <- bndOf v env, idType v `eqType` idType bound -> pure ()
+            _ -> failM ("scalar worker requires an observed " ++ pp primitive ++ " argument: " ++ pp dc)
 
 {- | Expose the strict lifted worker demands that GHC inserts at STG.
-The primitive argument is already observed. The payload stays lazy.
+The primitive arguments are already observed. Lazy fields stay lazy.
 Bind each lifted operand once so the case and the constructor share it.
 -}
 forceUnpackedWorkerFields :: [Bnd] -> DataCon -> Int -> [Ty] -> [Slot] -> [Core.CoreExpr] -> [Expr] -> M Expr
@@ -8669,7 +8685,7 @@ forceUnpackedWorkerFields env dc d params slots args fields = do
             , isLiftedTypeKind (typeKind (exprType arg))
             ]
     unless (length marks == length args && length fields == length args) $
-        failM ("unpacked Int worker strict fields disagree with its arity: " ++ pp dc)
+        failM ("scalar worker strict fields disagree with its arity: " ++ pp dc)
     forceFields env params fields forced
   where
     forceFields _ ts es [] =
@@ -8943,19 +8959,21 @@ scalarWrapperMatches dc layout typeBinders valueBinders body =
         guard (length fields == length valueArgs && and (zipWith sameVar fields valueArgs))
     go ((pos, scalar) : more) scope fields rhs = do
         (before, box : after) <- pure (splitAt pos fields)
-        (boxed, scrutinee, rest) <- case scalar of
-            BoxedInt -> pure (box, [], rhs)
+        (boxed, aliases, rest) <- case scalar of
             NewtypeInt tc -> do
                 Core.Let (Core.NonRec alias (Core.Cast var co)) inside <- pure rhs
                 guard (sameVar box var && intUnpackNewtype (idType box) co == Just tc)
                 guard (Var.isNonCoVarId alias)
                 pure (alias, [alias], inside)
+            _ -> pure (box, [], rhs)
         Core.Case var whole _ [Core.Alt (Core.DataAlt ctor) [raw] next] <- pure rest
-        guard (sameVar boxed var && ctor == intDataCon)
-        guard (Var.isNonCoVarId whole && idType boxed `eqType` intTy && idType whole `eqType` intTy)
-        guard (Var.isNonCoVarId raw && idType raw `eqType` R.TyConApp intPrimTyCon [])
+        let (expected, primitive, _, _) = scalarBoxInfo scalar
+            boxedTy = R.TyConApp (dataConTyCon expected) []
+        guard (sameVar boxed var && ctor == expected)
+        guard (Var.isNonCoVarId whole && idType boxed `eqType` boxedTy && idType whole `eqType` boxedTy)
+        guard (Var.isNonCoVarId raw && idType raw `eqType` R.TyConApp primitive [])
         -- GHC may reuse the scrutinee Id as the case binder.
-        let newBinders = raw : if whole == boxed then scrutinee else whole : scrutinee
+        let newBinders = raw : if whole == boxed then aliases else whole : aliases
         guard (length newBinders == length (nub newBinders) && all (`notElem` scope) newBinders)
         go more (newBinders ++ scope) (before ++ raw : after) next
     sameTypeArg tv (Core.Type t) = t `eqType` R.TyVarTy tv
@@ -9101,7 +9119,7 @@ checkUnpackedWorkerAlts :: TyCon -> [Maybe R.Type] -> [R.Type] -> [Core.CoreAlt]
 checkUnpackedWorkerAlts tc mask tyArgs alts = do
     let tags = [con | Core.Alt con _ _ <- alts]
     unless (length tags == length (nub tags)) $
-        failM ("duplicate constructor alternative for unpacked Int worker type: " ++ pp tc)
+        failM ("duplicate constructor alternative for scalar worker type: " ++ pp tc)
     forM_ alts $ \case
         Core.Alt Core.DEFAULT [] _ -> pure ()
         Core.Alt (Core.DataAlt dc) binders _
@@ -9114,8 +9132,8 @@ checkUnpackedWorkerAlts tc mask tyArgs alts = do
                             Var.isNonCoVarId v
                                 && idType v `eqType` TySubst.substTy prep (R.scaledThing field)
                     unless (length binders == length rep && and (zipWith valid binders rep)) $
-                        failM ("unpacked Int worker alternative disagrees with its representation: " ++ pp dc)
-        _ -> failM ("invalid constructor alternative for unpacked Int worker type: " ++ pp tc)
+                        failM ("scalar worker alternative disagrees with its representation: " ++ pp dc)
+        _ -> failM ("invalid constructor alternative for scalar worker type: " ++ pp tc)
 
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
