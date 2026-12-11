@@ -155,6 +155,7 @@ module DHCore.Dep.Logical.NbE (
     fieldStepsHere (..),
     fieldStepsDropCast (..),
     toInterpPos (..),
+    fromInterpPos,
     red0Norm (..),
     red1Norm (..),
     red1Expand (..),
