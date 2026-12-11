@@ -7,6 +7,9 @@ module DHCore.Dep.Logical.ValidateBits (
     BitResult (..),
     BitsValidation (..),
     bit (..),
+    nil (..),
+    cons (..),
+    liftCase,
     validateBits (..),
     rebuiltBit,
     rebuiltBits,
@@ -15,6 +18,9 @@ module DHCore.Dep.Logical.ValidateBits (
     bottomTailNoValue,
     cancelTwo,
     cancelThree,
+    weaken (..),
+    cancelWeakening,
+    afterPrefix,
 ) where
 
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftSubstRTerm, substShiftRTerm)
@@ -146,6 +152,20 @@ cancelThree ::
 cancelThree arg term = case shiftSubstRTerm Zero (Succ Zero) LEZero (shiftRTerm Zero arg) (shiftRTerm Zero (shiftRTerm Zero term)) of
     Refl -> case cancelTwo arg term of Refl -> Refl
 
+-- | Shift across several newly introduced runtime binders.
+weaken :: Nat -> RTerm -> RTerm
+weaken Zero e = e
+weaken (Succ n) e = shiftRTerm Zero (weaken n e)
+
+-- | Cancel the substitution of one unused binder under several binders.
+cancelWeakening ::
+    foreach (n :: Nat) (arg :: RTerm) (e :: RTerm) ->
+    substRTerm n (weaken n arg) (weaken (Succ n) e) :~: weaken n e
+cancelWeakening Zero arg e = substShiftRTerm Zero arg e
+cancelWeakening (Succ n) arg e =
+    case shiftSubstRTerm Zero n LEZero (weaken n arg) (weaken (Succ n) e) of
+        Refl -> case cancelWeakening n arg e of Refl -> Refl
+
 -- | A ready cons exposes the head case without evaluating the tail.
 openCons ::
     foreach (boolId :: Nat) (listId :: Nat) (hd :: RTerm) (tl :: RTerm) (done :: RTerm) ->
@@ -198,6 +218,18 @@ validateBitsTrace boolId listId input done (ValidCons hd tl rest trace headBit t
             (RApp done (cons listId (bit boolId tag) rest))
     finish tag = case substShiftRTerm Zero rest done of
         Refl -> starTrans (validateBitsTrace boolId listId tl (prependBit boolId listId tag done) tailBits) (StarStep RSBeta StarRefl)
+
+-- | A trace to a value must follow the unique preceding steps.
+afterPrefix ::
+    (RStepsTo target result -> RValue result -> Absurd) ->
+    RStepsTo source target ->
+    RStepsTo source result ->
+    RValue result ->
+    Absurd
+afterPrefix blocked StarRefl trace value = blocked trace value
+afterPrefix _ (StarStep expected _) StarRefl value = rValueNoStep value expected
+afterPrefix blocked (StarStep expected next) (StarStep actual rest) value = case rStepUnique actual expected of
+    Refl -> afterPrefix blocked next rest value
 
 -- | The demanded prefix and a subsequent self-step preclude a value.
 cannotFinish ::

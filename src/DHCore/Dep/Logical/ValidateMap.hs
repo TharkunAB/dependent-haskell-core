@@ -16,26 +16,23 @@ module DHCore.Dep.Logical.ValidateMap (
     validateBinTrace,
 ) where
 
-import DHCore.Dep.EraseThm.RuntimeLemmas (shiftSubstRTerm, substShiftRTerm)
+import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
 import DHCore.Dep.EraseThm.Step (
     Absurd,
     RStep (..),
     RStepsTo,
     RTerm (..),
     RValue,
-    rStepUnique,
-    rValueNoStep,
     shiftRTerm (..),
     substRTerm (..),
  )
-import DHCore.Dep.Logical.ValidateBits (BitResult (..), BitsValidation, bit (..), bottomBitNoValue, cancelThree, cancelTwo, rebuiltBit, rebuiltBits, validateBits (..), validateBitsTrace)
+import DHCore.Dep.Logical.ValidateBits (BitResult (..), BitsValidation, afterPrefix, bit (..), bottomBitNoValue, cancelThree, cancelTwo, cancelWeakening, rebuiltBit, rebuiltBits, validateBits (..), validateBitsTrace, weaken (..))
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.Step (Eq2 (..))
 import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (PrimLit, SlotTag (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Nat.Order.Dependent (LE (LEZero))
 import Data.Relation.Rewriting.Dependent (Star (..), starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 
@@ -293,20 +290,6 @@ validateMapTrace boolId listId mapId self input openTip openBin (ValidBin size t
                 (validateMapTrace boolId listId mapId self left openTip openBin leftProof)
                 (validateMapTrace boolId listId mapId self right openTip openBin rightProof)
 
--- | Shift across several newly introduced runtime binders.
-weaken :: Nat -> RTerm -> RTerm
-weaken Zero e = e
-weaken (Succ n) e = shiftRTerm Zero (weaken n e)
-
--- | Cancel the substitution of one unused binder under several binders.
-cancelWeakening ::
-    foreach (n :: Nat) (arg :: RTerm) (e :: RTerm) ->
-    substRTerm n (weaken n arg) (weaken (Succ n) e) :~: weaken n e
-cancelWeakening Zero arg e = substShiftRTerm Zero arg e
-cancelWeakening (Succ n) arg e =
-    case shiftSubstRTerm Zero n LEZero (weaken n arg) (weaken (Succ n) e) of
-        Refl -> case cancelWeakening n arg e of Refl -> Refl
-
 -- | Inspect the key and start validation of the payload.
 keyCase :: Nat -> Nat -> Nat -> RTerm -> RTerm -> RTerm -> RTerm -> RTerm -> RTerm -> RTerm -> RTerm
 keyCase boolId listId mapId size key payload left right self done =
@@ -523,18 +506,6 @@ validateConcreteMap boolId listId mapId input =
         input
         (openTip boolId listId mapId)
         (openBin boolId listId mapId)
-
--- | A trace to a value must follow the unique preceding steps.
-afterPrefix ::
-    (RStepsTo target result -> RValue result -> Absurd) ->
-    RStepsTo source target ->
-    RStepsTo source result ->
-    RValue result ->
-    Absurd
-afterPrefix blocked StarRefl trace value = blocked trace value
-afterPrefix _ (StarStep expected _) StarRefl value = rValueNoStep value expected
-afterPrefix blocked (StarStep expected next) (StarStep actual rest) value = case rStepUnique actual expected of
-    Refl -> afterPrefix blocked next rest value
 
 -- | A ready list cell with a divergent element.
 bottomPayload :: Nat -> RTerm -> RTerm
