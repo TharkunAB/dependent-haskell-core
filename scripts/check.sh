@@ -914,7 +914,8 @@ check_declared_premises() {
   ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
   base_id=$("$ghc_pkg" --global field base id --simple-output)
   for lvl in $(ex_opts 0 2); do
-    out_dir="$build_dir/declared-premises-O$lvl"
+    mkdir -p "$build_dir/declared-premises-O$lvl"
+    out_dir=$(cd "$build_dir/declared-premises-O$lvl" && pwd)
     native="$out_dir/native"
     pkg_dir="$out_dir/package"
     mkdir -p "$out_dir/provider" "$out_dir/consumer" "$out_dir/import" "$native" "$pkg_dir"
@@ -975,27 +976,27 @@ uses b = b
 main :: IO ()
 main = print (pass (error "unused input"), uses (idP True))
 EOF_HS
-    (
-      cd "$native"
-      "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint "${provider_flags[@]}" Main.hs
-      "$GHC" -v0 -package-env - "${provider_flags[@]}" -rtsopts Main.o ModeConsumer.o -o control
-      runtime=$(timeout 30 ./control +RTS -M1G -RTS)
-      if [[ "$runtime" != "(True,True)" ]]; then
-        echo "FAIL declared-premises native control at -O$lvl: $runtime"
-        exit 1
-      fi
-      cat >>Main.hs <<'EOF_HS'
+    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
+      "${provider_flags[@]}" -i"$native" -hidir "$native" -odir "$native" "$native/Main.hs"
+    "$GHC" -v0 -package-env - "${provider_flags[@]}" -rtsopts \
+      "$native/Main.o" "$native/ModeConsumer.o" -o "$native/control"
+    runtime=$(timeout 30 "$native/control" +RTS -M1G -RTS)
+    if [[ "$runtime" != "(True,True)" ]]; then
+      echo "FAIL declared-premises native control at -O$lvl: $runtime"
+      exit 1
+    fi
+    cat >>"$native/Main.hs" <<'EOF_HS'
 
 invalid :: Bool
 invalid = uses (idP (error "legacy bottom"))
 EOF_HS
-      if "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c "${provider_flags[@]}" Main.hs > legacy-bottom.stderr 2>&1 ||
-         ! grep -Fq '[GHC-89317]' legacy-bottom.stderr; then
-        cat legacy-bottom.stderr
-        echo "FAIL legacy idP on bottom must fail the logical argument check at -O$lvl"
-        exit 1
-      fi
-    )
+    if "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c "${provider_flags[@]}" \
+      -i"$native" -hidir "$native" -odir "$native" "$native/Main.hs" >"$native/legacy-bottom.stderr" 2>&1 ||
+      ! grep -Fq '[GHC-89317]' "$native/legacy-bottom.stderr"; then
+      cat "$native/legacy-bottom.stderr"
+      echo "FAIL legacy idP on bottom must fail the logical argument check at -O$lvl"
+      exit 1
+    fi
   done
   echo "PASS declared programmatic premises and source-hidden legacy all-finite controls"
 }
