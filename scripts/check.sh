@@ -166,7 +166,8 @@ run_kernel_level() {
   fi
   DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
     "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" \
-    "$ROOT/src/DHCore/Dep/Logical/MobileEnum.hs" -o "$build_dir/main-$lvl"
+    "$ROOT/src/DHCore/Dep/Logical/MobileEnum.hs" "$ROOT/src/DHCore/Dep/Logical/MapNullObservation.hs" \
+    -o "$build_dir/main-$lvl"
   "$build_dir/main-$lvl"
 }
 
