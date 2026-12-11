@@ -139,7 +139,9 @@ import DHCore.Dep.Hilbert.SystemTCompileCore
 import DHCore.Dep.Hilbert.SystemTCompileSN
 import DHCore.Dep.Hilbert.SystemTCompileSyntax
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
-import DHCore.Dep.Logical.FixShape (FixArrow (..), NatFixParts (..), fixArrow, natFixParts)
+import DHCore.Dep.Logical.FixShape (FixArrow (..), FixPi (..), NatFixParts (..), NatFixPartsR (..), fixArrow, fixPi, natFixParts, natFixPartsR)
+import DHCore.Dep.Logical.FixNatRIh (retIhTy)
+import DHCore.Dep.Logical.FixNatSyntax (natFixR (..), retSuccCtx (..), retZeroCtx (..))
 import DHCore.Dep.Logical.Positivity (
     DeclBoundTy (..),
     LogicalSig,
@@ -280,14 +282,11 @@ heuristics, both fragment layers enforce two hard soundness guards:
      @EApp (EVar (Succ (Succ mIdx))) (EVar mIdx)@). Unapplied @f@, @f (S m)@,
      multi-step recursion (@half@), and general fixpoints fail closed.
 
-'LogicalHasType' also has the rule 'LTyFixNat' for recursor-shaped fixed
-points (PLAN.md, Slice 15, D1). Layer 1 does not cover it:
-'recognizeLogicalHasTypeWithCtx' never gives 'LTyFixNat', and
-'SystemTFragmentCore' at @allowFix = False@ has no 'EFix' form. Such a term
-fails closed in Layer 1. Layer 2 covers the same recursion with
-'STF_PrimRecNat'. This is a gap in coverage, not in soundness. Only
-'recognizeLogicalBinding' gives 'LTyFixNat'. See
-Note [Recognizing a fixed point at the head of a binding].
+The rules 'LTyFixNat' and 'LTyFixNatR' admit recursor-shaped fixed
+points over Peano data (PLAN.md, Slice 15, D1). 'recognizeLogicalBinding'
+can give either rule at the head of a checked binding. Layer 1 fails
+closed on 'EFix'. See Note [Recognizing a fixed point at the head of a
+binding].
 -}
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
@@ -3656,7 +3655,9 @@ recognizeLogicalBinding ::
 recognizeLogicalBinding sig cr g e ty d = case ctxKindOk sig cr g of
     Nothing -> Nothing
     Just cko -> case d of
-        TyFix ka _ -> recognizeFixNat sig cr g e ty cko ka d
+        TyFix ka _ -> case recognizeFixNat sig cr g e ty cko ka d of
+            Just proof -> Just proof
+            Nothing -> recognizeFixNatR sig cr g e ty cko ka d
         _ -> recognizeLogicalHasTypeWithCtx sig g e ty cko d
 
 -- | 'LTyFixNat' for a fixed point. See Note [Recognizing a fixed point at the head of a binding].
@@ -3704,6 +3705,59 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                                                                     Just Refl -> case recognizeLogicalHasTypeWithCtx sig (ETerm (S.shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) : ETerm (TCon dn) : telCtx (telLift (Succ Zero) cbs) (ETerm (TCon dn) : g)) s sTy (CKOTerm kih (CKOTerm kp ckoZ)) ds of
                                                                         Nothing -> Nothing
                                                                         Just ls -> Just (LTyFixNat (Is dn) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is r) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) ld d kF lz ls)
+                        MkNewDecl _ _ -> Nothing
+                        MkCoDecl _ _ -> Nothing
+                        MkFamilyDecl _ _ _ -> Nothing
+
+-- | Recognize the retained fixed point at the head of a checked binding.
+recognizeFixNatR ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    CtxKindOk sig g ->
+    HasKind sig g ty KType ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeFixNatR sig cr g e ty cko ka d = case natFixPartsR e of
+    Nothing -> Nothing
+    Just (MkNatFixPartsR dn a tm vis mp bs q i co r z tm2 vis2 mp2 a2 s) -> case fixPi bs ty of
+        Nothing -> Nothing
+        Just (MkFixPi tmA visA mpA cbs rB) -> case eqE (natFixR dn a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) e of
+            Nothing -> Nothing
+            Just Refl -> case eqTy (S.TPi tmA visA mpA (TCon dn) (arrsTy cbs rB)) ty of
+                Nothing -> Nothing
+                Just Refl -> case lookupAt sig dn of
+                    Nothing -> Nothing
+                    Just (Found decl ld) -> case decl of
+                        MkDecl ks cs -> case checkNatDecl dn ks cs of
+                            Nothing -> Nothing
+                            Just (MkIsNatDecl (Is m)) -> case recognizeLogicalKind0 sig g ty ka of
+                                Nothing -> Nothing
+                                Just kF -> case checkKind sig cr g (TCon dn) KType of
+                                    Nothing -> Nothing
+                                    Just kx -> case telKindOk sig cr (telLift Zero cbs) (ERet (TCon dn) : g) (CKORet kx cko) of
+                                        Nothing -> Nothing
+                                        Just ckoB -> case Is (retZeroCtx dn cbs i g) of
+                                            Is gz -> case synth sig cr gz z of
+                                                Nothing -> Nothing
+                                                Just (Synth zTy dz) -> case eqTy zTy (S.shiftTyN (Succ (lamsLen Zero cbs)) rB) of
+                                                    Nothing -> Nothing
+                                                    Just Refl -> case recognizeLogicalHasTypeWithCtx sig gz z zTy (CKOCoer ckoB) dz of
+                                                        Nothing -> Nothing
+                                                        Just lz -> case Is (telCtx (telLift Zero cbs) (ERet (TCon dn) : g)) of
+                                                            Is gb -> case checkKind sig cr gb (TCon dn) KType of
+                                                                Nothing -> Nothing
+                                                                Just kp -> case retIhTy (lamsLen Zero cbs) (arrsTy cbs rB) of
+                                                                    Is ih -> case checkKind sig cr (ECoer (S.shiftTy Zero i) (S.TPro dn (Succ Zero) [] [TVar Zero]) : ERet (TCon dn) : gb) ih KType of
+                                                                        Nothing -> Nothing
+                                                                        Just kih -> case Is (retSuccCtx dn cbs i rB g) of
+                                                                            Is gs -> case synth sig cr gs s of
+                                                                                Nothing -> Nothing
+                                                                                Just (Synth sTy ds) -> case eqTy sTy (S.shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) of
+                                                                                    Nothing -> Nothing
+                                                                                    Just Refl -> case recognizeLogicalHasTypeWithCtx sig gs s sTy (CKOTerm kih (CKOCoer (CKORet kp ckoB))) ds of
+                                                                                        Nothing -> Nothing
+                                                                                        Just ls -> Just (LTyFixNatR (Is dn) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) ld d kF lz ls)
                         MkNewDecl _ _ -> Nothing
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing

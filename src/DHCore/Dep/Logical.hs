@@ -43,8 +43,8 @@ Haskell syntax unchanged outside the extension.
     and predicative Rank-1 polymorphism over small types ('L1') to stay below
     the metatheory's universe strength.
   * 'LogicalHasType': proves that a term is well typed in the stratified
-    logical fragment over unchanged "DHCore.Dep.Syntax". The only 'EFix'
-    in the fragment is the recursor-shaped fixed point of 'LTyFixNat'.
+    logical fragment over "DHCore.Dep.Syntax". The rules 'LTyFixNat' and
+    'LTyFixNatR' admit recursor-shaped fixed points over Peano data.
   * 'logicalToHasType': embeds every 'LogicalHasType' derivation directly into
     the full kernel typing judgment 'HasType'.
   * 'logicalNormalize', 'logicalNormalizeRuntime', 'logicalNormalizeNeed':

@@ -1,9 +1,9 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
-{-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE NoListTuplePuns #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Semantic substitution through the lambdas after a retained argument.
@@ -16,7 +16,7 @@ module DHCore.Dep.Logical.Open.FixNatRTel (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNat (appSL (..), arrDomKind, arrsTy (..), skArrs (..), skel0Arr, lamsLen (..), shiftLamBs (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (appSL (..), arrDomKind, arrsTy (..), lamsLen (..), shiftLamBs (..), skArrs (..), skel0Arr, telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..))
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), lenEntries (..), tConAppAbsurd)
@@ -57,8 +57,9 @@ type RetMoveO sig carry =
     carry g1 u f sl ->
     carry g2 (wkEAt w Zero u) (wkEAt w Zero f) (wkSL w sl)
 
--- | The result skeleton in the actual scrutinee substitution equals the
--- skeleton computed with the scrutinee still bound.
+{- | The result skeleton in the actual scrutinee substitution equals the
+skeleton computed with the scrutinee still bound.
+-}
 retInvBase ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
     RolesSig sig rt ->
@@ -66,18 +67,28 @@ retInvBase ::
     World sig w g1 gt ->
     SemSub sig rt gt sl g ->
     SemSub sig rt g1 (SLCons DummyK u (wkSL w sl)) (ERet (TCon d) : g) ->
-    forall t. Is t ->
+    forall t.
+    Is t ->
     LogicalRuntimeType sig (ERet (TCon d) : g) L0 t ->
-    InvRes sig rt g1
+    InvRes
+        sig
+        rt
+        g1
         (actTyAt (lenEntries g1) Zero (SLCons DummyK u (wkSL w sl)) t)
         (actTyAt (lenEntries gt) (Succ Zero) sl t)
 retInvBase sig rt rsig gt g sl d u wd ss ss1 (Is t) kt = case wd of
     World we _ _ _ -> case worldWk wd of
         Is w -> case worldTarget gt wd of
             Is g1 ->
-                case logicalRuntimeSubstList sig g1 (ERet (TCon d) : g)
+                case logicalRuntimeSubstList
+                    sig
+                    g1
+                    (ERet (TCon d) : g)
                     (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u (wkSL w sl))
-                    [] t (semSubToSubOk ss1) kt of
+                    []
+                    t
+                    (semSubToSubOk ss1)
+                    kt of
                     k1 -> case kt of
                         LPrimitiveResult -> case t of
                             TPrim p -> case actTyAtPrim (lenEntries gt) (Succ Zero) sl p of
@@ -89,20 +100,38 @@ retInvBase sig rt rsig gt g sl d u wd ss ss1 (Is t) kt = case wd of
                                     Refl ->
                                         let k0 = logicalKindSubstList sig gt g sl [ERet (TCon d)] t (semSubToSubOk ss) kt0
                                          in case wkEntryAtRet @Zero @(TCon d) w of
-                                            Refl ->
-                                                case skelWkOk sig rt rsig (WkLift w) (ERet (TCon d) : gt)
-                                                    (actTyAt (lenEntries gt) (Succ Zero) sl t) (WkOkLift (worldOk wd))
-                                                    (NTVRet (worldNoTypeVar wd)) k0 of
-                                                    Refl -> case skelSubstIndex sig rt rsig u
-                                                        (wkTyAt w (Succ Zero) (actTyAt (lenEntries gt) (Succ Zero) sl t))
+                                                Refl ->
+                                                    case skelWkOk
+                                                        sig
+                                                        rt
+                                                        rsig
+                                                        (WkLift w)
+                                                        (ERet (TCon d) : gt)
+                                                        (actTyAt (lenEntries gt) (Succ Zero) sl t)
+                                                        (WkOkLift (worldOk wd))
                                                         (NTVRet (worldNoTypeVar wd))
-                                                        (logicalKindWkOk sig (WkLift w) (ERet (TCon d) : gt)
-                                                            (actTyAt (lenEntries gt) (Succ Zero) sl t) (WkOkLift (worldOk wd)) k0) of
-                                                        Refl -> case wkActTy gt (Succ Zero) sl t we of
-                                                            Refl -> InvRes k1 Refl
+                                                        k0 of
+                                                        Refl -> case skelSubstIndex
+                                                            sig
+                                                            rt
+                                                            rsig
+                                                            u
+                                                            (wkTyAt w (Succ Zero) (actTyAt (lenEntries gt) (Succ Zero) sl t))
+                                                            (NTVRet (worldNoTypeVar wd))
+                                                            ( logicalKindWkOk
+                                                                sig
+                                                                (WkLift w)
+                                                                (ERet (TCon d) : gt)
+                                                                (actTyAt (lenEntries gt) (Succ Zero) sl t)
+                                                                (WkOkLift (worldOk wd))
+                                                                k0
+                                                            ) of
+                                                            Refl -> case wkActTy gt (Succ Zero) sl t we of
+                                                                Refl -> InvRes k1 Refl
 
--- | Carry the typed list without the fixed point, then give the leaf the
--- typing of the unfolded case under the list that includes the fixed point.
+{- | Carry the typed list without the fixed point, then give the leaf the
+typing of the unfolded case under the list that includes the fixed point.
+-}
 retTelO ::
     forall (carry :: List Entry -> Expr -> Expr -> SubList -> Type).
     foreach (sig :: Sig) (rt :: RoleTable) ->
@@ -123,8 +152,15 @@ retTelO ::
       carry g2 u2 f2 sl2 ->
       RetTelRedO sig rt [] [] skB g2 (appSL ys2 (SLCons DummyK u2 (SLCons DummyK f2 sl2))) cas
     ) ->
-    RetTelRedO sig rt (shiftLamBs (Succ (lenSL ys)) (telLift (lenSL ys) cbs))
-        (skelsR sig rt (lenEntries gt) root cbs) skB g1 (appSL ys (SLCons DummyK u (SLCons DummyK f sl))) cas
+    RetTelRedO
+        sig
+        rt
+        (shiftLamBs (Succ (lenSL ys)) (telLift (lenSL ys) cbs))
+        (skelsR sig rt (lenEntries gt) root cbs)
+        skB
+        g1
+        (appSL ys (SLCons DummyK u (SLCons DummyK f sl)))
+        cas
 retTelO _ _ _ _ _ _ _ _ [] _ _ g1 ys u f sl _ wd inv ss c _ leaf = leaf g1 ys u f sl Refl wd inv ss c
 retTelO sig rt rsig g gt root skB cas (MkLamB _ _ a : cbs) rB gp g1 ys u f sl karr _ inv ss c move leaf =
     RTROCons
@@ -145,17 +181,52 @@ retTelO sig rt rsig g gt root skB cas (MkLamB _ _ a : cbs) rB gp g1 ys u f sl ka
                                                                 Refl -> case skelWkRuntime sig rt rsig w g1 (actTyAt (lenEntries g1) Zero now (shiftTyN (lenSL ys) a)) wd ka of
                                                                     Refl -> case eq of
                                                                         Refl ->
-                                                                            retTelO sig rt rsig g gt root skB cas
-                                                                                cbs rB (ETerm (shiftTyN (lenSL ys) a) : gp) g2
-                                                                                (SLCons k v (wkSL w ys)) (wkEAt w Zero u) (wkEAt w Zero f) (wkSL w sl)
-                                                                                (arrCodRuntime karr) (worldHere wd)
+                                                                            retTelO
+                                                                                sig
+                                                                                rt
+                                                                                rsig
+                                                                                g
+                                                                                gt
+                                                                                root
+                                                                                skB
+                                                                                cas
+                                                                                cbs
+                                                                                rB
+                                                                                (ETerm (shiftTyN (lenSL ys) a) : gp)
+                                                                                g2
+                                                                                (SLCons k v (wkSL w ys))
+                                                                                (wkEAt w Zero u)
+                                                                                (wkEAt w Zero f)
+                                                                                (wkSL w sl)
+                                                                                (arrCodRuntime karr)
+                                                                                (worldHere wd)
                                                                                 (invStepAt sig rt rsig gt (Succ Zero) root g1 now (lenSL ys) k v wd inv)
-                                                                                (semSubExt sig rt rsig g1 gp now (ETerm (shiftTyN (lenSL ys) a)) wd ss
-                                                                                    (SemHitO (HitTerm iu dv) LTHTerm (SPTerm (R1Base
-                                                                                        (logicalRuntimeWkOk sig w g1 (actTyAt (lenEntries g1) Zero now (shiftTyN (lenSL ys) a)) (worldOk wd) ka) rv))))
-                                                                                (move g1 u f sl wd c) move
-                                                                                (\g3 ys3 u3 f3 sl3 eqLen wd3 inv3 ss3 c3 ->
-                                                                                    leaf g3 ys3 u3 f3 sl3 eqLen wd3 inv3 ss3 c3)
+                                                                                ( semSubExt
+                                                                                    sig
+                                                                                    rt
+                                                                                    rsig
+                                                                                    g1
+                                                                                    gp
+                                                                                    now
+                                                                                    (ETerm (shiftTyN (lenSL ys) a))
+                                                                                    wd
+                                                                                    ss
+                                                                                    ( SemHitO
+                                                                                        (HitTerm iu dv)
+                                                                                        LTHTerm
+                                                                                        ( SPTerm
+                                                                                            ( R1Base
+                                                                                                (logicalRuntimeWkOk sig w g1 (actTyAt (lenEntries g1) Zero now (shiftTyN (lenSL ys) a)) (worldOk wd) ka)
+                                                                                                rv
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                                (move g1 u f sl wd c)
+                                                                                move
+                                                                                ( \g3 ys3 u3 f3 sl3 eqLen wd3 inv3 ss3 c3 ->
+                                                                                    leaf g3 ys3 u3 f3 sl3 eqLen wd3 inv3 ss3 c3
+                                                                                )
         )
 
 -- | The skeletons of the trailing arguments with the retained index protected.
@@ -171,8 +242,14 @@ skelArrsR ::
 skelArrsR _ _ _ _ [] _ = Refl
 skelArrsR sig rt n sl (MkLamB tm mp a : cbs) rB =
     case actTyAtArr n (Succ Zero) sl tm (TTm (EMatch Unmatchable)) mp a (arrsTy cbs rB) of
-        Refl -> case skel0Arr sig rt tm (actTyAt n (Succ Zero) sl (TTm (EMatch Unmatchable))) (actTyAt n (Succ Zero) sl mp)
-            (actTyAt n (Succ Zero) sl a) (actTyAt n (Succ Zero) sl (arrsTy cbs rB)) of
+        Refl -> case skel0Arr
+            sig
+            rt
+            tm
+            (actTyAt n (Succ Zero) sl (TTm (EMatch Unmatchable)))
+            (actTyAt n (Succ Zero) sl mp)
+            (actTyAt n (Succ Zero) sl a)
+            (actTyAt n (Succ Zero) sl (arrsTy cbs rB)) of
             Refl -> case skelArrsR sig rt n sl cbs rB of Refl -> Refl
 
 -- | Invert logical kinding of a retained function.

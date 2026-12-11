@@ -970,6 +970,7 @@ peErase (LTyCaseR _ de _ _ _ _ _ dalts) = PECaseR (peErase de) (peAltsR dalts)
 peErase (LTyLet _ _ de db _ _) = PELet (peErase de) (peErase db)
 peErase (LTyAbsurd _ _ _) = PEAbsurd
 peErase (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = PEFix
+peErase (LTyFixNatR{}) = PEFix
 peErase (LTy0To1 d0) = peErase d0
 
 -- | 'peErase' on the runtime fields of a constructor.

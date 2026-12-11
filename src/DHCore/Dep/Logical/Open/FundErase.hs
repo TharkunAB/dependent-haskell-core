@@ -65,7 +65,7 @@ type NoResult :: Type
 data NoResult
     = -- | A 'PECaseProof' node fails the Pass C1 condition at its 'LTyCase' node.
       C1Mismatch
-    | -- | A fixed point ('LTyFixNat'). 'fundE' has no case for it, and 'PEFix' is a leaf.
+    | -- | A fixed point. 'fundE' returns this result at 'PEFix'.
       FixPoint
 
 {- Note [The binary fundamental lemma at Level 1]
@@ -325,6 +325,7 @@ fundE sig rt ws ls lr g (ELet mp a e0 body) _ (RLet re rb) (LTyLet _ ka de db fr
                     Left nr -> Left nr
                     Right (FundE1 fe) -> Right (FundE (\sl rl rs -> fundLetE sig rt g sl rl mp a e0 body r re rb rs de fr (fe sl rl rs) fb))
 fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) PEFix = Left FixPoint
+fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNatR{}) PEFix = Left FixPoint
 
 {- | The binary fundamental lemma at Level 1, before any substitution. See
 Note [The binary fundamental lemma at Level 1].

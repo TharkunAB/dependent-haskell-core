@@ -52,6 +52,8 @@ import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy, letIndexShift)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Logical.FixNatRTransport (shiftNatFixR, shiftRetIhTy)
+import DHCore.Dep.Logical.FixNatSyntax (natFixR (..), retZeroCtx (..), retSuccCtx (..))
 import DHCore.Dep.Logical.FixNat (
     arrsTy (..),
     arrsTyShift,
@@ -258,7 +260,64 @@ logicalHasTypeWk sig c g _ ins (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (
                                                                         (insTerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (insTerm (TCon d) (telIns (telLift (Succ Zero) cbs) (insTerm (TCon d) ins))))
                                                                         ds
                                                                     )
+logicalHasTypeWk sig c g _ ins (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
+    case shiftNatFixR c d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s of
+        Refl -> case telLiftShift Zero (Succ c) cbs of
+            Refl -> case arrsTyShift (Succ c) cbs rB of
+                Refl -> case lamsLenTelLift (Succ c) Zero cbs of
+                    Refl -> case lamsLenShiftCbs Zero (Succ c) cbs of
+                        Refl -> case lamsLenPlus Zero (Succ c) cbs of
+                            Refl -> case shiftTyNComm (Succ (lamsLen Zero cbs)) (Succ c) rB of
+                                Refl -> case shiftTyNComm (Succ (Succ (Succ (lamsLen Zero cbs)))) (Succ c) rB of
+                                    Refl -> case shiftShiftTy @Zero @(lamsLen (Succ c) cbs) LEZero i of
+                                        Refl -> case shiftRetIhTy (lamsLen Zero cbs) c (arrsTy cbs rB) of
+                                            Refl ->
+                                                LTyFixNatR
+                                                    (Is d)
+                                                    (Is m)
+                                                    (Is (shiftTy c a))
+                                                    (Is tm)
+                                                    (Is vis)
+                                                    (Is (shiftTy (Succ c) mp))
+                                                    (Is (shiftCbs (Succ c) cbs))
+                                                    (Is (shiftTy (Succ c) rB))
+                                                    (Is (shiftTy (Succ (lamsLen (Succ c) cbs)) q))
+                                                    (Is (shiftTy (lamsLen (Succ c) cbs) i))
+                                                    (Is (shiftCo (Succ (lamsLen (Succ c) cbs)) co))
+                                                    (Is (shiftTy (Succ (lamsLen (Succ c) cbs)) r))
+                                                    (Is (shiftE (Succ (lamsLen (Succ c) cbs)) z))
+                                                    (Is tm2)
+                                                    (Is vis2)
+                                                    (Is (shiftTy (Succ (lamsLen (Succ c) cbs)) mp2))
+                                                    (Is (shiftTy (Succ (lamsLen (Succ c) cbs)) a2))
+                                                    (Is (shiftE (Succ (Succ (Succ (lamsLen (Succ c) cbs)))) s))
+                                                    (Is tmA)
+                                                    (Is visA)
+                                                    (Is (shiftTy c mpA))
+                                                    lNat
+                                                    (tyWk sig c g (natFixR d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) ins dF)
+                                                    (logicalKindWk sig c g (TPi tmA visA mpA (TCon d) (arrsTy cbs rB)) ins kF)
+                                                    ( logicalHasTypeWk
+                                                        sig
+                                                        (Succ (lamsLen (Succ c) cbs))
+                                                        (retZeroCtx d cbs i g)
+                                                        z
+                                                        (InsS (telIns (telLift Zero cbs) (insRet (TCon d) ins)))
+                                                        dz
+                                                    )
+                                                    ( logicalHasTypeWk
+                                                        sig
+                                                        (Succ (Succ (Succ (lamsLen (Succ c) cbs))))
+                                                        (retSuccCtx d cbs i rB g)
+                                                        s
+                                                        (InsS (InsS (InsS (telIns (telLift Zero cbs) (insRet (TCon d) ins)))))
+                                                        ds
+                                                    )
 logicalHasTypeWk sig c g e ins (LTy0To1 d) = LTy0To1 (logicalHasTypeWk sig c g e ins d)
+
+-- | Lift an insertion across one retained binder.
+insRet :: foreach (a :: Ty) -> Insert c en g g' -> Insert (Succ c) en (ERet a : g) (ERet (shiftTy c a) : g')
+insRet _ = InsS
 
 -- | 'logicalHasTypeWk' on literal branches.
 logicalLitBranchesWk ::

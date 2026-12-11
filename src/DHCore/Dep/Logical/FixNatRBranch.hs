@@ -11,13 +11,13 @@ module DHCore.Dep.Logical.FixNatRBranch (
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Logical.FixNat (appSL (..), closeTAtTCon)
-import DHCore.Dep.Logical.FixNatRAct (actNatSuccIx, actNatZeroIx)
 import DHCore.Dep.Logical.FixNatFund (ClosedIH)
+import DHCore.Dep.Logical.FixNatRAct (actNatSuccIx, actNatZeroIx)
 import DHCore.Dep.Logical.FixNatRIh (RetIhTy, actRetIhTy, retIhTy)
 import DHCore.Dep.Logical.FixNatRSteps (RetNatBranch (..))
 import DHCore.Dep.Logical.FixNatRUnfold (natSuccEqR, natZeroEqR)
 import DHCore.Dep.Logical.FixNatSyntax (natStepBodyR (..))
-import DHCore.Dep.Logical.NbE (CloseSub (..), DummyK, Red0, Red1, SemHit (..), SubList (..), closeEAt (..), closeEntryAtCoer, closeEntryAtRet, closeEntryAtTerm, closeTAt (..), red0Expand)
+import DHCore.Dep.Logical.NbE (CloseSub (..), DummyK, Red0, Red1, SemHit (..), SubList (..), closeEntryAtCoer, closeEntryAtRet, closeEntryAtTerm, red0Expand)
 import DHCore.Dep.Logical.Open.FixNat (actTyAtConsShift)
 import DHCore.Dep.Logical.Skeleton (skel0 (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), closeEAtEq, closeTAtEq, lenSL (..))
@@ -53,14 +53,23 @@ succLeaf ::
     Red0 sig rt (skel0 sig rt (TCon d)) p ->
     HasType sig [] (EApp f p) (instTm (actTyAt Zero (Succ Zero) sl b) p) ->
     Red1 sig rt (instTm (actTyAt Zero (Succ Zero) sl b) p) (EApp f p) ->
-    ClosedIH sig rt
+    ClosedIH
+        sig
+        rt
         (ETerm (RetIhTy (lenSL ys) b) : ECoer (shiftTy Zero i) (TPro d (Succ Zero) [] [TVar Zero]) : ERet (TCon d) : gp)
-        s (shiftTy Zero (shiftTy Zero (shiftTy Zero bz))) ->
-    RetNatBranch sig [] e
+        s
+        (shiftTy Zero (shiftTy Zero (shiftTy Zero bz))) ->
+    RetNatBranch
+        sig
+        []
+        e
         (actTyAt Zero Zero (appSL ys (SLCons DummyK w sl)) i)
         (TPro d (Succ Zero) [] [reflect p])
-        (substE (Succ Zero) (shiftRepl Zero (termRepl p))
-            (actEAt Zero (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s))) ->
+        ( substE
+            (Succ Zero)
+            (shiftRepl Zero (termRepl p))
+            (actEAt Zero (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s))
+        ) ->
     Red0 sig rt (skel0 sig rt (actTyAt Zero Zero (appSL ys (SLCons DummyK w sl)) bz)) e
 succLeaf sig rt _ ys w f sl d i b bz s p ss dp rp dh rh istep (RetNatBranch co hco tr) =
     case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
@@ -86,5 +95,9 @@ succLeaf sig rt _ ys w f sl d i b bz s p ss dp rp dh rh istep (RetNatBranch co h
                                                                                     Refl -> case closeEAtEq Zero sh s of
                                                                                         Refl -> case natSuccEqR Zero ys w f sl p co s of
                                                                                             Refl ->
-                                                                                                red0Expand sig rt (skel0 sig rt (actTyAt Zero Zero rest bz)) tr
+                                                                                                red0Expand
+                                                                                                    sig
+                                                                                                    rt
+                                                                                                    (skel0 sig rt (actTyAt Zero Zero rest bz))
+                                                                                                    tr
                                                                                                     (istep (Is sh) (CSCons (CSCons (CSCons ss (SHRet (Is p) dp rp)) (SHCoer (Is co) hco)) (SHTerm (Is (EApp f p)) dh rh)))

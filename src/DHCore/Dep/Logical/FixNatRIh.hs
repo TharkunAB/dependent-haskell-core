@@ -12,18 +12,19 @@ module DHCore.Dep.Logical.FixNatRIh (
     substRetIhTy,
 ) where
 
-import DHCore.Arith (LE (..), leSuccR)
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Lemmas (shiftInstTy, shiftShiftTy, shiftSubstTy, substShiftTy, substSubstTy)
-import DHCore.Dep.Logical.FixNat (appSL (..), shiftReplLow)
-import DHCore.Dep.Logical.FixNatSyntax (RetIhTy, shiftIhTy (..))
+import DHCore.Dep.Lemmas (substShiftTy)
+import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatAct (actReplAtTerm)
+import DHCore.Dep.Logical.FixNatRTransport (shiftRetIhTy, substRetIhTy)
+import DHCore.Dep.Logical.FixNatSyntax (RetIhTy, shiftIhTy (..))
 import DHCore.Dep.Logical.NbE (DummyK, SubList (..), shiftRArgN (..))
 import DHCore.Dep.Logical.Open.FixNat (actTyAtConsShift)
 import DHCore.Dep.Logical.Open.FixNatN (actEAtPos)
 import DHCore.Dep.Logical.SubAction (actTyAt (..), actTyShift, actTySubst, lenSL (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), Repl, TermMode (..), Ty (..), cohEvidence (..), instTm (..), shiftEN (..), shiftRepl (..), shiftReplN (..), shiftTy (..), substTy (..), termRepl (..))
-import Data.Nat.Dependent (Nat (..), plus (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), cohEvidence (..), instTm (..), shiftEN (..), shiftTy (..), termRepl (..))
+import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | The singleton form of the induction-hypothesis type.
@@ -78,65 +79,3 @@ appendSnocArgs ::
     appSL (appSL args (SLCons k w SLNil)) sl :~: appSL args (SLCons k w sl)
 appendSnocArgs SLNil _ _ _ = Refl
 appendSnocArgs (SLCons _ _ args) k w sl = case appendSnocArgs args k w sl of Refl -> Refl
-
--- | An ambient weakening passes the shifts of the codomain's context.
-shiftIhTyComm ::
-    foreach (n :: Nat) (c :: Nat) ->
-    LE (Succ Zero) c ->
-    foreach (t :: Ty) ->
-    shiftTy (plus n c) (shiftIhTy n t) :~: shiftIhTy n (shiftTy c t)
-shiftIhTyComm Zero _ _ _ = Refl
-shiftIhTyComm (Succ n) c le t =
-    case shiftShiftTy @(Succ Zero) @(plus n c) (leShiftIh n c le) (shiftIhTy n t) of
-        Refl -> case shiftIhTyComm n c le t of Refl -> Refl
-
--- | The ambient cutoff remains past the retained index after each shift.
-leShiftIh :: foreach (n :: Nat) (c :: Nat) -> LE (Succ Zero) c -> LE (Succ Zero) (plus n c)
-leShiftIh Zero _ le = le
-leShiftIh (Succ n) c le = leSuccR (leShiftIh n c le)
-
--- | Shift the ambient context of the type of the induction hypothesis.
-shiftRetIhTy ::
-    foreach (n :: Nat) (c :: Nat) (b :: Ty) ->
-    shiftTy (Succ (Succ (plus n (Succ c)))) (RetIhTy n b) :~: RetIhTy n (shiftTy (Succ c) b)
-shiftRetIhTy n c b =
-    case shiftShiftTy @Zero @(Succ (plus n (Succ c)))
-        LEZero
-        (instTm (shiftIhTy (Succ (Succ n)) b) (EVar Zero)) of
-        Refl -> case shiftInstTy Zero (Succ (plus n (Succ c))) LEZero (termRepl (EVar Zero)) (shiftIhTy (Succ (Succ n)) b) of
-            Refl -> case shiftIhTyComm (Succ (Succ n)) (Succ c) (LESucc LEZero) b of
-                Refl -> Refl
-
-{- | Substitution in the ambient context passes the shifts beneath the
-codomain's retained binder.
--}
-substIhTyComm ::
-    foreach (n :: Nat) (c :: Nat) ->
-    LE (Succ Zero) c ->
-    foreach (rp :: Repl) (t :: Ty) ->
-    substTy (plus n c) (shiftReplN (Succ n) rp) (shiftIhTy n t)
-        :~: shiftIhTy n (substTy c (shiftRepl Zero rp) t)
-substIhTyComm Zero _ _ _ _ = Refl
-substIhTyComm (Succ n) c le rp t =
-    case shiftReplLow (Succ Zero) (Succ n) (LESucc LEZero) rp of
-        Refl -> case shiftSubstTy (Succ Zero) (plus n c) (leShiftIh n c le) (shiftReplN (Succ n) rp) (shiftIhTy n t) of
-            Refl -> case substIhTyComm n c le rp t of
-                Refl -> Refl
-
-{- | Substitute a variable of the ambient context in the type of the
-induction hypothesis. The equation and predecessor positions stay fixed.
--}
-substRetIhTy ::
-    foreach (n :: Nat) (c :: Nat) (rp :: Repl) (b :: Ty) ->
-    substTy (Succ (Succ (plus n (Succ c)))) (shiftReplN (Succ (Succ (Succ n))) rp) (RetIhTy n b)
-        :~: RetIhTy n (substTy (Succ c) (shiftRepl Zero rp) b)
-substRetIhTy n c rp b =
-    case shiftSubstTy
-        Zero
-        (Succ (plus n (Succ c)))
-        LEZero
-        (shiftReplN (Succ (Succ n)) rp)
-        (instTm (shiftIhTy (Succ (Succ n)) b) (EVar Zero)) of
-        Refl -> case substSubstTy Zero (Succ (plus n (Succ c))) LEZero (shiftReplN (Succ (Succ n)) rp) (termRepl (EVar Zero)) (shiftIhTy (Succ (Succ n)) b) of
-            Refl -> case substIhTyComm (Succ (Succ n)) (Succ c) (LESucc LEZero) rp b of
-                Refl -> Refl

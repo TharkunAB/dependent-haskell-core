@@ -861,16 +861,22 @@ check_dep_plus_logical() {
   echo "PASS DepPlus.hs --check-logical (plus is LTyFixNat, half is not logical)"
 }
 
-# Check the retained recursion shape on both imported proofs. The raw
-# check also tests single changes to the first imported proof.
+# Check the logical rule on both retained proofs. The raw check tests
+# single changes to the first imported proof.
 check_dep_retained_fix() {
-  local lvl out_dir artifact
+  local lvl out_dir artifact out
   for lvl in $(ex_opts 0 2); do
     out_dir="$build_dir/import-retained-fix-O$lvl"
     mkdir -p "$out_dir"
     artifact="$out_dir/DepDepFunCo.ohs"
-    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$artifact" \
-      "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepDepFunCo.hs"
+    out=$("$build_dir/dhcore-import-dep" --no-eval --check-logical --emit-ohs "$artifact" \
+      "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepDepFunCo.hs") || { echo "$out"; exit 1; }
+    if ! grep -q '^OK   plusZero :: .* \[logical fix\]' <<<"$out" ||
+       ! grep -q '^OK   plusZeroL :: .* \[logical fix\]' <<<"$out"; then
+      echo "$out"
+      echo "FAIL DepDepFunCo.hs --check-logical at -O$lvl"
+      exit 1
+    fi
     "$build_dir/raw-checks" --retained-fix "$artifact"
   done
   echo "PASS DepDepFunCo.hs retained recursion controls"

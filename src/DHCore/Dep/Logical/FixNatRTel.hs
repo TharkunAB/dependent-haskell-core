@@ -35,9 +35,13 @@ retInvBaseC ::
     foreach (g :: List Entry) (sl :: SubList) (d :: Nat) (u :: Expr) ->
     CloseSub sig rt g sl ->
     CloseSub sig rt (ERet (TCon d) : g) (SLCons DummyK u sl) ->
-    forall t. Is t ->
+    forall t.
+    Is t ->
     LogicalRuntimeType sig (ERet (TCon d) : g) L0 t ->
-    InvRes sig rt []
+    InvRes
+        sig
+        rt
+        []
         (actTyAt Zero Zero (SLCons DummyK u sl) t)
         (actTyAt Zero (Succ Zero) sl t)
 retInvBaseC sig rt rsig g sl d u cs cs1 (Is t) kt =
@@ -47,15 +51,21 @@ retInvBaseC sig rt rsig g sl d u cs cs1 (Is t) kt =
                 Refl ->
                     let k1 = closeLogicalRuntime sig rt (ERet (TCon d) : g) lst t cs1 kt
                      in case kt of
-                        LPrimitiveResult -> case t of
-                            TPrim p -> case closeTAtPrim (Succ Zero) sl p of
-                                Refl -> InvRes k1 Refl
-                        LLiftedResult kt0 -> case closeEntryAtRet Zero sl (TCon d) of
-                            Refl -> case closeTAtTCon Zero sl d of
-                                Refl -> case closeKAtType (Succ Zero) sl of
-                                    Refl -> case skelSubstIndex sig rt rsig u (actTyAt Zero (Succ Zero) sl t)
-                                        (NTVRet NTVNil) (closeLogicalKindPre sig rt g sl [ERet (TCon d)] t KType cs kt0) of
-                                        Refl -> InvRes k1 Refl
+                            LPrimitiveResult -> case t of
+                                TPrim p -> case closeTAtPrim (Succ Zero) sl p of
+                                    Refl -> InvRes k1 Refl
+                            LLiftedResult kt0 -> case closeEntryAtRet Zero sl (TCon d) of
+                                Refl -> case closeTAtTCon Zero sl d of
+                                    Refl -> case closeKAtType (Succ Zero) sl of
+                                        Refl -> case skelSubstIndex
+                                            sig
+                                            rt
+                                            rsig
+                                            u
+                                            (actTyAt Zero (Succ Zero) sl t)
+                                            (NTVRet NTVNil)
+                                            (closeLogicalKindPre sig rt g sl [ERet (TCon d)] t KType cs kt0) of
+                                            Refl -> InvRes k1 Refl
 
 -- | Carry the closing substitution of the branches past each trailing binder.
 retTel ::
@@ -70,8 +80,14 @@ retTel ::
       CloseSub sig rt (telCtx (telLift (lenSL ys) cbs) gp) (appSL ys2 (SLCons DummyK u sl)) ->
       RetTelRed sig rt [] [] skB (appSL ys2 (SLCons DummyK u (SLCons DummyK f sl))) cas
     ) ->
-    RetTelRed sig rt (shiftLamBs (Succ (lenSL ys)) (telLift (lenSL ys) cbs))
-        (skelsR sig rt Zero sl cbs) skB (appSL ys (SLCons DummyK u (SLCons DummyK f sl))) cas
+    RetTelRed
+        sig
+        rt
+        (shiftLamBs (Succ (lenSL ys)) (telLift (lenSL ys) cbs))
+        (skelsR sig rt Zero sl cbs)
+        skB
+        (appSL ys (SLCons DummyK u (SLCons DummyK f sl)))
+        cas
 retTel _ _ _ _ _ _ [] _ _ ys _ _ _ inv cs leaf = leaf ys Refl inv cs
 retTel sig rt g sl skB cas (MkLamB _ _ a : cbs) rB gp ys u f karr inv cs leaf =
     RTRCons
@@ -83,8 +99,19 @@ retTel sig rt g sl skB cas (MkLamB _ _ a : cbs) rB gp ys u f karr inv cs leaf =
                             Refl -> case closeEntryAtTerm Zero rest (shiftTyN (lenSL ys) a) of
                                 Refl -> case closeTAtEq Zero rest (shiftTyN (lenSL ys) a) of
                                     Refl ->
-                                        retTel sig rt g sl skB cas
-                                            cbs rB (ETerm (shiftTyN (lenSL ys) a) : gp) (SLCons k v ys) u f
+                                        retTel
+                                            sig
+                                            rt
+                                            g
+                                            sl
+                                            skB
+                                            cas
+                                            cbs
+                                            rB
+                                            (ETerm (shiftTyN (lenSL ys) a) : gp)
+                                            (SLCons k v ys)
+                                            u
+                                            f
                                             (arrCodRuntime karr)
                                             ( \(Is t) kt -> case actTyAtConsShift Zero k v rest (shiftTyN (lenSL ys) t) of
                                                 Refl -> inv (Is t) kt

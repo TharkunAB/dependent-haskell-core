@@ -47,7 +47,7 @@ module DHCore.Dep.Logical.Typing (
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk)
-import DHCore.Dep.Logical.FixNatSyntax (NatDecl, arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNatSyntax (NatDecl, RetZeroCtx, RetSuccCtx, natFixR (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Prim (PrimLit, litType (..), primRep (..))
@@ -596,6 +596,35 @@ data LogicalHasType sig g lvl e a where
             s
             (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
         LogicalHasType sig g L0 (natFixN d a tm mp (telLift (Succ Zero) cbs) q r z tm2 mp2 a2 s) (TArr tmA mfA mpA (TCon d) (arrsTy cbs rB))
+    -- | Peano recursion on a retained argument with a nominal equation in each branch.
+    LTyFixNatR ::
+        Is d ->
+        Is m ->
+        Is a ->
+        Is tm ->
+        Is vis ->
+        Is mp ->
+        Is cbs ->
+        Is rB ->
+        Is q ->
+        Is i ->
+        Is co ->
+        Is r ->
+        Is z ->
+        Is tm2 ->
+        Is vis2 ->
+        Is mp2 ->
+        Is a2 ->
+        Is s ->
+        Is tmA ->
+        Is visA ->
+        Is mpA ->
+        Lookup sig d (NatDecl m d) ->
+        HasType sig g (natFixR d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) (TPi tmA visA mpA (TCon d) (arrsTy cbs rB)) ->
+        LogicalKind sig g L0 (TPi tmA visA mpA (TCon d) (arrsTy cbs rB)) KType ->
+        LogicalHasType sig (RetZeroCtx d cbs i g) L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
+        LogicalHasType sig (RetSuccCtx d cbs i rB g) L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
+        LogicalHasType sig g L0 (natFixR d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) (TPi tmA visA mpA (TCon d) (arrsTy cbs rB))
     LTy0To1 ::
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g L1 e a
@@ -739,4 +768,5 @@ logicalToHasType sig (LTyLet kmp ka de db fr li) =
     TyLet kmp (logicalToHasKind sig ka) (logicalToHasType sig de) (logicalToHasType sig db) fr li
 logicalToHasType sig (LTyAbsurd dco ap kr) = TyAbsurd dco ap (logicalToHasKind sig kr)
 logicalToHasType _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
+logicalToHasType _ (LTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
 logicalToHasType sig (LTy0To1 d) = logicalToHasType sig d

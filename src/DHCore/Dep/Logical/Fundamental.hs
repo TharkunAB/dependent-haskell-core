@@ -45,8 +45,10 @@ import DHCore.Dep.EraseThm.Step (eraseValue)
 import DHCore.Dep.Lemmas (
     substShiftTy,
  )
+import DHCore.Dep.Logical.FixNatSyntax (retZeroCtx (..), retSuccCtx (..))
 import DHCore.Dep.Logical.FixNat (arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatFund (fixNatFund)
+import DHCore.Dep.Logical.FixNatRFund (fixNatFundR)
 import DHCore.Dep.Logical.NbE
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Logical.Skeleton (
@@ -1392,6 +1394,10 @@ fundamental sig rt ws _ lr g sl _ (EAbsurd r co) _ cs der@(LTyAbsurd _ _ _) =
     case closeEAtAbsurd Zero sl r co of
         Refl -> case closeHasType sig rt g sl (EAbsurd r co) r cs (logicalToHasType sig der) of
             TyAbsurd hco' ap' _ -> absurdClosedWith sig rt ws lr (closeCo sl co) hco' ap'
+fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (EFix _ _) _ cs (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
+    fixNatFundR sig rt ws rsig d m lNat g sl a tm vis mp cbs rB q i co r z tm2 vis2 mp2 a2 s tmA visA mpA cs dF kF
+        (\(Is sl') cs' -> fundamental sig rt ws ls lr (retZeroCtx d cbs i g) sl' L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) cs' dz)
+        (\(Is sl') cs' -> fundamental sig rt ws ls lr (retSuccCtx d cbs i rB g) sl' L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) cs' ds)
 fundamental sig rt ws ls lr g sl L0 (EFix _ _) _ cs (LTyFixNat (Is d) (Is m) (Is a) (Is tm) (Is mp) (Is cbs) (Is rB) (Is q) (Is res) (Is z) (Is tm2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is mfA) (Is mpA) lNat dF kF dz ds) =
     fixNatFund
         sig

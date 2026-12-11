@@ -16,6 +16,8 @@ module DHCore.Dep.Logical.FixShape (
     natFixPartsR,
     FixArrow (..),
     fixArrow,
+    FixPi (..),
+    fixPi,
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..))
@@ -174,6 +176,16 @@ fixArrow bs (TArr tmA mfA mpA _ t) = case arrowsAfter bs t of
     Just (MkArrows cbs rB) -> Just (MkFixArrow tmA mfA mpA cbs rB)
     Nothing -> Nothing
 fixArrow _ _ = Nothing
+
+-- | The retained arrow and its ordinary trailing binders.
+data FixPi = MkFixPi TermMode RetVis Ty (List LamB) Ty
+
+-- | Read the shape of the retained fixed-point type.
+fixPi :: List LamB -> Ty -> Maybe FixPi
+fixPi bs (TPi tmA visA mpA _ t) = case arrowsAfter bs t of
+    Just (MkArrows cbs rB) -> Just (MkFixPi tmA visA mpA cbs rB)
+    Nothing -> Nothing
+fixPi _ _ = Nothing
 
 -- | Binder types and a result type.
 data Arrows = MkArrows (List LamB) Ty

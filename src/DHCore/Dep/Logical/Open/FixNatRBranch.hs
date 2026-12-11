@@ -6,7 +6,6 @@
 module DHCore.Dep.Logical.Open.FixNatRBranch (
     zeroLeafO,
     succLeafO,
-    neutralLeafO,
 ) where
 
 import DHCore.Arith (LE (..))
@@ -15,24 +14,22 @@ import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.FixNatRAct (actNatSuccIx, actNatZeroIx)
 import DHCore.Dep.Logical.FixNatRIh (RetIhTy, actRetIhTy)
-import DHCore.Dep.Logical.FixNatRSteps (RetNatBranch (..), natCaseNeutral)
+import DHCore.Dep.Logical.FixNatRSteps (RetNatBranch (..))
 import DHCore.Dep.Logical.FixNatRUnfold (natSuccEqR, natZeroEqR)
 import DHCore.Dep.Logical.FixNatSyntax (natStepBodyR (..))
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), lenEntries (..))
-import DHCore.Dep.Logical.Neutral (NeReach)
-import DHCore.Dep.Logical.Open.Elim (reflect0)
 import DHCore.Dep.Logical.Open.FixNat (actTyAtConsShift)
 import DHCore.Dep.Logical.Open.FundBase (FundIH)
 import DHCore.Dep.Logical.Open.Relation (Red0O, Red1O (..), World, red0Expand)
 import DHCore.Dep.Logical.Open.SemSub (SemHitO (..), SemPartO (..), SemSub (..))
-import DHCore.Dep.Logical.Skeleton (SkelTy, skel0 (..))
+import DHCore.Dep.Logical.Skeleton (skel0 (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), actTyShift, lenSL (..))
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Sig (RoleTable, Sig)
 import DHCore.Dep.Subst (Hit (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), TermMode (..), Ty (..), instTm (..), reflect (..), shiftRepl (..), shiftTy (..), substE (..), termRepl (..))
-import DHCore.Dep.Typing (CoHas, Entry (..), HasType, WfSig)
+import DHCore.Dep.Typing (Entry (..), HasType)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -50,7 +47,11 @@ zeroLeafO sig rt gt _ sl d i bz z wd ss iz (RetNatBranch co hco tr) =
         Refl -> case actTyAtConsShift (lenEntries gt) (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl bz of
             Refl -> case natZeroEqR (lenEntries gt) sl co z of
                 Refl ->
-                    red0Expand sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero sl bz)) tr
+                    red0Expand
+                        sig
+                        rt
+                        (skel0 sig rt (actTyAt (lenEntries gt) Zero sl bz))
+                        tr
                         (iz gt (SLCons (RANom co) (ETy (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero)))) sl) wd (SSCons ss (SemHitO (HitCoer (Is co) hco) LTHCoer SPCoer)))
 
 -- | Use the successor branch with the predecessor, equation and induction hypothesis.
@@ -63,14 +64,24 @@ succLeafO ::
     Red0O sig rt (skel0 sig rt (TCon d)) gt p ->
     HasType sig gt (EApp f p) (instTm (actTyAt (lenEntries gt) (Succ Zero) sl b) p) ->
     Red1O sig rt (instTm (actTyAt (lenEntries gt) (Succ Zero) sl b) p) gt (EApp f p) ->
-    FundIH sig rt
+    FundIH
+        sig
+        rt
         (ETerm (RetIhTy (lenSL ys) b) : ECoer (shiftTy Zero i) (TPro d (Succ Zero) [] [TVar Zero]) : ERet (TCon d) : gp)
-        L0 s (shiftTy Zero (shiftTy Zero (shiftTy Zero bz))) ->
-    RetNatBranch sig gt e
+        L0
+        s
+        (shiftTy Zero (shiftTy Zero (shiftTy Zero bz))) ->
+    RetNatBranch
+        sig
+        gt
+        e
         (actTyAt (lenEntries gt) Zero (appSL ys (SLCons DummyK w sl)) i)
         (TPro d (Succ Zero) [] [reflect p])
-        (substE (Succ Zero) (shiftRepl Zero (termRepl p))
-            (actEAt (lenEntries gt) (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s))) ->
+        ( substE
+            (Succ Zero)
+            (shiftRepl Zero (termRepl p))
+            (actEAt (lenEntries gt) (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s))
+        ) ->
     Red0O sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero (appSL ys (SLCons DummyK w sl)) bz)) gt e
 succLeafO sig rt gt _ ys w f sl d i b bz s p wd ss dp kp rp dh rh istep (RetNatBranch co hco tr) =
     case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
@@ -86,21 +97,20 @@ succLeafO sig rt gt _ ys w f sl d i b bz s p wd ss dp kp rp dh rh istep (RetNatB
                                             Refl -> case actTyAtConsShift (lenEntries gt) k (EApp f p) sc (shiftTy Zero (shiftTy Zero bz)) of
                                                 Refl -> case natSuccEqR (lenEntries gt) ys w f sl p co s of
                                                     Refl ->
-                                                        red0Expand sig rt (skel0 sig rt (actTyAt (lenEntries gt) Zero rest bz)) tr
-                                                            (istep gt (SLCons k (EApp f p) sc) wd
-                                                                (SSCons
-                                                                    (SSCons (SSCons ss (SemHitO (HitRet (Is p) dp) LTHRet (SPRet kp rp)))
-                                                                        (SemHitO (HitCoer (Is co) hco) LTHCoer SPCoer))
-                                                                    (SemHitO (HitTerm (Is (EApp f p)) dh) LTHTerm (SPTerm rh))))
-
--- | Reflect a case whose scrutinee reaches an open neutral.
-neutralLeafO ::
-    foreach (sig :: Sig) (rt :: RoleTable) (gt :: List Entry) (sk :: SkelTy) ->
-    WfSig sig ->
-    foreach (q :: Ty) (i :: Ty) (w :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    HasType sig gt w a ->
-    CoHas sig gt co i (reflect w) ->
-    NeReach sig gt w ->
-    Red0O sig rt sk gt (ECaseR q i w co r alts)
-neutralLeafO sig rt gt sk ws q i w co r alts dw hco nw =
-    reflect0 sig rt sk (natCaseNeutral sig gt ws q i w co r alts dw hco nw)
+                                                        red0Expand
+                                                            sig
+                                                            rt
+                                                            (skel0 sig rt (actTyAt (lenEntries gt) Zero rest bz))
+                                                            tr
+                                                            ( istep
+                                                                gt
+                                                                (SLCons k (EApp f p) sc)
+                                                                wd
+                                                                ( SSCons
+                                                                    ( SSCons
+                                                                        (SSCons ss (SemHitO (HitRet (Is p) dp) LTHRet (SPRet kp rp)))
+                                                                        (SemHitO (HitCoer (Is co) hco) LTHCoer SPCoer)
+                                                                    )
+                                                                    (SemHitO (HitTerm (Is (EApp f p)) dh) LTHTerm (SPTerm rh))
+                                                                )
+                                                            )

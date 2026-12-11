@@ -1,8 +1,8 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE NoListTuplePuns #-}
 {-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | The open fundamental theorem at a retained Peano fixed point.
@@ -11,11 +11,10 @@ module DHCore.Dep.Logical.Open.FixNatRFund (
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), lamsLen (..), lamsLenTelLift, telCtx (..), skArrs (..), shiftLamBs (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), lamsLen (..), lamsLenTelLift, shiftLamBs (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.FixNatRSteps (RetCaseProof (..), proveRetCase)
-import DHCore.Dep.Logical.FixNatSyntax (LamB, NatDecl, RetNatCtx, RetSuccCtx, RetZeroCtx, natCaseR (..), natFixR (..))
+import DHCore.Dep.Logical.FixNatSyntax (LamB, NatDecl, RetSuccCtx, RetZeroCtx, natCaseR (..), natFixR (..))
 import DHCore.Dep.Logical.NbE (DummyK, LogicalTypeHit (..), SubList (..), lenEntries (..), skel0ConAppEq)
 import DHCore.Dep.Logical.Neutral (NeReach (..), neWkOk)
 import DHCore.Dep.Logical.Open.Elim (reflect0)
@@ -24,7 +23,7 @@ import DHCore.Dep.Logical.Open.FixNatFund (InvRes (..), arrsRuntimeCod)
 import DHCore.Dep.Logical.Open.FixNatN (wkSuccTrace, wkZeroTrace)
 import DHCore.Dep.Logical.Open.FixNatR (RetTelRedO (..), fixNatRedRO)
 import DHCore.Dep.Logical.Open.FixNatRBranch (succLeafO, zeroLeafO)
-import DHCore.Dep.Logical.Open.FixNatRTel (retPiCod, retInvBase, retTelO, skelArrsR, skelsR (..))
+import DHCore.Dep.Logical.Open.FixNatRTel (retInvBase, retPiCod, retTelO, skelArrsR, skelsR (..))
 import DHCore.Dep.Logical.Open.FundBase (FundIH, FundRes, semSubExt, worldHere)
 import DHCore.Dep.Logical.Open.Mono (monoRed0, monoRed1)
 import DHCore.Dep.Logical.Open.Relation (Red0O, Red1O (..), World (..), worldNoTypeVar, worldOk, worldTarget, worldWk)
@@ -96,7 +95,8 @@ moveRetO sig rt rsig d b g u f sl wd run = case wd of
                                         (monoRed1 sig rt rsig (instTm (actTyAt (lenEntries g) (Succ Zero) sl b) p) w g (EApp f p) wd rh)
                                         (wkSuccTrace sig w g u (worldOk wd) st)
                 RONeutral du (NeReach n st ne) ->
-                    RONeutral (hasTypeWkOk sig w g u (worldOk wd) du)
+                    RONeutral
+                        (hasTypeWkOk sig w g u (worldOk wd) du)
                         (NeReach (wkEAt w Zero n) (stepsWkOk sig w g u (worldOk wd) st) (neWkOk w g (worldOk wd) ne))
 
 -- | Interpret each path through the case with its typed scrutinee equation.
@@ -114,10 +114,15 @@ retBranchTelO ::
     RetRunO sig rt d (arrsTy cbs rB) g1 u f (wkSL w sl) ->
     FundIH sig rt (RetZeroCtx d cbs i g) L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
     FundIH sig rt (RetSuccCtx d cbs i rB g) L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
-    RetTelRedO sig rt (shiftLamBs (Succ Zero) (telLift Zero cbs))
+    RetTelRedO
+        sig
+        rt
+        (shiftLamBs (Succ Zero) (telLift Zero cbs))
         (skelsR sig rt (lenEntries gt) sl cbs)
         (skel0 sig rt (actTyAt (lenEntries gt) (Succ Zero) sl rB))
-        g1 (SLCons DummyK u (SLCons DummyK f (wkSL w sl))) (natCaseR d (lamsLen Zero cbs) q i co r z tm2 vis2 mp2 a2 s)
+        g1
+        (SLCons DummyK u (SLCons DummyK f (wkSL w sl)))
+        (natCaseR d (lamsLen Zero cbs) q i co r z tm2 vis2 mp2 a2 s)
 retBranchTelO sig rt ws rsig d _ lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 s u f wd ss ssu karr run iz istep =
     case worldWk wd of
         Is w -> case worldTarget gt wd of
@@ -125,24 +130,46 @@ retBranchTelO sig rt ws rsig d _ lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 
                 case Is (skel0 sig rt (actTyAt (lenEntries gt) (Succ Zero) sl rB)) of
                     Is skB -> case Is (arrsTy cbs rB) of
                         Is b ->
-                            retTelO sig rt rsig (ERet (TCon d) : g) gt sl skB (natCaseR d (lamsLen Zero cbs) q i co r z tm2 vis2 mp2 a2 s)
-                                cbs rB (ERet (TCon d) : g) g1 SLNil u f (wkSL w sl) karr (worldHere wd)
+                            retTelO
+                                sig
+                                rt
+                                rsig
+                                (ERet (TCon d) : g)
+                                gt
+                                sl
+                                skB
+                                (natCaseR d (lamsLen Zero cbs) q i co r z tm2 vis2 mp2 a2 s)
+                                cbs
+                                rB
+                                (ERet (TCon d) : g)
+                                g1
+                                SLNil
+                                u
+                                f
+                                (wkSL w sl)
+                                karr
+                                (worldHere wd)
                                 (retInvBase sig rt rsig gt g sl d u wd ss ssu)
-                                ssu run (moveRetO sig rt rsig d b)
-                                ( \g2 ys u2 f2 sl2 Refl wd2 inv ss2 run2 -> RTROLeaf (\dc ->
-                                    case inv (Is rB) (arrsRuntimeCod cbs karr) of
-                                        InvRes _ eqB -> case eqB of
-                                            Refl -> case run2 of
-                                                ROZero du st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
-                                                    RetCaseProof zcase _ _ ->
-                                                        zeroLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u2 sl2)) d i (shiftTyN (lenSL ys) rB) z wd2 ss2 (\g3 sl3 wd3 ss3 -> iz g3 sl3 wd3 ss3) (zcase st)
-                                                ROSucc (Is p) du dp rp dh rh st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
-                                                    RetCaseProof _ scase _ -> case skel0ConAppEq sig rt d [] lNat of
-                                                        Refl ->
-                                                            succLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) ys u2 f2 sl2 d i b (shiftTyN (lenSL ys) rB) s p wd2 ss2 dp (LKConApp (Is d) (Is []) lNat LKArgsNil) rp dh rh (\g3 sl3 wd3 ss3 -> istep g3 sl3 wd3 ss3) (scase (Is p) st)
-                                                RONeutral du ne -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
-                                                    RetCaseProof _ _ ncase -> reflect0 sig rt skB (ncase ne)
-                                ))
+                                ssu
+                                run
+                                (moveRetO sig rt rsig d b)
+                                ( \g2 ys u2 f2 sl2 Refl wd2 inv ss2 run2 ->
+                                    RTROLeaf
+                                        ( \dc ->
+                                            case inv (Is rB) (arrsRuntimeCod cbs karr) of
+                                                InvRes _ eqB -> case eqB of
+                                                    Refl -> case run2 of
+                                                        ROZero du st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
+                                                            RetCaseProof zcase _ _ ->
+                                                                zeroLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u2 sl2)) d i (shiftTyN (lenSL ys) rB) z wd2 ss2 (\g3 sl3 wd3 ss3 -> iz g3 sl3 wd3 ss3) (zcase st)
+                                                        ROSucc (Is p) du dp rp dh rh st -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
+                                                            RetCaseProof _ scase _ -> case skel0ConAppEq sig rt d [] lNat of
+                                                                Refl ->
+                                                                    succLeafO sig rt g2 (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) ys u2 f2 sl2 d i b (shiftTyN (lenSL ys) rB) s p wd2 ss2 dp (LKConApp (Is d) (Is []) lNat LKArgsNil) rp dh rh (\g3 sl3 wd3 ss3 -> istep g3 sl3 wd3 ss3) (scase (Is p) st)
+                                                        RONeutral du ne -> case proveRetCase sig g2 ws d lNat ys u2 f2 sl2 q i co r z tm2 vis2 mp2 a2 s du dc of
+                                                            RetCaseProof _ _ ncase -> reflect0 sig rt skB (ncase ne)
+                                        )
+                                )
 
 -- | Extend the semantic list with a typed and reducible retained scrutinee.
 extendNat ::
@@ -162,8 +189,18 @@ extendNat sig rt rsig d lNat gt g sl u wd ss du ru =
             Refl -> case wkEntryAtRet @Zero @(TCon d) w of
                 Refl -> case wkTyAtTCon w Zero d of
                     Refl -> case skel0ConAppEq sig rt d [] lNat of
-                        Refl -> semSubExt sig rt rsig gt g sl (ERet (TCon d)) wd ss
-                            (SemHitO (HitRet (Is u) du) LTHRet (SPRet (LKConApp (Is d) (Is []) lNat LKArgsNil) ru))
+                        Refl ->
+                            semSubExt
+                                sig
+                                rt
+                                rsig
+                                gt
+                                g
+                                sl
+                                (ERet (TCon d))
+                                wd
+                                ss
+                                (SemHitO (HitRet (Is u) du) LTHRet (SPRet (LKConApp (Is d) (Is []) lNat LKArgsNil) ru))
 
 -- | Interpret the retained fixed point at any semantic substitution.
 fixNatFundRO ::
@@ -189,37 +226,174 @@ fixNatFundRO sig rt ws rsig d m lNat gt g sl a tm vis mp cbs rB q i co r z tm2 v
                         Refl -> case actTyAtTCon (lenEntries gt) Zero sl d of
                             Refl -> case skel0ConAppEq sig rt d [] lNat of
                                 Refl -> case actKindType (lenEntries gt) (Succ Zero) sl of
-                                    Refl -> case skelUEnvIndep sig rt (lenSig sig) [SKMatch] []
-                                        (logicalKindToValidU sig rt rsig (actTyAt (lenEntries gt) (Succ Zero) sl b) (NTVRet (worldNoTypeVar wd0))
-                                            (logicalKindSubstList sig gt g sl [ERet (TCon d)] b (semSubToSubOk ss) kb)) of
+                                    Refl -> case skelUEnvIndep
+                                        sig
+                                        rt
+                                        (lenSig sig)
+                                        [SKMatch]
+                                        []
+                                        ( logicalKindToValidU
+                                            sig
+                                            rt
+                                            rsig
+                                            (actTyAt (lenEntries gt) (Succ Zero) sl b)
+                                            (NTVRet (worldNoTypeVar wd0))
+                                            (logicalKindSubstList sig gt g sl [ERet (TCon d)] b (semSubToSubOk ss) kb)
+                                        ) of
                                         Refl -> case skelArrsR sig rt (lenEntries gt) sl cbs rB of
                                             Refl -> case lamsLenTelLift Zero Zero cbs of
                                                 Refl ->
-                                                    fixNatRedRO sig rt ws d m lNat gt sl a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s
-                                                        tmA visA mpA b (skelsR sig rt (lenEntries gt) sl cbs) (skel0 sig rt (actTyAt (lenEntries gt) (Succ Zero) sl rB))
+                                                    fixNatRedRO
+                                                        sig
+                                                        rt
+                                                        ws
+                                                        d
+                                                        m
+                                                        lNat
+                                                        gt
+                                                        sl
+                                                        a
+                                                        tm
+                                                        vis
+                                                        mp
+                                                        (telLift Zero cbs)
+                                                        q
+                                                        i
+                                                        co
+                                                        r
+                                                        z
+                                                        tm2
+                                                        vis2
+                                                        mp2
+                                                        a2
+                                                        s
+                                                        tmA
+                                                        visA
+                                                        mpA
+                                                        b
+                                                        (skelsR sig rt (lenEntries gt) sl cbs)
+                                                        (skel0 sig rt (actTyAt (lenEntries gt) (Succ Zero) sl rB))
                                                         (hasTypeSubstList sig gt g sl [] f (semSubToSubOk ss) df)
                                                         ( \wd (Is u) du ru st -> case worldWk wd of
                                                             Is w -> case worldTarget gt wd of
                                                                 Is g1 ->
-                                                                    retBranchTelO sig rt ws rsig d m lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 s
-                                                                        u (actEAt (lenEntries g1) Zero (wkSL w sl) f) wd ss
-                                                                        (extendNat sig rt rsig d lNat gt g sl u wd ss du ru) (LLiftedResult kb) (ROZero du st) iz istep
+                                                                    retBranchTelO
+                                                                        sig
+                                                                        rt
+                                                                        ws
+                                                                        rsig
+                                                                        d
+                                                                        m
+                                                                        lNat
+                                                                        gt
+                                                                        g
+                                                                        sl
+                                                                        cbs
+                                                                        rB
+                                                                        q
+                                                                        i
+                                                                        co
+                                                                        r
+                                                                        z
+                                                                        tm2
+                                                                        vis2
+                                                                        mp2
+                                                                        a2
+                                                                        s
+                                                                        u
+                                                                        (actEAt (lenEntries g1) Zero (wkSL w sl) f)
+                                                                        wd
+                                                                        ss
+                                                                        (extendNat sig rt rsig d lNat gt g sl u wd ss du ru)
+                                                                        (LLiftedResult kb)
+                                                                        (ROZero du st)
+                                                                        iz
+                                                                        istep
                                                         )
                                                         ( \wd (Is u) du ru (Is p) dp rp dh rh st -> case worldWk wd of
                                                             Is w -> case worldTarget gt wd of
-                                                                Is g1 -> case retInvBase sig rt rsig gt g sl d p wd ss
-                                                                    (extendNat sig rt rsig d lNat gt g sl p wd ss dp rp) (Is b) (LLiftedResult kb) of
+                                                                Is g1 -> case retInvBase
+                                                                    sig
+                                                                    rt
+                                                                    rsig
+                                                                    gt
+                                                                    g
+                                                                    sl
+                                                                    d
+                                                                    p
+                                                                    wd
+                                                                    ss
+                                                                    (extendNat sig rt rsig d lNat gt g sl p wd ss dp rp)
+                                                                    (Is b)
+                                                                    (LLiftedResult kb) of
                                                                     InvRes kh eqH -> case eqH of
                                                                         Refl ->
-                                                                            retBranchTelO sig rt ws rsig d m lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 s
-                                                                                u (actEAt (lenEntries g1) Zero (wkSL w sl) f) wd ss
-                                                                                (extendNat sig rt rsig d lNat gt g sl u wd ss du ru) (LLiftedResult kb)
-                                                                                (ROSucc (Is p) du dp rp dh (R1Base kh rh) st) iz istep
+                                                                            retBranchTelO
+                                                                                sig
+                                                                                rt
+                                                                                ws
+                                                                                rsig
+                                                                                d
+                                                                                m
+                                                                                lNat
+                                                                                gt
+                                                                                g
+                                                                                sl
+                                                                                cbs
+                                                                                rB
+                                                                                q
+                                                                                i
+                                                                                co
+                                                                                r
+                                                                                z
+                                                                                tm2
+                                                                                vis2
+                                                                                mp2
+                                                                                a2
+                                                                                s
+                                                                                u
+                                                                                (actEAt (lenEntries g1) Zero (wkSL w sl) f)
+                                                                                wd
+                                                                                ss
+                                                                                (extendNat sig rt rsig d lNat gt g sl u wd ss du ru)
+                                                                                (LLiftedResult kb)
+                                                                                (ROSucc (Is p) du dp rp dh (R1Base kh rh) st)
+                                                                                iz
+                                                                                istep
                                                         )
                                                         ( \wd (Is u) du ru ne -> case worldWk wd of
                                                             Is w -> case worldTarget gt wd of
                                                                 Is g1 ->
-                                                                    retBranchTelO sig rt ws rsig d m lNat gt g sl cbs rB q i co r z tm2 vis2 mp2 a2 s
-                                                                        u (actEAt (lenEntries g1) Zero (wkSL w sl) f) wd ss
-                                                                        (extendNat sig rt rsig d lNat gt g sl u wd ss du ru) (LLiftedResult kb) (RONeutral du ne) iz istep
+                                                                    retBranchTelO
+                                                                        sig
+                                                                        rt
+                                                                        ws
+                                                                        rsig
+                                                                        d
+                                                                        m
+                                                                        lNat
+                                                                        gt
+                                                                        g
+                                                                        sl
+                                                                        cbs
+                                                                        rB
+                                                                        q
+                                                                        i
+                                                                        co
+                                                                        r
+                                                                        z
+                                                                        tm2
+                                                                        vis2
+                                                                        mp2
+                                                                        a2
+                                                                        s
+                                                                        u
+                                                                        (actEAt (lenEntries g1) Zero (wkSL w sl) f)
+                                                                        wd
+                                                                        ss
+                                                                        (extendNat sig rt rsig d lNat gt g sl u wd ss du ru)
+                                                                        (LLiftedResult kb)
+                                                                        (RONeutral du ne)
+                                                                        iz
+                                                                        istep
                                                         )

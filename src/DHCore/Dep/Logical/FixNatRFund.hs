@@ -11,21 +11,21 @@ module DHCore.Dep.Logical.FixNatRFund (
 
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), closeTAtTCon, lamsLen (..), lamsLenTelLift, telCtx (..), skArrs (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (appSL (..), arrsTy (..), closeTAtTCon, lamsLen (..), lamsLenTelLift, telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatAct (actTyAtTCon)
 import DHCore.Dep.Logical.FixNatFund (ClosedIH)
 import DHCore.Dep.Logical.FixNatRBranch (succLeaf, zeroLeaf)
-import DHCore.Dep.Logical.FixNatRClosed (RetTelRed (..), fixNatRedC)
+import DHCore.Dep.Logical.FixNatRClosed (RetTelRed (..), fixNatRedR)
 import DHCore.Dep.Logical.FixNatRSteps (RetCaseProof (..), proveRetCase)
 import DHCore.Dep.Logical.FixNatRTel (retInvBaseC, retTel)
-import DHCore.Dep.Logical.FixNatSyntax (LamB, NatDecl, RetNatCtx, RetSuccCtx, RetZeroCtx, natCaseR (..), natFixR (..))
+import DHCore.Dep.Logical.FixNatSyntax (LamB, NatDecl, RetSuccCtx, RetZeroCtx, natCaseR (..), natFixR (..))
 import DHCore.Dep.Logical.NbE (CloseSub (..), DummyK, Red0, Red1 (..), SemHit (..), SubList (..), closeE (..), closeEntryAtRet, closeHasType, closeKAtType, closeLogicalKindPre, closeT (..), skel0ConAppEq)
 import DHCore.Dep.Logical.Open.FixNatFund (InvRes (..), arrsRuntimeCod)
 import DHCore.Dep.Logical.Open.FixNatRTel (retPiCod, skelArrsR, skelsR (..))
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), SkelTy (..), lenSig (..), logicalKindToValidU, skel0 (..), skelUEnvIndep, skelUWith (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..), closeEAtEq, closeTAtEq, lenSL (..))
 import DHCore.Dep.Logical.SubActionCon (actTyAtPi)
-import DHCore.Dep.Logical.Typing (Level (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalKind, LogicalRuntimeType (..))
 import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RetVis, TermMode (..), Ty (..), shiftTyN (..))
 import DHCore.Dep.Typing (Entry (..), HasType, RolesSig, WfSig)
@@ -68,34 +68,98 @@ fixNatFundR sig rt ws rsig d m lNat g sl a tm vis mp cbs rB q i co r z tm2 vis2 
                                                                         Is cas -> case Is (skel0 sig rt (actTyAt Zero (Succ Zero) sl rB)) of
                                                                             Is skB ->
                                                                                 let karr = LLiftedResult kb
-                                                                                 in fixNatRedC sig rt ws d m lNat sl a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s
-                                                                                tmA visA mpA b (skelsR sig rt Zero sl cbs) skB
-                                                                                (closeHasType sig rt g sl raw tf cs df)
-                                                                                ( \(Is u) du ru trace ->
-                                                                                    let csu = closeNat sig rt g sl d u cs du ru
-                                                                                     in retTel sig rt (ERet (TCon d) : g) sl skB cas cbs rB (ERet (TCon d) : g) SLNil u f karr
-                                                                                        (retInvBaseC sig rt rsig g sl d u cs csu) csu
-                                                                                        ( \ys Refl inv csb -> RTRLeaf (\dc ->
-                                                                                            case inv (Is rB) (arrsRuntimeCod cbs karr) of
-                                                                                                InvRes _ eqB -> case eqB of
-                                                                                                    Refl -> case proveRetCase sig [] ws d lNat ys u f sl q i co r z tm2 vis2 mp2 a2 s du dc of
-                                                                                                        RetCaseProof zcase _ _ ->
-                                                                                                            zeroLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)) d i (shiftTyN (lenSL ys) rB) z csb iz (zcase trace)
-                                                                                        )))
-                                                                                ( \(Is u) du ru (Is p) dp rp dh rh trace ->
-                                                                                    let csu = closeNat sig rt g sl d u cs du ru
-                                                                                        csp = closeNat sig rt g sl d p cs dp rp
-                                                                                     in case retInvBaseC sig rt rsig g sl d p cs csp (Is b) karr of
-                                                                                        InvRes kh eqH -> case eqH of
-                                                                                            Refl -> retTel sig rt (ERet (TCon d) : g) sl skB cas cbs rB (ERet (TCon d) : g) SLNil u f karr
-                                                                                                (retInvBaseC sig rt rsig g sl d u cs csu) csu
-                                                                                                ( \ys Refl inv csb -> RTRLeaf (\dc ->
-                                                                                                    case inv (Is rB) (arrsRuntimeCod cbs karr) of
-                                                                                                        InvRes _ eqB -> case eqB of
-                                                                                                            Refl -> case proveRetCase sig [] ws d lNat ys u f sl q i co r z tm2 vis2 mp2 a2 s du dc of
-                                                                                                                RetCaseProof _ scase _ ->
-                                                                                                                    succLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) ys u f sl d i b (shiftTyN (lenSL ys) rB) s p csb dp rp dh (R1Base kh rh) istep (scase (Is p) trace)
-                                                                                                )))
+                                                                                 in fixNatRedR
+                                                                                        sig
+                                                                                        rt
+                                                                                        ws
+                                                                                        d
+                                                                                        m
+                                                                                        lNat
+                                                                                        sl
+                                                                                        a
+                                                                                        tm
+                                                                                        vis
+                                                                                        mp
+                                                                                        (telLift Zero cbs)
+                                                                                        q
+                                                                                        i
+                                                                                        co
+                                                                                        r
+                                                                                        z
+                                                                                        tm2
+                                                                                        vis2
+                                                                                        mp2
+                                                                                        a2
+                                                                                        s
+                                                                                        tmA
+                                                                                        visA
+                                                                                        mpA
+                                                                                        b
+                                                                                        (skelsR sig rt Zero sl cbs)
+                                                                                        skB
+                                                                                        (closeHasType sig rt g sl raw tf cs df)
+                                                                                        ( \(Is u) du ru trace ->
+                                                                                            let csu = closeNat sig rt g sl d u cs du ru
+                                                                                             in retTel
+                                                                                                    sig
+                                                                                                    rt
+                                                                                                    (ERet (TCon d) : g)
+                                                                                                    sl
+                                                                                                    skB
+                                                                                                    cas
+                                                                                                    cbs
+                                                                                                    rB
+                                                                                                    (ERet (TCon d) : g)
+                                                                                                    SLNil
+                                                                                                    u
+                                                                                                    f
+                                                                                                    karr
+                                                                                                    (retInvBaseC sig rt rsig g sl d u cs csu)
+                                                                                                    csu
+                                                                                                    ( \ys Refl inv csb ->
+                                                                                                        RTRLeaf
+                                                                                                            ( \dc ->
+                                                                                                                case inv (Is rB) (arrsRuntimeCod cbs karr) of
+                                                                                                                    InvRes _ eqB -> case eqB of
+                                                                                                                        Refl -> case proveRetCase sig [] ws d lNat ys u f sl q i co r z tm2 vis2 mp2 a2 s du dc of
+                                                                                                                            RetCaseProof zcase _ _ ->
+                                                                                                                                zeroLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) (appSL ys (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) u sl)) d i (shiftTyN (lenSL ys) rB) z csb iz (zcase trace)
+                                                                                                            )
+                                                                                                    )
+                                                                                        )
+                                                                                        ( \(Is u) du ru (Is p) dp rp dh rh trace ->
+                                                                                            let csu = closeNat sig rt g sl d u cs du ru
+                                                                                                csp = closeNat sig rt g sl d p cs dp rp
+                                                                                             in case retInvBaseC sig rt rsig g sl d p cs csp (Is b) karr of
+                                                                                                    InvRes kh eqH -> case eqH of
+                                                                                                        Refl ->
+                                                                                                            retTel
+                                                                                                                sig
+                                                                                                                rt
+                                                                                                                (ERet (TCon d) : g)
+                                                                                                                sl
+                                                                                                                skB
+                                                                                                                cas
+                                                                                                                cbs
+                                                                                                                rB
+                                                                                                                (ERet (TCon d) : g)
+                                                                                                                SLNil
+                                                                                                                u
+                                                                                                                f
+                                                                                                                karr
+                                                                                                                (retInvBaseC sig rt rsig g sl d u cs csu)
+                                                                                                                csu
+                                                                                                                ( \ys Refl inv csb ->
+                                                                                                                    RTRLeaf
+                                                                                                                        ( \dc ->
+                                                                                                                            case inv (Is rB) (arrsRuntimeCod cbs karr) of
+                                                                                                                                InvRes _ eqB -> case eqB of
+                                                                                                                                    Refl -> case proveRetCase sig [] ws d lNat ys u f sl q i co r z tm2 vis2 mp2 a2 s du dc of
+                                                                                                                                        RetCaseProof _ scase _ ->
+                                                                                                                                            succLeaf sig rt (telCtx (telLift Zero cbs) (ERet (TCon d) : g)) ys u f sl d i b (shiftTyN (lenSL ys) rB) s p csb dp rp dh (R1Base kh rh) istep (scase (Is p) trace)
+                                                                                                                        )
+                                                                                                                )
+                                                                                        )
 
 -- | The bound retained index does not affect the result skeleton.
 retPiSkelC ::
@@ -111,9 +175,21 @@ retPiSkelC sig rt rsig g sl d b cs kb =
         Refl -> case closeEntryAtRet Zero sl (TCon d) of
             Refl -> case closeTAtTCon Zero sl d of
                 Refl -> case closeKAtType (Succ Zero) sl of
-                    Refl -> skelUEnvIndep sig rt (lenSig sig) [SKMatch] []
-                        (logicalKindToValidU sig rt rsig (actTyAt Zero (Succ Zero) sl b) (NTVRet NTVNil)
-                            (closeLogicalKindPre sig rt g sl [ERet (TCon d)] b KType cs kb))
+                    Refl ->
+                        skelUEnvIndep
+                            sig
+                            rt
+                            (lenSig sig)
+                            [SKMatch]
+                            []
+                            ( logicalKindToValidU
+                                sig
+                                rt
+                                rsig
+                                (actTyAt Zero (Succ Zero) sl b)
+                                (NTVRet NTVNil)
+                                (closeLogicalKindPre sig rt g sl [ERet (TCon d)] b KType cs kb)
+                            )
 
 -- | Add the retained scrutinee to a closing list.
 closeNat ::

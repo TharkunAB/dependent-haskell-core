@@ -67,6 +67,7 @@ import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Logical.FixNatRTransport (substNatFixR, substRetIhTy)
 import DHCore.Dep.Logical.FixNat (
     arrsTy (..),
     arrsTySubst,
@@ -83,7 +84,7 @@ import DHCore.Dep.Logical.FixNat (
     telLift (..),
     telLiftSubst,
  )
-import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsLen (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
+import DHCore.Dep.Logical.FixNatSyntax (RetIhTy, natFixR (..), retZeroCtx (..), retSuccCtx (..), LamB (..), lamsLen (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), isLevelHT, logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
@@ -228,6 +229,7 @@ logicalHasTypeTo1 d@(LTyCaseR _ _ _ _ _ _ _ _) = LTy0To1 d
 logicalHasTypeTo1 (LTyLet kpi ka de db fr li) = LTyLet kpi ka de (logicalHasTypeTo1 db) fr li
 logicalHasTypeTo1 (LTyAbsurd dco ap kr) = LTyAbsurd dco ap (logicalKindTo1 kr)
 logicalHasTypeTo1 d@(LTyFixNat{}) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyFixNatR{}) = LTy0To1 d
 logicalHasTypeTo1 d@(LTy0To1 _) = d
 
 -- | 'logicalHasTypeTo1' on literal branches.
@@ -639,6 +641,112 @@ logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a)
                                                                                                                         (lshWk @(ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy (substCbs c (cohEvidence k0 e0) cbs) (substTy c (cohEvidence k0 e0) rB)))) sig (ETerm (TCon d) : (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g'))) (shiftE Zero (telE (telLift (Succ Zero) cbs) (shiftE Zero e0))) (lshWk @(ETerm (TCon d)) sig (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g')) (telE (telLift (Succ Zero) cbs) (shiftE Zero e0)) lsh1))
                                                                                                                         ds
                                                                                                                     )
+logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
+    case substNatFixR c (cohEvidence k0 e0) d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s of
+        Refl -> case telLiftSubst Zero (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs of
+            Refl -> case arrsTySubst (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs rB of
+                Refl -> case lamsLenTelLift (Succ c) Zero cbs of
+                    Refl -> case lamsLenTelLift (Succ (Succ c)) Zero cbs of
+                        Refl -> case lamsLenTelLift (Succ (Succ (Succ (Succ c)))) Zero cbs of
+                            Refl -> case lamsLenTelLift Zero Zero cbs of
+                                Refl -> case lamsLenTelLift (Succ Zero) Zero cbs of
+                                    Refl -> case lamsLenTelLift (Succ (Succ Zero)) Zero cbs of
+                                        Refl -> case lamsLenTelLift (Succ (Succ (Succ (Succ Zero)))) Zero cbs of
+                                            Refl -> case lamsLenSubstCbs Zero (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs of
+                                                Refl -> case lamsLenSucc Zero cbs of
+                                                    Refl -> case lamsLenSucc (Succ Zero) cbs of
+                                                        Refl -> case lamsLenSucc (Succ (Succ Zero)) cbs of
+                                                            Refl -> case lamsLenSucc (Succ (Succ (Succ Zero))) cbs of
+                                                                Refl -> case lamsLenSucc (Succ c) cbs of
+                                                                    Refl -> case lamsLenSucc (Succ (Succ c)) cbs of
+                                                                        Refl -> case lamsLenSucc (Succ (Succ (Succ c))) cbs of
+                                                                            Refl -> case lamsLenPlus Zero (Succ c) cbs of
+                                                                                Refl -> case shiftCohEvidence Zero k0 e0 of
+                                                                                    Refl -> case telCoh (telLift Zero cbs) (shiftRArg Zero k0) (shiftE Zero e0) of
+                                                                                        Refl -> case shiftReplNSucc (lamsLen Zero cbs) (cohEvidence k0 e0) of
+                                                                                            Refl -> case shiftCohEvidence Zero (telK (telLift Zero cbs) (shiftRArg Zero k0)) (telE (telLift Zero cbs) (shiftE Zero e0)) of
+                                                                                                Refl -> case shiftCohEvidence Zero (shiftRArg Zero (telK (telLift Zero cbs) (shiftRArg Zero k0))) (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0))) of
+                                                                                                    Refl -> case shiftCohEvidence Zero (shiftRArg Zero (shiftRArg Zero (telK (telLift Zero cbs) (shiftRArg Zero k0)))) (shiftE Zero (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0)))) of
+                                                                                                        Refl -> case shiftReplNSucc (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0) of
+                                                                                                            Refl -> case shiftReplNSucc (Succ (Succ (Succ (lamsLen Zero cbs)))) (cohEvidence k0 e0) of
+                                                                                                                Refl -> case substTyNComm (Succ (lamsLen Zero cbs)) (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) rB of
+                                                                                                                    Refl -> case substTyNComm (Succ (Succ (Succ (lamsLen Zero cbs)))) (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) rB of
+                                                                                                                        Refl -> case shiftSubstTy Zero (lamsLen (Succ c) cbs) LEZero (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i of
+                                                                                                                            Refl -> case substRetIhTy (lamsLen Zero cbs) c (cohEvidence k0 e0) (arrsTy cbs rB) of
+                                                                                                                                Refl ->
+                                                                                                                                    let sub1 = telUnder sig (Succ c) (ERet (TCon d) : g') (shiftRArg Zero k0) (shiftE Zero e0) (telLift Zero cbs) (under @(ERet (TCon d)) sig c g' sub)
+                                                                                                                                        lsh1 = telLsh sig (Succ c) (cohEvidence (shiftRArg Zero k0) (shiftE Zero e0)) (ERet (TCon d) : g') (shiftE Zero e0) (telLift Zero cbs) (lshWk @(ERet (TCon d)) sig g' e0 lsh)
+                                                                                                                                     in LTyFixNatR
+                                                                                                                                            (Is d)
+                                                                                                                                            (Is m)
+                                                                                                                                            (Is (substTy c (cohEvidence k0 e0) a))
+                                                                                                                                            (Is tm)
+                                                                                                                                            (Is vis)
+                                                                                                                                            (Is (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) mp))
+                                                                                                                                            (Is (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs))
+                                                                                                                                            (Is (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) rB))
+                                                                                                                                            (Is (substTy (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) q))
+                                                                                                                                            (Is (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i))
+                                                                                                                                            (Is (substCo (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) co))
+                                                                                                                                            (Is (substTy (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) r))
+                                                                                                                                            (Is (substE (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) z))
+                                                                                                                                            (Is tm2)
+                                                                                                                                            (Is vis2)
+                                                                                                                                            (Is (substTy (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) mp2))
+                                                                                                                                            (Is (substTy (Succ (lamsLen (Succ c) cbs)) (shiftReplN (Succ (Succ (lamsLen Zero cbs))) (cohEvidence k0 e0)) a2))
+                                                                                                                                            (Is (substE (Succ (Succ (Succ (lamsLen (Succ c) cbs)))) (shiftReplN (Succ (Succ (Succ (Succ (lamsLen Zero cbs))))) (cohEvidence k0 e0)) s))
+                                                                                                                                            (Is tmA)
+                                                                                                                                            (Is visA)
+                                                                                                                                            (Is (substTy c (cohEvidence k0 e0) mpA))
+                                                                                                                                            lNat
+                                                                                                                                            (tySubst sig c g g' k0 e0 (natFixR d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) sub dF)
+                                                                                                                                            (logicalKindSubst sig c g g' k0 e0 (TPi tmA visA mpA (TCon d) (arrsTy cbs rB)) sub (lshTy lsh) kF)
+                                                                                                                                            ( logicalHasTypeSubst
+                                                                                                                                                sig
+                                                                                                                                                L0
+                                                                                                                                                (Succ (lamsLen (Succ c) cbs))
+                                                                                                                                                (retZeroCtx d cbs i g)
+                                                                                                                                                (retZeroCtx d (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs) (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i) g')
+                                                                                                                                                (shiftRArg Zero (telK (telLift Zero cbs) (shiftRArg Zero k0)))
+                                                                                                                                                (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0)))
+                                                                                                                                                z
+                                                                                                                                                (under @(ECoer i (TPro d Zero [] [])) sig (lamsLen (Succ c) cbs) (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')) sub1)
+                                                                                                                                                (lshWk @(ECoer (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i) (TPro d Zero [] [])) sig (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')) (telE (telLift Zero cbs) (shiftE Zero e0)) lsh1)
+                                                                                                                                                dz
+                                                                                                                                            )
+                                                                                                                                            ( logicalHasTypeSubst
+                                                                                                                                                sig
+                                                                                                                                                L0
+                                                                                                                                                (Succ (Succ (Succ (lamsLen (Succ c) cbs))))
+                                                                                                                                                (retSuccCtx d cbs i rB g)
+                                                                                                                                                (retSuccCtx d (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs) (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i) (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) rB) g')
+                                                                                                                                                (shiftRArg Zero (shiftRArg Zero (shiftRArg Zero (telK (telLift Zero cbs) (shiftRArg Zero k0)))))
+                                                                                                                                                (shiftE Zero (shiftE Zero (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0)))))
+                                                                                                                                                s
+                                                                                                                                                ( under @(ETerm (RetIhTy (lamsLen Zero cbs) (arrsTy cbs rB)))
+                                                                                                                                                    sig
+                                                                                                                                                    (Succ (Succ (lamsLen (Succ c) cbs)))
+                                                                                                                                                    (ECoer (shiftTy Zero (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i)) (TPro d (Succ Zero) [] [TVar Zero]) : ERet (TCon d) : (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')))
+                                                                                                                                                    ( under @(ECoer (shiftTy Zero i) (TPro d (Succ Zero) [] [TVar Zero]))
+                                                                                                                                                        sig
+                                                                                                                                                        (Succ (lamsLen (Succ c) cbs))
+                                                                                                                                                        (ERet (TCon d) : (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')))
+                                                                                                                                                        (under @(ERet (TCon d)) sig (lamsLen (Succ c) cbs) (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')) sub1)
+                                                                                                                                                    )
+                                                                                                                                                )
+                                                                                                                                                ( lshWk @(ETerm (RetIhTy (lamsLen Zero cbs) (arrsTy (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs) (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) rB))))
+                                                                                                                                                    sig
+                                                                                                                                                    (ECoer (shiftTy Zero (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i)) (TPro d (Succ Zero) [] [TVar Zero]) : ERet (TCon d) : (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')))
+                                                                                                                                                    (shiftE Zero (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0))))
+                                                                                                                                                    ( lshWk @(ECoer (shiftTy Zero (substTy (lamsLen (Succ c) cbs) (shiftReplN (Succ (lamsLen Zero cbs)) (cohEvidence k0 e0)) i)) (TPro d (Succ Zero) [] [TVar Zero]))
+                                                                                                                                                        sig
+                                                                                                                                                        (ERet (TCon d) : (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')))
+                                                                                                                                                        (shiftE Zero (telE (telLift Zero cbs) (shiftE Zero e0)))
+                                                                                                                                                        (lshWk @(ERet (TCon d)) sig (telCtx (telLift Zero (substCbs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs)) (ERet (TCon d) : g')) (telE (telLift Zero cbs) (shiftE Zero e0)) lsh1)
+                                                                                                                                                    )
+                                                                                                                                                )
+                                                                                                                                                ds
+                                                                                                                                            )
 logicalHasTypeSubst sig _ c g g' k0 e0 e sub lsh (LTy0To1 d) = LTy0To1 (logicalHasTypeSubst sig L0 c g g' k0 e0 e sub lsh d)
 
 -- | 'logicalHasTypeSubst' on literal branches.
