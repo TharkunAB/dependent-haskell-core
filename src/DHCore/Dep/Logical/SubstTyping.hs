@@ -51,6 +51,7 @@ module DHCore.Dep.Logical.SubstTyping (
 ) where
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
+import DHCore.Arith (plusAssoc)
 import DHCore.Dep.AlmostDevoid (
     devoidEmpty,
     devoidKSubst,
@@ -67,11 +68,20 @@ import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftedRepl, freshSubstTy, letIndexSubst)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Logical.FixDataAct (actDataFix, actStructuralAlts (..))
+import DHCore.Dep.Logical.FixDataShape (actFixAltsShapeAt, actShiftedTy, fixAltScope)
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), dataFix (..), ihContext (..), positionCount (..))
+import qualified DHCore.Dep.Logical.NbE as Closed
+import DHCore.Dep.Logical.FixNatAct (actLamBs (..))
+import DHCore.Dep.Logical.FixDataTransport (BaseSub (..), actSubLamBs, branchCutoffTransport, ihUnder, shiftEntryN (..), substBase, telBaseE, telBaseK)
+import DHCore.Dep.Logical.SubAction (actTyAt (..))
+import DHCore.Dep.Logical.SubActionCon (actTyAtConApp)
 import DHCore.Dep.Logical.FixNatRTransport (substNatFixR, substRetIhTy)
 import DHCore.Dep.Logical.FixNat (
     arrsTy (..),
     arrsTySubst,
     lamsLenPlus,
+    lamsLenSubst,
     lamsLenSubstCbs,
     lamsLenSucc,
     lamsLenTelLift,
@@ -85,7 +95,8 @@ import DHCore.Dep.Logical.FixNat (
     telLiftSubst,
  )
 import DHCore.Dep.Logical.FixNatSyntax (RetIhTy, natFixR (..), retZeroCtx (..), retSuccCtx (..), LamB (..), lamsLen (..), substLamBs (..), telCtx (..), telE (..), telH (..), telK (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), isLevelHT, logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..))
+import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), shiftRArgN (..), isLevelHT, logicalKArgsSubst (..), logicalKindSubst (..), logicalRuntimeSubst (..), logicalWfIdxSubst (..), lthWk (..))
+import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substSizeOrdPred, substSizeSortKind, typedCanon, unreflectTyping)
@@ -104,7 +115,7 @@ import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -230,6 +241,7 @@ logicalHasTypeTo1 (LTyLet kpi ka de db fr li) = LTyLet kpi ka de (logicalHasType
 logicalHasTypeTo1 (LTyAbsurd dco ap kr) = LTyAbsurd dco ap (logicalKindTo1 kr)
 logicalHasTypeTo1 d@(LTyFixNat{}) = LTy0To1 d
 logicalHasTypeTo1 d@(LTyFixNatR{}) = LTy0To1 d
+logicalHasTypeTo1 d@(LTyFixData{}) = LTy0To1 d
 logicalHasTypeTo1 d@(LTy0To1 _) = d
 
 -- | 'logicalHasTypeTo1' on literal branches.
@@ -641,6 +653,25 @@ logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNat (Is d) (Is m) (Is a)
                                                                                                                         (lshWk @(ETerm (shiftTyN (Succ (Succ (lamsLen Zero cbs))) (arrsTy (substCbs c (cohEvidence k0 e0) cbs) (substTy c (cohEvidence k0 e0) rB)))) sig (ETerm (TCon d) : (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g'))) (shiftE Zero (telE (telLift (Succ Zero) cbs) (shiftE Zero e0))) (lshWk @(ETerm (TCon d)) sig (telCtx (telLift (Succ Zero) (substCbs c (cohEvidence k0 e0) cbs)) (ETerm (TCon d) : g')) (telE (telLift (Succ Zero) cbs) (shiftE Zero e0)) lsh1))
                                                                                                                         ds
                                                                                                                     )
+logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+    case substBase sig g sub of
+        BaseSub (Is bk) (Is be) ->
+            let sl = SLCons bk be SLNil
+                repl = cohEvidence k0 e0
+             in case actDataFix Zero c sl a dom tm mp [] q r alts (fixAltScope Zero alts shape) of
+                    Refl -> case actTyAtConApp Zero c sl d ts of
+                        Refl -> LTyFixData
+                            (Is d) (Is ks) (Is (substTys c repl ts)) (Is (substTy c repl b))
+                            (Is (substTy c repl a)) (Is (actTyAt Zero (Succ c) sl dom)) (Is tm) (Is (actTyAt Zero (Succ c) sl mp))
+                            (Is (actTyAt Zero (Succ (Succ c)) sl q)) (Is (actTyAt Zero (Succ (Succ c)) sl r))
+                            (Is (actStructuralAlts Zero (Succ c) sl alts))
+                            (Is tmA) (Is (substTy c repl mfA)) (Is (substTy c repl mpA))
+                            ld
+                            (tySubst sig c g g' k0 e0 (dataFix a dom tm mp [] q r alts) sub df)
+                            (logicalKindSubst sig c g g' k0 e0 (TArr tmA mfA mpA (tConApp d ts) b) sub (lshTy lsh) kf)
+                            (logicalKArgsSubst sig c g g' k0 e0 ts ks [] sub (lshTy lsh) lka)
+                            (actFixAltsShapeAt Zero c Zero sl (tConApp d ts) alts shape)
+                            (substStructuralPremises sig c g g' bk be (tConApp d ts) b alts sub lsh branches)
 logicalHasTypeSubst sig _ c g g' k0 e0 _ sub lsh (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
     case substNatFixR c (cohEvidence k0 e0) d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s of
         Refl -> case telLiftSubst Zero (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) cbs of
@@ -841,3 +872,105 @@ logicalSlotsOkSubstEnv sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) e
 logicalSlotsOkSubstEnv _ _ _ _ _ _ [] (_ : _) _ _ _ _ _ ok = case ok of {}
 logicalSlotsOkSubstEnv _ _ _ _ _ _ [] [] (_ : _) _ _ _ _ ok = case ok of {}
 logicalSlotsOkSubstEnv _ _ _ _ _ _ [] [] [] (_ : _) _ _ _ ok = case ok of {}
+
+-- | Substitute the kind of each field annotation in its own scope.
+substStructuralFields ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (bs :: List LamB) ->
+    SubstAt sig c g g' k0 e0 h ->
+    LogicalSubHit sig g' e0 h ->
+    FieldKinds sig g bs ->
+    FieldKinds sig g' (substLamBs c (cohEvidence k0 e0) bs)
+substStructuralFields _ _ _ _ _ _ [] _ _ FieldKindsEnd = FieldKindsEnd
+substStructuralFields sig c g g' k0 e0 (MkLamB _ _ a : bs) sub lsh (FieldKindsCons k rest) =
+    let a' = substTy c (cohEvidence k0 e0) a
+     in case shiftCohEvidence Zero k0 e0 of
+            Refl ->
+                FieldKindsCons
+                    (logicalRuntimeSubst sig c g g' k0 e0 a sub (lshTy lsh) k)
+                    ( substStructuralFields
+                        sig
+                        (Succ c)
+                        (ETerm a : g)
+                        (ETerm a' : g')
+                        (shiftRArg Zero k0)
+                        (shiftE Zero e0)
+                        bs
+                        (under @(ETerm a) sig c g' sub)
+                        (lshWk @(ETerm a') sig g' e0 lsh)
+                        rest
+                    )
+
+-- | Lift the logical hit through the substituted hypothesis context.
+ihLogicalHit ::
+    foreach (sig :: Sig) (c :: Nat) (depth :: Nat) (h :: Nat) (b :: Ty) (g :: List Entry) (e :: Expr) ->
+    LogicalSubHit sig g (Closed.shiftEN (plus depth c) e) en ->
+    LogicalSubHit sig (ihContext depth b h g) (Closed.shiftEN (plus h (plus depth c)) e) (shiftEntryN h en)
+ihLogicalHit _ _ _ Zero _ _ _ lsh = lsh
+ihLogicalHit sig c depth (Succ h) b g e lsh =
+    lshWk @(ETerm (shiftTyN (plus h depth) b))
+        sig
+        (ihContext depth b h g)
+        (Closed.shiftEN (plus h (plus depth c)) e)
+        (ihLogicalHit sig c depth h b g e lsh)
+
+-- | Substitute into each branch below the scrutinee, fields and hypotheses.
+substStructuralPremises ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (bk :: RArg) (be :: Expr) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
+    SubstAt sig c g g' (shiftRArgN c bk) (Closed.shiftEN c be) h ->
+    LogicalSubHit sig g' (Closed.shiftEN c be) h ->
+    DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts ->
+    DataPremises
+        (FieldKinds sig)
+        (LogicalBranch sig)
+        (actTyAt Zero c (SLCons bk be SLNil) dom)
+        (actTyAt Zero c (SLCons bk be SLNil) b)
+        g'
+        (actStructuralAlts Zero (Succ c) (SLCons bk be SLNil) alts)
+substStructuralPremises _ _ _ _ _ _ _ _ [] _ _ PremisesEnd = PremisesEnd
+substStructuralPremises sig c g g' bk be dom b (MkDataFixAlt bs ps e : as) sub lsh (PremiseCons kinds (LogicalBranch de) rest) =
+    let sl = SLCons bk be SLNil
+        k0 = shiftRArgN c bk
+        e0 = Closed.shiftEN c be
+        dom' = actTyAt Zero c sl dom
+        b' = actTyAt Zero c sl b
+        depth = lamsLen (Succ Zero) bs
+        ihs = positionCount ps
+        total = plus ihs depth
+        scrutCtx = ETerm dom : g
+        scrutCtx' = ETerm dom' : g'
+        fieldCtx = telCtx bs scrutCtx
+        repl1 = cohEvidence (shiftRArg Zero k0) (shiftE Zero e0)
+        fieldCtx' = telCtx (actLamBs Zero (Succ c) sl bs) scrutCtx'
+     in case actSubLamBs (Succ c) bk be bs of
+            Refl -> case lamsLenSubst (Succ Zero) (Succ c) repl1 bs of
+                Refl -> case branchCutoffTransport c bs ps of
+                    Refl -> case lamsLenPlus (Succ Zero) c bs of
+                        Refl -> case telBaseK (Succ c) bk bs of
+                            Refl -> case telBaseE (Succ c) be bs of
+                                Refl -> case actShiftedTy Zero c total sl b of
+                                    Refl -> case plusAssoc ihs depth c of
+                                        Refl ->
+                                            let scrutSub = under @(ETerm dom) sig c g' sub
+                                                scrutHit = lshWk @(ETerm dom') sig g' e0 lsh
+                                                fieldSub = telUnder sig (Succ c) scrutCtx' (shiftRArg Zero k0) (shiftE Zero e0) bs scrutSub
+                                                fieldHit = telLsh sig (Succ c) repl1 scrutCtx' (shiftE Zero e0) bs scrutHit
+                                                ihSub = ihUnder sig c depth b ihs fieldCtx' bk be fieldSub
+                                                ihHit = ihLogicalHit sig c depth ihs b' fieldCtx' be fieldHit
+                                             in PremiseCons
+                                                    (substStructuralFields sig (Succ c) scrutCtx scrutCtx' (shiftRArg Zero k0) (shiftE Zero e0) bs scrutSub scrutHit kinds)
+                                                    ( LogicalBranch
+                                                        ( logicalHasTypeSubst
+                                                            sig
+                                                            L0
+                                                            (plus total c)
+                                                            (ihContext depth b ihs fieldCtx)
+                                                            (ihContext depth b' ihs fieldCtx')
+                                                            (shiftRArgN (plus total c) bk)
+                                                            (Closed.shiftEN (plus total c) be)
+                                                            e
+                                                            ihSub
+                                                            ihHit
+                                                            de
+                                                        )
+                                                    )
+                                                    (substStructuralPremises sig c g g' bk be dom b as sub lsh rest)

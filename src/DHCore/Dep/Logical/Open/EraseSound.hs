@@ -675,6 +675,7 @@ eraseProofCasesL sig (LTyLet _ _ de db _ _) = case eraseProofCasesL sig de of
 eraseProofCasesL _ (LTyAbsurd _ _ _) = SomePE PEAbsurd
 eraseProofCasesL _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) = SomePE PEFix
 eraseProofCasesL _ (LTyFixNatR{}) = SomePE PEFix
+eraseProofCasesL _ (LTyFixData{}) = SomePE PEFix
 eraseProofCasesL sig (LTy0To1 d0) = eraseProofCasesL sig d0
 
 -- | 'eraseProofCasesL' on the fields of 'LTyCon'.

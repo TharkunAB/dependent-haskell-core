@@ -8,6 +8,7 @@ import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..))
 import DHCore.Dep.Logical.FixShape (DataFixParts (..), dataFixParts)
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..))
+import DHCoreHost.CheckedEnv (checkLogicalInCheckedEnv, inferInCheckedEnv, initCheckedEnv)
 import DHCoreHost.OHS (OhsBinding (..), OhsDeclEntry (..), OhsModule (..), readOhsFile)
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
@@ -22,8 +23,18 @@ run artifact = do
     mirror <- lookupBody "treeMirror" ohs
     checkFields sig "listLength" [Zero] len
     checkRejected sig "listRebuild" rebuild
-    mutations <- either fail pure (listMutations len)
-    mapM_ (uncurry (checkRejected sig)) mutations
+    (scrutinee, payload, castTail) <- either fail pure (listMutations len)
+    checkRejected sig "call on payload" payload
+    env <- either fail pure (initCheckedEnv False False False sig)
+    expected <- maybe (fail "ill-typed list fixed point") pure (inferInCheckedEnv env len)
+    unless (checkLogicalInCheckedEnv env len == Just "fix") (fail "expected a logical list fixed point")
+    mapM_
+        ( \(label, expr) -> do
+            checkRejected sig label expr
+            unless (inferInCheckedEnv env expr == Just expected) (fail ("ill-typed structural mutation: " ++ label))
+            unless (isNothing (checkLogicalInCheckedEnv env expr)) (fail ("accepted logical mutation: " ++ label))
+        )
+        [("call on original scrutinee", scrutinee), ("call on cast tail", castTail)]
     checkFields sig "treeMirror" [Succ (Succ Zero), Zero] mirror
     checkOpenParameter
   where
@@ -61,16 +72,12 @@ checkRejected sig label e =
     unless (isNothing (dataFixParts sig e)) (fail ("accepted nonstructural recursion: " ++ label))
 
 -- | Change only the argument of the recursive call under the list fields.
-listMutations :: Expr -> Either String [(String, Expr)]
+listMutations :: Expr -> Either String (Expr, Expr, Expr)
 listMutations (EFix a (ELam tm mp d (ECase q x r [nil, ELam tm1 mp1 d1 (ELam tm2 mp2 d2 body)]))) =
     case body of
         ECon dn k ts ord xts cos [EApp f p] ->
             let change arg =
                     EFix a (ELam tm mp d (ECase q x r [nil, ELam tm1 mp1 d1 (ELam tm2 mp2 d2 (ECon dn k ts ord xts cos [EApp f arg]))]))
-             in Right
-                    [ ("call on original scrutinee", change (EVar (Succ (Succ Zero))))
-                    , ("call on payload", change (EVar (Succ Zero)))
-                    , ("call on cast tail", change (ECastR p (RCoRefl d2)))
-                    ]
+             in Right (change (EVar (Succ (Succ Zero))), change (EVar (Succ Zero)), change (ECastR p (RCoRefl d2)))
         _ -> Left ("expected list recursive call in the constructor: " ++ show body)
 listMutations e = Left ("expected the list case and both field binders: " ++ show e)

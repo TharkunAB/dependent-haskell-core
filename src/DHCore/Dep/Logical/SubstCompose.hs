@@ -94,6 +94,7 @@ import DHCore.Dep.Logical.NbE (
     shiftRArgN (..),
  )
 import DHCore.Dep.Logical.SubAction
+import DHCore.Dep.Logical.SubActionCon (actCoRefl, actRArgNom, actTyUnit, shiftCoAtNRefl, shiftRArgAtNNom, shiftTyAtNUnit)
 import DHCore.Dep.Logical.Subst
 import DHCore.Dep.Logical.SubstTyping (LogicalTermHit (..))
 import DHCore.Dep.Logical.Typing
@@ -289,16 +290,6 @@ logicalKindSubstList sig gt (en : g) (SLCons k0 e0 rest) pre t (SOCons so hit lt
                                 Refl -> case actPreStep (lenEntries gt) k0 e0 rest pre of
                                     Refl -> logicalKindSubst sig (lenEntries pre) (ctxAppend (actPreOff (lenEntries gt) (Succ Zero) rest pre) (actEntryAt (lenEntries gt) Zero rest en : gt)) (ctxAppend (substPre k0 e0 (actPreOff (lenEntries gt) (Succ Zero) rest pre)) gt) (shiftRArgN (lenEntries pre) k0) (shiftEN (lenEntries pre) e0) (actTyAt (lenEntries gt) (Succ (lenEntries pre)) rest t) (buildSubUnderPre sig gt k0 e0 (actEntryAt (lenEntries gt) Zero rest en) (actPreOff (lenEntries gt) (Succ Zero) rest pre) hit) (buildLthUnderPre sig gt k0 e0 (actEntryAt (lenEntries gt) Zero rest en) (actPreOff (lenEntries gt) (Succ Zero) rest pre) lth) d1
 
--- | @shiftRArgAtN@ on a nominal argument.
-shiftRArgAtNNom :: foreach (n :: Nat) (c :: Nat) (co :: Co) -> shiftRArgAtN n c (RANom co) :~: RANom (shiftCoAtN n c co)
-shiftRArgAtNNom Zero _ _ = Refl
-shiftRArgAtNNom (Succ n) c co = case shiftRArgAtNNom n c co of Refl -> Refl
-
--- | The list action on a nominal argument.
-actRArgNom :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (co :: Co) -> actRArgAt n c sl (RANom co) :~: RANom (actCoAt n c sl co)
-actRArgNom n c SLNil co = shiftRArgAtNNom n c co
-actRArgNom n c (SLCons _ _ rest) co = case actRArgNom n (Succ c) rest co of Refl -> Refl
-
 -- | @shiftRArgAtN@ on a representational argument.
 shiftRArgAtNRep :: foreach (n :: Nat) (c :: Nat) (r :: RCo) -> shiftRArgAtN n c (RARep r) :~: RARep (shiftRCoAtN n c r)
 shiftRArgAtNRep Zero _ _ = Refl
@@ -308,26 +299,6 @@ shiftRArgAtNRep (Succ n) c r = case shiftRArgAtNRep n c r of Refl -> Refl
 actRArgRep :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (r :: RCo) -> actRArgAt n c sl (RARep r) :~: RARep (actRCoAt n c sl r)
 actRArgRep n c SLNil r = shiftRArgAtNRep n c r
 actRArgRep n c (SLCons _ _ rest) r = case actRArgRep n (Succ c) rest r of Refl -> Refl
-
--- | @shiftCoAtN@ on a reflexivity coercion.
-shiftCoAtNRefl :: foreach (n :: Nat) (c :: Nat) (t :: Ty) -> shiftCoAtN n c (CoRefl t) :~: CoRefl (shiftTyAtN n c t)
-shiftCoAtNRefl Zero _ _ = Refl
-shiftCoAtNRefl (Succ n) c t = case shiftCoAtNRefl n c t of Refl -> Refl
-
--- | The list action on a reflexivity coercion.
-actCoRefl :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (t :: Ty) -> actCoAt n c sl (CoRefl t) :~: CoRefl (actTyAt n c sl t)
-actCoRefl n c SLNil t = shiftCoAtNRefl n c t
-actCoRefl n c (SLCons _ _ rest) t = case actCoRefl n (Succ c) rest t of Refl -> Refl
-
--- | @shiftTyAtN@ fixes the closed type 'unitBody'.
-shiftTyAtNUnit :: foreach (n :: Nat) (c :: Nat) -> shiftTyAtN n c unitBody :~: unitBody
-shiftTyAtNUnit Zero _ = Refl
-shiftTyAtNUnit (Succ n) c = case shiftTyAtNUnit n c of Refl -> Refl
-
--- | The list action fixes the closed type 'unitBody'.
-actTyUnit :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actTyAt n c sl unitBody :~: unitBody
-actTyUnit n c SLNil = shiftTyAtNUnit n c
-actTyUnit n c (SLCons _ _ rest) = case actTyUnit n (Succ c) rest of Refl -> Refl
 
 -- | @shiftEAtN@ on 'ETy'.
 shiftEAtNTy :: foreach (n :: Nat) (c :: Nat) (t :: Ty) -> shiftEAtN n c (ETy t) :~: ETy (shiftTyAtN n c t)

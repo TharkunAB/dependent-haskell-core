@@ -883,18 +883,26 @@ check_dep_retained_fix() {
   echo "PASS DepDepFunCo.hs retained recursion controls"
 }
 
-# D1 step 5a: check the ordinary list and tree shapes on imported Core.
+# D1 step 5a: check the logical rule and the rejected structural shapes.
 check_dep_data_fix() {
   local lvl out_dir artifact out
   for lvl in $(ex_opts 0 2); do
     out_dir="$build_dir/import-data-fix-O$lvl"
     mkdir -p "$out_dir"
     artifact="$out_dir/DepStructuralFix.ohs"
-    out=$("$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$artifact" \
+    out=$("$build_dir/dhcore-import-dep" --no-eval --check-logical --emit-ohs "$artifact" \
       "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepStructuralFix.hs") || { echo "$out"; exit 1; }
+    if ! grep -q '^OK   listLength :: .* \[logical fix\]' <<<"$out" ||
+       ! grep -q '^OK   treeMirror :: .* \[logical fix\]' <<<"$out" ||
+       ! grep -q '^OK   listRebuild :: ' <<<"$out" ||
+       grep -q '^OK   listRebuild :: .*\[logical' <<<"$out"; then
+      echo "$out"
+      echo "FAIL DepStructuralFix.hs --check-logical at -O$lvl"
+      exit 1
+    fi
     "$build_dir/raw-checks" --data-fix "$artifact"
   done
-  echo "PASS DepStructuralFix.hs list and tree recursion shapes and mutation controls"
+  echo "PASS DepStructuralFix.hs logical list and tree recursion, and mutation controls"
 }
 
 check_dep_logical_mode() {

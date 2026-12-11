@@ -20,8 +20,10 @@ module DHCore.Dep.Logical.Open.Fundamental (
 ) where
 
 import DHCore.Dep.Context
+import DHCore.Dep.Logical.FixDataFundOpen (BranchOpenIH (..), fixDataFundOpen)
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), ihContext (..), positionCount (..))
 import DHCore.Dep.Logical.FixNatSyntax (retZeroCtx (..), retSuccCtx (..))
-import DHCore.Dep.Logical.FixNat (arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (arrDomKind, arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.NbE (SubList (..), isLevel, lenEntries (..))
 import DHCore.Dep.Logical.Neutral (Whnf)
 import DHCore.Dep.Logical.Open.Elim (reify0, reify1)
@@ -34,20 +36,22 @@ import DHCore.Dep.Logical.Open.FundData (fundCaseO, fundCaseRO, fundConO)
 import DHCore.Dep.Logical.Open.FundLeaf
 import DHCore.Dep.Logical.Open.FundTerm (fundAppO, fundAppRO, fundLamO, fundLamRO, fundLetO)
 import DHCore.Dep.Logical.Open.FundType (fundTAppIdxO, fundTAppTypeO, fundTLamIdxO, fundTLamTypeO)
+import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime)
 import DHCore.Dep.Logical.Open.Relation (World (..), worldId)
 import DHCore.Dep.Logical.Open.SemSub (SemSub (..), semSubId)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), skel0 (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..), actTyAt (..))
 import DHCore.Dep.Logical.SubstIdList (IdFixes (..), idSL (..))
-import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalLitBranches (..), LogicalSlotsOk (..), LogicalWfCtx (..), LogicalWfSig (..), logicalToHasType)
+import DHCore.Dep.Logical.Typing (FieldKinds, LogicalBranch (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalAltsOk (..), LogicalAltsROk (..), LogicalHasType (..), LogicalKind (..), LogicalRuntimeType (..), LogicalLitBranches (..), LogicalSlotsOk (..), LogicalWfCtx (..), LogicalWfSig (..), logicalToHasType)
 import DHCore.Dep.Logical.Wk (Wk (..))
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -243,6 +247,10 @@ fundamentalO sig rt ws ls lr gt g sl lvl (ELet mp a e0 body) _ wd ss (LTyLet _ k
                     fr
                     (fundamentalO sig rt ws ls lr gt g sl lvl1 e0 a wd ss de)
                     (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (ETerm a : g) sl1 lvl body r wd1 ss1 db)
+fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (EFix _ _) _ _ ss (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+    fixDataFundOpen sig rt d ks ts b gt g sl a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka
+        (LLiftedResult (arrDomKind (LLiftedResult kf))) (arrCodRuntime (LLiftedResult kf)) ss shape df
+        (openStructuralPremises sig rt ws ls lr g (tConApp d ts) b alts branches)
 fundamentalO sig rt ws ls lr@(MkLeastRoles rsig _) gt g sl L0 (EFix _ _) _ wd ss (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
     fixNatFundRO sig rt ws rsig d m lNat gt g sl a tm vis mp cbs rB q i co r z tm2 vis2 mp2 a2 s tmA visA mpA wd ss dF kF
         (\gt1 sl1 wd1 ss1 -> fundamentalO sig rt ws ls lr gt1 (retZeroCtx d cbs i g) sl1 L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) wd1 ss1 dz)
@@ -417,3 +425,18 @@ logicalWhnfClosed ::
     LogicalHasType sig [] lvl e a ->
     Whnf sig [] e
 logicalWhnfClosed sig lvl e a lws der = logicalWhnf sig [] lvl e a lws NTVNil LWCNil NCNil IFNil Refl Refl der
+
+-- | The open induction hypotheses of the original structural alternatives.
+openStructuralPremises ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig -> LogicalSig sig -> LeastRoles sig rt ->
+    foreach (g :: List Entry) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
+    DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts ->
+    DataPremises (FieldKinds sig) (BranchOpenIH sig rt) dom b g alts
+openStructuralPremises _ _ _ _ _ _ _ _ [] PremisesEnd = PremisesEnd
+openStructuralPremises sig rt ws ls lr g dom b (MkDataFixAlt bs ps e : alts) (PremiseCons kinds (LogicalBranch de) rest) =
+    PremiseCons kinds
+        (BranchOpenIH (\gt sl wd ss ->
+            fundamentalO sig rt ws ls lr gt (ihContext (lamsLen (Succ Zero) bs) b (positionCount ps) (telCtx bs (ETerm dom : g)))
+                sl L0 e (shiftTyN (plus (positionCount ps) (lamsLen (Succ Zero) bs)) b) wd ss de))
+        (openStructuralPremises sig rt ws ls lr g dom b alts rest)

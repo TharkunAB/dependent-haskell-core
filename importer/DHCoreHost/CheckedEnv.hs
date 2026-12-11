@@ -188,7 +188,7 @@ checkLinearInCheckedEnv env expr ty = case ceScope env of
 
 {- | The head rule of the logical derivation of a binding, if the recognizer
 of the logical fragment ('recognizeLogicalBinding') gives one: @fix@ for
-'LTyFixNat' or 'LTyFixNatR', else @term@.
+'LTyFixNat', 'LTyFixNatR' and 'LTyFixData'. The other rules give @term@.
 -}
 checkLogicalInCheckedEnv :: CheckedEnv -> Expr -> Maybe String
 checkLogicalInCheckedEnv env expr = case ceScope env of
@@ -201,6 +201,7 @@ checkLogicalInCheckedEnv env expr = case ceScope env of
                     Just (InferredIn (Is a) d) -> case recognizeLogicalBinding sig cr (IC.forgetContext g) (I.forgetE term) (I.forgetTy a) d of
                         Just LTyFixNat{} -> Just "fix"
                         Just LTyFixNatR{} -> Just "fix"
+                        Just LTyFixData{} -> Just "fix"
                         Just _ -> Just "term"
                         Nothing -> Nothing
                     Nothing -> Nothing

@@ -33,6 +33,8 @@ module DHCore.Dep.Logical.Typing (
     LogicalAltsOk (..),
     LogicalAltsROk (..),
     LogicalHasType (..),
+    FieldKinds (..),
+    LogicalBranch (..),
 
     -- * Embedding theorems into the full Dependent Core kernel
     logicalIdxToWfKind (..),
@@ -47,7 +49,8 @@ module DHCore.Dep.Logical.Typing (
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk)
-import DHCore.Dep.Logical.FixNatSyntax (NatDecl, RetZeroCtx, RetSuccCtx, natFixR (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt, DataPremises, FixAltsShape, dataFix (..))
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), NatDecl, RetZeroCtx, RetSuccCtx, natFixR (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Meta (kArgsToKind)
 import DHCore.Dep.Prim (PrimLit, litType (..), primRep (..))
@@ -414,6 +417,18 @@ data LogicalAltsROk sig g q alts cs ts i d j r where
         LogicalAltsROk sig g q alts cs ts i d (Succ j) r ->
         LogicalAltsROk sig g q (alt : alts) (MkCon slots : cs) ts i d j r
 
+-- | Checked kinds for all source field binder annotations in their scopes.
+type FieldKinds :: Sig -> List Entry -> List LamB -> Type
+data FieldKinds sig g bs where
+    FieldKindsEnd :: FieldKinds sig g []
+    FieldKindsCons ::
+        LogicalRuntimeType sig g L0 a ->
+        FieldKinds sig (ETerm a : g) bs ->
+        FieldKinds sig g (MkLamB m mp a : bs)
+
+-- | The logical typing premise of one structural alternative.
+newtype LogicalBranch sig g e a = LogicalBranch (LogicalHasType sig g L0 e a)
+
 {- | Standalone logical typing judgment over 'DHCore.Dep.Syntax'.
 See Note [Standalone logical sub-judgment without System DE].
 -}
@@ -625,6 +640,18 @@ data LogicalHasType sig g lvl e a where
         LogicalHasType sig (RetZeroCtx d cbs i g) L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) ->
         LogicalHasType sig (RetSuccCtx d cbs i rB g) L0 s (shiftTyN (Succ (Succ (Succ (lamsLen Zero cbs)))) rB) ->
         LogicalHasType sig g L0 (natFixR d a tm vis mp (telLift Zero cbs) q i co r z tm2 vis2 mp2 a2 s) (TPi tmA visA mpA (TCon d) (arrsTy cbs rB))
+    -- | Ordinary unary recursion on direct fields of a declared datatype.
+    LTyFixData ::
+        Is d -> Is ks -> Is ts -> Is b ->
+        Is a -> Is dom -> Is tm -> Is mp -> Is q -> Is r -> Is alts ->
+        Is tmA -> Is mfA -> Is mpA ->
+        Lookup sig d (MkDecl ks cs) ->
+        HasType sig g (dataFix a dom tm mp [] q r alts) (TArr tmA mfA mpA (tConApp d ts) b) ->
+        LogicalKind sig g L0 (TArr tmA mfA mpA (tConApp d ts) b) KType ->
+        LogicalKArgs sig g ts ks [] ->
+        FixAltsShape d (tConApp d ts) Zero cs alts ->
+        DataPremises (FieldKinds sig) (LogicalBranch sig) (tConApp d ts) b g alts ->
+        LogicalHasType sig g L0 (dataFix a dom tm mp [] q r alts) (TArr tmA mfA mpA (tConApp d ts) b)
     LTy0To1 ::
         LogicalHasType sig g L0 e a ->
         LogicalHasType sig g L1 e a
@@ -769,4 +796,5 @@ logicalToHasType sig (LTyLet kmp ka de db fr li) =
 logicalToHasType sig (LTyAbsurd dco ap kr) = TyAbsurd dco ap (logicalToHasKind sig kr)
 logicalToHasType _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
 logicalToHasType _ (LTyFixNatR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _) = dF
+logicalToHasType _ (LTyFixData _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ dF _ _ _ _) = dF
 logicalToHasType sig (LTy0To1 d) = logicalToHasType sig d

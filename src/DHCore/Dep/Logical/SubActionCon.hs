@@ -17,10 +17,6 @@ The constructors of 'Entry' need no lemma. 'actEntryAt' is defined
 constructor by constructor, so the commutation holds by definition. The
 shift laws are 'actEShift' and 'actTyShift' of "DHCore.Dep.Logical.SubAction".
 
-'subOkVar' is the open form of @closeVar@ of "DHCore.Dep.Logical.NbE". It looks
-up a variable of the source context in a 'SubOk' and a 'SubLogTerms', and it
-returns the replacement with its 'Hit' and its logical data.
-
 Not covered, and needed only where the closed proofs use them: the lemmas for
 the helper functions @tConApp@, @mkRetFun@, @lowerTy@, @instTm@, @instTy@,
 @instCo@, @instRCo@, @galtTy@, @altTy@ and @substParamsD@. Each one needs a
@@ -71,23 +67,24 @@ module DHCore.Dep.Logical.SubActionCon (
     actEAtShift (..),
     actTyAtShift (..),
     actEntryAtShift (..),
-    SubVarRes (..),
-    subOkVar (..),
+    shiftTyAtNConApp (..),
+    actTyAtConApp (..),
+    shiftRArgAtNNom (..),
+    actRArgNom (..),
+    shiftCoAtNRefl (..),
+    actCoRefl (..),
+    shiftTyAtNUnit (..),
+    actTyUnit (..),
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Context
-import DHCore.Dep.Lemmas (substShiftE (..))
-import DHCore.Dep.Logical.NbE (LogicalTypeHit (..), SubList (..), lenEntries (..), shiftEN (..), shiftRArgN (..))
+import DHCore.Dep.Logical.NbE (SubList (..), shiftEN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.SubAction
-import DHCore.Dep.Logical.Subst
-import DHCore.Dep.Logical.SubstTyping (LogicalTermHit (..))
 import DHCore.Dep.Reflect (shiftCohEvidence (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.StepLemmas (shiftApplyTyArgs (..), substApplyTyArgs (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing
-import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -359,29 +356,45 @@ actEntryAtShift n c sl (ESizeOrd p) = case actTyShift Zero c n LEZero sl p of Re
 actEntryAtShift n c sl (ESizeSub a b) = case actTyShift Zero c n LEZero sl a of
     Refl -> case actTyShift Zero c n LEZero sl b of Refl -> Refl
 
--- | The result of looking up a context variable in a typed list.
-type SubVarRes :: Sig -> List Entry -> Expr -> Entry -> Type
-data SubVarRes sig gt e en where
-    SubVarRes :: foreach (k0 :: RArg) -> Hit sig gt k0 e en -> LogicalTypeHit sig gt e en -> LogicalTermHit sig gt e en -> SubVarRes sig gt e en
+-- | @n@ shifts commute with 'tConApp'.
+shiftTyAtNConApp :: foreach (n :: Nat) (c :: Nat) (d :: Nat) (ts :: List Ty) -> shiftTyAtN n c (tConApp d ts) :~: tConApp d (shiftTysAtN n c ts)
+shiftTyAtNConApp Zero _ _ _ = Refl
+shiftTyAtNConApp (Succ n) c d ts = case shiftTyAtNConApp n c d ts of
+    Refl -> shiftApplyTyArgs c (TCon d) (shiftTysAtN n c ts)
 
--- | Look up a context variable in a typed list: the open form of @closeVar@.
-subOkVar ::
-    foreach (sig :: Sig) (gt :: List Entry) (g :: List Entry) (sl :: SubList) (x :: Nat) ->
-    SubOk sig gt sl g ->
-    SubLogTerms sig gt sl g ->
-    LookupEntry g x en ->
-    SubVarRes sig gt (actEAt (lenEntries gt) Zero sl (EVar x)) (actEntryAt (lenEntries gt) Zero sl en)
-subOkVar _ gt (en0 : _) (SLCons k0 e0 rest) Zero (SOCons _ hit lth) (SLTCons _ ltm) EHere =
-    case actEAtVarZero (lenEntries gt) Zero rest of
-        Refl -> case actEntryAtCons (lenEntries gt) Zero k0 e0 rest (shiftEntry Zero en0) of
-            Refl -> case actEntryAtShift (lenEntries gt) Zero rest en0 of
-                Refl -> case substShiftEntry Zero (cohEvidence k0 e0) (actEntryAt (lenEntries gt) Zero rest en0) of
-                    Refl -> SubVarRes k0 hit lth ltm
-subOkVar sig gt (_ : g) (SLCons k0 e0 rest) (Succ x) (SOCons so _ _) (SLTCons slt _) (EThere l) =
-    case entryAt g l of
-        Is en' -> case actEAtShift (lenEntries gt) Zero rest (EVar x) of
-            Refl -> case actEntryAtCons (lenEntries gt) Zero k0 e0 rest (shiftEntry Zero en') of
-                Refl -> case substShiftE Zero (cohEvidence k0 e0) (actEAt (lenEntries gt) Zero rest (EVar x)) of
-                    Refl -> case actEntryAtShift (lenEntries gt) Zero rest en' of
-                        Refl -> case substShiftEntry Zero (cohEvidence k0 e0) (actEntryAt (lenEntries gt) Zero rest en') of
-                            Refl -> subOkVar sig gt g rest x so slt l
+-- | The list action commutes with 'tConApp'.
+actTyAtConApp :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (d :: Nat) (ts :: List Ty) -> actTyAt n c sl (tConApp d ts) :~: tConApp d (actTysAt n c sl ts)
+actTyAtConApp n c SLNil d ts = shiftTyAtNConApp n c d ts
+actTyAtConApp n c (SLCons k0 e0 rest) d ts =
+    case actTyAtConApp n (Succ c) rest d ts of
+        Refl -> substApplyTyArgs c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (TCon d) (actTysAt n (Succ c) rest ts)
+
+-- | @shiftRArgAtN@ on a nominal argument.
+shiftRArgAtNNom :: foreach (n :: Nat) (c :: Nat) (co :: Co) -> shiftRArgAtN n c (RANom co) :~: RANom (shiftCoAtN n c co)
+shiftRArgAtNNom Zero _ _ = Refl
+shiftRArgAtNNom (Succ n) c co = case shiftRArgAtNNom n c co of Refl -> Refl
+
+-- | The list action on a nominal argument.
+actRArgNom :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (co :: Co) -> actRArgAt n c sl (RANom co) :~: RANom (actCoAt n c sl co)
+actRArgNom n c SLNil co = shiftRArgAtNNom n c co
+actRArgNom n c (SLCons _ _ rest) co = case actRArgNom n (Succ c) rest co of Refl -> Refl
+
+-- | @shiftCoAtN@ on a reflexivity coercion.
+shiftCoAtNRefl :: foreach (n :: Nat) (c :: Nat) (t :: Ty) -> shiftCoAtN n c (CoRefl t) :~: CoRefl (shiftTyAtN n c t)
+shiftCoAtNRefl Zero _ _ = Refl
+shiftCoAtNRefl (Succ n) c t = case shiftCoAtNRefl n c t of Refl -> Refl
+
+-- | The list action on a reflexivity coercion.
+actCoRefl :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (t :: Ty) -> actCoAt n c sl (CoRefl t) :~: CoRefl (actTyAt n c sl t)
+actCoRefl n c SLNil t = shiftCoAtNRefl n c t
+actCoRefl n c (SLCons _ _ rest) t = case actCoRefl n (Succ c) rest t of Refl -> Refl
+
+-- | @shiftTyAtN@ fixes the closed type 'unitBody'.
+shiftTyAtNUnit :: foreach (n :: Nat) (c :: Nat) -> shiftTyAtN n c unitBody :~: unitBody
+shiftTyAtNUnit Zero _ = Refl
+shiftTyAtNUnit (Succ n) c = case shiftTyAtNUnit n c of Refl -> Refl
+
+-- | The list action fixes the closed type 'unitBody'.
+actTyUnit :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) -> actTyAt n c sl unitBody :~: unitBody
+actTyUnit n c SLNil = shiftTyAtNUnit n c
+actTyUnit n c (SLCons _ _ rest) = case actTyUnit n (Succ c) rest of Refl -> Refl

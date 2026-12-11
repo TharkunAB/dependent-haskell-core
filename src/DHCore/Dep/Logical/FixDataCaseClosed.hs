@@ -5,20 +5,20 @@
 -- | The closed constructor branch of structural fixed-point reduction.
 module DHCore.Dep.Logical.FixDataCaseClosed (ClosedBody, closedStructuralCase) where
 
-import DHCore.Dep.Logical.FixDataAct (recursiveArgs (..))
+import DHCore.Dep.Logical.FixDataAct (BoundFields, recursiveArgs (..))
 import DHCore.Dep.Logical.FixDataApplication (ClosedCall, ClosedCase)
-import DHCore.Dep.Logical.FixDataBranch (FieldIHs, StructuralBranch (..), structuralBranch)
-import DHCore.Dep.Logical.FixDataFields (BranchShape (..), FixAltsShape, OrdinaryCon (..), constructorChoice, ordinaryCon, selectBranchShape)
+import DHCore.Dep.Logical.FixDataBranch (FieldIHs, FieldSpineTyping, StructuralBranch (..), structuralBranch)
+import DHCore.Dep.Logical.FixDataFields (BranchShape (..), FieldChoice, FixAltsShape, OrdinaryCon (..), constructorChoice, ordinaryCon, selectBranchShape)
 import DHCore.Dep.Logical.FixDataForce (ForcedFields (..), sameConstructorFields)
-import DHCore.Dep.Logical.FixDataSteps (bindArg (..), bindArgs (..))
+import DHCore.Dep.Logical.FixDataSteps (LamArgs, bindArg (..), bindArgs (..))
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..))
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB)
 import DHCore.Dep.Logical.NbE (BareMuData (..), InterpFields, MuData, Red0, Red0List, SubList (..), allCastClosedRed0, muDataBareAtConApp, preserveSteps, red0Expand, tConAppInj)
 import DHCore.Dep.Logical.Skeleton (PosCode, SkelTy (SKCon), declBases (..), declCodes (..), instOpenSkels (..))
 import DHCore.Dep.Logical.SubAction (actEAt (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup, RoleTable, Sig, Slot, lookupUnique)
-import DHCore.Dep.Syntax (Expr (..), Ty, tConApp (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup, RoleTable, Sig, Slot, lookupUnique, lookupVal)
+import DHCore.Dep.Syntax (Expr (..), Ty, revTys (..), tConApp (..), tyArgs (..))
 import DHCore.Dep.Typing (AlgEq (..), HasType (..), SlotsOk, WfSig, lookupAlgInd, lookupAlgUnique)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -30,15 +30,20 @@ type ClosedEnv sig rt d kept = Red0List sig rt (instOpenSkels kept (declBases si
 -- | A branch premise in a closing substitution extended by its fields and calls.
 type ClosedBody sig rt sk d args kept cs f lam alts =
     foreach (v :: Expr) (bs :: List LamB) (ps :: List Nat) (e :: Expr) (fs :: List Expr) (recs :: List Expr) (codes :: List PosCode) ->
-    forall j mask slots tyEnv.
+    foreach (j :: Nat) (slots :: List Slot) ->
+    forall mask.
     Lookup cs j (MkCon slots) ->
     Lookup alts j (MkDataFixAlt bs ps e) ->
     HasType sig [] v (tConApp d args) ->
     MuData sig rt d (ClosedEnv sig rt d kept) (declCodes sig rt d) v ->
-    SlotsOk sig [] slots [] [] fs tyEnv ->
+    SlotsOk sig [] slots [] [] fs (tyArgs (revTys args)) ->
     Lookup (declCodes sig rt d) j codes ->
     InterpFields sig (ClosedEnv sig rt d kept) (Red0 sig rt (SKCon d kept)) codes fs ->
-    FieldIHs (ClosedCall sig rt sk f lam) mask fs recs ->
+    FieldIHs sig [] (tConApp d args) (ClosedCall sig rt sk f lam) mask fs recs ->
+    FieldSpineTyping sig [] bs v f fs ->
+    BoundFields (bindArgs fs (bindArg v SLNil)) ps recs ->
+    FieldChoice d slots mask ->
+    LamArgs bs fs ->
     Red0 sig rt sk (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs fs (bindArg v SLNil)) SLNil)) e)
 
 -- | Select, type, and reduce the branch reached by the closed scrutinee.
@@ -62,5 +67,7 @@ closedStructuralCase sig rt d args kept sk f _ q r alts ws ld shapes eval j _ or
                                         case ordinaryCon fields uniform okCon of
                                             OrdinaryCon lamArgs ->
                                                 case structuralBranch sig [] ws (tConApp d args) q r alts bs ps e v f es fs at (constructorChoice sig rt d ld lcon lcode fields) uniform lamArgs cast ih steps ready dc of
-                                                    StructuralBranch recs rr st ->
-                                                        red0Expand sig rt sk st (eval v bs ps e fs recs co2 lcon at dv related okCon lcode2 ifields rr)
+                                                    StructuralBranch recs rr typed binding st ->
+                                                        case lookupVal sig ld of
+                                                            Is (MkDecl _ cs) -> case lookupVal cs lcon of
+                                                                Is (MkCon slots) -> red0Expand sig rt sk st (eval v bs ps e fs recs co2 j slots lcon at dv related okCon lcode2 ifields rr typed binding fields lamArgs)

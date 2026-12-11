@@ -70,4 +70,4 @@ openSlotValues sig rt d kept (OSField fields) (SlotsField de ds) (SCMField db Re
 ordinarySlots :: FieldChoice d slots mask -> OrdinarySlots slots
 ordinarySlots NoFields = OSEnd
 ordinarySlots (SkipField fs) = OSField (ordinarySlots fs)
-ordinarySlots (TakeField _ _ fs) = OSField (ordinarySlots fs)
+ordinarySlots (TakeField _ fs) = OSField (ordinarySlots fs)

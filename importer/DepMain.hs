@@ -24,9 +24,9 @@ translation to exercise omitted-alternative checking.
 
 With @--check-logical@, the program also runs the recognizer of the logical
 fragment ('recognizeLogicalBinding') on each checked binding. It marks the
-binding @[logical fix]@ when the derivation is the recursor rule
-'LTyFixNat' or 'LTyFixNatR', and @[logical term]@ for the other rules. A binding outside
-the logical fragment has no mark.
+binding @[logical fix]@ for 'LTyFixNat', 'LTyFixNatR' and 'LTyFixData'.
+The other logical rules give @[logical term]@. A binding outside the logical
+fragment has no mark.
 
 With @--emit-ohs OUT.ohs@, the program also writes the verified 'CheckedEnv'
 (signature, types, and checked bodies) to a binary @.ohs@ artifact.

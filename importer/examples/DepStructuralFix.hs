@@ -6,15 +6,15 @@ module DepStructuralFix where
 
 data Nat = Z | S Nat
 
-data NatList = Nil | Cons Nat NatList
+data NatList a = Nil | Cons a (NatList a)
 
 -- | Count the constructors on the tail spine.
-listLength :: NatList -> Nat
+listLength :: NatList Nat -> Nat
 listLength Nil = Z
 listLength (Cons _ xs) = S (listLength xs)
 
 -- | A recursive call that rebuilds its argument.
-listRebuild :: NatList -> Nat
+listRebuild :: NatList Nat -> Nat
 listRebuild Nil = Z
 listRebuild (Cons _ xs) = S (listRebuild (Cons Z xs))
 

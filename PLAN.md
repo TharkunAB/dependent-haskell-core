@@ -3196,7 +3196,14 @@ Steps. Each step ends with the full gate green and totality at 0/0/0.
      recursive field. The data relation of the closed model is already
      generic in the declaration, so the lemma generalizes the induction
      on `Nat`. Funext proofs over lists (for example map fusion) need
-     it.
+     it. The first accepted rule, `LTyFixData`, checks ordinary unary
+     matches over datatype constructors with ordinary fields. Each
+     hypothesis uses a direct recursive field of the instantiated
+     scrutinee type. Both the closed and open fundamental theorems use
+     the original branch typing derivations. The open case handles
+     neutral scrutinees. `DepStructuralFix.hs` imports a list with a
+     concrete type argument and a tree with two recursive fields. The
+     ordinary trailing lambda telescope remains to be generalized.
    - 5b, later: course-of-values recursion (`f (S (S n))` calls `f n`,
      as Lean's `brecOn` allows), when the fork's Core needs it.
    - 5c, later: size-change termination and mutual recursion over

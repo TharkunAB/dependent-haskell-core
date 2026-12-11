@@ -53,12 +53,16 @@ module DHCore.Dep.Logical.Subst (
     buildSubUnderPre (..),
     buildLshUnderPre (..),
     logicalHasTypeSubstList (..),
+    SubVarRes (..),
+    subOkVar (..),
     closeToSubOk (..),
 ) where
 
 import DHCore.Dep.Context
+import DHCore.Dep.Lemmas (substShiftE (..))
 import DHCore.Dep.Logical.NbE (CloseSub (..), LogicalTypeHit (..), SemHit (..), SubList (..), lenEntries (..), lthWk (..), semHitToHit (..), semHitToLth (..), shiftEN (..), shiftEntryN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.SubAction
+import DHCore.Dep.Logical.SubActionCon (actEAtShift, actEAtVarZero, actEntryAtShift)
 import DHCore.Dep.Logical.SubstTyping (LogicalSubHit (..), LogicalTermHit (..), logicalHasTypeSubst (..), lshWk (..))
 import DHCore.Dep.Logical.Typing
 import DHCore.Dep.Logical.Weaken (logicalHasTypeWk (..))
@@ -278,3 +282,30 @@ closeToSubOk _ _ [] SLNil CSNil = SONil
 closeToSubOk sig rt (en : g) (SLCons _ _ rest) (CSCons cs sh) =
     case closeEntryAtEq Zero rest en of
         Refl -> SOCons (closeToSubOk sig rt g rest cs) (semHitToHit sig sh) (semHitToLth sig sh)
+
+-- | The result of looking up a context variable in a typed list.
+type SubVarRes :: Sig -> List Entry -> Expr -> Entry -> Type
+data SubVarRes sig gt e en where
+    SubVarRes :: foreach (k0 :: RArg) -> Hit sig gt k0 e en -> LogicalTypeHit sig gt e en -> LogicalTermHit sig gt e en -> SubVarRes sig gt e en
+
+-- | Look up a context variable in a typed list: the open form of @closeVar@.
+subOkVar ::
+    foreach (sig :: Sig) (gt :: List Entry) (g :: List Entry) (sl :: SubList) (x :: Nat) ->
+    SubOk sig gt sl g ->
+    SubLogTerms sig gt sl g ->
+    LookupEntry g x en ->
+    SubVarRes sig gt (actEAt (lenEntries gt) Zero sl (EVar x)) (actEntryAt (lenEntries gt) Zero sl en)
+subOkVar _ gt (en0 : _) (SLCons k0 e0 rest) Zero (SOCons _ hit lth) (SLTCons _ ltm) EHere =
+    case actEAtVarZero (lenEntries gt) Zero rest of
+        Refl -> case actEntryAtCons (lenEntries gt) Zero k0 e0 rest (shiftEntry Zero en0) of
+            Refl -> case actEntryAtShift (lenEntries gt) Zero rest en0 of
+                Refl -> case substShiftEntry Zero (cohEvidence k0 e0) (actEntryAt (lenEntries gt) Zero rest en0) of
+                    Refl -> SubVarRes k0 hit lth ltm
+subOkVar sig gt (_ : g) (SLCons k0 e0 rest) (Succ x) (SOCons so _ _) (SLTCons slt _) (EThere l) =
+    case entryAt g l of
+        Is en' -> case actEAtShift (lenEntries gt) Zero rest (EVar x) of
+            Refl -> case actEntryAtCons (lenEntries gt) Zero k0 e0 rest (shiftEntry Zero en') of
+                Refl -> case substShiftE Zero (cohEvidence k0 e0) (actEAt (lenEntries gt) Zero rest (EVar x)) of
+                    Refl -> case actEntryAtShift (lenEntries gt) Zero rest en' of
+                        Refl -> case substShiftEntry Zero (cohEvidence k0 e0) (actEntryAt (lenEntries gt) Zero rest en') of
+                            Refl -> subOkVar sig gt g rest x so slt l

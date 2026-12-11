@@ -326,6 +326,7 @@ fundE sig rt ws ls lr g (ELet mp a e0 body) _ (RLet re rb) (LTyLet _ ka de db fr
                     Right (FundE1 fe) -> Right (FundE (\sl rl rs -> fundLetE sig rt g sl rl mp a e0 body r re rb rs de fr (fe sl rl rs) fb))
 fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNat _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) PEFix = Left FixPoint
 fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixNatR{}) PEFix = Left FixPoint
+fundE _ _ _ _ _ _ (EFix _ _) _ _ (LTyFixData{}) PEFix = Left FixPoint
 
 {- | The binary fundamental lemma at Level 1, before any substitution. See
 Note [The binary fundamental lemma at Level 1].

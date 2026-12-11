@@ -20,12 +20,15 @@ module DHCore.Dep.Logical.FixDataSteps (
     UnfoldedDataFix,
     unaryFixStep,
     unaryBeta,
+    bindArgsAppend,
+    lenBindArgs,
     betaField,
 ) where
 
 import DHCore.Dep.Ends (applyOrd (..))
-import DHCore.Dep.Logical.FixDataAct (BoundFields, recursiveArgs (..), unfoldDirectCalls)
+import DHCore.Dep.Logical.FixDataAct (BoundFields, recursiveArgs (..))
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), applyDirectCalls (..), dataFix (..), dataFixAlts (..))
+import DHCore.Dep.Logical.FixDataUnfold (unfoldDirectCalls)
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..))
 import DHCore.Dep.Logical.NbE (DummyK, SubList (..))

@@ -12,6 +12,7 @@ module DHCore.Dep.Logical.FixDataFields (
     FieldTypes (..),
     selectFieldTypes,
     shiftUniformFields,
+    FieldTyping (..),
     typeFields,
     OrdinaryCon (..),
     ordinaryCon,
@@ -21,14 +22,16 @@ module DHCore.Dep.Logical.FixDataFields (
     checkFixAltsShape,
     selectBranchShape,
     actFixAltsShape,
+    actFixAltsShapeAt,
+    actShiftedTy,
     fixAltScope,
 ) where
 
 import DHCore.Arith (LE (LEZero), eqNatRefl, leRefl)
 import DHCore.Dep.Eq (eqTy)
-import DHCore.Dep.Logical.FixDataAct (FieldsThrough (..), FixAltScope (..), actStructuralAlts (..))
+import DHCore.Dep.Logical.FixDataShape (actFixAltsShape, actFixAltsShapeAt, actShiftedTy, fixAltScope)
 import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), argsSteps, betaField, bindArg (..), bindArgs (..), bindArgsCons, bindArgsNil, ordinaryTags (..))
-import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..))
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DeclHead (..), FieldChoice (..), FixAltsShape (..), UniformFields (..))
 import DHCore.Dep.Logical.FixNat (appSL (..), lamsLenMono, lamsLenShift, shiftTyNComm)
 import DHCore.Dep.Logical.FixNatAct (actLamBs (..), lamsLenAct)
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..))
@@ -42,21 +45,10 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), RoleTable, Sig
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Entry, HasType (..), SlotsOk (..), WfSig)
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Nat.Dependent.Properties (eqNatMaybe)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-
--- | Select only ordinary fields whose declared type is headed by @d@.
-type FieldChoice :: Nat -> List Slot -> List Bool -> Type
-data FieldChoice d slots chosen where
-    NoFields :: FieldChoice d [] []
-    SkipField :: FieldChoice d slots chosen -> FieldChoice d (SField m t : slots) (False : chosen)
-    TakeField ::
-        mentionsDeclTy d t :~: True ->
-        tConSpine t :~: IsConSpine d ts ->
-        FieldChoice d slots chosen ->
-        FieldChoice d (SField m t : slots) (True : chosen)
 
 -- | Each selected code is a direct occurrence of the datatype.
 type CodeChoice :: List PosCode -> List Bool -> Type
@@ -77,6 +69,19 @@ declCodesCons ::
     declResCodes (consDeclCodes codes compiled) :~: (codes : declResCodes compiled)
 declCodesCons _ (MkCompiledDecl _ _) = Refl
 
+-- | A direct recursive occurrence mentions its own declaration.
+headMentions :: foreach (d :: Nat) -> DeclHead d t -> mentionsDeclTy d t :~: True
+headMentions d DeclHead = eqNatRefl d
+headMentions d (DeclApp h) = case headMentions d h of Refl -> Refl
+
+data HeadSpine d t acc where
+    HeadSpine :: tConSpineAcc t acc :~: IsConSpine d args -> HeadSpine d t acc
+
+-- | The declared recursive head is the head used by the positivity compiler.
+headSpine :: foreach (t :: Ty) (acc :: List Ty) -> DeclHead d t -> HeadSpine d t acc
+headSpine (TCon _) _ DeclHead = HeadSpine Refl
+headSpine (TApp f a) acc (DeclApp h) = case headSpine f (a : acc) h of HeadSpine Refl -> HeadSpine Refl
+
 -- | Compiling the chosen constructor fields gives a direct code at each selection.
 slotsChoice ::
     foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (env :: KeptParamEnv) (bases :: List OpenSkel) (slots :: List Slot) ->
@@ -88,10 +93,12 @@ slotsChoice sig rt d env bases (SField _ t : slots) (SkipField rest) =
         next = posResBases compiled
      in case slotCodesCons (posResCode compiled) (compileSlots sig rt d (OSMatch : env) next slots) of
             Refl -> SkipCode (slotsChoice sig rt d (OSMatch : env) next slots rest)
-slotsChoice sig rt d env bases (SField _ _ : slots) (TakeField Refl Refl rest) =
-    case eqNatRefl d of
-        Refl -> case slotCodesCons PCSelf (compileSlots sig rt d (OSMatch : env) bases slots) of
-            Refl -> TakeCode (slotsChoice sig rt d (OSMatch : env) bases slots rest)
+slotsChoice sig rt d env bases (SField _ t : slots) (TakeField hd rest) =
+    case headMentions d hd of
+        Refl -> case headSpine t [] hd of
+            HeadSpine Refl -> case eqNatRefl d of
+                Refl -> case slotCodesCons PCSelf (compileSlots sig rt d (OSMatch : env) bases slots) of
+                    Refl -> TakeCode (slotsChoice sig rt d (OSMatch : env) bases slots rest)
 
 -- | The field codes at the constructor index come from that constructor's slots.
 consChoice ::
@@ -188,15 +195,6 @@ typeFields sig g ws n sl (MkLamB m mp t : bs) body (e : es) (OneArg args) d =
                             )
                         )
 
--- | Each chosen argument has the datatype weakened by its enclosing binders.
-type UniformFields :: Ty -> Nat -> List LamB -> List Bool -> List Nat -> Type
-data UniformFields a k bs mask ps where
-    UniformEnd :: UniformFields a k [] [] []
-    UniformSkip :: UniformFields a (Succ k) bs mask ps -> UniformFields a k (b : bs) (False : mask) ps
-    UniformSelect ::
-        UniformFields a (Succ k) bs mask ps ->
-        UniformFields a k (MkLamB m mp (shiftTyN k a) : bs) (True : mask) (lamsLen Zero bs : ps)
-
 -- | Repeated zero-cutoff shifts can move one shift to the start.
 shiftUniformHead :: foreach (k :: Nat) (a :: Ty) -> shiftTyN k (shiftTy Zero a) :~: shiftTyN (Succ k) a
 shiftUniformHead Zero _ = Refl
@@ -261,18 +259,8 @@ ordinaryCon ::
 ordinaryCon NoFields UniformEnd SlotsNil = OrdinaryCon NoArgs
 ordinaryCon (SkipField fs) (UniformSkip bs) (SlotsField _ ok) =
     case ordinaryCon fs bs ok of OrdinaryCon args -> OrdinaryCon (OneArg args)
-ordinaryCon (TakeField _ _ fs) (UniformSelect bs) (SlotsField _ ok) =
+ordinaryCon (TakeField _ fs) (UniformSelect bs) (SlotsField _ ok) =
     case ordinaryCon fs bs ok of OrdinaryCon args -> OrdinaryCon (OneArg args)
-
--- | One ordinary alternative for every declared constructor.
-type FixAltsShape :: Nat -> Ty -> Nat -> List Con -> List DataFixAlt -> Type
-data FixAltsShape d a t cs alts where
-    FixAltsEnd :: FixAltsShape d a t [] []
-    FixAltsCons ::
-        FieldChoice d slots mask ->
-        UniformFields a (Succ t) bs mask ps ->
-        FixAltsShape d a t cs alts ->
-        FixAltsShape d a t (MkCon slots : cs) (MkDataFixAlt bs ps e : alts)
 
 -- | The field binders and recursive indices of the selected branch.
 type BranchShape :: Nat -> Ty -> Nat -> List DataFixAlt -> Nat -> List Slot -> Type
@@ -314,16 +302,20 @@ checkMatchedFields d a k (SField _ ty : slots) (MkLamB tm mp t : bs) ps =
             Nothing -> skipFields d a k slots (MkLamB tm mp t) bs ps
             Just Refl -> case eqTy t (shiftTyN k a) of
                 Nothing -> Nothing
-                Just Refl -> case Is (tConSpine ty) of
-                    Is (IsConSpine dn _) -> case eqNatMaybe dn d of
+                Just Refl -> case checkDeclHead d ty of
+                    Nothing -> Nothing
+                    Just hd -> case checkMatchedFields d a (Succ k) slots bs rest of
                         Nothing -> Nothing
-                        Just Refl -> case Is (mentionsDeclTy d ty) of
-                            Is False -> Nothing
-                            Is True -> case checkMatchedFields d a (Succ k) slots bs rest of
-                                Nothing -> Nothing
-                                Just (MatchedFields fs us) -> Just (MatchedFields (TakeField Refl Refl fs) (UniformSelect us))
-                    _ -> Nothing
+                        Just (MatchedFields fs us) -> Just (MatchedFields (TakeField hd fs) (UniformSelect us))
 checkMatchedFields _ _ _ _ _ _ = Nothing
+
+-- | Check that the ordinary declaration type is headed by this datatype.
+checkDeclHead :: foreach (d :: Nat) (t :: Ty) -> Maybe (DeclHead d t)
+checkDeclHead d (TCon e) = case eqNatMaybe d e of
+    Nothing -> Nothing
+    Just Refl -> Just DeclHead
+checkDeclHead d (TApp f _) = DeclApp <$> checkDeclHead d f
+checkDeclHead _ _ = Nothing
 
 -- | Leave this field without a recursive hypothesis.
 skipFields ::
@@ -346,53 +338,3 @@ checkFixAltsShape d a t (MkCon slots : cs) (MkDataFixAlt bs ps _ : alts) =
             Nothing -> Nothing
             Just rest -> Just (FixAltsCons fs us rest)
 checkFixAltsShape _ _ _ _ _ = Nothing
-
--- | Closing the outer context commutes with weakening a field annotation.
-actShiftedTy ::
-    foreach (n :: Nat) (k :: Nat) (sl :: SubList) (a :: Ty) ->
-    actTyAt n k sl (shiftTyN k a) :~: shiftTyN k (actTyAt n Zero sl a)
-actShiftedTy _ Zero _ _ = Refl
-actShiftedTy n (Succ k) sl a =
-    case actTyShift Zero k n LEZero sl (shiftTyN k a) of
-        Refl -> case actShiftedTy n k sl a of Refl -> Refl
-
--- | The selected fields still have the instantiated scrutinee type.
-actUniformFields ::
-    foreach (n :: Nat) (k :: Nat) (sl :: SubList) (a :: Ty) (bs :: List LamB) ->
-    UniformFields a k bs mask ps ->
-    UniformFields (actTyAt n Zero sl a) k (actLamBs n k sl bs) mask ps
-actUniformFields _ _ _ _ [] UniformEnd = UniformEnd
-actUniformFields n k sl a (MkLamB _ _ _ : bs) (UniformSkip fs) =
-    UniformSkip (actUniformFields n (Succ k) sl a bs fs)
-actUniformFields n k sl a (MkLamB _ _ _ : bs) (UniformSelect fs) =
-    case actShiftedTy n k sl a of
-        Refl -> case lamsLenAct Zero n (Succ k) sl bs of
-            Refl -> UniformSelect (actUniformFields n (Succ k) sl a bs fs)
-
--- | Instantiate a structural match in a new semantic context.
-actFixAltsShape ::
-    foreach (n :: Nat) (t :: Nat) (sl :: SubList) (a :: Ty) (alts :: List DataFixAlt) ->
-    FixAltsShape d a t cs alts ->
-    FixAltsShape d (actTyAt n Zero sl a) t cs (actStructuralAlts n (Succ t) sl alts)
-actFixAltsShape _ _ _ _ [] FixAltsEnd = FixAltsEnd
-actFixAltsShape n t sl a (MkDataFixAlt bs _ _ : as) (FixAltsCons fs us rest) =
-    FixAltsCons fs (actUniformFields n (Succ t) sl a bs us) (actFixAltsShape n t sl a as rest)
-
--- | The selected positions are below the surrounding branch depth.
-fieldsInScope ::
-    foreach (k :: Nat) (bs :: List LamB) ->
-    UniformFields a k bs mask ps ->
-    FieldsThrough (lamsLen k bs) ps
-fieldsInScope _ [] UniformEnd = NoFieldsThrough
-fieldsInScope k (_ : bs) (UniformSkip fs) = fieldsInScope (Succ k) bs fs
-fieldsInScope k (_ : bs) (UniformSelect fs) =
-    OneFieldThrough (lamsLenMono Zero (Succ k) bs LEZero) (fieldsInScope (Succ k) bs fs)
-
--- | Every recursive call in the match has an in-scope argument.
-fixAltScope ::
-    foreach (t :: Nat) (alts :: List DataFixAlt) ->
-    FixAltsShape d a t cs alts ->
-    FixAltScope t alts
-fixAltScope _ [] FixAltsEnd = ScopeNil
-fixAltScope t (MkDataFixAlt bs _ _ : as) (FixAltsCons _ us rest) =
-    ScopeCons (fieldsInScope (Succ t) bs us) (fixAltScope t as rest)

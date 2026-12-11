@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Interpret a branch premise after extending the semantic substitution.
-module DHCore.Dep.Logical.FixDataPremise (closeDataPremise, openDataPremise) where
+module DHCore.Dep.Logical.FixDataPremise (closeDataPremise, openDataPremise, openDataPremiseResult) where
 
 import DHCore.Arith (plusSucc, plusZero)
 import DHCore.Dep.Logical.FixDataFields (actDropTy)
@@ -56,3 +56,13 @@ openDataPremise _ _ world body r pre ambient wd selected premise =
     case actDropTy (lenEntries world) pre ambient r of
         Refl -> case actEAtAppend (lenEntries world) Zero pre ambient body of
             Refl -> premise world (appSL pre ambient) (worldHere wd) selected
+
+-- | Convert the result of the premise at the current open world.
+openDataPremiseResult ::
+    foreach (sig :: Sig) (rt :: RoleTable) (world :: List Entry) (body :: Expr) (r :: Ty) (pre :: SubList) (ambient :: SubList) ->
+    Red0O sig rt (skel0 sig rt (actTyAt (lenEntries world) Zero (appSL pre ambient) (shiftTyN (lenSL pre) r))) world (actEAt (lenEntries world) Zero (appSL pre ambient) body) ->
+    Red0O sig rt (skel0 sig rt (actTyAt (lenEntries world) Zero ambient r)) world (actEAt Zero Zero pre (actEAt (lenEntries world) (lenSL pre) ambient body))
+openDataPremiseResult _ _ world body r pre ambient result =
+    case actDropTy (lenEntries world) pre ambient r of
+        Refl -> case actEAtAppend (lenEntries world) Zero pre ambient body of
+            Refl -> result

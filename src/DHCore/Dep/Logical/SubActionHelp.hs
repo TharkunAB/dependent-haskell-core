@@ -38,24 +38,19 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Logical.NbE (SubList (..), lenEntries (..), shiftEN (..), shiftRArgN (..))
 import DHCore.Dep.Logical.SubAction
+import DHCore.Dep.Logical.SubActionCon (actTyAtConApp, shiftTyAtNConApp)
 import DHCore.Dep.Logical.Subst
 import DHCore.Dep.Logical.SubstCompose (hitCanonC (..), shiftCanonN (..))
 import DHCore.Dep.Params (shiftUnreflect (..), substUnreflect (..))
 import DHCore.Dep.Reflect (shiftCohEvidence (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (Sig)
-import DHCore.Dep.StepLemmas (shiftApplyTyArgs (..), substApplyTyArgs (..), substReflect (..))
+import DHCore.Dep.StepLemmas (substReflect (..))
 import DHCore.Dep.Syntax hiding (shiftEN)
 import DHCore.Dep.Typing (Entry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-
--- | @n@ shifts commute with 'tConApp'.
-shiftTyAtNConApp :: foreach (n :: Nat) (c :: Nat) (d :: Nat) (ts :: List Ty) -> shiftTyAtN n c (tConApp d ts) :~: tConApp d (shiftTysAtN n c ts)
-shiftTyAtNConApp Zero _ _ _ = Refl
-shiftTyAtNConApp (Succ n) c d ts = case shiftTyAtNConApp n c d ts of
-    Refl -> shiftApplyTyArgs c (TCon d) (shiftTysAtN n c ts)
 
 -- | @n@ shifts commute with 'instTm'.
 shiftTyAtNInstTm :: foreach (n :: Nat) (c :: Nat) (b :: Ty) (e :: Expr) -> shiftTyAtN n c (instTm b e) :~: instTm (shiftTyAtN n (Succ c) b) (shiftEAtN n c e)
@@ -71,13 +66,6 @@ shiftTyAtNInstTy (Succ n) c b t = case shiftTyAtNInstTy n c b t of
     Refl -> case shiftCohEvidence c (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect (shiftTyAtN n c t)) of
         Refl -> case shiftUnreflect c (shiftTyAtN n c t) of
             Refl -> shiftInstTy Zero c LEZero (cohEvidence (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (unreflect (shiftTyAtN n c t))) (shiftTyAtN n (Succ c) b)
-
--- | The list action commutes with 'tConApp'.
-actTyAtConApp :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (d :: Nat) (ts :: List Ty) -> actTyAt n c sl (tConApp d ts) :~: tConApp d (actTysAt n c sl ts)
-actTyAtConApp n c SLNil d ts = shiftTyAtNConApp n c d ts
-actTyAtConApp n c (SLCons k0 e0 rest) d ts =
-    case actTyAtConApp n (Succ c) rest d ts of
-        Refl -> substApplyTyArgs c (cohEvidence (shiftRArgN c k0) (shiftEN c e0)) (TCon d) (actTysAt n (Succ c) rest ts)
 
 -- | The list action commutes with 'instTm'.
 actTyAtInstTm :: foreach (n :: Nat) (c :: Nat) (sl :: SubList) (b :: Ty) (e :: Expr) -> actTyAt n c sl (instTm b e) :~: instTm (actTyAt n (Succ c) sl b) (actEAt n c sl e)

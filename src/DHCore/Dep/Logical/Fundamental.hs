@@ -45,12 +45,15 @@ import DHCore.Dep.EraseThm.Step (eraseValue)
 import DHCore.Dep.Lemmas (
     substShiftTy,
  )
+import DHCore.Dep.Logical.FixDataFundClosed (BranchClosedIH (..), fixDataFundClosed)
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), ihContext (..), positionCount (..))
 import DHCore.Dep.Logical.FixNatSyntax (retZeroCtx (..), retSuccCtx (..))
-import DHCore.Dep.Logical.FixNat (arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
+import DHCore.Dep.Logical.FixNat (arrDomKind, arrsTy (..), lamsLen (..), telCtx (..), telLift (..))
 import DHCore.Dep.Logical.FixNatFund (fixNatFund)
 import DHCore.Dep.Logical.FixNatRFund (fixNatFundR)
 import DHCore.Dep.Logical.NbE
 import DHCore.Dep.Logical.Positivity (LogicalSig)
+import DHCore.Dep.Logical.Open.FundTerm (arrCodRuntime)
 import DHCore.Dep.Logical.Skeleton (
     CompiledSlotsRes (..),
     DeclBoundSkel (..),
@@ -79,6 +82,7 @@ import DHCore.Dep.Logical.Skeleton (
     skelUWithDropShift,
     skelUsWith (..),
  )
+import DHCore.Dep.Logical.Typing (FieldKinds, LogicalBranch (..))
 import DHCore.Dep.Logical.Typing (
     Level (..),
     LogicalAltsOk (..),
@@ -1394,6 +1398,10 @@ fundamental sig rt ws _ lr g sl _ (EAbsurd r co) _ cs der@(LTyAbsurd _ _ _) =
     case closeEAtAbsurd Zero sl r co of
         Refl -> case closeHasType sig rt g sl (EAbsurd r co) r cs (logicalToHasType sig der) of
             TyAbsurd hco' ap' _ -> absurdClosedWith sig rt ws lr (closeCo sl co) hco' ap'
+fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (EFix _ _) _ cs (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df kf lka shape branches) =
+    fixDataFundClosed sig rt d ks ts b g sl a dom tm mp q r alts tmA mfA mpA ws ls rsig ld lka
+        (LLiftedResult (arrDomKind (LLiftedResult kf))) (arrCodRuntime (LLiftedResult kf)) cs shape df
+        (closedStructuralPremises sig rt ws ls lr g (tConApp d ts) b alts branches)
 fundamental sig rt ws ls lr@(MkLeastRoles rsig _) g sl L0 (EFix _ _) _ cs (LTyFixNatR (Is d) (Is m) (Is a) (Is tm) (Is vis) (Is mp) (Is cbs) (Is rB) (Is q) (Is i) (Is co) (Is r) (Is z) (Is tm2) (Is vis2) (Is mp2) (Is a2) (Is s) (Is tmA) (Is visA) (Is mpA) lNat dF kF dz ds) =
     fixNatFundR sig rt ws rsig d m lNat g sl a tm vis mp cbs rB q i co r z tm2 vis2 mp2 a2 s tmA visA mpA cs dF kF
         (\(Is sl') cs' -> fundamental sig rt ws ls lr (retZeroCtx d cbs i g) sl' L0 z (shiftTyN (Succ (lamsLen Zero cbs)) rB) cs' dz)
@@ -1569,3 +1577,18 @@ reifyClosed sig e a lws@(MkLogicalWfSig _ ws _ _) de =
     case logicalNormalize sig e a lws de of
         NormalizesTo v st val ->
             NFValue v st val (preserveSteps sig ws e v (logicalToHasType sig de) st)
+
+-- | The closed induction hypotheses of the original structural alternatives.
+closedStructuralPremises ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig -> LogicalSig sig -> LeastRoles sig rt ->
+    foreach (g :: List Entry) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
+    DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts ->
+    DataPremises (FieldKinds sig) (BranchClosedIH sig rt) dom b g alts
+closedStructuralPremises _ _ _ _ _ _ _ _ [] PremisesEnd = PremisesEnd
+closedStructuralPremises sig rt ws ls lr g dom b (MkDataFixAlt bs ps e : alts) (PremiseCons kinds (LogicalBranch de) rest) =
+    PremiseCons kinds
+        (BranchClosedIH (\(Is sl) cs ->
+            fundamental sig rt ws ls lr (ihContext (lamsLen (Succ Zero) bs) b (positionCount ps) (telCtx bs (ETerm dom : g)))
+                sl L0 e (shiftTyN (plus (positionCount ps) (lamsLen (Succ Zero) bs)) b) cs de))
+        (closedStructuralPremises sig rt ws ls lr g dom b alts rest)

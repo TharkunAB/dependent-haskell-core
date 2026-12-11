@@ -138,8 +138,10 @@ import DHCore.Dep.Hilbert.SystemT (
 import DHCore.Dep.Hilbert.SystemTCompileCore
 import DHCore.Dep.Hilbert.SystemTCompileSN
 import DHCore.Dep.Hilbert.SystemTCompileSyntax
+import DHCore.Dep.Logical.FixDataFields (checkFixAltsShape)
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), DataPremises (..), dataFix (..), ihContext (..), positionCount (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), arrsTy (..), lamsLen (..), natFixN (..), telCtx (..), telLift (..))
-import DHCore.Dep.Logical.FixShape (FixArrow (..), FixPi (..), NatFixParts (..), NatFixPartsR (..), fixArrow, fixPi, natFixParts, natFixPartsR)
+import DHCore.Dep.Logical.FixShape (DataFixParts (..), dataFixParts, FixArrow (..), FixPi (..), NatFixParts (..), NatFixPartsR (..), fixArrow, fixPi, natFixParts, natFixPartsR)
 import DHCore.Dep.Logical.FixNatRIh (retIhTy)
 import DHCore.Dep.Logical.FixNatSyntax (natFixR (..), retSuccCtx (..), retZeroCtx (..))
 import DHCore.Dep.Logical.Positivity (
@@ -157,6 +159,7 @@ import DHCore.Dep.Logical.Skeleton (
     logicalKindToValidU,
     skel0 (..),
  )
+import DHCore.Dep.Logical.Typing (FieldKinds (..), LogicalBranch (..))
 import DHCore.Dep.Logical.Typing (
     Level (..),
     LogicalAltsOk (..),
@@ -3657,7 +3660,9 @@ recognizeLogicalBinding sig cr g e ty d = case ctxKindOk sig cr g of
     Just cko -> case d of
         TyFix ka _ -> case recognizeFixNat sig cr g e ty cko ka d of
             Just proof -> Just proof
-            Nothing -> recognizeFixNatR sig cr g e ty cko ka d
+            Nothing -> case recognizeFixNatR sig cr g e ty cko ka d of
+                Just proof -> Just proof
+                Nothing -> recognizeFixData sig cr g e ty ka d
         _ -> recognizeLogicalHasTypeWithCtx sig g e ty cko d
 
 -- | 'LTyFixNat' for a fixed point. See Note [Recognizing a fixed point at the head of a binding].
@@ -3708,6 +3713,70 @@ recognizeFixNat sig cr g e ty cko ka d = case natFixParts e of
                         MkNewDecl _ _ -> Nothing
                         MkCoDecl _ _ -> Nothing
                         MkFamilyDecl _ _ _ -> Nothing
+
+-- | Recheck the canonical form and every branch premise of an ordinary fixed point.
+recognizeFixData ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    HasKind sig g ty KType ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeFixData sig cr g e ty@(S.TArr tmA mfA mpA domain b) kf df =
+    case dataFixParts sig e of
+        Just (MkDataFixParts a dom tm mp [] q r alts) ->
+            case eqE (dataFix a dom tm mp [] q r alts) e of
+                Nothing -> Nothing
+                Just Refl -> case reveal (tConSpine domain) of
+                    Reveal (IsConSpine d ts) sp -> case tConSpineSound domain sp of
+                        Refl -> case lookupAt sig d of
+                            Just (Found (MkDecl ks cs) ld) -> do
+                                shape <- checkFixAltsShape d domain Zero cs alts
+                                lf <- recognizeLogicalKind0 sig g ty kf
+                                ka <- checkKind sig cr g domain KType
+                                let kar = kindToKArgs domain Refl (Is ks) ld ka sp
+                                lka <- recognizeLogicalKArgs0 sig g ts ks [] kar
+                                premises <- recognizeStructuralPremises sig cr g domain b alts
+                                pure (LTyFixData (Is d) (Is ks) (Is ts) (Is b) (Is a) (Is dom) (Is tm) (Is mp) (Is q) (Is r) (Is alts) (Is tmA) (Is mfA) (Is mpA) ld df lf lka shape premises)
+                            _ -> Nothing
+                    _ -> Nothing
+        _ -> Nothing
+recognizeFixData _ _ _ _ _ _ _ = Nothing
+
+-- | Check each field binder's logical kind in the original branch context.
+recognizeStructuralFields ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (bs :: List LamB) ->
+    Maybe (FieldKinds sig g bs)
+recognizeStructuralFields _ _ _ [] = Just FieldKindsEnd
+recognizeStructuralFields sig cr g (MkLamB _ _ a : bs) = do
+    ka <- checkKind sig cr g a KType
+    la <- recognizeLogicalKind0 sig g a ka
+    rest <- recognizeStructuralFields sig cr (ETerm a : g) bs
+    pure (FieldKindsCons (LLiftedResult la) rest)
+
+-- | Typecheck the branch bodies with typed fields and one result per selected call.
+recognizeStructuralPremises ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (dom :: Ty) (b :: Ty) (alts :: List DataFixAlt) ->
+    Maybe (DataPremises (FieldKinds sig) (LogicalBranch sig) dom b g alts)
+recognizeStructuralPremises _ _ _ _ _ [] = Just PremisesEnd
+recognizeStructuralPremises sig cr g dom b (MkDataFixAlt bs ps e : as) = do
+    fields <- recognizeStructuralFields sig cr (ETerm dom : g) bs
+    let depth = lamsLen (Succ Zero) bs
+        ihs = positionCount ps
+        ctx = ihContext depth b ihs (telCtx bs (ETerm dom : g))
+        expected = S.shiftTyN (plus ihs depth) b
+    cko <- ctxKindOk sig cr ctx
+    Synth actual de <- synth sig cr ctx e
+    case eqTy actual expected of
+        Nothing -> Nothing
+        Just Refl -> do
+            le <- recognizeLogicalHasTypeWithCtx sig ctx e expected cko de
+            tailProof <- recognizeStructuralPremises sig cr g dom b as
+            pure (PremiseCons fields (LogicalBranch le) tailProof)
 
 -- | Recognize the retained fixed point at the head of a checked binding.
 recognizeFixNatR ::

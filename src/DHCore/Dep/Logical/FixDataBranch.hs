@@ -6,13 +6,14 @@
 -- | Reduction of a structural branch with its recursive premises.
 module DHCore.Dep.Logical.FixDataBranch (
     FieldIHs (..),
+    FieldSpineTyping (..),
     StructuralBranch (..),
     ActiveCase,
     structuralBranch,
 ) where
 
 import DHCore.Dep.Logical.FixDataAct (BoundFields (..), boundTerms (..), recursiveArgs (..))
-import DHCore.Dep.Logical.FixDataFields (CodeChoice (..), FieldTypes (..), UniformFields (..), selectFieldTypes, shiftUniformFields, typeFields)
+import DHCore.Dep.Logical.FixDataFields (CodeChoice (..), FieldTypes (..), FieldTyping, UniformFields (..), selectFieldTypes, shiftUniformFields, typeFields)
 import DHCore.Dep.Logical.FixDataForce (CastIH (..), FieldCasts (..))
 import DHCore.Dep.Logical.FixDataInduction (DirectIH (..))
 import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), bindArg (..), bindArgs (..), bindArgsCons, bindArgsNil, ordinaryTags (..), selectFixBranch, selectStructuralHead, shiftLamArgs, simpleDataCase)
@@ -34,14 +35,14 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The recursive results in their field order.
-type FieldIHs :: (Expr -> Type) -> List Bool -> List Expr -> List Expr -> Type
-data FieldIHs p mask fs recs where
-    FieldsEnd :: FieldIHs p [] [] []
-    FieldsSkip :: FieldIHs p mask fs recs -> FieldIHs p (False : mask) (f : fs) recs
-    FieldsUse :: p f -> FieldIHs p mask fs recs -> FieldIHs p (True : mask) (f : fs) (f : recs)
+type FieldIHs :: Sig -> List Entry -> Ty -> (Expr -> Type) -> List Bool -> List Expr -> List Expr -> Type
+data FieldIHs sig g a p mask fs recs where
+    FieldsEnd :: FieldIHs sig g a p [] [] []
+    FieldsSkip :: FieldIHs sig g a p mask fs recs -> FieldIHs sig g a p (False : mask) (f : fs) recs
+    FieldsUse :: HasType sig g f a -> p f -> FieldIHs sig g a p mask fs recs -> FieldIHs sig g a p (True : mask) (f : fs) (f : recs)
 
-data SomeFieldIHs p mask fs where
-    SomeFieldIHs :: foreach (recs :: List Expr) -> FieldIHs p mask fs recs -> SomeFieldIHs p mask fs
+data SomeFieldIHs sig g a p mask fs where
+    SomeFieldIHs :: foreach (recs :: List Expr) -> FieldIHs sig g a p mask fs recs -> SomeFieldIHs sig g a p mask fs
 
 -- | Apply each original field hypothesis with the cast pushed into that field.
 collectFieldIH ::
@@ -50,7 +51,7 @@ collectFieldIH ::
     FieldCasts es fs ->
     FieldTypes sig g a mask fs ->
     All2 (DirectIH (CastIH sig g a p)) codes es ->
-    SomeFieldIHs p mask fs
+    SomeFieldIHs sig g a p mask fs
 collectFieldIH [] NoCodes FCNil FieldTypeEnd ANil2 = SomeFieldIHs [] FieldsEnd
 collectFieldIH (_ : es) (SkipCode choice) (FCCons _ cs) (FieldTypeSkip ts) (ACons2 _ is) =
     case collectFieldIH es choice cs ts is of
@@ -60,7 +61,7 @@ collectFieldIH (e : es) (TakeCode choice) (FCCons (Is cast) cs) (FieldTypeSelect
         AtOther impossible -> case impossible of {}
         AtSelf (CastIH h) ->
             case collectFieldIH es choice cs ts is of
-                SomeFieldIHs rs ps -> SomeFieldIHs (wrapCS cast e : rs) (FieldsUse (h (Is e) (Is cast) t) ps)
+                SomeFieldIHs rs ps -> SomeFieldIHs (wrapCS cast e : rs) (FieldsUse t (h (Is e) (Is cast) t) ps)
 
 -- | Binding fields moves the previous entries below the new entries.
 lookupUnderFields ::
@@ -84,14 +85,14 @@ lookupUnderFields sl (_ : bs) (e : es) p (OneArg rest) at =
 boundSelection ::
     foreach (sl :: SubList) (bs :: List LamB) (es :: List Expr) ->
     LamArgs bs es ->
-    UniformFields a k bs mask ps ->
-    FieldIHs p mask es recs ->
+    UniformFields dom k bs mask ps ->
+    FieldIHs sig g a p mask es recs ->
     BoundFields (bindArgs es sl) ps recs
 boundSelection _ [] [] NoArgs UniformEnd FieldsEnd = NoBoundFields
 boundSelection sl (_ : bs) (e : es) (OneArg args) (UniformSkip fs) (FieldsSkip ihs) =
     case bindArgsCons e es sl of
         Refl -> boundSelection (bindArg e sl) bs es args fs ihs
-boundSelection sl (_ : bs) (e : es) (OneArg args) (UniformSelect fs) (FieldsUse _ ihs) =
+boundSelection sl (_ : bs) (e : es) (OneArg args) (UniformSelect fs) (FieldsUse _ _ ihs) =
     case bindArgsCons e es sl of
         Refl ->
             BoundField
@@ -104,14 +105,23 @@ type CaseArgs w f = bindArg w (bindArg f SLNil)
 -- | The active branch syntax with the fixed point and scrutinee bound.
 type ActiveCase w f q r alts = actEAt Zero Zero (CaseArgs w f) (ECase q (EVar Zero) r (dataFixAlts Zero alts))
 
+-- | The field typing of the actual branch with its instantiations.
+type FieldSpineTyping :: Sig -> List Entry -> List LamB -> Expr -> Expr -> List Expr -> Type
+data FieldSpineTyping sig g bs w f fs where
+    FieldSpineTyping ::
+        FieldTyping sig g Zero (CaseArgs w f) (shiftLamBs (Succ Zero) bs) body fs r ->
+        FieldSpineTyping sig g bs w f fs
+
 -- | The recursive inputs and the steps to the branch's premise.
-type StructuralBranch :: Sig -> List Entry -> (Expr -> Type) -> List Bool -> List Expr -> Expr -> Expr -> Expr -> Expr -> Type
-data StructuralBranch sig g p mask fs e w f eCase where
+type StructuralBranch :: Sig -> List Entry -> Ty -> (Expr -> Type) -> List Bool -> List Expr -> List LamB -> List Nat -> Expr -> Expr -> Expr -> Expr -> Type
+data StructuralBranch sig g a p mask fs bs ps e w f eCase where
     StructuralBranch ::
         foreach (recs :: List Expr) ->
-        FieldIHs p mask fs recs ->
+        FieldIHs sig g a p mask fs recs ->
+        FieldSpineTyping sig g bs w f fs ->
+        BoundFields (bindArgs fs (bindArg w SLNil)) ps recs ->
         NonCastSteps sig g eCase (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs fs (bindArg w SLNil)) SLNil)) e) ->
-        StructuralBranch sig g p mask fs e w f eCase
+        StructuralBranch sig g a p mask fs bs ps e w f eCase
 
 -- | The case reduces to the premise with all its recursive calls justified.
 structuralBranch ::
@@ -128,7 +138,7 @@ structuralBranch ::
     StepsTo sig g w (ECon d j ts (ordinaryTags fs) [] [] fs) ->
     FieldsReady ELit (ordinaryTags fs) fs ->
     HasType sig g (ActiveCase w f q r alts) t ->
-    StructuralBranch sig g p mask fs e w f (ActiveCase w f q r alts)
+    StructuralBranch sig g a p mask fs bs ps e w f (ActiveCase w f q r alts)
 structuralBranch sig g ws a q r alts bs ps e w f es fs at codes uniform args cast ih st ready dcase =
     let sl = bindArg w (bindArg f SLNil)
         altsE = dataFixAlts Zero alts
@@ -152,4 +162,6 @@ structuralBranch sig g ws a q r alts bs ps e w f es fs at codes uniform args cas
                         typed = typeFields sig g ws Zero sl bs' body fs args' dapp
                         fields = selectFieldTypes Zero a sl SLNil bs' fs args' uf typed
                      in case collectFieldIH es codes cast fields ih of
-                            SomeFieldIHs recs rr -> StructuralBranch recs rr (simpleDataCase q r alts bs ps e w f fs recs at args (boundSelection (bindArg w SLNil) bs fs args uniform rr) st ready)
+                            SomeFieldIHs recs rr ->
+                                let binding = boundSelection (bindArg w SLNil) bs fs args uniform rr
+                                 in StructuralBranch recs rr (FieldSpineTyping typed) binding (simpleDataCase q r alts bs ps e w f fs recs at args binding st ready)
