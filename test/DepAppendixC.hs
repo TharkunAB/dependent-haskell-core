@@ -110,6 +110,7 @@ scopedUSize SULit = 1
 scopedUSize SUVis = 1
 scopedUSize (SULam b) = 1 + scopedUSize b
 scopedUSize (SUApp f a) = 1 + scopedUSize f + scopedUSize a
+scopedUSize (SUIntAdd a b) = 1 + scopedUSize a + scopedUSize b
 scopedUSize (SUPack w x) = 1 + scopedUSize w + scopedUSize x
 scopedUSize (SUOpen p b) = 1 + scopedUSize p + scopedUSize b
 scopedUSize (SUCon as) = 1 + scopedUsSize as
