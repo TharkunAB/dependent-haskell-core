@@ -2883,6 +2883,16 @@ it needs the producer interface to retain its coercions and proof terms.
 The ordinary optimized provider interface can include a zapped coercion
 that the importer places outside its checked subset.
 
+The signed Nat replay uses the same pointwise and retained-case proof with the
+checked Nat declaration, including the imported successor field's multiplicity.
+The linked proof closure discards unavailable rows only when the target and its
+transitive bindings do not reference their slots. The checker still verifies the
+compact closed term. The O0 proof uses a local Nat fix. O2 moves that fix to its
+own binding and the client calls it directly. The closure traversal checks those
+fixes with the existing Nat rules and tests both the original Zero and a
+noncanonical successor. Replacing the structural proof by a self-call at the
+same input fails logical recognition after ordinary typing succeeds.
+
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found
 the repaired proof unsound as written (its relation must be typed); a

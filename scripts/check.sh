@@ -919,27 +919,29 @@ legacy_argument_errors() {
   for site in "$@"; do grep -Fq "$site" "$log" || return 1; done
 }
 
-# Link the signed provider and the original two-index client from package interfaces.
-check_signed_bool_transport() {
-  local out_dir pkg_db base_id ghc_pkg mod unit upstream
-  local -a deps=() packages=() units=()
-  mkdir -p "$build_dir/signed-bool-transport"
-  out_dir=$(cd "$build_dir/signed-bool-transport" && pwd)
+# Link a signed provider and its two-index client from package interfaces.
+check_signed_transport() {
+  local fixture=$1 out_dir pkg_db base_id ghc_pkg mod unit upstream
+  shift
+  local -a deps=() packages=() units=() artifacts=()
+  mkdir -p "$build_dir/$fixture-transport"
+  out_dir=$(cd "$build_dir/$fixture-transport" && pwd)
   pkg_db="$out_dir/db"
   ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
   base_id=$("$ghc_pkg" --global field base id --simple-output)
   if [[ ! -d "$pkg_db" ]]; then
     "$ghc_pkg" init "$pkg_db"
   fi
-  for mod in BoolIndexed BoolProvider BoolTransport; do
+  for mod in "$@"; do
     local source_dir="$out_dir/target-$mod" package_dir="$out_dir/package-$mod"
     mkdir -p "$source_dir" "$package_dir"
-    cp "$ROOT/importer/examples/signed-bool/$mod.hs" "$source_dir/"
+    cp "$ROOT/importer/examples/$fixture/$mod.hs" "$source_dir/"
     "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/$mod.ohs" \
       --package-db "$pkg_db" "${packages[@]}" "${deps[@]}" \
       "$ohs_libdir" "$out_dir" 0 "$source_dir/$mod.hs"
-    if [[ "$mod" == BoolTransport ]]; then break; fi
-    unit="dhcore-signed-${mod,,}-0"
+    artifacts+=("$out_dir/$mod.ohs")
+    if [[ "$mod" == "${!#}" ]]; then break; fi
+    unit="dhcore-$fixture-${mod,,}-0"
     local -a flags=()
     for upstream in "${units[@]}"; do flags+=(-package-id "$upstream"); done
     "$GHC" -v0 -package-env - -fforce-recomp -O0 -c -dcore-lint -dstg-lint \
@@ -965,7 +967,7 @@ EOF_PKG
     packages+=(--package "$unit")
     units+=("$unit")
   done
-  "$build_dir/raw-checks" --signed-bool "$out_dir/BoolIndexed.ohs" "$out_dir/BoolProvider.ohs" "$out_dir/BoolTransport.ohs"
+  "$build_dir/raw-checks" "--$fixture" "${artifacts[@]}"
 }
 
 # Replay the two provider premises across a source-hidden import.
@@ -3324,7 +3326,8 @@ batch_add "DepPlusLogical" check_dep_plus_logical
 batch_add "DepRetainedFix" check_dep_retained_fix
 batch_add "DepDataFix" check_dep_data_fix
 batch_add "DeclaredPremises" check_declared_premises
-batch_add "SignedBoolTransport" check_signed_bool_transport
+batch_add "SignedBoolTransport" check_signed_transport signed-bool BoolIndexed BoolProvider BoolTransport
+batch_add "SignedNatTransport" check_signed_transport signed-nat Indexed Provider DynamicProvider
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy
