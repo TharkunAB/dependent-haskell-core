@@ -160,6 +160,11 @@ reduce d n sig (ECaseMatch scrut r m u) = case scrut of
     _ -> do
         Reduced target st <- reduce d n sig scrut
         pure (Reduced (ECaseMatch target r m u) (SCaseMatchScrut st))
+reduce d n sig (ECaseSolo scrut arm) = case scrut of
+    ESolo field -> Just (Reduced (EApp arm field) SCaseSolo)
+    _ -> do
+        Reduced target st <- reduce d n sig scrut
+        pure (Reduced (ECaseSolo target arm) (SCaseSoloScrut st))
 reduce d n sig (ECast v co) = case v of
     EMatch m -> Just (Reduced (ECastR (EMatch m) (RCoSub co)) SCastMatch)
     EMultOne -> Just (Reduced (ECastR EMultOne (RCoSub co)) SCastMultOne)
@@ -170,6 +175,7 @@ reduce d n sig (ECast v co) = case v of
     ESizeMax i j -> Just (Reduced (ECastR (ESizeMax i j) (RCoSub co)) SCastSizeMax)
     ESizeFin i -> Just (Reduced (ECastR (ESizeFin i) (RCoSub co)) SCastSizeFin)
     ESizeInfty -> Just (Reduced (ECastR ESizeInfty (RCoSub co)) SCastSizeInfty)
+    ESolo field -> Just (Reduced (ECastR (ESolo field) (RCoSub co)) SCastSolo)
     ELit l -> Just (Reduced (ECastR (ELit l) (RCoSub co)) SCastLit)
     ELam tm mp a b -> Just (Reduced (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
     ELamR tm vis mp a b -> Just (Reduced (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))

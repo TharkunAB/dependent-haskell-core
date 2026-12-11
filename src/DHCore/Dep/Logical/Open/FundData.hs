@@ -431,6 +431,7 @@ muDataBareAtConAppO sig _ g d ts e ws nc acc de md =
                             Eq2 Refl Refl -> case tConSpineConApp d ts of
                                 Refl -> case eqSp of {}
                     TyCastRPrim _ _ -> tConAppAbsurd d ts Refl
+                    TyCastRSolo _ _ _ -> tConAppAbsurd d ts Refl
 
 -- | The alternative of 'LTyCase' for constructor @j@.
 type EvalAltO :: Sig -> RoleTable -> List Entry -> List Expr -> Nat -> List Slot -> List Ty -> Ty -> Type

@@ -2125,6 +2125,15 @@ stepParNom sig e st = case st of
         ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
     SCaseMatchCastU -> case e of
         ECaseMatch _ _ m u -> PNMatch PNNil (parNomRefls [eraseE m, eraseE u])
+    SCastSolo -> parNomRefl (eraseE e)
+    SCaseSoloScrut s -> case e of
+        ECaseSolo producer arm -> PNApp (stepParNom sig producer s) (parNomRefl (eraseE arm))
+    SCaseSolo -> case e of
+        ECaseSolo (ESolo field) arm -> case substShiftU Zero (eraseE arm) (eraseE field) of
+            Refl -> PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm))
+    SCaseSoloCast _ -> case e of
+        ECaseSolo (ECastR (ESolo field) _) arm -> case substShiftU Zero (eraseE arm) (eraseE field) of
+            Refl -> PNBeta (PNApp PNVar (parNomRefl (shiftU Zero (eraseE field)))) (parNomRefl (eraseE arm))
     SIntAddLeft s -> case e of
         EIntAdd _ a b -> PNIntAdd (primitiveParNom sig a s) (parNomRefl (eraseE b))
     SIntAddRight s -> case e of
@@ -2880,6 +2889,8 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
     RTSize -> PRoleNom (PNNode PNNil)
     RTExtSize -> PRoleNom (PNNode PNNil)
     RTSize0 -> PRoleNom (PNNode PNNil)
+    RTSolo ra -> case t of
+        TSolo a -> PRoleNom (PNNode (PNCons (unPRoleNom (parRoleSubstParams sig rt rs bs sl a RNom ra pras)) PNNil))
     RTSizeUp ri -> case t of
         TSizeUp i -> PRoleNom (PNNode (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PNNil))
     RTSizeMax ri rj -> case t of
@@ -3081,6 +3092,8 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
     RTSize -> PRoleRep (PRNodeSucc PRNil)
     RTExtSize -> PRoleRep (PRNodeSucc PRNil)
     RTSize0 -> PRoleRep (PRNodeSucc PRNil)
+    RTSolo ra -> case t of
+        TSolo a -> PRoleRep (PRNodeSucc (PRCons (unPRoleRep (parRoleSubstParams sig rt rs bs sl a RRep ra pras)) PRNil))
     RTSizeUp ri -> case t of
         TSizeUp i -> PRoleRep (PRNodeSucc (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs sl i RNom ri pras))) PRNil))
     RTSizeMax ri rj -> case t of
@@ -3436,6 +3449,14 @@ parRoleSubstParamsE sig rt rs bs sl (ELamR _ _ _ _ b) (RELamR rb) pras = case sa
     Refl ->
         let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
          in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ESolo e) (RESolo re) pras = case parRoleArgsTarget sig rt rs bs pras of
+    Is cs -> case paramsWeakenU bs (eraseE e) of
+        Refl -> case paramsWeakenU cs (eraseE e) of
+            Refl -> PNLam (PNApp PNVar (parNomShift Zero (substParamsU bs (eraseE e)) (parRoleSubstParamsE sig rt rs bs sl e re pras)))
+parRoleSubstParamsE sig rt rs bs sl (ECaseSolo producer arm) (RECaseSolo rp ra) pras =
+    PNApp
+        (parRoleSubstParamsE sig rt rs bs sl producer rp pras)
+        (parRoleSubstParamsE sig rt rs bs sl arm ra pras)
 parRoleSubstParamsE sig rt rs bs sl (EIntAdd _ f a) (REIntAdd rf ra) pras =
     PNIntAdd
         (parRoleSubstParamsE sig rt rs bs sl f rf pras)

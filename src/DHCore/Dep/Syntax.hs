@@ -533,6 +533,7 @@ data Ty
       TFam Nat (List Ty)
     | THidden Expr
     | TPrim PrimTy
+    | TSolo Ty
     | -- | Curried type application.
       TApp Ty Ty
     | {- | Kind cast of a higher-kinded type ('KFun' or 'KCoFun'), driven by a
@@ -584,6 +585,7 @@ tConSpineAcc (THidden _) _ = IsCastSpine
 tConSpineAcc (TFam _ _) _ = IsCastSpine
 tConSpineAcc (TCon d) acc = IsConSpine d acc
 tConSpineAcc (TPrim _) _ = NoConSpine
+tConSpineAcc (TSolo _) _ = NoConSpine
 tConSpineAcc (TApp f a) acc = tConSpineAcc f (a : acc)
 tConSpineAcc TMatchability _ = NoConSpine
 tConSpineAcc TMultiplicity _ = NoConSpine
@@ -828,6 +830,8 @@ data RCo
       RCoApp RCo Co
     | -- | Domain decomposition of an arrow coercion.
       RCoDom RCo
+    | -- | Project the representational coercion of the lifted singleton field.
+      RCoSoloField RCo
     | -- | Codomain decomposition of an arrow coercion.
       RCoCod RCo
     | -- | Instantiation of a universal coercion at a type (equal kinds).
@@ -1001,6 +1005,8 @@ data Expr
       ELamR TermMode RetVis Ty Ty Expr
     | -- | Strict signed machine addition at an explicit target width.
       EIntAdd IntWidth Expr Expr
+    | ESolo Expr
+    | ECaseSolo Expr Expr
     | EApp Expr Expr
     | -- | A type lambda with termination mode and the kind of its variable.
       ETLam TermMode Kind Expr
@@ -1246,6 +1252,7 @@ shiftTy c (THidden p) = THidden (shiftE c p)
 shiftTy c (TFam f args) = TFam f (shiftTys c args)
 shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
+shiftTy c (TSolo a) = TSolo (shiftTy c a)
 shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
 shiftTy c (TCast t kco) = TCast (shiftTy c t) (shiftKCo c kco)
 shiftTy c (TCApp f co) = TCApp (shiftTy c f) (shiftCo c co)
@@ -1304,6 +1311,7 @@ substTy c s (THidden p) = THidden (substE c s p)
 substTy c s (TFam f args) = TFam f (substTys c s args)
 substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
+substTy c s (TSolo a) = TSolo (substTy c s a)
 substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
 substTy c s (TCast t kco) = TCast (substTy c s t) (substKCo c s kco)
 substTy c s (TCApp f co) = TCApp (substTy c s f) (substCo c s co)
@@ -1636,6 +1644,7 @@ shiftRCo c (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (shiftCo c cpi) (shiftC
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
 shiftRCo c (RCoApp r co) = RCoApp (shiftRCo c r) (shiftCo c co)
 shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
+shiftRCo c (RCoSoloField r) = RCoSoloField (shiftRCo c r)
 shiftRCo c (RCoCod r) = RCoCod (shiftRCo c r)
 shiftRCo c (RCoInst r t) = RCoInst (shiftRCo c r) (shiftTy c t)
 shiftRCo c (RCoInstK r t) = RCoInstK (shiftRCo c r) (shiftTy c t)
@@ -1689,6 +1698,7 @@ substRCo c s (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (substCo c s cpi) (su
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
 substRCo c s (RCoApp r co) = RCoApp (substRCo c s r) (substCo c s co)
 substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
+substRCo c s (RCoSoloField r) = RCoSoloField (substRCo c s r)
 substRCo c s (RCoCod r) = RCoCod (substRCo c s r)
 substRCo c s (RCoInst r t) = RCoInst (substRCo c s r) (substTy c s t)
 substRCo c s (RCoInstK r t) = RCoInstK (substRCo c s r) (substTy c s t)
@@ -1885,6 +1895,8 @@ shiftE c (ECase q e r alts) = ECase (shiftTy c q) (shiftE c e) (shiftTy c r) (sh
 shiftE c (ECaseR q i e co r alts) = ECaseR (shiftTy c q) (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
 shiftE c (ELet pi a e b) = ELet (shiftTy c pi) (shiftTy c a) (shiftE c e) (shiftE (Succ c) b)
 shiftE _ (ELit l) = ELit l
+shiftE c (ESolo e) = ESolo (shiftE c e)
+shiftE c (ECaseSolo e arm) = ECaseSolo (shiftE c e) (shiftE c arm)
 shiftE c (EFix a e) = EFix (shiftTy c a) (shiftE (Succ c) e)
 shiftE c (ETy t) = ETy (shiftTy c t)
 shiftE c (EAbsurd r co) = EAbsurd (shiftTy c r) (shiftCo c co)
@@ -1971,6 +1983,8 @@ substE c s (ELet pi a e b) =
         (substE c s e)
         (substE (Succ c) (shiftRepl Zero s) b)
 substE _ _ (ELit l) = ELit l
+substE c s (ESolo e) = ESolo (substE c s e)
+substE c s (ECaseSolo e arm) = ECaseSolo (substE c s e) (substE c s arm)
 substE c s (EFix a e) =
     EFix (substTy c s a) (substE (Succ c) (shiftRepl Zero s) e)
 substE c s (ETy t) = ETy (substTy c s t)
@@ -2034,6 +2048,8 @@ reflect (ECaseR q i e co r alts) = TTm (ECaseR q i e co r alts)
 reflect (ELet pi a e b) = TTm (ELet pi a e b)
 reflect (EFix a e) = TTm (EFix a e)
 reflect (ELit l) = TTm (ELit l)
+reflect (ESolo e) = TTm (ESolo e)
+reflect (ECaseSolo e arm) = TTm (ECaseSolo e arm)
 reflect (ETy t) = t
 reflect (EAbsurd r co) = TTm (EAbsurd r co)
 
@@ -2101,6 +2117,7 @@ unreflect (THidden p) = ETy (THidden p)
 unreflect (TFam f args) = ETy (TFam f args)
 unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
+unreflect (TSolo a) = ETy (TSolo a)
 unreflect (TApp f a) = ETy (TApp f a)
 unreflect (TCast t rco) = ETy (TCast t rco)
 unreflect (TCApp f co) = ETy (TCApp f co)
@@ -2316,6 +2333,7 @@ substParamsD d ts (THidden p) = THidden (substParamsED d ts p)
 substParamsD d ts (TFam f args) = TFam f (substParamsListD d ts args)
 substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
+substParamsD d ts (TSolo a) = TSolo (substParamsD d ts a)
 substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
 substParamsD d ts (TCast t kco) = TCast (substParamsD d ts t) (substParamsKCoD d ts kco)
 substParamsD d ts (TCApp f co) = TCApp (substParamsD d ts f) (substParamsCoD d ts co)
@@ -2432,6 +2450,7 @@ substParamsRCoD d ts (RCoPiD tm vl vr cpi c1 r2) = RCoPiD tm vl vr (substParamsC
 substParamsRCoD d ts (RCoCon d0 rargs) = RCoCon d0 (substParamsRArgsD d ts rargs)
 substParamsRCoD d ts (RCoApp r co) = RCoApp (substParamsRCoD d ts r) (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoDom r) = RCoDom (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoSoloField r) = RCoSoloField (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoCod r) = RCoCod (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoInst r t) = RCoInst (substParamsRCoD d ts r) (substParamsD d ts t)
 substParamsRCoD d ts (RCoInstK r t) = RCoInstK (substParamsRCoD d ts r) (substParamsD d ts t)
@@ -2590,6 +2609,8 @@ substParamsED d ts (ECaseR q i e k r alts) =
 substParamsED d ts (ELet pi a e1 e2) =
     ELet (substParamsD d ts pi) (substParamsD d ts a) (substParamsED d ts e1) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e2)
 substParamsED _ _ (ELit l) = ELit l
+substParamsED c s (ESolo e) = ESolo (substParamsED c s e)
+substParamsED c s (ECaseSolo e arm) = ECaseSolo (substParamsED c s e) (substParamsED c s arm)
 substParamsED d ts (EFix a e) = EFix (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ETy t) = ETy (substParamsD d ts t)
 substParamsED d ts (EAbsurd r k) = EAbsurd (substParamsD d ts r) (substParamsCoD d ts k)

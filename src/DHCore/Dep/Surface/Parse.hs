@@ -748,7 +748,12 @@ kwInf = bi : bn : bf : []
 kwInferred = bi : bn : bf : be : br : br : be : bd : []
 kwDict = bd : bi : bc : bt : []
 
-kwTarget, kwIntAdd :: List Binary
+kwTarget, kwIntAdd, kwSolo, kwSoloTy, kwCaseSolo, kwSoloField, kwLiftedSoloRep :: List Binary
+kwSolo = bs : bo : bl : bo : []
+kwSoloTy = bS : bo : bl : bo : bHash : []
+kwCaseSolo = bc : ba : bs : be : bS : bo : bl : bo : []
+kwSoloField = bs : bo : bl : bo : bF : bi : be : bl : bd : []
+kwLiftedSoloRep = bL : bi : bf : bt : be : bd : bS : bo : bl : bo : bR : be : bp : []
 kwTarget = bt : ba : br : bg : be : bt : []
 kwIntAdd = bi : bn : bt : bA : bd : bd : []
 
@@ -923,6 +928,7 @@ parseUnliftedRep (TokUpper nm : ts)
     | isKw kwFloatRep nm = ParseOk (MkStep FloatRep ts)
     | isKw kwDoubleRep nm = ParseOk (MkStep DoubleRep ts)
     | isKw kwBoxedUnliftedRep nm = ParseOk (MkStep BoxedUnliftedRep ts)
+    | isKw kwLiftedSoloRep nm = ParseOk (MkStep LiftedSoloRep ts)
     | otherwise = ParseErr (ErrUnexpectedTok (TokUpper nm))
 parseUnliftedRep (t : _) = ParseErr (ErrUnexpectedTok t)
 parseUnliftedRep [] = ParseErr ErrUnexpectedEof
@@ -1442,7 +1448,11 @@ parseTyAppLoop (Succ f) acc ts = case startsTyAtom ts of
 parseTyAtom :: Nat -> List Token -> ParseResult (Step STy)
 parseTyAtom Zero _ = ParseErr ErrParseFuel
 parseTyAtom _ (TokLower nm : ts) = ParseOk (MkStep (STVar nm) ts)
-parseTyAtom _ (TokUpper nm : ts) = ParseOk (MkStep (STCon nm) ts)
+parseTyAtom (Succ f) (TokUpper nm : ts)
+    | isKw kwSoloTy nm = case parseTyAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep field ts1) -> ParseOk (MkStep (STSolo field) ts1)
+    | otherwise = ParseOk (MkStep (STCon nm) ts)
 parseTyAtom _ (TokPrimTy p : ts) = ParseOk (MkStep (STPrim p) ts)
 parseTyAtom _ (TokKwMatchability : ts) = ParseOk (MkStep STMatchability ts)
 parseTyAtom _ (TokKwMultiplicity : ts) = ParseOk (MkStep STMultiplicity ts)
@@ -2486,6 +2496,9 @@ parseRCo (Succ f) (TokLower nm : ts)
     | isKw kwPiDom nm = case parseRCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep r ts1) -> ParseOk (MkStep (SRCoPiDom r) ts1)
+    | isKw kwSoloField nm = case parseRCoAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep r ts1) -> ParseOk (MkStep (SRCoSoloField r) ts1)
     | isKw kwFunDom nm = case parseRCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep r ts1) -> ParseOk (MkStep (SRCoFunDom r) ts1)
@@ -3285,6 +3298,14 @@ parseExprAppLoop (Succ f) acc ts = case startsExprAtom ts of
 parseExprAtom :: Nat -> List Token -> ParseResult (Step SExpr)
 parseExprAtom Zero _ = ParseErr ErrParseFuel
 parseExprAtom (Succ f) (TokAt : TokLower nm : ts)
+    | isKw kwSolo nm = case parseExprAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep field ts1) -> ParseOk (MkStep (SESolo field) ts1)
+    | isKw kwCaseSolo nm = case parseExprAtom f ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep producer ts1) -> case parseExprAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep arm ts2) -> ParseOk (MkStep (SECaseSolo producer arm) ts2)
     | isKw kwIntAdd nm = case parseIntWidth ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep width ts1) -> case parseExprAtom f ts1 of

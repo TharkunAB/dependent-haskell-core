@@ -4,6 +4,7 @@
 
 -- | Runtime terms and their de Bruijn operations.
 module DHCore.Dep.EraseThm.Runtime (
+    eraseNativeSolo (..),
     RIntSource (..),
     intOfR (..),
     intSourceR,
@@ -78,6 +79,10 @@ intSourceR (RFix _) = RSourceOther Refl
 intSourceR (RCaseLit _ _ _ _) = RSourceOther Refl
 intSourceR (RIntAdd _ _ _) = RSourceOther Refl
 intSourceR RAbsurd = RSourceOther Refl
+
+-- | A ready singleton supplies its lazy field to its selected branch.
+eraseNativeSolo :: RTerm -> RTerm
+eraseNativeSolo field = RLam (RApp (RVar Zero) (shiftRTerm Zero field))
 
 -- | Shift free runtime variables at or above cutoff @c@ by one.
 shiftRTerm :: Nat -> RTerm -> RTerm

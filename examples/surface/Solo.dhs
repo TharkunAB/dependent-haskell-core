@@ -1,0 +1,12 @@
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+def produce :: Bool -> Solo# Bool =
+    \(field :: Bool) -> @solo field;
+
+def observe :: Bool -> Bool =
+    \(field :: Bool) -> @caseSolo (produce field) (\(value :: Bool) -> value);
+
+main = observe True;

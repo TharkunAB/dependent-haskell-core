@@ -250,6 +250,9 @@ eqTy (THidden e1) (THidden e2) = case eqE e1 e2 of
 eqTy (TPrim p1) (TPrim p2) = case eqPrimTy p1 p2 of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqTy (TSolo a) (TSolo b) = case eqTy a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqTy (TCast t1 k1) (TCast t2 k2) = case eqTy t1 t2 of
     Just Refl -> case eqKCo k1 k2 of
         Just Refl -> Just Refl
@@ -391,6 +394,14 @@ eqE (EIntAdd w a b) (EIntAdd v c d) = case eqIntWidth w v of
         Just Refl -> case eqE b d of
             Just Refl -> Just Refl
             Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ESolo e1) (ESolo e2) = case eqE e1 e2 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqE (ECaseSolo e1 arm1) (ECaseSolo e2 arm2) = case eqE e1 e2 of
+    Just Refl -> case eqE arm1 arm2 of
+        Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
 eqE (EApp f1 x1) (EApp f2 x2) = case eqE f1 f2 of

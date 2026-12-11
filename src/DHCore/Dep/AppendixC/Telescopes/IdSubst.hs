@@ -148,6 +148,8 @@ substParamsIdTy d p (I.TArr _ x0 x1 x2 x3) = case substParamsIdTy d p x0 of
         Refl -> case substParamsIdTy d p x2 of
             Refl -> case substParamsIdTy d p x3 of
                 Refl -> Refl
+substParamsIdTy d p (I.TSolo a) = case substParamsIdTy d p a of
+    Refl -> Refl
 substParamsIdTy d p (I.TAll _ x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
         Refl -> case substParamsIdTy (Succ d) p x2 of
@@ -517,6 +519,8 @@ substParamsIdRCo d p (I.RCoField _ _ x2 x3 x4 x5) = case substParamsIdTys d p x2
         Refl -> case substParamsIdEs d p x4 of
             Refl -> case substParamsIdRCo d p x5 of
                 Refl -> Refl
+substParamsIdRCo d p (I.RCoSoloField r) = case substParamsIdRCo d p r of
+    Refl -> Refl
 substParamsIdRCo d p (I.RCoSizeArr x0 x1) = case substParamsIdCo d p x0 of
     Refl -> case substParamsIdRCo d p x1 of
         Refl -> Refl
@@ -810,6 +814,11 @@ substParamsIdE d p (I.ECon _ _ x2 _ x4 x5 x6) = case substParamsIdTys d p x2 of
         Refl -> case substParamsIdRArgs d p x5 of
             Refl -> case substParamsIdEs d p x6 of
                 Refl -> Refl
+substParamsIdE d p (I.ESolo e) = case substParamsIdE d p e of
+    Refl -> Refl
+substParamsIdE d p (I.ECaseSolo e arm) = case substParamsIdE d p e of
+    Refl -> case substParamsIdE d p arm of
+        Refl -> Refl
 substParamsIdE d p (I.ECaseLit x0 x1 _ x3 x4) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdTy d p x1 of
         Refl -> case substParamsIdEs (Succ d) p x3 of

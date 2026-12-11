@@ -423,6 +423,9 @@ kindSubst sig c g g' _ _ (TVar _) sub (KVarO l) = case lookupSubst g sub l of
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
             HitTerm (Is e) de -> reflectKind sig g' e de
+kindSubst sig c g g' k0 e0 (TSolo a) sub (KSolo ka) = KSolo (kindSubst sig c g g' k0 e0 a sub ka)
+kindSubst sig c g g' k0 e0 (TArr _ m mp a (TSolo b)) sub (KArrSolo km kpi ka kb) =
+    KArrSolo (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 mp sub kpi) (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 kindSubst _ _ _ _ _ _ (TPrim _) _ KPrim = KPrim
 kindSubst sig c g g' k0 e0 (TArr _ m mp a _) sub (KArrPrim km kpi ka) =
     KArrPrim (kindSubst sig c g g' k0 e0 m sub km) (kindSubst sig c g g' k0 e0 mp sub kpi) (kindSubst sig c g g' k0 e0 a sub ka)
@@ -1267,6 +1270,9 @@ rcoSubst sig c g g' k0 e0 (RCoFunInst r e) sub (RCFunInst v1 v2 d de) = case rco
                         Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) e of
                             Refl -> RCFunInst (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (rcoSubst sig c g g' k0 e0 r sub d) (tySubst sig c g g' k0 e0 e sub de)
 rcoSubst sig c g g' k0 e0 (RCoDom r) sub (RCDom d) = RCDom (rcoSubst sig c g g' k0 e0 r sub d)
+rcoSubst sig c g g' k0 e0 (RCoSoloField r) sub (RCSoloField ka kb d) = case rcoEnds sig g r d of
+    Is2 (TSolo a) (TSolo b) ->
+        RCSoloField (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb) (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoCod r) sub (RCCod d) = RCCod (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoInst r t) sub (RCInst d kt) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case allBody (Is u1) of
@@ -1877,6 +1883,12 @@ tySubst sig c g g' k0 e0 (ECast e co) sub (TyCast de dco kt) = case coEnds sig g
             (tySubst sig c g g' k0 e0 e sub de)
             (coSubst sig c g g' k0 e0 co sub dco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
+tySubst sig c g g' k0 e0 (ECast e co) sub (TyCastSolo de dc kf) = case coEnds sig g co dc of
+    Is2 _ (TSolo field) ->
+        TyCastSolo (tySubst sig c g g' k0 e0 e sub de) (coSubst sig c g g' k0 e0 co sub dc) (kindSubst sig c g g' k0 e0 field sub kf)
+tySubst sig c g g' k0 e0 (ECastR e co) sub (TyCastRSolo de dc kf) = case rcoEnds sig g co dc of
+    Is2 _ (TSolo field) ->
+        TyCastRSolo (tySubst sig c g g' k0 e0 e sub de) (rcoSubst sig c g g' k0 e0 co sub dc) (kindSubst sig c g g' k0 e0 field sub kf)
 tySubst sig c g g' k0 e0 (ECastR e rco) sub (TyCastRPrim de d) = TyCastRPrim (tySubst sig c g g' k0 e0 e sub de) (rcoSubst sig c g g' k0 e0 rco sub d)
 tySubst sig c g g' k0 e0 (ECastR e rco) sub (TyCastR de drco kt) = case rcoEnds sig g rco drco of
     Is2 _ t2 ->
@@ -1898,6 +1910,11 @@ tySubst sig c g g' k0 e0 (ECon d _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) =
                             (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                             (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts) sub slotsOk)
 tySubst sig c g g' k0 e0 (ECaseMatch e r m u) sub (TyCaseMatch de kr dm du) = TyCaseMatch (tySubst sig c g g' k0 e0 e sub de) (runtimeSubst sig c g g' k0 e0 r sub kr) (tySubst sig c g g' k0 e0 m sub dm) (tySubst sig c g g' k0 e0 u sub du)
+tySubst sig c g g' k0 e0 (ESolo e) sub (TySolo ka de) = case typeOfD sig g e de of
+    Is a -> TySolo (kindSubst sig c g g' k0 e0 a sub ka) (tySubst sig c g g' k0 e0 e sub de)
+tySubst sig c g g' k0 e0 (ECaseSolo e arm) sub (TyCaseSolo mult de da kr) = case typeOfD sig g arm da of
+    Is (TArr _ _ _ _ r) -> case soloArmMultSubst c (cohEvidence k0 e0) mult of
+        Refl -> TyCaseSolo mult (tySubst sig c g g' k0 e0 e sub de) (tySubst sig c g g' k0 e0 arm sub da) (kindSubst sig c g g' k0 e0 r sub kr)
 tySubst sig c g g' k0 e0 (EIntAdd _ a b) sub (TyIntAdd da db) =
     TyIntAdd (tySubst sig c g g' k0 e0 a sub da) (tySubst sig c g g' k0 e0 b sub db)
 tySubst sig c g g' k0 e0 (ECaseLit e r _ arms def) sub (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
@@ -2153,6 +2170,7 @@ apartSubst (ApartHead h1 h2 n) = ApartHead (tyHeadSubst @c @s h1) (tyHeadSubst @
 -- | Substitute in the runtime result of a primitive case.
 runtimeSubst :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (t :: Ty) -> SubstAt sig c g g' k0 e0 h -> RuntimeType sig g t -> RuntimeType sig g' (substTy c (cohEvidence k0 e0) t)
 runtimeSubst sig c g g' k0 e0 t sub (LiftedResult d) = LiftedResult (kindSubst sig c g g' k0 e0 t sub d)
+runtimeSubst sig c g g' k0 e0 (TSolo a) sub (SoloResult ka) = SoloResult (kindSubst sig c g g' k0 e0 a sub ka)
 runtimeSubst _ _ _ _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 
 -- | Substitute in each branch of a literal case.
@@ -2497,6 +2515,7 @@ valueSubst sig c g g' k0 e0 v sub val = case val of
         ECoerceSize body sc -> VCoerceSize (isAtomSizeSubSubst c (cohEvidence k0 e0) sc eq) (valueSubst sig c g g' k0 e0 body sub vp)
     VCon ready -> case v of ECon _ _ _ _ _ _ es -> VCon (readySubst c (cohEvidence k0 e0) es ready)
     VLit -> VLit
+    VSolo -> VSolo
     VPack vp -> case v of
         EPack _ _ payload -> VPack (valueSubst sig c g g' k0 e0 payload sub vp)
     VSubMult eq vp -> case v of
@@ -2531,6 +2550,7 @@ castRValSubst _ _ _ _ _ _ _ _ _ CRVSizeMax = CRVSizeMax
 castRValSubst _ _ _ _ _ _ _ _ _ CRVSizeFin = CRVSizeFin
 castRValSubst _ _ _ _ _ _ _ _ _ CRVSizeInfty = CRVSizeInfty
 castRValSubst _ _ _ _ _ _ _ _ _ CRVLit = CRVLit
+castRValSubst _ _ _ _ _ _ _ _ _ CRVSolo = CRVSolo
 castRValSubst _ c _ _ k0 e0 _ _ _ (CRVLam lv) = CRVLam (lamSubst c (cohEvidence k0 e0) lv)
 castRValSubst sig c g g' k0 e0 v _ sub (CRVPack vp) = case v of
     EPack _ _ payload -> CRVPack (valueSubst sig c g g' k0 e0 payload sub vp)
@@ -2780,6 +2800,12 @@ stepSubst sig c g g' k0 e0 e sub st =
             SCaseMatchU -> SCaseMatchU
             SCaseMatchCastM -> SCaseMatchCastM
             SCaseMatchCastU -> SCaseMatchCastU
+            SCastSolo -> SCastSolo
+            SCaseSolo -> SCaseSolo
+            SCaseSoloScrut s -> case e of
+                ECaseSolo producer _ -> SCaseSoloScrut (stepSubst sig c g g' k0 e0 producer sub s)
+            SCaseSoloCast d -> case e of
+                ECaseSolo (ECastR (ESolo _) r) _ -> SCaseSoloCast (rcoSubst sig c g g' k0 e0 r sub d)
             SIntAddLeft (FieldReduces s) -> case e of
                 EIntAdd _ a _ -> SIntAddLeft (FieldReduces (stepSubst sig c g g' k0 e0 a sub s))
             SIntAddLeft (FieldDropsCast d) -> case e of

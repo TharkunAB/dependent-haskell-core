@@ -11,6 +11,9 @@ module DHCore.Dep.EraseThm.Step (
     RTerm (..),
     eraseTerm (..),
     eraseTerms (..),
+    CastOperand (..),
+    nominalOperand,
+    representationalOperand,
     eraseLookup,
     shiftRTerm (..),
     shiftRTerms (..),
@@ -125,10 +128,12 @@ data CastOperand sig g e where
 
 nominalOperand :: HasType sig g (ECast e co) t -> CastOperand sig g e
 nominalOperand (TyCast de _ _) = CastOperand de
+nominalOperand (TyCastSolo de _ _) = CastOperand de
 nominalOperand (TyCastPrim de _) = CastOperand de
 
 representationalOperand :: HasType sig g (ECastR e co) t -> CastOperand sig g e
 representationalOperand (TyCastR de _ _) = CastOperand de
+representationalOperand (TyCastRSolo de _ _) = CastOperand de
 representationalOperand (TyCastRPrim de _) = CastOperand de
 
 {- Note [Type erasure with value type lambdas]
@@ -152,6 +157,8 @@ eraseTerm :: Expr -> RTerm
 eraseTerm (EVar x) = RVar x
 eraseTerm (ELam _ _ _ b) = RLam (eraseTerm b)
 eraseTerm (ELamR _ _ _ _ b) = RLam (eraseTerm b)
+eraseTerm (ESolo e) = eraseNativeSolo (eraseTerm e)
+eraseTerm (ECaseSolo producer arm) = RApp (eraseTerm producer) (eraseTerm arm)
 eraseTerm (EIntAdd w f e) = RIntAdd w (eraseTerm f) (eraseTerm e)
 eraseTerm (EApp f e) = RApp (eraseTerm f) (eraseTerm e)
 eraseTerm (ETLam _ _ b) = RBox (eraseTerm b)
@@ -279,6 +286,10 @@ eraseShift :: foreach (c :: Nat) (e :: Expr) -> eraseTerm (shiftE c e) :~: shift
 eraseShift _ (EVar _) = Refl
 eraseShift c (ELam _ _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
 eraseShift c (ELamR _ _ _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
+eraseShift c (ESolo e) = case eraseShift c e of
+    Refl -> case shiftShiftRTerm (LEZero :: LE Zero c) (eraseTerm e) of Refl -> Refl
+eraseShift c (ECaseSolo e arm) = case eraseShift c e of
+    Refl -> case eraseShift c arm of Refl -> Refl
 eraseShift c (EIntAdd _ f e) = case eraseShift c f of
     Refl -> case eraseShift c e of Refl -> Refl
 eraseShift c (EApp f e) = case eraseShift c f of
@@ -374,6 +385,10 @@ eraseSubst c (Repl rt rc re) (ELam _ _ _ b) = case eraseSubst (Succ c) (shiftRep
     Refl -> case eraseShift Zero re of Refl -> Refl
 eraseSubst c (Repl rt rc re) (ELamR _ _ _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
     Refl -> case eraseShift Zero re of Refl -> Refl
+eraseSubst c r (ESolo e) = case eraseSubst c r e of
+    Refl -> case shiftSubstRTerm Zero c LEZero (eraseTerm (replE r)) (eraseTerm e) of Refl -> Refl
+eraseSubst c r (ECaseSolo e arm) = case eraseSubst c r e of
+    Refl -> case eraseSubst c r arm of Refl -> Refl
 eraseSubst c r (EIntAdd _ f e) = case eraseSubst c r f of
     Refl -> case eraseSubst c r e of Refl -> Refl
 eraseSubst c r (EApp f e) = case eraseSubst c r f of
@@ -647,6 +662,13 @@ irrelSubst c s (ELam _ _ _ b) ai (TyLam _ _ db _) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (ELamR _ _ _ _ b) ai (TyLamR _ _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
+irrelSubst c s (ESolo e) ai (TySolo _ de) =
+    case shiftSubstRTerm Zero c LEZero s (eraseTerm e) of
+        Refl -> case shiftSubstRTerm Zero c LEZero RAbsurd (eraseTerm e) of
+            Refl -> case irrelSubst c s e ai de of Refl -> Refl
+irrelSubst c s (ECaseSolo producer arm) ai (TyCaseSolo _ dp da _) =
+    case irrelSubst c s producer ai dp of
+        Refl -> case irrelSubst c s arm ai da of Refl -> Refl
 irrelSubst c s (EIntAdd _ f e) ai (TyIntAdd df de) =
     case irrelSubst c s f ai df of
         Refl -> case irrelSubst c s e ai de of Refl -> Refl
@@ -668,6 +690,8 @@ irrelSubst c s (ECoApp f _) ai (TyCoApp df _) =
     case irrelSubst c s f ai df of Refl -> Refl
 irrelSubst c s (ECoAppR f _) ai (TyCoAppR df _) =
     case irrelSubst c s f ai df of Refl -> Refl
+irrelSubst c s (ECast e _) ai (TyCastSolo de _ _) = irrelSubst c s e ai de
+irrelSubst c s (ECastR e _) ai (TyCastRSolo de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ECast e _) ai (TyCastPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastRPrim de _) = irrelSubst c s e ai de
@@ -844,9 +868,11 @@ eraseValue (VCastR CRVSizeInfty) = RVCon ReadyEnd
 eraseValue (VCastR CRVDelay) = RVBox
 eraseValue (VCastR (CRVCoerceSize _ vv)) = eraseValue vv
 eraseValue (VCastR (CRVSubMult _ vv)) = eraseValue vv
+eraseValue VSolo = RVLam
 eraseValue VLit = RVLit
 eraseValue (VCon ready) = RVCon (eraseReady ready)
 eraseValue (VPack vp) = eraseValue vp
+eraseValue (VCastR CRVSolo) = RVLam
 eraseValue (VCastR CRVLit) = RVLit
 eraseValue (VCastR (CRVPack vp)) = eraseValue vp
 eraseValue (VCastR (CRVLam LVLam)) = RVLam
@@ -1104,6 +1130,8 @@ headCastWeight (ESizeSubApp f _) = doubleNat (headCastWeight f)
 headCastWeight (EForce _ _ d) = doubleNat (headCastWeight d)
 headCastWeight (ECon _ _ _ ord _ _ es) = fieldsWeight ord es
 headCastWeight (ECaseMatch e _ _ _) = headCastWeight e
+headCastWeight (ESolo _) = Zero
+headCastWeight (ECaseSolo e _) = headCastWeight e
 headCastWeight (EIntAdd _ a b) = plus (headCastWeight a) (headCastWeight b)
 headCastWeight (ECaseLit e _ _ _ _) = headCastWeight e
 headCastWeight (EObservedField _ cur _) = Succ (Succ (headCastWeight cur))
@@ -1358,6 +1386,8 @@ eraseStepW sig e d st = case st of
         ECast (EDelay _ _ _ _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastCoerceSize _ _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
+    SCastSolo -> case e of
+        ECast (ESolo _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastLit -> case e of
         ECast (ELit _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastPack _ -> case e of
@@ -1527,6 +1557,17 @@ eraseStepW sig e d st = case st of
         ECaseMatch (EMatch Unmatchable) _ _ _ -> SimOneW (RSCase ReadyEnd (LThere LHere))
     SCaseMatchCastU -> case e of
         ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ _ -> SimOneW (RSCase ReadyEnd (LThere LHere))
+    SCaseSoloScrut s -> case e of
+        ECaseSolo producer _ -> case d of
+            TyCaseSolo _ dp _ _ -> case eraseStepW sig producer dp s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSAppL rs)
+    SCaseSolo -> case e of
+        ECaseSolo (ESolo field) arm -> case substShiftRTerm Zero (eraseTerm arm) (eraseTerm field) of
+            Refl -> SimOneW RSBeta
+    SCaseSoloCast _ -> case e of
+        ECaseSolo (ECastR (ESolo field) _) arm -> case substShiftRTerm Zero (eraseTerm arm) (eraseTerm field) of
+            Refl -> SimOneW RSBeta
     SIntAddLeft s -> case e of
         EIntAdd _ a b -> case d of
             TyIntAdd da _ -> case erasePrimitiveObservation sig a da s of

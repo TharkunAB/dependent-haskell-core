@@ -86,6 +86,8 @@ sourceRuntime sig g (ECoApp e c) wg ok (TyCoApp de dc) = case coArrParts (typeOf
     CoArrParts a z b -> LiftedResult (appCoResult sig g a z b c dc (sourceRuntime sig g e wg ok de))
 sourceRuntime sig g (ECoAppR e c) wg ok (TyCoAppR de dc) = case rcoArrParts (typeOfD sig g e de) of
     RCoArrParts a z b -> LiftedResult (appRCoResult sig g a z b c dc (sourceRuntime sig g e wg ok de))
+sourceRuntime _ _ (ECast _ _) _ _ (TyCastSolo _ _ kf) = SoloResult kf
+sourceRuntime _ _ (ECastR _ _) _ _ (TyCastRSolo _ _ kf) = SoloResult kf
 sourceRuntime _ _ (ECast _ _) _ _ (TyCastPrim _ _) = PrimitiveResult
 sourceRuntime _ _ (ECast _ _) _ _ (TyCast _ _ ku) = LiftedResult ku
 sourceRuntime _ _ (ECastR _ _) _ _ (TyCastRPrim _ _) = PrimitiveResult
@@ -97,6 +99,8 @@ sourceRuntime sig _ (ECon d _ ts _ _ _ _) _ _ (TyCon l@(LookupAlg ld alg) _ ka _
         Refl -> case algKinds sig l of
             Is ks -> LiftedResult (kArgsToKind d ts ks Refl ld ka)
 sourceRuntime _ _ (ECaseMatch _ _ _ _) _ _ (TyCaseMatch _ kr _ _) = kr
+sourceRuntime _ _ (ESolo _) _ _ (TySolo ka _) = SoloResult ka
+sourceRuntime _ _ (ECaseSolo _ _) _ _ (TyCaseSolo _ _ _ kr) = LiftedResult kr
 sourceRuntime _ _ (EIntAdd _ _ _) _ _ TyIntAdd{} = PrimitiveResult
 sourceRuntime _ _ (ECaseLit _ _ _ _ _) _ _ (TyCaseLit _ kr _ _ _) = kr
 sourceRuntime _ _ (ECase _ _ _ _) _ _ (TyCase _ _ _ _ kr _) = kr

@@ -1,0 +1,9 @@
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+def observe :: Bool -> Bool =
+    \(field :: Bool) -> @caseSolo field (\(value :: Bool) -> value);
+
+main = observe True;

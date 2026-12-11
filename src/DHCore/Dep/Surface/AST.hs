@@ -307,6 +307,7 @@ data STy
       STCast STy SKCo
     | -- | Unboxed primitive type.
       STPrim PrimTy
+    | STSolo STy
     deriving (Eq, Show)
 
 -- | Surface kind coercions.
@@ -434,6 +435,7 @@ data SRCo
     | SRCoInstArr SRCo STy
     | SRCoPiDom SRCo
     | SRCoFunDom SRCo
+    | SRCoSoloField SRCo
     | SRCoFunInst SRCo SExpr
     | SRCoInstR SRCo SExpr
     | SRCoCoInst SRCo SCo
@@ -495,6 +497,8 @@ data SExpr
     | SELam STy Name STy SExpr
     | SELamR RetVis STy Name STy SExpr
     | SEIntAdd IntWidth SExpr SExpr
+    | SESolo SExpr
+    | SECaseSolo SExpr SExpr
     | SEApp SExpr SExpr
     | SETLam Name SKind SExpr
     | SETApp SExpr STy

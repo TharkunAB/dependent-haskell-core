@@ -204,6 +204,8 @@ noTopETy (EObservedField _ _ _) = True
 noTopETy (ECoApp _ _) = True
 noTopETy (ECoAppR _ _) = True
 noTopETy (ECon _ _ _ _ _ _ _) = True
+noTopETy (ESolo _) = True
+noTopETy (ECaseSolo _ _) = True
 noTopETy (ECase _ _ _ _) = True
 noTopETy (ECaseMatch _ _ _ _) = True
 noTopETy (ECaseLit _ _ _ _ _) = True
@@ -255,6 +257,8 @@ checkNoTopETy (EObservedField _ _ _) = Just Refl
 checkNoTopETy (ECoApp _ _) = Just Refl
 checkNoTopETy (ECoAppR _ _) = Just Refl
 checkNoTopETy (ECon _ _ _ _ _ _ _) = Just Refl
+checkNoTopETy (ESolo _) = Just Refl
+checkNoTopETy (ECaseSolo _ _) = Just Refl
 checkNoTopETy (ECase _ _ _ _) = Just Refl
 checkNoTopETy (ECaseMatch _ _ _ _) = Just Refl
 checkNoTopETy (ECaseLit _ _ _ _ _) = Just Refl
@@ -306,6 +310,8 @@ noTopETyShift _ (EObservedField _ _ _) _ = Refl
 noTopETyShift _ (ECoApp _ _) _ = Refl
 noTopETyShift _ (ECoAppR _ _) _ = Refl
 noTopETyShift _ (ECon _ _ _ _ _ _ _) _ = Refl
+noTopETyShift _ (ESolo _) _ = Refl
+noTopETyShift _ (ECaseSolo _ _) _ = Refl
 noTopETyShift _ (ECase _ _ _ _) _ = Refl
 noTopETyShift _ (ECaseMatch _ _ _ _) _ = Refl
 noTopETyShift _ (ECaseLit _ _ _ _ _) _ = Refl
@@ -414,6 +420,7 @@ checkDeclBoundTy bound (TMultMul p q) = case checkDeclBoundTy bound p of
         Nothing -> Nothing
         Just dq -> Just (DBMultMul dp dq)
 checkDeclBoundTy _ (TPrim _) = Just DBPrim
+checkDeclBoundTy _ (TSolo _) = Nothing
 checkDeclBoundTy bound (TArr _ mf mp a b) = case checkDeclBoundTy bound mf of
     Nothing -> Nothing
     Just dmf -> case checkDeclBoundTy bound mp of

@@ -3,16 +3,20 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Invert the kinding of curried type applications.
+-- | Invert kinding and typing derivations.
 module DHCore.Dep.Preserve.Inversion (
     SplitAppKind (..),
     AppChain (..),
     splitAppKind (..),
+    NominalCastTyping (..),
+    nominalCastTyping,
+    RepCastTyping (..),
+    repCastTyping,
 ) where
 
 import DHCore.Dep.Sig (Sig)
-import DHCore.Dep.Syntax (Kind (..), Ty (..), applyTyArgs (..), substKind (..), typeRepl (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (..), TypeRetKind)
+import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), applyTyArgs (..), substKind (..), typeRepl (..))
+import DHCore.Dep.Typing (CoHas, Entry (..), HasKind (..), HasType (..), RCoHas, TypeRetKind)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
@@ -44,3 +48,23 @@ splitAppKind ::
 splitAppKind _ [] hk = SplitAppKind hk ACNil
 splitAppKind f (t : ts) hk = case splitAppKind (TApp f t) ts hk of
     SplitAppKind (KApp kf ka trk) chain -> SplitAppKind kf (ACCons ka trk chain)
+
+-- | The operand and coercion of a nominal cast with any result layout.
+data NominalCastTyping sig g e co t where
+    NominalCastTyping :: HasType sig g e s -> CoHas sig g co s t -> NominalCastTyping sig g e co t
+
+-- | Invert a typed nominal cast.
+nominalCastTyping :: HasType sig g (ECast e co) t -> NominalCastTyping sig g e co t
+nominalCastTyping (TyCast de co _) = NominalCastTyping de co
+nominalCastTyping (TyCastPrim de co) = NominalCastTyping de co
+nominalCastTyping (TyCastSolo de co _) = NominalCastTyping de co
+
+-- | The operand and coercion of a representational cast with any result layout.
+data RepCastTyping sig g e co t where
+    RepCastTyping :: HasType sig g e s -> RCoHas sig g co s t -> RepCastTyping sig g e co t
+
+-- | Invert a typed representational cast.
+repCastTyping :: HasType sig g (ECastR e co) t -> RepCastTyping sig g e co t
+repCastTyping (TyCastR de co _) = RepCastTyping de co
+repCastTyping (TyCastRPrim de co) = RepCastTyping de co
+repCastTyping (TyCastRSolo de co _) = RepCastTyping de co

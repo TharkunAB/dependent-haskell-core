@@ -174,6 +174,9 @@ kindWk _ _ g (TVar _) ins (KVarT l) = KVarT (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarTR l) = KVarTR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarR l) = KVarR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarO l) = KVarO (lookupWk g ins l)
+kindWk sig c g (TSolo a) ins (KSolo ka) = KSolo (kindWk sig c g a ins ka)
+kindWk sig c g (TArr _ m mp a (TSolo b)) ins (KArrSolo km kpi ka kb) =
+    KArrSolo (kindWk sig c g m ins km) (kindWk sig c g mp ins kpi) (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 kindWk _ _ _ (TPrim _) _ KPrim = KPrim
 kindWk sig c g (TArr _ m mp a _) ins (KArrPrim km kpi ka) = KArrPrim (kindWk sig c g m ins km) (kindWk sig c g mp ins kpi) (kindWk sig c g a ins ka)
 kindWk sig c g (TArr _ m mp a b) ins (KArr km kpi ka kb) = KArr (kindWk sig c g m ins km) (kindWk sig c g mp ins kpi) (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
@@ -796,6 +799,9 @@ rcoWk sig c g (RCoFunInst r e) ins (RCFunInst v1 v2 d de) = case rcoEnds sig g r
                         Refl -> case shiftCohRepl c (CoRefl unitBody) e of
                             Refl -> RCFunInst (shiftFunView c t1 v1) (shiftFunView c t2 v2) (rcoWk sig c g r ins d) (tyWk sig c g e ins de)
 rcoWk sig c g (RCoDom r) ins (RCDom d) = RCDom (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoSoloField r) ins (RCSoloField ka kb d) = case rcoEnds sig g r d of
+    Is2 (TSolo a) (TSolo b) ->
+        RCSoloField (kindWk sig c g a ins ka) (kindWk sig c g b ins kb) (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoCod r) ins (RCCod d) = RCCod (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoInst r t) ins (RCInst d kt) = case rcoEnds sig g r d of
     Is2 (TAll _ _ _ b1) (TAll _ _ _ b2) -> case shiftInstTy Zero c LEZero (typeRepl t) b1 of
@@ -1196,6 +1202,12 @@ tyWk sig c g (ECoAppR f co) ins (TyCoAppR df dco) = case rcoArrBody (typeOfD sig
 tyWk sig c g (ECast e co) ins (TyCastPrim de d) = TyCastPrim (tyWk sig c g e ins de) (coWk sig c g co ins d)
 tyWk sig c g (ECast e co) ins (TyCast de dco kt) = case coEnds sig g co dco of
     Is2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
+tyWk sig c g (ECast e co) ins (TyCastSolo de dc kf) = case coEnds sig g co dc of
+    Is2 _ (TSolo field) ->
+        TyCastSolo (tyWk sig c g e ins de) (coWk sig c g co ins dc) (kindWk sig c g field ins kf)
+tyWk sig c g (ECastR e co) ins (TyCastRSolo de dc kf) = case rcoEnds sig g co dc of
+    Is2 _ (TSolo field) ->
+        TyCastRSolo (tyWk sig c g e ins de) (rcoWk sig c g co ins dc) (kindWk sig c g field ins kf)
 tyWk sig c g (ECastR e rco) ins (TyCastRPrim de d) = TyCastRPrim (tyWk sig c g e ins de) (rcoWk sig c g rco ins d)
 tyWk sig c g (ECastR e rco) ins (TyCastR de drco kt) = case rcoEnds sig g rco drco of
     Is2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
@@ -1213,6 +1225,11 @@ tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case algKin
                             (kargsWk sig c g ts ks [] ins ka)
                             (slotsOkWk sig c g slots xs kos es (revTys ts) ins slotsOk)
 tyWk sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) = TyCaseMatch (tyWk sig c g e ins de) (runtimeWk sig c g r ins kr) (tyWk sig c g m ins dm) (tyWk sig c g u ins du)
+tyWk sig c g (ESolo e) ins (TySolo ka de) = case typeOfD sig g e de of
+    Is a -> TySolo (kindWk sig c g a ins ka) (tyWk sig c g e ins de)
+tyWk sig c g (ECaseSolo e arm) ins (TyCaseSolo mult de da kr) = case typeOfD sig g arm da of
+    Is (TArr _ _ _ _ r) -> case soloArmMultShift c mult of
+        Refl -> TyCaseSolo mult (tyWk sig c g e ins de) (tyWk sig c g arm ins da) (kindWk sig c g r ins kr)
 tyWk sig c g (EIntAdd _ a b) ins (TyIntAdd da db) =
     TyIntAdd (tyWk sig c g a ins da) (tyWk sig c g b ins db)
 tyWk sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
@@ -1482,6 +1499,7 @@ shiftGAltTy c slots pis env r = case shiftTyArgs c env of
 -- | Weaken a runtime result type.
 runtimeWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) -> Insert c en g g' -> RuntimeType sig g t -> RuntimeType sig g' (shiftTy c t)
 runtimeWk sig c g t i (LiftedResult d) = LiftedResult (kindWk sig c g t i d)
+runtimeWk sig c g (TSolo a) ins (SoloResult ka) = SoloResult (kindWk sig c g a ins ka)
 runtimeWk _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 
 -- | Weaken each literal branch at the same depth.
@@ -1518,6 +1536,7 @@ valueWk sig c g v ins val = case val of
             Refl -> VCoerceSize eq (valueWk sig c g body ins vp)
     VCon ready -> case v of ECon _ _ _ _ _ _ es -> VCon (readyShift c es ready)
     VLit -> VLit
+    VSolo -> VSolo
     VPack vp -> case v of
         EPack _ _ payload -> VPack (valueWk sig c g payload ins vp)
     VSubMult eq vp -> case v of
@@ -1550,6 +1569,7 @@ castRValWk _ _ _ _ _ _ CRVSizeUp = CRVSizeUp
 castRValWk _ _ _ _ _ _ CRVSizeMax = CRVSizeMax
 castRValWk _ _ _ _ _ _ CRVSizeFin = CRVSizeFin
 castRValWk _ _ _ _ _ _ CRVSizeInfty = CRVSizeInfty
+castRValWk _ _ _ _ _ _ CRVSolo = CRVSolo
 castRValWk _ _ _ _ _ _ CRVLit = CRVLit
 castRValWk _ c _ _ _ _ (CRVLam lv) = CRVLam (lamShift c lv)
 castRValWk sig c g v _ ins (CRVPack vp) = case v of
@@ -1798,6 +1818,12 @@ stepWk sig c g e ins st = case st of
     SCaseMatchU -> SCaseMatchU
     SCaseMatchCastM -> SCaseMatchCastM
     SCaseMatchCastU -> SCaseMatchCastU
+    SCastSolo -> SCastSolo
+    SCaseSolo -> SCaseSolo
+    SCaseSoloScrut s -> case e of
+        ECaseSolo producer _ -> SCaseSoloScrut (stepWk sig c g producer ins s)
+    SCaseSoloCast d -> case e of
+        ECaseSolo (ECastR (ESolo _) r) _ -> SCaseSoloCast (rcoWk sig c g r ins d)
     SIntAddLeft (FieldReduces s) -> case e of
         EIntAdd _ a _ -> SIntAddLeft (FieldReduces (stepWk sig c g a ins s))
     SIntAddLeft (FieldDropsCast d) -> case e of
@@ -1942,6 +1968,8 @@ snocKind r (KVarTR l) = KVarTR (snocLookup r l)
 snocKind r (KVarR l) = KVarR (snocLookup r l)
 snocKind r (KVarO l) = KVarO (snocLookup r l)
 snocKind _ KPrim = KPrim
+snocKind r (KSolo ka) = KSolo (snocKind r ka)
+snocKind r (KArrSolo km kp ka kb) = KArrSolo (snocKind r km) (snocKind r kp) (snocKind r ka) (snocKind r kb)
 snocKind r (KArrPrim km kpi ka) = KArrPrim (snocKind r km) (snocKind r kpi) (snocKind r ka)
 snocKind r (KArr km kpi ka kb) = KArr (snocKind r km) (snocKind r kpi) (snocKind r ka) (snocKind r kb)
 snocKind r (KAll km wk kb) = KAll (snocKind r km) (snocWfKind r wk) (snocKind (SnocCons r) kb)
@@ -2143,6 +2171,7 @@ snocRCo r (RCApp dr dc k1 k2) = RCApp (snocRCo r dr) (snocCo r dc) (snocKind r k
 snocRCo r (RCFunDom v1 v2 d) = RCFunDom v1 v2 (snocRCo r d)
 snocRCo r (RCFunInst v1 v2 d de) = RCFunInst v1 v2 (snocRCo r d) (snocTy r de)
 snocRCo r (RCDom d) = RCDom (snocRCo r d)
+snocRCo r (RCSoloField ka kb d) = RCSoloField (snocKind r ka) (snocKind r kb) (snocRCo r d)
 snocRCo r (RCCod d) = RCCod (snocRCo r d)
 snocRCo r (RCInst d kt) = RCInst (snocRCo r d) (snocKind r kt)
 snocRCo r (RCInstK d kt) = RCInstK (snocRCo r d) (snocKind r kt)
@@ -2257,11 +2286,15 @@ snocTy r (TyCoApp df dco) = TyCoApp (snocTy r df) (snocCo r dco)
 snocTy r (TyCoAppR df dco) = TyCoAppR (snocTy r df) (snocRCo r dco)
 snocTy r (TyCastPrim de d) = TyCastPrim (snocTy r de) (snocCo r d)
 snocTy r (TyCast de c kt) = TyCast (snocTy r de) (snocCo r c) (snocKind r kt)
+snocTy r (TyCastSolo de d kf) = TyCastSolo (snocTy r de) (snocCo r d) (snocKind r kf)
+snocTy r (TyCastRSolo de d kf) = TyCastRSolo (snocTy r de) (snocRCo r d) (snocKind r kf)
 snocTy r (TyCastRPrim de d) = TyCastRPrim (snocTy r de) (snocRCo r d)
 snocTy r (TyCastR de d kt) = TyCastR (snocTy r de) (snocRCo r d) (snocKind r kt)
 snocTy r (TySubMult de sc) = TySubMult (snocTy r de) (snocSubMult r sc)
 snocTy r (TyCon ld lc kts ok) = TyCon ld lc (snocKArgs r kts) (snocSlotsOk r ok)
 snocTy r (TyCaseMatch de kr dm du) = TyCaseMatch (snocTy r de) (snocRuntime r kr) (snocTy r dm) (snocTy r du)
+snocTy r (TySolo ka de) = TySolo (snocKind r ka) (snocTy r de)
+snocTy r (TyCaseSolo mult de da kr) = TyCaseSolo mult (snocTy r de) (snocTy r da) (snocKind r kr)
 snocTy r (TyIntAdd da db) = TyIntAdd (snocTy r da) (snocTy r db)
 snocTy r (TyCaseLit de res valid ds df) = TyCaseLit (snocTy r de) (snocRuntime r res) valid (snocLitBranches (SnocCons r) ds) (snocTy (SnocCons r) df)
 snocTy r (TyCase kq de ld kts kr alts) = TyCase (snocKind r kq) (snocTy r de) ld (snocKArgs r kts) (snocRuntime r kr) (snocAlts r alts)
@@ -2287,6 +2320,7 @@ snocAltsR r (AltsRCons fo fm dx dxs) = AltsRCons fo fm (snocTy r dx) (snocAltsR 
 
 snocRuntime :: Snoc g b g' -> RuntimeType sig g t -> RuntimeType sig g' t
 snocRuntime r (LiftedResult d) = LiftedResult (snocKind r d)
+snocRuntime r (SoloResult ka) = SoloResult (snocKind r ka)
 snocRuntime _ PrimitiveResult = PrimitiveResult
 
 snocLitBranches :: Snoc g b g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
@@ -2304,6 +2338,7 @@ snocValue _ VSizeSubLam = VSizeSubLam
 snocValue _ VDelay = VDelay
 snocValue r (VCoerceSize eq v) = VCoerceSize eq (snocValue r v)
 snocValue _ VLit = VLit
+snocValue _ VSolo = VSolo
 snocValue _ (VCon ready) = VCon ready
 snocValue _ VMatch = VMatch
 snocValue _ VMultOne = VMultOne
@@ -2334,6 +2369,7 @@ snocCastRVal _ CRVSizeMax = CRVSizeMax
 snocCastRVal _ CRVSizeFin = CRVSizeFin
 snocCastRVal _ CRVSizeInfty = CRVSizeInfty
 snocCastRVal _ CRVLit = CRVLit
+snocCastRVal _ CRVSolo = CRVSolo
 snocCastRVal r (CRVPack v) = CRVPack (snocValue r v)
 snocCastRVal r (CRVSubMult eq v) = CRVSubMult eq (snocValue r v)
 snocCastRVal _ CRVDelay = CRVDelay
@@ -2433,6 +2469,10 @@ snocStepWith _ SCaseMatchM = SCaseMatchM
 snocStepWith _ SCaseMatchU = SCaseMatchU
 snocStepWith _ SCaseMatchCastM = SCaseMatchCastM
 snocStepWith _ SCaseMatchCastU = SCaseMatchCastU
+snocStepWith _ SCastSolo = SCastSolo
+snocStepWith _ SCaseSolo = SCaseSolo
+snocStepWith r (SCaseSoloScrut s) = SCaseSoloScrut (snocStepWith r s)
+snocStepWith r (SCaseSoloCast d) = SCaseSoloCast (snocRCo r d)
 snocStepWith r (SIntAddLeft s) = SIntAddLeft (snocPrimField r s)
 snocStepWith r (SIntAddRight s) = SIntAddRight (snocPrimField r s)
 snocStepWith _ SIntAddValues = SIntAddValues

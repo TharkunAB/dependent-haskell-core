@@ -707,14 +707,15 @@ check_dep_slottm() {
     if [[ "$lvl" -eq 0 ]]; then
       counts="19 checked, 0 failed, 0 outside the subset"
     else
-      # The callers check through the local singleton encoding. The native
-      # Solo# worker itself stays outside the subset.
-      counts="21 checked, 0 failed, 1 outside the subset"
-      grep -Fxq 'SKIP $woddTag: datatype result requires a lifted representation: Solo#' <<<"$depslottm" ||
-        { echo "FAIL DepSlotTm.hs at -O$lvl: expected the native Solo# worker outside the subset"; exit 1; }
+      counts="22 checked, 0 failed, 0 outside the subset"
+      grep -Eq '^OK +\$woddTag :: .*\(#' <<<"$depslottm" &&
+      grep -Fxq 'OK   $woddTag: the kernel rejects the changed binding' <<<"$depslottm" ||
+        { echo "FAIL DepSlotTm.hs at -O$lvl: expected the checked native worker and rejected mutation"; exit 1; }
     fi
-    grep -Fxq "$counts" <<<"$depslottm" ||
-      { echo "FAIL DepSlotTm.hs at -O$lvl: expected $counts"; exit 1; }
+    grep -Fxq "$counts" <<<"$depslottm" &&
+    ! grep -Fq '[assumes:' <<<"$depslottm" &&
+    grep -Eq '^ +evalEvenTag = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$depslottm" ||
+      { echo "FAIL DepSlotTm.hs at -O$lvl: expected $counts, no assumptions and True"; exit 1; }
   done
   echo "PASS DepSlotTm.hs"
 }
@@ -1651,7 +1652,7 @@ check_solo_worker() {
   for lvl in $(ex_opts 0 2); do
     output=$(run_dep_example "$ROOT/importer/examples/DepSoloWorker.hs" "$lvl") || { echo "$output"; exit 1; }
     if ! {
-      grep -Fxq 'SKIP worker: datatype result requires a lifted representation: Solo#' <<<"$output" &&
+      grep -Eq '^OK +worker :: .*\(#' <<<"$output" &&
       grep -Eq '^OK +observe :: ' <<<"$output" &&
       grep -Eq '^OK +demandField :: ' <<<"$output" &&
       grep -Eq '^ +ready = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output" &&
@@ -1665,6 +1666,62 @@ check_solo_worker() {
     fi
   done
   echo "PASS singleton result preserves worker and field demand"
+}
+
+# Check the actual singleton producer through a hidden interface and a v13 value slot.
+check_native_solo_wire() {
+  local lvl out_dir pkg_db pkg_dir unit ghc_pkg base_id wrong checked
+  local package=dhcore-native-solo
+  local examples="$ROOT/importer/examples/native-solo"
+  ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
+  base_id=$("$ghc_pkg" --global field base id --simple-output)
+  for lvl in $(ex_opts 0 2); do
+    mkdir -p "$build_dir/native-solo-O$lvl"
+    out_dir=$(cd "$build_dir/native-solo-O$lvl" && pwd)
+    pkg_dir="$out_dir/package"
+    pkg_db="$out_dir/db"
+    unit="$package-$lvl"
+    mkdir -p "$pkg_dir" "$out_dir/consumer" "$out_dir/raw"
+    [[ -d "$pkg_db" ]] || "$ghc_pkg" init "$pkg_db"
+    "$GHC" -v0 -package-env - -fforce-recomp "-O$lvl" -c -dcore-lint -dstg-lint \
+      -this-unit-id "$unit" -hidir "$pkg_dir" -odir "$pkg_dir" "$examples/ExportedSolo.hs"
+    ar rcs "$pkg_dir/libHS$unit.a" "$pkg_dir/ExportedSolo.o"
+    cat > "$pkg_dir/package.conf" <<EOF_PKG
+name: $package
+version: 0
+id: $unit
+key: $unit
+exposed: True
+exposed-modules: ExportedSolo
+import-dirs: $pkg_dir
+library-dirs: $pkg_dir
+hs-libraries: HS$unit
+depends: $base_id
+EOF_PKG
+    "$ghc_pkg" --package-db "$pkg_db" update "$pkg_dir/package.conf"
+    cp "$examples/SoloConsumer.hs" "$out_dir/consumer/"
+    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/ExportedSolo.ohs" \
+      "$ohs_libdir" "$out_dir" "$lvl" "$examples/ExportedSolo.hs"
+    "$build_dir/dhcore-import-dep" --no-eval --package-db "$pkg_db" --package "$package" \
+      --dep "$out_dir/ExportedSolo.ohs" --emit-ohs "$out_dir/SoloConsumer.ohs" \
+      "$ohs_libdir" "$out_dir/consumer" "$lvl" "$out_dir/consumer/SoloConsumer.hs"
+    checked=$("$build_dir/dhcore-check" --no-eval --show-assumptions --dep "$out_dir/ExportedSolo.ohs" "$out_dir/SoloConsumer.ohs")
+    echo "$checked"
+    grep -Fxq 'LOCAL ASSUMPTIONS readField: none' <<<"$checked"
+    grep -Fxq 'LOCAL ASSUMPTIONS keepFlag: none' <<<"$checked"
+    timeout 30 "$build_dir/raw-checks" --native-solo hidden "$lvl" \
+      "$out_dir/ExportedSolo.ohs" "$out_dir/SoloConsumer.ohs"
+    timeout 30 "$build_dir/raw-checks" --native-solo-core "$ohs_libdir" "$lvl" "$pkg_db" "$package" "$out_dir/raw" \
+      "$out_dir/consumer/SoloConsumer.hs" "$out_dir/ExportedSolo.ohs"
+    "$build_dir/dhcore-import-dep" --no-eval --check-linear --emit-ohs "$out_dir/NativeSoloLinear.ohs" \
+      "$ohs_libdir" "$out_dir" "$lvl" "$examples/NativeSoloLinear.hs"
+    "$build_dir/dhcore-check" --no-eval --check-linear "$out_dir/NativeSoloLinear.ohs"
+    timeout 30 "$build_dir/raw-checks" --native-solo linear "$lvl" "$out_dir/NativeSoloLinear.ohs"
+    wrong=$("$build_dir/dhcore-import-dep" --no-eval "$ohs_libdir" "$out_dir" "$lvl" "$examples/WrongSolo.hs")
+    grep -Eq '^SKIP pairWorker' <<<"$wrong"
+    grep -Eq '^SKIP primitiveWorker' <<<"$wrong"
+    grep -Eq '^OK   boxedControl' <<<"$wrong"
+  done
 }
 
 check_big_magnitude() {
@@ -2240,6 +2297,7 @@ check_surface_dhs_one() {
   local spec=$1
   local dhs_name dhs_kind dhs_expect dhs_mhs dhs_dir dhs_file ohs_file hs_file
   local dhs_chk got_mhs iota_mode nat_comb ghc_chk drv_hs got_ghc
+  local ohs_entry=main roundtrip_dhs roundtrip_ohs
   IFS=':' read -r dhs_name dhs_kind dhs_expect dhs_mhs <<<"$spec"
   dhs_dir="$build_dir/surface-dhs/$dhs_name"
   mkdir -p "$dhs_dir/hi"
@@ -2248,7 +2306,10 @@ check_surface_dhs_one() {
   hs_file="$dhs_dir/Diff$dhs_name.hs"
 
   # Path A: GHC-free verified kernel parser + elaborator -> .ohs -> dhcore-check both.
-  "$build_dir/dhcore-surface" "$dhs_file" -o "$ohs_file" >/dev/null
+  if [[ "$dhs_kind" == "solo" ]]; then
+    ohs_entry=surfaceMain
+  fi
+  "$build_dir/dhcore-surface" "$dhs_file" --entry "$ohs_entry" -o "$ohs_file" >/dev/null
   dhs_chk=$("$build_dir/dhcore-check" "$ohs_file" both) || { echo "$dhs_chk"; exit 1; }
   grep -q '0 failed, 0 outside the subset' <<<"$dhs_chk" || {
     echo "$dhs_chk"; echo "FAIL dhcore-check on $dhs_name.dhs"; exit 1
@@ -2282,6 +2343,16 @@ check_surface_dhs_one() {
     nat_comb=$("$build_dir/dhcore-comb" --verified --entry main --format eval "$ohs_file") || { echo "$nat_comb"; exit 1; }
     grep -q 'status:    AGREE' <<<"$nat_comb" || {
       echo "$nat_comb"; echo "FAIL dhcore-comb --verified on $dhs_name.dhs"; exit 1
+    }
+  elif [[ "$dhs_kind" == "solo" ]]; then
+    roundtrip_dhs="$dhs_dir/Roundtrip.dhs"
+    roundtrip_ohs="$dhs_dir/Roundtrip.ohs"
+    "$build_dir/dhcore-surface" --from-ohs "$ohs_file" --entry "$ohs_entry" -o "$roundtrip_dhs" >/dev/null
+    grep -Fq '@caseSolo' "$roundtrip_dhs"
+    "$build_dir/dhcore-surface" "$roundtrip_dhs" -o "$roundtrip_ohs" >/dev/null
+    dhs_chk=$("$build_dir/dhcore-check" "$roundtrip_ohs" plain) || { echo "$dhs_chk"; exit 1; }
+    grep -q '0 failed, 0 outside the subset' <<<"$dhs_chk" || {
+      echo "$dhs_chk"; echo "FAIL dhcore-check on the Solo.dhs round-trip"; exit 1
     }
   fi
 
@@ -2324,7 +2395,7 @@ EOF
 
 check_surface_dhs_neg() {
   local neg_name neg_dir neg_file
-  for neg_name in BadIllTyped BadBranch; do
+  for neg_name in BadIllTyped BadBranch BadSolo; do
     neg_dir="$build_dir/surface-dhs/neg-$neg_name"
     mkdir -p "$neg_dir/hi"
     neg_file="$ROOT/examples/surface/$neg_name.dhs"
@@ -2333,6 +2404,9 @@ check_surface_dhs_neg() {
       cat "$neg_dir/$neg_name.surf.log"
       echo "FAIL dhcore-surface accepted negative control $neg_name.dhs"
       exit 1
+    fi
+    if [[ "$neg_name" == "BadSolo" ]]; then
+      grep -Fq 'definition body failed kernel type check: observe' "$neg_dir/$neg_name.surf.log"
     fi
     "$build_dir/dhcore-surface" --emit-hs "$neg_file" --module "Diff$neg_name" --entry surfaceMain \
       -o "$neg_dir/Diff$neg_name.hs" >/dev/null
@@ -3346,7 +3420,8 @@ for spec in \
   "VecTail:bool:true:A" \
   "RetainedCmp:bool:true:A" \
   "NewtypeAge:nat:SZ:" \
-  "SysFId:fun::"; do
+  "SysFId:fun::" \
+  "Solo:solo::"; do
   IFS=':' read -r dhs_name _ _ _ <<<"$spec"
   batch_add "surface-dhs-$dhs_name" check_surface_dhs_one "$spec"
 done
@@ -3370,6 +3445,7 @@ batch_add "DepStrictPrimitive" check_strict_primitive
 batch_add "DepIndexedInt" check_indexed_int_worker
 batch_add "DepUnitWorker" check_unit_worker
 batch_add "DepSoloWorker" check_solo_worker
+batch_add "NativeSoloWire" check_native_solo_wire
 batch_add "BigMagnitude" check_big_magnitude
 batch_add "FamilyWitnesses" check_family_witnesses
 batch_add "DepRepBinders" check_dep_rep_binders

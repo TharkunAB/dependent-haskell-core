@@ -745,6 +745,21 @@ typedStepToAritySafe sig e d pe st = case st of
     SIntAddLeft _ -> case pe of {}
     SIntAddRight _ -> case pe of {}
     SIntAddValues -> case pe of {}
+    SCastSolo -> OptZero
+    SCaseSoloScrut s -> case e of
+        ECaseSolo producer _ -> case pe of
+            PRTApp pp _ -> case d of
+                TyCaseSolo _ dp _ _ -> case typedStepToAritySafe sig producer dp pp s of
+                    OptZero -> OptZero
+                    OptOne rs -> OptOne (ASAppL rs)
+    SCaseSolo -> case er of
+        OptZero -> OptZero
+        OptOne RSBeta -> OptOne ASBeta
+        OptOne (RSAppL stBad) -> case rValueNoStep RVLam stBad of {}
+    SCaseSoloCast _ -> case er of
+        OptZero -> OptZero
+        OptOne RSBeta -> OptOne ASBeta
+        OptOne (RSAppL stBad) -> case rValueNoStep RVLam stBad of {}
     SConField _ -> case er of
         OptZero -> OptZero
         OptOne (RSConField fstep) -> case pe of
@@ -780,10 +795,12 @@ typedStepToAritySafe sig e d pe st = case st of
         ECast e0 _ -> case d of
             TyCast de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
             TyCastPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
+            TyCastSolo de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
     SCastRCong _ st' -> case e of
         ECastR e0 _ -> case d of
             TyCastR de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
             TyCastRPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
+            TyCastRSolo de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
     SSubMultCong _ st' -> case e of
         ESubMult e0 _ -> case d of
             TySubMult de0 _ -> typedStepToAritySafe sig e0 de0 pe st'

@@ -653,6 +653,10 @@ typeOfD sig g (ECast _ co) (TyCastPrim _ d) = case coEnds sig g co d of
     Is2 _ t -> Is t
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     Is2 _ t2 -> Is t2
+typeOfD sig g (ECast _ co) (TyCastSolo _ d _) = case coEnds sig g co d of
+    Is2 _ t -> Is t
+typeOfD sig g (ECastR _ co) (TyCastRSolo _ d _) = case rcoEnds sig g co d of
+    Is2 _ t -> Is t
 typeOfD sig g (ECastR _ rco) (TyCastRPrim _ d) = case rcoEnds sig g rco d of
     Is2 _ t -> Is t
 typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
@@ -661,6 +665,10 @@ typeOfD sig g (ESubMult _ sc) (TySubMult _ dsc) = case subMultEnds sig g sc dsc 
     Is2 _ t2 -> Is t2
 typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (tConApp d ts)
 typeOfD _ _ (ECaseMatch _ r _ _) TyCaseMatch{} = Is r
+typeOfD sig g (ESolo e) (TySolo _ de) = case typeOfD sig g e de of
+    Is a -> Is (TSolo a)
+typeOfD sig g (ECaseSolo _ arm) (TyCaseSolo _ _ darm _) = case typeOfD sig g arm darm of
+    Is (TArr _ _ _ _ r) -> Is r
 typeOfD _ _ (EIntAdd _ _ _) TyIntAdd{} = Is (TPrim PInt)
 typeOfD _ _ (ECaseLit _ r _ _ _) TyCaseLit{} = Is r
 typeOfD _ _ (ECase _ _ r _) TyCase{} = Is r
@@ -710,6 +718,8 @@ kindOfD _ _ (TSizeSub _ _) KSizeSub{} = Is (KUnboxed ZeroBitRep)
 kindOfD _ _ (TDelayed _ _ _) KDelayed{} = Is KType
 kindOfD _ _ (TSizeArr _ _) KSizeArr{} = Is KType
 kindOfD _ _ (TArr _ _ _ _ _) KArr{} = Is KType
+kindOfD _ _ (TSolo _) KSolo{} = Is (KUnboxed LiftedSoloRep)
+kindOfD _ _ (TArr _ _ _ _ _) KArrSolo{} = Is KType
 kindOfD _ _ (TArr _ _ _ _ _) KArrPrim{} = Is KType
 kindOfD _ _ (TAll _ _ _ _) KAll{} = Is KType
 kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
@@ -1057,6 +1067,8 @@ rcoEnds sig g (RCoFunInst r e) (RCFunInst v1 v2 d _) = case rcoEnds sig g r d of
             Is2 _ b2 -> Is2 (instTm b1 (ECastR e (RCoSym (RCoFunDom r)))) (instTm b2 e)
 rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
     Is2 (TArr _ _ _ a1 _) (TArr _ _ _ a2 _) -> Is2 a1 a2
+rcoEnds sig g (RCoSoloField r) (RCSoloField _ _ d) = case rcoEnds sig g r d of
+    Is2 (TSolo a) (TSolo b) -> Is2 a b
 rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
     Is2 (TArr _ _ _ _ b1) (TArr _ _ _ _ b2) -> Is2 b1 b2
 rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
@@ -1442,6 +1454,7 @@ tConSpineAccSound (TSizeSub _ _) _ eq = case eq of {}
 tConSpineAccSound (TDelayed _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TSizeArr _ _) _ eq = case eq of {}
 tConSpineAccSound (TPrim _) _ eq = case eq of {}
+tConSpineAccSound (TSolo _) _ eq = case eq of {}
 tConSpineAccSound (THidden _) _ eq = case eq of {}
 tConSpineAccSound (TFam _ _) _ eq = case eq of {}
 tConSpineAccSound (TArr _ _ _ _ _) _ eq = case eq of {}

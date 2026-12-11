@@ -3285,6 +3285,7 @@ recognizeLogicalRuntime0 sig g t (LiftedResult hk) = case recognizeLogicalKind0 
     Nothing -> Nothing
     Just lk -> Just (LLiftedResult lk)
 recognizeLogicalRuntime0 _ _ (TPrim _) PrimitiveResult = Just LPrimitiveResult
+recognizeLogicalRuntime0 _ _ _ (SoloResult _) = Nothing
 
 -- | Context witness storing kernel kinding for every term/retained binder (used to lift 'HasType' to 'LogicalHasType').
 type CtxKindOk :: Sig -> List Entry -> Type
@@ -4646,6 +4647,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     Just (MkRecognizedCore desc eq1 coreE) ->
                         case eqSk of
                             Refl -> Just (MkRecognizedCore desc eq1 (STF_Cast Refl coreE))
+        TyCastSolo _ _ _ -> Nothing
         TyCastPrim _ _ -> Nothing
     ECastR e1 _ -> case dh of
         TyCastR de _ _ -> case typeOfD sig g e1 de of
@@ -4656,6 +4658,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
                     Just (MkRecognizedCore desc eq1 coreE) ->
                         case eqSk of
                             Refl -> Just (MkRecognizedCore desc eq1 (STF_CastR Refl coreE))
+        TyCastRSolo _ _ _ -> Nothing
         TyCastRPrim _ _ -> Nothing
     ECon d i ts ord xs kos es -> case dh of
         TyCon ld lc _ sok -> case reveal (lookupDeclDesc tbl d) of
@@ -5015,6 +5018,8 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     EPrivateField _ _ _ -> Nothing
     EObservedCase _ _ _ _ _ -> Nothing
     EObservedField _ _ _ -> Nothing
+    ESolo _ -> Nothing
+    ECaseSolo _ _ -> Nothing
     EIntAdd _ _ _ -> Nothing
     ECaseLit _ _ _ _ _ -> Nothing
     ELit _ -> Nothing

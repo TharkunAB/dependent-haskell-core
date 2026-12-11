@@ -11,6 +11,7 @@ import qualified RawFamily
 import qualified RawFunCoherence
 import qualified RawLocalGroup
 import qualified RawMatch
+import qualified RawNativeSolo
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
 import qualified RawRetainedFix
@@ -23,12 +24,15 @@ import qualified RawWithheld
 import System.Environment (getArgs, withArgs)
 import qualified TestLinkedBool
 import qualified TestLinkedNat
+import qualified TestNativeSolo
 
 -- | Pass each probe the same arguments as its standalone entry point.
 main :: IO ()
 main = do
     args <- getArgs
     case args of
+        ("--native-solo" : rest) -> TestNativeSolo.run rest
+        ("--native-solo-core" : rest) -> RawNativeSolo.run rest
         ["--data-fix", artifact] -> RawDataFix.run artifact
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->
             RawDeclaredPremises.run libdir unit providerIface consumerIface staleIface provider consumer

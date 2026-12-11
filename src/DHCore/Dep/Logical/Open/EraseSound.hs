@@ -33,6 +33,7 @@ module DHCore.Dep.Logical.Open.EraseSound (
 import DHCore.Dep.Context
 import DHCore.Dep.EraseThm (RStepsTo, RTerm (..), eraseSteps, eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (psubstRNil)
+import DHCore.Dep.EraseThm.Step (CastOperand (..), nominalOperand, representationalOperand)
 import DHCore.Dep.Logical.NbE (SubList (..))
 import DHCore.Dep.Logical.Neutral (NeVal (..))
 import DHCore.Dep.Logical.Open.Canonical (neClosed)
@@ -360,21 +361,6 @@ type ConReach :: Sig -> Expr -> Expr -> Type
 data ConReach sig e v where
     ConReach :: CastPath sig e v -> RStepsTo (eraseTerm e) (eraseTerm v) -> HasType sig [] v t -> ConReach sig e v
 
--- | A typed body of a cast.
-type CastBody :: Sig -> Expr -> Type
-data CastBody sig e where
-    CastBody :: HasType sig [] e t -> CastBody sig e
-
--- | The body of a typed nominal cast is typed.
-castBody :: HasType sig [] (ECast e co) t -> CastBody sig e
-castBody (TyCast de _ _) = CastBody de
-castBody (TyCastPrim de _) = CastBody de
-
--- | The body of a typed representational cast is typed.
-castRBody :: HasType sig [] (ECastR e rco) t -> CastBody sig e
-castRBody (TyCastR de _ _) = CastBody de
-castRBody (TyCastRPrim de _) = CastBody de
-
 -- | Follow the cast layers of a 'ConValO' to its constructor. See Note [Erasure soundness].
 conReach ::
     forall t.
@@ -389,13 +375,13 @@ conReach sig ws d e j ts ord xs kos es de (CVBare ncs _) =
      in ConReach (CPSteps st) (eraseSteps sig ws e de st) (preserveSteps sig [] ws e (ECon d j ts ord xs kos es) de st)
 conReach sig ws d e j ts ord xs kos es de (CVNom e0 c0 cv0 ncs) =
     let st = ncsToSteps ncs
-     in case castBody (preserveSteps sig [] ws e (ECast e0 c0) de st) of
-            CastBody de0 -> case conReach sig ws d e0 j ts ord xs kos es de0 cv0 of
+     in case nominalOperand (preserveSteps sig [] ws e (ECast e0 c0) de st) of
+            CastOperand de0 -> case conReach sig ws d e0 j ts ord xs kos es de0 cv0 of
                 ConReach p rs dv -> ConReach (CPCast st p) (starTrans (eraseSteps sig ws e de st) rs) dv
 conReach sig ws d e j ts ord xs kos es de (CVRep e0 r0 cv0 ncs) =
     let st = ncsToSteps ncs
-     in case castRBody (preserveSteps sig [] ws e (ECastR e0 r0) de st) of
-            CastBody de0 -> case conReach sig ws d e0 j ts ord xs kos es de0 cv0 of
+     in case representationalOperand (preserveSteps sig [] ws e (ECastR e0 r0) de st) of
+            CastOperand de0 -> case conReach sig ws d e0 j ts ord xs kos es de0 cv0 of
                 ConReach p rs dv -> ConReach (CPCastR st p) (starTrans (eraseSteps sig ws e de st) rs) dv
 
 -- | Observe a closed term from its relation at a first-order skeleton. See Note [Erasure soundness].

@@ -817,6 +817,7 @@ elimPhantomRebox sig g rt rolesSig e@(ECase _ scr rTy (alt : [])) d@(TyCase _ de
                                                                                  in case algKindsVal sig ld of
                                                                                         Is ks -> MkSuperoptCore (ECastR scr rco) (TyCastR de (RCCon rolesSig lrt okArgs (kArgsToKind dScr tsScr ks Refl ldInd ka) kRet) kRet)
                                                                             Nothing -> MkSuperoptCore e d
+                                                                SoloResult _ -> MkSuperoptCore e d
                                                                 PrimitiveResult -> MkSuperoptCore e d
                                                             False -> MkSuperoptCore e d
                                                         Nothing -> MkSuperoptCore e d
@@ -1074,6 +1075,7 @@ fuseCaseOfCase sig g ws e d = case e of
                                     False -> MkSuperoptCore (ECase qOut (ECase qIn scr rMid inAlts) rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
                                 Nothing -> MkSuperoptCore (ECase qOut (ECase qIn scr rMid inAlts) rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
                     _ -> MkSuperoptCore (ECase qOut inner rOut outAlts) (TyCase kqOut dInner ldOut kaOut (LiftedResult kRet) outAltsOk)
+            SoloResult _ -> MkSuperoptCore e d
             PrimitiveResult -> MkSuperoptCore (ECase qOut inner rOut outAlts) (TyCase kqOut dInner ldOut kaOut PrimitiveResult outAltsOk)
     _ -> MkSuperoptCore e d
 
@@ -1428,11 +1430,15 @@ superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
     ECast x co -> case d of
         TyCast de dco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCast de' dco kt)
+        TyCastSolo de dco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastSolo de' dco kt)
         TyCastPrim de dco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastPrim de' dco)
     ECastR x rco -> case d of
         TyCastR de drco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastR de' drco kt)
+        TyCastRSolo de drco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRSolo de' drco kt)
         TyCastRPrim de drco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
             MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRPrim de' drco)
     ESubMult x smc -> case d of

@@ -50,6 +50,7 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     NestedScrut :: Edge sig g (EUnpackNested ty cur r as) cur
     PackageScrut :: Edge sig g (EUnpackCase ty cur r as) cur
     MatchScrut :: Edge sig g (ECaseMatch e r a b) e
+    SoloScrut :: Edge sig g (ECaseSolo e arm) e
     IntAddLeft :: Edge sig g (EIntAdd w a b) a
     IntAddRight :: Is (n :: Signed) -> eraseTerm a :~: RLit (LInt n) -> Edge sig g (EIntAdd w a b) b
     LiteralScrut :: Edge sig g (ECaseLit e r ks as d) e
@@ -87,6 +88,7 @@ edgePath ObservedScrut = InCase
 edgePath NestedScrut = InCase
 edgePath PackageScrut = InCase
 edgePath MatchScrut = InCase
+edgePath SoloScrut = InApp
 edgePath IntAddLeft = InIntAddLeft
 edgePath (IntAddRight _ Refl) = InIntAddRight
 edgePath LiteralScrut = InCaseLit
@@ -162,6 +164,7 @@ active sig (ESizeSubApp f _) d@(TySizeSubApp df _) (InCoApp p) = Through d SizeS
 active sig (EForce _ _ e) d@(TyForce de _ _) (InCoApp (InUnbox (InUnbox p))) = Through d ForceScrut (active sig e de p)
 active sig (ECoerceSize e _) d@(TyCoerceSize de _) p = Through d SizeSubCast (active sig e de p)
 active _ (ELit _) _ p = case p of {}
+active _ (ESolo _) _ p = case p of {}
 active _ (ELam _ _ _ _) _ p = case p of {}
 active _ (ELamR _ _ _ _ _) _ p = case p of {}
 active _ (ETLam _ _ _) _ p = case p of {}
@@ -180,8 +183,10 @@ active sig (ECoApp f _) d@(TyCoApp df _) (InCoApp p) = Through d CoFunction (act
 active sig (ECoAppR f _) d@(TyCoAppR df _) (InCoApp p) = Through d RepCoFunction (active sig f df p)
 active sig (ECast e _) d@(TyCast df _ _) p = Through d NomCast (active sig e df p)
 active sig (ECast e _) d@(TyCastPrim df _) p = Through d NomCast (active sig e df p)
+active sig (ECast e _) d@(TyCastSolo df _ _) p = Through d NomCast (active sig e df p)
 active sig (ECastR e _) d@(TyCastR df _ _) p = Through d RepCast (active sig e df p)
 active sig (ECastR e _) d@(TyCastRPrim df _) p = Through d RepCast (active sig e df p)
+active sig (ECastR e _) d@(TyCastRSolo df _ _) p = Through d RepCast (active sig e df p)
 active sig (ESubMult e _) d@(TySubMult df _) p = Through d SubMultCast (active sig e df p)
 active sig (EPack _ _ e) d@(TyPack _ _ df) p = Through d Payload (active sig e df p)
 active sig (EPrivateField _ _ cur) d@(TyPrivateField _ _ _ df _) p = Through d PrivateCursor (active sig cur df p)
@@ -190,6 +195,7 @@ active sig (EObservedCase _ _ cur _ _) d@(TyObservedCase _ _ _ _ df _ _ _ _ _) (
 active sig (EUnpackNested _ cur _ _) d@(TyUnpackNested _ _ _ df _ _ _ _) (InCase p) = Through d NestedScrut (active sig cur df p)
 active sig (EUnpackCase _ cur _ _) d@(TyUnpackCase _ _ _ df _ _ _ _) (InCase p) = Through d PackageScrut (active sig cur df p)
 active sig (ECaseMatch e _ _ _) d@(TyCaseMatch df _ _ _) (InCase p) = Through d MatchScrut (active sig e df p)
+active sig (ECaseSolo e _) d@(TyCaseSolo _ df _ _) (InApp p) = Through d SoloScrut (active sig e df p)
 active sig (EIntAdd _ a _) d@(TyIntAdd da _) (InIntAddLeft p) = Through d IntAddLeft (active sig a da p)
 active sig (EIntAdd _ a b) d@(TyIntAdd _ db) (InIntAddRight p) = case eraseTerm a of
     RLit (LInt n) -> Through d (IntAddRight (Is n) Refl) (active sig b db p)

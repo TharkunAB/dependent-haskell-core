@@ -803,6 +803,7 @@ mentionsDeclTy _ (TSizeSub _ _) = False
 mentionsDeclTy _ (TDelayed _ _ _) = False
 mentionsDeclTy _ (TSizeArr _ _) = False
 mentionsDeclTy _ (TPrim _) = False
+mentionsDeclTy d (TSolo a) = mentionsDeclTy d a
 mentionsDeclTy d (TArr _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TPi _ _ _ a b) = orBool (mentionsDeclTy d a) (mentionsDeclTy d b)
 mentionsDeclTy d (TAll _ _ _ b) = mentionsDeclTy d b
@@ -1296,6 +1297,8 @@ termEraseHead (ESizeSubApp _ _) _ = TEHApp
 termEraseHead (EForce _ _ _) _ = TEHApp
 termEraseHead (ELam _ _ _ _) _ = TEHLam
 termEraseHead (ELamR _ _ _ _ _) _ = TEHLam
+termEraseHead (ESolo _) _ = TEHLam
+termEraseHead (ECaseSolo _ _) _ = TEHApp
 termEraseHead (EApp _ _) _ = TEHApp
 termEraseHead (ETLam _ _ _) _ = TEHLam
 termEraseHead (ETApp _ _) _ = TEHApp
@@ -3418,6 +3421,7 @@ extractRoleSpineAcc u acc eqSp rge rty nom ld rk ka = case rty of
     RTPi _ _ _ -> case eqSp of {}
     RTCoArr _ _ _ -> case eqSp of {}
     RTCoArrR _ _ _ -> case eqSp of {}
+    RTSolo _ -> case eqSp of {}
     RTPrim -> case eqSp of {}
     RTCast _ -> case eqSp of {}
     RTCApp _ -> case eqSp of {}
@@ -3474,6 +3478,7 @@ unfoldRepU _ _ _ _ Zero _ t _ _ _ le _ _ _ _ _ _ = case t of
     TSizeSub _ _ -> case le of {}
     TDelayed _ _ _ -> case le of {}
     TSizeArr _ _ -> case le of {}
+    TSolo _ -> case le of {}
     TPrim _ -> case le of {}
     TArr _ _ _ _ _ -> case le of {}
     TPi _ _ _ _ _ -> case le of {}
@@ -3499,6 +3504,7 @@ unfoldRepU _ _ _ _ (Succ _) _ TMatchability _ _ _ _ _ KMatchability DBMatch _ _ 
     UnfoldRes VUMatch Refl Refl
 unfoldRepU _ _ _ _ (Succ _) _ TMultiplicity _ _ _ _ _ KMultiplicity DBMultiplicity _ _ _ =
     UnfoldRes VUMult Refl Refl
+unfoldRepU _ _ _ _ (Succ _) _ (TArr _ _ _ _ (TSolo _)) _ _ _ _ _ KArrSolo{} (DBArr _ _ _ db) _ _ _ = case db of {}
 unfoldRepU sig rt ls rsig (Succ fuel') bound (TArr _ _ _ a (TPrim p)) us skels heights (LESucc le) leB (KArrPrim _ _ ka) (DBArr _ _ da _) rge rty env =
     case rty of
         RTPhant -> case rge of {}
@@ -6114,6 +6120,9 @@ evalPosCodeSoundBool sig rt ls rsig d ks ts0 kenv bases t outEnv slotUs heights 
                                                             Refl -> Refl
         SPArr _ _ da spb -> case t of
             TArr _ _ _ a b -> case hk of
+                KArrSolo{} -> case spb of
+                    SPBase db -> case db of {}
+                    SPSelf eqSp _ -> case eqSp of {}
                 KArrPrim _ _ _ -> case declBoundNotMentions d a da of {}
                 KArr _ _ ka kb -> case rty of
                     RTPhant -> case rge of {}

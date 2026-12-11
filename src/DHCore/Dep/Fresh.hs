@@ -879,6 +879,7 @@ freshFlagTy _ TSize = True
 freshFlagTy _ TExtSize = True
 freshFlagTy _ TSize0 = True
 freshFlagTy x (TSizeUp a0) = freshFlagTy x a0
+freshFlagTy x (TSolo a0) = freshFlagTy x a0
 freshFlagTy x (TSizeMax a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagTy x a1)
 freshFlagTy x (TSizeFin a0) = freshFlagTy x a0
 freshFlagTy _ TSizeInfty = True
@@ -1010,6 +1011,7 @@ freshFlagRCo x (RCoPiD _ _ _ a2 a3 a4) = freshBoth (freshFlagCo x a2) (freshBoth
 freshFlagRCo x (RCoCon _ a1) = freshFlagRArgs x a1
 freshFlagRCo x (RCoApp a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagCo x a1)
 freshFlagRCo x (RCoDom a0) = freshFlagRCo x a0
+freshFlagRCo x (RCoSoloField a0) = freshFlagRCo x a0
 freshFlagRCo x (RCoCod a0) = freshFlagRCo x a0
 freshFlagRCo x (RCoInst a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagTy x a1)
 freshFlagRCo x (RCoInstK a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagTy x a1)
@@ -1098,6 +1100,7 @@ freshFlagE _ EMultMany = True
 freshFlagE x (EMultMul a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE _ ESize0 = True
 freshFlagE x (ESizeUp a0) = freshFlagE x a0
+freshFlagE x (ESolo a0) = freshFlagE x a0
 freshFlagE x (ESizeMax a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE x (ESizeFin a0) = freshFlagE x a0
 freshFlagE _ ESizeInfty = True
@@ -1105,6 +1108,7 @@ freshFlagE x (ELam _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshF
 freshFlagE x (ELamR _ _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ x) a3))
 freshFlagE x (EIntAdd _ a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE x (EApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
+freshFlagE x (ECaseSolo a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE x (ETLam _ a0 a1) = freshBoth (freshFlagK x a0) (freshFlagE (Succ x) a1)
 freshFlagE x (ETApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagTy x a1)
 freshFlagE x (ECoLam a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
@@ -1177,6 +1181,7 @@ freshFlagToDescTy _ TSize = Refl
 freshFlagToDescTy _ TExtSize = Refl
 freshFlagToDescTy _ TSize0 = Refl
 freshFlagToDescTy x (TSizeUp a0) = case freshFlagToDescTy x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a0)) of Refl -> Refl
+freshFlagToDescTy x (TSolo a0) = case freshFlagToDescTy x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a0)) of Refl -> Refl
 freshFlagToDescTy x (TSizeMax a0 a1) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
 freshFlagToDescTy x (TSizeFin a0) = case freshFlagToDescTy x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a0)) of Refl -> Refl
 freshFlagToDescTy _ TSizeInfty = Refl
@@ -1309,6 +1314,7 @@ freshFlagToDescRCo x (RCoPiD _ _ _ a2 a3 a4) = case freshFlagToDescCo x a2 of Re
 freshFlagToDescRCo x (RCoCon _ a1) = case freshFlagToDescRArgs x a1 of Refl -> case freshBoth4True (freshFlagList4 x (toDescRArgs a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoApp a0 a1) = case freshFlagToDescRCo x a0 of Refl -> case freshFlagToDescCo x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescCo a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a0)) (freshFlag4 x (toDescCo a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoDom a0) = case freshFlagToDescRCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a0)) of Refl -> Refl
+freshFlagToDescRCo x (RCoSoloField a0) = case freshFlagToDescRCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a0)) of Refl -> Refl
 freshFlagToDescRCo x (RCoCod a0) = case freshFlagToDescRCo x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescRCo a0)) of Refl -> Refl
 freshFlagToDescRCo x (RCoInst a0 a1) = case freshFlagToDescRCo x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
 freshFlagToDescRCo x (RCoInstK a0 a1) = case freshFlagToDescRCo x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescRCo a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
@@ -1391,6 +1397,7 @@ freshFlagToDescE _ EMultMany = Refl
 freshFlagToDescE x (EMultMul a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE _ ESize0 = Refl
 freshFlagToDescE x (ESizeUp a0) = case freshFlagToDescE x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a0)) of Refl -> Refl
+freshFlagToDescE x (ESolo a0) = case freshFlagToDescE x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a0)) of Refl -> Refl
 freshFlagToDescE x (ESizeMax a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ESizeFin a0) = case freshFlagToDescE x a0 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a0)) of Refl -> Refl
 freshFlagToDescE _ ESizeInfty = Refl
@@ -1398,6 +1405,7 @@ freshFlagToDescE x (ELam _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> ca
 freshFlagToDescE x (ELamR _ _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescE (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3))) of Refl -> Refl
 freshFlagToDescE x (EIntAdd _ a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (EApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
+freshFlagToDescE x (ECaseSolo a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ETLam _ a0 a1) = case freshFlagToDescK x a0 of Refl -> case freshFlagToDescE (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a0)) (freshFlag4 (Succ x) (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ETApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
 freshFlagToDescE x (ECoLam a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
@@ -1701,6 +1709,7 @@ data TypeUnusedE x e where
     TUMultMul :: TypeUnusedE x p -> TypeUnusedE x q -> TypeUnusedE x (EMultMul p q)
     TUSize0 :: TypeUnusedE x ESize0
     TUSizeUp :: TypeUnusedE x i -> TypeUnusedE x (ESizeUp i)
+    TUSolo :: TypeUnusedE x i -> TypeUnusedE x (ESolo i)
     TUSizeMax :: TypeUnusedE x i -> TypeUnusedE x j -> TypeUnusedE x (ESizeMax i j)
     TUSizeFin :: TypeUnusedE x i -> TypeUnusedE x (ESizeFin i)
     TUSizeInfty :: TypeUnusedE x ESizeInfty
@@ -1708,6 +1717,7 @@ data TypeUnusedE x e where
     TULamR :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELamR tm vis mp a b)
     TUIntAdd :: TypeUnusedE x a -> TypeUnusedE x b -> TypeUnusedE x (EIntAdd w a b)
     TUApp :: TypeUnusedE x f -> TypeUnusedE x a -> TypeUnusedE x (EApp f a)
+    TUCaseSolo :: TypeUnusedE x f -> TypeUnusedE x a -> TypeUnusedE x (ECaseSolo f a)
     TUTLam :: FreshK x k -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ETLam tm k b)
     TUTApp :: TypeUnusedE x e -> FreshTy x t -> TypeUnusedE x (ETApp e t)
     TUCoLam :: FreshTy x t1 -> FreshTy x t2 -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ECoLam t1 t2 b)
@@ -1763,6 +1773,8 @@ freshToTypeUnusedEGo (EMultMul p q) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons
 freshToTypeUnusedEGo ESize0 _ = TUSize0
 freshToTypeUnusedEGo (ESizeUp i) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4)) =
     TUSizeUp (freshToTypeUnusedEGo i p0)
+freshToTypeUnusedEGo (ESolo i) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4)) =
+    TUSolo (freshToTypeUnusedEGo i p0)
 freshToTypeUnusedEGo (ESizeMax i j) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUSizeMax (freshToTypeUnusedEGo i p0) (freshToTypeUnusedEGo j p1)
 freshToTypeUnusedEGo (ESizeFin i) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4)) =
@@ -1776,6 +1788,8 @@ freshToTypeUnusedEGo (EIntAdd _ f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCon
     TUIntAdd (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
 freshToTypeUnusedEGo (EApp f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUApp (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
+freshToTypeUnusedEGo (ECaseSolo f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
+    TUCaseSolo (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
 freshToTypeUnusedEGo (ETLam _ k b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) =
     TUTLam (FreshK k p0) (freshToTypeUnusedEGo b p1)
 freshToTypeUnusedEGo (ETApp e t) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
@@ -1865,6 +1879,7 @@ typeUnusedShiftE _ TUMultMany = TUMultMany
 typeUnusedShiftE c (TUMultMul pp pq) = TUMultMul (typeUnusedShiftE c pp) (typeUnusedShiftE c pq)
 typeUnusedShiftE _ TUSize0 = TUSize0
 typeUnusedShiftE c (TUSizeUp pi0) = TUSizeUp (typeUnusedShiftE c pi0)
+typeUnusedShiftE c (TUSolo pi0) = TUSolo (typeUnusedShiftE c pi0)
 typeUnusedShiftE c (TUSizeMax pi0 pj0) = TUSizeMax (typeUnusedShiftE c pi0) (typeUnusedShiftE c pj0)
 typeUnusedShiftE c (TUSizeFin pi0) = TUSizeFin (typeUnusedShiftE c pi0)
 typeUnusedShiftE _ TUSizeInfty = TUSizeInfty
@@ -1872,6 +1887,7 @@ typeUnusedShiftE c (TULam ppi pa pb) = TULam (freshShiftTy c ppi) (freshShiftTy 
 typeUnusedShiftE c (TULamR ppi pa pb) = TULamR (freshShiftTy c ppi) (freshShiftTy c pa) (typeUnusedShiftE (Succ c) pb)
 typeUnusedShiftE c (TUIntAdd a b) = TUIntAdd (typeUnusedShiftE c a) (typeUnusedShiftE c b)
 typeUnusedShiftE c (TUApp pf pa) = TUApp (typeUnusedShiftE c pf) (typeUnusedShiftE c pa)
+typeUnusedShiftE c (TUCaseSolo pf pa) = TUCaseSolo (typeUnusedShiftE c pf) (typeUnusedShiftE c pa)
 typeUnusedShiftE c (TUTLam pk pb) = TUTLam (freshShiftK c pk) (typeUnusedShiftE (Succ c) pb)
 typeUnusedShiftE c (TUTApp pe pt) = TUTApp (typeUnusedShiftE c pe) (freshShiftTy c pt)
 typeUnusedShiftE c (TUCoLam p1 p2 pb) = TUCoLam (freshShiftTy c p1) (freshShiftTy c p2) (typeUnusedShiftE (Succ c) pb)
@@ -1948,6 +1964,8 @@ typeUnusedSubstAbove c s (EMultMul p q) lt fr (TUMultMul pp pq) =
 typeUnusedSubstAbove _ _ ESize0 _ _ TUSize0 = TUSize0
 typeUnusedSubstAbove c s (ESizeUp i) lt fr (TUSizeUp pi0) =
     TUSizeUp (typeUnusedSubstAbove c s i lt fr pi0)
+typeUnusedSubstAbove c s (ESolo i) lt fr (TUSolo pi0) =
+    TUSolo (typeUnusedSubstAbove c s i lt fr pi0)
 typeUnusedSubstAbove c s (ESizeMax i j) lt fr (TUSizeMax pi0 pj0) =
     TUSizeMax (typeUnusedSubstAbove c s i lt fr pi0) (typeUnusedSubstAbove c s j lt fr pj0)
 typeUnusedSubstAbove c s (ESizeFin i) lt fr (TUSizeFin pi0) =
@@ -1967,6 +1985,8 @@ typeUnusedSubstAbove c s (EIntAdd _ f a) lt fr (TUIntAdd pf pa) =
     TUIntAdd (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
 typeUnusedSubstAbove c s (EApp f a) lt fr (TUApp pf pa) =
     TUApp (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
+typeUnusedSubstAbove c s (ECaseSolo f a) lt fr (TUCaseSolo pf pa) =
+    TUCaseSolo (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
 typeUnusedSubstAbove c s (ETLam _ k b) lt fr (TUTLam pk pb) =
     TUTLam
         (freshSubstK c k lt fr pk)
@@ -2160,6 +2180,8 @@ typeUnusedAdjustAt c co (EMultMul p q) fco (TUMultMul pp pq) =
 typeUnusedAdjustAt _ _ ESize0 _ TUSize0 = TUSize0
 typeUnusedAdjustAt c co (ESizeUp i) fco (TUSizeUp pi0) =
     TUSizeUp (typeUnusedAdjustAt c co i fco pi0)
+typeUnusedAdjustAt c co (ESolo i) fco (TUSolo pi0) =
+    TUSolo (typeUnusedAdjustAt c co i fco pi0)
 typeUnusedAdjustAt c co (ESizeMax i j) fco (TUSizeMax pi0 pj0) =
     TUSizeMax (typeUnusedAdjustAt c co i fco pi0) (typeUnusedAdjustAt c co j fco pj0)
 typeUnusedAdjustAt c co (ESizeFin i) fco (TUSizeFin pi0) =
@@ -2177,6 +2199,8 @@ typeUnusedAdjustAt c co (EIntAdd _ f a) fco (TUIntAdd pf pa) =
     TUIntAdd (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
 typeUnusedAdjustAt c co (EApp f a) fco (TUApp pf pa) =
     TUApp (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
+typeUnusedAdjustAt c co (ECaseSolo f a) fco (TUCaseSolo pf pa) =
+    TUCaseSolo (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
 typeUnusedAdjustAt c co (ETLam _ k b) fco (TUTLam pk pb) =
     case substShiftAdjK c (termRepl (ECast (EVar c) co)) k pk of
         Refl -> TUTLam pk (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) b (freshShiftCo Zero fco) pb)
@@ -2361,6 +2385,8 @@ typeUnusedEDec x (EMultMul p q) =
 typeUnusedEDec _ ESize0 = Just TUSize0
 typeUnusedEDec x (ESizeUp i) =
     typeUnusedEDec x i >>=? \pi0 -> Just (TUSizeUp pi0)
+typeUnusedEDec x (ESolo i) =
+    typeUnusedEDec x i >>=? \pi0 -> Just (TUSolo pi0)
 typeUnusedEDec x (ESizeMax i j) =
     typeUnusedEDec x i >>=? \pi0 -> typeUnusedEDec x j >>=? \pj0 -> Just (TUSizeMax pi0 pj0)
 typeUnusedEDec x (ESizeFin i) =
@@ -2378,6 +2404,8 @@ typeUnusedEDec x (EIntAdd _ f a) =
     typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUIntAdd pf pa)
 typeUnusedEDec x (EApp f a) =
     typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUApp pf pa)
+typeUnusedEDec x (ECaseSolo f a) =
+    typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUCaseSolo pf pa)
 typeUnusedEDec x (ETLam _ k b) =
     freshDecK x k >>=? \pk -> typeUnusedEDec (Succ x) b >>=? \pb -> Just (TUTLam pk pb)
 typeUnusedEDec x (ETApp e t) =

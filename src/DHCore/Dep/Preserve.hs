@@ -1518,6 +1518,8 @@ stepReflect (EUnpackNested _ _ _ _) _ = Refl
 stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _ _) _ = Refl
 stepReflect (ECaseMatch _ _ _ _) _ = Refl
+stepReflect (ESolo _) st = case st of {}
+stepReflect (ECaseSolo _ _) _ = Refl
 stepReflect (EIntAdd _ _ _) _ = Refl
 stepReflect (ECaseLit _ _ _ _ _) _ = Refl
 stepReflect (ECase _ _ _ _) _ = Refl
@@ -1846,6 +1848,51 @@ preserveOpen sig g _ (ECoAppR (ECastR (ECoLamR _ _ _) rco) co) (TyCoAppR (TyCast
                     (kindSubst sig Zero (ECoerR v1 v2 : g) g (RARep co) (ETy unitBody) b2 (SZ (Is (ECoerR v1 v2)) (HitRep (Is co) dco)) kb2)
 preserveOpen sig g ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserveOpen sig g ws f df st) dco
 preserveOpen sig g ws (ECoAppR f _) (TyCoAppR df dco) (SCoAppLR st) = TyCoAppR (preserveOpen sig g ws f df st) dco
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastMatch = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastMultOne = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastMultMany = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastMultMul = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSize0 = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSizeUp = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSizeMax = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSizeFin = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSizeInfty = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastSubMult _ _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastDelay = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastCoerceSize _ _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastLit = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) SCastSolo = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastLam _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastPack _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCastSolo dv dco kf) (SCastCon _ _ _) = TyCastRSolo dv (RCSub dco) kf
+preserveOpen _ _ _ (ECast _ _) (TyCast dv dc kt) SCastSolo = TyCastR dv (RCSub dc) kt
+preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dc) SCastSolo = TyCastRPrim dv (RCSub dc)
+preserveOpen sig g ws (ECast e _) (TyCastSolo de dc kf) (SCastCong _ st) = TyCastSolo (preserveOpen sig g ws e de st) dc kf
+preserveOpen sig g ws (ECastR e _) (TyCastRSolo de dc kf) (SCastRCong _ st) = TyCastRSolo (preserveOpen sig g ws e de st) dc kf
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastSolo (TyCast dv dc1 _) dc2 k) SCastTrans = TyCastSolo dv (CTrans dc1 dc2) k
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastSolo (TyCastPrim dv dc1) dc2 k) SCastTrans = TyCastSolo dv (CTrans dc1 dc2) k
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCast (TyCastSolo dv dc1 _) dc2 k) SCastTrans = TyCast dv (CTrans dc1 dc2) k
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastPrim (TyCastSolo dv dc1 _) dc2) SCastTrans = TyCastPrim dv (CTrans dc1 dc2)
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastSolo (TyCastSolo dv dc1 _) dc2 k) SCastTrans = TyCastSolo dv (CTrans dc1 dc2) k
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastSolo (TyCastR dv dc1 _) dc2 k) SCastNomR = TyCastRSolo dv (RCTrans dc1 (RCSub dc2)) k
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastSolo (TyCastRPrim dv dc1) dc2 k) SCastNomR = TyCastRSolo dv (RCTrans dc1 (RCSub dc2)) k
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCast (TyCastRSolo dv dc1 _) dc2 k) SCastNomR = TyCastR dv (RCTrans dc1 (RCSub dc2)) k
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastRSolo dv dc1 _) dc2) SCastNomR = TyCastRPrim dv (RCTrans dc1 (RCSub dc2))
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastSolo (TyCastRSolo dv dc1 _) dc2 k) SCastNomR = TyCastRSolo dv (RCTrans dc1 (RCSub dc2)) k
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRSolo (TyCast dv dc1 _) dc2 k) SCastRNom = TyCastRSolo dv (RCTrans (RCSub dc1) dc2) k
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRSolo (TyCastPrim dv dc1) dc2 k) SCastRNom = TyCastRSolo dv (RCTrans (RCSub dc1) dc2) k
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastR (TyCastSolo dv dc1 _) dc2 k) SCastRNom = TyCastR dv (RCTrans (RCSub dc1) dc2) k
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRPrim (TyCastSolo dv dc1 _) dc2) SCastRNom = TyCastRPrim dv (RCTrans (RCSub dc1) dc2)
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRSolo (TyCastSolo dv dc1 _) dc2 k) SCastRNom = TyCastRSolo dv (RCTrans (RCSub dc1) dc2) k
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRSolo (TyCastR dv dc1 _) dc2 k) SCastRTrans = TyCastRSolo dv (RCTrans dc1 dc2) k
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRSolo (TyCastRPrim dv dc1) dc2 k) SCastRTrans = TyCastRSolo dv (RCTrans dc1 dc2) k
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastRSolo dv dc1 _) dc2 k) SCastRTrans = TyCastR dv (RCTrans dc1 dc2) k
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastRSolo dv dc1 _) dc2) SCastRTrans = TyCastRPrim dv (RCTrans dc1 dc2)
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRSolo (TyCastRSolo dv dc1 _) dc2 k) SCastRTrans = TyCastRSolo dv (RCTrans dc1 dc2) k
+preserveOpen _ _ _ (ECast (ECon _ _ _ _ _ _ _) _) (TyCastSolo (TyCon _ _ _ _) dc _) (SPush _ _ _ stepCo eq) =
+    case coUnique dc stepCo of Eq2 _ Refl -> case eq of {}
+preserveOpen _ _ _ (ECastR (ECon _ _ _ _ _ _ _) _) (TyCastRSolo (TyCon _ _ _ _) dc _) (SPushRCon _ stepCo eq) =
+    case rcoUnique dc stepCo of Eq2 _ Refl -> case eq of {}
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastMatch = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastMultOne = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastMultMany = TyCastR dv (RCSub dco) kt
@@ -2083,6 +2130,13 @@ preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchM = dm
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchU = du
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchCastM = dm
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchCastU = du
+preserveOpen sig g ws (ECaseSolo e _) (TyCaseSolo mult de da kr) (SCaseSoloScrut s) =
+    TyCaseSolo mult (preserveOpen sig g ws e de s) da kr
+preserveOpen _ _ _ (ECaseSolo (ESolo _) _) (TyCaseSolo _ (TySolo _ de) da _) SCaseSolo = TyApp da de
+preserveOpen _ _ _ (ECaseSolo (ECastR (ESolo _) _) _) (TyCaseSolo _ (TyCastRSolo (TySolo ka de) dc kb) da _) (SCaseSoloCast endpoint) =
+    case rcoUnique dc endpoint of
+        Eq2 Refl Refl -> TyApp da (TyCastR de (RCSoloField ka kb dc) kb)
+preserveOpen _ _ _ (ECaseSolo (ECastR (ESolo _) _) _) (TyCaseSolo _ (TyCastR _ _ kt) _ _) (SCaseSoloCast _) = case kt of {}
 preserveOpen sig g ws (EIntAdd _ a _) (TyIntAdd da db) (SIntAddLeft s) =
     TyIntAdd (preservePrimitive sig g ws a da s) db
 preserveOpen sig g ws (EIntAdd _ _ b) (TyIntAdd da db) (SIntAddRight s) =
@@ -2312,6 +2366,7 @@ pushFunction src rco e source target ka df dc de result =
         codomain = RCFunInst source target dc de
      in case result of
             LiftedResult kb -> TyCastR applied codomain kb
+            SoloResult kb -> TyCastRSolo applied codomain kb
             PrimitiveResult -> TyCastRPrim applied codomain
 
 -- | An ordinary target's codomain does not depend on the argument.
@@ -2328,6 +2383,7 @@ pushOrdinary sig g rco e source ka df dc kf de = case rcoEnds sig g rco dc of
     Is2 src (TArr _ _ _ _ b) -> case substShiftTy Zero (termRepl e) b of
         Refl -> case kf of
             KArr _ _ _ kb -> pushFunction src rco e source OrdinaryFun ka df dc de (LiftedResult kb)
+            KArrSolo _ _ _ kb -> pushFunction src rco e source OrdinaryFun ka df dc de (SoloResult kb)
             KArrPrim _ _ _ -> pushFunction src rco e source OrdinaryFun ka df dc de PrimitiveResult
 
 -- | A retained target's codomain is instantiated at the actual argument.

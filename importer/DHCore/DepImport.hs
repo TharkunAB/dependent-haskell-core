@@ -37,6 +37,7 @@ import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.Prim.IntResult (boxIntResult, unboxIntResult)
+import DHCore.Dep.Prim.SoloResult (delaySoloResult, forceSoloResult, soloResultThunkTy)
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
@@ -930,6 +931,7 @@ shiftByTy k c (THidden p) = THidden (shiftByE k c p)
 shiftByTy k c (TFam f args) = TFam f (map (shiftByTy k c) args)
 shiftByTy _ _ (TCon d) = TCon d
 shiftByTy _ _ (TPrim p) = TPrim p
+shiftByTy k c (TSolo a) = TSolo (shiftByTy k c a)
 shiftByTy k c (TApp f a) = TApp (shiftByTy k c f) (shiftByTy k c a)
 shiftByTy k c (TCast t kco) = TCast (shiftByTy k c t) (shiftByKCo k c kco)
 shiftByTy k c (TCApp f co) = TCApp (shiftByTy k c f) (shiftByCo k c co)
@@ -1048,6 +1050,7 @@ shiftByRCo k c (RCoRCoInst r co) = RCoRCoInst (shiftByRCo k c r) (shiftByRCo k c
 shiftByRCo k c (RCoField j n xs kos es r) = RCoField j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByRCo k c r)
 shiftByRCo k c (RCoSizeArr co r) = RCoSizeArr (shiftByCo k c co) (shiftByRCo k c r)
 shiftByRCo k c (RCoSizeArrCod r) = RCoSizeArrCod (shiftByRCo k c r)
+shiftByRCo k c (RCoSoloField r) = RCoSoloField (shiftByRCo k c r)
 
 -- | Shift a representational argument by @k@ binders at cutoff @c@.
 shiftByRArg :: Int -> Int -> RArg -> RArg
@@ -1150,6 +1153,8 @@ shiftByE k c (ECoerceSize e ev) = ECoerceSize (shiftByE k c e) (shiftBySizeSubEv
 shiftByE k c (ECon d i ts ord xs kos es) = ECon d i (map (shiftByTy k c) ts) ord (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es)
 shiftByE k c (ECaseMatch e r m u) = ECaseMatch (shiftByE k c e) (shiftByTy k c r) (shiftByE k c m) (shiftByE k c u)
 shiftByE k c (EIntAdd w a b) = EIntAdd w (shiftByE k c a) (shiftByE k c b)
+shiftByE k c (ESolo e) = ESolo (shiftByE k c e)
+shiftByE k c (ECaseSolo p arm) = ECaseSolo (shiftByE k c p) (shiftByE k c arm)
 shiftByE k c (ECaseLit e r keys alts def) = ECaseLit (shiftByE k c e) (shiftByTy k c r) keys (map (shiftByE k (c + 1)) alts) (shiftByE k (c + 1) def)
 shiftByE k c (ECase q e r alts) = ECase (shiftByTy k c q) (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k c) alts)
 shiftByE k c (ECaseR q i e co r alts) = ECaseR (shiftByTy k c q) (shiftByTy k c i) (shiftByE k c e) (shiftByCo k c co) (shiftByTy k c r) (map (shiftByE k c) alts)
@@ -3711,6 +3716,7 @@ inferSigRoles sig = go (map initDecl sig)
         TSizeArr p b -> (Nothing, bumpTy rt d b req (bumpTy rt d p D.RNom rs))
         TCApp f _ -> (Nothing, bumpTy rt d f req rs)
         TPrim _ -> (Nothing, rs)
+        TSolo a -> (Nothing, bumpTy rt d a req rs)
         TCon dc -> (Just (rolesOf rt dc), rs)
         TApp f a -> case bumpApp rt d f req rs of
             (Just (r : drs), rs1) -> (Just drs, bumpTy rt d a (composeRole req r) rs1)
@@ -3765,6 +3771,8 @@ inferSigRoles sig = go (map initDecl sig)
         ECon _ _ _ _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom rs)
         ECaseMatch e _ m u -> bumpExpr rt d u (bumpExpr rt d m (bumpExpr rt d e rs))
         EIntAdd _ a b -> bumpExpr rt d b (bumpExpr rt d a rs)
+        ESolo e -> bumpExpr rt d e rs
+        ECaseSolo p arm -> bumpExpr rt d arm (bumpExpr rt d p rs)
         ECaseLit e _ _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpExpr rt d e rs))
         ECase _ e _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
         ECaseR _ _ e _ _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
@@ -4278,6 +4286,7 @@ trKind' :: [Bnd] -> R.Type -> M Kind
 trKind' env k
     | Just k' <- coreView k = trKind' env k'
     | isLiftedTypeKind k = pure KType
+    | k `eqType` liftedSoloKind = pure (KUnboxed LiftedSoloRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r unliftedRepTy = pure (KUnboxed BoxedUnliftedRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r intRepDataConTy = pure (KUnboxed IntRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r wordRepDataConTy = pure (KUnboxed WordRep)
@@ -4407,6 +4416,7 @@ trTy env t = inTypeContext (trTy' env t)
 trTy' :: [Bnd] -> R.Type -> M Ty
 trTy' env t
     | Just l <- literalIndex t = TTm . ELit <$> l
+    | Just field <- liftedSoloField t = TSolo <$> trLiftedTy env field
     | Just t' <- coreView t = trTy' env t'
 trTy' env t = case t of
     R.TyConApp tc [] | Just t0 <- matchBuiltinTy tc -> pure t0
@@ -7182,6 +7192,10 @@ trRCo' env co = case co of
         | isStrictReflNomCo argCo -> do
             let Pair l _ = coercionKind argCo
             RCoInst <$> trRCo env c <*> trTy env l
+    R.SelCo (R.SelTyCon 1 R.Representational) c
+        | Pair l r <- coercionKind c
+        , Just _ <- liftedSoloField l
+        , Just _ <- liftedSoloField r -> RCoSoloField <$> trRCo env c
     R.SelCo (R.SelFun R.SelArg) c -> RCoFunDom <$> trRCo env c
     R.SelCo (R.SelFun R.SelRes) c
         | isSizeArrTy (let Pair l _ = coercionKind c in l) -> RCoSizeArrCod <$> trRCo env c
@@ -7375,7 +7389,10 @@ trCaseLit env scrut binder result alts p = do
 Reconstruct nominal evidence for the two translated types when GHC considers them equal.
 -}
 trBinderRhs :: [Bnd] -> Id -> Core.CoreExpr -> M Expr
-trBinderRhs env binder = trExprAt env (idType binder)
+trBinderRhs env binder rhs = do
+    when (markedSoloWorker binder && isNothing (soloWorkerParams binder rhs)) $
+        failM "marked Solo# worker entry does not demand its marked parameter"
+    trExprAt env (idType binder) rhs
 
 -- | Elaborate the implicit nominal conversion at an argument or binding.
 trExprAt :: [Bnd] -> R.Type -> Core.CoreExpr -> M Expr
@@ -7581,6 +7598,7 @@ trExpr env expr = case expr of
         | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
         | v == Size.sizeSubContraId -> failM "outside the subset: Phase-2 sizeSubContra# (tracked as Merge #25b)"
         | v == Size.sizeTokenId -> failM "outside the subset: lowered sizeToken#"
+        | markedSoloWorker v -> failM "unsaturated marked Solo# worker"
         | Just _ <- indexOf v env -> varRef env v
         | Just dc <- isDataConWorkId_maybe v -> workerApp env dc [] []
         | Just dc <- isDataConWrapId_maybe v -> wrapperApp env dc [] []
@@ -7648,11 +7666,7 @@ trExpr env expr = case expr of
         ELet TMultMany a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
-        | [Core.Alt (Core.DataAlt dc) [_] _] <- alts
-        , dc == tupleDataCon Unboxed 1
-        , Just field <- liftedSoloField (idType b) -> do
-            boxed <- M $ \s -> Right (if stInType s then Nothing else Just (boxLocalSoloCase (stLocalDefs s) field expr), s)
-            maybe (trCase env scrut b resTy alts) (either failM (trExpr env)) boxed
+        | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
         | [Core.Alt (Core.DataAlt dc) [] _] <- alts
         , dc == unboxedUnitDataCon -> do
             selected <- M $ \s -> Right (if stInType s then Nothing else literalUnitCase (stLocalDefs s) expr, s)
@@ -8212,6 +8226,8 @@ trNonRecLet env b rhs source rest = do
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
+        | markedSoloWorker v -> trMarkedSoloCall env v args
+    (Core.Var v, args)
         | v == primOpId IntAddOp -> case args of
             [a, b]
                 | exprType expr `eqType` intPrimTy
@@ -8336,23 +8352,17 @@ bindsExistentialKind ty = case coreFullView ty of
         R.ExistsTy _ b _ -> varType b `eqType` R.TyVarTy k
         _ -> False
 
-{- Note [Local lifted singleton results]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Worker/wrapper can return a lifted field in a wired unboxed singleton.
-Case analysis demands the worker result. It does not demand that field.
+{- Note [Native lifted singleton results]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Keep the wired Solo# result and the original binding. A consuming case
+forces the producer and binds its lifted field lazily. The whole case
+binder must be dead. The worker's lifted function type is an ordinary
+value type, so the existing environment records one checked SlotVal.
 
-Translate a matched local worker with the wired boxed Solo in a local
-binding. Its one field is lazy and ordinary constructor cases demand
-the enclosing value. Preserve the worker's cases, recursion, arguments
-and field expression. Keep the case at the call site. Only the local
-binding uses the boxed result. Its type is not an interface encoding of
-the original unboxed worker type.
-
-Every worker return must construct the exact wired singleton or make
-a saturated tail self-call. The consumer must match the same constructor
-and use only the field. A worker with a marked call-by-value argument
-must already demand that argument in its first case. Check the marks
-at every call. Other marked argument layouts are outside this rule.
+A marked CBV call is accepted only at full saturation with matching
+arguments. Its exact local definition must begin by demanding the marked
+parameter. The same check applies to recursive calls. This preserves the
+entry demand without adding a CBV interface contract to arbitrary imports.
 -}
 
 -- | Recognize the wired unboxed singleton with one lifted field.
@@ -8362,104 +8372,70 @@ liftedSoloField t = do
     guard (tc == tupleTyCon Unboxed 1 && rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field))
     pure field
 
--- | Box a private local result at its immediate strict consumer.
-boxLocalSoloCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> R.Type -> Core.CoreExpr -> Either String Core.CoreExpr
-boxLocalSoloCase defs payloadTy (Core.Case scrut binder result [Core.Alt (Core.DataAlt dc) [field] arm]) = do
-    require "expected the wired constructor and a lifted result" (dc == tupleDataCon Unboxed 1 && isLiftedTypeKind (typeKind result))
-    require "the singleton case binders disagree with the lifted field" $
-        localValue binder && localValue field && binder /= field && idType field `eqType` payloadTy
-    require "the singleton case binder escapes or the alternative has the wrong type" $
-        not (occurs binder (Core.Type result) || occurs binder arm) && exprType arm `eqType` result
-    (worker, args) <- case Core.collectArgs scrut of
-        (Core.Var v, xs) -> Right (v, xs)
-        _ -> Left "singleton result: expected a direct worker application"
-    (owner, rhs, recursive) <- maybe (Left "singleton result: no actual local worker body") Right (Map.lookup (idName worker) defs)
-    require "worker occurrence does not match the local definition" (sameWorker worker owner)
-    require "expected an ordinary value worker" (Var.isNonCoVarId owner && not (isJoinId owner))
-    require "the worker escapes the singleton match" (not (occurs owner (Core.Type result) || occurs owner arm))
-    let sourceTy = idType binder
-        boxedTy = mkTyConApp (tupleTyCon Boxed 1) [payloadTy]
-        (params, body) = Core.collectBinders rhs
-        scope = owner : params
-    require "expected distinct ordinary value parameters" $
-        not (null params)
-            && all localValue params
-            && length scope == length (nub scope)
-            && owner /= binder
-            && owner /= field
-    require "worker entry does not retain its call-by-value demand" (retainsDemand owner params body)
-    boxedFun <- maybe (Left "singleton result: worker parameter or result type mismatch") Right (boxArrows sourceTy boxedTy params (idType owner))
-    require "expected a saturated worker call with matching arguments" (validArgs owner params args)
-    let worker' = mkSysLocal (fsLit (getOccString owner)) (getUnique owner) (Var.idMult owner) boxedFun
-        boxReturn (Core.Case s b r as)
-            | r `eqType` sourceTy
-            , not (occurs owner s || occurs owner (Core.Type (idType b)))
-            , exprType s `eqType` idType b =
-                Core.Case s b boxedTy <$> mapM boxArm as
-        boxReturn e = case Core.collectArgs e of
-            (Core.Var v, [Core.Type rep, Core.Type ty, value])
-                | v == dataConWorkId (tupleDataCon Unboxed 1)
-                , idType v `eqType` idType (dataConWorkId (tupleDataCon Unboxed 1))
-                , rep `eqType` liftedRepTy && ty `eqType` payloadTy
-                , not (Core.isTyCoArg value || occurs owner value)
-                , exprType value `eqType` payloadTy
-                , exprType e `eqType` sourceTy ->
-                    Just (Core.mkApps (Core.Var (dataConWorkId (tupleDataCon Boxed 1))) [Core.Type payloadTy, value])
-            (Core.Var v, xs)
-                | recursive && sameWorker v owner
-                , validArgs owner params xs ->
-                    Just (Core.mkApps (Core.Var worker') xs)
-            _ -> Nothing
-        boxArm (Core.Alt tag bs e) = do
-            guard (all (not . occurs owner . Core.Type . varType) bs)
-            Core.Alt tag bs <$> boxReturn e
-    body' <- maybe (Left "singleton result: unsupported worker return or recursive use") Right (boxReturn body)
-    require "worker right-hand side or scrutinee has the wrong native type" $
-        exprType rhs `eqType` idType owner && exprType scrut `eqType` sourceTy
-    let boxedRhs = Core.mkLams params body'
-        local = if recursive then Core.Rec [(worker', boxedRhs)] else Core.NonRec worker' boxedRhs
-        matched =
-            Core.Case
-                (Core.mkApps (Core.Var worker') args)
-                (setIdType binder boxedTy)
-                result
-                [Core.Alt (Core.DataAlt (tupleDataCon Boxed 1)) [field] arm]
-    require "boxed worker differs from its checked telescope" (exprType boxedRhs `eqType` boxedFun)
-    pure (Core.Let local matched)
-  where
-    require msg ok = unless ok (Left ("singleton result: " ++ msg))
-    localValue v = isLocalId v && Var.isNonCoVarId v && not (isJoinId v)
-    occurs v e = v `elemVarSet` exprSomeFreeVars (== v) e
-    sameWorker call definition =
-        call == definition
-            && idType call `eqType` idType definition
-            && idCbvMarks_maybe call == idCbvMarks_maybe definition
-    retainsDemand worker params body =
-        let marks = fromMaybe [] (idCbvMarks_maybe worker)
-         in length marks <= length params
-                && case [p | (mark, p) <- zip marks params, isMarkedCbv mark] of
-                    [] -> True
-                    [p] -> case body of
-                        Core.Case (Core.Var forced) _ _ (_ : _) -> forced == p && idType forced `eqType` idType p
-                        _ -> False
-                    _ -> False
-    validArgs worker params args =
-        length params == length args && and (zipWith fits params args)
-      where
-        fits param arg =
-            not (Core.isTyCoArg arg || occurs worker arg)
-                && exprType arg `eqType` idType param
+-- | The runtime kind of the wired singleton with a lifted component.
+liftedSoloKind :: R.Type
+liftedSoloKind = typeKind (mkTyConApp (tupleTyCon Unboxed 1) [liftedRepTy, intTy])
 
-    boxArrows source target [] ty
-        | ty `eqType` source = Just target
-    boxArrows source target (param : rest) fun@R.FunTy{R.ft_af = Var.FTF_T_T, R.ft_mult = mult, R.ft_arg = dom, R.ft_res = cod}
-        | isLiftedTypeKind (typeKind dom)
-        , dom `eqType` idType param
-        , mult `eqType` Var.idMult param = do
-            cod' <- boxArrows source target rest cod
-            pure fun{R.ft_res = cod'}
-    boxArrows _ _ _ _ = Nothing
-boxLocalSoloCase _ _ _ = Left "singleton result: expected one case alternative with one field"
+-- | Translate the exact one-field alternative and leave the producer in scope.
+trSoloCase :: [Bnd] -> R.Type -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trSoloCase env payload scrut binder result [Core.Alt (Core.DataAlt dc) [field] arm]
+    | dc == tupleDataCon Unboxed 1
+    , localValue binder && localValue field && binder /= field
+    , all ((== ModeP) . trTermMode . Var.varTermMode) [binder, field]
+    , let mult = Var.idMult field
+    , isOneTy mult || isManyTy mult
+    , Var.idMult binder `eqType` mult
+    , exprType scrut `eqType` idType binder
+    , idType field `eqType` payload
+    , exprType arm `eqType` result
+    , isLiftedTypeKind (typeKind result)
+    , not (binder `elemVarSet` exprsFreeVars [Core.Type result, Core.Type (idType field), arm]) = do
+        a <- trLiftedTy env payload
+        producer <- trExpr env scrut
+        alternative <- trExprAt (BVar field : env) result arm
+        pure (ECaseSolo producer (ELam ModeP (if isOneTy mult then TMultOne else TMultMany) a alternative))
+  where
+    localValue v = isLocalId v && Var.isNonCoVarId v && not (isJoinId v)
+trSoloCase _ _ _ _ _ _ =
+    failM "Solo# case requires one wired alternative with matching programmatic One or Many binders, a lifted field, and a dead whole binder"
+
+-- | Identify marked workers whose result uses the native singleton rule.
+markedSoloWorker :: Id -> Bool
+markedSoloWorker v = any isMarkedCbv (fromMaybe [] (idCbvMarks_maybe v)) && returnsSolo (idType v)
+  where
+    returnsSolo t = case coreFullView t of
+        R.FunTy _ _ _ _ r -> returnsSolo r
+        R.ForAllTy _ _ r -> returnsSolo r
+        R.DepFunTy _ _ r -> returnsSolo r
+        r -> isJust (liftedSoloField r)
+
+-- | Check the local definition whose entry demand accounts for its CBV marks.
+soloWorkerParams :: Id -> Core.CoreExpr -> Maybe [Var]
+soloWorkerParams v rhs = do
+    let marks = fromMaybe [] (idCbvMarks_maybe v)
+        (params, body) = Core.collectBinders rhs
+    guard (Var.isNonCoVarId v && not (isJoinId v) && exprType rhs `eqType` idType v)
+    guard (all (\p -> isLocalId p && Var.isNonCoVarId p && not (isJoinId p)) params)
+    guard (length marks <= length params)
+    case [p | (mark, p) <- zip marks params, isMarkedCbv mark] of
+        [p] | Core.Case (Core.Var forced) _ _ (_ : _) <- body
+            , forced == p && idType forced `eqType` idType p -> pure params
+        _ -> Nothing
+
+-- | Keep a marked call only when the exact local worker supplies its demand.
+trMarkedSoloCall :: [Bnd] -> Id -> [Core.CoreExpr] -> M Expr
+trMarkedSoloCall env worker args = do
+    definitions <- M (\s -> Right (stLocalDefs s, s))
+    case Map.lookup (idName worker) definitions of
+        Just (owner, rhs, _)
+            | worker == owner && idType worker `eqType` idType owner
+            , idCbvMarks_maybe worker == idCbvMarks_maybe owner
+            , Just params <- soloWorkerParams owner rhs
+            , length params == length args
+            , and (zipWith (\p a -> not (Core.isTyCoArg a) && exprType a `eqType` idType p) params args) -> do
+                f <- varRef env worker
+                applyCoreArgs env (idType worker) f args
+        _ -> failM "marked Solo# worker requires a saturated local call with checked entry demand"
 
 -- | Find the literal token, dead case binder and local nonrecursive worker.
 localUnitCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Maybe (Core.CoreExpr, [Core.CoreExpr], Core.CoreExpr)
@@ -8794,6 +8770,11 @@ equation slot, a value at a field slot).
 -}
 workerApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 workerApp env dc tyArgs args
+    | dc == tupleDataCon Unboxed 1 = case (tyArgs, args) of
+        ([rep, field], [payload])
+            | rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field)
+            , not (Core.isTyCoArg payload) && exprType payload `eqType` field -> ESolo <$> trExprAt env field payload
+        _ -> failM "Solo# constructor requires one lifted component with its exact type"
     | Just flag <- matchLiteral dc =
         if null tyArgs && null args then pure (EMatch flag) else failM ("applied Matchability constructor: " ++ pp dc)
     | dc == oneDataCon =
@@ -9985,7 +9966,12 @@ trCaseR env scrut b resTy alts = do
         Just (MkCoDecl _ cs) -> pure cs
         _ -> failM ("retained match without datatype declaration: " ++ pp tc)
     scrut' <- trExpr env scrut
-    r <- trTy env resTy
+    result <- trTy env resTy
+    -- The retained branch binders require a lifted result. Delay only the
+    -- selected arm and apply its thunk immediately after the match.
+    let (r, delayResult, finishCase) = case result of
+            TSolo field -> (soloResultThunkTy field, delaySoloResult, forceSoloResult)
+            _ -> (result, id, id)
     slotArgs <- mapM (slotArgIn env) declSlots
     ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
     eqs0 <- envEqs env
@@ -10028,7 +10014,7 @@ trCaseR env scrut b resTy alts = do
                                     Just apartCo ->
                                         let rShifted = iterate (shiftTy 0) r !! (k + 1)
                                          in pure (ECoLam t1' t2' (EAbsurd rShifted apartCo))
-                                    Nothing -> ECoLam t1' t2' <$> trExprAt (BVar co : env') resTy rhs
+                                    Nothing -> ECoLam t1' t2' . delayResult <$> trExprAt (BVar co : env') resTy rhs
                             _
                                 | length bs == length (dataConOrigArgTys dc)
                                 , not (any (\v -> isTyVar v || isCoVar v) bs) ->
@@ -10042,7 +10028,7 @@ trCaseR env scrut b resTy alts = do
                                             Just apartCo ->
                                                 let rShifted = iterate (shiftTy 0) r !! (k + 1)
                                                  in pure (ECoLam lhs target (EAbsurd rShifted apartCo))
-                                            Nothing -> ECoLam lhs target <$> trExprAt (BRefinement lhs target : env') resTy rhs
+                                            Nothing -> ECoLam lhs target . delayResult <$> trExprAt (BRefinement lhs target : env') resTy rhs
                             _ -> failM ("alternative of a retained match without a coercion: " ++ pp dc)
                         Nothing -> do
                             let valSubst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs
@@ -10061,13 +10047,13 @@ trCaseR env scrut b resTy alts = do
                                 Nothing -> case defaultRhss of
                                     [rhs] -> do
                                         body <- trExprAt (BRefinement lhs proTy : anon ++ env) resTy rhs
-                                        pure (wrapFields (ECoLam lhs proTy body))
+                                        pure (wrapFields (ECoLam lhs proTy (delayResult body)))
                                     _ -> do
                                         let eqs' = (shiftTy 0 lhs, shiftTy 0 proTy, CoVar (nat 0)) : shiftEqsN (k + 1) eqs0
                                         case findApartCo eqs' <|> findApartCallCo sig (BRefinement lhs proTy : anon ++ env) eqs' of
                                             Just co -> pure (wrapFields (ECoLam lhs proTy (EAbsurd rShifted co)))
                                             Nothing -> failM ("no alternative for " ++ pp dc)
-            pure (ECaseR q scrutRef scrut' (CoRefl scrutRef) r alts')
+            pure (finishCase (ECaseR q scrutRef scrut' (CoRefl scrutRef) r alts'))
 
 -- | Retained lambdas over the fields of an alternative of a retained match.
 retainedLams :: [Bnd] -> [Ty] -> [Var] -> ([Bnd] -> M Expr) -> M Expr

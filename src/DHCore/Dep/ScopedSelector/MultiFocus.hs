@@ -42,6 +42,9 @@ module DHCore.Dep.ScopedSelector.MultiFocus (
 import DHCore.Arith (LE (..), LTNat, leToLtSucc, ltLeTrans, ltSuccR, thickEq, thickLt)
 import DHCore.Dep.Context (NoCoer (..), typeOfD)
 import DHCore.Dep.EraseThm.Step (
+    CastOperand (..),
+    nominalOperand,
+    representationalOperand,
     RStep (..),
     RStepsTo,
     RTerm (..),
@@ -546,6 +549,7 @@ runtimeAtFrames _ Hole h = h
 runtimeAtFrames ps (CtxIntAddLeft w q b) h = RIntAdd w (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm b))
 runtimeAtFrames ps (CtxIntAddRight w a q) h = RIntAdd w (closeFrames ps (eraseTerm a)) (runtimeAtFrames ps q h)
 runtimeAtFrames ps (Fun q arg) h = RApp (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm arg))
+runtimeAtFrames ps (Solo q arg) h = RApp (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm arg))
 runtimeAtFrames ps (CtxTApp q _) h = RUnbox (runtimeAtFrames ps q h)
 runtimeAtFrames ps (CtxCoApp q _) h = RCoApp (runtimeAtFrames ps q h)
 runtimeAtFrames ps (CtxCoAppR q _) h = RCoApp (runtimeAtFrames ps q h)
@@ -601,6 +605,9 @@ closeEraseCtx ps (CtxIntAddRight w a q) h =
     case closeFramesIntAdd ps w (eraseTerm a) (eraseCtx q h) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
 closeEraseCtx ps (Fun q arg) h =
+    case closeFramesApp ps (eraseCtx q h) (eraseTerm arg) of
+        Refl -> case closeEraseCtx ps q h of Refl -> Refl
+closeEraseCtx ps (Solo q arg) h =
     case closeFramesApp ps (eraseCtx q h) (eraseTerm arg) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
 closeEraseCtx ps (CtxTApp q _) h =
@@ -719,6 +726,7 @@ runtimeStepFrames ps (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (
 runtimeStepFrames ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
     case closeFramesLit ps (LInt n) of Refl -> RSIntAddRight (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (Fun q _) (CRFun rq) st = RSAppL (runtimeStepFrames ps q rq st)
+runtimeStepFrames ps (Solo q _) (CRSolo rq) st = RSAppL (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStepFrames ps q rq st)
@@ -775,6 +783,7 @@ ctxValueFrames _ Hole CRHole v = v
 ctxValueFrames _ (CtxIntAddLeft _ _ _) (CRIntAddLeft _) v = case v of {}
 ctxValueFrames _ (CtxIntAddRight _ _ _) (CRIntAddRight _ _ _) v = case v of {}
 ctxValueFrames _ (Fun _ _) (CRFun _) v = case v of {}
+ctxValueFrames _ (Solo _ _) (CRSolo _) v = case v of {}
 ctxValueFrames _ (CtxTApp _ _) (CRTApp _) v = case v of {}
 ctxValueFrames _ (CtxCoApp _ _) (CRCoApp _) v = case v of {}
 ctxValueFrames _ (CtxCoAppR _ _) (CRCoAppR _) v = case v of {}
@@ -870,6 +879,9 @@ invertRuntimeStep ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
 invertRuntimeStep ps (Fun q _) (CRFun rq) st = case st of
     RSAppL st' -> invertRuntimeStep ps q rq st'
     RSBeta -> HoleValue (ctxValueFrames ps q rq RVLam)
+invertRuntimeStep ps (Solo q _) (CRSolo rq) st = case st of
+    RSAppL st' -> invertRuntimeStep ps q rq st'
+    RSBeta -> HoleValue (ctxValueFrames ps q rq RVLam)
 invertRuntimeStep ps (CtxTApp q _) (CRTApp rq) st = case st of
     RSUnboxCong st' -> invertRuntimeStep ps q rq st'
     RSUnbox -> HoleValue (ctxValueFrames ps q rq RVBox)
@@ -938,6 +950,7 @@ openContextAt _ _ _ Hole = Hole
 openContextAt c rW rO (CtxIntAddLeft w q b) = CtxIntAddLeft w (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW b))
 openContextAt c rW rO (CtxIntAddRight w a q) = CtxIntAddRight w (substE c rO (substE (Succ c) rW a)) (openContextAt c rW rO q)
 openContextAt c rW rO (Fun q arg) = Fun (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
+openContextAt c rW rO (Solo q arg) = Solo (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
 openContextAt c rW rO (CtxTApp q t) = CtxTApp (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW t))
 openContextAt c rW rO (CtxCoApp q co) = CtxCoApp (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
 openContextAt c rW rO (CtxCoAppR q rco) = CtxCoAppR (openContextAt c rW rO q) (substRCo c rO (substRCo (Succ c) rW rco))
@@ -1028,6 +1041,7 @@ openFocusAt _ _ _ Hole _ = Refl
 openFocusAt c rW rO (CtxIntAddLeft _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxIntAddRight _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Fun q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (Solo q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxTApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxCoApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxCoAppR q _) x = case openFocusAt c rW rO q x of Refl -> Refl
@@ -1149,6 +1163,7 @@ openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddRight _ a q) x op (CRIntAddRig
         OpenedExpr _ eqOpen -> case eq of
             Refl -> case eqOpen of
                 Refl -> CRIntAddRight n Refl (openCtxReadyAt sig c src dst rW rO rObs q x op rq db)
+openCtxReadyAt sig c src dst rW rO rObs (Solo q _) x op (CRSolo rq) (TyCaseSolo _ df _ _) = CRSolo (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyApp df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyAppR df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CtxTApp q _) x op (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
@@ -1157,10 +1172,10 @@ openCtxReadyAt sig c src dst rW rO rObs (CtxCoAppR q _) x op (CRCoAppR rq) (TyCo
 openCtxReadyAt sig c src dst rW rO rObs (CtxSizeOrdApp q _) x op (CRSizeOrdApp rq) (TySizeOrdApp df _) = CRSizeOrdApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CtxSizeSubApp q _) x op (CRSizeSubApp rq) (TySizeSubApp df _) = CRSizeSubApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CtxForce _ _ q) x op (CRForce rq) (TyForce df _ _) = CRForce (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) (TyCast df _ _) = CRCast (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) (TyCastPrim df _) = CRCast (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) (TyCastR df _ _) = CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
-openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) (TyCastRPrim df _) = CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (Cast q _) x op (CRCast rq) d = case nominalOperand d of
+    CastOperand df -> CRCast (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
+openCtxReadyAt sig c src dst rW rO rObs (CastR q _) x op (CRCastR rq) d = case representationalOperand d of
+    CastOperand df -> CRCastR (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (SubMult q _) x op (CRSubMult rq) (TySubMult df _) = CRSubMult (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CoerceSize q _) x op (CRCoerceSize rq) (TyCoerceSize df _) = CRCoerceSize (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Pack _ _ q) x op (CRPack rq) (TyPack _ _ df) = CRPack (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
@@ -1205,6 +1220,8 @@ sameSiblingsFrames ps ps' c rW rO (CtxIntAddLeft _ q _) r0 r1 h eq = case eq of
 sameSiblingsFrames ps ps' c rW rO (CtxIntAddRight _ _ q) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (Fun q _) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFrames ps ps' c rW rO (Solo q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (CtxTApp q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl

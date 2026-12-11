@@ -666,6 +666,7 @@ tySizePolarity x (TVar y) = case eqNat x y of
     False -> Irr
 tySizePolarity _ (TCon _) = Irr
 tySizePolarity _ (TPrim _) = Irr
+tySizePolarity x (TSolo a) = tySizePolarity x a
 tySizePolarity _ TMatchability = Irr
 tySizePolarity _ TMultiplicity = Irr
 tySizePolarity _ TMultOne = Irr

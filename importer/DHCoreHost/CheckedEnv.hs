@@ -462,6 +462,7 @@ localAssumptions ty mBody past
             TCon _ -> st
             TFam _ args -> goList goTy d args st
             TPrim _ -> st
+            TSolo field -> goTy d field st
             TApp f a -> goTy d a (goTy d f st)
             TCast u kco -> goKCo d kco (goTy d u st)
             TCApp f co -> goCo d co (goTy d f st)
@@ -583,6 +584,7 @@ localAssumptions ty mBody past
             RCoField _ _ xs kos es r1 -> goRCo d r1 (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
             RCoSizeArr c1 r1 -> goRCo d r1 (goCo d c1 st)
             RCoSizeArrCod r1 -> goRCo d r1 st
+            RCoSoloField r1 -> goRCo d r1 st
 
     goRArg !d arg st
         | IntMap.null (fst st) = st
@@ -688,6 +690,8 @@ localAssumptions ty mBody past
             EForce j ev x -> goExpr d x (goSizeOrdEv d ev (goTy d j st))
             ECoerceSize x ev -> goSizeSubEv d ev (goExpr d x st)
             ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
+            ESolo field -> goExpr d field st
+            ECaseSolo producer arm -> goExpr d arm (goExpr d producer st)
             EIntAdd _ a b -> goExpr d b (goExpr d a st)
             ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
             ECase q x r alts -> goList goExpr d alts (goTy d r (goExpr d x (goTy d q st)))

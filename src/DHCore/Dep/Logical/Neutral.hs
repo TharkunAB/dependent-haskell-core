@@ -199,6 +199,7 @@ neStuck (NeCast _ ne) SCastSizeMax = case ne of {}
 neStuck (NeCast _ ne) SCastSizeFin = case ne of {}
 neStuck (NeCast _ ne) SCastSizeInfty = case ne of {}
 neStuck (NeCast _ ne) SCastLit = case ne of {}
+neStuck (NeCast _ ne) SCastSolo = case ne of {}
 neStuck (NeCast _ ne) (SCastPack _) = case ne of {}
 neStuck (NeCast _ ne) (SCastSubMult _ _) = case ne of {}
 neStuck (NeCast _ ne) SCastDelay = case ne of {}

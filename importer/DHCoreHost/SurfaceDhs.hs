@@ -97,6 +97,8 @@ reservedUpper =
         , "FloatRep"
         , "DoubleRep"
         , "BoxedUnliftedRep"
+        , "Solo#"
+        , "LiftedSoloRep"
         ]
 
 reservedLower :: Set.Set String
@@ -442,6 +444,10 @@ inferExprTy env sc = \case
     ECase _ _ resTy _ -> Just resTy
     ECaseR _ _ _ _ resTy _ -> Just resTy
     ECaseMatch _ resTy _ _ -> Just resTy
+    ESolo field -> TSolo <$> inferExprTy env sc field
+    ECaseSolo _ arm -> case inferExprTy env sc arm of
+        Just (TArr _ _ _ _ cod) -> Just cod
+        _ -> Nothing
     EIntAdd _ _ _ -> Just (TPrim PInt)
     ECaseLit _ resTy _ _ _ -> Just resTy
     EUnpack _ _ _ resTy _ -> Just resTy
@@ -586,6 +592,7 @@ renderRep = \case
     FloatRep -> "FloatRep"
     DoubleRep -> "DoubleRep"
     BoxedUnliftedRep -> "BoxedUnliftedRep"
+    LiftedSoloRep -> "LiftedSoloRep"
     ZeroBitRep -> "ZeroBitRep"
 
 renderPrimTy :: PrimTy -> String
@@ -742,6 +749,7 @@ renderKindAtom env sc k = case k of
 
 renderTy :: RenderEnv -> Scope -> Ty -> Either String String
 renderTy env sc = \case
+    TSolo field -> ("Solo# " ++) <$> renderTyAtom env sc field
     TVar n -> lookupScope sc n
     TMatchability -> Right "Matchability"
     TMultiplicity -> Right "Multiplicity"
@@ -1340,6 +1348,7 @@ renderRCo env sc = \case
             )
     RCoSizeArr{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
     RCoSizeArrCod{} -> Left "sized representational coercions are not yet supported in .dhs surface syntax (Merge #25b)"
+    RCoSoloField r -> ("soloField " ++) <$> renderRCoAtom env sc r
 
 renderRCoAtom :: RenderEnv -> Scope -> RCo -> Either String String
 renderRCoAtom env sc = \case
@@ -1724,6 +1733,11 @@ renderExpr env sc = \case
         sM <- renderExpr env sc mArm
         sU <- renderExpr env sc uArm
         Right ("caseMatch " ++ sScrut ++ " returning " ++ sRes ++ " of { Matchable -> " ++ sM ++ "; Unmatchable -> " ++ sU ++ " }")
+    ESolo field -> ("@solo " ++) <$> renderExprAtom env sc field
+    ECaseSolo producer arm -> do
+        p <- renderExprAtom env sc producer
+        a <- renderExprAtom env sc arm
+        pure ("@caseSolo " ++ p ++ " " ++ a)
     EIntAdd width left right -> do
         sLeft <- renderExprAtom env sc left
         sRight <- renderExprAtom env sc right

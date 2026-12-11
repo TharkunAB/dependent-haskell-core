@@ -467,6 +467,8 @@ rcoUnique (RCFunInst v11 v12 d1 _) (RCFunInst v21 v22 d2 _) = case rcoUnique d1 
             Eq2 _ Refl -> Eq2 Refl Refl
 rcoUnique (RCDom d1) (RCDom d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCSoloField _ _ d1) (RCSoloField _ _ d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCCod d1) (RCCod d2) = case rcoUnique d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 rcoUnique (RCInst d1 _) (RCInst d2 _) = case rcoUnique d1 d2 of
@@ -615,6 +617,7 @@ valueNoStep (VCoerceSize eq _) SCoerceSizeTrans = case eq of {}
 valueNoStep (VCoerceSize eq _) SCoerceSizeCast = case eq of {}
 valueNoStep (VCoerceSize _ vv) (SCoerceSizeCong _ s) = valueNoStep vv s
 valueNoStep (VCon ready) (SConField s) = readyNoFieldStep literalNoReduction ready s
+valueNoStep VSolo s = case s of {}
 valueNoStep VLit s = case s of {}
 valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
 valueNoStep (VSubMult eq _) SSubMultRefl = case eq of {}
@@ -629,6 +632,7 @@ valueNoStep (VCastR CRVSizeUp) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVSizeMax) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVSizeFin) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVSizeInfty) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVSolo) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR CRVLit) (SCastRCong _ s) = case s of {}
 valueNoStep (VCastR (CRVPack vp)) (SCastRCong _ (SPackCong s)) = valueNoStep vp s
 valueNoStep (VCastR (CRVSubMult eq vv)) (SCastRCong _ s) = valueNoStep (VSubMult eq vv) s
@@ -852,10 +856,15 @@ stepUnique (SCastCong _ s) SCastSizeInfty = case s of {}
 stepUnique SCastSizeInfty (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastSizeInfty = case l of {}
 stepUnique SCastLit SCastLit = Refl
+stepUnique SCastSolo SCastSolo = Refl
 stepUnique SCastLit (SCastCong _ s) = case s of {}
+stepUnique SCastSolo (SCastCong _ s) = case s of {}
 stepUnique (SCastCong _ s) SCastLit = case s of {}
+stepUnique (SCastCong _ s) SCastSolo = case s of {}
 stepUnique SCastLit (SCastLam l) = case l of {}
+stepUnique SCastSolo (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastLit = case l of {}
+stepUnique (SCastLam l) SCastSolo = case l of {}
 stepUnique (SCastPack _) (SCastPack _) = Refl
 stepUnique (SCastPack vp) (SCastCong _ s) = valueNoStep (VPack vp) s
 stepUnique (SCastCong _ s) (SCastPack vp) = valueNoStep (VPack vp) s
@@ -939,6 +948,13 @@ stepUnique SCaseMatchCastU SCaseMatchCastU = Refl
 stepUnique SCaseMatchCastU (SCaseMatchScrut s) = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) SCaseMatchCastU = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) (SCaseMatchScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SCaseSoloScrut s) (SCaseSoloScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SCaseSoloScrut s) SCaseSolo = valueNoStep VSolo s
+stepUnique SCaseSolo (SCaseSoloScrut t) = valueNoStep VSolo t
+stepUnique SCaseSolo SCaseSolo = Refl
+stepUnique (SCaseSoloScrut s) (SCaseSoloCast _) = valueNoStep (VCastR CRVSolo) s
+stepUnique (SCaseSoloCast _) (SCaseSoloScrut t) = valueNoStep (VCastR CRVSolo) t
+stepUnique (SCaseSoloCast _) (SCaseSoloCast _) = Refl
 stepUnique (SIntAddLeft s) (SIntAddLeft t) = case fieldReductionUnique s t of Refl -> Refl
 stepUnique (SIntAddRight s) (SIntAddRight t) = case fieldReductionUnique s t of Refl -> Refl
 stepUnique (SIntAddLeft s) (SIntAddRight _) = literalNoReduction s
@@ -1056,6 +1072,7 @@ stepTarget sig g e st = case st of
     SCastSizeFin -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastSizeInfty -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastLit -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastSolo -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastSubMult _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastDelay -> case e of ECast v co -> Is (ECastR v (RCoSub co))
@@ -1155,6 +1172,12 @@ stepTarget sig g e st = case st of
         ECaseMatch _ _ _ u -> Is u
     SCaseMatchCastU -> case e of
         ECaseMatch _ _ _ u -> Is u
+    SCaseSoloScrut s -> case e of
+        ECaseSolo producer arm -> case stepTarget sig g producer s of
+            Is producer' -> Is (ECaseSolo producer' arm)
+    SCaseSolo -> case e of ECaseSolo (ESolo field) arm -> Is (EApp arm field)
+    SCaseSoloCast _ -> case e of
+        ECaseSolo (ECastR (ESolo field) rco) arm -> Is (EApp arm (ECastR field (RCoSoloField rco)))
     SIntAddLeft s -> case e of
         EIntAdd w a b -> case primitiveTarget sig g a s of Is a' -> Is (EIntAdd w a' b)
     SIntAddRight s -> case e of

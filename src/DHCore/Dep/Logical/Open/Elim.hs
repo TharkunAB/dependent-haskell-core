@@ -70,12 +70,14 @@ import DHCore.Dep.Ends (
     pushKosOrdR (..),
     pushXsOrdR (..),
  )
+import DHCore.Dep.EraseThm.Step (CastOperand (..), nominalOperand, representationalOperand)
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..), Whnf (..), forceNeVal (..), prependNeReach, prependWhnf)
 import DHCore.Dep.Logical.Open.Relation
 import DHCore.Dep.Logical.Open.Steps
 import DHCore.Dep.Logical.Skeleton (PosCode (..), SkelTy (..), skel0 (..))
 import DHCore.Dep.Logical.Wk (Wk (..), wkEAt (..))
 import DHCore.Dep.Preserve (preserveOpen)
+import DHCore.Dep.Preserve.Inversion (NominalCastTyping (..), RepCastTyping (..), nominalCastTyping, repCastTyping)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
 import DHCore.Dep.ScopedSelector.OpenReflect (OpenProgress (..), progressOpen)
 import DHCore.Dep.Sig
@@ -229,12 +231,8 @@ castConSlotsOk ::
     LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     ConSlotsOkO sig g slots xs kos es
-castConSlotsOk (TyCast (TyCon ld0 lcon0 _ ok0) _ _) ld lcon =
-    case lookupAlgUnique ld ld0 of
-        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
-            Refl -> ConSlotsOkO ok0
-castConSlotsOk (TyCastPrim (TyCon ld0 lcon0 _ ok0) _) ld lcon =
-    case lookupAlgUnique ld ld0 of
+castConSlotsOk dcast ld lcon = case nominalOperand dcast of
+    CastOperand (TyCon ld0 lcon0 _ ok0) -> case lookupAlgUnique ld ld0 of
         AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOkO ok0
 
@@ -244,12 +242,8 @@ castRConSlotsOk ::
     LookupAlg sig d ks cs ->
     Lookup cs j (MkCon slots) ->
     ConSlotsOkO sig g slots xs kos es
-castRConSlotsOk (TyCastR (TyCon ld0 lcon0 _ ok0) _ _) ld lcon =
-    case lookupAlgUnique ld ld0 of
-        AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
-            Refl -> ConSlotsOkO ok0
-castRConSlotsOk (TyCastRPrim (TyCon ld0 lcon0 _ ok0) _) ld lcon =
-    case lookupAlgUnique ld ld0 of
+castRConSlotsOk dcast ld lcon = case representationalOperand dcast of
+    CastOperand (TyCon ld0 lcon0 _ ok0) -> case lookupAlgUnique ld ld0 of
         AlgEq Refl Refl -> case lookupUnique lcon lcon0 of
             Refl -> ConSlotsOkO ok0
 
@@ -296,12 +290,8 @@ castPushFieldsNom sig g acc c xs kos (_ : es) (SPrimField _ : slots) (SlotsPrim 
     ReadyLazy lz _ -> case lz of {}
 castPushFieldsNom sig g acc c xs kos (e : es) (SField _ _ : slots) (SlotsField _ ok0) rdy (SlotsField dcast rest) (IFCons ip irest) = case rdy of
     ReadyErased er _ -> case er of {}
-    ReadyLazy _ rdy' -> case dcast of
-        TyCast de hco _ ->
-            IFCons
-                (castClosedPosNom sig g acc e (CoPiDom c) de hco dcast ip)
-                (castPushFieldsNom sig g acc (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es slots ok0 rdy' rest irest)
-        TyCastPrim de hco ->
+    ReadyLazy _ rdy' -> case nominalCastTyping dcast of
+        NominalCastTyping de hco ->
             IFCons
                 (castClosedPosNom sig g acc e (CoPiDom c) de hco dcast ip)
                 (castPushFieldsNom sig g acc (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es slots ok0 rdy' rest irest)
@@ -361,12 +351,8 @@ castPushFieldsRep sig g acc j rco xs0 k kos es kos0 es0 (SField _ _ : slots) (Sl
         SlotsField dcast rest -> case ifields of
             IFCons ip irest -> case rdy of
                 ReadyErased er _ -> case er of {}
-                ReadyLazy _ rdy' -> case dcast of
-                    TyCastR de hrco _ ->
-                        IFCons
-                            (castClosedPosRep sig g acc e (RCoField j k xs0 kos0 es0 rco) de hrco dcast ip)
-                            (castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es' kos0 es0 slots ok0 rdy' rest irest)
-                    TyCastRPrim de hrco ->
+                ReadyLazy _ rdy' -> case repCastTyping dcast of
+                    RepCastTyping de hrco ->
                         IFCons
                             (castClosedPosRep sig g acc e (RCoField j k xs0 kos0 es0 rco) de hrco dcast ip)
                             (castPushFieldsRep sig g acc j rco xs0 (Succ k) kos es' kos0 es0 slots ok0 rdy' rest irest)
@@ -845,9 +831,8 @@ elimPushedApp ::
     NonCastSteps sig g orig (ECastR (EApp lam (ECastR u (RCoSym (RCoFunDom r0)))) (RCoFunInst r0 u)) ->
     Red0O sig rt sB g orig
 elimPushedApp sig rt g sA sB lam u r0 dPushed fn ru stepsToPush =
-    case dPushed of
-        TyCastR dInner hrcoRes _ -> pushedAppInner sig rt g sA sB lam u r0 dInner hrcoRes dPushed fn ru stepsToPush
-        TyCastRPrim dInner hrcoRes -> pushedAppInner sig rt g sA sB lam u r0 dInner hrcoRes dPushed fn ru stepsToPush
+    case repCastTyping dPushed of
+        RepCastTyping dInner hrcoRes -> pushedAppInner sig rt g sA sB lam u r0 dInner hrcoRes dPushed fn ru stepsToPush
 
 -- | The shared part of 'elimPushedApp': cast the argument, apply, and cast the result.
 pushedAppInner ::
@@ -861,8 +846,8 @@ pushedAppInner ::
     Red0O sig rt sB g orig
 pushedAppInner sig rt g sA sB lam u r0 dInner hrcoRes dP fn ru steps =
     let castArg :: HasType sig g (ECastR u (RCoSym (RCoFunDom r0))) dom -> Red0O sig rt sA g (ECastR u (RCoSym (RCoFunDom r0)))
-        castArg duCast@(TyCastR du hrcoDom _) = applyCastRep (castClosedRed0 sig rt sA g) u (RCoSym (RCoFunDom r0)) du hrcoDom duCast ru
-        castArg duCast@(TyCastRPrim du hrcoDom) = applyCastRep (castClosedRed0 sig rt sA g) u (RCoSym (RCoFunDom r0)) du hrcoDom duCast ru
+        castArg duCast = case repCastTyping duCast of
+            RepCastTyping du hrcoDom -> applyCastRep (castClosedRed0 sig rt sA g) u (RCoSym (RCoFunDom r0)) du hrcoDom duCast ru
         ruCast = case dInner of
             TyApp _ duCast -> castArg duCast
             TyAppR _ duCast -> castArg duCast
@@ -899,15 +884,8 @@ elimRedBox sig rt g ws wid sB f t dtapp (RedBoxO _ bv fn) =
                         SPushRTAppK _ ->
                             let stepsToPush = ncsTrans stepsL (ncsSingle Refl stPush)
                                 dPushed = preserveNcs sig g ws (ETApp f t) (ECastR (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t)) dtapp stepsToPush
-                             in case dPushed of
-                                    TyCastR dInner hrcoRes _ ->
-                                        red0Expand
-                                            sig
-                                            rt
-                                            sB
-                                            stepsToPush
-                                            (applyCastRep (castClosedRed0 sig rt sB g) (ETApp (ETLam tm (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) (RCoInstK r0 t) dInner hrcoRes dPushed (fn wid (Is (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r0)))))) dInner))
-                                    TyCastRPrim dInner hrcoRes ->
+                             in case repCastTyping dPushed of
+                                    RepCastTyping dInner hrcoRes ->
                                         red0Expand
                                             sig
                                             rt
@@ -935,15 +913,8 @@ elimRedCoArr sig rt g ws wid sB f co dcoapp (RedCoArrO _ cv fn) =
         CAVCast (Is t1) (Is t2) (Is b) (Is r0) st ->
             let stepsToPush = ncsTrans (stepsCoAppL st) (ncsSingle Refl SPushRCoApp)
                 dPushed = preserveNcs sig g ws (ECoApp f co) (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co)) dcoapp stepsToPush
-             in case dPushed of
-                    TyCastR dInner hrcoRes _ ->
-                        red0Expand
-                            sig
-                            rt
-                            sB
-                            stepsToPush
-                            (applyCastRep (castClosedRed0 sig rt sB g) (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) (RCoCoInst r0 co) dInner hrcoRes dPushed (fn wid (Is (CoTrans (CoCoArrL r0) (CoTrans co (CoSym (CoCoArrR r0))))) dInner))
-                    TyCastRPrim dInner hrcoRes ->
+             in case repCastTyping dPushed of
+                    RepCastTyping dInner hrcoRes ->
                         red0Expand
                             sig
                             rt
@@ -971,15 +942,8 @@ elimRedCoArrR sig rt g ws wid sB f rco dcoapp (RedCoArrRO _ cv fn) =
         CARCast (Is t1) (Is t2) (Is b) (Is r0) st ->
             let stepsToPush = ncsTrans (stepsCoAppRL st) (ncsSingle Refl SPushRCoAppR)
                 dPushed = preserveNcs sig g ws (ECoAppR f rco) (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco)) dcoapp stepsToPush
-             in case dPushed of
-                    TyCastR dInner hrcoRes _ ->
-                        red0Expand
-                            sig
-                            rt
-                            sB
-                            stepsToPush
-                            (applyCastRep (castClosedRed0 sig rt sB g) (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) (RCoRCoInst r0 rco) dInner hrcoRes dPushed (fn wid (Is (RCoTrans (RCoRCoArrL r0) (RCoTrans rco (RCoSym (RCoRCoArrR r0))))) dInner))
-                    TyCastRPrim dInner hrcoRes ->
+             in case repCastTyping dPushed of
+                    RepCastTyping dInner hrcoRes ->
                         red0Expand
                             sig
                             rt

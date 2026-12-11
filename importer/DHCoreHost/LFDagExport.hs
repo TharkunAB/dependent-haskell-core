@@ -501,6 +501,7 @@ emitTy (THidden _) = failDag "unsupported Ty THidden in LF fragment"
 emitTy (TCApp _ _) = failDag "unsupported Ty TCApp in LF fragment"
 emitTy (TCast _ _) = failDag "unsupported Ty TCast in LF fragment"
 emitTy (TFam _ _) = failDag "unsupported Ty TFam in LF fragment"
+emitTy (TSolo _) = failDag "unsupported Ty TSolo in LF fragment"
 emitTy (TPrim _) = failDag "unsupported Ty TPrim in LF fragment"
 emitTy TSize = failDag "unsupported Ty TSize in LF fragment"
 emitTy TExtSize = failDag "unsupported Ty TExtSize in LF fragment"
@@ -4499,6 +4500,8 @@ exprContainsEFix = \case
     ECon _ _ _ _ _ _ es -> any exprContainsEFix es
     ECaseMatch e _ m u -> exprContainsEFix e || exprContainsEFix m || exprContainsEFix u
     EIntAdd _ a b -> exprContainsEFix a || exprContainsEFix b
+    ESolo field -> exprContainsEFix field
+    ECaseSolo p arm -> exprContainsEFix p || exprContainsEFix arm
     ECaseLit e _ _ arms def -> exprContainsEFix e || any exprContainsEFix arms || exprContainsEFix def
     ECase _ e _ alts -> exprContainsEFix e || any exprContainsEFix alts
     ECaseR _ _ e _ _ alts -> exprContainsEFix e || any exprContainsEFix alts

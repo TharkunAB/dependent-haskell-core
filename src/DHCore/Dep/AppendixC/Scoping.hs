@@ -308,6 +308,10 @@ eraseTermScoped sig g (EMultMul p q) (TyMultMul dp dq) =
 eraseTermScoped _ _ (ELit _) TyLit = SRLit
 eraseTermScoped sig g (ELam _ _ a body) (TyLam _ _ db _) = SRLam (eraseTermScoped sig (ETerm a : g) body db)
 eraseTermScoped sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SRLam (eraseTermScoped sig (ERet a : g) body db)
+eraseTermScoped sig g (ESolo e) (TySolo _ de) =
+    SRLam (SRApp (SRVar ltZeroSucc) (scopedRTermShift Zero (eraseTerm e) (eraseTermScoped sig g e de)))
+eraseTermScoped sig g (ECaseSolo e arm) (TyCaseSolo _ de da _) =
+    SRApp (eraseTermScoped sig g e de) (eraseTermScoped sig g arm da)
 eraseTermScoped sig g (EIntAdd _ f e) (TyIntAdd df de) = SRIntAdd (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (EApp f e) (TyApp df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (EApp f e) (TyAppR df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
@@ -356,6 +360,8 @@ eraseTermScoped sig g (EUnpackPack _ (TExists _ k b) _ payload body) (TyUnpackPa
         (scopedRTermSubst (Succ Zero) (Succ (lenCtx g)) RAbsurd (eraseTerm body) (LESucc LEZero) SRAbsurd (eraseTermScoped sig (ETerm b : EType k : g) body db))
 eraseTermScoped sig g (ECoApp f _) (TyCoApp df _) = SRCoApp (eraseTermScoped sig g f df)
 eraseTermScoped sig g (ECoAppR f _) (TyCoAppR df _) = SRCoApp (eraseTermScoped sig g f df)
+eraseTermScoped sig g (ECast e _) (TyCastSolo de _ _) = eraseTermScoped sig g e de
+eraseTermScoped sig g (ECastR e _) (TyCastRSolo de _ _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECast e _) (TyCastPrim de _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECast e _) (TyCast de _ _) = eraseTermScoped sig g e de
 eraseTermScoped sig g (ECastR e _) (TyCastRPrim de _) = eraseTermScoped sig g e de
@@ -611,6 +617,7 @@ runtimeScopedU ::
     RuntimeType sig g t ->
     ScopedU (lenCtx g) (eraseTy t)
 runtimeScopedU sig g t (LiftedResult hk) = kindTyScopedU sig g t hk
+runtimeScopedU sig g (TSolo a) (SoloResult ka) = kindTyScopedU sig g (TSolo a) (KSolo ka)
 runtimeScopedU _ _ (TPrim _) PrimitiveResult = SUNode SUsNil
 
 -- | Coercion-erased scoping of a 'WfEntry' in @g@.
@@ -669,6 +676,16 @@ kindTyScopedU _ _ (TVar _) (KVarO l) = SUVar (lookupEntryLtLen l)
 kindTyScopedU sig g (THidden p) (KHidden _ dp) = case lenRelCtx g of
     Refl -> SUOpen (tyExprScopedU sig (relCtx g) p dp) (SUVar (LESucc ltZeroSucc))
 kindTyScopedU sig g (TFam _ args) (KFamily _ ka) = SUFam (kargsScopedU sig g args ka)
+kindTyScopedU sig g (TSolo a) (KSolo ka) = SUNode (SUsCons (kindTyScopedU sig g a ka) SUsNil)
+kindTyScopedU sig g (TArr _ m mp a (TSolo b)) (KArrSolo km kmp ka kb) =
+    SUNode
+        ( SUsCons
+            SUVis
+            ( SUsCons
+                (SUNom (kindTyScopedU sig g m km))
+                (SUsCons (SUNom (kindTyScopedU sig g mp kmp)) (SUsCons (kindTyScopedU sig g a ka) (SUsCons (SUBind (scopedUShift Zero (eraseTy (TSolo b)) (kindTyScopedU sig g (TSolo b) (KSolo kb)))) SUsNil)))
+            )
+        )
 kindTyScopedU _ _ (TPrim _) KPrim = SUNode SUsNil
 kindTyScopedU sig g (TArr _ m mp a (TPrim _)) (KArrPrim km kmp ka) =
     SUNode
@@ -831,6 +848,10 @@ tyExprScopedU sig g (EMultMul p q) (TyMultMul dp dq) =
 tyExprScopedU _ _ (ELit _) TyLit = SULit
 tyExprScopedU sig g (ELam _ _ a body) (TyLam _ _ db _) = SULam (tyExprScopedU sig (ETerm a : g) body db)
 tyExprScopedU sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SULam (tyExprScopedU sig (ERet a : g) body db)
+tyExprScopedU sig g (ESolo e) (TySolo _ de) =
+    SULam (SUApp (SUVar ltZeroSucc) (scopedUShift Zero (eraseE e) (tyExprScopedU sig g e de)))
+tyExprScopedU sig g (ECaseSolo e arm) (TyCaseSolo _ de da _) =
+    SUApp (tyExprScopedU sig g e de) (tyExprScopedU sig g arm da)
 tyExprScopedU sig g (EIntAdd _ f e) (TyIntAdd df de) = SUIntAdd (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (EApp f e) (TyApp df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (EApp f e) (TyAppR df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
@@ -878,6 +899,8 @@ tyExprScopedU sig g (EUnpackPack _ (TExists _ k b) w payload body) (TyUnpackPack
         (tyExprScopedU sig g payload de)
 tyExprScopedU sig g (ECoApp f _) (TyCoApp df _) = SUApp (tyExprScopedU sig g f df) scopedUBullet
 tyExprScopedU sig g (ECoAppR f _) (TyCoAppR df _) = SUApp (tyExprScopedU sig g f df) scopedUBullet
+tyExprScopedU sig g (ECast e _) (TyCastSolo de _ _) = tyExprScopedU sig g e de
+tyExprScopedU sig g (ECastR e _) (TyCastRSolo de _ _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECast e _) (TyCastPrim de _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECast e _) (TyCast de _ _) = tyExprScopedU sig g e de
 tyExprScopedU sig g (ECastR e _) (TyCastRPrim de _) = tyExprScopedU sig g e de
@@ -1085,6 +1108,10 @@ tyTypeScopedU sig g (ECoAppR f co) wg (TyCoAppR df _) = case typeOfD sig g f df 
     Is (TCoArrR _ _ b) -> case tyTypeScopedU sig g f wg df of
         SUNode (SUsCons _ (SUsCons _ (SUsCons (SUBind sb) SUsNil))) -> case eraseInstRCo b co of
             Refl -> scopedUSubst Zero (lenCtx g) (eraseTy unitBody) (eraseTy b) LEZero scopedUBullet sb
+tyTypeScopedU sig g (ECast _ co) _ (TyCastSolo _ dc kf) = case coEnds sig g co dc of
+    Is2 _ t -> kindTyScopedU sig g t (KSolo kf)
+tyTypeScopedU sig g (ECastR _ co) _ (TyCastRSolo _ dc kf) = case rcoEnds sig g co dc of
+    Is2 _ t -> kindTyScopedU sig g t (KSolo kf)
 tyTypeScopedU _ _ (ECast _ _) _ (TyCastPrim _ _) = SUNode SUsNil
 tyTypeScopedU sig g (ECast _ co) _ (TyCast _ dco kt) = case coEnds sig g co dco of
     Is2 _ t2 -> kindTyScopedU sig g t2 kt
@@ -1095,6 +1122,10 @@ tyTypeScopedU sig g (ESubMult e sc) wg (TySubMult de dsc) =
     subMultTargetScopedU sig g sc dsc (tyTypeScopedU sig g e wg de)
 tyTypeScopedU sig g (ECon d _ ts _ _ _ _) _ (TyCon _ _ ka _) = scopedUApplyTyArgs (TCon d) ts (SUNode SUsNil) (kargsScopedU sig g ts ka)
 tyTypeScopedU sig g (ECaseMatch _ r _ _) _ (TyCaseMatch _ kr _ _) = runtimeScopedU sig g r kr
+tyTypeScopedU sig g (ESolo e) _ (TySolo ka de) = case typeOfD sig g e de of
+    Is a -> kindTyScopedU sig g (TSolo a) (KSolo ka)
+tyTypeScopedU sig g (ECaseSolo _ arm) _ (TyCaseSolo _ _ da kr) = case typeOfD sig g arm da of
+    Is (TArr _ _ _ _ r) -> kindTyScopedU sig g r kr
 tyTypeScopedU _ _ (EIntAdd _ _ _) _ TyIntAdd{} = SUNode SUsNil
 tyTypeScopedU sig g (ECaseLit _ r _ _ _) _ (TyCaseLit _ kr _ _ _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (ECase _ _ r _) _ (TyCase _ _ _ _ kr _) = runtimeScopedU sig g r kr

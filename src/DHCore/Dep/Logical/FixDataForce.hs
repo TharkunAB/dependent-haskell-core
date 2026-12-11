@@ -166,6 +166,7 @@ forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVBare ncs ready) = 
                                                             (readyKpushEs slots c xs kos es ok rdy)
                                                             (nominalFields slots c xs kos es ok)
                 TyCastPrim _ _ -> Closed.tConAppAbsurd d args Refl
+                TyCastSolo _ _ _ -> Closed.tConAppAbsurd d args Refl
     CSRep rco ->
         let stepsToCast = liftCastRNonCast rco ncs
             dc = preserveSteps sig g ws (ECastR e rco) (ECastR (ECon d j ts ord xs kos es) rco) de stepsToCast
@@ -198,6 +199,7 @@ forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVBare ncs ready) = 
                                                     (readyPushEsOrdR ord j rco xs Zero kos es kos es rdy)
                                                     (representationalFields slots j rco xs Zero kos es kos es ok)
                 TyCastRPrim _ _ -> Closed.tConAppAbsurd d args Refl
+                TyCastRSolo _ _ _ -> Closed.tConAppAbsurd d args Refl
 forceDataCon sig g d args ws nc cs e j ts ord xs kos es de (CVNom e0 co cv ncs) = case cs of
     CSNone ->
         let st = ncsToSteps ncs

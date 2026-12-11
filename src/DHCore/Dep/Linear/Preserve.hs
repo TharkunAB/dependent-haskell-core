@@ -2371,6 +2371,7 @@ usageStep sig e st d = case st of
         UCast de -> case sameLenR (usageOkLen de) of Is delta -> UsageStepResult delta (UCastR de) (subCtxRefl delta)
     SCastMultMul -> case d of
         UCast de -> case sameLenR (usageOkLen de) of Is delta -> UsageStepResult delta (UCastR de) (subCtxRefl delta)
+    SCastSolo -> case d of UCast de -> case de of {}
     SCastLit -> case d of
         UCast de -> case sameLenR (usageOkLen de) of Is delta -> UsageStepResult delta (UCastR de) (subCtxRefl delta)
     SCastPack _ -> case d of
@@ -2485,6 +2486,9 @@ usageStep sig e st d = case st of
                     Refl -> case addCtxZeroL (supCtxLen (usageOkLen dm) (usageOkLen du)) of
                         Refl -> case sameLenR (usageOkLen du) of
                             Is deltaU -> UsageStepResult deltaU du (subCtxSupR lmu)
+    SCaseSoloScrut _ -> case d of {}
+    SCaseSolo -> case d of {}
+    SCaseSoloCast _ -> case d of {}
     SIntAddLeft _ -> case d of {}
     SIntAddRight _ -> case d of {}
     SIntAddValues -> case d of {}

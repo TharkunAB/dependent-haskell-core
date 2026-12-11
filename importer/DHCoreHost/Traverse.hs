@@ -210,6 +210,7 @@ traverseDeclsTy f (TCon d) = TCon <$> f d
 traverseDeclsTy f (TFam fam args) = TFam <$> f fam <*> traverse (traverseDeclsTy f) args
 traverseDeclsTy f (THidden e) = THidden <$> traverseDeclsExpr f e
 traverseDeclsTy _ (TPrim p) = pure (TPrim p)
+traverseDeclsTy f (TSolo field) = TSolo <$> traverseDeclsTy f field
 traverseDeclsTy f (TApp fun a) = TApp <$> traverseDeclsTy f fun <*> traverseDeclsTy f a
 traverseDeclsTy f (TCast u kco) = TCast <$> traverseDeclsTy f u <*> traverseDeclsKCo f kco
 traverseDeclsTy f (TCApp fun co) = TCApp <$> traverseDeclsTy f fun <*> traverseDeclsCo f co
@@ -351,6 +352,7 @@ traverseDeclsRCo f (RCoField j k xs kos es r) =
         <*> traverseDeclsRCo f r
 traverseDeclsRCo f (RCoSizeArr c r) = RCoSizeArr <$> traverseDeclsCo f c <*> traverseDeclsRCo f r
 traverseDeclsRCo f (RCoSizeArrCod r) = RCoSizeArrCod <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoSoloField r) = RCoSoloField <$> traverseDeclsRCo f r
 
 -- | Traverse all declaration indices inside a representational argument.
 traverseDeclsRArg :: (Applicative f) => (Nat -> f Nat) -> RArg -> f RArg
@@ -485,6 +487,9 @@ traverseDeclsExpr f (ECaseMatch s r m u) =
     ECaseMatch <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverseDeclsExpr f m <*> traverseDeclsExpr f u
 traverseDeclsExpr f (ECaseR q i s c r alts) =
     ECaseR <$> traverseDeclsTy f q <*> traverseDeclsTy f i <*> traverseDeclsExpr f s <*> traverseDeclsCo f c <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
+traverseDeclsExpr f (ESolo field) = ESolo <$> traverseDeclsExpr f field
+traverseDeclsExpr f (ECaseSolo producer arm) =
+    ECaseSolo <$> traverseDeclsExpr f producer <*> traverseDeclsExpr f arm
 traverseDeclsExpr f (EIntAdd w a b) =
     EIntAdd w <$> traverseDeclsExpr f a <*> traverseDeclsExpr f b
 traverseDeclsExpr f (ECaseLit s r keys arms def) =
@@ -611,6 +616,7 @@ traverseVarsTy f c (THidden p) = THidden <$> traverseVarsExpr f c p
 traverseVarsTy f c (TFam fam args) = TFam fam <$> traverse (traverseVarsTy f c) args
 traverseVarsTy _ _ (TCon d) = pure (TCon d)
 traverseVarsTy _ _ (TPrim p) = pure (TPrim p)
+traverseVarsTy f c (TSolo field) = TSolo <$> traverseVarsTy f c field
 traverseVarsTy f c (TApp fun a) = TApp <$> traverseVarsTy f c fun <*> traverseVarsTy f c a
 traverseVarsTy f c (TCast t kco) = TCast <$> traverseVarsTy f c t <*> traverseVarsKCo f c kco
 traverseVarsTy f c (TCApp fun co) = TCApp <$> traverseVarsTy f c fun <*> traverseVarsCo f c co
@@ -762,6 +768,7 @@ traverseVarsRCo f c (RCoField j n xs kos es r) =
         <*> traverseVarsRCo f c r
 traverseVarsRCo f c (RCoSizeArr co r) = RCoSizeArr <$> traverseVarsCo f c co <*> traverseVarsRCo f c r
 traverseVarsRCo f c (RCoSizeArrCod r) = RCoSizeArrCod <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoSoloField r) = RCoSoloField <$> traverseVarsRCo f c r
 
 -- | Traverse de Bruijn variables inside a representational argument with the current binder depth.
 traverseVarsRArg :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> RArg -> f RArg
@@ -909,6 +916,9 @@ traverseVarsExpr f c (ECon d i ts ord xs kos es) =
         <*> traverse (traverseVarsExpr f c) es
 traverseVarsExpr f c (ECaseMatch e r m u) =
     ECaseMatch <$> traverseVarsExpr f c e <*> traverseVarsTy f c r <*> traverseVarsExpr f c m <*> traverseVarsExpr f c u
+traverseVarsExpr f c (ESolo field) = ESolo <$> traverseVarsExpr f c field
+traverseVarsExpr f c (ECaseSolo producer arm) =
+    ECaseSolo <$> traverseVarsExpr f c producer <*> traverseVarsExpr f c arm
 traverseVarsExpr f c (EIntAdd w a b) =
     EIntAdd w <$> traverseVarsExpr f c a <*> traverseVarsExpr f c b
 traverseVarsExpr f c (ECaseLit e r keys alts def) =

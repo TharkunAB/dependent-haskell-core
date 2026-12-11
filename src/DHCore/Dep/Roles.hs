@@ -327,6 +327,7 @@ bumpApp rt d (TSizeSub a b) _ rs = MkBumpSpine Nothing (bumpTy rt d b RNom (bump
 bumpApp rt d (TDelayed _ i f) _ rs = MkBumpSpine Nothing (bumpTy rt d f RNom (bumpTy rt d i RNom rs))
 bumpApp rt d (TSizeArr p b) req rs = MkBumpSpine Nothing (bumpTy rt d b req (bumpTy rt d p RNom rs))
 bumpApp rt d (TCApp f _) req rs = MkBumpSpine Nothing (bumpTy rt d f req rs)
+bumpApp rt d (TSolo a) req rs = MkBumpSpine Nothing (bumpTy rt d a req rs)
 bumpApp _ _ (TPrim _) _ rs = MkBumpSpine Nothing rs
 bumpApp rt _ (TCon dc) _ rs = MkBumpSpine (Just (rolesOf rt dc)) rs
 bumpApp rt d (TApp f a) req rs = bumpAppStep rt d a req (bumpApp rt d f req rs)
@@ -360,6 +361,8 @@ bumpExpr _ _ ESizeInfty rs = rs
 bumpExpr _ d (EVar x) rs = bumpVar d x RNom rs
 bumpExpr rt d (ELam _ _ _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ELamR _ vis _ _ b) rs = bumpExpr rt (Succ d) b rs
+bumpExpr rt d (ESolo e) rs = bumpExpr rt d e rs
+bumpExpr rt d (ECaseSolo e arm) rs = bumpExpr rt d arm (bumpExpr rt d e rs)
 bumpExpr rt d (EIntAdd _ f a) rs = bumpExpr rt d a (bumpExpr rt d f rs)
 bumpExpr rt d (EApp f a) rs = bumpExpr rt d a (bumpExpr rt d f rs)
 bumpExpr rt d (ETLam _ _ b) rs = bumpExpr rt (Succ d) b rs
@@ -691,6 +694,7 @@ bumpTyActMono rt d (TDelayed _ i f) _ rs =
 bumpTyActMono rt d (TSizeArr p b) req rs =
     rolesLeTrans (bumpTyMono rt d p RNom rs) (bumpTyMono rt d b req (bumpTy rt d p RNom rs))
 bumpTyActMono rt d (TCApp f _) req rs = bumpTyMono rt d f req rs
+bumpTyActMono rt d (TSolo a) req rs = bumpTyMono rt d a req rs
 bumpTyActMono _ _ (TPrim _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TCon _) _ rs = rolesLeRefl rs
 bumpTyActMono rt d (TApp f a) req rs =
@@ -730,6 +734,9 @@ bumpExprMono _ _ ESizeInfty rs = rolesLeRefl rs
 bumpExprMono _ d (EVar x) rs = bumpVarMono d x RNom rs
 bumpExprMono rt d (ELam _ _ _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (ELamR _ vis _ _ b) rs = bumpExprMono rt (Succ d) b rs
+bumpExprMono rt d (ESolo e) rs = bumpExprMono rt d e rs
+bumpExprMono rt d (ECaseSolo e arm) rs =
+    rolesLeTrans (bumpExprMono rt d e rs) (bumpExprMono rt d arm (bumpExpr rt d e rs))
 bumpExprMono rt d (EIntAdd _ f a) rs =
     rolesLeTrans (bumpExprMono rt d f rs) (bumpExprMono rt d a (bumpExpr rt d f rs))
 bumpExprMono rt d (EApp f a) rs =
@@ -1093,6 +1100,8 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
                 rs1 = bumpTy rt d t1 req rs
                 le2 = bumpTyLe rt d t2 req rs1 rtle le1 greq r2
              in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 req rs1) rtle le2 greq rb
+    RTSolo ra -> case t of
+        TSolo a -> bumpTyLe rt d a req rs rtle le greq ra
     RTPrim -> case t of
         TPrim _ -> le
     RTCon -> case t of
@@ -1173,6 +1182,9 @@ bumpExprLe _ _ ESizeInfty _ _ le RESizeInfty = le
 bumpExprLe _ d (EVar x) rs _ le (REVar l g) = bumpVarLe d x RNom rs le l g
 bumpExprLe rt d (ELam _ _ _ b) rs rtle le (RELam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
 bumpExprLe rt d (ELamR _ vis _ _ b) rs rtle le (RELamR rb) = bumpExprLe rt (Succ d) b rs rtle le rb
+bumpExprLe rt d (ESolo e) rs rtle le (RESolo re) = bumpExprLe rt d e rs rtle le re
+bumpExprLe rt d (ECaseSolo e arm) rs rtle le (RECaseSolo re ra) =
+    bumpExprLe rt d arm (bumpExpr rt d e rs) rtle (bumpExprLe rt d e rs rtle le re) ra
 bumpExprLe rt d (EIntAdd _ f a) rs rtle le (REIntAdd rf ra) =
     bumpExprLe rt d a (bumpExpr rt d f rs) rtle (bumpExprLe rt d f rs rtle le rf) ra
 bumpExprLe rt d (EApp f a) rs rtle le (REApp rf ra) =
@@ -1524,6 +1536,20 @@ bumpAppOk _ d (TVar x) req rs _ cl hk le = case hk of
         ExRoleGe lr g -> BARPlain (RTVar lr g)
     KVarO l -> case lookupBumpVar d x req rs cl l le of
         ExRoleGe lr g -> BARPlain (RTVar lr g)
+bumpAppOk rt d (TArr _ m mp a (TSolo b)) req rs sh cl (KArrSolo km kmp ha hb) le =
+    let rs1 = bumpTy rt d a req rs
+        rs2 = bumpTy rt d (TSolo b) req rs1
+        rs3 = bumpTy rt d m RNom rs2
+        le3 = rolesLeTrans (bumpTyMono rt d mp RNom rs3) le
+        le2 = rolesLeTrans (bumpTyMono rt d m RNom rs2) le3
+        le1 = rolesLeTrans (bumpTyMono rt d (TSolo b) req rs1) le2
+     in BARPlain
+            ( RTArr
+                (bumpTyOk rt d m RNom rs2 sh cl km le3)
+                (bumpTyOk rt d mp RNom rs3 sh cl kmp le)
+                (bumpTyOk rt d a req rs sh cl ha le1)
+                (bumpTyOk rt d (TSolo b) req rs1 sh cl (KSolo hb) le2)
+            )
 bumpAppOk rt d (TArr _ m mp a (TPrim p)) req rs sh cl (KArrPrim km kmp ha) le =
     let rs1 = bumpTy rt d a req rs
         rs2 = bumpTy rt d (TPrim p) req rs1
@@ -1638,6 +1664,8 @@ bumpAppOk rt d (TSizeArr p b) req rs sh cl (KSizeArr hp hb) le =
     let rs1 = bumpTy rt d p RNom rs
         le1 = rolesLeTrans (bumpTyMono rt d b req rs1) le
      in BARPlain (RTSizeArr (bumpTyOk rt d p RNom rs sh cl hp le1) (bumpTyOk rt d b req rs1 sh cl hb le))
+bumpAppOk rt d (TSolo a) req rs sh cl (KSolo ka) le =
+    BARPlain (RTSolo (bumpTyOk rt d a req rs sh cl ka le))
 bumpAppOk _ _ (TPrim _) _ _ _ _ KPrim _ = BARPlain RTPrim
 bumpAppOk rt _ (TCon dc) _ _ sh _ (KCon ld) _ = case shapeLookupAny sh ld of
     ShapeLookup lr _ -> case rolesOfLookup rt lr of
@@ -1737,6 +1765,12 @@ bumpExprOk rt d (ELam _ _ _ b) rs sh cl (TyLam _ _ hb _) le =
     RELam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (ELamR _ vis _ _ b) rs sh cl (TyLamR _ _ _ hb) le =
     RELamR (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
+bumpExprOk rt d (ESolo e) rs sh cl (TySolo _ de) le =
+    RESolo (bumpExprOk rt d e rs sh cl de le)
+bumpExprOk rt d (ECaseSolo e arm) rs sh cl (TyCaseSolo _ de da _) le =
+    let rs1 = bumpExpr rt d e rs
+        le1 = rolesLeTrans (bumpExprMono rt d arm rs1) le
+     in RECaseSolo (bumpExprOk rt d e rs sh cl de le1) (bumpExprOk rt d arm rs1 sh cl da le)
 bumpExprOk rt d (EIntAdd _ a b) rs sh cl (TyIntAdd da db) le =
     let rs1 = bumpExpr rt d a rs
         le1 = rolesLeTrans (bumpExprMono rt d b rs1) le
@@ -1769,6 +1803,10 @@ bumpExprOk rt d (ECoApp f _) rs sh cl (TyCoApp hf _) le =
     RECoApp (bumpExprOk rt d f rs sh cl hf le)
 bumpExprOk rt d (ECoAppR f _) rs sh cl (TyCoAppR hf _) le =
     RECoAppR (bumpExprOk rt d f rs sh cl hf le)
+bumpExprOk rt d (ECast e _) rs sh cl (TyCastSolo he _ _) le =
+    RECast (bumpExprOk rt d e rs sh cl he le)
+bumpExprOk rt d (ECastR e _) rs sh cl (TyCastRSolo he _ _) le =
+    RECastR (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECast e _) rs sh cl (TyCastPrim he _) le =
     RECast (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECast e _) rs sh cl (TyCast he _ _) le =

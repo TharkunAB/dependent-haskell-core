@@ -1606,6 +1606,7 @@ countFreeVars = goE
         TFam _ args -> sum (map (goT c) args)
         THidden e -> goE c e
         TPrim _ -> 0
+        TSolo field -> goT c field
         TApp f a -> goT c f + goT c a
         TCast u _ -> goT c u
         TCApp f _ -> goT c f
@@ -1661,6 +1662,8 @@ countFreeVars = goE
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u
         ECaseR mp i s _ r alts -> goT c mp + goT c i + goE c s + goT c r + sum (map (goE c) alts)
         EIntAdd _ a b -> goE c a + goE c b
+        ESolo field -> goE c field
+        ECaseSolo p arm -> goE c p + goE c arm
         ECaseLit s r _ arms def -> goE c s + goT c r + sum (map (goE (c + 1)) arms) + goE (c + 1) def
         ELet mp a x b -> goT c mp + goT c a + goE c x + goE (c + 1) b
         EFix a x -> goT c a + goE (c + 1) x

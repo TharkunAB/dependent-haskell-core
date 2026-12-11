@@ -52,6 +52,7 @@ rxWfKind r (WfKCoFun k1 k2 wk2 trk) = WfKCoFun (rxKind r k1) (rxKind r k2) (rxWf
 rxRuntime :: Relax g g' -> RuntimeType sig g t -> RuntimeType sig g' t
 rxRuntime r (LiftedResult ka) = LiftedResult (rxKind r ka)
 rxRuntime _ PrimitiveResult = PrimitiveResult
+rxRuntime r (SoloResult ka) = SoloResult (rxKind r ka)
 
 -- | An entry well-formedness proof transfers across partial context relaxation.
 rxWfEntry :: Relax g g' -> WfEntry sig g en -> WfEntry sig g' en

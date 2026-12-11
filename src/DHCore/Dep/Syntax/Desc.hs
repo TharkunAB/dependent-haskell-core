@@ -198,6 +198,7 @@ data SynTag
     | STCon Nat
     | STFam Nat
     | STPrim PrimTy
+    | STSolo
     | STApp
     | STCast
     | STCApp
@@ -290,6 +291,7 @@ data SynTag
     | SRCoCon Nat
     | SRCoApp
     | SRCoDom
+    | SRCoSoloField
     | SRCoCod
     | SRCoInst
     | SRCoInstK
@@ -361,6 +363,8 @@ data SynTag
     | SELam TermMode
     | SELamR TermMode RetVis
     | SEIntAdd IntWidth
+    | SESolo
+    | SECaseSolo
     | SEApp
     | SETLam TermMode
     | SETApp
@@ -467,6 +471,7 @@ eqSynTag (STPrim x0) (STPrim y0) =
     case eqPrimTy x0 y0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
+eqSynTag STSolo STSolo = Just Refl
 eqSynTag STApp STApp = Just Refl
 eqSynTag STCast STCast = Just Refl
 eqSynTag STCApp STCApp = Just Refl
@@ -675,6 +680,7 @@ eqSynTag (SRCoCon x0) (SRCoCon y0) =
         Nothing -> Nothing
 eqSynTag SRCoApp SRCoApp = Just Refl
 eqSynTag SRCoDom SRCoDom = Just Refl
+eqSynTag SRCoSoloField SRCoSoloField = Just Refl
 eqSynTag SRCoCod SRCoCod = Just Refl
 eqSynTag SRCoInst SRCoInst = Just Refl
 eqSynTag SRCoInstK SRCoInstK = Just Refl
@@ -804,6 +810,8 @@ eqSynTag (SELamR m0 x0) (SELamR n0 y0) =
 eqSynTag (SEIntAdd w) (SEIntAdd v) = case eqIntWidth w v of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqSynTag SESolo SESolo = Just Refl
+eqSynTag SECaseSolo SECaseSolo = Just Refl
 eqSynTag SEApp SEApp = Just Refl
 eqSynTag (SETLam m0) (SETLam n0) =
     case eqTermMode m0 n0 of
@@ -880,6 +888,7 @@ toDescTy TSize = DCon STSize []
 toDescTy TExtSize = DCon STExtSize []
 toDescTy TSize0 = DCon STSize0 []
 toDescTy (TSizeUp a0) = DCon STSizeUp [AOne (toDescTy a0)]
+toDescTy (TSolo a0) = DCon STSolo [AOne (toDescTy a0)]
 toDescTy (TSizeMax a0 a1) = DCon STSizeMax [AOne (toDescTy a0), AOne (toDescTy a1)]
 toDescTy (TSizeFin a0) = DCon STSizeFin [AOne (toDescTy a0)]
 toDescTy TSizeInfty = DCon STSizeInfty []
@@ -1001,6 +1010,7 @@ toDescRCo (RCoPiD tm a0 a1 a2 a3 a4) = DCon (SRCoPiD tm a0 a1) [AOne (toDescCo a
 toDescRCo (RCoCon a0 a1) = DCon (SRCoCon a0) [AMany (toDescRArgs a1)]
 toDescRCo (RCoApp a0 a1) = DCon SRCoApp [AOne (toDescRCo a0), AOne (toDescCo a1)]
 toDescRCo (RCoDom a0) = DCon SRCoDom [AOne (toDescRCo a0)]
+toDescRCo (RCoSoloField a0) = DCon SRCoSoloField [AOne (toDescRCo a0)]
 toDescRCo (RCoCod a0) = DCon SRCoCod [AOne (toDescRCo a0)]
 toDescRCo (RCoInst a0 a1) = DCon SRCoInst [AOne (toDescRCo a0), AOne (toDescTy a1)]
 toDescRCo (RCoInstK a0 a1) = DCon SRCoInstK [AOne (toDescRCo a0), AOne (toDescTy a1)]
@@ -1091,6 +1101,8 @@ toDescE ESizeInfty = DCon SESizeInfty []
 toDescE (ELam tm a0 a1 a2) = DCon (SELam tm) [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescE a2))]
 toDescE (ELamR tm a0 a1 a2 a3) = DCon (SELamR tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescE a3))]
 toDescE (EIntAdd w a b) = DCon (SEIntAdd w) [AOne (toDescE a), AOne (toDescE b)]
+toDescE (ESolo e) = DCon SESolo [AOne (toDescE e)]
+toDescE (ECaseSolo e arm) = DCon SECaseSolo [AOne (toDescE e), AOne (toDescE arm)]
 toDescE (EApp a0 a1) = DCon SEApp [AOne (toDescE a0), AOne (toDescE a1)]
 toDescE (ETLam tm a0 a1) = DCon (SETLam tm) [AOne (toDescK a0), AUnder (AOne (toDescE a1))]
 toDescE (ETApp a0 a1) = DCon SETApp [AOne (toDescE a0), AOne (toDescTy a1)]
@@ -1205,6 +1217,7 @@ fromDescTy (DCon STSize []) = TSize
 fromDescTy (DCon STExtSize []) = TExtSize
 fromDescTy (DCon STSize0 []) = TSize0
 fromDescTy (DCon STSizeUp [AOne a0]) = TSizeUp (fromDescTy a0)
+fromDescTy (DCon STSolo [AOne a0]) = TSolo (fromDescTy a0)
 fromDescTy (DCon STSizeMax [AOne a0, AOne a1]) = TSizeMax (fromDescTy a0) (fromDescTy a1)
 fromDescTy (DCon STSizeFin [AOne a0]) = TSizeFin (fromDescTy a0)
 fromDescTy (DCon STSizeInfty []) = TSizeInfty
@@ -1329,6 +1342,7 @@ fromDescRCo (DCon (SRCoPiD tm a0 a1) [AOne a2, AOne a3, AUnder (AOne a4)]) = RCo
 fromDescRCo (DCon (SRCoCon a0) [AMany a1]) = RCoCon a0 (fromDescRArgs a1)
 fromDescRCo (DCon SRCoApp [AOne a0, AOne a1]) = RCoApp (fromDescRCo a0) (fromDescCo a1)
 fromDescRCo (DCon SRCoDom [AOne a0]) = RCoDom (fromDescRCo a0)
+fromDescRCo (DCon SRCoSoloField [AOne a0]) = RCoSoloField (fromDescRCo a0)
 fromDescRCo (DCon SRCoCod [AOne a0]) = RCoCod (fromDescRCo a0)
 fromDescRCo (DCon SRCoInst [AOne a0, AOne a1]) = RCoInst (fromDescRCo a0) (fromDescTy a1)
 fromDescRCo (DCon SRCoInstK [AOne a0, AOne a1]) = RCoInstK (fromDescRCo a0) (fromDescTy a1)
@@ -1424,6 +1438,8 @@ fromDescE (DCon SESizeInfty []) = ESizeInfty
 fromDescE (DCon (SELam tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = ELam tm (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
 fromDescE (DCon (SELamR tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = ELamR tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescE a3)
 fromDescE (DCon (SEIntAdd w) [AOne a, AOne b]) = EIntAdd w (fromDescE a) (fromDescE b)
+fromDescE (DCon SESolo [AOne e]) = ESolo (fromDescE e)
+fromDescE (DCon SECaseSolo [AOne e, AOne arm]) = ECaseSolo (fromDescE e) (fromDescE arm)
 fromDescE (DCon SEApp [AOne a0, AOne a1]) = EApp (fromDescE a0) (fromDescE a1)
 fromDescE (DCon (SETLam tm) [AOne a0, AUnder (AOne a1)]) = ETLam tm (fromDescK a0) (fromDescE a1)
 fromDescE (DCon SETApp [AOne a0, AOne a1]) = ETApp (fromDescE a0) (fromDescTy a1)
@@ -1507,6 +1523,7 @@ fromToTy TSize = Refl
 fromToTy TExtSize = Refl
 fromToTy TSize0 = Refl
 fromToTy (TSizeUp a0) = case fromToTy a0 of Refl -> Refl
+fromToTy (TSolo a0) = case fromToTy a0 of Refl -> Refl
 fromToTy (TSizeMax a0 a1) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToTy (TSizeFin a0) = case fromToTy a0 of Refl -> Refl
 fromToTy TSizeInfty = Refl
@@ -1646,6 +1663,7 @@ fromToRCo (RCoPiD _ _ _ a2 a3 a4) = case fromToCo a2 of Refl -> case fromToCo a3
 fromToRCo (RCoCon _ a1) = case fromToRArgs a1 of Refl -> Refl
 fromToRCo (RCoApp a0 a1) = case fromToRCo a0 of Refl -> case fromToCo a1 of Refl -> Refl
 fromToRCo (RCoDom a0) = case fromToRCo a0 of Refl -> Refl
+fromToRCo (RCoSoloField a0) = case fromToRCo a0 of Refl -> Refl
 fromToRCo (RCoCod a0) = case fromToRCo a0 of Refl -> Refl
 fromToRCo (RCoInst a0 a1) = case fromToRCo a0 of Refl -> case fromToTy a1 of Refl -> Refl
 fromToRCo (RCoInstK a0 a1) = case fromToRCo a0 of Refl -> case fromToTy a1 of Refl -> Refl
@@ -1771,6 +1789,8 @@ fromToE ESizeInfty = Refl
 fromToE (ELam _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (ELamR _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToE a3 of Refl -> Refl
 fromToE (EIntAdd _ a b) = case fromToE a of Refl -> case fromToE b of Refl -> Refl
+fromToE (ESolo e) = case fromToE e of Refl -> Refl
+fromToE (ECaseSolo e arm) = case fromToE e of Refl -> case fromToE arm of Refl -> Refl
 fromToE (EApp a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
 fromToE (ETLam _ a0 a1) = case fromToK a0 of Refl -> case fromToE a1 of Refl -> Refl
 fromToE (ETApp a0 a1) = case fromToE a0 of Refl -> case fromToTy a1 of Refl -> Refl

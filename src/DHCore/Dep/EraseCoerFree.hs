@@ -359,6 +359,19 @@ coerNoVarKind _ _ ca (KVarO l) = NVVar (lookupEntryIdx l) (coerNeqLookup ca l NC
 coerNoVarKind sig c ca (KHidden _ dp) =
     NVOpen (coerNoVarTy sig c (relCoerAt ca) dp) (NVVar (Is (Succ Zero)) (NeqGt (LESucc ltZeroSucc)))
 coerNoVarKind sig c ca (KFamily _ kargs) = NVFam (coerNoVarKArgs sig c ca kargs)
+coerNoVarKind sig c ca (KSolo ka) = NVNode (NVCons (coerNoVarKind sig c ca ka) NVNil)
+coerNoVarKind sig c ca (KArrSolo km kmp ka kb) =
+    NVNode
+        ( NVCons
+            NVVisibility
+            ( NVCons
+                (NVNom (coerNoVarKind sig c ca km))
+                ( NVCons
+                    (NVNom (coerNoVarKind sig c ca kmp))
+                    (NVCons (coerNoVarKind sig c ca ka) (NVCons (NVBind (noVarShift Zero c LEZero (NVNode (NVCons (coerNoVarKind sig c ca kb) NVNil)))) NVNil))
+                )
+            )
+        )
 coerNoVarKind _ _ _ KPrim = NVNode NVNil
 coerNoVarKind sig c ca (KArrPrim km kmp ka) =
     NVNode
@@ -470,6 +483,9 @@ coerNoVarTy _ _ _ TySizeInfty = NVNode NVNil
 coerNoVarTy _ _ _ TyLit = NVLit
 coerNoVarTy sig c ca (TyLam _ _ de _) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy sig c ca (TyLamR _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
+coerNoVarTy sig c ca (TySolo _ de) =
+    NVLam (NVApp (NVVar (Is Zero) (NeqGt ltZeroSucc)) (noVarShift Zero c LEZero (coerNoVarTy sig c ca de)))
+coerNoVarTy sig c ca (TyCaseSolo _ d da _) = NVApp (coerNoVarTy sig c ca d) (coerNoVarTy sig c ca da)
 coerNoVarTy sig c ca (TyIntAdd df de) = NVIntAdd (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyApp df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyAppR df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
@@ -520,6 +536,8 @@ coerNoVarTy sig c ca (TyUnpackPack _ _ (TyPack _ kw de) dbody) =
      in NVApp (NVLam (noVarSubst (Succ Zero) (Succ c) (LESucc LEZero) (noVarShift Zero c LEZero nw) nbody)) ne
 coerNoVarTy sig c ca (TyCoApp df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
 coerNoVarTy sig c ca (TyCoAppR df _) = NVApp (coerNoVarTy sig c ca df) (noVarBullet c)
+coerNoVarTy sig c ca (TyCastSolo de _ _) = coerNoVarTy sig c ca de
+coerNoVarTy sig c ca (TyCastRSolo de _ _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCastPrim de _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCast de _ _) = coerNoVarTy sig c ca de
 coerNoVarTy sig c ca (TyCastRPrim de _) = coerNoVarTy sig c ca de

@@ -66,6 +66,7 @@ lambdaResult ::
     HasKind sig g (TArr tm (TTm (EMatch Unmatchable)) mp a (lowerTy b)) KType
 lambdaResult sig g _ _ a b kpi ka fresh kb = case lowerFreshTerm sig g a b ka fresh kb of
     LiftedResult kr -> KArr (KTm TyMatch Refl) kpi ka kr
+    SoloResult kr -> KArrSolo (KTm TyMatch Refl) kpi ka kr
     PrimitiveResult -> KArrPrim (KTm TyMatch Refl) kpi ka
 
 -- | Construct the kind of a retained lambda after its visibility normalization.
@@ -115,6 +116,7 @@ schemaResult sig g k b w kb kw =
 -- | Extract the runtime result of ordinary application.
 appResult :: RuntimeType sig g (TArr tm m mp a b) -> RuntimeType sig g b
 appResult (LiftedResult (KArr _ _ _ kb)) = LiftedResult kb
+appResult (LiftedResult (KArrSolo _ _ _ kb)) = SoloResult kb
 appResult (LiftedResult (KArrPrim _ _ _)) = PrimitiveResult
 
 -- | Instantiate a retained function body by its checked argument.
@@ -150,8 +152,10 @@ subMultRuntime ::
     RuntimeType sig g t2
 subMultRuntime _ _ _ r1 SMRefl = r1
 subMultRuntime _ _ _ _ (SMOne km kw ka (LiftedResult kb)) = LiftedResult (KArr km kw ka kb)
+subMultRuntime _ _ _ _ (SMOne km kw ka (SoloResult kb)) = LiftedResult (KArrSolo km kw ka kb)
 subMultRuntime _ _ _ _ (SMOne km kw ka PrimitiveResult) = LiftedResult (KArrPrim km kw ka)
 subMultRuntime _ _ _ _ (SMArr km kpi _ ka2 _ (LiftedResult kb2) _ _) = LiftedResult (KArr km kpi ka2 kb2)
+subMultRuntime _ _ _ _ (SMArr km kpi _ ka2 _ (SoloResult kb2) _ _) = LiftedResult (KArrSolo km kpi ka2 kb2)
 subMultRuntime _ _ _ _ (SMArr km kpi _ ka2 _ PrimitiveResult _ _) = LiftedResult (KArrPrim km kpi ka2)
 subMultRuntime _ _ _ _ (SMAll km wk _ kb2 _) = LiftedResult (KAll km wk kb2)
 subMultRuntime _ _ _ _ (SMPi _ c2 kpi ka _ kb2 _) = LiftedResult (KPi c2 kpi ka kb2)

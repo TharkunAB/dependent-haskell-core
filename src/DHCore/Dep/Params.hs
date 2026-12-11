@@ -215,6 +215,7 @@ shiftUnreflect c (TMultMul p q) = case shiftUnreflect c p of
 shiftUnreflect _ TSize = Refl
 shiftUnreflect _ TExtSize = Refl
 shiftUnreflect _ TSize0 = Refl
+shiftUnreflect _ (TSolo _) = Refl
 shiftUnreflect c (TSizeUp i) = case shiftUnreflect c i of
     Refl -> Refl
 shiftUnreflect c (TSizeMax i j) = case shiftUnreflect c i of
@@ -288,6 +289,7 @@ substUnreflect c k0 e0 (TMultMul p q) ur = case substUnreflect c k0 e0 p ur of
 substUnreflect _ _ _ TSize _ = Refl
 substUnreflect _ _ _ TExtSize _ = Refl
 substUnreflect _ _ _ TSize0 _ = Refl
+substUnreflect _ _ _ (TSolo _) _ = Refl
 substUnreflect c k0 e0 (TSizeUp i) ur = case substUnreflect c k0 e0 i ur of
     Refl -> Refl
 substUnreflect c k0 e0 (TSizeMax i j) ur = case substUnreflect c k0 e0 i ur of
@@ -1011,6 +1013,7 @@ substParamsUnreflectD d ts (TMultMul p q) = case substParamsUnreflectD d ts p of
 substParamsUnreflectD _ _ TSize = Refl
 substParamsUnreflectD _ _ TExtSize = Refl
 substParamsUnreflectD _ _ TSize0 = Refl
+substParamsUnreflectD _ _ (TSolo _) = Refl
 substParamsUnreflectD d ts (TSizeUp i) = case substParamsUnreflectD d ts i of
     Refl -> Refl
 substParamsUnreflectD d ts (TSizeMax i j) = case substParamsUnreflectD d ts i of

@@ -10,6 +10,8 @@ the target spine.
 -}
 module DHCore.Dep.Eval (
     Progress (..),
+    SoloSelection (..),
+    selectSoloValue,
     VisiblePackage (..),
     observePackage (..),
     progress (..),
@@ -69,6 +71,8 @@ import DHCore.Dep.Complete (
     rClosedSizeArrLtNotLe,
     rClosedSizeArrLtNotSub,
     rClosedSizeArrLtSortEq,
+    rOpenDataNotRigid,
+    rOpenRigidDisjoint,
     tConSpineAccCast,
  )
 import DHCore.Dep.Context
@@ -129,6 +133,7 @@ progressWith _ _ _ _ (ESizeMax _ _) (TySizeMax _ _) = Done VSizeMax
 progressWith _ _ _ _ (ESizeFin _) (TySizeFin _) = Done VSizeFin
 progressWith _ _ _ _ ESizeInfty TySizeInfty = Done VSizeInfty
 progressWith _ _ _ _ (ELam _ _ _ _) _ = Done VLam
+progressWith _ _ _ _ (ESolo _) TySolo{} = Done VSolo
 progressWith _ _ _ _ (ELit _) TyLit = Done VLit
 progressWith _ _ _ _ (ELamR _ _ _ _ _) _ = Done VLamR
 progressWith _ _ _ _ (ETLam _ _ _) _ = Done VTLam
@@ -215,6 +220,12 @@ progressWith sig ws rt lr (ECast e co) (TyCastPrim de dco) = case castView e of
         Done v -> castStep sig rt ws lr e co v de dco PrimitiveResult
     IsNomCast v c1 -> Next (ECast v (CoTrans c1 co)) SCastTrans
     IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
+progressWith sig ws rt lr (ECast e co) (TyCastSolo de dco kf) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECast e' co) (SCastCong eq s)
+        Done v -> castStep sig rt ws lr e co v de dco (SoloResult kf)
+    IsNomCast v c1 -> Next (ECast v (CoTrans c1 co)) SCastTrans
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
 progressWith sig ws rt lr (ECastR e rco) (TyCastR de drco kt) = case castView e of
     NotCast eq -> case progressWith sig ws rt lr e de of
         Next e' s -> Next (ECastR e' rco) (SCastRCong eq s)
@@ -225,6 +236,12 @@ progressWith sig ws rt lr (ECastR e rco) (TyCastRPrim de drco) = case castView e
     NotCast eq -> case progressWith sig ws rt lr e de of
         Next e' s -> Next (ECastR e' rco) (SCastRCong eq s)
         Done v -> castRStep sig rt ws lr e rco v de drco PrimitiveResult
+    IsNomCast v c1 -> Next (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 rco)) SCastRTrans
+progressWith sig ws rt lr (ECastR e rco) (TyCastRSolo de drco kf) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECastR e' rco) (SCastRCong eq s)
+        Done v -> castRStep sig rt ws lr e rco v de drco (SoloResult kf)
     IsNomCast v c1 -> Next (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
     IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressWith sig ws rt lr (ESubMult e sc) (TySubMult de _) = case sc of
@@ -242,6 +259,11 @@ progressWith sig ws rt lr (ESubMult e sc) (TySubMult de _) = case sc of
     SMCoPi _ _ _ _ _ -> case progressWith sig ws rt lr e de of
         Next e' s -> Next (ESubMult e' sc) (SSubMultCong Refl s)
         Done v -> Done (VSubMult Refl v)
+progressWith sig ws rt lr (ECaseSolo producer arm) (TyCaseSolo _ d _ _) =
+    case progressWith sig ws rt lr producer d of
+        Next producer' st -> Next (ECaseSolo producer' arm) (SCaseSoloScrut st)
+        Done v -> case selectSoloValue sig rt [] ws lr NCNil producer arm v d of
+            SoloSelection selected step -> Next selected step
 progressWith sig ws rt lr (EIntAdd w a b) (TyIntAdd da db) =
     case progressWith sig ws rt lr a da of
         Next a' s -> Next (EIntAdd w a' b) (SIntAddLeft (FieldReduces s))
@@ -323,6 +345,7 @@ matchStep _ _ _ _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
 matchStep _ _ _ _ _ _ _ VLit d = case d of {}
+matchStep _ _ _ _ _ _ _ VSolo d = case d of {}
 matchStep _ _ _ _ _ _ _ VLam d = case d of {}
 matchStep sig _ _ _ (ELamR tm vis mp a body) _ _ VLamR d = case retainedLambdaHead sig tm vis mp a body d of {}
 matchStep _ _ _ _ _ _ _ VTLam d = case d of {}
@@ -334,6 +357,7 @@ matchStep _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMTrans _ _ -> case eq of {}
 matchStep _ _ _ _ (ECon d _ ts _ _ _ _) _ _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 matchStep sig rt ws lr (ECastR v rco) m u (VCastR crv) (TyCastR dv d _) = case crv of
+    CRVSolo -> case dv of TySolo{} -> rClosedRigidDisjoint sig rt rco ws lr d RNHSolo RNHMatch Refl
     CRVLit -> case dv of TyLit -> rClosedPrimNotHead sig rt rco ws lr d NPMatchability
     CRVMatch -> case v of
         EMatch Matchable -> Next m SCaseMatchCastM
@@ -400,6 +424,7 @@ primitiveObservation ::
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (e :: Expr) -> Value sig [] e -> HasType sig [] e (TPrim p) -> Observation ELit (PrimFieldReduction sig []) e
+primitiveObservation _ _ _ _ _ VSolo d = case d of {}
 primitiveObservation _ _ _ _ (ELit l) VLit TyLit = Observed (Is l)
 primitiveObservation _ _ _ _ _ VMatch d = case d of {}
 primitiveObservation _ _ _ _ _ VMultOne d = case d of {}
@@ -456,6 +481,7 @@ primitiveObservation sig rt ws lr (ECastR v rco) (VCastR crv) (TyCastRPrim dv d)
             SMArr{} -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym d) NPArr
             SMAll{} -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym d) NPAll
             SMPi{} -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym d) NPPi
+    CRVSolo -> case dv of TySolo{} -> rClosedRigidDisjoint sig rt rco ws lr d RNHSolo RNHPrim Refl
     CRVLit -> case v of
         ELit l -> case dv of
             TyLit -> case rClosedPrimEq sig rt rco ws lr d of
@@ -477,6 +503,99 @@ primitiveObservation sig rt ws lr (ECastR v rco) (VCastR crv) (TyCastRPrim dv d)
     CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> rClosedDataNotPrim sig rt rco tc ts ws lr l d
+
+-- | The step after observing a singleton producer.
+data SoloSelection (sig :: Sig) (g :: List Entry) (producer :: Expr) (arm :: Expr) where
+    SoloSelection :: foreach (e' :: Expr) -> Step sig g (ECaseSolo producer arm) e' -> SoloSelection sig g producer arm
+
+-- | Select the one lifted field after the singleton producer reaches a value.
+selectSoloValue ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    foreach (producer :: Expr) (arm :: Expr) ->
+    Value sig g producer ->
+    HasType sig g producer (TSolo a) ->
+    SoloSelection sig g producer arm
+selectSoloValue _ _ _ _ _ _ (ESolo field) arm VSolo TySolo{} = SoloSelection (EApp arm field) SCaseSolo
+selectSoloValue _ _ _ _ _ _ _ _ VLit d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VMatch d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VMultOne d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VMultMany d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VMultMul d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSize0 d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeUp d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeMax d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeFin d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeInfty d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeOrdLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VSizeSubLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VDelay d = case d of {}
+selectSoloValue _ _ g _ _ nc _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
+    SSubVarEv l -> noSizeSubLookup g nc l
+    SSubRefl _ -> case eq of {}
+    SSubTrans _ _ -> case eq of {}
+    SSubCast{} -> case eq of {}
+selectSoloValue _ _ _ _ _ _ _ _ VLam d = case d of {}
+selectSoloValue sig _ g _ _ _ (ELamR tm vis mp a body) _ VLamR d = case retainedLambdaHeadIn sig g tm vis mp a body d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VTLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VCoLam d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ VCoLamR d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ (VPack _) d = case d of {}
+selectSoloValue _ _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
+    SMRefl -> case eq of {}
+    SMTrans _ _ -> case eq of {}
+selectSoloValue _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+selectSoloValue _ _ _ _ _ _ _ _ (VCastR _) (TyCastR _ _ kt) = case kt of {}
+selectSoloValue sig rt g ws lr nc (ECastR v rco) arm (VCastR crv) (TyCastRSolo dv d _) = case crv of
+    CRVMatch -> case dv of TyMatch -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMatch RNHSolo Refl
+    CRVMultOne -> case dv of TyMultOne -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
+    CRVMultMany -> case dv of TyMultMany -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
+    CRVMultMul -> case dv of TyMultMul{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHMult RNHSolo Refl
+    CRVSize0 -> case dv of TySize0 -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
+    CRVSizeUp -> case dv of TySizeUp{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
+    CRVSizeMax -> case dv of TySizeMax{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSize RNHSolo Refl
+    CRVSizeFin -> case dv of TySizeFin{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSolo Refl
+    CRVSizeInfty -> case dv of TySizeInfty -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExtSize RNHSolo Refl
+    CRVDelay -> case dv of TyDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
+    CRVCoerceSize eq _ -> case dv of
+        TyCoerceSize _ dsc -> case dsc of
+            SSubVarEv l -> noSizeSubLookup g nc l
+            SSubRefl _ -> case eq of {}
+            SSubTrans _ _ -> case eq of {}
+            SSubCast{} -> case eq of {}
+            SSubFun{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+            SSubDelay{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHDelayed RNHSolo Refl
+    CRVSubMult eq _ -> case dv of
+        TySubMult _ dsc -> case dsc of
+            SMRefl -> case eq of {}
+            SMTrans _ _ -> case eq of {}
+            SMOne{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+            SMArr{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+            SMAll{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSolo Refl
+            SMPi{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSolo Refl
+    CRVSolo -> case v of
+        ESolo field -> case dv of
+            TySolo{} -> SoloSelection (EApp arm (ECastR field (RCoSoloField rco))) (SCaseSoloCast d)
+    CRVLit -> case dv of TyLit -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPrim RNHSolo Refl
+    CRVLam LVLam -> case dv of TyLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+    CRVLam LVLamR -> case v of
+        ELamR tm vis mp a body -> case retainedLambdaHeadIn sig g tm vis mp a body dv of
+            OrdinaryArrow -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHArr RNHSolo Refl
+            RetainedArrow -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHPi RNHSolo Refl
+    CRVLam LVTLam -> case dv of TyTLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHAll RNHSolo Refl
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArr RNHSolo Refl
+    CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHCoArrR RNHSolo Refl
+    CRVLam LVSizeOrdLam -> case dv of TySizeOrdLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSolo Refl
+    CRVLam LVSizeSubLam -> case dv of TySizeSubLam{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHSizeArr RNHSolo Refl
+    CRVPack _ -> case dv of TyPack{} -> rOpenRigidDisjoint sig rt g rco ws lr nc d RNHExists RNHSolo Refl
+    CRVNew _ _ _ _ -> case v of
+        ECon tc _ ts _ _ _ _ -> case dv of
+            TyCon l _ _ _ -> rOpenDataNotRigid sig rt g rco tc ts ws lr nc l d RNHSolo
+    CRVCast _ _ _ -> case v of
+        ECon tc _ ts _ _ _ _ -> case dv of
+            TyCon l _ _ _ -> rOpenDataNotRigid sig rt g rco tc ts ws lr nc l d RNHSolo
 
 -- | Evaluate the first strict primitive field before the constructor is observed.
 strictFieldProgress ::
@@ -520,7 +639,14 @@ retainedLambdaHead ::
     foreach (sig :: Sig) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (body :: Expr) ->
     HasType sig [] (ELamR tm vis mp a body) t ->
     FunctionHead t
-retainedLambdaHead sig tm vis mp a body (TyLamR _ _ _ db) = case typeOfD sig [ERet a] body db of
+retainedLambdaHead sig = retainedLambdaHeadIn sig []
+
+-- | Recover the normalized function head in an arbitrary context.
+retainedLambdaHeadIn ::
+    foreach (sig :: Sig) (g :: List Entry) (tm :: TermMode) (vis :: RetVis) (mp :: Ty) (a :: Ty) (body :: Expr) ->
+    HasType sig g (ELamR tm vis mp a body) t ->
+    FunctionHead t
+retainedLambdaHeadIn sig g tm vis mp a body (TyLamR _ _ _ db) = case typeOfD sig (ERet a : g) body db of
     Is b -> case retFunction tm vis mp a b of
         OrdinaryFun -> OrdinaryArrow
         RetainedFun -> RetainedArrow
@@ -561,6 +687,7 @@ appStep _ _ _ _ (ECoerceSize v sc) e target (VCoerceSize eq vv) (TyCoerceSize _ 
     SSubFun{} -> case sc of SubFun _ _ _ s1 s2 -> Next (ECoerceSize (EApp v (ECoerceSize e s1)) s2) (SCoerceSizeAppFun vv)
     SSubDelay{} -> case target of {}
 appStep _ _ _ _ _ _ target VLit TyLit = case target of {}
+appStep _ _ _ _ _ _ target VSolo TySolo{} = case target of {}
 appStep _ _ _ _ (ESubMult v sc) e target (VSubMult eq vv) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -572,6 +699,7 @@ appStep _ _ _ _ (ECon d _ ts _ _ _ _) _ target (VCon _) TyCon{} = case target of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
     RetainedArrow -> absurdConSpine (tConSpineConApp d ts)
 appStep _ _ _ _ _ _ target (VCastR _) TyCastRPrim{} = case target of {}
+appStep _ _ _ _ _ _ target (VCastR _) TyCastRSolo{} = case target of {}
 appStep sig rt ws lr (ECastR v rco) e target (VCastR crv) (TyCastR dv drco _) =
     appCastRStep sig rt ws lr v rco e target crv dv drco
 
@@ -659,6 +787,9 @@ appCastRStep sig rt ws lr _ rco _ target CRVMultMany TyMultMany drco = case targ
 appCastRStep sig rt ws lr _ rco _ target CRVMultMul TyMultMul{} drco = case target of
     OrdinaryArrow -> rClosedMultNotHead sig rt rco ws lr drco NMuArr
     RetainedArrow -> rClosedMultNotHead sig rt rco ws lr drco NMuPi
+appCastRStep sig rt ws lr _ rco _ target CRVSolo TySolo{} drco = case target of
+    OrdinaryArrow -> rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHArr Refl
+    RetainedArrow -> rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHPi Refl
 appCastRStep sig rt ws lr _ rco _ target CRVLit TyLit drco = case target of
     OrdinaryArrow -> rClosedPrimNotHead sig rt rco ws lr drco NPArr
     RetainedArrow -> rClosedPrimNotHead sig rt rco ws lr drco NPPi
@@ -707,6 +838,7 @@ tappStep _ _ _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
 tappStep _ _ _ _ _ _ VLit d = case d of {}
+tappStep _ _ _ _ _ _ VSolo d = case d of {}
 tappStep _ _ _ _ (ESubMult v sc) t (VSubMult eq vv) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -791,6 +923,7 @@ tappCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead s
 tappCastRStep sig rt ws lr _ rco _ CRVMultOne TyMultOne drco = rClosedMultNotHead sig rt rco ws lr drco NMuAll
 tappCastRStep sig rt ws lr _ rco _ CRVMultMany TyMultMany drco = rClosedMultNotHead sig rt rco ws lr drco NMuAll
 tappCastRStep sig rt ws lr _ rco _ CRVMultMul TyMultMul{} drco = rClosedMultNotHead sig rt rco ws lr drco NMuAll
+tappCastRStep sig rt ws lr _ rco _ CRVSolo TySolo{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHAll Refl
 tappCastRStep sig rt ws lr _ rco _ CRVLit TyLit drco = rClosedPrimNotHead sig rt rco ws lr drco NPAll
 tappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotAll sig rt rco ws lr drco
@@ -835,6 +968,7 @@ coappStep _ _ _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
 coappStep _ _ _ _ _ _ VLit d = case d of {}
+coappStep _ _ _ _ _ _ VSolo d = case d of {}
 coappStep _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -877,6 +1011,7 @@ rcoappStep _ _ _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) = case dsc of
     SSubTrans _ _ -> case eq of {}
     SSubCast{} -> case eq of {}
 rcoappStep _ _ _ _ _ _ VLit d = case d of {}
+rcoappStep _ _ _ _ _ _ VSolo d = case d of {}
 rcoappStep _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -928,6 +1063,7 @@ coappCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead 
 coappCastRStep sig rt ws lr _ rco _ CRVMultOne TyMultOne drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArr
 coappCastRStep sig rt ws lr _ rco _ CRVMultMany TyMultMany drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArr
 coappCastRStep sig rt ws lr _ rco _ CRVMultMul TyMultMul{} drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArr
+coappCastRStep sig rt ws lr _ rco _ CRVSolo TySolo{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHCoArr Refl
 coappCastRStep sig rt ws lr _ rco _ CRVLit TyLit drco = rClosedPrimNotHead sig rt rco ws lr drco NPCoArr
 coappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotCoArr sig rt rco ws lr drco
@@ -995,6 +1131,7 @@ rcoappCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead
 rcoappCastRStep sig rt ws lr _ rco _ CRVMultOne TyMultOne drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArrR
 rcoappCastRStep sig rt ws lr _ rco _ CRVMultMany TyMultMany drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArrR
 rcoappCastRStep sig rt ws lr _ rco _ CRVMultMul TyMultMul{} drco = rClosedMultNotHead sig rt rco ws lr drco NMuCoArrR
+rcoappCastRStep sig rt ws lr _ rco _ CRVSolo TySolo{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHCoArrR Refl
 rcoappCastRStep sig rt ws lr _ rco _ CRVLit TyLit drco = rClosedPrimNotHead sig rt rco ws lr drco NPCoArrR
 rcoappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotCoArrR sig rt rco ws lr drco
@@ -1050,6 +1187,7 @@ castStep _ _ _ _ v co VDelay _ _ _ = Next (ECastR v (RCoSub co)) SCastDelay
 castStep _ _ _ _ v co (VCoerceSize eq vv) _ _ _ = Next (ECastR v (RCoSub co)) (SCastCoerceSize eq vv)
 castStep _ _ _ _ v co (VSubMult eq vv) _ _ _ = Next (ECastR v (RCoSub co)) (SCastSubMult eq vv)
 castStep _ _ _ _ v co VLit _ _ _ = Next (ECastR v (RCoSub co)) SCastLit
+castStep _ _ _ _ v co VSolo _ _ _ = Next (ECastR v (RCoSub co)) SCastSolo
 castStep _ _ _ _ v co VLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLam)
 castStep _ _ _ _ v co VLamR _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLamR)
 castStep _ _ _ _ v co VTLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVTLam)
@@ -1060,6 +1198,8 @@ castStep _ _ _ _ v co (VCastR _) _ _ _ = case v of
     ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) SCastNomR
 castStep sig rt ws lr (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
     rClosedDataNotPrim sig rt (RCoSub co) d ts ws lr l (RCSub dco)
+castStep sig rt ws lr (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco (SoloResult _) =
+    rClosedDataNotRigid sig rt (RCoSub co) d ts ws lr l (RCSub dco) RNHSolo
 castStep sig rt ws lr v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
     ECon d j ts ord xs kos es -> case closedConWith sig rt ws lr co d ts dco kt of
         JoinCon ts2 eqSp -> case ld of
@@ -1108,6 +1248,7 @@ castRStep _ _ _ _ _ _ VSizeSubLam _ _ _ = Done (VCastR (CRVLam LVSizeSubLam))
 castRStep _ _ _ _ _ _ VDelay _ _ _ = Done (VCastR CRVDelay)
 castRStep _ _ _ _ _ _ (VCoerceSize eq vv) _ _ _ = Done (VCastR (CRVCoerceSize eq vv))
 castRStep _ _ _ _ _ _ (VSubMult eq vv) _ _ _ = Done (VCastR (CRVSubMult eq vv))
+castRStep _ _ _ _ _ _ VSolo _ _ _ = Done (VCastR CRVSolo)
 castRStep _ _ _ _ _ _ VLit _ _ _ = Done (VCastR CRVLit)
 castRStep _ _ _ _ _ _ VLam _ _ _ = Done (VCastR (CRVLam LVLam))
 castRStep _ _ _ _ _ _ VLamR _ _ _ = Done (VCastR (CRVLam LVLamR))
@@ -1119,6 +1260,8 @@ castRStep _ _ _ _ v r2 (VCastR _) _ _ _ = case v of
     ECastR v0 r1 -> Next (ECastR v0 (RCoTrans r1 r2)) SCastRTrans
 castRStep sig rt ws lr (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco PrimitiveResult =
     rClosedDataNotPrim sig rt rco d ts ws lr l drco
+castRStep sig rt ws lr (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco (SoloResult _) =
+    rClosedDataNotRigid sig rt rco d ts ws lr l drco RNHSolo
 castRStep sig rt ws lr v rco (VCon ready) (TyCon l _ _ _) drco (LiftedResult kt) = case v of
     ECon d j ts ord xs kos es -> case rcoEnds sig [] rco drco of
         Is2 _ u2 -> castRConStep sig rt ws lr d j ts ord xs kos es rco u2 l drco kt ready
@@ -1190,6 +1333,8 @@ castRConStep sig rt ws lr d j ts ord xs kos es rco (TApp f a) l drco kt@(KApp kf
                     castRConTarget sig rt ws lr d j ts ord xs kos es rco d2 (appendTys ts2' [a]) l l2 drco ready
         CFSCast eqCast -> Done (VCastR (CRVCast ready drco (tConSpineAccCast f [] [a] eqCast)))
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArrPrim _ _ _) ready =
+    rClosedDataNotArr sig rt rco d ts a b ws lr l drco
+castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArrSolo _ _ _ _) ready =
     rClosedDataNotArr sig rt rco d ts a b ws lr l drco
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr _ _ _ a b) l drco (KArr _ _ _ _) ready =
     rClosedDataNotArr sig rt rco d ts a b ws lr l drco
@@ -1284,6 +1429,8 @@ castRNotData sig rt ws lr v rco u1 d2 ts2 crv dv drco l = case crv of
                 TAll _ _ k1 b1 -> rClosedDataNotAll sig rt (RCoSym rco) d2 ts2 k1 b1 ws lr l (RCSym drco)
             SMPi{} -> case u1 of
                 TPi _ _ _ a1 b1 -> rClosedDataNotPi sig rt (RCoSym rco) d2 ts2 a1 b1 ws lr l (RCSym drco)
+    CRVSolo -> case dv of
+        TySolo{} -> rClosedDataNotRigid sig rt (RCoSym rco) d2 ts2 ws lr l (RCSym drco) RNHSolo
     CRVLit -> case dv of
         TyLit -> rClosedDataNotPrim sig rt (RCoSym rco) d2 ts2 ws lr l (RCSym drco)
     CRVPack _ -> case dv of
@@ -1344,6 +1491,7 @@ caseStep _ _ _ _ _ d ts _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) _ _ = case
     SSubFun{} -> absurdConSpine (tConSpineConApp d ts)
     SSubDelay{} -> absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ _ d ts _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStep _ _ _ _ _ d ts _ _ _ VSolo TySolo{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ _ d ts _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -1352,6 +1500,7 @@ caseStep _ _ _ _ _ d ts _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case dsc o
     SMAll{} -> absurdConSpine (tConSpineConApp d ts)
     SMPi{} -> absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ _ d ts _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStep _ _ _ _ _ d ts _ _ _ (VCastR _) TyCastRSolo{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ _ d ts _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep sig _ _ _ _ d ts (ELamR tm vis mp a body) _ _ VLamR dt _ _ = case retainedLambdaHead sig tm vis mp a body dt of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
@@ -1417,6 +1566,7 @@ caseRStep _ _ _ _ _ d ts _ _ _ _ _ (VCoerceSize eq _) (TyCoerceSize _ dsc) _ _ =
     SSubFun{} -> absurdConSpine (tConSpineConApp d ts)
     SSubDelay{} -> absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ _ d ts _ _ _ _ _ VLit TyLit _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStep _ _ _ _ _ d ts _ _ _ _ _ VSolo TySolo{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ _ d ts _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case dsc of
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
@@ -1425,6 +1575,7 @@ caseRStep _ _ _ _ _ d ts _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ _ = case 
     SMAll{} -> absurdConSpine (tConSpineConApp d ts)
     SMPi{} -> absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ _ d ts _ _ _ _ _ (VCastR _) TyCastRPrim{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStep _ _ _ _ _ d ts _ _ _ _ _ (VCastR _) TyCastRSolo{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ _ d ts _ _ _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep sig _ _ _ _ d ts _ (ELamR tm vis mp a body) _ _ _ VLamR dt _ _ = case retainedLambdaHead sig tm vis mp a body dt of
     OrdinaryArrow -> absurdConSpine (tConSpineConApp d ts)
@@ -1560,6 +1711,9 @@ observePackage sig rt ws lr _ _ _ (ECastR _ co) (VCastR (CRVCoerceSize eq _)) (T
     SSubCast{} -> case eq of {}
     SSubFun{} -> rClosedRigidDisjoint sig rt co ws lr dc RNHArr RNHExists Refl
     SSubDelay{} -> rClosedRigidDisjoint sig rt co ws lr dc RNHDelayed RNHExists Refl
+observePackage _ _ _ _ _ _ _ _ VSolo d = case d of {}
+observePackage sig rt ws lr _ _ _ (ECastR _ co) (VCastR CRVSolo) (TyCastR TySolo{} dc _) =
+    rClosedRigidDisjoint sig rt co ws lr dc RNHSolo RNHExists Refl
 observePackage sig rt ws lr _ _ _ (ECastR _ co) (VCastR CRVLit) (TyCastR TyLit dc _) = rClosedPrimNotHead sig rt co ws lr dc NPExists
 observePackage sig rt ws lr _ _ _ (ECastR _ co) (VCastR (CRVSubMult eq _)) (TyCastR (TySubMult _ dsc) dc _) = case dsc of
     SMRefl -> case eq of {}
@@ -1640,6 +1794,7 @@ sizeOrdAppStep _ _ _ _ _ _ VSizeMax d _ = case d of {}
 sizeOrdAppStep _ _ _ _ _ _ VSizeFin d _ = case d of {}
 sizeOrdAppStep _ _ _ _ _ _ VSizeInfty d _ = case d of {}
 sizeOrdAppStep _ _ _ _ _ _ VLit d _ = case d of {}
+sizeOrdAppStep _ _ _ _ _ _ VSolo d _ = case d of {}
 sizeOrdAppStep _ _ _ _ _ _ (VPack _) d _ = case d of {}
 sizeOrdAppStep _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) _ = case dsc of
     SMRefl -> case eq of {}
@@ -1700,6 +1855,7 @@ sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVSizeMax TySizeMax{} drco _ = rClosed
 sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVSizeFin TySizeFin{} drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVSizeInfty TySizeInfty drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVDelay TyDelay{} drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHDelayed RNHSizeArr Refl
+sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVSolo TySolo{} drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt ws lr _ rco _ CRVLit TyLit drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHPrim RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco _ = rClosedRigidDisjoint sig rt rco ws lr drco RNHExists RNHSizeArr Refl
 sizeOrdAppCastRStep sig rt ws lr _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco _ = case dsc of
@@ -1749,6 +1905,7 @@ sizeSubAppStep _ _ _ _ _ _ VSizeMax d = case d of {}
 sizeSubAppStep _ _ _ _ _ _ VSizeFin d = case d of {}
 sizeSubAppStep _ _ _ _ _ _ VSizeInfty d = case d of {}
 sizeSubAppStep _ _ _ _ _ _ VLit d = case d of {}
+sizeSubAppStep _ _ _ _ _ _ VSolo d = case d of {}
 sizeSubAppStep _ _ _ _ _ _ (VPack _) d = case d of {}
 sizeSubAppStep _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
@@ -1797,6 +1954,7 @@ sizeSubAppCastRStep sig rt ws lr _ rco _ CRVSizeMax TySizeMax{} drco = rClosedRi
 sizeSubAppCastRStep sig rt ws lr _ rco _ CRVSizeFin TySizeFin{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHSizeArr Refl
 sizeSubAppCastRStep sig rt ws lr _ rco _ CRVSizeInfty TySizeInfty drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHSizeArr Refl
 sizeSubAppCastRStep sig rt ws lr _ rco _ CRVDelay TyDelay{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHDelayed RNHSizeArr Refl
+sizeSubAppCastRStep sig rt ws lr _ rco _ CRVSolo TySolo{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHSizeArr Refl
 sizeSubAppCastRStep sig rt ws lr _ rco _ CRVLit TyLit drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHPrim RNHSizeArr Refl
 sizeSubAppCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExists RNHSizeArr Refl
 sizeSubAppCastRStep sig rt ws lr _ rco _ (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of
@@ -1853,6 +2011,7 @@ forceStep _ _ _ _ _ _ _ VSizeMax d = case d of {}
 forceStep _ _ _ _ _ _ _ VSizeFin d = case d of {}
 forceStep _ _ _ _ _ _ _ VSizeInfty d = case d of {}
 forceStep _ _ _ _ _ _ _ VLit d = case d of {}
+forceStep _ _ _ _ _ _ _ VSolo d = case d of {}
 forceStep _ _ _ _ _ _ _ (VPack _) d = case d of {}
 forceStep _ _ _ _ _ _ _ (VSubMult eq _) (TySubMult _ dsc) = case dsc of
     SMRefl -> case eq of {}
@@ -1907,6 +2066,7 @@ forceCastRStep sig rt ws lr _ _ _ rco CRVSizeUp TySizeUp{} drco = rClosedRigidDi
 forceCastRStep sig rt ws lr _ _ _ rco CRVSizeMax TySizeMax{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSize RNHDelayed Refl
 forceCastRStep sig rt ws lr _ _ _ rco CRVSizeFin TySizeFin{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHDelayed Refl
 forceCastRStep sig rt ws lr _ _ _ rco CRVSizeInfty TySizeInfty drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExtSize RNHDelayed Refl
+forceCastRStep sig rt ws lr _ _ _ rco CRVSolo TySolo{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHSolo RNHDelayed Refl
 forceCastRStep sig rt ws lr _ _ _ rco CRVLit TyLit drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHPrim RNHDelayed Refl
 forceCastRStep sig rt ws lr _ _ _ rco (CRVPack _) TyPack{} drco = rClosedRigidDisjoint sig rt rco ws lr drco RNHExists RNHDelayed Refl
 forceCastRStep sig rt ws lr _ _ _ rco (CRVSubMult eq _) (TySubMult _ dsc) drco = case dsc of

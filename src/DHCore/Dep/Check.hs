@@ -373,6 +373,7 @@ synthFiniteKind sig cr g wg (I.TArr _ mf mp a b) =
     bindMaybeDep2 (checkFiniteKind sig cr g wg mf (KTy TMatchability)) (checkFiniteKind sig cr g wg mp (KTy TMultiplicity)) $ \km kmp ->
         checkFiniteKind sig cr g wg a KType >>=? \ka ->
             case b of
+                I.TSolo field -> checkFiniteKind sig cr g wg field KType >>=? \kf -> Just (SynthKind KType (KArrSolo km kmp ka kf))
                 I.TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
                 _ -> checkFiniteKind sig cr g wg b KType >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 synthFiniteKind sig cr g wg (I.TAll _ mf k b) =
@@ -395,6 +396,8 @@ synthFiniteKind sig cr g wg (I.TCoArrR t1 t2 b) =
     checkFiniteKind sig cr g wg t1 KType >>=? \k1 ->
         checkFiniteKind sig cr g wg t2 KType >>=? \k2 ->
             checkFiniteKind sig cr (ECoerR (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (RepEntry k1 k2) wg) b KType >>=? \kb -> Just (SynthKind KType (KCoArrR k1 k2 kb))
+synthFiniteKind sig cr g wg (I.TSolo a) =
+    checkFiniteKind sig cr g wg a KType >>=? \ka -> Just (SynthKind (KUnboxed LiftedSoloRep) (KSolo ka))
 synthFiniteKind _ _ _ _ (I.TPrim p) = Just (SynthKind (KUnboxed (primRep p)) KPrim)
 synthFiniteKind sig cr g wg (I.TFam f args) =
     lookupDecl sig cr f >>=? \(Found decl l) -> case decl of
@@ -465,6 +468,7 @@ nominalKind sig cr g wg (I.CoArr _ _ cpi c e) _ (CArr km dp d h) LeftEnd = case 
         nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp LeftEnd >>=? \kmp ->
             nominalAt sig cr g wg c x KType d LeftEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
+                TSolo _ -> nominalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h LeftEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
                 _ -> nominalAt sig cr g wg e y KType h LeftEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 nominalKind sig cr g wg (I.CoAll _ _ k c) _ (CAll km wk d) RightEnd = case coEnds sig (EType (I.forgetK k) : g) (I.forgetCo c) d of
     Is2 _ y -> nominalAt sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) c y KType d RightEnd >>=? \kb -> Just (SynthKind KType (KAll km wk kb))
@@ -473,6 +477,7 @@ nominalKind sig cr g wg (I.CoArr _ _ cpi c e) _ (CArr km dp d h) RightEnd = case
         nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp RightEnd >>=? \kmp ->
             nominalAt sig cr g wg c x KType d RightEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
+                TSolo _ -> nominalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h RightEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
                 _ -> nominalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 nominalKind sig cr g wg (I.CoSym c) t (CSym d) LeftEnd = nominalKind sig cr g wg c t d RightEnd
 nominalKind sig cr g wg (I.CoTrans c _) t (CTrans d _) LeftEnd = nominalKind sig cr g wg c t d LeftEnd
@@ -767,6 +772,7 @@ representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) Left
         nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp LeftEnd >>=? \kmp ->
             representationalAt sig cr g wg c x KType d LeftEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
+                TSolo _ -> representationalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h LeftEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
                 _ -> representationalAt sig cr g wg e y KType h LeftEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) LeftEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k LeftEnd
 representationalKind sig cr g wg (I.RCoAll _ _ k c) _ (RCAll km wk d) RightEnd = case rcoEnds sig (EType (I.forgetK k) : g) (I.forgetRCo c) d of
@@ -776,6 +782,7 @@ representationalKind sig cr g wg (I.RCoArr _ _ cpi c e) _ (RCArr km dp d h) Righ
         nominalAt sig cr g wg cpi mp (KTy TMultiplicity) dp RightEnd >>=? \kmp ->
             representationalAt sig cr g wg c x KType d RightEnd >>=? \ka -> case y of
                 TPrim _ -> Just (SynthKind KType (KArrPrim km kmp ka))
+                TSolo _ -> representationalAt sig cr g wg e y (KUnboxed LiftedSoloRep) h RightEnd >>=? \(KSolo kf) -> Just (SynthKind KType (KArrSolo km kmp ka kf))
                 _ -> representationalAt sig cr g wg e y KType h RightEnd >>=? \kb -> Just (SynthKind KType (KArr km kmp ka kb))
 representationalKind sig cr g wg (I.RCoCon d cs) _ (RCCon _ _ ds _ _) RightEnd = constructorKind sig cr d >>=? \k -> representationArguments sig cr g wg cs ds (TCon d) k RightEnd
 representationalKind sig cr g wg (I.RCoSym c) t (RCSym d) LeftEnd = representationalKind sig cr g wg c t d RightEnd
@@ -789,6 +796,8 @@ representationalKind sig cr g wg (I.RCoInst c x) _ (RCInst d kx) RightEnd = case
 representationalKind sig cr g wg (I.RCoRefl raw) _ (RCRefl _) side = case sameEndpoint side of
     Refl -> synthFiniteKind sig cr g wg raw
 representationalKind sig cr g wg (I.RCoSub co) t (RCSub dc) side = nominalKind sig cr g wg co t dc side
+representationalKind _ _ _ _ (I.RCoSoloField _) _ (RCSoloField ka _ _) LeftEnd = Just (SynthKind KType ka)
+representationalKind _ _ _ _ (I.RCoSoloField _) _ (RCSoloField _ kb _) RightEnd = Just (SynthKind KType kb)
 representationalKind sig _ g wg (I.RCoVar _) t (RCVar l) LeftEnd = case lookupEntryWf sig g wg l of
     RepEntry ka _ -> Just (SynthKind KType ka)
     RepPrimEntry _ -> case t of TPrim p -> Just (SynthKind (KUnboxed (primRep p)) KPrim)
@@ -1102,7 +1111,7 @@ coherentTerm sig cr g wg t c kt dc = case coEnds sig g (I.forgetCo c) dc of
                 scope = relWfCtx g wg
              in isTrue (sourceResultForm (unreflect (I.forgetTy t))) Refl >>=? \Refl ->
                     let lifted = relWkCo g dc
-                     in Synth b <$> castIn a b (sourceRuntime sig (relCtx g) (unreflect (I.forgetTy t)) scope Refl de) de lifted (nominalAt sig cr (relCtx g) scope c b KType lifted RightEnd)
+                     in Synth b <$> castIn a b (sourceRuntime sig (relCtx g) (unreflect (I.forgetTy t)) scope Refl de) de lifted (\k -> nominalAt sig cr (relCtx g) scope c b k lifted RightEnd)
 
 -- | Synthesize the kind of @TCast t kco@ from the endpoints of @kco@.
 tcastKindSynth ::
@@ -1262,6 +1271,7 @@ valuePure _ (ESizeSubLam _ _ _) = Just VSizeSubLam
 valuePure _ (EDelay _ _ _ _) = Just VDelay
 valuePure sig (ECoerceSize v sc) = isTrue (isAtomSizeSub sc) Refl >>=? \eq -> valuePure sig v >>=? \vv -> Just (VCoerceSize eq vv)
 valuePure _ (ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord es
+valuePure _ (ESolo _) = Just VSolo
 valuePure _ (ELit _) = Just VLit
 valuePure sig (ECastR v rco) = castRValPure sig v rco >>=? \cv -> Just (VCastR cv)
 valuePure sig (EPack _ _ payload) = valuePure sig payload >>=? \vp -> Just (VPack vp)
@@ -1279,6 +1289,7 @@ castRValPure _ (ESizeUp _) _ = Just CRVSizeUp
 castRValPure _ (ESizeMax _ _) _ = Just CRVSizeMax
 castRValPure _ (ESizeFin _) _ = Just CRVSizeFin
 castRValPure _ ESizeInfty _ = Just CRVSizeInfty
+castRValPure _ (ESolo _) _ = Just CRVSolo
 castRValPure _ (ELit _) _ = Just CRVLit
 castRValPure _ (ELam _ _ _ _) _ = Just (CRVLam LVLam)
 castRValPure _ (ELamR _ _ _ _ _) _ = Just (CRVLam LVLamR)
@@ -1314,6 +1325,7 @@ stepPure _ (ESizeMax _ _) = Nothing
 stepPure _ (ESizeFin _) = Nothing
 stepPure _ ESizeInfty = Nothing
 stepPure _ (ELit _) = Nothing
+stepPure _ (ESolo _) = Nothing
 stepPure _ (EApp (ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
 stepPure _ (EApp (ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
 stepPure sig (EApp f@(ESubMult v sc) x) = case sc of
@@ -1376,6 +1388,7 @@ stepPure _ (ECast (ESizeMax i j) co) = Just (Stepped (ECastR (ESizeMax i j) (RCo
 stepPure _ (ECast (ESizeFin i) co) = Just (Stepped (ECastR (ESizeFin i) (RCoSub co)) SCastSizeFin)
 stepPure _ (ECast ESizeInfty co) = Just (Stepped (ECastR ESizeInfty (RCoSub co)) SCastSizeInfty)
 stepPure _ (ECast (ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub co)) SCastLit)
+stepPure _ (ECast (ESolo l) co) = Just (Stepped (ECastR (ESolo l) (RCoSub co)) SCastSolo)
 stepPure _ (ECast (ELam tm mp a b) co) = Just (Stepped (ECastR (ELam tm mp a b) (RCoSub co)) (SCastLam LVLam))
 stepPure _ (ECast (ELamR tm vis mp a b) co) = Just (Stepped (ECastR (ELamR tm vis mp a b) (RCoSub co)) (SCastLam LVLamR))
 stepPure _ (ECast (ETLam tm k b) co) = Just (Stepped (ECastR (ETLam tm k b) (RCoSub co)) (SCastLam LVTLam))
@@ -1412,6 +1425,9 @@ stepPure _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU
 stepPure _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
 stepPure _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
 stepPure sig (ECaseMatch e r m u) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
+stepPure _ (ECaseSolo (ESolo e) arm) = Just (Stepped (EApp arm e) SCaseSolo)
+stepPure sig (ECaseSolo e arm) =
+    stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseSolo e' arm) (SCaseSoloScrut st))
 stepPure _ (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) = Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
 stepPure sig (EIntAdd w (ELit (LInt a)) b) =
     stepPure sig b >>=? \(Stepped b' s) -> Just (Stepped (EIntAdd w (ELit (LInt a)) b') (SIntAddRight (FieldReduces s)))
@@ -1631,6 +1647,7 @@ valueFiniteIn _ _ _ _ (I.ESizeSubLam _ _ _) = Just VSizeSubLam
 valueFiniteIn _ _ _ _ (I.EDelay _ _ _ _) = Just VDelay
 valueFiniteIn sig cr g wg (I.ECoerceSize v sc) = isTrue (isAtomSizeSub (I.forgetSizeSub sc)) Refl >>=? \eq -> valueFiniteIn sig cr g wg v >>=? \vv -> Just (VCoerceSize eq vv)
 valueFiniteIn _ _ _ _ (I.ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord (I.forgetEs es)
+valueFiniteIn _ _ _ _ (I.ESolo _) = Just VSolo
 valueFiniteIn _ _ _ _ (I.ELit _) = Just VLit
 valueFiniteIn sig cr g wg (I.ECastR v rco) = castRValFiniteIn sig cr g wg v rco >>=? \cv -> Just (VCastR cv)
 valueFiniteIn sig cr g wg (I.EPack _ _ payload) = valueFiniteIn sig cr g wg payload >>=? \vp -> Just (VPack vp)
@@ -1654,6 +1671,7 @@ castRValFiniteIn _ _ _ _ (I.ESizeUp _) _ = Just CRVSizeUp
 castRValFiniteIn _ _ _ _ (I.ESizeMax _ _) _ = Just CRVSizeMax
 castRValFiniteIn _ _ _ _ (I.ESizeFin _) _ = Just CRVSizeFin
 castRValFiniteIn _ _ _ _ I.ESizeInfty _ = Just CRVSizeInfty
+castRValFiniteIn _ _ _ _ (I.ESolo _) _ = Just CRVSolo
 castRValFiniteIn _ _ _ _ (I.ELit _) _ = Just CRVLit
 castRValFiniteIn _ _ _ _ (I.ELam _ _ _ _) _ = Just (CRVLam LVLam)
 castRValFiniteIn _ _ _ _ (I.ELamR _ _ _ _ _) _ = Just (CRVLam LVLamR)
@@ -1751,6 +1769,7 @@ stepFiniteIn _ _ _ _ (I.ESizeMax _ _) = Nothing
 stepFiniteIn _ _ _ _ (I.ESizeFin _) = Nothing
 stepFiniteIn _ _ _ _ I.ESizeInfty = Nothing
 stepFiniteIn _ _ _ _ (I.ELit _) = Nothing
+stepFiniteIn _ _ _ _ (I.ESolo _) = Nothing
 stepFiniteIn _ _ _ _ (I.EApp (I.ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBeta)
 stepFiniteIn _ _ _ _ (I.EApp (I.ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBetaR)
 stepFiniteIn sig cr g wg (I.EApp f@(I.ESubMult v sc) x) = case sc of
@@ -1894,6 +1913,7 @@ stepFiniteIn _ _ _ _ (I.ECast (I.ESizeMax i j) co) = Just (Stepped (ECastR (ESiz
 stepFiniteIn _ _ _ _ (I.ECast (I.ESizeFin i) co) = Just (Stepped (ECastR (ESizeFin (I.forgetE i)) (RCoSub (I.forgetCo co))) SCastSizeFin)
 stepFiniteIn _ _ _ _ (I.ECast I.ESizeInfty co) = Just (Stepped (ECastR ESizeInfty (RCoSub (I.forgetCo co))) SCastSizeInfty)
 stepFiniteIn _ _ _ _ (I.ECast (I.ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub (I.forgetCo co))) SCastLit)
+stepFiniteIn _ _ _ _ (I.ECast (I.ESolo e) co) = Just (Stepped (ECastR (ESolo (I.forgetE e)) (RCoSub (I.forgetCo co))) SCastSolo)
 stepFiniteIn _ _ _ _ (I.ECast (I.ELam tm mp a b) co) = Just (Stepped (ECastR (ELam tm (I.forgetTy mp) (I.forgetTy a) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVLam))
 stepFiniteIn _ _ _ _ (I.ECast (I.ELamR tm vis mp a b) co) = Just (Stepped (ECastR (ELamR tm vis (I.forgetTy mp) (I.forgetTy a) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVLamR))
 stepFiniteIn _ _ _ _ (I.ECast (I.ETLam tm k b) co) = Just (Stepped (ECastR (ETLam tm (I.forgetK k) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVTLam))
@@ -1943,6 +1963,14 @@ stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Matchable) _) _ m _) = Ju
 stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Unmatchable) _) _ _ u) = Just (Stepped (I.forgetE u) SCaseMatchCastU)
 stepFiniteIn sig cr g wg (I.ECaseMatch e r m u) =
     stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' (I.forgetTy r) (I.forgetE m) (I.forgetE u)) (SCaseMatchScrut st))
+stepFiniteIn _ _ _ _ (I.ECaseSolo (I.ESolo e) arm) = Just (Stepped (EApp (I.forgetE arm) (I.forgetE e)) SCaseSolo)
+stepFiniteIn sig cr g wg (I.ECaseSolo (I.ECastR (I.ESolo e) rco) arm) =
+    rcoSynthFinite sig cr g wg rco >>=? \case
+        RCoSynth (TSolo _) (TSolo _) d ->
+            Just (Stepped (EApp (I.forgetE arm) (ECastR (I.forgetE e) (RCoSoloField (I.forgetRCo rco)))) (SCaseSoloCast d))
+        _ -> Nothing
+stepFiniteIn sig cr g wg (I.ECaseSolo e arm) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseSolo e' (I.forgetE arm)) (SCaseSoloScrut st))
 stepFiniteIn _ _ _ _ (I.EIntAdd w (I.ELit (LInt a)) (I.ELit (LInt b))) =
     Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
 stepFiniteIn sig cr g wg (I.EIntAdd w (I.ELit (LInt a)) b) =
@@ -2550,6 +2578,7 @@ liftedEndKind :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) (r :: Ty) ->
 liftedEndKind sig g e _ wg de =
     isTrue (sourceResultForm e) Refl >>=? \Refl -> case sourceRuntime sig g e wg Refl de of
         LiftedResult kr -> Just kr
+        SoloResult _ -> Nothing
         PrimitiveResult -> Nothing
 
 -- | The two kinds of a kind coercion, with its derivation.
@@ -3039,6 +3068,7 @@ validatedContext sig cr (en : g) =
         ESizeSub a b -> bindMaybeDep2 (checkKindWithContext sig cr g wg a KType) (checkKindWithContext sig cr g wg b KType) (\ka kb -> Just (ExtendCtx (SizeSubEntry ka kb) wg))
 
 rawRuntime :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (a :: Ty) -> Maybe (RuntimeType sig g a)
+rawRuntime sig cr g wg (TSolo a) = SoloResult <$> checkKindWithContext sig cr g wg a KType
 rawRuntime _ _ _ _ (TPrim _) = Just PrimitiveResult
 rawRuntime sig cr g wg a = checkKindWithContext sig cr g wg a KType >>=? \ka -> Just (LiftedResult ka)
 
@@ -3072,6 +3102,7 @@ data ConScrutinee sig g e where
     ConScrutinee :: foreach (d :: Nat) (ts :: List Ty) -> HasType sig g e (tConApp d ts) -> HasKind sig g (tConApp d ts) KType -> ConScrutinee sig g e
 
 conScrutinee :: foreach (t :: Ty) -> HasType sig g e t -> RuntimeType sig g t -> Maybe (ConScrutinee sig g e)
+conScrutinee _ _ (SoloResult _) = Nothing
 conScrutinee _ _ PrimitiveResult = Nothing
 conScrutinee t de (LiftedResult kt) = case Is (tConSpine t) of
     Is (IsConSpine d ts) -> case tConSpineSound t Refl of Refl -> Just (ConScrutinee d ts de kt)
@@ -3127,6 +3158,7 @@ synthScoped sig cr g wg (I.ELamR tm vis mp a body) =
         checkFiniteKind sig cr g wg a KType >>=? \ka ->
             synthScoped sig cr (ERet (I.forgetTy a) : g) (ExtendCtx (RetEntry (LiftedResult ka)) wg) body >>=? \(TypedSynth b db sort) -> case sort of
                 LiftedResult kb -> Just (TypedSynth (mkRetFun tm vis (I.forgetTy mp) (I.forgetTy a) b) (TyLamR kmp ka kb db) (LiftedResult (retainedResult sig g tm vis (I.forgetTy mp) (I.forgetTy a) b kmp ka kb)))
+                SoloResult _ -> Nothing
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.EApp f e) =
     synthScoped sig cr g wg f >>=? \(TypedSynth tf df kf) -> case tf of
@@ -3137,6 +3169,7 @@ synthScoped sig cr g wg (I.ETLam tm k body) =
     wfFiniteKind sig cr g wg k >>=? \wk ->
         synthScoped sig cr (EType (I.forgetK k) : g) (ExtendCtx (TypeEntry wk) wg) body >>=? \(TypedSynth b db sort) -> case sort of
             LiftedResult kb -> Just (TypedSynth (TAll tm (TTm (EMatch Unmatchable)) (I.forgetK k) b) (TyTLam wk kb db) (LiftedResult (KAll (KTm TyMatch Refl) wk kb)))
+            SoloResult _ -> Nothing
             PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ETApp e t) =
     synthScoped sig cr g wg e >>=? \(TypedSynth te de ke) ->
@@ -3227,12 +3260,14 @@ synthScoped sig cr g wg (I.ECoLam t1 t2 body) =
         synthFiniteKind sig cr g wg t2 >>=? \(SynthKind _ k2) ->
             synthScoped sig cr (ECoer (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (NomEntry k1 k2) wg) body >>=? \(TypedSynth b db sort) -> case sort of
                 LiftedResult kb -> Just (TypedSynth (TCoArr (I.forgetTy t1) (I.forgetTy t2) b) (TyCoLam k1 k2 kb db) (LiftedResult (KCoArr k1 k2 kb)))
+                SoloResult _ -> Nothing
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ECoLamR t1 t2 body) =
     checkFiniteKind sig cr g wg t1 KType >>=? \k1 ->
         checkFiniteKind sig cr g wg t2 KType >>=? \k2 ->
             synthScoped sig cr (ECoerR (I.forgetTy t1) (I.forgetTy t2) : g) (ExtendCtx (RepEntry k1 k2) wg) body >>=? \(TypedSynth b db sort) -> case sort of
                 LiftedResult kb -> Just (TypedSynth (TCoArrR (I.forgetTy t1) (I.forgetTy t2) b) (TyCoLamR k1 k2 kb db) (LiftedResult (KCoArrR k1 k2 kb)))
+                SoloResult _ -> Nothing
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ECoApp f co) =
     synthScoped sig cr g wg f >>=? \(TypedSynth tf df kf) ->
@@ -3255,11 +3290,11 @@ synthScoped sig cr g wg (I.ECoAppR f co) =
 synthScoped sig cr g wg (I.ECast e co) =
     bindMaybeDep2 (synthScoped sig cr g wg e) (coSynthFinite sig cr g wg co) $ \(TypedSynth t1 de sourceSort) (CoSynth u1 u2 dco) ->
         eqTy t1 u1 >>=? \Refl ->
-            castIn t1 u2 sourceSort de dco (nominalAt sig cr g wg co u2 KType dco RightEnd) >>=? \d -> Just (TypedSynth u2 d (sourceRuntime sig g (ECast (I.forgetE e) (I.forgetCo co)) wg Refl d))
+            castIn t1 u2 sourceSort de dco (\k -> nominalAt sig cr g wg co u2 k dco RightEnd) >>=? \d -> Just (TypedSynth u2 d (sourceRuntime sig g (ECast (I.forgetE e) (I.forgetCo co)) wg Refl d))
 synthScoped sig cr g wg (I.ECastR e rco) =
     bindMaybeDep2 (synthScoped sig cr g wg e) (rcoSynthFinite sig cr g wg rco) $ \(TypedSynth t1 de sourceSort) (RCoSynth u1 u2 drco) ->
         eqTy t1 u1 >>=? \Refl ->
-            castRIn t1 u2 sourceSort de drco (representationalAt sig cr g wg rco u2 KType drco RightEnd) >>=? \d -> Just (TypedSynth u2 d (sourceRuntime sig g (ECastR (I.forgetE e) (I.forgetRCo rco)) wg Refl d))
+            castRIn t1 u2 sourceSort de drco (\k -> representationalAt sig cr g wg rco u2 k drco RightEnd) >>=? \d -> Just (TypedSynth u2 d (sourceRuntime sig g (ECastR (I.forgetE e) (I.forgetRCo rco)) wg Refl d))
 synthScoped sig cr g wg (I.ESubMult e sc) =
     bindMaybeDep2 (synthScoped sig cr g wg e) (subMultSynthFinite sig cr g wg sc) $ \(TypedSynth t1 de sourceSort) (SubMultSynth u1 u2 dsc) ->
         eqTy t1 u1 >>=? \Refl ->
@@ -3277,6 +3312,17 @@ synthScoped sig cr g wg (I.ECaseMatch e r m u) =
     bindMaybeDep2 (checkFinite sig cr g wg e TMatchability) (checkRuntimeType sig cr g wg r) $ \de kr ->
         bindMaybeDep2 (checkFinite sig cr g wg m (I.forgetTy r)) (checkFinite sig cr g wg u (I.forgetTy r)) $ \dm du ->
             Just (TypedSynth (I.forgetTy r) (TyCaseMatch de kr dm du) kr)
+synthScoped sig cr g wg (I.ESolo e) =
+    synthScoped sig cr g wg e >>=? \case
+        TypedSynth a de (LiftedResult ka) -> Just (TypedSynth (TSolo a) (TySolo ka de) (SoloResult ka))
+        _ -> Nothing
+synthScoped sig cr g wg (I.ECaseSolo e arm) =
+    bindMaybeDep2 (synthScoped sig cr g wg e) (synthScoped sig cr g wg arm) $ \scrutinee branch ->
+        case (scrutinee, branch) of
+            (TypedSynth (TSolo field) de _, TypedSynth (TArr ModeP (TTm (EMatch Unmatchable)) q a r) darm (LiftedResult (KArr _ _ _ kr))) ->
+                eqTy field a >>=? \Refl ->
+                    checkSoloArmMult q >>=? \mult -> Just (TypedSynth r (TyCaseSolo mult de darm kr) (LiftedResult kr))
+            _ -> Nothing
 synthScoped sig cr g wg (I.EIntAdd _ a b) =
     bindMaybeDep2 (checkFinite sig cr g wg a (TPrim PInt)) (checkFinite sig cr g wg b (TPrim PInt)) $ \da db ->
         Just (TypedSynth (TPrim PInt) (TyIntAdd da db) PrimitiveResult)
@@ -3340,6 +3386,7 @@ synthScoped sig cr g wg (I.ESizeOrdLam p body) =
                      in eqTy rb (shiftTy Zero r) >>=? \Refl ->
                             let kr = kindStrengthenShiftEq sig Zero g r KType InsZ krb
                              in Just (TypedSynth (TSizeArr (I.forgetTy p) r) (TySizeOrdLam isp kp (Is r) kr db) (LiftedResult (KSizeArr kp kr)))
+                SoloResult _ -> Nothing
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ESizeSubLam a b body) =
     checkFiniteKind sig cr g wg a KType >>=? \ka ->
@@ -3350,6 +3397,7 @@ synthScoped sig cr g wg (I.ESizeSubLam a b body) =
                      in eqTy rb (shiftTy Zero r) >>=? \Refl ->
                             let kr = kindStrengthenShiftEq sig Zero g r KType InsZ krb
                              in Just (TypedSynth (TSizeArr (TSizeSub (I.forgetTy a) (I.forgetTy b)) r) (TySizeSubLam ka kb (Is r) kr db) (LiftedResult (KSizeArr (KSizeSub ka kb) kr)))
+                SoloResult _ -> Nothing
                 PrimitiveResult -> Nothing
 synthScoped sig cr g wg (I.ESizeOrdApp f ev) =
     synthScoped sig cr g wg f >>=? \(TypedSynth tf df kf) -> case tf of
@@ -3392,6 +3440,12 @@ synthScoped sig cr g wg (I.ECoerceSize e sc) =
             sizeSubEndKind sig g wg (I.forgetSizeSub sc) dsc RightEnd >>=? \ku2 ->
                 Just (TypedSynth u2 (TyCoerceSize de dsc) (LiftedResult ku2))
 
+-- | Accept the two multiplicities supported by the singleton branch rule.
+checkSoloArmMult :: foreach (q :: Ty) -> Maybe (SoloArmMult q)
+checkSoloArmMult TMultOne = Just SoloOne
+checkSoloArmMult TMultMany = Just SoloMany
+checkSoloArmMult _ = Nothing
+
 -- | A primitive cast requires the same runtime representation on both sides.
 primitiveSource :: foreach (t :: Ty) (q :: PrimTy) -> RuntimeType sig g t -> Maybe Unit
 primitiveSource (TPrim p) q PrimitiveResult =
@@ -3404,15 +3458,19 @@ castIn ::
     RuntimeType sig g t ->
     HasType sig g e t ->
     CoHas sig g c t u ->
-    Maybe (HasKind sig g u KType) ->
+    (foreach (k :: Kind) -> Maybe (HasKind sig g u k)) ->
     Maybe (HasType sig g (ECast e c) u)
 castIn t u source de dc target = case u of
     TPrim p -> primitiveSource t p source >>=? \() -> Just (TyCastPrim de dc)
+    TSolo _ -> case source of
+        SoloResult _ -> target (KUnboxed LiftedSoloRep) >>=? \(KSolo kf) -> Just (TyCastSolo de dc kf)
+        _ -> Nothing
     _ -> case source of
+        SoloResult _ -> Nothing
         PrimitiveResult -> Nothing
         LiftedResult kt -> case dc of
             CRefl _ -> Just (TyCast de dc kt)
-            _ -> target >>=? \ku -> Just (TyCast de dc ku)
+            _ -> target KType >>=? \ku -> Just (TyCast de dc ku)
 
 -- | Build a representational cast from its source sort and the demanded target kind.
 castRIn ::
@@ -3420,15 +3478,19 @@ castRIn ::
     RuntimeType sig g t ->
     HasType sig g e t ->
     RCoHas sig g c t u ->
-    Maybe (HasKind sig g u KType) ->
+    (foreach (k :: Kind) -> Maybe (HasKind sig g u k)) ->
     Maybe (HasType sig g (ECastR e c) u)
 castRIn t u source de dc target = case u of
     TPrim p -> primitiveSource t p source >>=? \() -> Just (TyCastRPrim de dc)
+    TSolo _ -> case source of
+        SoloResult _ -> target (KUnboxed LiftedSoloRep) >>=? \(KSolo kf) -> Just (TyCastRSolo de dc kf)
+        _ -> Nothing
     _ -> case source of
+        SoloResult _ -> Nothing
         PrimitiveResult -> Nothing
         LiftedResult kt -> case dc of
             RCRefl _ -> Just (TyCastR de dc kt)
-            _ -> target >>=? \ku -> Just (TyCastR de dc ku)
+            _ -> target KType >>=? \ku -> Just (TyCastR de dc ku)
 
 -- | Keep evidence that a computed condition holds.
 isTrue :: foreach (b :: Bool) -> b :~: ok -> Maybe (ok :~: True)
@@ -3438,6 +3500,7 @@ isTrue False _ = Nothing
 -- | Check a lifted type or a concrete primitive result.
 checkRuntimeType :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (r :: I.Ty (LocalScope g)) -> Maybe (RuntimeType sig g (I.forgetTy r))
 checkRuntimeType sig cr g wg r = case r of
+    I.TSolo field -> SoloResult <$> checkFiniteKind sig cr g wg field KType
     I.TPrim _ -> Just PrimitiveResult
     _ -> case checkFiniteKind sig cr g wg r KType of
         Just k -> Just (LiftedResult @sig @g @(I.forgetTy r) k)
@@ -3600,10 +3663,10 @@ checkFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entr
 checkFinite sig cr g wg e a = case e of
     I.ECast source co ->
         bindMaybeDep2 (synthScoped sig cr g wg source) (coSynthFinite sig cr g wg co) $ \(TypedSynth t de sourceSort) (CoSynth u v dc) ->
-            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> castIn t v sourceSort de dc (nominalAt sig cr g wg co v KType dc RightEnd)
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> castIn t v sourceSort de dc (\k -> nominalAt sig cr g wg co v k dc RightEnd)
     I.ECastR source co ->
         bindMaybeDep2 (synthScoped sig cr g wg source) (rcoSynthFinite sig cr g wg co) $ \(TypedSynth t de sourceSort) (RCoSynth u v dc) ->
-            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> castRIn t v sourceSort de dc (representationalAt sig cr g wg co v KType dc RightEnd)
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> castRIn t v sourceSort de dc (\k -> representationalAt sig cr g wg co v k dc RightEnd)
     _ -> synthScoped sig cr g wg e >>=? \(TypedSynth b d _) -> eqTy a b >>=? \Refl -> Just d
 
 {- | Return the derivation at its expected type.
@@ -3849,7 +3912,7 @@ endTermIn sig cr g wg (I.CoGRefl t c) _ b (CGRefl _ dc _) _ RightEnd = case coEn
         eqTy a2 b >>=? \Refl ->
             unreflectedTermIn sig cr g wg t a >>=? \de ->
                 isTrue (sourceResultForm (unreflect (I.forgetTy t))) Refl >>=? \Refl ->
-                    castIn a b (sourceRuntime sig g (unreflect (I.forgetTy t)) wg Refl de) de dc (nominalAt sig cr g wg c b KType dc RightEnd)
+                    castIn a b (sourceRuntime sig g (unreflect (I.forgetTy t)) wg Refl de) de dc (\k -> nominalAt sig cr g wg c b k dc RightEnd)
 endTermIn sig cr g wg (I.CoStep e _) _ a (CStep _ _ _) _ LeftEnd =
     checkFinite sig cr g wg e a >>=? \de -> case typedCanon sig (I.forgetE e) de of
         Refl -> Just de
@@ -3934,6 +3997,8 @@ endRuntime ::
     CoHas sig g (I.forgetCo co) a b ->
     End a b t ->
     Maybe (RuntimeType sig (relCtx g) t)
+endRuntime sig cr g wg co t@(TSolo _) dc side =
+    endAnnotation sig cr g wg co t (KUnboxed LiftedSoloRep) dc side >>=? \(KSolo kf) -> Just (SoloResult kf)
 endRuntime _ _ _ _ _ (TPrim _) _ _ = Just PrimitiveResult
 endRuntime sig cr g wg co t dc side = endAnnotation sig cr g wg co t KType dc side >>=? \kh -> Just (LiftedResult kh)
 
@@ -4113,6 +4178,7 @@ tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf 3 THCoArr)
 tyHeadOf (TCoArrR _ _ _) = Just (TyHeadOf 10 THCoArrR)
 tyHeadOf (TCon _) = Just (TyHeadOf 4 THCon)
 tyHeadOf (TPrim _) = Just (TyHeadOf 8 THPrim)
+tyHeadOf (TSolo _) = Nothing
 tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf 5 THPro)
 tyHeadOf (TApp f _) = rigidHead f >>=? \h -> Just (TyHeadOf 6 (THApp h))
 tyHeadOf (TExists _ _ _) = Just (TyHeadOf 7 THExists)
@@ -4350,12 +4416,16 @@ subMultEndRuntime ::
 subMultEndRuntime sig cr g wg (I.SMCoRefl raw) _ SMRefl side = case sameEndpoint side of
     Refl -> checkRuntimeType sig cr g wg raw
 subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km _ ka (LiftedResult kb)) LeftEnd = Just (LiftedResult (KArr km KMultOne ka kb))
+subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km _ ka (SoloResult kf)) LeftEnd = Just (LiftedResult (KArrSolo km KMultOne ka kf))
 subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km _ ka PrimitiveResult) LeftEnd = Just (LiftedResult (KArrPrim km KMultOne ka))
 subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km kw ka (LiftedResult kb)) RightEnd = Just (LiftedResult (KArr km kw ka kb))
+subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km kw ka (SoloResult kf)) RightEnd = Just (LiftedResult (KArrSolo km kw ka kf))
 subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km kw ka PrimitiveResult) RightEnd = Just (LiftedResult (KArrPrim km kw ka))
 subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp ka1 _ (LiftedResult kb1) _ _ _) LeftEnd = Just (LiftedResult (KArr km kmp ka1 kb1))
+subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp ka1 _ (SoloResult kf) _ _ _) LeftEnd = Just (LiftedResult (KArrSolo km kmp ka1 kf))
 subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp ka1 _ PrimitiveResult _ _ _) LeftEnd = Just (LiftedResult (KArrPrim km kmp ka1))
 subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp _ ka2 _ (LiftedResult kb2) _ _) RightEnd = Just (LiftedResult (KArr km kmp ka2 kb2))
+subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp _ ka2 _ (SoloResult kf) _ _) RightEnd = Just (LiftedResult (KArrSolo km kmp ka2 kf))
 subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp _ ka2 _ PrimitiveResult _ _) RightEnd = Just (LiftedResult (KArrPrim km kmp ka2))
 subMultEndRuntime _ _ _ _ (I.SMCoAll _ _ _ _) _ (SMAll km wk kb1 _ _) LeftEnd = Just (LiftedResult (KAll km wk kb1))
 subMultEndRuntime _ _ _ _ (I.SMCoAll _ _ _ _) _ (SMAll km wk _ kb2 _) RightEnd = Just (LiftedResult (KAll km wk kb2))
@@ -4391,7 +4461,9 @@ subMultSynthFinite sig cr g wg (I.SMCoArr tm mf mp sc1 sc2) =
                                     subMultEndRuntime sig cr g wg sc2 b1 d2 LeftEnd >>=? \rb1 ->
                                         subMultEndRuntime sig cr g wg sc2 b2 d2 RightEnd >>=? \rb2 ->
                                             Just (SubMultSynth (TArr tm (I.forgetTy mf) (I.forgetTy mp) a1 b1) (TArr tm (I.forgetTy mf) (I.forgetTy mp) a2 b2) (SMArr km kmp ka1 ka2 rb1 rb2 d1 d2))
+                            SoloResult _ -> Nothing
                             PrimitiveResult -> Nothing
+                    SoloResult _ -> Nothing
                     PrimitiveResult -> Nothing
 subMultSynthFinite sig cr g wg (I.SMCoAll tm mf k scb) =
     checkFiniteKind sig cr g wg mf (KTy TMatchability) >>=? \km ->
@@ -4404,7 +4476,9 @@ subMultSynthFinite sig cr g wg (I.SMCoAll tm mf k scb) =
                             subMultEndRuntime sig cr g' wg' scb b2 db RightEnd >>=? \case
                                 LiftedResult kb2 ->
                                     Just (SubMultSynth (TAll tm (I.forgetTy mf) (I.forgetK k) b1) (TAll tm (I.forgetTy mf) (I.forgetK k) b2) (SMAll km wk kb1 kb2 db))
+                                SoloResult _ -> Nothing
                                 PrimitiveResult -> Nothing
+                        SoloResult _ -> Nothing
                         PrimitiveResult -> Nothing
 subMultSynthFinite sig cr g wg (I.SMCoPi tm vis mp a scb) =
     checkFiniteKind sig cr g wg mp (KTy TMultiplicity) >>=? \kmp ->
@@ -4419,7 +4493,9 @@ subMultSynthFinite sig cr g wg (I.SMCoPi tm vis mp a scb) =
                                     subMultEndRuntime sig cr g' wg' scb b2 db RightEnd >>=? \case
                                         LiftedResult kb2 ->
                                             Just (SubMultSynth (TPi tm vis (I.forgetTy mp) (I.forgetTy a) b1) (TPi tm vis (I.forgetTy mp) (I.forgetTy a) b2) (SMPi c1 c2 kmp ka kb1 kb2 db))
+                                        SoloResult _ -> Nothing
                                         PrimitiveResult -> Nothing
+                                SoloResult _ -> Nothing
                                 PrimitiveResult -> Nothing
 subMultSynthFinite sig cr g wg (I.SMCoTrans sc1 sc2) =
     bindMaybeDep2
@@ -4554,6 +4630,14 @@ rcoSynthFinite sig cr g wg (I.RCoFunInst r e) =
 rcoSynthFinite sig cr g wg (I.RCoRCoArrL rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> rcoArrLSynth t1 t2 drco
 rcoSynthFinite sig cr g wg (I.RCoRCoArrR rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> rcoArrRSynth t1 t2 drco
 rcoSynthFinite sig cr g wg (I.RCoDom rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> rcoDomSynth t1 t2 d
+rcoSynthFinite sig cr g wg (I.RCoSoloField rco) =
+    rcoSynthFinite sig cr g wg rco >>=? \case
+        RCoSynth ta@(TSolo a) tb@(TSolo b) d ->
+            bindMaybeDep2
+                (representationalAt sig cr g wg rco ta (KUnboxed LiftedSoloRep) d LeftEnd)
+                (representationalAt sig cr g wg rco tb (KUnboxed LiftedSoloRep) d RightEnd)
+                $ \(KSolo ka) (KSolo kb) -> Just (RCoSynth a b (RCSoloField ka kb d))
+        _ -> Nothing
 rcoSynthFinite sig cr g wg (I.RCoCod rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> rcoCodSynth t1 t2 d
 rcoSynthFinite sig cr g wg (I.RCoInst rco t) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> rcoInstSynth (I.forgetTy t) t1 t2 d (\k -> checkFiniteKind sig cr g wg t k)
 rcoSynthFinite sig cr g wg (I.RCoInstK rco t) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 d) -> rcoInstKSynth (I.forgetRCo rco) (I.forgetTy t) t1 t2 d (\k -> checkFiniteKind sig cr g wg t k)

@@ -178,6 +178,7 @@ repTag FloatRep = Succ (Succ Zero)
 repTag DoubleRep = Succ (Succ (Succ Zero))
 repTag BoxedUnliftedRep = Succ (Succ (Succ (Succ Zero)))
 repTag ZeroBitRep = Succ (Succ (Succ (Succ (Succ Zero))))
+repTag LiftedSoloRep = Succ (Succ (Succ (Succ (Succ (Succ Zero)))))
 
 -- | The erasure of a kind. 'KTy' wraps its type in 'UNom' so representational reduction stays nominal inside kinds.
 eraseKind :: Kind -> U
@@ -218,6 +219,7 @@ funNodeFields _ _ _ _ _ _ = Refl
 
 -- | The erasure of a type. See Note [Erased terms].
 eraseTy :: Ty -> U
+eraseTy (TSolo a) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))) Zero [eraseTy a]
 eraseTy TMatchability = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero []
 eraseTy TMultiplicity = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))) Zero []
 eraseTy TMultOne = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero []
@@ -286,6 +288,8 @@ eraseE ESizeInfty = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ 
 eraseE (EVar x) = UVar x
 eraseE (ELam _ _ _ b) = ULam (eraseE b)
 eraseE (ELamR _ _ _ _ b) = ULam (eraseE b)
+eraseE (ESolo e) = ULam (UApp (UVar Zero) (shiftU Zero (eraseE e)))
+eraseE (ECaseSolo e arm) = UApp (eraseE e) (eraseE arm)
 eraseE (EIntAdd w f a) = UIntAdd w (eraseE f) (eraseE a)
 eraseE (EApp f a) = UApp (eraseE f) (eraseE a)
 eraseE (ETLam _ _ b) = ULam (eraseE b)
@@ -401,6 +405,8 @@ eraseReflect (ECon d i ts ord xs kos es) = eraseReflectCon d i ts ord xs kos es
 eraseReflect (ELam _ _ _ _) = Refl
 eraseReflect (ELamR _ _ _ _ _) = Refl
 eraseReflect (EIntAdd _ _ _) = Refl
+eraseReflect (ESolo _) = Refl
+eraseReflect (ECaseSolo _ _) = Refl
 eraseReflect (EApp _ _) = Refl
 eraseReflect (ETLam _ _ _) = Refl
 eraseReflect (ETApp _ _) = Refl
@@ -498,6 +504,7 @@ conArgsUOrd (TagPrim : _) _ _ [] = []
 -- | The erasure of the canonical expression of a type is its erasure.
 eraseUnreflect :: foreach (t :: Ty) -> eraseE (unreflect t) :~: eraseTy t
 eraseUnreflect TMatchability = Refl
+eraseUnreflect (TSolo _) = Refl
 eraseUnreflect TMultiplicity = Refl
 eraseUnreflect TMultOne = Refl
 eraseUnreflect TMultMany = Refl
@@ -569,6 +576,7 @@ eraseShiftKind c (KCoFun t1 t2 k) = case eraseShiftTy c t1 of
 -- | Erasure commutes with a shift.
 eraseShiftTy :: foreach (c :: Nat) (t :: Ty) -> eraseTy (shiftTy c t) :~: shiftU c (eraseTy t)
 eraseShiftTy _ TMatchability = Refl
+eraseShiftTy c (TSolo a) = case eraseShiftTy c a of Refl -> Refl
 eraseShiftTy _ TMultiplicity = Refl
 eraseShiftTy _ TMultOne = Refl
 eraseShiftTy _ TMultMany = Refl
@@ -659,6 +667,10 @@ eraseShiftE c (ELam _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
 eraseShiftE c (ELamR _ _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
+eraseShiftE c (ESolo e) = case eraseShiftE c e of
+    Refl -> case shiftShiftU @Zero @c LEZero (eraseE e) of Refl -> Refl
+eraseShiftE c (ECaseSolo e arm) = case eraseShiftE c e of
+    Refl -> case eraseShiftE c arm of Refl -> Refl
 eraseShiftE c (EIntAdd _ f a) = case eraseShiftE c f of
     Refl -> case eraseShiftE c a of
         Refl -> Refl
@@ -805,6 +817,7 @@ eraseSubstTy ::
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (t :: Ty) ->
     eraseTy (substTy c (cohEvidence k0 e0) t) :~: substU c (eraseE e0) (eraseTy t)
 eraseSubstTy _ _ _ TMatchability = Refl
+eraseSubstTy c k0 e0 (TSolo a) = case eraseSubstTy c k0 e0 a of Refl -> Refl
 eraseSubstTy _ _ _ TMultiplicity = Refl
 eraseSubstTy _ _ _ TMultOne = Refl
 eraseSubstTy _ _ _ TMultMany = Refl
@@ -916,6 +929,10 @@ eraseSubstE c k0 e0 (ELam _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
 eraseSubstE c k0 e0 (ELamR _ _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
+eraseSubstE c k0 e0 (ESolo e) = case eraseSubstE c k0 e0 e of
+    Refl -> case shiftSubstU Zero c LEZero (eraseE e0) (eraseE e) of Refl -> Refl
+eraseSubstE c k0 e0 (ECaseSolo e arm) = case eraseSubstE c k0 e0 e of
+    Refl -> case eraseSubstE c k0 e0 arm of Refl -> Refl
 eraseSubstE c k0 e0 (EIntAdd _ f a) = case eraseSubstE c k0 e0 f of
     Refl -> case eraseSubstE c k0 e0 a of
         Refl -> Refl
@@ -1130,6 +1147,7 @@ eraseSubstParamsD ::
     foreach (d :: Nat) (ts :: List Arg) (t :: Ty) ->
     eraseTy (substParamsD d ts t) :~: substParamsU (eraseArgs ts) (eraseTy t)
 eraseSubstParamsD _ _ TMatchability = Refl
+eraseSubstParamsD d ts (TSolo a) = case eraseSubstParamsD d ts a of Refl -> Refl
 eraseSubstParamsD _ _ TMultiplicity = Refl
 eraseSubstParamsD _ _ TMultOne = Refl
 eraseSubstParamsD _ _ TMultMany = Refl
@@ -1232,6 +1250,10 @@ eraseSubstParamsED d ts (ELam _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy
 eraseSubstParamsED d ts (ELamR _ _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
     Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
+eraseSubstParamsED d ts (ESolo e) = case eraseSubstParamsED d ts e of
+    Refl -> case paramsWeakenU (eraseArgs ts) (eraseE e) of Refl -> Refl
+eraseSubstParamsED d ts (ECaseSolo e arm) = case eraseSubstParamsED d ts e of
+    Refl -> case eraseSubstParamsED d ts arm of Refl -> Refl
 eraseSubstParamsED d ts (EIntAdd _ f a) = case eraseSubstParamsED d ts f of
     Refl -> case eraseSubstParamsED d ts a of
         Refl -> Refl

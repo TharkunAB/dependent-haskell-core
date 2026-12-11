@@ -73,6 +73,8 @@ occReflect (ECon d i ts ord xs kos es) o = occReflectCon d i ts ord xs kos es o
 occReflect (ETy _) (OccCon4 (OccArgsCons4 (OccOne4 o) OccArgsNil4)) = o
 occReflect e@(ELam _ _ _ _) o = occTTm e o
 occReflect e@(ELamR _ _ _ _ _) o = occTTm e o
+occReflect e@(ESolo _) o = occTTm e o
+occReflect e@(ECaseSolo _ _) o = occTTm e o
 occReflect e@(EIntAdd _ _ _) o = occTTm e o
 occReflect e@(EApp _ _) o = occTTm e o
 occReflect e@(ETLam _ _ _) o = occTTm e o
@@ -141,6 +143,7 @@ occUnreflect TMultMany _ = OccCon4 OccArgsNil4
 occUnreflect (TMultMul p q) (OccCon4 (OccArgsCons4 (OccOne4 o1) (OccArgsCons4 (OccOne4 o2) OccArgsNil4))) =
     OccCon4 (OccArgsCons4 (OccOne4 (occUnreflect p o1)) (OccArgsCons4 (OccOne4 (occUnreflect q o2)) OccArgsNil4))
 occUnreflect TSize0 _ = OccCon4 OccArgsNil4
+occUnreflect (TSolo _) o = OccCon4 (OccArgsCons4 (OccOne4 o) OccArgsNil4)
 occUnreflect (TSizeUp i) (OccCon4 (OccArgsCons4 (OccOne4 o1) OccArgsNil4)) =
     OccCon4 (OccArgsCons4 (OccOne4 (occUnreflect i o1)) OccArgsNil4)
 occUnreflect (TSizeMax i j) (OccCon4 (OccArgsCons4 (OccOne4 o1) (OccArgsCons4 (OccOne4 o2) OccArgsNil4))) =

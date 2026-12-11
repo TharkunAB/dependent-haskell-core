@@ -19,6 +19,7 @@ indexKindScope g wk = case relWkKind g (KAll (KTm TyMatch Refl) wk KMatchability
 -- | Preserve the runtime sort in the relevant context.
 runtimeScope :: foreach (g :: List Entry) -> RuntimeType sig g t -> RuntimeType sig (relCtx g) t
 runtimeScope g (LiftedResult ka) = LiftedResult (relWkKind g ka)
+runtimeScope g (SoloResult ka) = SoloResult (relWkKind g ka)
 runtimeScope _ PrimitiveResult = PrimitiveResult
 
 -- | Relax an entry in the context formed by the preceding binders.

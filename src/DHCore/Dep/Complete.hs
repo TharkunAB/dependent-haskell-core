@@ -577,6 +577,16 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RNom sl ja rty = case rty of
     RTSize -> JRNom joinNomRefl
     RTExtSize -> JRNom joinNomRefl
     RTSize0 -> JRNom joinNomRefl
+    RTSolo ra -> case f of
+        TSolo a ->
+            JRNom
+                ( joinNomNode
+                    ((Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))))
+                    Zero
+                    [substParamsU bs1 (eraseTy a)]
+                    [substParamsU bs2 (eraseTy a)]
+                    (ACons2 (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 a RNom sl ja ra)) ANil2)
+                )
     RTSizeUp ri -> case f of
         TSizeUp i ->
             JRNom
@@ -897,6 +907,18 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RRep sl ja rty = case rty of
     RTSize -> JRRep joinRepRefl
     RTExtSize -> JRRep joinRepRefl
     RTSize0 -> JRRep joinRepRefl
+    RTSolo ra -> case f of
+        TSolo a ->
+            JRRep
+                ( joinRepNodeSucc
+                    sig
+                    rt
+                    ((Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))))))))))))))))))
+                    Zero
+                    [substParamsU bs1 (eraseTy a)]
+                    [substParamsU bs2 (eraseTy a)]
+                    (ACons2 (unJRRep (joinRoleSubstParamsU sig rt rs bs1 bs2 a RRep sl ja ra)) ANil2)
+                )
     RTSizeUp ri -> case f of
         TSizeUp i ->
             JRRep
@@ -1260,6 +1282,21 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELamR _ _ _ _ b) sl ja (RELamR rb) = ca
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EIntAdd _ f a) sl ja (REIntAdd rf ra) =
     joinNomIntAdd
+        (substParamsU bs1 (eraseE f))
+        (substParamsU bs2 (eraseE f))
+        (substParamsU bs1 (eraseE a))
+        (substParamsU bs2 (eraseE a))
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 a sl ja ra)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ESolo e) sl ja (RESolo re) = case paramsWeakenU bs1 (eraseE e) of
+    Refl -> case paramsWeakenU bs2 (eraseE e) of
+        Refl ->
+            let a = substParamsU bs1 (eraseE e)
+                b = substParamsU bs2 (eraseE e)
+                field = joinNomShift Zero a b (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
+             in joinNomLam (joinNomApp (UVar Zero) (UVar Zero) (shiftU Zero a) (shiftU Zero b) joinNomRefl field)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECaseSolo f a) sl ja (RECaseSolo rf ra) =
+    joinNomApp
         (substParamsU bs1 (eraseE f))
         (substParamsU bs2 (eraseE f))
         (substParamsU bs1 (eraseE a))
@@ -2940,6 +2977,10 @@ completeRDevoid sig rt g (RCoApp r1 c2) ws lr (DRCApp ad1 ad2) (RCApp d1 d2 _ _)
 completeRDevoid sig rt g (RCoDom co) ws lr (DRCDom ad) (RCDom c) = case rcoEnds sig g co c of
     Is2 u1 u2 -> case funJoinsRep sig rt u1 u2 OrdinaryFun OrdinaryFun (completeRDevoid sig rt g co ws lr ad c) of
         FunJoins _ _ _ ja _ -> ja
+completeRDevoid sig rt g (RCoSoloField rco) ws lr (DRCSoloField ad) (RCSoloField _ _ d) = case rcoEnds sig g rco d of
+    Is2 (TSolo a) (TSolo b) ->
+        case nodeJoinRepSucc sig rt [eraseTy a] [eraseTy b] (completeRDevoid sig rt g rco ws lr ad d) of
+            NodeJoinRepSucc (ACons2 field ANil2) -> field
 completeRDevoid sig rt g (RCoCod co) ws lr (DRCCod ad) (RCCod c) = case rcoEnds sig g co c of
     Is2 (TArr tm1 m1 p1 a1 b1) (TArr tm2 m2 p2 a2 b2) -> case funJoinsRep sig rt (TArr tm1 m1 p1 a1 b1) (TArr tm2 m2 p2 a2 b2) OrdinaryFun OrdinaryFun (completeRDevoid sig rt g co ws lr ad c) of
         FunJoins _ _ _ _ jb -> case eraseShiftTy Zero b1 of
@@ -3127,6 +3168,7 @@ tConSpineAccCast (TCast _ _) _ _ Refl = Refl
 tConSpineAccCast (TCApp _ _) _ _ Refl = Refl
 tConSpineAccCast (TApp f a) acc1 acc2 eq = tConSpineAccCast f (a : acc1) (a : acc2) eq
 tConSpineAccCast (TPrim _) _ _ eq = case eq of {}
+tConSpineAccCast (TSolo _) _ _ eq = case eq of {}
 tConSpineAccCast (TVar _) _ _ eq = case eq of {}
 tConSpineAccCast TMatchability _ _ eq = case eq of {}
 tConSpineAccCast TMultiplicity _ _ eq = case eq of {}
@@ -3228,6 +3270,8 @@ openConWith sig rt g ws lr nc co d ts1 dco kt2 = case coEnds sig g co dco of
             KArr _ _ _ _ -> case u2 of
                 TArr _ m mp a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy mp) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt g co ws lr nc dco)
             KArrPrim _ _ _ -> case u2 of
+                TArr _ m mp a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy mp) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt g co ws lr nc dco)
+            KArrSolo _ _ _ _ -> case u2 of
                 TArr _ m mp a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy mp) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt g co ws lr nc dco)
             KAll _ _ _ -> case u2 of
                 TAll _ m k b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
@@ -4030,6 +4074,7 @@ repAt (Succ Zero) = WordRep
 repAt (Succ (Succ Zero)) = FloatRep
 repAt (Succ (Succ (Succ Zero))) = DoubleRep
 repAt (Succ (Succ (Succ (Succ Zero)))) = BoxedUnliftedRep
+repAt (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) = LiftedSoloRep
 repAt _ = ZeroBitRep
 
 -- | The erasure tag identifies its source.
@@ -4040,6 +4085,7 @@ repAtTag FloatRep = Refl
 repAtTag DoubleRep = Refl
 repAtTag BoxedUnliftedRep = Refl
 repAtTag ZeroBitRep = Refl
+repAtTag LiftedSoloRep = Refl
 
 -- | Equal erasure tags give equal primitive metadata.
 repTagInj :: foreach (p :: UnliftedRep) (q :: UnliftedRep) -> repTag p :~: repTag q -> p :~: q
@@ -4763,6 +4809,7 @@ data RigidNodeHead t tag where
     RNHAll :: RigidNodeHead (TAll tm mf k b) (Succ Zero)
     RNHCoArr :: RigidNodeHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
     RNHExists :: RigidNodeHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+    RNHSolo :: RigidNodeHead (TSolo a) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))
     RNHPrim :: RigidNodeHead (TPrim p) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
     RNHMatch :: RigidNodeHead TMatchability (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
     RNHCoArrR :: RigidNodeHead (TCoArrR t1 t2 b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
@@ -4784,6 +4831,7 @@ rigidNodeShape (TPi _ vis mp a b) RNHPi = RigidNodeShape (Is Zero) (Is (funField
 rigidNodeShape (TAll _ m k b) RNHAll = RigidNodeShape (Is (Succ Zero)) (Is [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)])
 rigidNodeShape (TCoArr t1 t2 b) RNHCoArr = RigidNodeShape (Is (Succ (Succ (Succ Zero)))) (Is [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)])
 rigidNodeShape (TExists _ k b) RNHExists = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (Is [eraseKind k, UBind (eraseTy b)])
+rigidNodeShape (TSolo a) RNHSolo = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))))))))))))))))))) (Is [eraseTy a])
 rigidNodeShape (TPrim _) RNHPrim = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (Is [])
 rigidNodeShape TMatchability RNHMatch = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) (Is [])
 rigidNodeShape (TCoArrR t1 t2 b) RNHCoArrR = RigidNodeShape (Is (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))) (Is [eraseTy t1, eraseTy t2, UBind (eraseTy b)])

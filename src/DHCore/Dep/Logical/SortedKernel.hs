@@ -74,7 +74,7 @@ import DHCore.Dep.Sig (
     lookupVal (..),
  )
 import DHCore.Dep.Syntax
-import DHCore.Dep.Syntax.Desc (toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
+import DHCore.Dep.Syntax.Desc (SynTag (STSolo), toDescCo (..), toDescCos (..), toDescE (..), toDescEs (..), toDescK (..), toDescKCo (..), toDescRArgs (..), toDescRCo (..), toDescSizeOrd (..), toDescSizeSub (..), toDescSubMultCo (..), toDescTy (..), toDescTys (..))
 import DHCore.Dep.Syntax.DescLaws (toShiftTy (..))
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -118,6 +118,10 @@ tmsTail (STmsCons _ r) = r
 -- | The empty list of fields of a context.
 nl :: forall {tag} c. foreach (g :: List Entry) -> SortedArgs c (clsList g) ([] :: List (Arg4 tag))
 nl g = argsNil (clsList g)
+
+-- | A Solo type is sorted when its field type is sorted.
+soloTyS :: foreach (g :: List Entry) -> SortedIn g field -> SortedIn g (DCon STSolo [AOne field])
+soloTyS g sa = sCon (aO sa (nl g))
 
 -- | The type @TTm (EMatch Unmatchable)@ is sorted.
 ttmU :: forall c. foreach (cs :: List Cls) -> SortedL c cs (toDescTy (TTm (EMatch Unmatchable)))
@@ -437,6 +441,7 @@ rcoS sig g cx (RCoCon d args) (RCCon _ _ ds d1 d2) =
 rcoS sig g cx (RCoApp r co) (RCApp dr dc _ _) =
     sCon (aO (rcoS sig g cx r dr) (aO (coS sig g cx co dc) (nl g)))
 rcoS sig g cx (RCoDom r) (RCDom d) = sCon (aO (rcoS sig g cx r d) (nl g))
+rcoS sig g cx (RCoSoloField r) (RCSoloField _ _ d) = sCon (aO (rcoS sig g cx r d) (nl g))
 rcoS sig g cx (RCoCod r) (RCCod d) = sCon (aO (rcoS sig g cx r d) (nl g))
 rcoS sig g cx (RCoInst r t) (RCInst dr dt) =
     sCon (aO (rcoS sig g cx r dr) (aO (hkS sig g cx t dt) (nl g)))
@@ -664,6 +669,9 @@ hkS _ g _ (TVar x) (KVarR l) = sVar g x l AccTy
 hkS _ g _ (TVar x) (KVarO l) = sVar g x l AccTy
 hkS sig g cx (THidden p) (KHidden _ d) = sCon (aO (relS g (sj (tyS sig (relCtx g) (relSC g cx) p d))) (nl g))
 hkS sig g cx (TFam _ args) (KFamily _ ka) = sCon (aM (kargsS sig g cx args ka) (nl g))
+hkS sig g cx (TSolo a) (KSolo ka) = soloTyS g (hkS sig g cx a ka)
+hkS sig g cx (TArr _ m mp a (TSolo b)) (KArrSolo dm dmp da db) =
+    sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (soloTyS g (hkS sig g cx b db)) (nl g)))))
 hkS _ g _ (TPrim _) KPrim = k0 (clsList g)
 hkS sig g cx (TArr _ m mp a _) (KArrPrim dm dmp da) =
     sCon (aO (hkS sig g cx m dm) (aO (hkS sig g cx mp dmp) (aO (hkS sig g cx a da) (aO (k0 (clsList g)) (nl g)))))
@@ -724,6 +732,7 @@ kfieldsS sig g cx (t : fs) (KFieldsCons d r) = tmsCons (hkS sig g cx t d) (kfiel
 -- | A runtime type is sorted.
 rtS :: foreach (sig :: Sig) (g :: List Entry) -> SortedCtx g -> foreach (t :: Ty) -> RuntimeType sig g t -> SortedIn g (toDescTy t)
 rtS sig g cx t (LiftedResult d) = hkS sig g cx t d
+rtS sig g cx (TSolo a) (SoloResult ka) = soloTyS g (hkS sig g cx a ka)
 rtS _ g _ (TPrim _) PrimitiveResult = k0 (clsList g)
 
 -- | The alternatives of a literal match are sorted.
@@ -1106,6 +1115,10 @@ tyS sig g cx (ECoAppR f co) (TyCoAppR df dco) = case typeOfD sig g f df of
              in TyS
                     (sCon (aO sf (aO sco (nl g))))
                     (instRCoSorted (clsList g) b co (argUnderOneInv (argsHead (argsTail (argsTail (sConInv tf))))) sco)
+tyS sig g cx (ECast e co) (TyCastSolo de dco kf) = case coEnds sig g co dco of
+    Is2 _ (TSolo a) -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (soloTyS g (hkS sig g cx a kf))
+tyS sig g cx (ECastR e co) (TyCastRSolo de dco kf) = case rcoEnds sig g co dco of
+    Is2 _ (TSolo a) -> TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (rcoS sig g cx co dco) (nl g)))) (soloTyS g (hkS sig g cx a kf))
 tyS sig g cx (ECast e co) (TyCastPrim de dco) =
     TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (coS sig g cx co dco) (nl g)))) (k0 (clsList g))
 tyS sig g cx (ECast e co) (TyCast de dco dk) = case coEnds sig g co dco of
@@ -1124,6 +1137,11 @@ tyS sig g cx (ECon d _ ts _ xs kos es) (TyCon _ _ ka slotsOk) = case slotsS sig 
 tyS sig g cx (ECaseMatch e r m u) (TyCaseMatch de rt dm du) =
     let sr = rtS sig g cx r rt
      in TyS (sCon (aO (sj (tyS sig g cx e de)) (aO sr (aO (sj (tyS sig g cx m dm)) (aO (sj (tyS sig g cx u du)) (nl g)))))) sr
+tyS sig g cx (ESolo e) (TySolo _ de) = case tyS sig g cx e de of
+    TyS se sa -> TyS (sCon (aO se (nl g))) (soloTyS g sa)
+tyS sig g cx (ECaseSolo e arm) (TyCaseSolo _ de da kr) = case typeOfD sig g arm da of
+    Is (TArr _ _ _ _ r) ->
+        TyS (sCon (aO (sj (tyS sig g cx e de)) (aO (sj (tyS sig g cx arm da)) (nl g)))) (hkS sig g cx r kr)
 tyS sig g cx (EIntAdd _ a b) (TyIntAdd da db) =
     TyS (sCon (aO (sj (tyS sig g cx a da)) (aO (sj (tyS sig g cx b db)) (nl g)))) (k0 (clsList g))
 tyS sig g cx (ECaseLit e r _ arms def) (TyCaseLit de rt _ lb df) = case typeOfD sig g e de of

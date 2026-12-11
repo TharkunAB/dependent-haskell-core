@@ -146,6 +146,7 @@ data Context
     | UnpackNested Ty Context Ty (List Expr)
     | UnpackCase Ty Context Ty (List Expr)
     | Match Context Ty Expr Expr
+    | Solo Context Expr
     | CaseLit Context Ty (List PrimLit) (List Expr) Expr
     | Case Ty Context Ty (List Expr)
     | CaseR Ty Ty Context Co Ty (List Expr)
@@ -157,6 +158,7 @@ fill Hole e = e
 fill (CtxIntAddLeft w q b) e = EIntAdd w (fill q e) b
 fill (CtxIntAddRight w a q) e = EIntAdd w a (fill q e)
 fill (Fun q arg) e = EApp (fill q e) arg
+fill (Solo q arg) e = ECaseSolo (fill q e) arg
 fill (CtxTApp q t) e = ETApp (fill q e) t
 fill (CtxCoApp q co) e = ECoApp (fill q e) co
 fill (CtxCoAppR q rco) e = ECoAppR (fill q e) rco
@@ -206,6 +208,7 @@ data CtxReady (q :: Context) where
     CRCase :: CtxReady q -> CtxReady (Case qm q r arms)
     CRCaseR :: CtxReady q -> CtxReady (CaseR qm i q co r arms)
     CRConField :: FieldReady ord fp -> CtxReady q -> CtxReady (ConField d j ts ord xs ks fp q)
+    CRSolo :: CtxReady q -> CtxReady (Solo q arg)
 
 -- | Close an inactive runtime expression using the original package @p@.
 type CloseSibling p r = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd r)
@@ -228,6 +231,7 @@ runtimeAt p (CtxIntAddLeft w q b) h =
 runtimeAt p (CtxIntAddRight w a q) h =
     RIntAdd w (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm a))) (runtimeAt p q h)
 runtimeAt p (Fun q arg) h = RApp (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm arg)))
+runtimeAt p (Solo q arg) h = RApp (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm arg)))
 runtimeAt p (CtxTApp q _) h = RUnbox (runtimeAt p q h)
 runtimeAt p (CtxCoApp q _) h = RCoApp (runtimeAt p q h)
 runtimeAt p (CtxCoAppR q _) h = RCoApp (runtimeAt p q h)
@@ -283,6 +287,7 @@ runtimeStep _ Hole CRHole st = st
 runtimeStep p (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (runtimeStep p q rq st)
 runtimeStep p (CtxIntAddRight _ _ q) (CRIntAddRight _ Refl rq) st = RSIntAddRight (runtimeStep p q rq st)
 runtimeStep p (Fun q _) (CRFun rq) st = RSAppL (runtimeStep p q rq st)
+runtimeStep p (Solo q _) (CRSolo rq) st = RSAppL (runtimeStep p q rq st)
 runtimeStep p (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStep p q rq st)
 runtimeStep p (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStep p q rq st)
 runtimeStep p (CtxCoAppR q _) (CRCoAppR rq) st = RSCoAppCong (runtimeStep p q rq st)
@@ -324,6 +329,7 @@ initialRuntime _ Hole = Refl
 initialRuntime p (CtxIntAddLeft _ q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxIntAddRight _ _ q) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (Fun q _) = case initialRuntime p q of Refl -> Refl
+initialRuntime p (Solo q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxTApp q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxCoApp q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxCoAppR q _) = case initialRuntime p q of Refl -> Refl
@@ -367,6 +373,7 @@ openContext _ _ Hole = Hole
 openContext w s (CtxIntAddLeft n q b) = CtxIntAddLeft n (openContext w s q) (openPackBody w s b)
 openContext w s (CtxIntAddRight n a q) = CtxIntAddRight n (openPackBody w s a) (openContext w s q)
 openContext w s (Fun q a) = Fun (openContext w s q) (openPackBody w s a)
+openContext w s (Solo q a) = Solo (openContext w s q) (openPackBody w s a)
 openContext w s (CtxTApp q t) = CtxTApp (openContext w s q) (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) t))
 openContext w s (CtxCoApp q co) = CtxCoApp (openContext w s q) (substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co))
 openContext w s (CtxCoAppR q rco) = CtxCoAppR (openContext w s q) (substRCo Zero (termRepl s) (substRCo (Succ Zero) (shiftRepl Zero (typeRepl w)) rco))
@@ -491,6 +498,7 @@ openFocus _ _ Hole = Refl
 openFocus w s (CtxIntAddLeft _ q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxIntAddRight _ _ q) = case openFocus w s q of Refl -> Refl
 openFocus w s (Fun q _) = case openFocus w s q of Refl -> Refl
+openFocus w s (Solo q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxTApp q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxCoApp q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxCoAppR q _) = case openFocus w s q of Refl -> Refl
@@ -611,6 +619,7 @@ openCtxReady sig w s (CtxIntAddRight _ a q) (CRIntAddRight n eq rq) (TyIntAdd da
             Refl -> case eqOpen of
                 Refl -> CRIntAddRight n Refl (openCtxReady sig w s q rq db)
 openCtxReady sig w s (Fun q _) (CRFun rq) (TyApp df _) = CRFun (openCtxReady sig w s q rq df)
+openCtxReady sig w s (Solo q _) (CRSolo rq) (TyCaseSolo _ df _ _) = CRSolo (openCtxReady sig w s q rq df)
 openCtxReady sig w s (Fun q _) (CRFun rq) (TyAppR df _) = CRFun (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CtxTApp q _) (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CtxCoApp q _) (CRCoApp rq) (TyCoApp df _) = CRCoApp (openCtxReady sig w s q rq df)
@@ -618,10 +627,10 @@ openCtxReady sig w s (CtxCoAppR q _) (CRCoAppR rq) (TyCoAppR df _) = CRCoAppR (o
 openCtxReady sig w s (CtxSizeOrdApp q _) (CRSizeOrdApp rq) (TySizeOrdApp df _) = CRSizeOrdApp (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CtxSizeSubApp q _) (CRSizeSubApp rq) (TySizeSubApp df _) = CRSizeSubApp (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CtxForce _ _ q) (CRForce rq) (TyForce df _ _) = CRForce (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Cast q _) (CRCast rq) (TyCast df _ _) = CRCast (openCtxReady sig w s q rq df)
-openCtxReady sig w s (Cast q _) (CRCast rq) (TyCastPrim df _) = CRCast (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CastR q _) (CRCastR rq) (TyCastR df _ _) = CRCastR (openCtxReady sig w s q rq df)
-openCtxReady sig w s (CastR q _) (CRCastR rq) (TyCastRPrim df _) = CRCastR (openCtxReady sig w s q rq df)
+openCtxReady sig w s (Cast q _) (CRCast rq) d = case nominalOperand d of
+    CastOperand df -> CRCast (openCtxReady sig w s q rq df)
+openCtxReady sig w s (CastR q _) (CRCastR rq) d = case representationalOperand d of
+    CastOperand df -> CRCastR (openCtxReady sig w s q rq df)
 openCtxReady sig w s (SubMult q _) (CRSubMult rq) (TySubMult df _) = CRSubMult (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CoerceSize q _) (CRCoerceSize rq) (TyCoerceSize df _) = CRCoerceSize (openCtxReady sig w s q rq df)
 openCtxReady sig w s (Pack _ _ q) (CRPack rq) (TyPack _ _ df) = CRPack (openCtxReady sig w s q rq df)
@@ -731,6 +740,7 @@ eraseCtx Hole h = h
 eraseCtx (CtxIntAddLeft w q b) h = RIntAdd w (eraseCtx q h) (eraseTerm b)
 eraseCtx (CtxIntAddRight w a q) h = RIntAdd w (eraseTerm a) (eraseCtx q h)
 eraseCtx (Fun q arg) h = RApp (eraseCtx q h) (eraseTerm arg)
+eraseCtx (Solo q arg) h = RApp (eraseCtx q h) (eraseTerm arg)
 eraseCtx (CtxTApp q _) h = RUnbox (eraseCtx q h)
 eraseCtx (CtxCoApp q _) h = RCoApp (eraseCtx q h)
 eraseCtx (CtxCoAppR q _) h = RCoApp (eraseCtx q h)
@@ -769,6 +779,7 @@ eraseFill Hole _ = Refl
 eraseFill (CtxIntAddLeft _ q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxIntAddRight _ _ q) e = case eraseFill q e of Refl -> Refl
 eraseFill (Fun q _) e = case eraseFill q e of Refl -> Refl
+eraseFill (Solo q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxTApp q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxCoApp q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxCoAppR q _) e = case eraseFill q e of Refl -> Refl
@@ -814,6 +825,7 @@ sameSiblings _ _ _ Hole _ _ _ = Refl
 sameSiblings p w s (CtxIntAddLeft _ q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxIntAddRight _ _ q) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (Fun q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
+sameSiblings p w s (Solo q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxTApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxCoApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxCoAppR q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
@@ -906,6 +918,7 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
         VCoLamR -> case eq of {}
         VSizeOrdLam -> case eq of {}
         VSizeSubLam -> case eq of {}
+        VSolo -> case eq of {}
         VDelay -> case eq of {}
         VCoerceSize eq' _ -> case dx of
             TyCoerceSize _ dsc -> case dsc of
@@ -936,6 +949,7 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
         VCastR CRVSizeMax -> case eq of {}
         VCastR CRVSizeFin -> case eq of {}
         VCastR CRVSizeInfty -> case eq of {}
+        VCastR CRVSolo -> case eq of {}
         VCastR CRVDelay -> case eq of {}
         VCastR (CRVCoerceSize eq' _) -> case dx of
             TyCastR _ _ kt -> case kt of {}
@@ -1351,6 +1365,7 @@ ctxFuel Hole = Zero
 ctxFuel (CtxIntAddLeft _ q _) = Succ (ctxFuel q)
 ctxFuel (CtxIntAddRight _ _ q) = Succ (ctxFuel q)
 ctxFuel (Fun q _) = Succ (ctxFuel q)
+ctxFuel (Solo q _) = Succ (ctxFuel q)
 ctxFuel (CtxTApp q _) = Succ (ctxFuel q)
 ctxFuel (CtxCoApp q _) = Succ (ctxFuel q)
 ctxFuel (CtxCoAppR q _) = Succ (ctxFuel q)
@@ -1409,6 +1424,7 @@ ctxCastView Hole = CtxNotCast Refl
 ctxCastView (CtxIntAddLeft _ _ _) = CtxNotCast Refl
 ctxCastView (CtxIntAddRight _ _ _) = CtxNotCast Refl
 ctxCastView (Fun _ _) = CtxNotCast Refl
+ctxCastView (Solo _ _) = CtxNotCast Refl
 ctxCastView (CtxTApp _ _) = CtxNotCast Refl
 ctxCastView (CtxCoApp _ _) = CtxNotCast Refl
 ctxCastView (CtxCoAppR _ _) = CtxNotCast Refl
@@ -1445,6 +1461,7 @@ data Wrap
     | WUnpackNested Ty Ty (List Expr)
     | WUnpackCase Ty Ty (List Expr)
     | WMatch Ty Expr Expr
+    | WSolo Expr
     | WCaseLit Ty (List PrimLit) (List Expr) Expr
     | WCase Ty Ty (List Expr)
 
@@ -1465,6 +1482,7 @@ applyWrap (WObservedCase s orig r arms) x = EObservedCase s orig x r arms
 applyWrap (WUnpackNested s r arms) x = EUnpackNested s x r arms
 applyWrap (WUnpackCase s r arms) x = EUnpackCase s x r arms
 applyWrap (WMatch r m u) x = ECaseMatch x r m u
+applyWrap (WSolo arm) x = ECaseSolo x arm
 applyWrap (WCaseLit r ks arms def) x = ECaseLit x r ks arms def
 applyWrap (WCase qm r arms) x = ECase qm x r arms
 
@@ -1497,6 +1515,7 @@ liftWrapStep (WObservedCase _ _ _ _) st = WrappedStep Refl (SObservedScrut st)
 liftWrapStep (WUnpackNested _ _ _) st = WrappedStep Refl (SNestedScrut st)
 liftWrapStep (WUnpackCase _ _ _) st = WrappedStep Refl (SOpenCaseScrut st)
 liftWrapStep (WMatch _ _ _) st = WrappedStep Refl (SCaseMatchScrut st)
+liftWrapStep (WSolo _) st = WrappedStep Refl (SCaseSoloScrut st)
 liftWrapStep (WCaseLit _ _ _ _) st = WrappedStep Refl (SCaseLitScrut st)
 liftWrapStep (WCase _ _ _) st = WrappedStep Refl (SCaseScrut st)
 
@@ -1598,6 +1617,10 @@ liftNonCastSingle sig g fuel (Match q r m u) e e' ws nc b (CRMatch rq) (TyCaseMa
     Zero -> case b of {}
     Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
         LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Match q' r m u)) (CRMatch rq') (liftWrapNonCast (WMatch r m u) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (Solo q arm) e e' ws nc b (CRSolo rq) (TyCaseSolo _ df _ _) _ eqNotCast st = case fuel of
+    Zero -> case b of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
+        LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Solo q' arm)) (CRSolo rq') (liftWrapNonCast (WSolo arm) ss) (\h -> case eq h of Refl -> Refl)
 liftNonCastSingle sig g fuel (CaseLit q r ks arms def) e e' ws nc b (CRCaseLit rq) (TyCaseLit df _ _ _ _) _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc b) rq df eqNotCast st of
@@ -1638,55 +1661,33 @@ fuseCastBound ::
     Step sig g e e' ->
     LiftedStep sig g (Cast q co) e e'
 fuseCastBound sig g fuel q c2 e e' ws nc b rq d eqNotCast st = case ctxCastView q of
-    CtxNotCast eqCtx -> case d of
-        TyCast dq _ _ -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
-            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (Cast q' c2)) (CRCast rq') (liftCastNonCast c2 ncs) eq
-        TyCastPrim dq _ -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
+    CtxNotCast eqCtx -> case nominalOperand d of
+        CastOperand dq -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
             LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (Cast q' c2)) (CRCast rq') (liftCastNonCast c2 ncs) eq
     CtxNomCast q0 c1 -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
             CRCast rq0 ->
-                let dFused = case d of
-                        TyCast (TyCast dq dc1 _) dc2 kt -> TyCast dq (CTrans dc1 dc2) kt
-                        TyCast (TyCastPrim dq dc1) dc2 kt -> TyCast dq (CTrans dc1 dc2) kt
-                        TyCastPrim (TyCast dq dc1 _) dc2 -> TyCastPrim dq (CTrans dc1 dc2)
-                        TyCastPrim (TyCastPrim dq dc1) dc2 -> TyCastPrim dq (CTrans dc1 dc2)
+                let dFused = preserveOpen sig g ws (ECast (ECast (fill q0 e) c1) c2) d SCastTrans
                  in case fuseCastBound sig g fuel' q0 (CoTrans c1 c2) e e' ws nc (invLESucc b) rq0 dFused eqNotCast st of
                         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastTrans ss) eq
     CtxRepCast q0 r1 -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
             CRCastR rq0 ->
-                let dFused = case d of
-                        TyCast (TyCastR dq dr1 _) dc2 kt -> TyCastR dq (RCTrans dr1 (RCSub dc2)) kt
-                        TyCast (TyCastRPrim dq dr1) dc2 kt -> TyCastR dq (RCTrans dr1 (RCSub dc2)) kt
-                        TyCastPrim (TyCastR dq dr1 _) dc2 -> TyCastRPrim dq (RCTrans dr1 (RCSub dc2))
-                        TyCastPrim (TyCastRPrim dq dr1) dc2 -> TyCastRPrim dq (RCTrans dr1 (RCSub dc2))
+                let dFused = preserveOpen sig g ws (ECast (ECastR (fill q0 e) r1) c2) d SCastNomR
                  in case fuseCastRBound sig g fuel' q0 (RCoTrans r1 (RCoSub c2)) e e' ws nc (invLESucc b) rq0 dFused eqNotCast st of
                         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastNomR ss) eq
     CtxSubMult q0 sc -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
-            CRSubMult rq0 -> case d of
-                TyCast dsm@(TySubMult dq0 _) dc2 kt -> case stripTopSubMult sig g (fill q0 e) sc dsm of
-                    TopSubMultNone dq0' ncs ->
-                        case fuseCastBound sig g fuel' q0 c2 e e' ws nc (invLESucc b) rq0 (TyCast dq0' dc2 kt) eqNotCast st of
-                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans (liftCastNonCast c2 ncs) ss) eq
-                    TopSubMultAtom (Is cs) (Is scAtom) eqAtom _ ncs ->
-                        case liftSingleStepBound sig g fuel' q0 e e' ws nc (invLESucc b) rq0 dq0 eqNotCast st of
-                            LiftedStep q0' rq0' ss0 eq0 ->
-                                case liftStepsSubMults cs (LiftedExprSteps q0' rq0' ss0 eq0) of
-                                    LiftedExprSteps (Is q1) rq1 ss1 eq1 ->
-                                        LiftedStep
-                                            (Is (Cast (SubMult q1 scAtom) c2))
-                                            (CRCast (CRSubMult rq1))
-                                            (liftCastNonCast c2 (ncsTrans ncs (liftSubMultAtomSteps scAtom eqAtom ss1)))
-                                            eq1
-                TyCastPrim dsm@(TySubMult dq0 _) dc2 -> case stripTopSubMult sig g (fill q0 e) sc dsm of
-                    TopSubMultNone dq0' ncs ->
-                        case fuseCastBound sig g fuel' q0 c2 e e' ws nc (invLESucc b) rq0 (TyCastPrim dq0' dc2) eqNotCast st of
-                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans (liftCastNonCast c2 ncs) ss) eq
+            CRSubMult rq0 -> case nominalOperand d of
+                CastOperand dsm@(TySubMult dq0 _) -> case stripTopSubMult sig g (fill q0 e) sc dsm of
+                    TopSubMultNone _ ncs ->
+                        let ss0 = liftCastNonCast c2 ncs
+                            d0 = preserveStepsOpen sig g (ECast (ESubMult (fill q0 e) sc) c2) (ECast (fill q0 e) c2) ws d ss0
+                         in case fuseCastBound sig g fuel' q0 c2 e e' ws nc (invLESucc b) rq0 d0 eqNotCast st of
+                                LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans ss0 ss) eq
                     TopSubMultAtom (Is cs) (Is scAtom) eqAtom _ ncs ->
                         case liftSingleStepBound sig g fuel' q0 e e' ws nc (invLESucc b) rq0 dq0 eqNotCast st of
                             LiftedStep q0' rq0' ss0 eq0 ->
@@ -1700,62 +1701,44 @@ fuseCastBound sig g fuel q c2 e e' ws nc b rq d eqNotCast st = case ctxCastView 
     CtxCoerceSize q0 sc -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
-            CRCoerceSize rq0 ->
-                let b0 = invLESucc b
-                 in case sc of
-                        SSubVar _ -> case d of
-                            TyCast (TyCoerceSize _ (SSubVarEv l)) _ _ -> noSizeSubLookup g nc l
-                            TyCastPrim (TyCoerceSize _ (SSubVarEv l)) _ -> noSizeSubLookup g nc l
-                        SubRefl _ -> case d of
-                            TyCast (TyCoerceSize dq0 (SSubRefl _)) dc2 kt ->
-                                case fuseCastBound sig g fuel' q0 c2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 (TyCast dq0 dc2 kt) eqNotCast st of
-                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeRefl) ss) eq
-                            TyCastPrim (TyCoerceSize dq0 (SSubRefl _)) dc2 ->
-                                case fuseCastBound sig g fuel' q0 c2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 (TyCastPrim dq0 dc2) eqNotCast st of
-                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeRefl) ss) eq
-                        SubFun _ _ _ _ _ -> case d of
-                            TyCast (TyCoerceSize dq0 _) _ _ ->
+            CRCoerceSize rq0 -> case nominalOperand d of
+                CastOperand (TyCoerceSize dq0 dsc) ->
+                    let b0 = invLESucc b
+                        x = fill q0 e
+                        source = ECast (ECoerceSize x sc) c2
+                     in case sc of
+                            SSubVar _ -> case dsc of
+                                SSubVarEv l -> noSizeSubLookup g nc l
+                            SubRefl _ ->
+                                let step = SCastCong Refl SCoerceSizeRefl
+                                    d0 = preserveOpen sig g ws source d step
+                                 in case fuseCastBound sig g fuel' q0 c2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 d0 eqNotCast st of
+                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step ss) eq
+                            SubFun _ _ _ _ _ ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                            TyCastPrim (TyCoerceSize dq0 _) _ ->
+                            SubDelay _ _ _ _ _ _ _ ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                        SubDelay _ _ _ _ _ _ _ -> case d of
-                            TyCast (TyCoerceSize dq0 _) _ _ ->
-                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
-                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
-                                        LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                            TyCastPrim (TyCoerceSize dq0 _) _ ->
-                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
-                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
-                                        LiftedStep (Is (Cast (CoerceSize q1 sc) c2)) (CRCast (CRCoerceSize rq1)) (liftCastNonCast c2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                        SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
-                            Refl -> case d of
-                                TyCast (TyCoerceSize dq0 (SSubTrans ds1 ds2)) dc2 kt ->
-                                    case fuseCastBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) c2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) (TyCast (TyCoerceSize (TyCoerceSize dq0 ds1) ds2) dc2 kt) eqNotCast st of
-                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeTrans) ss) eq
-                                TyCastPrim (TyCoerceSize dq0 (SSubTrans ds1 ds2)) dc2 ->
-                                    case fuseCastBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) c2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) (TyCastPrim (TyCoerceSize (TyCoerceSize dq0 ds1) ds2) dc2) eqNotCast st of
-                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeTrans) ss) eq
-                        SubCast sc0 co ->
-                            let c1 = CoSym (CoSizeSubL co)
-                                cOut = CoSizeSubR co
-                             in case plusSucc (sizeSubFuel sc0) (ctxFuel q0) of
-                                    Refl ->
-                                        let bInner = leTrans (leSuccR (leRefl (Succ (Succ (plus (sizeSubFuel sc0) (ctxFuel q0)))))) b0
-                                         in case d of
-                                                TyCast (TyCoerceSize dq0 (SSubCast dsc0 dco ka1 _ _)) dc2 kt ->
-                                                    let d' = TyCast (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) ka1) dsc0) (CTrans (CSizeSubR dco) dc2) kt
-                                                     in case fuseCastBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (CoTrans cOut c2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
-                                                            LiftedStep (Is q') rq' ss eq ->
-                                                                LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeCast) (StarStep SCastTrans ss)) eq
-                                                TyCastPrim (TyCoerceSize dq0 (SSubCast dsc0 dco ka1 _ _)) dc2 ->
-                                                    let d' = TyCastPrim (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) ka1) dsc0) (CTrans (CSizeSubR dco) dc2)
-                                                     in case fuseCastBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (CoTrans cOut c2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
-                                                            LiftedStep (Is q') rq' ss eq ->
-                                                                LiftedStep (Is q') rq' (StarStep (SCastCong Refl SCoerceSizeCast) (StarStep SCastTrans ss)) eq
+                            SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
+                                Refl ->
+                                    let step = SCastCong Refl SCoerceSizeTrans
+                                        d0 = preserveOpen sig g ws source d step
+                                     in case fuseCastBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) c2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) d0 eqNotCast st of
+                                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step ss) eq
+                            SubCast sc0 c ->
+                                let c1 = CoSym (CoSizeSubL c)
+                                    cOut = CoSizeSubR c
+                                 in case plusSucc (sizeSubFuel sc0) (ctxFuel q0) of
+                                        Refl ->
+                                            let bInner = leTrans (leSuccR (leRefl (Succ (Succ (plus (sizeSubFuel sc0) (ctxFuel q0)))))) b0
+                                                step = SCastCong Refl SCoerceSizeCast
+                                                d0 = preserveOpen sig g ws source d step
+                                                d' = preserveOpen sig g ws (ECast (ECast (ECoerceSize (ECast x c1) sc0) cOut) c2) d0 SCastTrans
+                                             in case fuseCastBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (CoTrans cOut c2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
+                                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step (StarStep SCastTrans ss)) eq
 
 -- | Fuse stacked cast frames under a representational 'CastR' frame before lifting the focus step.
 fuseCastRBound ::
@@ -1769,55 +1752,33 @@ fuseCastRBound ::
     Step sig g e e' ->
     LiftedStep sig g (CastR q rco) e e'
 fuseCastRBound sig g fuel q r2 e e' ws nc b rq d eqNotCast st = case ctxCastView q of
-    CtxNotCast eqCtx -> case d of
-        TyCastR dq _ _ -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
-            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (CastR q' r2)) (CRCastR rq') (liftCastRNonCast r2 ncs) eq
-        TyCastRPrim dq _ -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
+    CtxNotCast eqCtx -> case representationalOperand d of
+        CastOperand dq -> case liftNonCastSingle sig g fuel q e e' ws nc b rq dq eqCtx eqNotCast st of
             LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (CastR q' r2)) (CRCastR rq') (liftCastRNonCast r2 ncs) eq
     CtxNomCast q0 c1 -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
             CRCast rq0 ->
-                let dFused = case d of
-                        TyCastR (TyCast dq dc1 _) dr2 kt -> TyCastR dq (RCTrans (RCSub dc1) dr2) kt
-                        TyCastR (TyCastPrim dq dc1) dr2 kt -> TyCastR dq (RCTrans (RCSub dc1) dr2) kt
-                        TyCastRPrim (TyCast dq dc1 _) dr2 -> TyCastRPrim dq (RCTrans (RCSub dc1) dr2)
-                        TyCastRPrim (TyCastPrim dq dc1) dr2 -> TyCastRPrim dq (RCTrans (RCSub dc1) dr2)
+                let dFused = preserveOpen sig g ws (ECastR (ECast (fill q0 e) c1) r2) d SCastRNom
                  in case fuseCastRBound sig g fuel' q0 (RCoTrans (RCoSub c1) r2) e e' ws nc (invLESucc b) rq0 dFused eqNotCast st of
                         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastRNom ss) eq
     CtxRepCast q0 r1 -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
             CRCastR rq0 ->
-                let dFused = case d of
-                        TyCastR (TyCastR dq dr1 _) dr2 kt -> TyCastR dq (RCTrans dr1 dr2) kt
-                        TyCastR (TyCastRPrim dq dr1) dr2 kt -> TyCastR dq (RCTrans dr1 dr2) kt
-                        TyCastRPrim (TyCastR dq dr1 _) dr2 -> TyCastRPrim dq (RCTrans dr1 dr2)
-                        TyCastRPrim (TyCastRPrim dq dr1) dr2 -> TyCastRPrim dq (RCTrans dr1 dr2)
+                let dFused = preserveOpen sig g ws (ECastR (ECastR (fill q0 e) r1) r2) d SCastRTrans
                  in case fuseCastRBound sig g fuel' q0 (RCoTrans r1 r2) e e' ws nc (invLESucc b) rq0 dFused eqNotCast st of
                         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastRTrans ss) eq
     CtxSubMult q0 sc -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
-            CRSubMult rq0 -> case d of
-                TyCastR dsm@(TySubMult dq0 _) dr2 kt -> case stripTopSubMult sig g (fill q0 e) sc dsm of
-                    TopSubMultNone dq0' ncs ->
-                        case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (invLESucc b) rq0 (TyCastR dq0' dr2 kt) eqNotCast st of
-                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans (liftCastRNonCast r2 ncs) ss) eq
-                    TopSubMultAtom (Is cs) (Is scAtom) eqAtom _ ncs ->
-                        case liftSingleStepBound sig g fuel' q0 e e' ws nc (invLESucc b) rq0 dq0 eqNotCast st of
-                            LiftedStep q0' rq0' ss0 eq0 ->
-                                case liftStepsSubMults cs (LiftedExprSteps q0' rq0' ss0 eq0) of
-                                    LiftedExprSteps (Is q1) rq1 ss1 eq1 ->
-                                        LiftedStep
-                                            (Is (CastR (SubMult q1 scAtom) r2))
-                                            (CRCastR (CRSubMult rq1))
-                                            (liftCastRNonCast r2 (ncsTrans ncs (liftSubMultAtomSteps scAtom eqAtom ss1)))
-                                            eq1
-                TyCastRPrim dsm@(TySubMult dq0 _) dr2 -> case stripTopSubMult sig g (fill q0 e) sc dsm of
-                    TopSubMultNone dq0' ncs ->
-                        case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (invLESucc b) rq0 (TyCastRPrim dq0' dr2) eqNotCast st of
-                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans (liftCastRNonCast r2 ncs) ss) eq
+            CRSubMult rq0 -> case representationalOperand d of
+                CastOperand dsm@(TySubMult dq0 _) -> case stripTopSubMult sig g (fill q0 e) sc dsm of
+                    TopSubMultNone _ ncs ->
+                        let ss0 = liftCastRNonCast r2 ncs
+                            d0 = preserveStepsOpen sig g (ECastR (ESubMult (fill q0 e) sc) r2) (ECastR (fill q0 e) r2) ws d ss0
+                         in case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (invLESucc b) rq0 d0 eqNotCast st of
+                                LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (starTrans ss0 ss) eq
                     TopSubMultAtom (Is cs) (Is scAtom) eqAtom _ ncs ->
                         case liftSingleStepBound sig g fuel' q0 e e' ws nc (invLESucc b) rq0 dq0 eqNotCast st of
                             LiftedStep q0' rq0' ss0 eq0 ->
@@ -1831,62 +1792,44 @@ fuseCastRBound sig g fuel q r2 e e' ws nc b rq d eqNotCast st = case ctxCastView
     CtxCoerceSize q0 sc -> case fuel of
         Zero -> case b of {}
         Succ fuel' -> case rq of
-            CRCoerceSize rq0 ->
-                let b0 = invLESucc b
-                 in case sc of
-                        SSubVar _ -> case d of
-                            TyCastR (TyCoerceSize _ (SSubVarEv l)) _ _ -> noSizeSubLookup g nc l
-                            TyCastRPrim (TyCoerceSize _ (SSubVarEv l)) _ -> noSizeSubLookup g nc l
-                        SubRefl _ -> case d of
-                            TyCastR (TyCoerceSize dq0 (SSubRefl _)) dr2 kt ->
-                                case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 (TyCastR dq0 dr2 kt) eqNotCast st of
-                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeRefl) ss) eq
-                            TyCastRPrim (TyCoerceSize dq0 (SSubRefl _)) dr2 ->
-                                case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 (TyCastRPrim dq0 dr2) eqNotCast st of
-                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeRefl) ss) eq
-                        SubFun _ _ _ _ _ -> case d of
-                            TyCastR (TyCoerceSize dq0 _) _ _ ->
+            CRCoerceSize rq0 -> case representationalOperand d of
+                CastOperand (TyCoerceSize dq0 dsc) ->
+                    let b0 = invLESucc b
+                        x = fill q0 e
+                        source = ECastR (ECoerceSize x sc) r2
+                     in case sc of
+                            SSubVar _ -> case dsc of
+                                SSubVarEv l -> noSizeSubLookup g nc l
+                            SubRefl _ ->
+                                let step = SCastRCong Refl SCoerceSizeRefl
+                                    d0 = preserveOpen sig g ws source d step
+                                 in case fuseCastRBound sig g fuel' q0 r2 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 d0 eqNotCast st of
+                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step ss) eq
+                            SubFun _ _ _ _ _ ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                            TyCastRPrim (TyCoerceSize dq0 _) _ ->
+                            SubDelay _ _ _ _ _ _ _ ->
                                 case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
                                     LiftedStep (Is q1) rq1 ss0 eq0 ->
                                         LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                        SubDelay _ _ _ _ _ _ _ -> case d of
-                            TyCastR (TyCoerceSize dq0 _) _ _ ->
-                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
-                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
-                                        LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                            TyCastRPrim (TyCoerceSize dq0 _) _ ->
-                                case liftSingleStepBound sig g fuel' q0 e e' ws nc (leTrans (leSuccR (leRefl (ctxFuel q0))) b0) rq0 dq0 eqNotCast st of
-                                    LiftedStep (Is q1) rq1 ss0 eq0 ->
-                                        LiftedStep (Is (CastR (CoerceSize q1 sc) r2)) (CRCastR (CRCoerceSize rq1)) (liftCastRNonCast r2 (liftCoerceSizeAtomSteps sc Refl ss0)) eq0
-                        SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
-                            Refl -> case d of
-                                TyCastR (TyCoerceSize dq0 (SSubTrans ds1 ds2)) dr2 kt ->
-                                    case fuseCastRBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) r2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) (TyCastR (TyCoerceSize (TyCoerceSize dq0 ds1) ds2) dr2 kt) eqNotCast st of
-                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeTrans) ss) eq
-                                TyCastRPrim (TyCoerceSize dq0 (SSubTrans ds1 ds2)) dr2 ->
-                                    case fuseCastRBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) r2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) (TyCastRPrim (TyCoerceSize (TyCoerceSize dq0 ds1) ds2) dr2) eqNotCast st of
-                                        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeTrans) ss) eq
-                        SubCast sc0 co ->
-                            let c1 = CoSym (CoSizeSubL co)
-                                cOut = CoSizeSubR co
-                             in case plusSucc (sizeSubFuel sc0) (ctxFuel q0) of
-                                    Refl ->
-                                        let bInner = leTrans (leSuccR (leRefl (Succ (Succ (plus (sizeSubFuel sc0) (ctxFuel q0)))))) b0
-                                         in case d of
-                                                TyCastR (TyCoerceSize dq0 (SSubCast dsc0 dco ka1 _ _)) dr2 kt ->
-                                                    let d' = TyCastR (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) ka1) dsc0) (RCTrans (RCSub (CSizeSubR dco)) dr2) kt
-                                                     in case fuseCastRBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (RCoTrans (RCoSub cOut) r2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
-                                                            LiftedStep (Is q') rq' ss eq ->
-                                                                LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeCast) (StarStep SCastRNom ss)) eq
-                                                TyCastRPrim (TyCoerceSize dq0 (SSubCast dsc0 dco ka1 _ _)) dr2 ->
-                                                    let d' = TyCastRPrim (TyCoerceSize (TyCast dq0 (CSym (CSizeSubL dco)) ka1) dsc0) (RCTrans (RCSub (CSizeSubR dco)) dr2)
-                                                     in case fuseCastRBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (RCoTrans (RCoSub cOut) r2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
-                                                            LiftedStep (Is q') rq' ss eq ->
-                                                                LiftedStep (Is q') rq' (StarStep (SCastRCong Refl SCoerceSizeCast) (StarStep SCastRNom ss)) eq
+                            SubTrans s1 s2 -> case transFuelEq (sizeSubFuel s1) (sizeSubFuel s2) (ctxFuel q0) of
+                                Refl ->
+                                    let step = SCastRCong Refl SCoerceSizeTrans
+                                        d0 = preserveOpen sig g ws source d step
+                                     in case fuseCastRBound sig g fuel' (CoerceSize (CoerceSize q0 s1) s2) r2 e e' ws nc b0 (CRCoerceSize (CRCoerceSize rq0)) d0 eqNotCast st of
+                                            LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step ss) eq
+                            SubCast sc0 c ->
+                                let c1 = CoSym (CoSizeSubL c)
+                                    cOut = CoSizeSubR c
+                                 in case plusSucc (sizeSubFuel sc0) (ctxFuel q0) of
+                                        Refl ->
+                                            let bInner = leTrans (leSuccR (leRefl (Succ (Succ (plus (sizeSubFuel sc0) (ctxFuel q0)))))) b0
+                                                step = SCastRCong Refl SCoerceSizeCast
+                                                d0 = preserveOpen sig g ws source d step
+                                                d' = preserveOpen sig g ws (ECastR (ECast (ECoerceSize (ECast x c1) sc0) cOut) r2) d0 SCastRNom
+                                             in case fuseCastRBound sig g fuel' (CoerceSize (Cast q0 c1) sc0) (RCoTrans (RCoSub cOut) r2) e e' ws nc bInner (CRCoerceSize (CRCast rq0)) d' eqNotCast st of
+                                                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep step (StarStep SCastRNom ss)) eq
 
 -- | Fuel-bounded single-step lifter across any 'Context' in a coercion-free context.
 liftSingleStepBound ::
@@ -2114,6 +2057,9 @@ fromActiveContext e i (Through _ edge sub) = case edge of
     MatchScrut -> case e of
         ECaseMatch inner r m u -> case fromActiveContext inner i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (Match q r m u)) (CRMatch rq) Refl
+    SoloScrut -> case e of
+        ECaseSolo inner arm -> case fromActiveContext inner i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (Solo q arm)) (CRSolo rq) Refl
     LiteralScrut -> case e of
         ECaseLit inner r ks arms def -> case fromActiveContext inner i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (CaseLit q r ks arms def)) (CRCaseLit rq) Refl

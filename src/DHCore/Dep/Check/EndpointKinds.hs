@@ -153,6 +153,9 @@ canonical sig entries g (TMultMul p q) =
 canonical _ _ _ TSize = Just (SynthKind KType KSize)
 canonical _ _ _ TExtSize = Just (SynthKind KType KExtSize)
 canonical _ _ _ TSize0 = Just (SynthKind (KTy TSize) KSize0)
+canonical sig entries g (TSolo a) = case canonical sig entries g a of
+    Just (SynthKind KType ka) -> Just (SynthKind (KUnboxed LiftedSoloRep) (KSolo ka))
+    _ -> Nothing
 canonical sig entries g (TSizeUp i) =
     canonical sig entries g i >>=? \case
         SynthKind (KTy TSize) hi -> Just (SynthKind (KTy TSize) (KSizeUp hi))
@@ -297,6 +300,7 @@ instKind sig g k body t kt (SynthKind _ (KAll _ _ hb)) =
 
 arrow :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g mp (KTy TMultiplicity) -> SynthKind sig g a -> SynthKind sig g b -> Maybe (SynthKind sig g (TArr tm mf mp a b))
 arrow m mp (SynthKind KType a) (SynthKind KType b) = Just (SynthKind KType (KArr m mp a b))
+arrow m mp (SynthKind KType a) (SynthKind _ (KSolo kb)) = Just (SynthKind KType (KArrSolo m mp a kb))
 arrow m mp (SynthKind KType a) (SynthKind _ KPrim) = Just (SynthKind KType (KArrPrim m mp a))
 arrow _ _ _ _ = Nothing
 
@@ -323,6 +327,7 @@ funMultKind view (SynthKind _ kt) = SynthKind (KTy TMultiplicity) (multKind view
 arrCodomain :: foreach (b :: Ty) -> SynthKind sig g (TArr tm m mp a b) -> SynthKind sig g b
 arrCodomain b (SynthKind _ hk) = case hk of
     KArr _ _ _ kb -> SynthKind KType kb
+    KArrSolo _ _ _ kf -> SynthKind (KUnboxed LiftedSoloRep) (KSolo kf)
     KArrPrim _ _ _ -> case b of TPrim p -> SynthKind (KUnboxed (primRep p)) KPrim
 
 indexDomain :: foreach (a :: Ty) -> SynthKind sig g (TAll tm m (KTy a) b) -> SynthKind sig g a
@@ -1157,6 +1162,7 @@ repEnd sig _ _ g (RCoPiD tm vl _ cpi c c2) (RCPiD _ dcpi kmp1 _ dc ka _ kb _ d) 
 repEnd sig entries ws g (RCoPiDom c) (RCPiDom d) LeftEnd = funDomain RetainedFun <$> repEnd sig entries ws g c d LeftEnd
 repEnd sig entries ws g (RCoFunDom c) (RCFunDom view _ d) LeftEnd = funDomain view <$> repEnd sig entries ws g c d LeftEnd
 repEnd sig entries ws g (RCoDom c) (RCDom d) LeftEnd = funDomain OrdinaryFun <$> repEnd sig entries ws g c d LeftEnd
+repEnd _ _ _ _ (RCoSoloField _) (RCSoloField ka _ _) LeftEnd = Just (SynthKind KType ka)
 repEnd sig entries ws g (RCoCod c) (RCCod d) LeftEnd = case rcoEnds sig g c d of
     Is2 (TArr _ _ _ _ b) _ -> arrCodomain b <$> repEnd sig entries ws g c d LeftEnd
 repEnd sig entries ws g (RCoRCoArrL c) (RCCoArrLR d) LeftEnd = repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArrR kt _ _)) -> Just (SynthKind KType kt)
@@ -1170,6 +1176,7 @@ repEnd sig _ _ g (RCoPiD tm _ vr cpi c c2) (RCPiD _ dcpi _ kmp2 dc ka ka' _ kb d
 repEnd sig entries ws g (RCoPiDom c) (RCPiDom d) RightEnd = funDomain RetainedFun <$> repEnd sig entries ws g c d RightEnd
 repEnd sig entries ws g (RCoFunDom c) (RCFunDom _ view d) RightEnd = funDomain view <$> repEnd sig entries ws g c d RightEnd
 repEnd sig entries ws g (RCoDom c) (RCDom d) RightEnd = funDomain OrdinaryFun <$> repEnd sig entries ws g c d RightEnd
+repEnd _ _ _ _ (RCoSoloField _) (RCSoloField _ kb _) RightEnd = Just (SynthKind KType kb)
 repEnd sig entries ws g (RCoCod c) (RCCod d) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TArr _ _ _ _ b) -> arrCodomain b <$> repEnd sig entries ws g c d RightEnd
 repEnd sig entries ws g (RCoRCoArrL c) (RCCoArrLR d) RightEnd = repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArrR kt _ _)) -> Just (SynthKind KType kt)

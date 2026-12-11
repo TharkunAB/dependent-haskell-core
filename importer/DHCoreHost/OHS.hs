@@ -181,6 +181,8 @@ Version history:
 - v11: added 'NCoFunExt' for the opaque function equality syntax.
 - v12: added a target-width byte in the header and 'NEIntAdd'. The byte is
   zero for portable artifacts, or 32 or 64 for native machine integers.
+- v13: added the lifted-component singleton representation and its type,
+  construction, case and coercion projection nodes.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -234,7 +236,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 12
+ohsVersion = 13
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -430,7 +432,7 @@ data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray
 
 instance Data.Binary.Binary FPrimTy
 
-data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep | FZeroBitRep
+data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep | FZeroBitRep | FLiftedSoloRep
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FUnliftedRep
@@ -838,6 +840,10 @@ data FlatNode
     | NETy !NodeId
     | NEAbsurd !NodeId !NodeId
     | NCoFunExt !Word32 !NodeId !NodeId !NodeId
+    | NTSolo !NodeId
+    | NESolo !NodeId
+    | NECaseSolo !NodeId !NodeId
+    | NRCoSoloField !NodeId
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FlatNode
@@ -869,6 +875,7 @@ toFRep FloatRep = FFloatRep
 toFRep DoubleRep = FDoubleRep
 toFRep BoxedUnliftedRep = FBoxedUnliftedRep
 toFRep ZeroBitRep = FZeroBitRep
+toFRep LiftedSoloRep = FLiftedSoloRep
 
 fromFRep :: FUnliftedRep -> UnliftedRep
 fromFRep FIntRep = IntRep
@@ -877,6 +884,7 @@ fromFRep FFloatRep = FloatRep
 fromFRep FDoubleRep = DoubleRep
 fromFRep FBoxedUnliftedRep = BoxedUnliftedRep
 fromFRep FZeroBitRep = ZeroBitRep
+fromFRep FLiftedSoloRep = LiftedSoloRep
 
 toFBinary :: DHCore.Dep.Prim.Internal.Binary -> FBinary
 toFBinary BZero = FBZero
@@ -1108,6 +1116,7 @@ internTy ty = case ty of
         internNode (NTFam (encodeNat f) args')
     THidden e -> internExpr e >>= internNode . NTHidden
     TPrim p -> internNode (NTPrim (toFPrimTy p))
+    TSolo field -> internTy field >>= internNode . NTSolo
     TApp f a -> do
         f' <- internTy f
         a' <- internTy a
@@ -1448,6 +1457,7 @@ internRCo rco = case rco of
         r' <- internRCo r
         internNode (NRCoSizeArr c' r')
     RCoSizeArrCod r -> internRCo r >>= internNode . NRCoSizeArrCod
+    RCoSoloField r -> internRCo r >>= internNode . NRCoSoloField
 
 internRArg :: RArg -> IM NodeId
 internRArg (RANom c) = internCo c >>= internNode . NRANom
@@ -1754,6 +1764,11 @@ internExpr expr = case expr of
         r' <- internTy r
         alts' <- mapM internExpr alts
         internNode (NECaseR q' i' s' c' r' alts')
+    ESolo field -> internExpr field >>= internNode . NESolo
+    ECaseSolo producer arm -> do
+        producer' <- internExpr producer
+        arm' <- internExpr arm
+        internNode (NECaseSolo producer' arm')
     EIntAdd w a b -> do
         a' <- internExpr a
         b' <- internExpr b
@@ -1915,6 +1930,7 @@ decodeTableFast total flatNodes = do
             NTFam f args -> DT . TFam (decodeNat f) <$> mapM getT args
             NTHidden e -> DT . THidden <$> getE e
             NTPrim p -> Right (DT (TPrim (fromFPrimTy p)))
+            NTSolo field -> DT . TSolo <$> getT field
             NTApp f a -> (\f' a' -> DT (TApp f' a')) <$> getT f <*> getT a
             NTCast u k -> (\u' k' -> DT (TCast u' k')) <$> getT u <*> getKC k
             NTCApp f c -> (\f' c' -> DT (TCApp f' c')) <$> getT f <*> getC c
@@ -2042,6 +2058,7 @@ decodeTableFast total flatNodes = do
                     <*> getR r
             NRCoSizeArr c r -> (\c' r' -> DR (RCoSizeArr c' r')) <$> getC c <*> getR r
             NRCoSizeArrCod r -> DR . RCoSizeArrCod <$> getR r
+            NRCoSoloField r -> DR . RCoSoloField <$> getR r
             NRANom c -> DA . RANom <$> getC c
             NRARep r -> DA . RARep <$> getR r
             NRAPhant t1 t2 -> (\t1' t2' -> DA (RAPhant t1' t2')) <$> getT t1 <*> getT t2
@@ -2145,6 +2162,8 @@ decodeTableFast total flatNodes = do
             NECase q s r alts -> (\q' s' r' alts' -> DE (ECase q' s' r' alts')) <$> getT q <*> getE s <*> getT r <*> mapM getE alts
             NECaseMatch s r m u -> (\s' r' m' u' -> DE (ECaseMatch s' r' m' u')) <$> getE s <*> getT r <*> getE m <*> getE u
             NECaseR q i s c r alts -> (\q' i' s' c' r' alts' -> DE (ECaseR q' i' s' c' r' alts')) <$> getT q <*> getT i <*> getE s <*> getC c <*> getT r <*> mapM getE alts
+            NESolo field -> DE . ESolo <$> getE field
+            NECaseSolo producer arm -> (\p a -> DE (ECaseSolo p a)) <$> getE producer <*> getE arm
             NEIntAdd w a b -> (\a' b' -> DE (EIntAdd (fromFIntWidth w) a' b')) <$> getE a <*> getE b
             NECaseLit s r keys arms def ->
                 (\s' r' arms' def' -> DE (ECaseLit s' r' (map fromFPrimLit keys) arms' def'))

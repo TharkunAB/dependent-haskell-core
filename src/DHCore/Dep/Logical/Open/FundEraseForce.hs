@@ -33,6 +33,7 @@ import DHCore.Dep.Ends (
     pushXsOrdR (..),
  )
 import DHCore.Dep.EraseThm (RStepsTo, RTerm (..))
+import DHCore.Dep.EraseThm.Step (CastOperand (..), representationalOperand)
 import DHCore.Dep.Fresh (neqIrrefl)
 import DHCore.Dep.Logical.NbE (tConAppAbsurd (..))
 import DHCore.Dep.Logical.Open.Elim (ConSlotsOkO (..), ForcedConValO (..), algDeclVal, castConNoActive, castConSlotsOk, castRConNoActive)
@@ -276,18 +277,8 @@ repPushE sig rt _ ss _ rco j _ ord xs kos es _ dcastR ready' ifields stPush hrco
     case rcoEnds sig [] rco hrco of
         Is2 _ u2 -> case isConSpineVal (tConSpine u2) eqPush of
             Is2 _ ts2 -> case eqNext of
-                Refl -> case dcastR of
-                    TyCastR (TyCon ld lcon _ ok0) _ _ -> case algDeclVal sig ld of
-                        Is2 _ cs -> case lookupVal cs lcon of
-                            Is (MkCon slots) ->
-                                ForcedE
-                                    ts2
-                                    (pushXsOrdR ord j rco xs Zero xs kos es)
-                                    (pushKosOrdR ord j rco xs Zero kos es kos es)
-                                    (pushEsOrdR ord j rco xs Zero kos es kos es)
-                                    (FCVBare (stepsSingle stPush) (readyPushEsOrdR ord j rco xs Zero kos es kos es ready'))
-                                    (castPushFieldsRepE sig rt ss j rco xs Zero kos es kos es slots ok0 ready' ifields)
-                    TyCastRPrim (TyCon ld lcon _ ok0) _ -> case algDeclVal sig ld of
+                Refl -> case representationalOperand dcastR of
+                    CastOperand (TyCon ld lcon _ ok0) -> case algDeclVal sig ld of
                         Is2 _ cs -> case lookupVal cs lcon of
                             Is (MkCon slots) ->
                                 ForcedE
@@ -399,3 +390,4 @@ bareAtConAppE sig rt d ss ws ts0 e de (MkMuDataE j ts ord xs kos es rs conCodes 
                             Eq2 Refl Refl -> case tConSpineConApp d ts0 of
                                 Refl -> case eqSp of {}
                     TyCastRPrim _ _ -> tConAppAbsurd d ts0 Refl
+                    TyCastRSolo _ _ _ -> tConAppAbsurd d ts0 Refl

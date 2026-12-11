@@ -141,6 +141,7 @@ isReflKernelRCo rvs rco = case rco of
     RCoFunDom c -> isReflKernelRCo rvs c
     RCoFunInst c _ -> isReflKernelRCo rvs c
     RCoPiDom c -> isReflKernelRCo rvs c
+    RCoSoloField c -> isReflKernelRCo rvs c
     RCoRCoArrL c -> isReflKernelRCo rvs c
     RCoRCoArrR c -> isReflKernelRCo rvs c
     RCoRCoInst c _ -> isReflKernelRCo rvs c
@@ -231,6 +232,9 @@ mutate = go []
                 <|> ECaseMatch e r m <$> go rvs u
         EIntAdd w a b ->
             (\a' -> EIntAdd w a' b) <$> go rvs a <|> EIntAdd w a <$> go rvs b
+        ESolo field -> ESolo <$> go rvs field
+        ECaseSolo p a ->
+            (\p' -> ECaseSolo p' a) <$> go rvs p <|> ECaseSolo p <$> go rvs a
         ECaseLit e r keys arms def ->
             (\e' -> ECaseLit e' r keys arms def) <$> go rvs e
                 <|> (\arms' -> ECaseLit e r keys arms' def) <$> mutateList (map Succ rvs) arms
@@ -305,6 +309,9 @@ mutateLinear = go
                 <|> ECaseMatch e r m <$> go u
         EIntAdd w a b ->
             (\a' -> EIntAdd w a' b) <$> go a <|> EIntAdd w a <$> go b
+        ESolo field -> ESolo <$> go field
+        ECaseSolo p a ->
+            (\p' -> ECaseSolo p' a) <$> go p <|> ECaseSolo p <$> go a
         ECaseLit e r ks arms def ->
             (\e' -> ECaseLit e' r ks arms def) <$> go e
                 <|> (\arms' -> ECaseLit e r ks arms' def) <$> goList arms
@@ -340,6 +347,7 @@ prettyTy t = case t of
     TMultiplicity -> "Multiplicity"
     TMultOne -> "One"
     TMultMany -> "Many"
+    TSolo field -> "(# " ++ prettyTy field ++ " #)"
     TMultMul p q -> "(MultMul " ++ prettyTy p ++ " " ++ prettyTy q ++ ")"
     TSize -> "Size"
     TExtSize -> "ExtSize"
@@ -398,6 +406,7 @@ prettyTy t = case t of
     prettyKind (KUnboxed DoubleRep) = "TYPE DoubleRep"
     prettyKind (KUnboxed BoxedUnliftedRep) = "TYPE UnliftedRep"
     prettyKind (KUnboxed ZeroBitRep) = "CONSTRAINT ZeroBitRep"
+    prettyKind (KUnboxed LiftedSoloRep) = "TYPE LiftedSoloRep"
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"

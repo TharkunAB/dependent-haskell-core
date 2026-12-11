@@ -95,6 +95,9 @@ module DHCore.Dep.Typing (
     FieldMultsOk (..),
     HasType (..),
     RuntimeType (..),
+    SoloArmMult (..),
+    soloArmMultShift (..),
+    soloArmMultSubst (..),
     LitBranches (..),
     SlotsOk (..),
     AltsOk (..),
@@ -238,7 +241,8 @@ checked kind.
 
 {- Note [Concrete unboxed results]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'KPrim' gives each primitive type its runtime representation. 'KArrPrim'
+'KPrim' gives each primitive type its runtime representation. 'KSolo'
+checks the one lifted field of a native singleton result. 'KArrPrim'
 permits a lifted argument and a concrete primitive result. The ordinary
 function itself has kind 'KType'. The rules for retained functions, type
 abstractions, and coercion abstractions require a lifted body type. A
@@ -456,6 +460,13 @@ data HasKind sig g t k where
     KHidden :: TypeRetKind k -> HasType sig (relCtx g) pkg (TExists f k b) -> HasKind sig g (THidden pkg) k
     KFamily :: Lookup sig f (MkFamilyDecl ks mode rules) -> KArgs sig g args ks [] -> HasKind sig g (TFam f args) KType
     KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
+    KSolo :: HasKind sig g field KType -> HasKind sig g (TSolo field) (KUnboxed LiftedSoloRep)
+    KArrSolo ::
+        HasKind sig g mf (KTy TMatchability) ->
+        HasKind sig g mp (KTy TMultiplicity) ->
+        HasKind sig g a KType ->
+        HasKind sig g field KType ->
+        HasKind sig g (TArr tm mf mp a (TSolo field)) KType
     KArrPrim ::
         HasKind sig g mf (KTy TMatchability) ->
         HasKind sig g mp (KTy TMultiplicity) ->
@@ -1107,6 +1118,7 @@ data RoleTy rt rs t req where
         RoleTy rt rs t2 req ->
         RoleTy rt (RNom : rs) b req ->
         RoleTy rt rs (TCoArrR t1 t2 b) req
+    RTSolo :: RoleTy rt rs a req -> RoleTy rt rs (TSolo a) req
     RTPrim :: RoleTy rt rs (TPrim p) req
     RTCon :: RoleTy rt rs (TCon d) req
     RTApp ::
@@ -1164,6 +1176,8 @@ data RoleExpr rt rs e where
     RESubMult :: RoleExpr rt rs e -> RoleExpr rt rs (ESubMult e sc)
     RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
     RECaseMatch :: RoleExpr rt rs e -> RoleExpr rt rs m -> RoleExpr rt rs u -> RoleExpr rt rs (ECaseMatch e r m u)
+    RESolo :: RoleExpr rt rs e -> RoleExpr rt rs (ESolo e)
+    RECaseSolo :: RoleExpr rt rs e -> RoleExpr rt rs arm -> RoleExpr rt rs (ECaseSolo e arm)
     REIntAdd :: RoleExpr rt rs a -> RoleExpr rt rs b -> RoleExpr rt rs (EIntAdd w a b)
     RECaseLit :: RoleExpr rt rs e -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt (RNom : rs) def -> RoleExpr rt rs (ECaseLit e r ks arms def)
     RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase q e r alts)
@@ -1407,6 +1421,11 @@ data RCoHas sig g rco t1 t2 where
     RCCod ::
         RCoHas sig g rco (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2) ->
         RCoHas sig g (RCoCod rco) b1 b2
+    RCSoloField ::
+        HasKind sig g a KType ->
+        HasKind sig g b KType ->
+        RCoHas sig g rco (TSolo a) (TSolo b) ->
+        RCoHas sig g (RCoSoloField rco) a b
     RCInst ::
         RCoHas sig g rco (TAll tm1 mf1 k b1) (TAll tm2 mf2 k b2) ->
         HasKind sig g t k ->
@@ -1865,6 +1884,7 @@ data Apart t1 t2 where
 type RuntimeType :: Sig -> List Entry -> Ty -> Type
 data RuntimeType sig g t where
     LiftedResult :: HasKind sig g t KType -> RuntimeType sig g t
+    SoloResult :: HasKind sig g field KType -> RuntimeType sig g (TSolo field)
     PrimitiveResult :: RuntimeType sig g (TPrim p)
 
 -- | Each literal key has one branch, and all branches have the indicated type.
@@ -1985,6 +2005,8 @@ data HasType sig g e a where
     TyCoAppR :: HasType sig g f (TCoArrR t1 t2 b) -> RCoHas sig g co t1 t2 -> HasType sig g (ECoAppR f co) (instRCo b co)
     TyCastPrim :: HasType sig g e t -> CoHas sig g co t (TPrim p) -> HasType sig g (ECast e co) (TPrim p)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
+    TyCastSolo :: HasType sig g e t -> CoHas sig g co t (TSolo field) -> HasKind sig g field KType -> HasType sig g (ECast e co) (TSolo field)
+    TyCastRSolo :: HasType sig g e t -> RCoHas sig g rco t (TSolo field) -> HasKind sig g field KType -> HasType sig g (ECastR e rco) (TSolo field)
     TyCastRPrim :: HasType sig g e t -> RCoHas sig g rco t (TPrim p) -> HasType sig g (ECastR e rco) (TPrim p)
     TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2
     TySubMult :: HasType sig g e t1 -> SubMultHas sig g sc t1 t2 -> HasType sig g (ESubMult e sc) t2
@@ -2000,6 +2022,13 @@ data HasType sig g e a where
         HasType sig g m r ->
         HasType sig g u r ->
         HasType sig g (ECaseMatch e r m u) r
+    TySolo :: HasKind sig g field KType -> HasType sig g e field -> HasType sig g (ESolo e) (TSolo field)
+    TyCaseSolo ::
+        SoloArmMult q ->
+        HasType sig g e (TSolo field) ->
+        HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+        HasKind sig g r KType ->
+        HasType sig g (ECaseSolo e arm) r
     TyIntAdd :: HasType sig g a (TPrim PInt) -> HasType sig g b (TPrim PInt) -> HasType sig g (EIntAdd w a b) (TPrim PInt)
     TyCaseLit ::
         HasType sig g e (TPrim p) ->
@@ -2072,6 +2101,21 @@ data HasType sig g e a where
         HasType sig g e a ->
         SizeSubHas sig g sc a b ->
         HasType sig g (ECoerceSize e sc) b
+
+-- | The branch binds its field at multiplicity One or Many.
+data SoloArmMult (q :: Ty) where
+    SoloOne :: SoloArmMult TMultOne
+    SoloMany :: SoloArmMult TMultMany
+
+-- | Shifting leaves the branch multiplicity fixed.
+soloArmMultShift :: foreach (c :: Nat) -> SoloArmMult q -> shiftTy c q :~: q
+soloArmMultShift _ SoloOne = Refl
+soloArmMultShift _ SoloMany = Refl
+
+-- | Substitution leaves the branch multiplicity fixed.
+soloArmMultSubst :: foreach (c :: Nat) (r :: Repl) -> SoloArmMult q -> substTy c r q :~: q
+soloArmMultSubst _ _ SoloOne = Refl
+soloArmMultSubst _ _ SoloMany = Refl
 
 -- | Transport an expression at an erased index kind to the target index type.
 castIndex ::
@@ -2445,6 +2489,7 @@ data CastRValue sig g v rco where
     CRVSizeMax :: CastRValue sig g (ESizeMax i j) rco
     CRVSizeFin :: CastRValue sig g (ESizeFin i) rco
     CRVSizeInfty :: CastRValue sig g ESizeInfty rco
+    CRVSolo :: CastRValue sig g (ESolo e) rco
     CRVLit :: CastRValue sig g (ELit l) rco
     CRVPack :: Value sig g v -> CastRValue sig g (EPack schema w v) rco
     CRVSubMult :: isAtomSubMult sc :~: True -> Value sig g v -> CastRValue sig g (ESubMult v sc) rco
@@ -2482,6 +2527,7 @@ data Value sig g e where
     VSizeSubLam :: Value sig g (ESizeSubLam a b e)
     VDelay :: Value sig g (EDelay s i f body)
     VCoerceSize :: isAtomSizeSub sc :~: True -> Value sig g v -> Value sig g (ECoerceSize v sc)
+    VSolo :: Value sig g (ESolo e)
     VLit :: Value sig g (ELit l)
     VCon :: FieldsReady ELit ord es -> Value sig g (ECon d i ts ord xs kos es)
     VMatch :: Value sig g (EMatch m)
@@ -2564,6 +2610,8 @@ castView (ECase _ _ _ _) = NotCast Refl
 castView (ECaseMatch _ _ _ _) = NotCast Refl
 castView (ECaseR _ _ _ _ _ _) = NotCast Refl
 castView (EIntAdd _ _ _) = NotCast Refl
+castView (ESolo _) = NotCast Refl
+castView (ECaseSolo _ _) = NotCast Refl
 castView (ECaseLit _ _ _ _ _) = NotCast Refl
 castView (ELet _ _ _ _) = NotCast Refl
 castView (EFix _ _) = NotCast Refl
@@ -2622,6 +2670,8 @@ isCastShift _ (ECase _ _ _ _) = Refl
 isCastShift _ (ECaseMatch _ _ _ _) = Refl
 isCastShift _ (ECaseR _ _ _ _ _ _) = Refl
 isCastShift _ (EIntAdd _ _ _) = Refl
+isCastShift _ (ESolo _) = Refl
+isCastShift _ (ECaseSolo _ _) = Refl
 isCastShift _ (ECaseLit _ _ _ _ _) = Refl
 isCastShift _ (ELet _ _ _ _) = Refl
 isCastShift _ (EFix _ _) = Refl
@@ -2677,6 +2727,8 @@ isCastSubst _ _ (ECase _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseMatch _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseR _ _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EIntAdd _ _ _) _ _ = Refl
+isCastSubst _ _ (ESolo _) _ _ = Refl
+isCastSubst _ _ (ECaseSolo _ _) _ _ = Refl
 isCastSubst _ _ (ECaseLit _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ELet _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EFix _ _) _ _ = Refl
@@ -2820,6 +2872,7 @@ data Step sig g e e' where
     SCastSizeMax :: Step sig g (ECast (ESizeMax i j) co) (ECastR (ESizeMax i j) (RCoSub co))
     SCastSizeFin :: Step sig g (ECast (ESizeFin i) co) (ECastR (ESizeFin i) (RCoSub co))
     SCastSizeInfty :: Step sig g (ECast ESizeInfty co) (ECastR ESizeInfty (RCoSub co))
+    SCastSolo :: Step sig g (ECast (ESolo e) co) (ECastR (ESolo e) (RCoSub co))
     SCastLit :: Step sig g (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
     SCastPack :: Value sig g v -> Step sig g (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
     SCastSubMult ::
@@ -2969,6 +3022,11 @@ data Step sig g e e' where
     SCaseMatchU :: Step sig g (ECaseMatch (EMatch Unmatchable) r m u) u
     SCaseMatchCastM :: Step sig g (ECaseMatch (ECastR (EMatch Matchable) rco) r m u) m
     SCaseMatchCastU :: Step sig g (ECaseMatch (ECastR (EMatch Unmatchable) rco) r m u) u
+    SCaseSoloScrut :: Step sig g e e' -> Step sig g (ECaseSolo e arm) (ECaseSolo e' arm)
+    SCaseSolo :: Step sig g (ECaseSolo (ESolo e) arm) (EApp arm e)
+    SCaseSoloCast ::
+        RCoHas sig g rco (TSolo a) (TSolo b) ->
+        Step sig g (ECaseSolo (ECastR (ESolo e) rco) arm) (EApp arm (ECastR e (RCoSoloField rco)))
     SIntAddLeft :: PrimFieldReduction sig g a a' -> Step sig g (EIntAdd w a b) (EIntAdd w a' b)
     SIntAddRight :: PrimFieldReduction sig g b b' -> Step sig g (EIntAdd w (ELit (LInt n)) b) (EIntAdd w (ELit (LInt n)) b')
     SIntAddValues :: Step sig g (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) (ELit (LInt (addMachineInt w a b)))

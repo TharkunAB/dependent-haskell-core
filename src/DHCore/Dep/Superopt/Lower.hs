@@ -161,7 +161,7 @@ import DHCore.Dep.Comb.Scott (
 import DHCore.Dep.Complete (absurdClosed)
 import DHCore.Dep.Context (Is (..), Is2 (..), applyArgsSplit, typeOfD)
 import DHCore.Dep.EraseThm.CallByNeed (plusSuccR, plusZeroR)
-import DHCore.Dep.EraseThm.Step (eraseTerm (..))
+import DHCore.Dep.EraseThm.Step (CastOperand (..), eraseTerm (..), nominalOperand, representationalOperand)
 import DHCore.Dep.Hilbert.Syntax (andBool (..))
 import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftSubstArgs, substParamsDUTy, substShiftArgs)
@@ -1180,12 +1180,10 @@ superLowerVerified sig g depth e d = case e of
     ECoAppR f _ -> case d of
         TyCoAppR df _ -> case superLowerVerified sig g depth f df of
             MkLoweredTerm (Is fL) nf -> MkLoweredTerm (Is (LApp fL lId)) (NPLApp nf noProbeId)
-    ECast x _ -> case d of
-        TyCast de _ _ -> superLowerVerified sig g depth x de
-        TyCastPrim de _ -> superLowerVerified sig g depth x de
-    ECastR x _ -> case d of
-        TyCastR de _ _ -> superLowerVerified sig g depth x de
-        TyCastRPrim de _ -> superLowerVerified sig g depth x de
+    ECast x _ -> case nominalOperand d of
+        CastOperand de -> superLowerVerified sig g depth x de
+    ECastR x _ -> case representationalOperand d of
+        CastOperand de -> superLowerVerified sig g depth x de
     ESubMult x _ -> case d of
         TySubMult de _ -> superLowerVerified sig g depth x de
     EPack _ _ x -> case d of

@@ -30,6 +30,7 @@ module DHCore.Dep.Logical.Open.FundEraseBase (
 import DHCore.Dep.Context
 import DHCore.Dep.EraseThm (RStep (..), RTerm (..), substRTerm (..))
 import DHCore.Dep.EraseThm.RuntimePSubst (lookupTailR (..), psubstR (..))
+import DHCore.Dep.EraseThm.Step (CastOperand (..), representationalOperand)
 import DHCore.Dep.Hilbert.SystemTCompileCore (rStepsAppL, rStepsCoApp, rStepsUnbox)
 import DHCore.Dep.Lemmas (substShiftE (..))
 import DHCore.Dep.Logical.NbE (LogicalTypeHit, SubList (..))
@@ -179,8 +180,8 @@ data FundE1 sig rt g e a r where
 
 -- | Use the typing of the term under a representational cast.
 underCastR :: HasType sig g (ECastR e rco) res -> (forall r. HasType sig g e r -> x) -> x
-underCastR (TyCastR d _ _) k = k d
-underCastR (TyCastRPrim d _) k = k d
+underCastR dc k = case representationalOperand dc of
+    CastOperand d -> k d
 
 -- | Eliminate 'RelArr' on an application. See Note [The binary fundamental lemma].
 elimRelArr ::

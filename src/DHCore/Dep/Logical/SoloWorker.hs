@@ -18,6 +18,7 @@ module DHCore.Dep.Logical.SoloWorker (
     discardNativeSoloCall,
 ) where
 
+import DHCore.Dep.EraseThm.Runtime (eraseNativeSolo (..))
 import DHCore.Dep.EraseThm.RuntimeLemmas (substShiftRTerm)
 import DHCore.Dep.EraseThm.Step (Absurd, RStep (..), RStepsTo, RTerm (..), RValue (..), rStepUnique, rValueNoStep, shiftRTerm (..))
 import DHCore.Dep.Sig (Lookup (LHere))
@@ -70,10 +71,6 @@ step that releases the ordinary alternative application. It needs no
 new erased term or evaluation rule. The native representation and
 its typed constructor and eliminator remain separate obligations.
 -}
-
--- | Interpretation of a ready native singleton in the erased calculus.
-eraseNativeSolo :: RTerm -> RTerm
-eraseNativeSolo field = RLam (RApp (RVar Zero) (shiftRTerm Zero field))
 
 -- | Demand the producer, then pass the original component to the arm.
 selectNativeSolo ::

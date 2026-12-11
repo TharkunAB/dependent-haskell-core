@@ -90,6 +90,7 @@ freeInTy target = \case
     STMultMul p q -> freeInTy target p || freeInTy target q
     STCon _ -> False
     STPrim _ -> False
+    STSolo field -> freeInTy target field
     STApp f a -> freeInTy target f || freeInTy target a
     STArr a b -> freeInTy target a || freeInTy target b
     STArrM a b -> freeInTy target a || freeInTy target b
@@ -195,21 +196,23 @@ data UsageFlags = UsageFlags
     , ufMatchability :: !Bool
     , ufLinear :: !Bool
     , ufIntWidths :: ![IntWidth]
+    , ufSolo :: !Bool
     }
 
 instance Semigroup UsageFlags where
-    UsageFlags a1 p1 f1 m1 l1 w1 <> UsageFlags a2 p2 f2 m2 l2 w2 =
-        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2) (w1 `union` w2)
+    UsageFlags a1 p1 f1 m1 l1 w1 s1 <> UsageFlags a2 p2 f2 m2 l2 w2 s2 =
+        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2) (w1 `union` w2) (s1 || s2)
 
 instance Monoid UsageFlags where
-    mempty = UsageFlags False False False False False []
+    mempty = UsageFlags False False False False False [] False
 
-usePrims, useFamily, useMatchability, useAssumed, useLinear :: UsageFlags
+usePrims, useFamily, useMatchability, useAssumed, useLinear, useSolo :: UsageFlags
 usePrims = mempty{ufPrims = True}
 useFamily = mempty{ufFamily = True}
 useMatchability = mempty{ufMatchability = True}
 useAssumed = mempty{ufAssumed = True}
 useLinear = mempty{ufLinear = True}
+useSolo = mempty{ufSolo = True}
 
 scanMult :: STy -> UsageFlags
 scanMult STMultMany = mempty
@@ -255,6 +258,7 @@ scanTy = \case
     STMultMul p q -> useLinear <> scanTy p <> scanTy q
     STCon _ -> mempty
     STPrim _ -> usePrims
+    STSolo field -> useSolo <> scanTy field
     STApp f a -> scanTy f <> scanTy a
     STArr a b -> scanTy a <> scanTy b
     STArrM a b -> scanTy a <> scanTy b
@@ -292,6 +296,8 @@ scanExpr = \case
     SELit _ -> usePrims
     SELam mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
     SELamR _ mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
+    SESolo field -> useSolo <> scanExpr field
+    SECaseSolo producer arm -> useSolo <> scanExpr producer <> scanExpr arm
     SEIntAdd w left right -> usePrims{ufIntWidths = [w]} <> scanExpr left <> scanExpr right
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
@@ -341,6 +347,7 @@ emitRep = \case
     FloatRep -> "'FloatRep"
     DoubleRep -> "'DoubleRep"
     BoxedUnliftedRep -> "'BoxedRep 'Unlifted"
+    LiftedSoloRep -> "'TupleRep '[ 'BoxedRep 'Lifted]"
     ZeroBitRep -> "'TupleRep '[]"
 
 emitPrimTy :: PrimTy -> String
@@ -410,6 +417,7 @@ emitTy env = \case
     STMultMul p q -> "MultMul " ++ emitTyAtom env p ++ " " ++ emitTyAtom env q
     STCon nm -> emitName nm
     STPrim p -> emitPrimTy p
+    STSolo field -> "(# " ++ emitTy env field ++ " #)"
     STApp f a -> emitTyApp env f ++ " " ++ emitTyAtom env a
     STArr a b -> emitTyApp env a ++ " -> " ++ emitTy env b
     STArrM a b -> emitTyApp env a ++ " -> " ++ emitTy env b
@@ -589,6 +597,7 @@ renameFreeSTy old new = \case
     STMultMul p q -> STMultMul (renameFreeSTy old new p) (renameFreeSTy old new q)
     STCon nm -> STCon nm
     STPrim p -> STPrim p
+    STSolo field -> STSolo (renameFreeSTy old new field)
     STApp f a -> STApp (renameFreeSTy old new f) (renameFreeSTy old new a)
     STArr a b -> STArr (renameFreeSTy old new a) (renameFreeSTy old new b)
     STArrM a b -> STArrM (renameFreeSTy old new a) (renameFreeSTy old new b)
@@ -643,6 +652,8 @@ renameFreeSExpr old new = \case
         SELam (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
     SELamR vis mp nm a b ->
         SELamR vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
+    SESolo field -> SESolo (renameFreeSExpr old new field)
+    SECaseSolo producer arm -> SECaseSolo (renameFreeSExpr old new producer) (renameFreeSExpr old new arm)
     SEIntAdd w left right -> SEIntAdd w (renameFreeSExpr old new left) (renameFreeSExpr old new right)
     SEApp f a -> SEApp (renameFreeSExpr old new f) (renameFreeSExpr old new a)
     SETLam nm k b ->
@@ -946,6 +957,16 @@ emitExpr env ind = \case
     SELit lit -> emitPrimLit lit
     SELam _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
     SELamR _ _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
+    SESolo field -> "(# " ++ emitExpr env ind field ++ " #)"
+    SECaseSolo producer (SELam _ nm _ body) ->
+        "(case " ++ emitExpr env ind producer ++ " of { (# " ++ emitName nm ++ " #) -> " ++ emitExpr env ind body ++ " })"
+    SECaseSolo producer arm ->
+        let printedArm = emitExprApp env ind arm
+            fresh nm
+                | nm `isInfixOf` printedArm = fresh ('_' : nm)
+                | otherwise = nm
+            name = fresh "dhcore_solo_field"
+         in "(case " ++ emitExpr env ind producer ++ " of { (# " ++ name ++ " #) -> " ++ printedArm ++ " " ++ name ++ " })"
     SEIntAdd _ left right ->
         let printedRight = emitExpr env ind right
             -- The left binder scopes over the right scrutinee.
@@ -1201,6 +1222,7 @@ emitHaskellCore declaredWidth modName decls defs mEntry =
                 ++ (if ufPrims flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE MagicHash #-}", "{-# LANGUAGE PolyKinds #-}"] else [])
                 ++ (if ufLinear flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE LinearTypes #-}"] else [])
                 ++ ["{-# LANGUAGE CPP #-}" | not (null widths)]
+                ++ ["{-# LANGUAGE UnboxedTuples #-}" | ufSolo flags]
         pragmas = Set.toAscList (Set.fromList (basePragmas ++ extraPragmas))
         imports =
             [ "import Data.Kind (Type)"

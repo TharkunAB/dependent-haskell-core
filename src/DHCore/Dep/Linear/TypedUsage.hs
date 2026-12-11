@@ -98,6 +98,7 @@ import DHCore.Dep.Syntax (
     Expr (..),
     MatchFlag (..),
     RArg (..),
+    TermMode (..),
     Ty (..),
     altTy,
     instCo (..),
@@ -127,6 +128,7 @@ import DHCore.Dep.Typing (
     PackedWitness,
     RCoHas,
     SlotMultsOk,
+    SoloArmMult (..),
     SlotsOk (..),
     SubMultHas,
     lenCtx,
@@ -384,6 +386,15 @@ data TypedUsageOk sig g e a delta where
         Lookup cs i (MkCon slots) ->
         TypedSlotsUsageOk sig g slots xs kos es (tyArgs (revTys ts)) delta ->
         TypedUsageOk sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts) delta
+    TUOSolo ::
+        TypedUsageOk sig g field a delta ->
+        TypedUsageOk sig g (ESolo field) (TSolo a) delta
+    TUOCaseSolo ::
+        Is pm ->
+        MultOfTy (lenCtx g) q pm ->
+        TypedUsageOk sig g producer (TSolo a) dp ->
+        TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q a r) da ->
+        TypedUsageOk sig g (ECaseSolo producer arm) r (addCtx da (scaleCtx pm dp))
     TUOCaseMatch ::
         Is q ->
         TypedUsageOk sig g scrut TMatchability ds ->
@@ -576,6 +587,8 @@ typedUsageLen (TUOCast _ d) = typedUsageLen d
 typedUsageLen (TUOCastR _ d) = typedUsageLen d
 typedUsageLen (TUOSubMult _ d) = typedUsageLen d
 typedUsageLen (TUOCon _ _ dfs) = typedSlotsUsageLen dfs
+typedUsageLen (TUOSolo d) = typedUsageLen d
+typedUsageLen (TUOCaseSolo (Is pm) _ dp da) = addCtxLen (typedUsageLen da) (scaleCtxLen pm (typedUsageLen dp))
 typedUsageLen (TUOCaseMatch (Is q) ds dm du) =
     addCtxLen (scaleCtxLen q (typedUsageLen ds)) (supCtxLen (typedUsageLen dm) (typedUsageLen du))
 typedUsageLen (TUOCaseLit (Is q) ds da) =
@@ -637,6 +650,12 @@ typedUsageBF (TUOCast _ d) = typedUsageBF d
 typedUsageBF (TUOCastR _ d) = typedUsageBF d
 typedUsageBF (TUOSubMult _ d) = typedUsageBF d
 typedUsageBF (TUOCon _ _ dfs) = typedSlotsUsageBF dfs
+typedUsageBF (TUOSolo d) = typedUsageBF d
+typedUsageBF (TUOCaseSolo (Is pm) _ dp da) =
+    addCtxBF
+        (sameLenTrans (sameLenSym (typedUsageLen da)) (scaleCtxLen pm (typedUsageLen dp)))
+        (typedUsageBF da)
+        (scaleCtxBF pm (typedUsageBF dp))
 typedUsageBF (TUOCaseMatch (Is q) ds dm du) =
     let lmu = sameLenTrans (sameLenSym (typedUsageLen dm)) (typedUsageLen du)
         lAll = sameLenTrans (sameLenSym (scaleCtxLen q (typedUsageLen ds))) (supCtxLen (typedUsageLen dm) (typedUsageLen du))
@@ -1186,6 +1205,11 @@ checkTypedUsageRes sig g e d = case e of
                 Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
                 Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCast c uE))
                 Nothing -> Nothing
+        TyCastSolo dE c _ -> case coEnds sig g co c of
+            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
+                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
+                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCast c uE))
+                Nothing -> Nothing
         TyCastPrim dE c -> case coEnds sig g co c of
             Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
                 Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCast c ab))
@@ -1193,6 +1217,11 @@ checkTypedUsageRes sig g e d = case e of
                 Nothing -> Nothing
     ECastR e0 rco -> case d of
         TyCastR dE r _ -> case rcoEnds sig g rco r of
+            Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
+                Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCastR r ab))
+                Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCastR r uE))
+                Nothing -> Nothing
+        TyCastRSolo dE r _ -> case rcoEnds sig g rco r of
             Is2 _ t2 -> case checkTypedUsageRes sig g e0 dE of
                 Just (URAbsurd _ ab) -> Just (URAbsurd (Is t2) (ABCastR r ab))
                 Just (URConcrete _ de uE) -> Just (URConcrete (Is t2) de (TUOCastR r uE))
@@ -1222,6 +1251,19 @@ checkTypedUsageRes sig g e d = case e of
                         Just (CheckedTypedSlots delta uSlots) ->
                             Just (URConcrete (Is (tConApp dc ts)) delta (TUOCon ld li uSlots))
                         Nothing -> Nothing
+    ESolo field -> case d of
+        TySolo _ dField -> case checkTypedUsageRes sig g field dField of
+            Just rf -> case toConcreteUsage g field rf of
+                ConcreteUsage (Is a) delta uField -> Just (URConcrete (Is (TSolo a)) delta (TUOSolo uField))
+            Nothing -> Nothing
+    ECaseSolo producer arm -> case d of
+        TyCaseSolo mult dP dA _ -> case (checkTypedUsageRes sig g producer dP, checkTypedUsageRes sig g arm dA) of
+            (Just rp, Just ra) -> case (toConcreteUsage g producer rp, toConcreteUsage g arm ra) of
+                (ConcreteUsage _ dp uP, ConcreteUsage iArm da uA) -> case arrParts iArm of
+                    ArrParts _ _ _ r -> case mult of
+                        SoloOne -> Just (URConcrete (Is r) (addCtx da (scaleCtx MOne dp)) (TUOCaseSolo (Is MOne) MOOne uP uA))
+                        SoloMany -> Just (URConcrete (Is r) (addCtx da (scaleCtx MMany dp)) (TUOCaseSolo (Is MMany) MOMany uP uA))
+            _ -> Nothing
     ECaseMatch scrut r m u -> case d of
         TyCaseMatch dS _ dM dU -> case checkTypedUsageRes sig g scrut dS of
             Just rs -> case toConcreteUsage g scrut rs of

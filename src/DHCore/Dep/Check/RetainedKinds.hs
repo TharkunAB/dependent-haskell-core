@@ -98,11 +98,13 @@ castCoArrBodyKind sig g t1 s1 t2 s2 e1 e2 b d1 d2 kb =
 -- | Ordinary and retained functions both have a lifted domain.
 domainKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g a KType
 domainKind OrdinaryFun (KArr _ _ a _) = a
+domainKind OrdinaryFun (KArrSolo _ _ a _) = a
 domainKind OrdinaryFun (KArrPrim _ _ a) = a
 domainKind RetainedFun (KPi _ _ a _) = a
 
 -- | Ordinary and retained functions both have a well-kinded multiplicity.
 multKind :: FunView t tm mp a b -> HasKind sig g t k -> HasKind sig g mp (KTy TMultiplicity)
 multKind OrdinaryFun (KArr _ mp _ _) = mp
+multKind OrdinaryFun (KArrSolo _ mp _ _) = mp
 multKind OrdinaryFun (KArrPrim _ mp _) = mp
 multKind RetainedFun (KPi _ mp _ _) = mp

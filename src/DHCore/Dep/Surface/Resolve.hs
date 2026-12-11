@@ -866,6 +866,9 @@ resTy env (STCast st skco) = case resTy env st of
         ElabErr err -> ElabErr err
         ElabOk kco -> ElabOk (TCast t kco)
 resTy _ (STPrim p) = ElabOk (TPrim p)
+resTy env (STSolo field) = case resTy env field of
+    ElabErr err -> ElabErr err
+    ElabOk a -> ElabOk (TSolo a)
 
 resTys :: ResEnv -> List STy -> ElabResult (List Ty)
 resTys _ [] = ElabOk []
@@ -1433,6 +1436,9 @@ resRCo env (SRCoInstArr sr st) = case resRCo env sr of
 resRCo env (SRCoPiDom sr) = case resRCo env sr of
     ElabErr err -> ElabErr err
     ElabOk r -> ElabOk (RCoPiDom r)
+resRCo env (SRCoSoloField sr) = case resRCo env sr of
+    ElabErr err -> ElabErr err
+    ElabOk r -> ElabOk (RCoSoloField r)
 resRCo env (SRCoFunDom sr) = case resRCo env sr of
     ElabErr err -> ElabErr err
     ElabOk r -> ElabOk (RCoFunDom r)
@@ -1637,6 +1643,14 @@ resExpr env (SELamR vis smp nm sa sb) = case resTy env smp of
         ElabOk a -> case resExpr (envPush nm env) sb of
             ElabErr err -> ElabErr err
             ElabOk b -> ElabOk (ELamR ModeP vis mp a b)
+resExpr env (SESolo field) = case resExpr env field of
+    ElabErr err -> ElabErr err
+    ElabOk e -> ElabOk (ESolo e)
+resExpr env (SECaseSolo producer arm) = case resExpr env producer of
+    ElabErr err -> ElabErr err
+    ElabOk e -> case resExpr env arm of
+        ElabErr err -> ElabErr err
+        ElabOk branch -> ElabOk (ECaseSolo e branch)
 resExpr env (SEIntAdd width sl sr) = case resExpr env sl of
     ElabErr err -> ElabErr err
     ElabOk left -> case resExpr env sr of

@@ -7,18 +7,20 @@
 module DepAppendixC (appendixCTests) where
 
 import DHCore.Dep.AppendixC
-import DHCore.Dep.Check (checkClosed, wfSig)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), checkClosed, stepOf, wfSig)
 import DHCore.Dep.Complete (ClosedFunSpine (..))
 import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
-import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
+import DHCore.Dep.EraseThm.Step (RStep (..), RTerm (RApp, RLam), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
 import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyVar, fTysNil)
 import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Linear.TypedUsage (checkTypedUsageClosed)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
+import DHCore.Dep.ScopedSelector.OpenReflect (ReflectOpen (..), reflectOpenStep)
 import DHCore.Dep.Sig (FieldsOf (..), lookupAlgInd)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -62,11 +64,12 @@ import DHCore.Dep.Typing (
  )
 import DHCore.Dep.Untyped (U (..))
 import Data.Fin.Dependent (Fin (..))
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..), inspect)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -1604,6 +1607,38 @@ testVecSubst =
             && vecSubstSize exprBridge > 4
             && derivSize ht0 > 0
 
+-- | Check evaluation, erasure reflection and quantitative typing of a lifted Solo field.
+soloResultTests :: List (Tuple2 String Bool)
+soloResultTests =
+    [ ("Solo value leaves a suspended bottom field untouched", isNothing (stepOf sig NoRoles (ESolo (EFix bit (EVar Zero)))))
+    , ("Solo field must be lifted", isNothing (checkClosed sig (ESolo (ELit (LWord BZero)))) && isNothing (checkClosed sig (ESolo (ESolo yes))))
+    , ("open Solo projection preserves the free field through nominal and representational casts", openProjection)
+    , ("Solo case accepts an exact-use One selector", usage (body TMultOne select) == Just True)
+    , ("Solo case rejects an ordinary-typed zero-use One selector", usage (body TMultMany (discard TMultOne)) == Just False)
+    , ("Solo case accepts an ignoring Many selector on an unrestricted payload", usage (body TMultMany (discard TMultMany)) == Just True)
+    , ("Solo case rejects an ignoring Many selector on a free linear payload", usage (body TMultOne (discard TMultMany)) == Just False)
+    ]
+  where
+    sig = [MkDecl [] [MkCon []]]
+    bit = TCon Zero
+    yes = ECon Zero Zero [] [] [] [] []
+    select = ELam ModeP TMultOne bit (EVar Zero)
+    discard mp = ELam ModeP mp bit yes
+    body mp arm = ELam ModeP mp bit (ECaseSolo (ESolo (EVar Zero)) arm)
+    openCase = ECaseSolo (ECastR (ECast (ESolo (EVar Zero)) (CoRefl (TSolo bit))) (RCoRefl (TSolo bit))) select
+    openProjection = case checkClosed sig (ELam ModeP TMultMany bit openCase) of
+        Just (Checked ws _ (TyLam _ _ de _)) -> case inspect eraseTerm openCase of
+            Reveal (RApp (RLam _) _) Refl ->
+                case reflectOpenStep sig [ETerm bit] ws (NCTerm NCNil) openCase de RSBeta of
+                    ReflectOpen (Is (EApp _ (ECastR (EVar Zero) (RCoSoloField _)))) _ _ Refl -> True
+                    _ -> False
+            _ -> False
+        Nothing -> False
+    usage :: foreach (term :: Expr) -> Maybe Bool
+    usage term = case checkClosed sig term of
+        Just (Checked _ _ d) -> Just (isJust (checkTypedUsageClosed sig term d))
+        Nothing -> Nothing
+
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
 appendixCTests =
@@ -1622,3 +1657,4 @@ appendixCTests =
     , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
     , ("Appendix C.90 nominal congruence lifting across the supported fragment", testCongruence)
     ]
+        ++ soloResultTests
