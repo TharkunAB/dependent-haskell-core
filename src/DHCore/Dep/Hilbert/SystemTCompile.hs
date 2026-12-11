@@ -98,6 +98,7 @@ module DHCore.Dep.Hilbert.SystemTCompile (
     recognizeLogicalKind0,
     recognizeLogicalHasType0,
     recognizeLogicalBinding,
+    recognizeLogicalNatClosure,
     recognizeSystemTFragment,
     recognizeLogicalSystemT,
     recognizeSystemTExt,
@@ -3674,6 +3675,91 @@ recognizeLogicalBinding sig cr g e ty d = case ctxKindOk sig cr g of
                 Just proof -> Just proof
                 Nothing -> recognizeFixData sig cr g e ty ka d
         _ -> recognizeLogicalHasTypeWithCtx sig g e ty cko d
+
+{- Note [Local Nat proof recognition]
+The linked closure can bind a checked Nat fix in an ordinary let or pass it
+through a transparent value and equation wrapper. Follow these wrappers and
+the project lambda, application and cast. A fixed point must satisfy one of
+the existing Nat rules. Those rules still use the ordinary logical recognizer
+for the synthesized branch premises.
+
+Keep the closure traversal separate from that recognizer. The traversal calls
+the existing fixed-point recognizers in one direction. They re-synthesize the
+branch premises and do not call the closure traversal.
+-}
+
+-- | Recognize the logical Nat proof in a verified closed term.
+recognizeLogicalNatClosure ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (e :: Expr) (ty :: Ty) ->
+    HasType sig [] e ty ->
+    Maybe (LogicalHasType sig [] L0 e ty)
+recognizeLogicalNatClosure sig cr e ty =
+    recognizeNatClosureBody sig cr [] e ty CKONil
+
+-- | Traverse the checked wrappers that can enclose a structural Nat proof.
+recognizeNatClosureBody ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (e :: Expr) (ty :: Ty) ->
+    CtxKindOk sig g ->
+    HasType sig g e ty ->
+    Maybe (LogicalHasType sig g L0 e ty)
+recognizeNatClosureBody sig cr g e@(EFix _ _) ty cko d@(TyFix ka _) =
+    case recognizeFixNat sig cr g e ty cko ka d of
+        Just proof -> Just proof
+        Nothing -> recognizeFixNatR sig cr g e ty cko ka d
+recognizeNatClosureBody sig cr g (ELamR _ _ _ a body) _ cko (TyLamR kmp ka kb dBody) =
+    case recognizeLogicalKind0 sig g a ka of
+        Nothing -> Nothing
+        Just lka -> case typeOfD sig (ERet a : g) body dBody of
+            Is b -> case recognizeLogicalKind0 sig (ERet a : g) b kb of
+                Nothing -> Nothing
+                Just lkb -> case recognizeNatClosureBody sig cr (ERet a : g) body b (CKORet ka cko) dBody of
+                    Nothing -> Nothing
+                    Just ldBody -> Just (LTyLamR kmp lka lkb ldBody)
+recognizeNatClosureBody sig cr g (EApp f arg) _ cko (TyAppR df dArg) =
+    case typeOfD sig g f df of
+        Is fTy -> case typeOfD sig g arg dArg of
+            Is aTy -> case recognizeNatClosureBody sig cr g f fTy cko df of
+                Nothing -> Nothing
+                Just ldf -> case recognizeNatClosureBody sig cr g arg aTy cko dArg of
+                    Nothing -> Nothing
+                    Just ldArg -> Just (LTyAppR ldf ldArg)
+recognizeNatClosureBody sig cr g (ECoLam t1 t2 body) _ cko (TyCoLam k1 k2 kb dBody) =
+    case kindOfD sig g t1 k1 of
+        Is ki1 -> case kindOfD sig g t2 k2 of
+            Is ki2 -> case eqKind ki1 ki2 of
+                Nothing -> Nothing
+                Just Refl -> case typeOfD sig (ECoer t1 t2 : g) body dBody of
+                    Is b -> case recognizeLogicalKind0 sig (ECoer t1 t2 : g) b kb of
+                        Nothing -> Nothing
+                        Just lkb -> case recognizeNatClosureBody sig cr (ECoer t1 t2 : g) body b (CKOCoer cko) dBody of
+                            Nothing -> Nothing
+                            Just ldBody -> Just (LTyCoLam k1 k2 lkb ldBody)
+recognizeNatClosureBody sig cr g (ECoApp f _) _ cko (TyCoApp df dco) =
+    case typeOfD sig g f df of
+        Is fTy -> case recognizeNatClosureBody sig cr g f fTy cko df of
+            Nothing -> Nothing
+            Just ldf -> Just (LTyCoApp ldf dco)
+recognizeNatClosureBody sig cr g (ECastR e _) t2 cko (TyCastR de drco kt2) =
+    case typeOfD sig g e de of
+        Is t1 -> case recognizeNatClosureBody sig cr g e t1 cko de of
+            Nothing -> Nothing
+            Just lde -> case recognizeLogicalKind0 sig g t2 kt2 of
+                Nothing -> Nothing
+                Just lkt2 -> Just (LTyCastR lde drco lkt2)
+recognizeNatClosureBody sig cr g (ELet _ a e b) _ cko (TyLet kmp ka de db fr letIdxOk) =
+    case recognizeLogicalKind0 sig g a ka of
+        Nothing -> Nothing
+        Just lka -> case recognizeNatClosureBody sig cr g e a cko de of
+            Nothing -> Nothing
+            Just lde -> case typeOfD sig (ETerm a : g) b db of
+                Is r -> case recognizeNatClosureBody sig cr (ETerm a : g) b r (CKOTerm ka cko) db of
+                    Nothing -> Nothing
+                    Just ldb -> Just (LTyLet kmp lka lde ldb fr letIdxOk)
+recognizeNatClosureBody sig _ g e ty cko d = recognizeLogicalHasTypeWithCtx sig g e ty cko d
 
 -- | 'LTyFixNat' for a fixed point. See Note [Recognizing a fixed point at the head of a binding].
 recognizeFixNat ::
