@@ -1566,6 +1566,27 @@ check_unit_worker() {
   echo "PASS literal unit case and lifted demand"
 }
 
+check_solo_worker() {
+  local lvl output
+  for lvl in $(ex_opts 0 2); do
+    output=$(run_dep_example "$ROOT/importer/examples/DepSoloWorker.hs" "$lvl") || { echo "$output"; exit 1; }
+    if ! {
+      grep -Fxq 'SKIP worker: datatype result requires a lifted representation: Solo#' <<<"$output" &&
+      grep -Eq '^OK +observe :: ' <<<"$output" &&
+      grep -Eq '^OK +demandField :: ' <<<"$output" &&
+      grep -Eq '^ +ready = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output" &&
+      grep -Eq '^ +discarded = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output" &&
+      grep -Eq '^ +blocked = out of fuel$' <<<"$output" &&
+      grep -Eq '^ +fieldBlocked = out of fuel$' <<<"$output"
+    }; then
+      echo "$output"
+      echo "FAIL lifted singleton result and field demand at -O$lvl"
+      exit 1
+    fi
+  done
+  echo "PASS singleton result preserves worker and field demand"
+}
+
 check_big_magnitude() {
   local lvl magnitude scoped signed
   for lvl in $(ex_opts 0 2); do
@@ -3241,6 +3262,7 @@ batch_add "DepPrimitiveIndex" check_dep_primitive_index
 batch_add "DepWordIndex" check_dep_word_index
 batch_add "DepStrictPrimitive" check_strict_primitive
 batch_add "DepUnitWorker" check_unit_worker
+batch_add "DepSoloWorker" check_solo_worker
 batch_add "BigMagnitude" check_big_magnitude
 batch_add "FamilyWitnesses" check_family_witnesses
 batch_add "DepRepBinders" check_dep_rep_binders

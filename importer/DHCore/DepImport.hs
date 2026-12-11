@@ -60,13 +60,13 @@ import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon)
-import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
+import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
@@ -76,18 +76,19 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
+import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
-import GHC.Types.Basic (LeftOrRight (..), isDeadOcc)
-import GHC.Types.Id (Id, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Basic (Boxity (..), LeftOrRight (..), isDeadOcc, isMarkedCbv)
+import GHC.Types.Id (Id, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
 import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftScope)
-import GHC.Types.Unique (hasKey)
+import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varName, varType)
 import qualified GHC.Types.Var as Var
@@ -7636,6 +7637,11 @@ trExpr env expr = case expr of
         ELet TMultMany a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
+        | [Core.Alt (Core.DataAlt dc) [_] _] <- alts
+        , dc == tupleDataCon Unboxed 1
+        , Just field <- liftedSoloField (idType b) -> do
+            boxed <- M $ \s -> Right (if stInType s then Nothing else Just (boxLocalSoloCase (stLocalDefs s) field expr), s)
+            maybe (trCase env scrut b resTy alts) (either failM (trExpr env)) boxed
         | [Core.Alt (Core.DataAlt dc) [] _] <- alts
         , dc == unboxedUnitDataCon -> do
             selected <- M $ \s -> Right (if stInType s then Nothing else literalUnitCase (stLocalDefs s) expr, s)
@@ -8307,6 +8313,131 @@ bindsExistentialKind ty = case coreFullView ty of
     package k t = case coreFullView t of
         R.ExistsTy _ b _ -> varType b `eqType` R.TyVarTy k
         _ -> False
+
+{- Note [Local lifted singleton results]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Worker/wrapper can return a lifted field in a wired unboxed singleton.
+Case analysis demands the worker result. It does not demand that field.
+
+Translate a matched local worker with the wired boxed Solo in a local
+binding. Its one field is lazy and ordinary constructor cases demand
+the enclosing value. Preserve the worker's cases, recursion, arguments
+and field expression. Keep the case at the call site. Only the local
+binding uses the boxed result. Its type is not an interface encoding of
+the original unboxed worker type.
+
+Every worker return must construct the exact wired singleton or make
+a saturated tail self-call. The consumer must match the same constructor
+and use only the field. A worker with a marked call-by-value argument
+must already demand that argument in its first case. Check the marks
+at every call. Other marked argument layouts are outside this rule.
+-}
+
+-- | Recognize the wired unboxed singleton with one lifted field.
+liftedSoloField :: R.Type -> Maybe R.Type
+liftedSoloField t = do
+    (tc, [rep, field]) <- splitTyConApp_maybe t
+    guard (tc == tupleTyCon Unboxed 1 && rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field))
+    pure field
+
+-- | Box a private local result at its immediate strict consumer.
+boxLocalSoloCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> R.Type -> Core.CoreExpr -> Either String Core.CoreExpr
+boxLocalSoloCase defs payloadTy (Core.Case scrut binder result [Core.Alt (Core.DataAlt dc) [field] arm]) = do
+    require "expected the wired constructor and a lifted result" (dc == tupleDataCon Unboxed 1 && isLiftedTypeKind (typeKind result))
+    require "the singleton case binders disagree with the lifted field" $
+        localValue binder && localValue field && binder /= field && idType field `eqType` payloadTy
+    require "the singleton case binder escapes or the alternative has the wrong type" $
+        not (occurs binder (Core.Type result) || occurs binder arm) && exprType arm `eqType` result
+    (worker, args) <- case Core.collectArgs scrut of
+        (Core.Var v, xs) -> Right (v, xs)
+        _ -> Left "singleton result: expected a direct worker application"
+    (owner, rhs, recursive) <- maybe (Left "singleton result: no actual local worker body") Right (Map.lookup (idName worker) defs)
+    require "worker occurrence does not match the local definition" (sameWorker worker owner)
+    require "expected an ordinary value worker" (Var.isNonCoVarId owner && not (isJoinId owner))
+    require "the worker escapes the singleton match" (not (occurs owner (Core.Type result) || occurs owner arm))
+    let sourceTy = idType binder
+        boxedTy = mkTyConApp (tupleTyCon Boxed 1) [payloadTy]
+        (params, body) = Core.collectBinders rhs
+        scope = owner : params
+    require "expected distinct ordinary value parameters" $
+        not (null params)
+            && all localValue params
+            && length scope == length (nub scope)
+            && owner /= binder
+            && owner /= field
+    require "worker entry does not retain its call-by-value demand" (retainsDemand owner params body)
+    boxedFun <- maybe (Left "singleton result: worker parameter or result type mismatch") Right (boxArrows sourceTy boxedTy params (idType owner))
+    require "expected a saturated worker call with matching arguments" (validArgs owner params args)
+    let worker' = mkSysLocal (fsLit (getOccString owner)) (getUnique owner) (Var.idMult owner) boxedFun
+        boxReturn (Core.Case s b r as)
+            | r `eqType` sourceTy
+            , not (occurs owner s || occurs owner (Core.Type (idType b)))
+            , exprType s `eqType` idType b =
+                Core.Case s b boxedTy <$> mapM boxArm as
+        boxReturn e = case Core.collectArgs e of
+            (Core.Var v, [Core.Type rep, Core.Type ty, value])
+                | v == dataConWorkId (tupleDataCon Unboxed 1)
+                , idType v `eqType` idType (dataConWorkId (tupleDataCon Unboxed 1))
+                , rep `eqType` liftedRepTy && ty `eqType` payloadTy
+                , not (Core.isTyCoArg value || occurs owner value)
+                , exprType value `eqType` payloadTy
+                , exprType e `eqType` sourceTy ->
+                    Just (Core.mkApps (Core.Var (dataConWorkId (tupleDataCon Boxed 1))) [Core.Type payloadTy, value])
+            (Core.Var v, xs)
+                | recursive && sameWorker v owner
+                , validArgs owner params xs ->
+                    Just (Core.mkApps (Core.Var worker') xs)
+            _ -> Nothing
+        boxArm (Core.Alt tag bs e) = do
+            guard (all (not . occurs owner . Core.Type . varType) bs)
+            Core.Alt tag bs <$> boxReturn e
+    body' <- maybe (Left "singleton result: unsupported worker return or recursive use") Right (boxReturn body)
+    require "worker right-hand side or scrutinee has the wrong native type" $
+        exprType rhs `eqType` idType owner && exprType scrut `eqType` sourceTy
+    let boxedRhs = Core.mkLams params body'
+        local = if recursive then Core.Rec [(worker', boxedRhs)] else Core.NonRec worker' boxedRhs
+        matched =
+            Core.Case
+                (Core.mkApps (Core.Var worker') args)
+                (setIdType binder boxedTy)
+                result
+                [Core.Alt (Core.DataAlt (tupleDataCon Boxed 1)) [field] arm]
+    require "boxed worker differs from its checked telescope" (exprType boxedRhs `eqType` boxedFun)
+    pure (Core.Let local matched)
+  where
+    require msg ok = unless ok (Left ("singleton result: " ++ msg))
+    localValue v = isLocalId v && Var.isNonCoVarId v && not (isJoinId v)
+    occurs v e = v `elemVarSet` exprSomeFreeVars (== v) e
+    sameWorker call definition =
+        call == definition
+            && idType call `eqType` idType definition
+            && idCbvMarks_maybe call == idCbvMarks_maybe definition
+    retainsDemand worker params body =
+        let marks = fromMaybe [] (idCbvMarks_maybe worker)
+         in length marks <= length params
+                && case [p | (mark, p) <- zip marks params, isMarkedCbv mark] of
+                    [] -> True
+                    [p] -> case body of
+                        Core.Case (Core.Var forced) _ _ (_ : _) -> forced == p && idType forced `eqType` idType p
+                        _ -> False
+                    _ -> False
+    validArgs worker params args =
+        length params == length args && and (zipWith fits params args)
+      where
+        fits param arg =
+            not (Core.isTyCoArg arg || occurs worker arg)
+                && exprType arg `eqType` idType param
+
+    boxArrows source target [] ty
+        | ty `eqType` source = Just target
+    boxArrows source target (param : rest) fun@R.FunTy{R.ft_af = Var.FTF_T_T, R.ft_mult = mult, R.ft_arg = dom, R.ft_res = cod}
+        | isLiftedTypeKind (typeKind dom)
+        , dom `eqType` idType param
+        , mult `eqType` Var.idMult param = do
+            cod' <- boxArrows source target rest cod
+            pure fun{R.ft_res = cod'}
+    boxArrows _ _ _ _ = Nothing
+boxLocalSoloCase _ _ _ = Left "singleton result: expected one case alternative with one field"
 
 -- | Find the literal token, dead case binder and local nonrecursive worker.
 localUnitCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Maybe (Core.CoreExpr, [Core.CoreExpr], Core.CoreExpr)
