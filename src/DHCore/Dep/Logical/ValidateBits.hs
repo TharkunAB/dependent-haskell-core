@@ -6,10 +6,15 @@
 module DHCore.Dep.Logical.ValidateBits (
     BitResult (..),
     BitsValidation (..),
+    bit (..),
     validateBits (..),
+    rebuiltBit,
+    rebuiltBits,
     validateBitsTrace,
     bottomBitNoValue,
     bottomTailNoValue,
+    cancelTwo,
+    cancelThree,
 ) where
 
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftSubstRTerm, substShiftRTerm)
@@ -62,6 +67,21 @@ data BitsValidation boolId listId input rebuilt where
         BitResult boolId hd tag ->
         BitsValidation boolId listId tl rest ->
         BitsValidation boolId listId input rebuilt
+
+-- | Revalidating the selected Boolean uses no further steps.
+rebuiltBit :: BitResult boolId hd tag -> BitResult boolId (bit boolId tag) tag
+rebuiltBit (FalseBit _) = FalseBit StarRefl
+rebuiltBit (TrueBit _) = TrueBit StarRefl
+
+-- | The finite rebuilt list requires no additional demand in any field.
+rebuiltBits ::
+    foreach (boolId :: Nat) (listId :: Nat) ->
+    BitsValidation boolId listId input rebuilt ->
+    BitsValidation boolId listId rebuilt rebuilt
+rebuiltBits _ _ (ValidNil _) = ValidNil StarRefl
+rebuiltBits boolId listId (ValidCons _ _ rest _ hd tl) = case hd of
+    FalseBit _ -> ValidCons (bit boolId Zero) rest rest StarRefl (rebuiltBit hd) (rebuiltBits boolId listId tl)
+    TrueBit _ -> ValidCons (bit boolId (Succ Zero)) rest rest StarRefl (rebuiltBit hd) (rebuiltBits boolId listId tl)
 
 -- | The tail continuation reconstructs the cons before calling its parent.
 prependBit :: Nat -> Nat -> Nat -> RTerm -> RTerm
