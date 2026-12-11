@@ -1448,7 +1448,7 @@ check_family_witnesses() {
 }
 
 check_strict_primitive() {
-  local lvl strict wordbox
+  local lvl strict wordbox packed
   # Primitive field order and the three wired boxes at the normal importer entry point.
   for lvl in $(ex_opts 0 1 2); do
     strict=$(run_dep_example "$ROOT/importer/examples/DepStrictPrimitive.hs" "$lvl") || { echo "$strict"; exit 1; }
@@ -1466,6 +1466,18 @@ check_strict_primitive() {
     grep -Eq 'chosen = ECon .*\[TagPrim\].*ELit \(LWord' <<<"$wordbox"
     grep -q 'changed bindings rejected, 0 accepted,' <<<"$strict"
     grep -q 'changed bindings rejected, 0 accepted,' <<<"$wordbox"
+    packed=$(run_dep_example "$ROOT/importer/examples/DepUnpackedInt.hs" "$lvl") || { echo "$packed"; exit 1; }
+    if ! {
+      grep -Eq '^OK +pack :: ' <<<"$packed" &&
+      grep -Eq '^OK +stored :: ' <<<"$packed" &&
+      grep -Fq 'lazyPayload = ECon Zero Zero [] [TagPrim] [] [] [ELit (LInt (Nonnegative (B1 (B1 (B1 BZero)))))]' <<<"$packed" &&
+      grep -Eq '^ +strictKey = out of fuel$' <<<"$packed" &&
+      grep -Eq '^SKIP unsupported.*unsupported unpacked lifted constructor layout: Unsupported$' <<<"$packed"
+    }; then
+      echo "$packed"
+      echo "FAIL unpacked Int worker and demand at -O$lvl"
+      exit 1
+    fi
   done
   echo "PASS strict primitive constructor fields"
 }
