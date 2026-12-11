@@ -1161,9 +1161,13 @@ testIntAddSurface = do
         (reparse "@target 64; def wrong :: Int# = @intAdd 64 Matchable (lit int 2);")
         "reject an operand of the wrong kernel type"
     parsed <- expectRight (parseSurfaceFileBytes (bytes targetOnly)) "parse native metadata for Haskell emission"
-    expectLeftWith "cannot preserve a declared machine target" (emitHaskellFile mdl "main" parsed) "reject width loss during native Haskell emission"
+    guarded <- expectRight (emitHaskellFile mdl "main" parsed) "emit a target-only native module"
+    expect ("WORD_SIZE_IN_BITS != 64" `isInfixOf` guarded) "preserve the target on width-independent Haskell code"
     bare <- expectRight (parseSurfaceFileBytes (bytes (sumDef "32"))) "parse a bare width-tagged addition"
-    expectLeftWith "cannot preserve the target width of IntAdd" (emitHaskellFile mdl "main" bare) "reject host-width substitution for a bare addition"
+    emitted <- expectRight (emitHaskellFile mdl "main" bare) "emit native IntAdd at its stated width"
+    expect ("WORD_SIZE_IN_BITS != 32" `isInfixOf` emitted && "(+#)" `isInfixOf` emitted) "a bare addition selects the target guard and primitive"
+    mixed <- expectRight (parseSurfaceFileBytes (bytes ("@target 64;" ++ sumDef "32"))) "parse contradictory widths"
+    expectLeftWith "requires one machine width" (emitHaskellFile mdl "main" mixed) "reject conflicting Haskell target guards"
     putStrLn "PASS TestOhsLink: surface addition, target metadata, demand, overflow, and binding ABI"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a

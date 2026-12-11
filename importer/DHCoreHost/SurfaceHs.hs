@@ -49,11 +49,12 @@ import DHCore.Dep.Surface (
     SSlot (..),
     STy (..),
  )
-import DHCore.Dep.Syntax (MatchFlag (..), RetVis (..))
+import DHCore.Dep.Syntax (IntWidth (..), MatchFlag (..), RetVis (..))
 import DHCoreHost.Surface (binaryToInteger, unpackName)
 import Data.Char (chr)
-import Data.List (intercalate)
+import Data.List (intercalate, isInfixOf, union)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (maybeToList)
 import qualified Data.Set as Set
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 
@@ -193,15 +194,15 @@ data UsageFlags = UsageFlags
     , ufFamily :: !Bool
     , ufMatchability :: !Bool
     , ufLinear :: !Bool
-    , ufIntAdd :: !Bool
+    , ufIntWidths :: ![IntWidth]
     }
 
 instance Semigroup UsageFlags where
-    UsageFlags a1 p1 f1 m1 l1 i1 <> UsageFlags a2 p2 f2 m2 l2 i2 =
-        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2) (i1 || i2)
+    UsageFlags a1 p1 f1 m1 l1 w1 <> UsageFlags a2 p2 f2 m2 l2 w2 =
+        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2) (w1 `union` w2)
 
 instance Monoid UsageFlags where
-    mempty = UsageFlags False False False False False False
+    mempty = UsageFlags False False False False False []
 
 usePrims, useFamily, useMatchability, useAssumed, useLinear :: UsageFlags
 usePrims = mempty{ufPrims = True}
@@ -291,7 +292,7 @@ scanExpr = \case
     SELit _ -> usePrims
     SELam mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
     SELamR _ mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
-    SEIntAdd _ left right -> mempty{ufIntAdd = True} <> scanExpr left <> scanExpr right
+    SEIntAdd w left right -> usePrims{ufIntWidths = [w]} <> scanExpr left <> scanExpr right
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
     SETApp e t -> scanExpr e <> scanTy t
@@ -945,7 +946,16 @@ emitExpr env ind = \case
     SELit lit -> emitPrimLit lit
     SELam _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
     SELamR _ _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
-    SEIntAdd{} -> error "IntAdd reached Haskell emission after the feature check"
+    SEIntAdd _ left right ->
+        let printedRight = emitExpr env ind right
+            -- The left binder scopes over the right scrutinee.
+            leftBinder = fresh "dhcore_add_left#"
+            fresh name
+                | name `isInfixOf` printedRight = fresh ('_' : name)
+                | otherwise = name
+         in "(case " ++ emitExpr env ind left ++ " of { " ++ leftBinder
+                ++ " -> case " ++ printedRight ++ " of { dhcore_add_right# -> (+#) "
+                ++ leftBinder ++ " dhcore_add_right# } })"
     SEApp f a -> emitExprApp env ind f ++ " " ++ emitExprAtom env a
     SETLam nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"
     SETApp e t -> emitExprApp env ind e ++ " @" ++ emitTyAtom env t
@@ -1153,13 +1163,26 @@ emitTopBinding env fnNm ty body =
         defLine = lhs ++ " = " ++ emitExpr env 4 rhs
      in sigLine ++ "\n" ++ defLine ++ "\n"
 
-emitHaskellCore :: String -> [SDecl] -> [SDef] -> Maybe (String, SExpr) -> Either String String
-emitHaskellCore modName decls defs mEntry =
+-- | Check the compiler target where the emitted module will run.
+machineWidthGuard :: IntWidth -> [String]
+machineWidthGuard width =
+    let bits = case width of
+            Int32Bits -> "32"
+            Int64Bits -> "64"
+     in [ "#include \"MachDeps.h\""
+        , "#if !defined(WORD_SIZE_IN_BITS) || WORD_SIZE_IN_BITS != " ++ bits
+        , "#error dhcore-surface requires a " ++ bits ++ "-bit target"
+        , "#endif"
+        ]
+
+emitHaskellCore :: Maybe IntWidth -> String -> [SDecl] -> [SDef] -> Maybe (String, SExpr) -> Either String String
+emitHaskellCore declaredWidth modName decls defs mEntry =
     let env = buildPrintEnv modName decls
         flags =
             foldMap scanDecl decls
                 <> foldMap scanDef defs
                 <> maybe mempty (scanExpr . snd) mEntry
+        widths = maybeToList declaredWidth `union` ufIntWidths flags
         basePragmas =
             [ "{-# LANGUAGE AllowAmbiguousTypes #-}"
             , "{-# LANGUAGE DependentTypes #-}"
@@ -1177,22 +1200,22 @@ emitHaskellCore modName decls defs mEntry =
             (if ufFamily flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE PolyKinds #-}", "{-# LANGUAGE TypeFamilies #-}", "{-# LANGUAGE UndecidableInstances #-}"] else [])
                 ++ (if ufPrims flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE MagicHash #-}", "{-# LANGUAGE PolyKinds #-}"] else [])
                 ++ (if ufLinear flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE LinearTypes #-}"] else [])
+                ++ ["{-# LANGUAGE CPP #-}" | not (null widths)]
         pragmas = Set.toAscList (Set.fromList (basePragmas ++ extraPragmas))
         imports =
             [ "import Data.Kind (Type)"
             , "import Data.Type.Equality (type (~))"
             ]
                 ++ (if ufPrims flags then ["import GHC.Exts (ByteArray#, Char#, Double#, Float#, Int#, Levity (..), RuntimeRep (..), TYPE, Word#)"] else [])
+                ++ ["import GHC.Exts ((+#))" | not (null (ufIntWidths flags))]
                 ++ (if ufLinear flags then ["import GHC.Types (Multiplicity (..), MultMul)"] else [])
                 ++ [if ufAssumed flags || ufPrims flags || ufLinear flags then "import Prelude (error)" else "import Prelude ()"]
-        header =
+        header targetGuard =
             unlines $
                 pragmas
-                    ++ [ "{-# OPTIONS_GHC -Werror=incomplete-patterns #-}"
-                       , ""
-                       , "module " ++ modName ++ " where"
-                       , ""
-                       ]
+                    ++ ["{-# OPTIONS_GHC -Werror=incomplete-patterns #-}", ""]
+                    ++ targetGuard
+                    ++ ["module " ++ modName ++ " where", ""]
                     ++ imports
         matchDecl =
             if ufMatchability flags
@@ -1203,20 +1226,24 @@ emitHaskellCore modName decls defs mEntry =
         entryBlocks = case mEntry of
             Nothing -> []
             Just (entryName, entry) -> [entryName ++ " = " ++ emitExpr env 4 entry ++ "\n"]
-     in if ufIntAdd flags
-            then Left "--emit-hs cannot preserve the target width of IntAdd"
-            else Right (intercalate "\n" (header : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks))
+        render guard = intercalate "\n" (header guard : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks)
+     in case widths of
+            [] -> Right (render [])
+            [width] -> Right (render (machineWidthGuard width))
+            _ -> Left "--emit-hs requires one machine width for the target and all IntAdd expressions"
 
 -- | Print a parsed 'SProgram' as a standalone @-XDependentTypes@ Haskell module.
 emitHaskellModule :: String -> String -> SProgram -> Either String String
 emitHaskellModule modName entryName (SProgram decls defs entry) =
-    emitHaskellCore modName decls defs (Just (entryName, entry))
+    emitHaskellCore Nothing modName decls defs (Just (entryName, entry))
 
 -- | Print either a parsed 'SModule' or 'SProgram' as standalone @-XDependentTypes@ Haskell.
 emitHaskellFile :: String -> String -> ParsedFile -> Either String String
 emitHaskellFile modName _ (ParsedModule (SModule decls defs)) =
-    emitHaskellCore modName decls defs Nothing
+    emitHaskellCore Nothing modName decls defs Nothing
 emitHaskellFile modName entryName (ParsedProgram prog) =
     emitHaskellModule modName entryName prog
-emitHaskellFile _ _ ParsedTargetModule{} = Left "--emit-hs cannot preserve a declared machine target"
-emitHaskellFile _ _ ParsedTargetProgram{} = Left "--emit-hs cannot preserve a declared machine target"
+emitHaskellFile modName _ (ParsedTargetModule width (SModule decls defs)) =
+    emitHaskellCore (Just width) modName decls defs Nothing
+emitHaskellFile modName entryName (ParsedTargetProgram width (SProgram decls defs entry)) =
+    emitHaskellCore (Just width) modName decls defs (Just (entryName, entry))

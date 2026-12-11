@@ -3230,6 +3230,24 @@ check_surface_rt_misc() {
     grep -Eq 'main = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$entry_rt_chk" || {
     echo "$entry_rt_chk"; echo "FAIL --from-ohs --entry topEval round-trip"; exit 1
   }
+  # Compile a width-independent body with the opposite native target stamp.
+  local actual_target wrong_width wrong_target_dir
+  actual_target=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" | sed -n 's/^target width: //p')
+  case "$actual_target" in
+    Int32Bits) wrong_width=64 ;;
+    Int64Bits) wrong_width=32 ;;
+    *) echo "FAIL expected the native width of DepLinkTop.bundle.ohs"; exit 1 ;;
+  esac
+  wrong_target_dir="$build_dir/surface-rt/wrong-target"
+  mkdir -p "$wrong_target_dir"
+  printf '@target %s;\ndef sample :: Matchability = Matchable;\n' "$wrong_width" >"$wrong_target_dir/input.dhs"
+  "$build_dir/dhcore-surface" --emit-hs "$wrong_target_dir/input.dhs"     --module SurfaceWrongTarget -o "$wrong_target_dir/SurfaceWrongTarget.hs" >/dev/null
+  if "$GHC" -package-env=- -c -O0 -v0 -outputdir "$wrong_target_dir"        "$wrong_target_dir/SurfaceWrongTarget.hs" >"$wrong_target_dir/ghc.log" 2>&1 ||
+     ! grep -Fq "dhcore-surface requires a $wrong_width-bit target" "$wrong_target_dir/ghc.log"; then
+    cat "$wrong_target_dir/ghc.log"
+    echo "FAIL GHC did not reject the declared surface target"
+    exit 1
+  fi
   # --from-ohs rejects non-standalone .ohs files with unresolved imports.
   expect_ohs_reject "$build_dir/surface-rt/non-standalone.log" 'requires a standalone or bundled .ohs artifact' \
     "$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-pin/DepLinkTop.ohs" -o "$build_dir/surface-rt/should-not-exist.dhs"
