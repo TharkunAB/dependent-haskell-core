@@ -24,6 +24,7 @@ module DHCoreHost.CheckedEnv (
     inferInCheckedEnv,
     checkLinearInCheckedEnv,
     checkLogicalInCheckedEnv,
+    closeInCheckedEnv,
     evalInCheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
@@ -40,6 +41,7 @@ import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalBinding)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.Linear.TypedUsage (CheckedTypedUsage (..), checkTypedUsage)
+import DHCore.Dep.LinkedClosure (opaqueClosure, transparentClosure)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Logical.Typing (LogicalHasType (..))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
@@ -52,13 +54,11 @@ import DHCore.Dep.Syntax (
     Kind (..),
     RArg (..),
     RCo (..),
-    RetVis (..),
     SizeOrdEv (..),
     SizeSubEv (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
-    reflect,
     shiftTy,
     tConSpine,
     unmatchableTy,
@@ -327,11 +327,22 @@ pruneCloseChain stepsRev e =
             (tot, rest) = assignLevels (depth + w) ss
          in (tot, (depth, w, s) : rest)
 
+-- | Close an expression over the reachable stored bodies in 'CheckedEnv'.
+closeInCheckedEnv :: CheckedEnv -> Expr -> Maybe Expr
+closeInCheckedEnv env e = case ceCloseChain env of
+    Just steps ->
+        let (prunedSteps, prunedExpr) = pruneCloseChain steps e
+         in Just (foldl wrapStep prunedExpr prunedSteps)
+    Nothing -> Nothing
+  where
+    wrapStep body (CloseOpaque ty rhs) = opaqueClosure ty rhs body
+    wrapStep body (CloseTransparent ty rhs) = transparentClosure ty rhs body
+
 -- | Evaluate a closed datatype expression by closing it over the stored bodies in 'CheckedEnv'.
 evalInCheckedEnv :: CheckedEnv -> Ty -> Expr -> Maybe String
 evalInCheckedEnv env ty e
     | not (ceEvalEnabled env) || not (isDataResult ty) = Nothing
-    | Just steps <- ceCloseChain env = Just (evalClosed steps)
+    | Just closed <- closeInCheckedEnv env e = Just (evalClosed closed)
     | otherwise = Nothing
   where
     isDataResult TMatchability = True
@@ -340,21 +351,16 @@ evalInCheckedEnv env ty e
         IsConSpine _ _ -> True
         _ -> False
     fuel = iterate Succ Zero !! 10000
-    wrapStep body (CloseOpaque a ex) = ELet TMultMany a ex body
-    wrapStep body (CloseTransparent a ex) =
-        ECoApp (EApp (ELamR ModeP Specified TMultMany a (ECoLam (TVar Zero) (shiftTy Zero (reflect ex)) body)) ex) (CoRefl (reflect ex))
-    evalClosed steps =
-        let (prunedSteps, prunedExpr) = pruneCloseChain steps e
-            closed = foldl wrapStep prunedExpr prunedSteps
-         in case ceScope env of
-                EnvScope _ sig _ ws cr _ -> case I.elaborateE Zero Zero closed of
-                    Just (I.ImageE (Is term) Refl) -> case synthIn sig cr IC.Empty term of
-                        Just (InferredIn (Is a) d) ->
-                            derivSize d `seq` case evalFinite sig ws fuel term a d of
-                                FiniteLimit _ _ _ -> "out of fuel"
-                                FiniteValue (Is v) _ _ dv -> derivSize dv `seq` show (I.forgetE v)
-                        Nothing -> "not evaluated: the kernel rejects the closed expression"
-                    Nothing -> "not evaluated: the kernel rejects the closed expression"
+    evalClosed :: foreach (closed :: Expr) -> String
+    evalClosed closed = case ceScope env of
+        EnvScope _ sig _ ws cr _ -> case I.elaborateE Zero Zero closed of
+            Just (I.ImageE (Is term) Refl) -> case synthIn sig cr IC.Empty term of
+                Just (InferredIn (Is a) d) ->
+                    derivSize d `seq` case evalFinite sig ws fuel term a d of
+                        FiniteLimit _ _ _ -> "out of fuel"
+                        FiniteValue (Is v) _ _ dv -> derivSize dv `seq` show (I.forgetE v)
+                Nothing -> "not evaluated: the kernel rejects the closed expression"
+            Nothing -> "not evaluated: the kernel rejects the closed expression"
 
 {- | Find previously assumed local bindings mentioned in a type or expression
 in a single traversal, with an @O(1)@ fast path when no earlier entry carries

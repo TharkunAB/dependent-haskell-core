@@ -6,25 +6,37 @@
 -- | Replay first-order premises on source-hidden Core imports.
 module RawDeclaredPremises (run, declaredIdentityRejected, bottomHasNoLogicalPremise, legacyBottomDiverges, strictEnumBottomDiverges) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
+import DHCore.Dep.Check (checkIn, checkedRolesOf, wfSig)
+import DHCore.Dep.Eq (eqE)
 import DHCore.Dep.Fresh (FreshTy (FreshTyFlag))
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.LinkedClosure (closeValue, continueAfterSteps, opaqueClosure)
 import DHCore.Dep.Logical.DeclaredPremises
+import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Star (..), Step (..), StepsTo, Value (..), stepUnique, valueNoStep)
 import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCoreHost.Link (LinkedOhs (loSig), bindingSlotWidth, checkLinkedOhs)
+import DHCoreHost.CheckedEnv (CheckedEnv, checkedEnvDepth, closeInCheckedEnv, evalInCheckedEnv, setCheckedEnvEval)
+import DHCoreHost.Link (LinkedModule (lmBaseLevel), LinkedOhs (loSig, loTarget), bindingSlotWidth, checkLinkedOhs)
 import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsGlobalImport (..), OhsModule (..), OhsSlotRef (..), OhsStatus (..), readOhsFile, stampOhsAbiHashes)
+import DHCoreHost.Traverse (toNat)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.Internal.Tuple (Unit)
-import GHC.Tuple (Tuple3)
+import GHC.Tuple (Tuple4)
 import qualified RawDeclaredIface
 
 -- | The independent Bool signature used by the fixture.
 type BoolSig = [MkDecl [] [MkCon [], MkCon []]]
+
+-- | The retained signature for checking a concrete closure.
+boolSig :: Is BoolSig
+boolSig = Is [MkDecl [] [MkCon [], MkCon []]]
 
 -- | False is the first Bool constructor.
 type FalseBool = Nullary Zero Zero
@@ -191,7 +203,7 @@ run libdir providerUnit providerIface consumerIface staleIface providerArtifact 
     unless (all ((/= OhsAssumed) . ohbStatus) (ohsBindings provider ++ ohsBindings consumer)) $
         fail "unexpected assumptions in the declared-premises fixture"
     RawDeclaredIface.check libdir providerUnit providerIface consumerIface staleIface
-    (linked, _) <- either fail pure (checkLinkedOhs False False False [provider] consumer)
+    (linked, env) <- either fail pure (checkLinkedOhs True False False [provider] consumer)
     unless (loSig linked == [MkDecl [] [MkCon [], MkCon []]]) $
         fail "expected an independent Bool signature"
     let trueBody = ECon Zero (Succ Zero) [] [] [] [] []
@@ -204,30 +216,108 @@ run libdir providerUnit providerIface consumerIface staleIface providerArtifact 
     case checkProvider alteredProvider "ignoreP" ModeP trueBody of
         Left "unexpected provider declaration: ignoreP" -> pure ()
         _ -> fail "expected type-correct looping body to fail the True proof check"
-    (passSlots, passTy, passBody) <- either fail pure (findBinding consumer "pass")
+    (_, ignoreStatus, _, _) <- either fail pure (findBinding provider "ignoreP")
+    (passSlots, passStatus, passTy, passBody) <- either fail pure (findBinding consumer "pass")
+    let passLevel = lmBaseLevel (loTarget linked) + passSlots
     unless (passTy == arrow ModeP) (fail "unexpected type of pass")
     case passBody of
         ELam ModeP TMultMany (TCon Zero) (EApp (EVar f) (EVar Zero)) -> do
             checkImport provider consumer "ignoreP" (passSlots + 1) f
-            expectTrue "pass bottom" passBottom
+            let caller = ELam ModeP TMultMany (TCon Zero) (EApp (EVar (Succ Zero)) (EVar Zero))
+            checkClosedPass "pass forwarder on bottom" env passLevel ignoreStatus passStatus caller passBottom
         -- The simplifier can eta-reduce the forwarder to the provider slot.
         EVar f -> do
             checkImport provider consumer "ignoreP" passSlots f
-            expectTrue "pass bottom" ignoreBottom
+            checkClosedPass "pass alias on bottom" env passLevel ignoreStatus passStatus (EVar Zero) ignoreBottom
         _ -> fail ("expected pass to forward its parameter: " ++ show passBody)
-    (finiteSlots, finiteTy, finiteBody) <- either fail pure (findBinding consumer "legacyFinite")
+    (_, identityStatus, _, _) <- either fail pure (findBinding provider "idP")
+    (finiteSlots, finiteStatus, finiteTy, finiteBody) <- either fail pure (findBinding consumer "legacyFinite")
     case (finiteTy, finiteBody) of
-        (TCon Zero, EApp (EVar f) (ECon Zero (Succ Zero) [] [] [] [] [])) ->
+        (TCon Zero, EApp (EVar f) (ECon Zero (Succ Zero) [] [] [] [] [])) -> do
             checkImport provider consumer "idP" finiteSlots f
+            checkOpaqueFinite env (lmBaseLevel (loTarget linked) + finiteSlots) identityStatus finiteStatus
         _ -> fail ("expected legacyFinite to call idP on True: " ++ show finiteBody)
     expectTrue "ignoreP bottom" ignoreBottom
-    expectTrue "legacy idP True" legacyFinite
     expectTrue "logical idL True" logicalFinite
     expectTrue "strict flip False" (applyCertificate strictFlip finiteFalse)
     case applyCertificate strictFlip finiteBool of
         ActualL _ _ (ReturnsNullary _ LHere _) -> pure ()
         _ -> fail "strict flip True did not return False"
     putStrLn "PASS linked declaration premises, independent body and finite-input controls"
+
+{- | Check the actual pruned closure and its reduction to a certified application.
+Value slots are at the base level of each row. A transparent equation
+occupies the next level. The expected closure uses only the provider
+and caller rows. Its body references their values.
+-}
+checkClosedPass ::
+    String ->
+    CheckedEnv ->
+    Int ->
+    OhsStatus ->
+    OhsStatus ->
+    Expr ->
+    Actual BoolSig ModeL Zero endpoint ->
+    IO Unit
+checkClosedPass label env passLevel providerStatus callerStatus caller proof = do
+    let depth = checkedEnvDepth env
+        reachedSlots = bindingSlotWidth providerStatus + bindingSlotWidth callerStatus
+    unless (depth > reachedSlots && passLevel >= 0 && passLevel < depth) $
+        fail "expected unused slots and a local pass value slot"
+    let bottom = EFix (TCon Zero) (EVar Zero)
+        usePass = EApp (EVar (toNat (depth - passLevel - 1))) bottom
+        innerBody = EApp (EVar Zero) (shiftE Zero bottom)
+        callerTy = arrow ModeP
+        provider = ELam ModeP TMultMany (TCon Zero) (ECon Zero (Succ Zero) [] [] [] [] [])
+    when (callerStatus == OhsTransparent) $ do
+        let useEquation = EApp (EVar (toNat (depth - passLevel - 2))) bottom
+        unless (evalInCheckedEnv (setCheckedEnvEval True env) (TCon Zero) useEquation == Just "not evaluated: the kernel rejects the closed expression") $
+            fail "expected the kernel to reject calling the transparent equation slot"
+    (callerSteps, inner) <- wrapValue callerStatus callerTy caller innerBody
+    (providerSteps, expected) <- wrapValue providerStatus callerTy provider inner
+    case closeInCheckedEnv env usePass of
+        Just start
+            | start == expected ->
+                checkPrefix label start (toNat (callerSteps + providerSteps)) proof
+        actual -> fail ("unexpected pruned closure: " ++ show actual ++ ", expected " ++ show expected)
+  where
+    wrapValue OhsVerified ty rhs body = pure (1, closeValue False ty rhs body)
+    wrapValue OhsTransparent ty rhs body = pure (2, closeValue True ty rhs body)
+    wrapValue _ _ _ _ = fail "closure requires a checked binding"
+
+-- | Check the two opaque closures in the finite-input legacy control.
+checkOpaqueFinite :: CheckedEnv -> Int -> OhsStatus -> OhsStatus -> IO Unit
+checkOpaqueFinite env level providerStatus callerStatus = do
+    unless (providerStatus == OhsVerified && callerStatus == OhsVerified) $
+        fail "expected opaque idP and legacyFinite rows"
+    let useLegacy = EVar (toNat (checkedEnvDepth env - level - 1))
+        identity = ELam ModeP TMultMany (TCon Zero) (EVar Zero)
+        operand = ECon Zero (Succ Zero) [] [] [] [] []
+        call = EApp (EVar Zero) operand
+        expected = opaqueClosure (arrow ModeP) identity (opaqueClosure (TCon Zero) call (EVar Zero))
+    case closeInCheckedEnv env useLegacy of
+        Just start
+            | start == expected ->
+                checkPrefix "legacyFinite" start (Succ (Succ Zero)) legacyFinite
+        actual -> fail ("unexpected opaque closure: " ++ show actual ++ ", expected " ++ show expected)
+
+-- | Check the evaluator's prefix and extend it with the certificate.
+checkPrefix :: String -> foreach (start :: Expr) -> Nat -> Actual BoolSig ModeL Zero endpoint -> IO Unit
+checkPrefix label start fuel proof@(ActualL (Is end) _ _) =
+    case boolSig of
+        Is sig -> case (wfSig sig, I.elaborateE Zero Zero start) of
+            (Just ws, Just (I.ImageE (Is term) Refl)) ->
+                case checkIn sig (checkedRolesOf sig ws) IC.Empty term (I.TCon Zero) of
+                    Just ty -> case eval sig ws fuel start ty of
+                        OutOfFuel target prefix _ ->
+                            case eqE target end of
+                                Just Refl -> do
+                                    expectTrue label (continueAfterSteps start ty prefix proof)
+                                    putStrLn ("PASS " ++ label ++ " reduces through " ++ show (natToInt fuel) ++ " pruned closure steps")
+                                Nothing -> fail ("closure reduced to the wrong application: " ++ show target)
+                        Evaluated target _ _ _ -> fail ("closure returned a value before reaching the certified application: " ++ show target)
+                    Nothing -> fail "kernel rejected the pruned closure"
+            _ -> fail "expected the pruned closure to have a finite de Bruijn image"
 
 -- | Replace the provider body with the closed Bool loop.
 replaceIgnoreBody :: OhsBinding -> OhsBinding
@@ -239,19 +329,19 @@ replaceIgnoreBody b
 -- | Check a closed provider against the exact declaration used by the proof.
 checkProvider :: OhsModule -> String -> TermMode -> Expr -> Either String Unit
 checkProvider artifact name tm body = do
-    (_, ty, term) <- findBinding artifact name
+    (_, _, ty, term) <- findBinding artifact name
     unless (ty == arrow tm && term == ELam tm TMultMany (TCon Zero) body) $
         Left ("unexpected provider declaration: " ++ name)
 
 -- | Return a checked row with the width of its earlier local declarations.
-findBinding :: OhsModule -> String -> Either String (Tuple3 Int Ty Expr)
+findBinding :: OhsModule -> String -> Either String (Tuple4 Int OhsStatus Ty Expr)
 findBinding artifact name = case break ((== name) . ohbName) (ohsBindings artifact) of
     (prefix, b : _)
         | ohbKey b == GKBinding (ohsModuleName artifact) name
         , ohbStatus b `elem` [OhsVerified, OhsTransparent]
         , Just ty <- ohbType b
         , Just body <- ohbBody b ->
-            pure (sum (map (bindingSlotWidth . ohbStatus) prefix), ty, body)
+            pure (sum (map (bindingSlotWidth . ohbStatus) prefix), ohbStatus b, ty, body)
     _ -> Left ("missing checked declaration: " ++ name)
 
 -- | Resolve a client variable to its named value import.
