@@ -24,8 +24,8 @@ module FunExtObservation (
 
 import DHCore.Dep.Erase (eraseE (..), eraseReflect, eraseTy (..))
 import DHCore.Dep.Fresh (fTyTCon)
+import DHCore.Dep.FunExt.GroundArrow (GroundArrowObservations, GroundDatatype (..), GroundDecl (..), GroundRelatedApplications, GroundSettlement (..), GroundValue (..), groundArrowObservations)
 import DHCore.Dep.FunExt.Nat (natValue (..), natValueHasKind, natValueHasType, natValueTree)
-import DHCore.Dep.FunExt.NatArrow (NatArrowObservations, NatRelatedApplications, NatSettlement (..), natArrowObservations)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
 import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
@@ -39,6 +39,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
+import FunExtGroundArrow ()
 
 -- | The Nat declaration used by the logical recursion rule.
 natSig :: Sig
@@ -192,10 +193,12 @@ forwardedNatIdentityType =
     TyLam KMultMany (KCon LHere) (TyApp logicalNatIdentityType (TyVar EHere)) (fTyTCon Zero)
 
 -- | Each application preserves the settlement of its own argument.
-relatedNatIdentities :: NatRelatedApplications natSig Zero logicalNatIdentity forwardedNatIdentity
-relatedNatIdentities a b _ _ (NatSettlement n left right) =
-    NatSettlement
-        n
+relatedNatIdentities :: GroundRelatedApplications natSig NatDatatype Zero NatDatatype Zero logicalNatIdentity forwardedNatIdentity
+relatedNatIdentities a b _ _ (GroundSettlement v decl value left right) =
+    GroundSettlement
+        v
+        decl
+        value
         (starTrans (identityBeta (eraseE a)) left)
         ( StarStep
             (PNBeta (PNApp (PNLam PNVar) PNVar) (parNomRefl (eraseE b)))
@@ -203,8 +206,8 @@ relatedNatIdentities a b _ _ (NatSettlement n left right) =
         )
 
 -- | The bridge gives every canonical input the same observations on both sides.
-natIdentityObservations :: NatArrowObservations natSig Zero (eraseE logicalNatIdentity) (eraseE forwardedNatIdentity)
-natIdentityObservations = natArrowObservations natSig Zero logicalNatIdentity forwardedNatIdentity LHere relatedNatIdentities
+natIdentityObservations :: GroundArrowObservations natSig NatDatatype Zero (eraseE logicalNatIdentity) (eraseE forwardedNatIdentity)
+natIdentityObservations = groundArrowObservations natSig Zero logicalNatIdentity forwardedNatIdentity (GroundNatDecl LHere) relatedNatIdentities
 
 -- | A logical lambda that returns zero for every argument.
 constantNatZero :: Expr
@@ -216,9 +219,9 @@ constantNatZeroType =
     TyLam KMultMany (KCon LHere) (TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil) (fTyTCon Zero)
 
 -- | Identity and constant zero disagree at input one and depth one.
-identityConstantNatApart :: NatArrowObservations natSig Zero (eraseE logicalNatIdentity) (eraseE constantNatZero) -> Void
+identityConstantNatApart :: GroundArrowObservations natSig NatDatatype Zero (eraseE logicalNatIdentity) (eraseE constantNatZero) -> Void
 identityConstantNatApart observations =
-    case observations (Succ Zero) (Succ Zero) of
+    case observations (natValue Zero (Succ Zero)) (NatValue (Succ Zero)) (Succ Zero) of
         ObserveSucc forward _ ->
             case forward (Succ Zero) (Succ Zero) [eraseE natZero] (identityBeta (eraseE (natValue Zero (Succ Zero)))) of
                 MatchConstructor fields right _ ->
