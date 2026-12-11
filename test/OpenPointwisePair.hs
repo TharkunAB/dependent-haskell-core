@@ -80,22 +80,6 @@ witness =
 
 -- | Both operands share two retained Bool slots. The Pair is at the head.
 
--- | The retained Pair cast, after weakening the payload under both slots.
-pairCasesSyntax ::
-    foreach (p1 :: Expr) (l1 :: Ty) (r1 :: Ty) (p2 :: Expr) (l2 :: Ty) (r2 :: Ty) ->
-    Is (PairCases (Succ (Succ Zero)) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2)
-pairCasesSyntax p1 l1 r1 p2 l2 r2 =
-    Is
-        ( ECase TMultMany p1 (tConApp (Succ (Succ Zero)) [r1, r2])
-            [ ECoLam r1 l1
-                ( ECase TMultMany (shiftE Zero p2) (shiftTy Zero (tConApp (Succ (Succ Zero)) [r1, r2]))
-                    [ ECoLam (shiftTy Zero r2) (shiftTy Zero l2)
-                        (ECastR (EVar (Succ (Succ Zero))) (RCoSub (CoCon (Succ (Succ Zero)) [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
-                    ]
-                )
-            ]
-        )
-
 -- | Change only the two local coercion references in the original arm.
 swapSlots :: Expr -> Expr
 swapSlots (ECase q1 p1 out [ECoLam r1 l1 (ECase q2 p2 innerOut [ECoLam r2 l2 (ECastR payload (RCoSub (CoCon d [one, two])))])]) =
@@ -183,7 +167,7 @@ checkInstances ::
 checkInstances rt g p1 l1 r1 p2 l2 r2 ws wd one two expect =
     let roles = checkedRolesOf fixtureSig ws
         out = tConApp (Succ (Succ Zero)) [r1, r2]
-     in case pairCasesSyntax p1 l1 r1 p2 l2 r2 of
+     in case pairCases (Succ (Succ Zero)) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2 of
             Is body -> case (check fixtureSig roles g body out, check fixtureSig roles g (swapSlots body) out) of
                 (Just typed, Nothing) ->
                     case (expect, openPairTransport fixtureSig rt g (Succ Zero) (Succ (Succ Zero)) (EVar Zero) TMultMany p1 (TCon Zero) l1 r1 TMultMany p2 (TCon Zero) l2 r2 ws wd eqDecl one two typed) of

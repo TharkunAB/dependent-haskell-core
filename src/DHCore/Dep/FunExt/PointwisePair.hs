@@ -8,6 +8,7 @@ module DHCore.Dep.FunExt.PointwisePair (
     pointwiseWitnessAt,
     PairCast,
     PairCases,
+    pairCases,
     OpenPairTransport (..),
     openPairTransport,
 ) where
@@ -28,7 +29,7 @@ import DHCore.Dep.Logical.SubstCompose (hasTypeSubstList)
 import DHCore.Dep.Logical.Typing (Level (L0), LogicalHasType, logicalToHasType)
 import DHCore.Dep.Logical.Wk (Wk (WkId))
 import DHCore.Dep.Roles (LeastRoles)
-import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
+import DHCore.Dep.Sig (Is (..), Lookup, RoleTable, Sig)
 import DHCore.Dep.Step (StepsTo)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (CoHas, Entry, HasType, WfSig)
@@ -92,6 +93,26 @@ type PairInner pair payload q proof out lhs rhs =
 type PairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2 =
     ECase q1 proof1 (tConApp pair [rhs1, rhs2])
         [ECoLam rhs1 lhs1 (PairInner pair payload q2 proof2 (tConApp pair [rhs1, rhs2]) lhs2 rhs2)]
+
+-- | Reify the exact body shape used by the transport theorem.
+pairCases ::
+    foreach
+        (pair :: Nat) (payload :: Expr)
+        (q1 :: Ty) (proof1 :: Expr) (lhs1 :: Ty) (rhs1 :: Ty)
+        (q2 :: Ty) (proof2 :: Expr) (lhs2 :: Ty) (rhs2 :: Ty) ->
+    Is (PairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2)
+pairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2 =
+    let out = tConApp pair [rhs1, rhs2]
+     in Is
+            ( ECase q1 proof1 out
+                [ ECoLam rhs1 lhs1
+                    ( ECase (shiftTy Zero q2) (shiftE Zero proof2) (shiftTy Zero out)
+                        [ ECoLam (shiftTy Zero rhs2) (shiftTy Zero lhs2)
+                            (ECastR (shiftE (Succ Zero) (shiftE Zero payload)) (RCoSub (CoCon pair [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
+                        ]
+                    )
+                ]
+            )
 
 {- Note [The two Pair coercion slots]
 -------------------------------------
