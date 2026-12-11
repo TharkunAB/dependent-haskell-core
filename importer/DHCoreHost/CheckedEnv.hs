@@ -33,6 +33,7 @@ module DHCoreHost.CheckedEnv (
     formatAssumptions,
 ) where
 
+import Control.Monad (foldM)
 import DHCore.Dep.Check (CheckRoles, InferredIn (..), checkedRolesOf, synthIn, synthInContext, wfSig)
 import DHCore.Dep.Env (CheckedExt (..), TransparentExt (..), extendAssumedIn, extendCheckedIn, extendTransparentIn)
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
@@ -98,6 +99,7 @@ data CheckedEntry = CheckedEntry
 data CloseStep
     = CloseOpaque !Ty !Expr
     | CloseTransparent !Ty !Expr
+    | CloseUnavailable
 
 -- | Existential wrapper around the finite-scope kernel state.
 data EnvScope where
@@ -118,6 +120,7 @@ data CheckedEnv = CheckedEnv
     , ceScope :: !EnvScope
     , ceAssumptions :: !(Maybe (Bool, [Set.Set Assumption]))
     , ceCloseChain :: !(Maybe [CloseStep])
+    , ceCloseHasMissing :: !Bool
     , ceEntriesRev :: ![CheckedEntry]
     , ceIllKinded :: ![(Int, String)]
     {- ^ The level and the name of each entry whose type does not kind-check.
@@ -147,6 +150,7 @@ initCheckedEnv keepBodies evalEnabled trackAssumptions sig =
                             , ceScope = scope
                             , ceAssumptions = if trackAssumptions then Just (False, []) else Nothing
                             , ceCloseChain = Just []
+                            , ceCloseHasMissing = False
                             , ceEntriesRev = []
                             , ceIllKinded = []
                             }
@@ -244,9 +248,14 @@ preservation derivations grow quickly with the number of dead wrappers.
      'CloseTransparent' step (both its retained value slot and its equation
      slot) when either of its two levels is needed. Add all free de Bruijn
      levels of each kept step's type and body to the needed set.
+     An assumed value or a rejected equation occupies one unavailable slot.
+     If pruning keeps any unavailable slot, 'closeInCheckedEnv' fails.
   3. Assign compact de Bruijn levels @0 .. M - 1@ to the kept steps in
      declaration order, and re-index each kept step and the target expression
      with 'reindexTy' and 'reindexExpr'.
+
+Explicit replay can close an expression that does not reach an unavailable
+slot. Ordinary importer evaluation still stops after the first assumption.
 
 The kernel checks the pruned closed expression from scratch with 'I.elaborateE',
 'synthIn', and 'evalFinite', so pruning adds no trust.
@@ -277,9 +286,11 @@ pruneCloseChain stepsRev e =
         stepFree depth step acc = case step of
             CloseOpaque a ex -> freeIn depth traverseVarsExpr ex (freeIn depth traverseVarsTy a acc)
             CloseTransparent a ex -> freeIn depth traverseVarsExpr ex (freeIn depth traverseVarsTy a acc)
+            CloseUnavailable -> acc
         stepNeeded needed lvl step = case step of
             CloseOpaque _ _ -> IntSet.member lvl needed
             CloseTransparent _ _ -> IntSet.member lvl needed || IntSet.member (lvl + 1) needed
+            CloseUnavailable -> IntSet.member lvl needed
         (_, keptAsc) =
             foldl'
                 ( \(!needed, !kept) item@(lvl, _, step) ->
@@ -308,10 +319,12 @@ pruneCloseChain stepsRev e =
                                     step' = case step of
                                         CloseOpaque a ex -> CloseOpaque (reindexTy f 0 a) (reindexExpr f 0 ex)
                                         CloseTransparent a ex -> CloseTransparent (reindexTy f 0 a) (reindexExpr f 0 ex)
+                                        CloseUnavailable -> CloseUnavailable
                                     levelMap' = case step of
                                         CloseOpaque _ _ -> IntMap.insert oldLvl newDepth levelMap
                                         CloseTransparent _ _ ->
                                             IntMap.insert (oldLvl + 1) (newDepth + 1) (IntMap.insert oldLvl newDepth levelMap)
+                                        CloseUnavailable -> levelMap
                                  in (newDepth + w, levelMap', step' : accRev)
                             )
                             (0, IntMap.empty, [])
@@ -321,6 +334,7 @@ pruneCloseChain stepsRev e =
   where
     stepWidth (CloseOpaque _ _) = 1
     stepWidth (CloseTransparent _ _) = 2
+    stepWidth CloseUnavailable = 1
     assignLevels !depth [] = (depth, [])
     assignLevels !depth (s : ss) =
         let !w = stepWidth s
@@ -329,19 +343,19 @@ pruneCloseChain stepsRev e =
 
 -- | Close an expression over the reachable stored bodies in 'CheckedEnv'.
 closeInCheckedEnv :: CheckedEnv -> Expr -> Maybe Expr
-closeInCheckedEnv env e = case ceCloseChain env of
-    Just steps ->
-        let (prunedSteps, prunedExpr) = pruneCloseChain steps e
-         in Just (foldl wrapStep prunedExpr prunedSteps)
-    Nothing -> Nothing
+closeInCheckedEnv env e = do
+    steps <- ceCloseChain env
+    let (prunedSteps, prunedExpr) = pruneCloseChain steps e
+    foldM wrapStep prunedExpr prunedSteps
   where
-    wrapStep body (CloseOpaque ty rhs) = opaqueClosure ty rhs body
-    wrapStep body (CloseTransparent ty rhs) = transparentClosure ty rhs body
+    wrapStep body (CloseOpaque ty rhs) = Just (opaqueClosure ty rhs body)
+    wrapStep body (CloseTransparent ty rhs) = Just (transparentClosure ty rhs body)
+    wrapStep _ CloseUnavailable = Nothing
 
 -- | Evaluate a closed datatype expression by closing it over the stored bodies in 'CheckedEnv'.
 evalInCheckedEnv :: CheckedEnv -> Ty -> Expr -> Maybe String
 evalInCheckedEnv env ty e
-    | not (ceEvalEnabled env) || not (isDataResult ty) = Nothing
+    | not (ceEvalEnabled env) || ceCloseHasMissing env || not (isDataResult ty) = Nothing
     | Just closed <- closeInCheckedEnv env e = Just (evalClosed closed)
     | otherwise = Nothing
   where
@@ -766,7 +780,8 @@ extendAssumedInEnv env name ty reason = case assumeEntry env name ty of
             env' =
                 env1
                     { ceAssumptions = assump'
-                    , ceCloseChain = Nothing
+                    , ceCloseChain = if ceKeepBodies env then fmap (CloseUnavailable :) (ceCloseChain env) else Nothing
+                    , ceCloseHasMissing = True
                     , ceEntriesRev = entry : ceEntriesRev env
                     }
          in if kinded then CheckPassed env' (assump' >>= listToMaybe . snd) Nothing else CheckFailed env' msg
@@ -811,7 +826,8 @@ extendEquationPlaceholder env name ty = do
                          in (True, Set.insert (name, 1 + checkedEnvDepth env) prev : past)
                     )
                     (ceAssumptions env)
-            , ceCloseChain = Nothing
+            , ceCloseChain = if ceKeepBodies env then fmap (CloseUnavailable :) (ceCloseChain env) else Nothing
+            , ceCloseHasMissing = True
             }
 
 -- | Check a binding (opaque or transparent) against its expected type and extend 'CheckedEnv'.
@@ -834,7 +850,8 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                             env' =
                                 env1
                                     { ceAssumptions = assump'
-                                    , ceCloseChain = Nothing
+                                    , ceCloseChain = if ceKeepBodies env then fmap (CloseUnavailable :) (ceCloseChain env) else Nothing
+                                    , ceCloseHasMissing = True
                                     , ceEntriesRev = entry : ceEntriesRev env
                                     }
                          in -- See Note [Rejected transparent rows].
