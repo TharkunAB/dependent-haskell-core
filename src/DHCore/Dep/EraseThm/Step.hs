@@ -11,6 +11,7 @@ module DHCore.Dep.EraseThm.Step (
     RTerm (..),
     eraseTerm (..),
     eraseTerms (..),
+    eraseLookup,
     shiftRTerm (..),
     shiftRTerms (..),
     substRVar (..),
