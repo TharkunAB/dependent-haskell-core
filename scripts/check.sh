@@ -906,6 +906,100 @@ check_dep_data_fix() {
   echo "PASS DepStructuralFix.hs logical unary and curried recursion, mutation and demand controls"
 }
 
+# Replay the two provider premises across a source-hidden import.
+check_declared_premises() {
+  local lvl out_dir provider consumer native runtime pkg_dir pkg_db ghc_pkg base_id
+  local provider_unit=dhcore-mode-provider-0
+  local -a provider_flags
+  ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
+  base_id=$("$ghc_pkg" --global field base id --simple-output)
+  for lvl in $(ex_opts 0 2); do
+    out_dir="$build_dir/declared-premises-O$lvl"
+    native="$out_dir/native"
+    pkg_dir="$out_dir/package"
+    mkdir -p "$out_dir/provider" "$out_dir/consumer" "$out_dir/import" "$native" "$pkg_dir"
+    provider="$out_dir/provider/ModeProvider.hs"
+    consumer="$out_dir/consumer/ModeConsumer.hs"
+    cp "$ROOT/importer/examples/ModeProvider.hs" "$provider"
+    cp "$ROOT/importer/examples/ModeConsumer.hs" "$consumer"
+    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/ModeProvider.ohs" \
+      "$ohs_libdir" "$out_dir/import" "$lvl" "$provider"
+    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
+      -this-unit-id "$provider_unit" -hidir "$pkg_dir" -odir "$pkg_dir" "$provider"
+    mv "$provider" "$out_dir/ModeProvider.source"
+    # The GHC API needs source for a home module. Expose only the package interface.
+    pkg_db="$out_dir/provider-db"
+    if [[ ! -d "$pkg_db" ]]; then
+      "$ghc_pkg" init "$pkg_db"
+    fi
+    ar rcs "$pkg_dir/libHS$provider_unit.a" "$pkg_dir/ModeProvider.o"
+    cat >"$out_dir/provider.conf" <<EOF_PKG
+name: dhcore-mode-provider
+version: 0
+id: $provider_unit
+key: $provider_unit
+exposed: True
+exposed-modules: ModeProvider
+import-dirs: $pkg_dir
+library-dirs: $pkg_dir
+hs-libraries: HS$provider_unit
+depends: $base_id
+EOF_PKG
+    "$ghc_pkg" --package-db "$pkg_db" update "$out_dir/provider.conf"
+    provider_flags=(-package-db "$pkg_db" -package-id "$provider_unit")
+    "$build_dir/dhcore-import-dep" --no-eval --dep "$out_dir/ModeProvider.ohs" \
+      --package-db "$pkg_db" --package "$provider_unit" \
+      --emit-ohs "$out_dir/ModeConsumer.ohs" "$ohs_libdir" "$out_dir/import" "$lvl" \
+      "$consumer"
+    "$build_dir/raw-checks" --declared-premises "$out_dir/ModeProvider.ohs" "$out_dir/ModeConsumer.ohs"
+
+    "$GHC" --show-iface "$pkg_dir/ModeProvider.hi" >"$out_dir/ModeProvider.iface"
+    awk '
+      $1 == "idP" && $2 == "::" { in_decl = 1; next }
+      in_decl && /^[[:xdigit:]]+$/ && length($0) == 32 { in_decl = 0 }
+      in_decl && /LogicalResult: certified/ { found = 1 }
+      END { exit !found }
+    ' "$out_dir/ModeProvider.iface"
+    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
+      "${provider_flags[@]}" -hidir "$native" -odir "$native" "$consumer"
+    cat >"$native/Main.hs" <<'EOF_HS'
+{-# LANGUAGE LogicalTypes #-}
+module Main where
+
+import ModeConsumer (pass)
+import ModeProvider (idP)
+
+uses :: Bool %L -> Bool
+uses b = b
+
+main :: IO ()
+main = print (pass (error "unused input"), uses (idP True))
+EOF_HS
+    (
+      cd "$native"
+      "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint "${provider_flags[@]}" Main.hs
+      "$GHC" -v0 -package-env - "${provider_flags[@]}" -rtsopts Main.o ModeConsumer.o -o control
+      runtime=$(timeout 30 ./control +RTS -M1G -RTS)
+      if [[ "$runtime" != "(True,True)" ]]; then
+        echo "FAIL declared-premises native control at -O$lvl: $runtime"
+        exit 1
+      fi
+      cat >>Main.hs <<'EOF_HS'
+
+invalid :: Bool
+invalid = uses (idP (error "legacy bottom"))
+EOF_HS
+      if "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c "${provider_flags[@]}" Main.hs > legacy-bottom.stderr 2>&1 ||
+         ! grep -Fq '[GHC-89317]' legacy-bottom.stderr; then
+        cat legacy-bottom.stderr
+        echo "FAIL legacy idP on bottom must fail the logical argument check at -O$lvl"
+        exit 1
+      fi
+    )
+  done
+  echo "PASS declared programmatic premises and source-hidden legacy all-finite controls"
+}
+
 check_dep_logical_mode() {
   local lvl out ohs_lvl ohs_dir ohs_file ohs_out
   for lvl in $(ex_opts 0 1 2); do
@@ -3056,6 +3150,7 @@ batch_add "DepPlus" check_dep_plus
 batch_add "DepPlusLogical" check_dep_plus_logical
 batch_add "DepRetainedFix" check_dep_retained_fix
 batch_add "DepDataFix" check_dep_data_fix
+batch_add "DeclaredPremises" check_declared_premises
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy

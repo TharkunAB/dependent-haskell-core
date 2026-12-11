@@ -5,6 +5,7 @@ module RawChecks (main) where
 
 import qualified Raw11g
 import qualified RawDataFix
+import qualified RawDeclaredPremises
 import qualified RawDiscard
 import qualified RawFamily
 import qualified RawFunCoherence
@@ -27,6 +28,7 @@ main = do
     args <- getArgs
     case args of
         ["--data-fix", artifact] -> RawDataFix.run artifact
+        ["--declared-premises", provider, consumer] -> RawDeclaredPremises.run provider consumer
         ["--retained-fix", artifact] -> RawRetainedFix.run artifact
         ["--raw11g", libdir, raw11gOut, aliasFile, helperFile, globalFile] ->
             Raw11g.run libdir raw11gOut aliasFile helperFile globalFile
