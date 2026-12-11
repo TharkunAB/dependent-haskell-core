@@ -684,30 +684,33 @@ check_dep_depfun_opt() {
 }
 
 check_dep_slottm() {
-  local depslottm
-  # shellcheck disable=SC2046
-  depslottm=$(run_dep_example "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || { echo "$depslottm"; exit 1; }
-  echo "$depslottm"
-  if grep -q "^OK   pair " <<<"$depslottm" &&
-    grep -q "^OK   unpackTwo " <<<"$depslottm" &&
-    grep -q "^OK   useTmBox " <<<"$depslottm" &&
-    grep -q "^OK   castTmBox " <<<"$depslottm" &&
-    grep -q "^OK   unwrapTmWrap " <<<"$depslottm" &&
-    grep -q "^OK   useTmEx " <<<"$depslottm" &&
-    grep -q "^OK   evenTag " <<<"$depslottm" &&
-    grep -q "^OK   oddTag " <<<"$depslottm" &&
-    grep -q "^OK   evalPair " <<<"$depslottm" &&
-    grep -q "^OK   evalCastTmBox " <<<"$depslottm" &&
-    grep -q "^OK   evalTmWrap " <<<"$depslottm" &&
-    grep -q "^OK   evalTmEx " <<<"$depslottm" &&
-    grep -q "^OK   evalEvenTag " <<<"$depslottm" &&
-    grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depslottm" &&
-    { [[ "$fast_mode" -eq 1 ]] || grep -Eq "^(16 checked, 0 failed, 4|19 checked, 0 failed, 3) outside the subset" <<<"$depslottm"; }; then
-    echo "PASS DepSlotTm.hs"
-  else
-    echo "FAIL DepSlotTm.hs: expected 19 bindings at -O0 and 16 or 19 at -O1/-O2 in the subset"
-    exit 1
-  fi
+  local lvl depslottm counts binding
+  for lvl in $(ex_opts 0 1 2); do
+    depslottm=$(run_dep_example "$ROOT/importer/examples/DepSlotTm.hs" "$lvl") || { echo "$depslottm"; exit 1; }
+    echo "$depslottm"
+
+    for binding in pair unpackTwo useTmBox castTmBox unwrapTmWrap useTmEx \
+      evenTag oddTag evalPair evalCastTmBox evalTmWrap evalTmEx evalEvenTag; do
+      grep -Fq "OK   $binding ::" <<<"$depslottm" || { echo "FAIL DepSlotTm.hs at -O$lvl: expected checked $binding"; exit 1; }
+    done
+    for binding in evenTag oddTag; do
+      grep -Fxq "OK   $binding: the kernel rejects the changed binding" <<<"$depslottm" ||
+        { echo "FAIL DepSlotTm.hs at -O$lvl: expected rejected mutation of $binding"; exit 1; }
+    done
+
+    if [[ "$lvl" -eq 0 ]]; then
+      counts="19 checked, 0 failed, 0 outside the subset"
+    else
+      # The callers check through the local singleton encoding. The native
+      # Solo# worker itself stays outside the subset.
+      counts="21 checked, 0 failed, 1 outside the subset"
+      grep -Fxq 'SKIP $woddTag: datatype result requires a lifted representation: Solo#' <<<"$depslottm" ||
+        { echo "FAIL DepSlotTm.hs at -O$lvl: expected the native Solo# worker outside the subset"; exit 1; }
+    fi
+    grep -Fxq "$counts" <<<"$depslottm" ||
+      { echo "FAIL DepSlotTm.hs at -O$lvl: expected $counts"; exit 1; }
+  done
+  echo "PASS DepSlotTm.hs"
 }
 
 check_dep_instco() {
