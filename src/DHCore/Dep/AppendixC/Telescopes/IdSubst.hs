@@ -706,6 +706,9 @@ substParamsIdE d p (I.ELamR _ _ x1 x2 x3) = case substParamsIdTy d p x1 of
     Refl -> case substParamsIdTy d p x2 of
         Refl -> case substParamsIdE (Succ d) p x3 of
             Refl -> Refl
+substParamsIdE d p (I.EIntAdd _ x0 x1) = case substParamsIdE d p x0 of
+    Refl -> case substParamsIdE d p x1 of
+        Refl -> Refl
 substParamsIdE d p (I.EApp x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdE d p x1 of
         Refl -> Refl
