@@ -979,6 +979,8 @@ EOF_PKG
       'UNARY ModeProvider.ignoreP: proved with programmatic input' \
       'UNARY ModeProvider.idP: proved for finite input' \
       'UNARY ModeProvider.idL: proved with logical input' \
+      'UNARY ModeProvider.strictP: proved for finite input' \
+      'UNARY ModeProvider.strictL: proved with logical input' \
       'UNARY ModeConsumer.pass: proved with programmatic input' \
       'UNARY ModeConsumer.legacyFinite: unsupported'; do
       if ! grep -Fxq "$verdict" "$out_dir/unary-premises.stdout"; then

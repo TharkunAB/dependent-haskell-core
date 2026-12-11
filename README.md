@@ -166,8 +166,9 @@ runhaskell -package-env=- scripts/render-htree.hs tagTwo.iota -o tagTwo.svg --si
 
   Add `--check-declared-premises` to report independently proved unary results
   for verified linked rows. This works with `--no-eval`. The report covers a
-  nullary result, returning a binder with a finite premise, and a call or alias
-  to a previously proved provider. Finite premises cover inhabited enums.
+  nullary result, returning a binder with a finite premise, a complete strict
+  enum case, and a call or alias to a previously proved provider. Finite
+  premises cover inhabited enums.
   Programmatic premises require ordinary typing. The report uses the linked
   terms and leaves unsupported bindings at their ordinary verification result.
 * `dhcore-surface` (`importer/DepSurfaceEmit.hs`): GHC-free Surface Dependent Haskell CLI (`DHCoreHost.Surface`, `DHCoreHost.SurfaceDhs`, `DHCoreHost.SurfaceHs`). It parses `.dhs` bytes inside `DHCore.Dep.Surface.Parse`, writes verified `.ohs` v9 artifacts, renders `.ohs` files back to lossless `.dhs` (`--from-ohs`), and prints standalone `-XDependentTypes` Haskell (`--emit-hs`).

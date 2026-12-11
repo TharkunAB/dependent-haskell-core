@@ -4,7 +4,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Replay first-order premises on source-hidden Core imports.
-module RawDeclaredPremises (run, declaredIdentityRejected, bottomHasNoLogicalPremise, legacyBottomDiverges) where
+module RawDeclaredPremises (run, declaredIdentityRejected, bottomHasNoLogicalPremise, legacyBottomDiverges, strictEnumBottomDiverges) where
 
 import Control.Monad (unless)
 import DHCore.Dep.Fresh (FreshTy (FreshTyFlag))
@@ -26,8 +26,17 @@ import qualified RawDeclaredIface
 -- | The independent Bool signature used by the fixture.
 type BoolSig = [MkDecl [] [MkCon [], MkCon []]]
 
+-- | False is the first Bool constructor.
+type FalseBool = Nullary Zero Zero
+
 -- | True is the second Bool constructor.
 type TrueBool = Nullary Zero (Succ Zero)
+
+-- | Return the other constructor after demanding the Bool.
+type FlipBody = ECase TMultMany (EVar Zero) (TCon Zero) [TrueBool, FalseBool]
+
+-- | The strict Bool case at an ordinary arrow.
+type StrictFlip = ELam ModeP TMultMany (TCon Zero) FlipBody
 
 -- | A fixed point that unfolds to itself.
 type BottomBool = EFix (TCon Zero) (EVar Zero)
@@ -48,6 +57,10 @@ identityTy = boolLambda (TyVar EHere)
 -- | Wrap an ordinarily typed body in an ordinary Bool lambda.
 boolLambda :: HasType BoolSig (ETerm (TCon Zero) : g) e (TCon Zero) -> HasType BoolSig g (ELam tm TMultMany (TCon Zero) e) (FirstOrderArrow tm Zero Zero)
 boolLambda body = TyLam KMultMany (KCon LHere) body (FreshTyFlag Zero (TCon Zero) Refl)
+
+-- | Ordinary typing of False.
+falseType :: HasType BoolSig g FalseBool (TCon Zero)
+falseType = TyCon (lookupAlgInd LHere) LHere KArgsNil SlotsNil
 
 -- | Ordinary typing of the nullary Bool constructor.
 trueType :: HasType BoolSig g TrueBool (TCon Zero)
@@ -80,6 +93,40 @@ pass =
         (EApp (shiftE Zero (ELam ModeP TMultMany (TCon Zero) (ECon Zero (Succ Zero) [] [] [] [] []))) (EVar Zero))
         (boolLambda (TyApp (boolLambda trueType) (TyVar EHere)))
         (Apply ignoreP ParameterP)
+
+-- | The matched binder requires the legacy finite premise.
+strictFlip :: Certificate BoolSig AllFinitePremises ModeP Zero Zero StrictFlip
+strictFlip =
+    let a = TCon Zero
+        alg = lookupAlgInd LHere
+        yes = ECon Zero (Succ Zero) [] [] [] [] []
+        no = ECon Zero Zero [] [] [] [] []
+        typed =
+            TyCase
+                KMultMany
+                (TyVar EHere)
+                alg
+                KArgsNil
+                (LiftedResult (KCon LHere))
+                (AltsCons SlotMultsNil trueType (AltsCons SlotMultsNil falseType AltsNil))
+        choices =
+            EnumCons
+                (Constructor (Is Zero) (Is (Succ Zero)) alg (LThere LHere))
+                (EnumCons (Constructor (Is Zero) (Is Zero) alg LHere) EnumNil)
+     in certify
+            ModeP
+            Zero
+            (ECase TMultMany (EVar Zero) a [yes, no])
+            (boolLambda typed)
+            (EnumCase (Is [MkDecl [] [MkCon [], MkCon []]]) (Is Zero) (Is Zero) (Is (EVar Zero)) (Is [yes, no]) alg typed ParameterL choices)
+
+-- | False supplies ordinary typing and a zero-step reduction witness.
+finiteFalse :: Actual BoolSig ModeL Zero FalseBool
+finiteFalse =
+    ActualL
+        (Is (ECon Zero Zero [] [] [] [] []))
+        falseType
+        (ReturnsNullary (lookupAlgInd LHere) LHere StarRefl)
 
 -- | True supplies ordinary typing and a zero-step reduction witness.
 finiteBool :: Actual BoolSig ModeL Zero TrueBool
@@ -129,6 +176,11 @@ legacyBottomDiverges :: ReturnsNullary BoolSig Zero (EApp (Identity ModeP) Botto
 legacyBottomDiverges (ReturnsNullary _ _ (StarStep step rest)) = case stepUnique SBeta step of
     Refl -> selfStepNoValue SFix rest (VCon ReadyEnd)
 
+-- | The reached enum case keeps stepping its bottom scrutinee.
+strictEnumBottomDiverges :: ReturnsNullary BoolSig Zero (EApp StrictFlip BottomBool) -> Void
+strictEnumBottomDiverges (ReturnsNullary _ _ (StarStep step rest)) = case stepUnique SBeta step of
+    Refl -> selfStepNoValue (SCaseScrut SFix) rest (VCon ReadyEnd)
+
 -- | Replay the declarations linked by the source-hidden client.
 run :: FilePath -> String -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO Unit
 run libdir providerUnit providerIface consumerIface staleIface providerArtifact consumerArtifact = do
@@ -171,6 +223,10 @@ run libdir providerUnit providerIface consumerIface staleIface providerArtifact 
     expectTrue "ignoreP bottom" ignoreBottom
     expectTrue "legacy idP True" legacyFinite
     expectTrue "logical idL True" logicalFinite
+    expectTrue "strict flip False" (applyCertificate strictFlip finiteFalse)
+    case applyCertificate strictFlip finiteBool of
+        ActualL _ _ (ReturnsNullary _ LHere _) -> pure ()
+        _ -> fail "strict flip True did not return False"
     putStrLn "PASS linked declaration premises, independent body and finite-input controls"
 
 -- | Replace the provider body with the closed Bool loop.

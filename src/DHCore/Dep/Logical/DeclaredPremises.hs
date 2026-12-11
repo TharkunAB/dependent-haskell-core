@@ -12,19 +12,24 @@ module DHCore.Dep.Logical.DeclaredPremises (
     ReturnsNullary (..),
     Actual (..),
     Body (..),
+    EnumArms (..),
     Certificate,
     certify,
     applyCertificate,
 ) where
 
 import DHCore.Dep.Lemmas (substShiftE)
-import DHCore.Dep.Sig (Con (MkCon), Is (..), Lookup, LookupAlg, Sig)
-import DHCore.Dep.Step (Star (..), Step (SBeta), StepsTo)
+import DHCore.Dep.Logical.Open.Steps (ncsToSteps, stepsCaseScrut, stepsTrans)
+import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (..), Lookup (..), LookupAlg, Sig, lookupAlgUnique)
+import DHCore.Dep.Step (Star (..), Step (SBeta, SCase), StepsTo)
+import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
+import DHCore.Dep.Subst (Hit (HitTerm), SubstAt (SZ), tySubst)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (HasType (..), KArgs (KArgsNil), SlotsOk (SlotsNil))
+import DHCore.Dep.Typing (Entry (ETerm), HasType (..), KArgs (KArgsNil), SlotsOk (SlotsNil))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import GHC.List (List)
 
 -- | The premises under which the provider proved its result.
 data Premises = DeclaredPremises | AllFinitePremises
@@ -82,6 +87,25 @@ data Body sig (premise :: TermMode) (a :: Nat) (mode :: TermMode) (d :: Nat) (e 
         Certificate sig policy tm dom d f ->
         Body sig premise a (argumentMode policy tm) dom e ->
         Body sig premise a ModeL d (EApp (shiftE Zero f) e)
+    EnumCase ::
+        Is sig ->
+        Is a ->
+        Is b ->
+        Is scrutinee ->
+        Is arms ->
+        LookupAlg sig d [] cs ->
+        HasType sig [ETerm (TCon a)] (ECase TMultMany scrutinee (TCon b) arms) (TCon b) ->
+        Body sig premise a ModeL d scrutinee ->
+        EnumArms sig premise a b cs arms ->
+        Body sig premise a ModeL b (ECase TMultMany scrutinee (TCon b) arms)
+
+-- | Logical alternatives in constructor order. Each constructor is nullary.
+data EnumArms sig (premise :: TermMode) (a :: Nat) (b :: Nat) (cs :: List Con) (arms :: List Expr) where
+    EnumNil :: EnumArms sig premise a b [] []
+    EnumCons ::
+        Body sig premise a ModeL b arm ->
+        EnumArms sig premise a b cs arms ->
+        EnumArms sig premise a b (MkCon [] : cs) (arm : arms)
 
 {- | The application guarantee of a checked first-order declaration.
 The constructor is private. 'certify' proves the guarantee from the body.
@@ -135,6 +159,37 @@ bodyActual input actual (UseProgrammatically body) =
 bodyActual input actual (Apply checked@(Certified (Is f) _ _) arg) =
     case substShiftE Zero (termRepl input) f of
         Refl -> applyCertificate checked (bodyActual input actual arg)
+bodyActual input actual (EnumCase (Is sig) (Is a) (Is b) (Is scrutinee) (Is arms) alg ordinary scrut branches) =
+    case bodyActual input actual scrut of
+        ActualL _ _ (ReturnsNullary reached tag trace) -> case lookupAlgUnique alg reached of
+            AlgEq Refl Refl -> case enumArmActual input actual branches tag of
+                EnumArmResult branch (ReturnsNullary resultAlg resultTag resultTrace) ->
+                    let replacement = termRepl input
+                        caseExpr = ECase TMultMany scrutinee (TCon b) arms
+                        closed = substE Zero replacement caseExpr
+                        sub = SZ (Is (ETerm (TCon a))) (HitTerm (Is input) (actualTyping actual))
+                        typed = tySubst sig Zero [ETerm (TCon a)] [] (RANom (replCo replacement)) input caseExpr sub ordinary
+                     in ActualL
+                            (Is closed)
+                            typed
+                            (ReturnsNullary resultAlg resultTag (stepsTrans (ncsToSteps (stepsCaseScrut trace)) (StarStep (SCase ReadyEnd branch) resultTrace)))
+
+-- | The selected substituted alternative and its result.
+data EnumArmResult sig (b :: Nat) (arms :: List Expr) (tag :: Nat) where
+    EnumArmResult :: Lookup arms tag arm -> ReturnsNullary sig b arm -> EnumArmResult sig b arms tag
+
+-- | Select the same constructor position after substituting the binder.
+enumArmActual ::
+    foreach (input :: Expr) ->
+    Actual sig premise a input ->
+    EnumArms sig premise a b cs arms ->
+    Lookup cs tag (MkCon []) ->
+    EnumArmResult sig b (substEs Zero (termRepl input) arms) tag
+enumArmActual input actual (EnumCons proof _) LHere = case bodyActual input actual proof of
+    ActualL _ _ result -> EnumArmResult LHere result
+enumArmActual input actual (EnumCons _ rest) (LThere tag) = case enumArmActual input actual rest tag of
+    EnumArmResult branch result -> EnumArmResult (LThere branch) result
+enumArmActual _ _ EnumNil tag = case tag of {}
 
 -- | Recover the retained closed term.
 actualExpr :: Actual sig mode d e -> Is e

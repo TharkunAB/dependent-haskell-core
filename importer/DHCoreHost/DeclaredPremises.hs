@@ -6,11 +6,13 @@
 module DHCoreHost.DeclaredPremises (rederivePremises) where
 
 import DHCore.Dep.Check (CheckRoles, checkIn, checkedRolesOf, wfSig)
+import DHCore.Dep.Context (typeOfD)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.Logical.DeclaredPremises
-import DHCore.Dep.Sig (Con (MkCon), Decl (MkDecl), Found (Found), Is (Is), Sig, lookupAlgInd, lookupAt)
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (MkCon), Decl (MkDecl), Found (Found), Is (Is), LookupAlg (LookupAlg), Sig, lookupAlgInd, lookupAt, lookupVal)
 import DHCore.Dep.Syntax
+import DHCore.Dep.Typing (Entry (ETerm), HasType (TyCase), KArgs (KArgsNil))
 import DHCoreHost.Link (LinkedModule (..), LinkedOhs (..), bindingSlotWidth)
 import DHCoreHost.OHS (OhsBinding (..), OhsStatus (..))
 import qualified Data.IntMap.Strict as IntMap
@@ -116,8 +118,45 @@ deriveLambda sig roles resolve policy tm a b (EApp (EVar (Succ slot)) arg) = cas
         Nothing -> Nothing
     Nothing -> Nothing
 deriveLambda sig roles _ policy tm a b body = do
-    bodyProof <- deriveAtom sig (argumentMode policy tm) ModeL a b body
+    bodyProof <- deriveLocalBody sig roles (argumentMode policy tm) a b body
     checkedLambda sig roles policy tm a b body bodyProof
+
+-- | Check a locally closed body. Ordinary typing identifies the enum.
+deriveLocalBody ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (premise :: TermMode) (a :: Nat) (b :: Nat) (body :: Expr) ->
+    Maybe (Body sig premise a ModeL b body)
+deriveLocalBody sig roles premise a b (ECase TMultMany scrutinee (TCon r) arms) = case eqNatMaybe b r of
+    Nothing -> Nothing
+    Just Refl -> case I.elaborateE (Succ Zero) (Succ Zero) (ECase TMultMany scrutinee (TCon b) arms) of
+        Just (I.ImageE (Is expr) Refl) ->
+            case checkIn sig roles (IC.Extend (IC.TermVar (I.TCon a)) IC.Empty) expr (I.TCon b) of
+                Just ordinary@(TyCase _ scrutineeTy alg@(LookupAlg decl AlgInd) KArgsNil _ _) ->
+                    case typeOfD sig [ETerm (TCon a)] scrutinee scrutineeTy of
+                        Is domain -> case domain of
+                            TCon d -> case lookupVal sig decl of
+                                Is declaration -> case declaration of
+                                    MkDecl [] cs -> do
+                                        scrut <- deriveLocalBody sig roles premise a d scrutinee
+                                        branches <- deriveEnumArms sig roles premise a b cs arms
+                                        pure (EnumCase (Is sig) (Is a) (Is b) (Is scrutinee) (Is arms) alg ordinary scrut branches)
+                _ -> Nothing
+        Nothing -> Nothing
+deriveLocalBody sig _ premise a b body = deriveAtom sig premise ModeL a b body
+
+-- | Check one logical alternative for each nullary constructor.
+deriveEnumArms ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (premise :: TermMode) (a :: Nat) (b :: Nat) (cs :: List Con) (arms :: List Expr) ->
+    Maybe (EnumArms sig premise a b cs arms)
+deriveEnumArms _ _ _ _ _ [] [] = Just EnumNil
+deriveEnumArms sig roles premise a b (MkCon [] : cs) (arm : arms) = do
+    branch <- deriveLocalBody sig roles premise a b arm
+    rest <- deriveEnumArms sig roles premise a b cs arms
+    pure (EnumCons branch rest)
+deriveEnumArms _ _ _ _ _ _ _ = Nothing
 
 -- | Recognize the argument binder and a nullary inductive constructor.
 deriveAtom ::
