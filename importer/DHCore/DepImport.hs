@@ -7636,6 +7636,10 @@ trExpr env expr = case expr of
         ELet TMultMany a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
+        | [Core.Alt (Core.DataAlt dc) [] _] <- alts
+        , dc == unboxedUnitDataCon -> do
+            selected <- M $ \s -> Right (if stInType s then Nothing else literalUnitCase (stLocalDefs s) expr, s)
+            maybe (trCase env scrut b resTy alts) (trExprAt env resTy) selected
         | any defaultWithBndrs alts -> trCaseAlias env scrut b resTy alts
         | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
@@ -8304,20 +8308,56 @@ bindsExistentialKind ty = case coreFullView ty of
         R.ExistsTy _ b _ -> varType b `eqType` R.TyVarTy k
         _ -> False
 
--- | Reduce a specialized package wrapper's unit case only for a known literal result.
-localUnitResult :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Core.CoreExpr
-localUnitResult defs (Core.Lam b e) = Core.Lam b (localUnitResult defs e)
-localUnitResult defs (Core.Case scrut b r [Core.Alt (Core.DataAlt dc) [] alt])
+-- | Find the literal token, dead case binder and local nonrecursive worker.
+localUnitCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Maybe (Core.CoreExpr, [Core.CoreExpr], Core.CoreExpr)
+localUnitCase defs (Core.Case scrut b r [Core.Alt (Core.DataAlt dc) [] alt])
     | dc == unboxedUnitDataCon
+    , isLocalId b && Var.isNonCoVarId b
     , idType b `eqType` unboxedUnitTy
-    , not (b `elemVarSet` exprFreeVars alt)
+    , not (b `elemVarSet` exprsFreeVars [Core.Type r, alt])
     , exprType alt `eqType` r
     , (Core.Var worker, args) <- Core.collectArgs scrut
     , token : ts <- reverse args
     , isUnitToken token && all Core.isTypeArg ts
     , Just (owner, rhs, False) <- Map.lookup (idName worker) defs
-    , worker == owner && exprType rhs `eqType` idType worker
-    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType worker) args))
+    , worker == owner && not (isJoinId owner)
+    , idType owner `eqType` idType worker
+    , exprType rhs `eqType` idType worker =
+        Just (rhs, args, alt)
+localUnitCase _ _ = Nothing
+
+-- | Select the arm of the exact literal unit worker. See Note [Literal unit workers].
+literalUnitCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Maybe Core.CoreExpr
+literalUnitCase defs e
+    | Just (Core.Lam index (Core.Lam token result), [Core.Type actual, _], alt) <- localUnitCase defs e
+    , isTyVar index && typeKind actual `eqType` tyVarKind index
+    , isLocalId token && Var.isNonCoVarId token
+    , idType token `eqType` unboxedUnitTy
+    , isUnitToken result =
+        Just alt
+literalUnitCase _ _ = Nothing
+
+{- Note [Literal unit workers]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Worker/wrapper can reduce a strict match on a nullary lifted constructor
+with a constant result to a call of a worker on unboxed unit. The lifted
+wrapper still matches its input before the worker call.
+
+For an ordinary unit case, check the actual local nonrecursive worker.
+It must bind one type argument and one wired unit argument and return
+wired unit directly. The call must supply both arguments, with wired unit
+as its value argument. Neither beta substitution changes the result.
+Select the unique unit alternative only if its binder is dead. Translate
+the arm in place so every enclosing match still demands its scrutinee.
+The erased reduction for this shape is in DHCore.Dep.Logical.UnitWorker.
+-}
+
+-- | Reduce a specialized package wrapper's unit case only for a known literal result.
+localUnitResult :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Core.CoreExpr
+localUnitResult defs (Core.Lam b e) = Core.Lam b (localUnitResult defs e)
+localUnitResult defs e
+    | Just (rhs, args, alt) <- localUnitCase defs e
+    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (exprType rhs) args))
     , isUnitToken (simpleOptExpr defaultSimpleOpts (Core.mkApps rhs args)) =
         alt
 localUnitResult _ e = e

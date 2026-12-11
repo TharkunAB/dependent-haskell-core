@@ -167,7 +167,7 @@ run_kernel_level() {
   DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
     "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" \
     "$ROOT/src/DHCore/Dep/Logical/MobileEnum.hs" "$ROOT/src/DHCore/Dep/Logical/MapNullObservation.hs" \
-    "$ROOT/src/DHCore/Dep/Logical/ValidateMap.hs" -o "$build_dir/main-$lvl"
+    "$ROOT/src/DHCore/Dep/Logical/UnitWorker.hs" "$ROOT/src/DHCore/Dep/Logical/ValidateMap.hs" -o "$build_dir/main-$lvl"
   "$build_dir/main-$lvl"
 }
 
@@ -1514,6 +1514,25 @@ check_strict_primitive() {
     fi
   done
   echo "PASS strict primitive constructor fields"
+}
+
+check_unit_worker() {
+  local lvl output
+  for lvl in $(ex_opts 0 2); do
+    output=$(run_dep_example "$ROOT/importer/examples/DepUnitWorker.hs" "$lvl") || { echo "$output"; exit 1; }
+    if ! {
+      grep -Eq '^OK +consume :: ' <<<"$output" &&
+      grep -Fxq 'SKIP unitWorker: value type requires a lifted representation: (# #)' <<<"$output" &&
+      grep -Eq '^ +finite = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output" &&
+      grep -Eq '^ +demanded = out of fuel$' <<<"$output" &&
+      grep -Eq '^ +ignored = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output"
+    }; then
+      echo "$output"
+      echo "FAIL literal unit case and lifted demand at -O$lvl"
+      exit 1
+    fi
+  done
+  echo "PASS literal unit case and lifted demand"
 }
 
 check_big_magnitude() {
@@ -3190,6 +3209,7 @@ batch_add "DepPrimitive" check_dep_primitive
 batch_add "DepPrimitiveIndex" check_dep_primitive_index
 batch_add "DepWordIndex" check_dep_word_index
 batch_add "DepStrictPrimitive" check_strict_primitive
+batch_add "DepUnitWorker" check_unit_worker
 batch_add "BigMagnitude" check_big_magnitude
 batch_add "FamilyWitnesses" check_family_witnesses
 batch_add "DepRepBinders" check_dep_rep_binders
