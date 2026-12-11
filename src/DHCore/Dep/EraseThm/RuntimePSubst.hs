@@ -77,6 +77,7 @@ lookupAtDepthR origU origX es (Succ u) (Succ x) = lookupAtDepthR origU origX es 
 psubstR :: Nat -> List RTerm -> RTerm -> RTerm
 psubstR u es (RVar x) = lookupAtDepthR u x es u x
 psubstR u es (RLam b) = RLam (psubstR (Succ u) es b)
+psubstR u es (RIntAdd w f e) = RIntAdd w (psubstR u es f) (psubstR u es e)
 psubstR u es (RApp f e) = RApp (psubstR u es f) (psubstR u es e)
 psubstR u es (RBox b) = RBox (psubstR (Succ u) es b)
 psubstR u es (RUnbox e) = RUnbox (psubstR u es e)
@@ -144,6 +145,7 @@ psubstRNil u (RVar x) = case tri x u of
         SplitGe r Refl -> case plusSucc u r of
             Refl -> case lookupAtDepthRPlus u (Succ (plus u r)) [] u (Succ r) of Refl -> Refl
 psubstRNil u (RLam b) = case psubstRNil (Succ u) b of Refl -> Refl
+psubstRNil u (RIntAdd _ f e) = case psubstRNil u f of Refl -> case psubstRNil u e of Refl -> Refl
 psubstRNil u (RApp f e) = case psubstRNil u f of Refl -> case psubstRNil u e of Refl -> Refl
 psubstRNil u (RBox b) = case psubstRNil (Succ u) b of Refl -> Refl
 psubstRNil u (RUnbox e) = case psubstRNil u e of Refl -> Refl
@@ -195,6 +197,7 @@ psubstRCons u a es (RVar x) = case tri x u of
             Refl -> substShiftRTerm k (shiftRN k s) (shiftRN k e)
     substTail k s (_ : xs) (Succ j) = substTail k s xs j
 psubstRCons u a es (RLam b) = case psubstRCons (Succ u) a es b of Refl -> Refl
+psubstRCons u a es (RIntAdd _ f e) = case psubstRCons u a es f of Refl -> case psubstRCons u a es e of Refl -> Refl
 psubstRCons u a es (RApp f e) = case psubstRCons u a es f of Refl -> case psubstRCons u a es e of Refl -> Refl
 psubstRCons u a es (RBox b) = case psubstRCons (Succ u) a es b of Refl -> Refl
 psubstRCons u a es (RUnbox e) = case psubstRCons u a es e of Refl -> Refl

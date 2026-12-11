@@ -236,6 +236,7 @@ main = do
                 Left err -> putStrLn ("invalid .ohs: " ++ err) >> exitFailure
                 Right st -> do
                     putStrLn ("module: " ++ stModuleName st ++ " (ohs v" ++ show (stVersion st) ++ ", -O" ++ show (stOptLevel st) ++ ", checked=" ++ show (stKernelChecked st) ++ ")")
+                    putStrLn ("target width: " ++ maybe "portable" show (stTargetWidth st))
                     putStrLn ("safe mode: " ++ stSafeMode st)
                     unless (null (stImportModules st)) $
                         putStrLn ("imports: " ++ intercalate ", " (stImportModules st))

@@ -143,7 +143,8 @@ import DHCore.Dep.Fresh (FreshCo, FreshE, FreshK, FreshRCo, FreshSubMultCo, Fres
 import DHCore.Dep.Lemmas (isAtomSizeSubShift, shiftInstK, shiftInstTy, shiftShiftTy, shiftShiftTys, substShiftE, substShiftSubMultCo, substShiftTy)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftShiftArgs, shiftTyArgs)
-import DHCore.Dep.Prim (PrimTy, UnliftedRep (..), litType (..), primRep (..))
+import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (..), UnliftedRep (..), litType (..), primRep (..))
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (mkRetFun (..), shiftRetFun)
 import DHCore.Dep.Sig (
@@ -1124,6 +1125,7 @@ matchHeadStrengthenShift sig c g f ins (MHTyped hk) = case kindStrengthenShift s
     StrengthenKind (Is (KFun (TTm (ECastR _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ESubMult _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ECon _ _ _ _ _ _ _)) _ _)) eq _ -> case eq of {}
+    StrengthenKind (Is (KFun (TTm (EIntAdd _ _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ECaseLit _ _ _ _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ECase _ _ _ _)) _ _)) eq _ -> case eq of {}
     StrengthenKind (Is (KFun (TTm (ECaseMatch _ _ _ _)) _ _)) eq _ -> case eq of {}
@@ -3424,6 +3426,12 @@ tyStrengthenShift sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) =
                         Refl -> case tyStrengthenShift sig c g u ins du of
                             StrengthenTy (Is ru) equ du0 -> case shiftTyInj c r ru equ of
                                 Refl -> StrengthenTy (Is r) Refl (TyCaseMatch de0 (runtimeStrengthenShift sig c g r ins kr) dm0 du0)
+tyStrengthenShift sig c g (EIntAdd _ a b) ins (TyIntAdd da db) =
+    case tyStrengthenShift sig c g a ins da of
+        StrengthenTy (Is ta) ea da0 -> case expectTPrim c ta ea of
+            Refl -> case tyStrengthenShift sig c g b ins db of
+                StrengthenTy (Is tb) eb db0 -> case expectTPrim c tb eb of
+                    Refl -> StrengthenTy (Is (TPrim PInt)) Refl (TyIntAdd da0 db0)
 tyStrengthenShift sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is te) Refl de0 -> case te of
@@ -3977,6 +3985,7 @@ valueStrengthenShift sig c g (ECoerceSize v sc) ins (VCoerceSize eq vv) = case i
     Refl -> VCoerceSize eq (valueStrengthenShift sig c g v ins vv)
 valueStrengthenShift sig c g (ECastR body rco) ins (VCastR crv) = VCastR (castRValStrengthenShift sig c g body rco ins crv)
 valueStrengthenShift _ _ _ (EVar _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EIntAdd _ _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (EApp _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (ETApp _ _) _ val = case val of {}
 valueStrengthenShift _ _ _ (ECoApp _ _) _ val = case val of {}
@@ -4460,6 +4469,29 @@ stepStrengthenCore sig c g e ins st = case st of
     SCaseMatchCastU -> case unshiftE c e Refl of
         Refl -> case e of
             ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u -> StepFrom u SCaseMatchCastU
+    SIntAddLeft (FieldReduces s) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EIntAdd w a b -> case stepStrengthenCore sig c g a ins s of
+                StepFrom a0 s0 -> StepFrom (EIntAdd w a0 b) (SIntAddLeft (FieldReduces s0))
+    SIntAddLeft (FieldDropsCast d) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EIntAdd w (ECastR (ELit l) r) b -> case rcoStrengthenShift sig c g r ins d of
+                StrengthenRCo (Is u1) (Is u2) eq1 eq2 d0 -> case expectTPrim c u1 eq1 of
+                    Refl -> case expectTPrim c u2 eq2 of
+                        Refl -> StepFrom (EIntAdd w (ELit l) b) (SIntAddLeft (FieldDropsCast d0))
+    SIntAddRight (FieldReduces s) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EIntAdd w (ELit (LInt a)) b -> case stepStrengthenCore sig c g b ins s of
+                StepFrom b0 s0 -> StepFrom (EIntAdd w (ELit (LInt a)) b0) (SIntAddRight (FieldReduces s0))
+    SIntAddRight (FieldDropsCast d) -> case unshiftE c e Refl of
+        Refl -> case e of
+            EIntAdd w (ELit (LInt a)) (ECastR (ELit l) r) -> case rcoStrengthenShift sig c g r ins d of
+                StrengthenRCo (Is u1) (Is u2) eq1 eq2 d0 -> case expectTPrim c u1 eq1 of
+                    Refl -> case expectTPrim c u2 eq2 of
+                        Refl -> StepFrom (EIntAdd w (ELit (LInt a)) (ELit l)) (SIntAddRight (FieldDropsCast d0))
+    SIntAddValues -> case unshiftE c e Refl of
+        Refl -> case e of
+            EIntAdd w (ELit (LInt a)) (ELit (LInt b)) -> StepFrom (ELit (LInt (addMachineInt w a b))) SIntAddValues
     SCaseLitScrut st1 -> case unshiftE c e Refl of
         Refl -> case e of
             ECaseLit a r ks arms def -> case stepStrengthenCore sig c g a ins st1 of

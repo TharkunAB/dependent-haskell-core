@@ -85,6 +85,7 @@ data NoVarU c t where
     NVBind :: NoVarU (Succ c) b -> NoVarU c (UBind b)
     NVNom :: NoVarU c u -> NoVarU c (UNom u)
     NVCase :: NoVarU c e -> NoVarUs c alts -> NoVarU c (UCase e alts)
+    NVIntAdd :: NoVarU c a -> NoVarU c b -> NoVarU c (UIntAdd w a b)
     NVCaseLit :: NoVarU c e -> NoVarUs (Succ c) alts -> NoVarU (Succ c) def -> NoVarU c (UCaseLit e ks alts def)
     NVCaseR :: NoVarU c e -> NoVarUs c alts -> NoVarU c (UCaseR e alts)
     NVFam :: NoVarUs c us -> NoVarU c (UFam f us)
@@ -156,6 +157,7 @@ noVarShift _ _ _ NVLit = NVLit
 noVarShift i c le (NVLam nb) = NVLam (noVarShift (Succ i) (Succ c) (LESucc le) nb)
 noVarShift i c le (NVPack nw ne) = NVPack (noVarShift i c le nw) (noVarShift i c le ne)
 noVarShift i c le (NVOpen np nb) = NVOpen (noVarShift i c le np) (noVarShift (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) nb)
+noVarShift i c le (NVIntAdd nf na) = NVIntAdd (noVarShift i c le nf) (noVarShift i c le na)
 noVarShift i c le (NVApp nf na) = NVApp (noVarShift i c le nf) (noVarShift i c le na)
 noVarShift i c le (NVCon nus) = NVCon (noVarShifts i c le nus)
 noVarShift i c le (NVNode nus) = NVNode (noVarShifts i c le nus)
@@ -199,6 +201,7 @@ noVarSubst i c le ns (NVOpen np nb) =
     NVOpen
         (noVarSubst i c le ns np)
         (noVarSubst (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (noVarShift Zero (Succ c) LEZero (noVarShift Zero c LEZero ns)) nb)
+noVarSubst i c le ns (NVIntAdd nf na) = NVIntAdd (noVarSubst i c le ns nf) (noVarSubst i c le ns na)
 noVarSubst i c le ns (NVApp nf na) = NVApp (noVarSubst i c le ns nf) (noVarSubst i c le ns na)
 noVarSubst i c le ns (NVCon nus) = NVCon (noVarSubsts i c le ns nus)
 noVarSubst i c le ns (NVNode nus) = NVNode (noVarSubsts i c le ns nus)
@@ -234,6 +237,8 @@ substShiftSuccNoVar c (NVPack nw ne) = case substShiftSuccNoVar @u c nw of
     Refl -> case substShiftSuccNoVar @u c ne of Refl -> Refl
 substShiftSuccNoVar c (NVOpen np nb) = case substShiftSuccNoVar @u c np of
     Refl -> case substShiftSuccNoVar @(shiftU Zero (shiftU Zero u)) (Succ (Succ c)) nb of Refl -> Refl
+substShiftSuccNoVar c (NVIntAdd nf na) = case substShiftSuccNoVar @u c nf of
+    Refl -> case substShiftSuccNoVar @u c na of Refl -> Refl
 substShiftSuccNoVar c (NVApp nf na) = case substShiftSuccNoVar @u c nf of
     Refl -> case substShiftSuccNoVar @u c na of Refl -> Refl
 substShiftSuccNoVar c (NVCon nus) = case substShiftSuccNoVars @u c nus of Refl -> Refl
@@ -465,6 +470,7 @@ coerNoVarTy _ _ _ TySizeInfty = NVNode NVNil
 coerNoVarTy _ _ _ TyLit = NVLit
 coerNoVarTy sig c ca (TyLam _ _ de _) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
 coerNoVarTy sig c ca (TyLamR _ _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)
+coerNoVarTy sig c ca (TyIntAdd df de) = NVIntAdd (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyApp df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyAppR df de) = NVApp (coerNoVarTy sig c ca df) (coerNoVarTy sig c ca de)
 coerNoVarTy sig c ca (TyTLam _ _ de) = NVLam (coerNoVarTy sig (Succ c) (CAThere ca) de)

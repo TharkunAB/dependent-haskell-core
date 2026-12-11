@@ -123,6 +123,7 @@ exprHeadSubst EHPack = EHPack
 exprHeadSubst EHOpen = EHOpen
 exprHeadSubst EHCon = EHCon
 exprHeadSubst EHCase = EHCase
+exprHeadSubst EHIntAdd = EHIntAdd
 exprHeadSubst EHCaseLit = EHCaseLit
 exprHeadSubst EHCaseR = EHCaseR
 exprHeadSubst EHFamily = EHFamily

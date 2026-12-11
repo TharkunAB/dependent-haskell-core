@@ -44,7 +44,7 @@ import DHCore.Dep.EraseThm.Step (RStep (..), RStepsTo, RValue (..), rStepOf)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.StrictFields (FieldStep (..), FieldsReady (..))
-import DHCore.Dep.Syntax (SlotTag (..), TermMode (..))
+import DHCore.Dep.Syntax (IntWidth (..), SlotTag (..), TermMode (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import GHC.List (List)
@@ -279,6 +279,20 @@ testNeedCompleteStrictPrimAndCaseLit =
                         && needLen nsteps /= Zero
      in okStrict && okCaseLit
 
+-- | Lifting a shared thunk from either strict operand preserves addition.
+testNeedCompleteIntAdd :: Bool
+testNeedCompleteIntAdd =
+    let one = RLit (LInt (Nonnegative (B1 BZero)))
+        two = RLit (LInt (Nonnegative (B2 BZero)))
+        thunk = RLet (RApp (RLam (RVar Zero)) one) (RVar Zero)
+        left = RIntAdd Int32Bits thunk one
+        right = RIntAdd Int32Bits one thunk
+        okLeft = case needComplete left two (StarStep (RSIntAddLeft RSBeta) (StarStep RSIntAddValues StarRefl)) RVLit of
+            NeedCompleteResult (Is ans) steps _ _ -> flatten ans == two && needLen steps /= Zero
+        okRight = case needComplete right two (StarStep (RSIntAddRight RSBeta) (StarStep RSIntAddValues StarRefl)) RVLit of
+            NeedCompleteResult (Is ans) steps _ _ -> flatten ans == two && needLen steps /= Zero
+     in okLeft && okRight
+
 -- | Runtime test list for call-by-need soundness, confluence, standardization, and adequacy.
 callByNeedTests :: List (Tuple2 String Bool)
 callByNeedTests =
@@ -291,4 +305,5 @@ callByNeedTests =
     , ("call-by-need completeness synthesizes Answer trace from call-by-name RStepsTo", testNeedCompleteShared)
     , ("two-way call-by-need adequacy round-trips on nested RLet and RFix", testNeedAdequateNestedAndFix)
     , ("call-by-need completeness handles strict primitive fields and RCaseLit under RLet", testNeedCompleteStrictPrimAndCaseLit)
+    , ("call-by-need completeness preserves both strict Int addition operands", testNeedCompleteIntAdd)
     ]

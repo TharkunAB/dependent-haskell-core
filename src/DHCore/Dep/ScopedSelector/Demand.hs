@@ -23,6 +23,7 @@ import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..), reflectClose)
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.StrictFields
+import DHCore.Dep.Prim (PrimLit (LInt))
 import DHCore.Dep.Syntax (Expr, SlotTag (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -42,6 +43,8 @@ data Path (body :: RTerm) (i :: Nat) where
     InCoApp :: Path f i -> Path (RCoApp f) i
     InCase :: Path f i -> Path (RCase f as) i
     InCaseR :: Path f i -> Path (RCaseR f as) i
+    InIntAddLeft :: Path a i -> Path (RIntAdd w a b) i
+    InIntAddRight :: Path b i -> Path (RIntAdd w (RLit (LInt n)) b) i
     InCaseLit :: Path f i -> Path (RCaseLit f keys as def) i
     InConstructor :: InField ord es i -> Path (RCon d k ord es) i
 
@@ -93,6 +96,7 @@ data Shape (ps :: List Expr) (e :: RTerm) (z :: RTerm) where
     CaseR :: Images ps xs ys -> Shape ps (RCaseR f xs) (RCaseR (closeFrames ps f) ys)
     Let :: Shape ps (RLet a b) (RLet a' b')
     Fix :: Shape ps (RFix b) (RFix b')
+    IntAdd :: Shape ps (RIntAdd w a b) (RIntAdd w (closeFrames ps a) (closeFrames ps b))
     CaseLit :: Shape ps (RCaseLit f ks as d) (RCaseLit (closeFrames ps f) ks as' d')
     Lit :: Shape ps (RLit l) (RLit l)
     Absurd :: Shape ps RAbsurd RAbsurd
@@ -121,6 +125,7 @@ shape [] e = case e of
     RCaseR _ xs -> CaseR (identityImages xs)
     RLet _ _ -> Let
     RFix _ -> Fix
+    RIntAdd _ _ _ -> IntAdd
     RCaseLit _ _ _ _ -> CaseLit
     RLit _ -> Lit
     RAbsurd -> Absurd
@@ -145,6 +150,7 @@ extend p ps (RCase _ xs) (Case m) = Case (extendImages p ps xs m)
 extend p ps (RCaseR _ xs) (CaseR m) = CaseR (extendImages p ps xs m)
 extend _ _ (RLet _ _) Let = Let
 extend _ _ (RFix _) Fix = Fix
+extend _ _ (RIntAdd _ _ _) IntAdd = IntAdd
 extend _ _ (RCaseLit _ _ _ _) CaseLit = CaseLit
 extend _ _ (RLit _) Lit = Lit
 extend _ _ RAbsurd Absurd = Absurd
@@ -193,6 +199,16 @@ inspect ps (RUnbox f) Unbox RSUnbox = case shape ps f of
 inspect ps (RCoApp f) CoApp RSCoBeta = case shape ps f of
     CoLam -> Local (Steps RSCoBeta)
     Package at -> Demand (InCoApp Variable) (Head at RVCoLam)
+inspect ps (RIntAdd _ a _) IntAdd (RSIntAddLeft st) =
+    liftStep (Steps . RSIntAddLeft) InIntAddLeft (inspect ps a (shape ps a) st)
+inspect ps (RIntAdd _ a b) IntAdd (RSIntAddRight st) = case literal (shape ps a) of
+    Local Refl -> liftStep (Steps . RSIntAddRight) InIntAddRight (inspect ps b (shape ps b) st)
+    Demand path h -> Demand (InIntAddLeft path) h
+inspect ps (RIntAdd _ a b) IntAdd RSIntAddValues = case literal (shape ps a) of
+    Demand path h -> Demand (InIntAddLeft path) h
+    Local Refl -> case literal (shape ps b) of
+        Demand path h -> Demand (InIntAddRight path) h
+        Local Refl -> Local (Steps RSIntAddValues)
 inspect ps (RCaseLit f _ _ _) CaseLit RSLitCase = case literal (shape ps f) of
     Local Refl -> Local (Steps RSLitCase)
     Demand path h -> Demand (InCaseLit path) h
@@ -241,6 +257,8 @@ pathNotValue (InUnbox _) v = case v of {}
 pathNotValue (InCoApp _) v = case v of {}
 pathNotValue (InCase _) v = case v of {}
 pathNotValue (InCaseR _) v = case v of {}
+pathNotValue (InIntAddLeft _) v = case v of {}
+pathNotValue (InIntAddRight _) v = case v of {}
 pathNotValue (InCaseLit _) v = case v of {}
 pathNotValue (InConstructor p) (RVCon r) = fieldNotReady p r
 
@@ -271,6 +289,12 @@ pathBlocked (InCase p) (RSCase r _) = pathNotValue p (RVCon r)
 pathBlocked (InCase p) (RSCaseScrut st) = pathBlocked p st
 pathBlocked (InCaseR p) (RSCaseR r _) = pathNotValue p (RVCon r)
 pathBlocked (InCaseR p) (RSCaseRScrut st) = pathBlocked p st
+pathBlocked (InIntAddLeft p) (RSIntAddLeft st) = pathBlocked p st
+pathBlocked (InIntAddLeft p) (RSIntAddRight _) = pathNotValue p RVLit
+pathBlocked (InIntAddLeft p) RSIntAddValues = pathNotValue p RVLit
+pathBlocked (InIntAddRight _) (RSIntAddLeft st) = case st of {}
+pathBlocked (InIntAddRight p) (RSIntAddRight st) = pathBlocked p st
+pathBlocked (InIntAddRight p) RSIntAddValues = pathNotValue p RVLit
 pathBlocked (InCaseLit p) RSLitCase = pathNotValue p RVLit
 pathBlocked (InCaseLit p) (RSCaseLitScrut st) = pathBlocked p st
 pathBlocked (InConstructor p) (RSConField st) = fieldBlocked p st

@@ -86,6 +86,7 @@ derivSize (TyCastR de drco kt) = 1 + derivSize de + rcoSize drco + kindSize kt
 derivSize (TySubMult de dsc) = 1 + derivSize de + subMultSize dsc
 derivSize (TyCon ld lc ka ok) = 1 + lookupAlgSize ld + lookupSize lc + kargsSize ka + slotsOkSize ok
 derivSize (TyCaseMatch de kr dm du) = 1 + derivSize de + runtimeTypeSize kr + derivSize dm + derivSize du
+derivSize (TyIntAdd a b) = 1 + derivSize a + derivSize b
 derivSize (TyCaseLit de result Refl ds df) = 1 + derivSize de + runtimeTypeSize result + litBranchesSize ds + derivSize df
 derivSize (TyCase kq de ld ka kr ok) = 1 + kindSize kq + derivSize de + lookupAlgSize ld + kargsSize ka + runtimeTypeSize kr + altsOkSize ok
 derivSize (TyCaseR kq de ki dco ld ka kr ok) =
@@ -542,6 +543,7 @@ roleExprSize (RECastR e) = 1 + roleExprSize e
 roleExprSize (RESubMult e) = 1 + roleExprSize e
 roleExprSize (RECon xs es) = 1 + roleTysSize xs + roleExprsSize es
 roleExprSize (RECaseMatch re rm ru) = 1 + roleExprSize re + roleExprSize rm + roleExprSize ru
+roleExprSize (REIntAdd a b) = 1 + roleExprSize a + roleExprSize b
 roleExprSize (RECaseLit de ds df) = 1 + roleExprSize de + roleExprsSize ds + roleExprSize df
 roleExprSize (RECase e alts) = 1 + roleExprSize e + roleExprsSize alts
 roleExprSize (RECaseR e alts) = 1 + roleExprSize e + roleExprsSize alts
@@ -580,6 +582,11 @@ readySize ReadyEnd = 1
 readySize (ReadyLazy t rest) = t `seq` (1 + readySize rest)
 readySize (ReadyErased t rest) = t `seq` (1 + readySize rest)
 readySize (ReadyPrim rest) = 1 + readySize rest
+
+-- | Size of the evidence for observing a primitive operand.
+primFieldReductionSize :: PrimFieldReduction sig g e e' -> Int
+primFieldReductionSize (FieldReduces st) = stepSize st
+primFieldReductionSize (FieldDropsCast dr) = rcoSize dr
 
 fieldStepSize :: FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Int
 fieldStepSize (FieldHere (FieldReduces st)) = 1 + stepSize st
@@ -655,6 +662,9 @@ stepSize SCaseMatchM = 1
 stepSize SCaseMatchU = 1
 stepSize SCaseMatchCastM = 1
 stepSize SCaseMatchCastU = 1
+stepSize (SIntAddLeft s) = 1 + primFieldReductionSize s
+stepSize (SIntAddRight s) = 1 + primFieldReductionSize s
+stepSize SIntAddValues = 1
 stepSize (SCaseLitScrut st) = 1 + stepSize st
 stepSize SLitCase = 1
 stepSize (SLitCaseCast dr) = 1 + rcoSize dr
@@ -883,6 +893,7 @@ typeUnusedESize TUSizeInfty = 1
 typeUnusedESize TULit = 1
 typeUnusedESize (TULam fm fa b) = 1 + freshTySize fm + freshTySize fa + typeUnusedESize b
 typeUnusedESize (TULamR fm fa b) = 1 + freshTySize fm + freshTySize fa + typeUnusedESize b
+typeUnusedESize (TUIntAdd a b) = 1 + typeUnusedESize a + typeUnusedESize b
 typeUnusedESize (TUApp f a) = 1 + typeUnusedESize f + typeUnusedESize a
 typeUnusedESize (TUTLam fk b) = 1 + freshKSize fk + typeUnusedESize b
 typeUnusedESize (TUTApp e ft) = 1 + typeUnusedESize e + freshTySize ft

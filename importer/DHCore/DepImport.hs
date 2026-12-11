@@ -22,6 +22,7 @@ module DHCore.DepImport (
     importBindsForFamiliesNamed,
     importBindsForCheck,
     importBindsForCheckNamed,
+    targetIntWidth,
     importBindsForCheckWithUpstream,
     importBindsForCheckWithUpstreamNamed,
 ) where
@@ -40,7 +41,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -53,15 +54,17 @@ import qualified Data.IntMap.Strict as IntMap
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, sort, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
-import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
+import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
+import GHC.Builtin.PrimOps (PrimOp (IntAddOp))
+import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
@@ -81,7 +84,7 @@ import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
-import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
+import GHC.Platform (Platform, PlatformWordSize (..), platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
 import GHC.Types.Basic (Boxity (..), LeftOrRight (..), isDeadOcc, isMarkedCbv)
 import GHC.Types.Id (Id, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
@@ -440,7 +443,12 @@ data SharedEqRecipe
         }
 
 -- | Ranges of machine literals on the target.
-data LiteralBounds = LiteralBounds {minSigned :: Integer, maxSigned :: Integer, maxUnsigned :: Integer}
+data LiteralBounds = LiteralBounds
+    { minSigned :: Integer
+    , maxSigned :: Integer
+    , maxUnsigned :: Integer
+    , nativeIntWidth :: Maybe IntWidth
+    }
 
 -- | Extract a module name from a GHC 'Name', falling back to the current module.
 nameModOf :: ModuleName -> Name -> ModuleName
@@ -1140,6 +1148,7 @@ shiftByE k c (EForce j ev e) = EForce (shiftByTy k c j) (shiftBySizeOrdEv k c ev
 shiftByE k c (ECoerceSize e ev) = ECoerceSize (shiftByE k c e) (shiftBySizeSubEv k c ev)
 shiftByE k c (ECon d i ts ord xs kos es) = ECon d i (map (shiftByTy k c) ts) ord (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es)
 shiftByE k c (ECaseMatch e r m u) = ECaseMatch (shiftByE k c e) (shiftByTy k c r) (shiftByE k c m) (shiftByE k c u)
+shiftByE k c (EIntAdd w a b) = EIntAdd w (shiftByE k c a) (shiftByE k c b)
 shiftByE k c (ECaseLit e r keys alts def) = ECaseLit (shiftByE k c e) (shiftByTy k c r) keys (map (shiftByE k (c + 1)) alts) (shiftByE k (c + 1) def)
 shiftByE k c (ECase q e r alts) = ECase (shiftByTy k c q) (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k c) alts)
 shiftByE k c (ECaseR q i e co r alts) = ECaseR (shiftByTy k c q) (shiftByTy k c i) (shiftByE k c e) (shiftByCo k c co) (shiftByTy k c r) (map (shiftByE k c) alts)
@@ -3754,6 +3763,7 @@ inferSigRoles sig = go (map initDecl sig)
         EUnpackPack _ _ w e body -> bumpExpr rt (d + 2) body (bumpExpr rt d e (bumpTy rt d w D.RNom rs))
         ECon _ _ _ _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom rs)
         ECaseMatch e _ m u -> bumpExpr rt d u (bumpExpr rt d m (bumpExpr rt d e rs))
+        EIntAdd _ a b -> bumpExpr rt d b (bumpExpr rt d a rs)
         ECaseLit e _ _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpExpr rt d e rs))
         ECase _ e _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
         ECaseR _ _ e _ _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
@@ -8200,6 +8210,17 @@ trNonRecLet env b rhs source rest = do
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
+    (Core.Var v, args)
+        | v == primOpId IntAddOp -> case args of
+            [a, b]
+                | exprType expr `eqType` intPrimTy
+                , exprType a `eqType` intPrimTy
+                , exprType b `eqType` intPrimTy -> do
+                    width <- M (\st -> Right (nativeIntWidth (stLiteralBounds st), st))
+                    case width of
+                        Nothing -> failM "IntAddOp needs a known native target width"
+                        Just w -> EIntAdd w <$> trExpr env a <*> trExpr env b
+            _ -> failM "IntAddOp must have two Int# value operands and an Int# result"
     (Core.Var v, _)
         | Size.isCloseCoId v -> failM "outside the subset: Phase-2 closeCo# (tracked as Merge #25b)"
         | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
@@ -8815,7 +8836,7 @@ workerApp env dc tyArgs args
                 (d, declSlots) <- tyConInfoMasked tc mask
                 layout <- checkedScalarLayout mask dc
                 slots <- trWorkerSlotsMasked declSlots mask dc layout
-                unless (null layout) $ checkUnpackedWorkerArgs env dc layout tyArgs args
+                computed <- if null layout then pure [] else checkUnpackedWorkerArgs env dc layout tyArgs args
                 let (params, existentials) = splitAt (length univ) tyArgs
                 slotArgs <- mapM (slotArgIn env) declSlots
                 ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask params)
@@ -8823,10 +8844,21 @@ workerApp env dc tyArgs args
                 (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs False 0 args
                 case layout of
                     [] -> trConAppWithTail dc mask (ts ++ xs) xsTele kos es []
-                    _ -> forceUnpackedWorkerFields env dc d ts slots args es
+                    _ -> observeComputedWorkerArgs env dc d ts slots args es computed
 
--- | Check exact arity, argument types and the already available primitive value.
-checkUnpackedWorkerArgs :: [Bnd] -> DataCon -> [(Int, ScalarBox)] -> [R.Type] -> [Core.CoreExpr] -> M ()
+{- Note [Computed Int worker fields]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A saturated IntAddOp on ready Int# arguments is total and pure. The
+operands of a nested addition must satisfy the same check. Only then
+can we bind the result before the lifted worker-field demands. In
+particular, the translation does not move a Core case, an arbitrary
+unlifted computation, or a programmatic thunk to that position.
+-}
+
+-- | Check exact arity and argument types. Return the slots whose addition must
+-- be evaluated before the worker gets its primitive argument.
+-- See Note [Computed Int worker fields].
+checkUnpackedWorkerArgs :: [Bnd] -> DataCon -> [(Int, ScalarBox)] -> [R.Type] -> [Core.CoreExpr] -> M [Int]
 checkUnpackedWorkerArgs env dc layout tyArgs args = do
     inType <- M (\st -> Right (stInType st, st))
     let rep = dataConRepArgTys dc
@@ -8835,12 +8867,35 @@ checkUnpackedWorkerArgs env dc layout tyArgs args = do
     when inType $ failM ("scalar worker is only supported in ordinary Core: " ++ pp dc)
     unless (length args == length rep && and (zipWith fits args rep)) $
         failM ("scalar worker arguments disagree with the representation: " ++ pp dc)
-    forM_ layout $ \(pos, scalar) -> do
+    fmap catMaybes . forM layout $ \(pos, scalar) -> do
         let (_, primitive, _, litType) = scalarBoxInfo scalar
         case args !! pos of
-            Core.Lit (LitNumber actual _) | actual == litType -> pure ()
-            Core.Var v | Just (_, BPrimVar bound) <- bndOf v env, idType v `eqType` idType bound -> pure ()
+            Core.Lit (LitNumber actual _) | actual == litType -> pure Nothing
+            Core.Var v | Just (_, BPrimVar bound) <- bndOf v env, idType v `eqType` idType bound -> pure Nothing
+            e | litType == LitNumInt, isReadyAddition e -> pure (Just pos)
             _ -> failM ("scalar worker requires an observed " ++ pp primitive ++ " argument: " ++ pp dc)
+  where
+    isReadyAddition e = case Core.collectArgs e of
+        (Core.Var f, [a, b]) | f == primOpId IntAddOp -> ready a && ready b
+        _ -> False
+    ready e = case e of
+        Core.Lit (LitNumber LitNumInt _) -> True
+        Core.Var v | Just (_, BPrimVar bound) <- bndOf v env -> idType v `eqType` idType bound && idType v `eqType` intPrimTy
+        _ -> isReadyAddition e
+
+-- | Make the Core argument evaluation explicit. Its branch binds a ready
+-- primitive result. The subsequent lifted worker-field demands keep their order.
+observeComputedWorkerArgs :: [Bnd] -> DataCon -> Int -> [Ty] -> [Slot] -> [Core.CoreExpr] -> [Expr] -> [Int] -> M Expr
+observeComputedWorkerArgs env dc decl params slots args fields computed =
+    case computed of
+        [] -> forceUnpackedWorkerFields env dc decl params slots args fields
+        i : rest -> case drop i fields of
+            (e@EIntAdd{} : _) -> do
+                let result = tConApp (nat decl) params
+                    params' = map (shiftTy Zero) params
+                    fields' = [if j == i then EVar Zero else shiftE Zero field | (j, field) <- zip [0 ..] fields]
+                ECaseLit e result [] [] <$> observeComputedWorkerArgs (BAnon : env) dc decl params' slots args fields' rest
+            _ -> failM ("checked addition changed shape in scalar worker argument: " ++ pp dc)
 
 {- | Expose the strict lifted worker demands that GHC inserts at STG.
 The primitive arguments are already observed. Lazy fields stay lazy.
@@ -10238,7 +10293,7 @@ importBinds = importBindsWithExt emptyExtEnv
 recursive groups with closed types are encoded via a tuple fixed point.
 -}
 importBindsWithExt :: ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word))) Fam.emptyFamilyEnv
+importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word)) Nothing) Fam.emptyFamilyEnv
 
 -- | Import Core for the target selected by the GHC driver.
 importBindsFor :: Platform -> ExtEnv -> [Core.CoreBind] -> Either String Imported
@@ -10484,9 +10539,15 @@ initUpstreamEnv ext up binds = do
 -- | Keep established skips. Regenerate accepted expressions in their original scope.
 data ReplayGroup = RejectedRows [(GlobalKey, Binding)] | ReimportGroup St [Bnd] Core.CoreBind
 
+-- | Read the machine width from the target of the imported Core.
+targetIntWidth :: Platform -> IntWidth
+targetIntWidth platform = case platformWordSize platform of
+    PW4 -> Int32Bits
+    PW8 -> Int64Bits
+
 -- | Target widths for Core literals.
 targetBounds :: Platform -> LiteralBounds
-targetBounds platform = LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform)
+targetBounds platform = LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform) (Just (targetIntWidth platform))
 
 -- | Use the target ranges for raw Int# and Word# literals.
 importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported

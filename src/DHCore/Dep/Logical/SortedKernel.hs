@@ -1124,6 +1124,8 @@ tyS sig g cx (ECon d _ ts _ xs kos es) (TyCon _ _ ka slotsOk) = case slotsS sig 
 tyS sig g cx (ECaseMatch e r m u) (TyCaseMatch de rt dm du) =
     let sr = rtS sig g cx r rt
      in TyS (sCon (aO (sj (tyS sig g cx e de)) (aO sr (aO (sj (tyS sig g cx m dm)) (aO (sj (tyS sig g cx u du)) (nl g)))))) sr
+tyS sig g cx (EIntAdd _ a b) (TyIntAdd da db) =
+    TyS (sCon (aO (sj (tyS sig g cx a da)) (aO (sj (tyS sig g cx b db)) (nl g)))) (k0 (clsList g))
 tyS sig g cx (ECaseLit e r _ arms def) (TyCaseLit de rt _ lb df) = case typeOfD sig g e de of
     Is (TPrim p) ->
         let sr = rtS sig g cx r rt

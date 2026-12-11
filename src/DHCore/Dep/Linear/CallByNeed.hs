@@ -2131,7 +2131,7 @@ liftFocusSub ::
 liftFocusSub s (FocusDecompAt ik ip iu ir io lp lo eq bfr sh rz replug) =
     FocusDecompAt ik ip iu ir io lp lo eq bfr sh rz (\dv -> case replug dv of NeedStepResult d' dPlug sub -> NeedStepResult d' (NUSubMult s dPlug) sub)
 
--- | Prefix-generalized demand decomposition across all 10 constructors of 'NeedCtx'.
+-- | Prefix-generalized demand decomposition for 'NeedCtx'.
 focusDecompAt ::
     forall lsig envOuter a r delta.
     foreach (q :: NeedCtx) (pre :: LEnv) ->
@@ -2289,6 +2289,10 @@ focusDecompAt (NCCaseR q alts) pre (NCRCaseR rdyQ) d = case d of
                                                                     (NUCaseR (Is m) ld dPlug da)
                                                                     (scalePlugAddR m k dPreS dRestS dOutS dPreA uA dOutA deltaV lPreS lPreA lOutS lOutA (needUsageOkLen dv) bfOutS (needUsageOkBF dv) (needUsageOkBF dPlug) subPlug)
                                                     )
+focusDecompAt (NCIntAddLeft w q b) pre (NCRIntAddLeft ready) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCIntAddLeft w q b) pre (NCRIntAddLeft ready) d')
+focusDecompAt (NCIntAddRight w a q) pre (NCRIntAddRight ready) d = case d of
+    NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCIntAddRight w a q) pre (NCRIntAddRight ready) d')
 focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d = case d of
     NUSubMult s d' -> liftFocusSub s (focusDecompAt (NCCaseLit q ks arms0 def0) pre (NCRCaseLit rdyQ) d')
     NUCaseLit (Is m) (Is arms) (Is def) ds da ->

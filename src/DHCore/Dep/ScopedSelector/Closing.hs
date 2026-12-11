@@ -65,6 +65,9 @@ substStep c s (RCase (RCon _ _ ord es) arms) (RSCase ready hit) = case lookupVal
     Is a -> case substApply c s ord a es ready of Refl -> RSCase (substReady c s es ready) (substAt c s arms hit)
 substStep c s (RCaseR (RCon _ _ ord es) arms) (RSCaseR ready hit) = case lookupVal arms hit of
     Is a -> case substApply c s ord a es ready of Refl -> RSCaseR (substReady c s es ready) (substAt c s arms hit)
+substStep c s (RIntAdd _ a _) (RSIntAddLeft st) = RSIntAddLeft (substStep c s a st)
+substStep c s (RIntAdd _ _ b) (RSIntAddRight st) = RSIntAddRight (substStep c s b st)
+substStep _ _ (RIntAdd _ (RLit _) (RLit _)) RSIntAddValues = RSIntAddValues
 substStep c s (RCaseLit e _ _ _) (RSCaseLitScrut st) = RSCaseLitScrut (substStep c s e st)
 substStep c s (RCaseLit (RLit l) keys arms def) RSLitCase =
     case substSubstRTerm Zero c LEZero s (RLit l) (branchAt (findLit l keys) arms def) of

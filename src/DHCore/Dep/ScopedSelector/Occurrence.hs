@@ -7,6 +7,7 @@
 module DHCore.Dep.ScopedSelector.Occurrence (Binding (..), Active (..), Edge (..), Field (..), active, erasedPath) where
 
 import DHCore.Dep.EraseThm.Step (RTerm (RLit), eraseTerm (..), eraseTerms (..))
+import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.ScopedSelector.Demand (InField (..), Path (..))
 import DHCore.Dep.Sig (AlgDecl (..), LookupAlg (..), slotOrder (..))
 import DHCore.Dep.StrictFields
@@ -49,6 +50,8 @@ data Edge sig g (parent :: Expr) (child :: Expr) where
     NestedScrut :: Edge sig g (EUnpackNested ty cur r as) cur
     PackageScrut :: Edge sig g (EUnpackCase ty cur r as) cur
     MatchScrut :: Edge sig g (ECaseMatch e r a b) e
+    IntAddLeft :: Edge sig g (EIntAdd w a b) a
+    IntAddRight :: Is (n :: Signed) -> eraseTerm a :~: RLit (LInt n) -> Edge sig g (EIntAdd w a b) b
     LiteralScrut :: Edge sig g (ECaseLit e r ks as d) e
     CaseScrut :: Edge sig g (ECase q e r as) e
     RetainedScrut :: Edge sig g (ECaseR q t e k r as) e
@@ -84,6 +87,8 @@ edgePath ObservedScrut = InCase
 edgePath NestedScrut = InCase
 edgePath PackageScrut = InCase
 edgePath MatchScrut = InCase
+edgePath IntAddLeft = InIntAddLeft
+edgePath (IntAddRight _ Refl) = InIntAddRight
 edgePath LiteralScrut = InCaseLit
 edgePath CaseScrut = InCase
 edgePath RetainedScrut = InCaseR
@@ -185,6 +190,9 @@ active sig (EObservedCase _ _ cur _ _) d@(TyObservedCase _ _ _ _ df _ _ _ _ _) (
 active sig (EUnpackNested _ cur _ _) d@(TyUnpackNested _ _ _ df _ _ _ _) (InCase p) = Through d NestedScrut (active sig cur df p)
 active sig (EUnpackCase _ cur _ _) d@(TyUnpackCase _ _ _ df _ _ _ _) (InCase p) = Through d PackageScrut (active sig cur df p)
 active sig (ECaseMatch e _ _ _) d@(TyCaseMatch df _ _ _) (InCase p) = Through d MatchScrut (active sig e df p)
+active sig (EIntAdd _ a _) d@(TyIntAdd da _) (InIntAddLeft p) = Through d IntAddLeft (active sig a da p)
+active sig (EIntAdd _ a b) d@(TyIntAdd _ db) (InIntAddRight p) = case eraseTerm a of
+    RLit (LInt n) -> Through d (IntAddRight (Is n) Refl) (active sig b db p)
 active sig (ECaseLit e _ _ _ _) d@(TyCaseLit df _ _ _ _) (InCaseLit p) = Through d LiteralScrut (active sig e df p)
 active sig (ECase _ e _ _) d@(TyCase _ df _ _ _ _) (InCase p) = Through d CaseScrut (active sig e df p)
 active sig (ECaseR _ _ e _ _ _) d@(TyCaseR _ df _ _ _ _ _ _) (InCaseR p) = Through d RetainedScrut (active sig e df p)

@@ -1240,6 +1240,7 @@ checkTypedUsageRes sig g e d = case e of
                         Just (URConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx dm du)) (TUOCaseMatch (Is MOne) uS uM uU))
                     _ -> Nothing
             Nothing -> Nothing
+    EIntAdd _ _ _ -> Nothing
     ECaseLit scrut r _ arms def -> case d of
         TyCaseLit dS _ _ lbs dDef -> case checkTypedUsageRes sig g scrut dS of
             Just rs -> case toConcreteUsage g scrut rs of

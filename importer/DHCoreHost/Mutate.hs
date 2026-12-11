@@ -229,6 +229,8 @@ mutate = go []
             (\e' -> ECaseMatch e' r m u) <$> go rvs e
                 <|> (\m' -> ECaseMatch e r m' u) <$> go rvs m
                 <|> ECaseMatch e r m <$> go rvs u
+        EIntAdd w a b ->
+            (\a' -> EIntAdd w a' b) <$> go rvs a <|> EIntAdd w a <$> go rvs b
         ECaseLit e r keys arms def ->
             (\e' -> ECaseLit e' r keys arms def) <$> go rvs e
                 <|> (\arms' -> ECaseLit e r keys arms' def) <$> mutateList (map Succ rvs) arms
@@ -301,6 +303,8 @@ mutateLinear = go
             (\e' -> ECaseMatch e' r m u) <$> go e
                 <|> (\m' -> ECaseMatch e r m' u) <$> go m
                 <|> ECaseMatch e r m <$> go u
+        EIntAdd w a b ->
+            (\a' -> EIntAdd w a' b) <$> go a <|> EIntAdd w a <$> go b
         ECaseLit e r ks arms def ->
             (\e' -> ECaseLit e' r ks arms def) <$> go e
                 <|> (\arms' -> ECaseLit e r ks arms' def) <$> goList arms

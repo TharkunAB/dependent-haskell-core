@@ -97,6 +97,7 @@ sourceRuntime sig _ (ECon d _ ts _ _ _ _) _ _ (TyCon l@(LookupAlg ld alg) _ ka _
         Refl -> case algKinds sig l of
             Is ks -> LiftedResult (kArgsToKind d ts ks Refl ld ka)
 sourceRuntime _ _ (ECaseMatch _ _ _ _) _ _ (TyCaseMatch _ kr _ _) = kr
+sourceRuntime _ _ (EIntAdd _ _ _) _ _ TyIntAdd{} = PrimitiveResult
 sourceRuntime _ _ (ECaseLit _ _ _ _ _) _ _ (TyCaseLit _ kr _ _ _) = kr
 sourceRuntime _ _ (ECase _ _ _ _) _ _ (TyCase _ _ _ _ kr _) = kr
 sourceRuntime _ _ (ECaseR _ _ _ _ _ _) _ _ (TyCaseR _ _ _ _ _ _ kr _) = LiftedResult kr

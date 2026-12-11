@@ -56,6 +56,8 @@ module DHCoreHost.Link (
     remapExpr,
     remapBinding,
     reindexBinding,
+    packOhsModuleAtWidth,
+    checkUpstreamTarget,
     packOhsModule,
     linkUpstreamOhs,
     linkOhsModules,
@@ -70,6 +72,7 @@ module DHCoreHost.Link (
 ) where
 
 import Control.Monad (foldM, unless, when)
+import DHCore.Dep.Prim.IntAdd (IntWidth)
 import DHCore.Dep.Sig (Decl, Sig)
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
@@ -97,6 +100,7 @@ import DHCoreHost.OHS (
     decodeOhs,
     globalKeyModule,
     inspectOhsBytes,
+    validateOhsTarget,
     ohsVersion,
     stampOhsAbiHashes,
     zeroFingerprint,
@@ -208,6 +212,7 @@ For a binding in @M@ after @localSlots@ local slots, at binder depth @c@:
 -- | One remapped module ready for replay in a combined 'CheckedEnv'.
 data LinkedModule = LinkedModule
     { lmName :: !ModuleName
+    , lmTargetWidth :: !(Maybe IntWidth)
     , lmOptLevel :: !Word8
     , lmSafeMode :: !String
     , lmImportModules :: ![ModuleName]
@@ -223,6 +228,7 @@ data LinkedOhs = LinkedOhs
     { loSig :: !Sig
     , loDeclKeys :: !(IntMap.IntMap DeclKey)
     , loUpstreams :: ![LinkedModule]
+    , loTargetWidth :: !(Maybe IntWidth)
     , loTarget :: !LinkedModule
     }
     deriving (Eq, Show)
@@ -233,6 +239,7 @@ data LinkedUpstream = LinkedUpstream
     , luDeclKeys :: !(IntMap.IntMap DeclKey)
     , luDeclsByKey :: !(Map.Map DeclKey (Int, Fingerprint, ModuleName))
     , luSlots :: ![(ModuleName, GlobalKey, OhsSlotRef, Fingerprint)]
+    , luTargetWidth :: !(Maybe (ModuleName, IntWidth))
     , luModules :: ![LinkedModule]
     , luTotalSlots :: !Int
     }
@@ -277,6 +284,7 @@ data LinkState = LinkState
     , lsGlobals :: !(Map.Map (GlobalKey, OhsSlotRef) (Int, Fingerprint, ModuleName))
     , lsSlotsRev :: ![(ModuleName, GlobalKey, OhsSlotRef, Fingerprint)]
     , lsPlaced :: !(Set.Set ModuleName)
+    , lsTargetWidth :: !(Maybe (ModuleName, IntWidth))
     , lsLinkedRev :: ![LinkedModule]
     }
 
@@ -291,6 +299,7 @@ emptyLinkState =
         , lsGlobals = Map.empty
         , lsSlotsRev = []
         , lsPlaced = Set.empty
+        , lsTargetWidth = Nothing
         , lsLinkedRev = []
         }
 
@@ -489,10 +498,26 @@ resolveGlobals modName globals = go 0 IntMap.empty Set.empty
                 | otherwise ->
                     go (k + 1) (IntMap.insert k actualLvl lmap) (Set.insert (gk, sr) seen) rest
 
+-- | Check a new native width against the width of the link set.
+checkTargetWidth :: ModuleName -> Maybe IntWidth -> Maybe (ModuleName, IntWidth) -> Either String (Maybe (ModuleName, IntWidth))
+checkTargetWidth _ Nothing prior = Right prior
+checkTargetWidth name (Just width) Nothing = Right (Just (name, width))
+checkTargetWidth name (Just width) prior@(Just (other, wanted))
+    | width == wanted = Right prior
+    | otherwise =
+        Left ("mixed .ohs target widths: " ++ name ++ " has " ++ show width ++ ", " ++ other ++ " has " ++ show wanted)
+
+-- | Check the target of an importer before using the upstream terms.
+checkUpstreamTarget :: ModuleName -> IntWidth -> Maybe LinkedUpstream -> Either String ()
+checkUpstreamTarget name width upstream =
+    () <$ checkTargetWidth name (Just width) (upstream >>= luTargetWidth)
+
 -- | Link one module into the accumulated link state, recomputing and checking all ABI hashes.
 linkOneModule :: LinkState -> OhsModule -> Either String LinkState
 linkOneModule st m = do
+    validateOhsTarget m
     let name = ohsModuleName m
+    width <- checkTargetWidth name (ohsTargetWidth m) (lsTargetWidth st)
     when (name `Set.member` lsPlaced st) $
         Left ("duplicate module name in link set: " ++ name)
     -- Verify every declared upstream module is unique and already placed.
@@ -583,6 +608,7 @@ linkOneModule st m = do
     let lm =
             LinkedModule
                 { lmName = name
+                , lmTargetWidth = ohsTargetWidth m
                 , lmOptLevel = ohsOptLevel m
                 , lmSafeMode = ohsSafeMode m
                 , lmImportModules = ohsImportModules m
@@ -601,6 +627,7 @@ linkOneModule st m = do
             , lsGlobals = globals'
             , lsSlotsRev = slotsRev'
             , lsPlaced = Set.insert name (lsPlaced st)
+            , lsTargetWidth = width
             , lsLinkedRev = lm : lsLinkedRev st
             }
   where
@@ -633,7 +660,22 @@ packOhsModule ::
     IntMap.IntMap DeclKey ->
     [OhsBinding] ->
     Either String OhsModule
-packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds = do
+packOhsModule = packOhsModuleAtWidth Nothing
+
+-- | Pack a native module at the given width, or inherit its upstream width.
+packOhsModuleAtWidth ::
+    Maybe IntWidth ->
+    ModuleName ->
+    Word8 ->
+    String ->
+    Bool ->
+    Maybe LinkedUpstream ->
+    Sig ->
+    IntMap.IntMap DeclKey ->
+    [OhsBinding] ->
+    Either String OhsModule
+packOhsModuleAtWidth nativeWidth curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds = do
+    width <- checkTargetWidth curMod nativeWidth (mUp >>= luTargetWidth)
     let rawBaseWidth = maybe 0 luTotalSlots mUp
         upSlotsArr = IntMap.fromList (zip [0 :: Int ..] (maybe [] luSlots mUp))
         upDeclsByKey = maybe Map.empty luDeclsByKey mUp
@@ -743,9 +785,9 @@ packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds 
         usedMods = Set.union usedGlobalMods usedDeclMods
         impModules = [lmName lm | lm <- maybe [] luModules mUp, lmName lm `Set.member` usedMods]
     -- 4. Stamp canonical per-item ABI hashes on all DeclDef and OhsBinding entries.
-    stampOhsAbiHashes
-        OhsModule
+    let artifact = OhsModule
             { ohsFileVersion = ohsVersion
+            , ohsTargetWidth = snd <$> width
             , ohsModuleName = curMod
             , ohsOptLevel = optLvl
             , ohsSafeMode = safeMode
@@ -755,6 +797,8 @@ packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds 
             , ohsBindings = packedBinds0
             , ohsKernelChecked = kernelChecked
             }
+    validateOhsTarget artifact
+    stampOhsAbiHashes artifact
 
 -- ---------------------------------------------------------------------------
 -- Public linking and independent verification API
@@ -770,6 +814,7 @@ linkUpstreamOhs ups = do
             , luDeclKeys = lsDeclKeys st
             , luDeclsByKey = lsDeclsByKey st
             , luSlots = reverse (lsSlotsRev st)
+            , luTargetWidth = lsTargetWidth st
             , luModules = reverse (lsLinkedRev st)
             , luTotalSlots = lsTotalSlots st
             }
@@ -786,6 +831,7 @@ linkOhsModules ups target = do
                     { loSig = linkStateSig stAll
                     , loDeclKeys = lsDeclKeys stAll
                     , loUpstreams = reverse revUps
+                    , loTargetWidth = snd <$> lsTargetWidth stAll
                     , loTarget = tMod
                     }
         [] -> Left "internal linking error: empty linked module list"
@@ -1199,6 +1245,7 @@ bundleLinkedOhs kernelChecked entries linked = do
     stampOhsAbiHashes
         OhsModule
             { ohsFileVersion = ohsVersion
+            , ohsTargetWidth = loTargetWidth linked
             , ohsModuleName = targetMod
             , ohsOptLevel = lmOptLevel target
             , ohsSafeMode = lmSafeMode target

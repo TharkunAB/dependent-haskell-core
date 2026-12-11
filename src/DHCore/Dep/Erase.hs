@@ -286,6 +286,7 @@ eraseE ESizeInfty = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ 
 eraseE (EVar x) = UVar x
 eraseE (ELam _ _ _ b) = ULam (eraseE b)
 eraseE (ELamR _ _ _ _ b) = ULam (eraseE b)
+eraseE (EIntAdd w f a) = UIntAdd w (eraseE f) (eraseE a)
 eraseE (EApp f a) = UApp (eraseE f) (eraseE a)
 eraseE (ETLam _ _ b) = ULam (eraseE b)
 eraseE (ETApp e t) = UApp (eraseE e) (eraseTy t)
@@ -399,6 +400,7 @@ eraseReflect (EVar _) = Refl
 eraseReflect (ECon d i ts ord xs kos es) = eraseReflectCon d i ts ord xs kos es
 eraseReflect (ELam _ _ _ _) = Refl
 eraseReflect (ELamR _ _ _ _ _) = Refl
+eraseReflect (EIntAdd _ _ _) = Refl
 eraseReflect (EApp _ _) = Refl
 eraseReflect (ETLam _ _ _) = Refl
 eraseReflect (ETApp _ _) = Refl
@@ -657,6 +659,9 @@ eraseShiftE c (ELam _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
 eraseShiftE c (ELamR _ _ _ _ b) = case eraseShiftE (Succ c) b of
     Refl -> Refl
+eraseShiftE c (EIntAdd _ f a) = case eraseShiftE c f of
+    Refl -> case eraseShiftE c a of
+        Refl -> Refl
 eraseShiftE c (EApp f a) = case eraseShiftE c f of
     Refl -> case eraseShiftE c a of
         Refl -> Refl
@@ -911,6 +916,9 @@ eraseSubstE c k0 e0 (ELam _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
 eraseSubstE c k0 e0 (ELamR _ _ _ _ b) = case underE c k0 e0 b of
     Refl -> Refl
+eraseSubstE c k0 e0 (EIntAdd _ f a) = case eraseSubstE c k0 e0 f of
+    Refl -> case eraseSubstE c k0 e0 a of
+        Refl -> Refl
 eraseSubstE c k0 e0 (EApp f a) = case eraseSubstE c k0 e0 f of
     Refl -> case eraseSubstE c k0 e0 a of
         Refl -> Refl
@@ -1224,6 +1232,9 @@ eraseSubstParamsED d ts (ELam _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy
 eraseSubstParamsED d ts (ELamR _ _ _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
     Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
+eraseSubstParamsED d ts (EIntAdd _ f a) = case eraseSubstParamsED d ts f of
+    Refl -> case eraseSubstParamsED d ts a of
+        Refl -> Refl
 eraseSubstParamsED d ts (EApp f a) = case eraseSubstParamsED d ts f of
     Refl -> case eraseSubstParamsED d ts a of
         Refl -> Refl
@@ -1414,6 +1425,9 @@ paramsShiftInsertedU _ _ _ _ (ULit _) _ = Refl
 paramsShiftInsertedU c xs ys _ (UVar x) i = insertShiftVarU c xs ys x i
 paramsShiftInsertedU c xs ys v (ULam b) i = case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) b (InsertThere (shiftInsertU c xs ys v i)) of
     Refl -> Refl
+paramsShiftInsertedU c xs ys v (UIntAdd _ f a) i = case paramsShiftInsertedU c xs ys v f i of
+    Refl -> case paramsShiftInsertedU c xs ys v a i of
+        Refl -> Refl
 paramsShiftInsertedU c xs ys v (UApp f a) i = case paramsShiftInsertedU c xs ys v f i of
     Refl -> case paramsShiftInsertedU c xs ys v a i of
         Refl -> Refl
@@ -1501,6 +1515,9 @@ paramsSubstInsertedU c xs ys s (UVar x) i = case insertSubstVarU c xs ys (substP
     Refl -> paramsVarU xs s (thick c x)
 paramsSubstInsertedU c xs ys s (ULam b) i = case paramsWeakenU xs s of
     Refl -> case paramsSubstInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) b (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UIntAdd _ f a) i = case paramsSubstInsertedU c xs ys s f i of
+    Refl -> case paramsSubstInsertedU c xs ys s a i of
         Refl -> Refl
 paramsSubstInsertedU c xs ys s (UApp f a) i = case paramsSubstInsertedU c xs ys s f i of
     Refl -> case paramsSubstInsertedU c xs ys s a i of
@@ -1877,6 +1894,9 @@ substSelfShiftU _ (ULit _) = Refl
 substSelfShiftU c (UVar x) = substSelfShiftVar c x
 substSelfShiftU c (ULam b) = case substSelfShiftU (Succ c) b of
     Refl -> Refl
+substSelfShiftU c (UIntAdd _ f a) = case substSelfShiftU c f of
+    Refl -> case substSelfShiftU c a of
+        Refl -> Refl
 substSelfShiftU c (UApp f a) = case substSelfShiftU c f of
     Refl -> case substSelfShiftU c a of
         Refl -> Refl

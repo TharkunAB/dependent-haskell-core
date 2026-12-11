@@ -80,6 +80,7 @@ import qualified DHCore.Dep.Indexed.Params as IP
 import DHCore.Dep.LocalContext
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.Prim (UnliftedRep (ZeroBitRep), eqPrimTy (..), eqUnliftedRep, litLT (..))
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Regularity
 import DHCore.Dep.Rel (relWkCo, relWkKind, relWkWfKind, rxCo)
@@ -1411,6 +1412,11 @@ stepPure _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU
 stepPure _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
 stepPure _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
 stepPure sig (ECaseMatch e r m u) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
+stepPure _ (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) = Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
+stepPure sig (EIntAdd w (ELit (LInt a)) b) =
+    stepPure sig b >>=? \(Stepped b' s) -> Just (Stepped (EIntAdd w (ELit (LInt a)) b') (SIntAddRight (FieldReduces s)))
+stepPure sig (EIntAdd w a b) =
+    stepPure sig a >>=? \(Stepped a' s) -> Just (Stepped (EIntAdd w a' b) (SIntAddLeft (FieldReduces s)))
 stepPure _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
 stepPure sig (ECaseLit e r keys alts def) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
 stepPure sig (ECase q (ECon d i ts ord xs kos es) r alts) =
@@ -1576,6 +1582,27 @@ scanFiniteFieldsIn sig cr g wg (TagPrim : ord) (e : es) = case e of
             Just (NextField (Is (v : I.forgetEs es)) (FieldHere (FieldReduces st)))
 scanFiniteFieldsIn _ _ _ _ (TagTm : _) [] = Nothing
 scanFiniteFieldsIn _ _ _ _ (TagPrim : _) [] = Nothing
+
+-- | One reduction in a primitive observation.
+data PrimitiveStepped sig g e where
+    PrimitiveStepped :: foreach (e' :: Expr) -> PrimFieldReduction sig g e e' -> PrimitiveStepped sig g e
+
+-- | Take an operand step, including an observation through a primitive cast.
+observePrimitiveIn ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) ->
+    WfCtx sig g ->
+    foreach (e :: I.Expr (LocalScope g)) ->
+    Maybe (PrimitiveStepped sig g (I.forgetE e))
+observePrimitiveIn sig cr g wg (I.ECastR (I.ELit l) rco) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) ->
+        eqTy u1 (TPrim (litType l)) >>=? \Refl ->
+            eqTy u2 (TPrim (litType l)) >>=? \Refl ->
+                Just (PrimitiveStepped (ELit l) (FieldDropsCast dr))
+observePrimitiveIn sig cr g wg e =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' s) ->
+        Just (PrimitiveStepped e' (FieldReduces s))
 
 -- | Recognize values in a validated context @g@.
 valueFiniteIn ::
@@ -1916,6 +1943,14 @@ stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Matchable) _) _ m _) = Ju
 stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Unmatchable) _) _ _ u) = Just (Stepped (I.forgetE u) SCaseMatchCastU)
 stepFiniteIn sig cr g wg (I.ECaseMatch e r m u) =
     stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' (I.forgetTy r) (I.forgetE m) (I.forgetE u)) (SCaseMatchScrut st))
+stepFiniteIn _ _ _ _ (I.EIntAdd w (I.ELit (LInt a)) (I.ELit (LInt b))) =
+    Just (Stepped (ELit (LInt (addMachineInt w a b))) SIntAddValues)
+stepFiniteIn sig cr g wg (I.EIntAdd w (I.ELit (LInt a)) b) =
+    observePrimitiveIn sig cr g wg b >>=? \(PrimitiveStepped b' s) ->
+        Just (Stepped (EIntAdd w (ELit (LInt a)) b') (SIntAddRight s))
+stepFiniteIn sig cr g wg (I.EIntAdd w a b) =
+    observePrimitiveIn sig cr g wg a >>=? \(PrimitiveStepped a' s) ->
+        Just (Stepped (EIntAdd w a' (I.forgetE b)) (SIntAddLeft s))
 stepFiniteIn _ _ _ _ (I.ECaseLit (I.ELit l) _ keys alts def) =
     Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) (I.forgetEs alts) (I.forgetE def))) SLitCase)
 stepFiniteIn sig cr g wg (I.ECaseLit (I.ECastR (I.ELit l) rco) _ keys alts def) =
@@ -3242,6 +3277,9 @@ synthScoped sig cr g wg (I.ECaseMatch e r m u) =
     bindMaybeDep2 (checkFinite sig cr g wg e TMatchability) (checkRuntimeType sig cr g wg r) $ \de kr ->
         bindMaybeDep2 (checkFinite sig cr g wg m (I.forgetTy r)) (checkFinite sig cr g wg u (I.forgetTy r)) $ \dm du ->
             Just (TypedSynth (I.forgetTy r) (TyCaseMatch de kr dm du) kr)
+synthScoped sig cr g wg (I.EIntAdd _ a b) =
+    bindMaybeDep2 (checkFinite sig cr g wg a (TPrim PInt)) (checkFinite sig cr g wg b (TPrim PInt)) $ \da db ->
+        Just (TypedSynth (TPrim PInt) (TyIntAdd da db) PrimitiveResult)
 synthScoped sig cr g wg (I.ECaseLit e r ks arms def) =
     synthScoped sig cr g wg e >>=? \(TypedSynth t de _) -> case t of
         TPrim p ->

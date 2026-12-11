@@ -423,6 +423,7 @@ tyTests =
     , TyTest "a two-constructor datatype cannot supply arrow matchability" (ELam ModeP TMultMany (TArr ModeP (reflect trueE) TMultMany boolTy boolTy) trueE) Nothing
     , TyTest "both enum branches must return the declared result type" (ECaseMatch (EMatch Matchable) boolTy trueE zeroE) Nothing
     , TyTest "reject an unrelated enum scrutinee" (ECaseMatch trueE boolTy trueE falseE) Nothing
+    , TyTest "machine Int addition rejects a Word# operand" (EIntAdd Int64Bits (ELit (wordLit 1)) (ELit (intLit 2))) Nothing
     , TyTest "strict literal case rejects mixed key types" (ECaseLit (ELit (intLit 7)) boolTy [charLit 'x'] [trueE] falseE) Nothing
     , TyTest "strict literal case rejects duplicate keys" (ECaseLit (ELit (intLit 7)) boolTy [intLit 0, intLit 0] [trueE, falseE] falseE) Nothing
     , TyTest "strict literal case rejects unsorted signed keys" (ECaseLit (ELit (intLit 7)) boolTy [intLit 1, intLit (-1)] [trueE, falseE] falseE) Nothing
@@ -3026,6 +3027,12 @@ evalTests =
     , EvalTest "ordinary case returns a Word# from the selected constructor" (ECase TMultMany falseE (TPrim PWord) [ELit (wordLit 1), ELit (wordLit 17)]) (ELit (wordLit 17))
     , EvalTest "a strict DEFAULT preserves floating negative zero" (ECaseLit (ELit (doubleBits 0x8000000000000000)) (TPrim PDouble) [] [] (EVar n0)) (ELit (doubleBits 0x8000000000000000))
     , EvalTest "a strict DEFAULT preserves subnormal and NaN bits" (ECaseLit (ELit (floatBits 0x7fc00001)) (TPrim PFloat) [] [] (EVar n0)) (ELit (floatBits 0x7fc00001))
+    , EvalTest "32-bit machine Int addition wraps at the signed upper bound"
+        (EIntAdd Int32Bits (ELit (intLit 2147483647)) (ELit (intLit 1)))
+        (ELit (intLit (-2147483648)))
+    , EvalTest "machine Int addition demands both operands through representational casts"
+        (EIntAdd Int64Bits (ECastR (ELit (intLit 20)) (RCoRefl (TPrim PInt))) (ECastR (ELit (intLit 22)) (RCoRefl (TPrim PInt))))
+        (ELit (intLit 42))
     , EvalTest "large unsigned case preserves the bound Word# field" (ECaseLit (ELit (wordLit 4294967295)) (TPrim PWord) [wordLit 1, wordLit 4294967295] [ELit (wordLit 0), EVar n0] (ELit (wordLit 2))) (ELit (wordLit 4294967295))
     , EvalTest "strict primitive case selects the signed negative key" (ECaseLit (ELit (intLit (-7))) boolTy [intLit (-7), intLit 7] [trueE, falseE] falseE) trueE
     , EvalTest "strict primitive case returns the observed default integer" (ECaseLit (ELit (intLit 12)) (TPrim PInt) [intLit (-7), intLit 7] [ELit (intLit 1), ELit (intLit 2)] (EVar n0)) (ELit (intLit 12))

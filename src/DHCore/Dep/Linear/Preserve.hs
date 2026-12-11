@@ -2485,6 +2485,9 @@ usageStep sig e st d = case st of
                     Refl -> case addCtxZeroL (supCtxLen (usageOkLen dm) (usageOkLen du)) of
                         Refl -> case sameLenR (usageOkLen du) of
                             Is deltaU -> UsageStepResult deltaU du (subCtxSupR lmu)
+    SIntAddLeft _ -> case d of {}
+    SIntAddRight _ -> case d of {}
+    SIntAddValues -> case d of {}
     SCaseLitScrut st' -> case e of
         ECaseLit scrut _ _ _ _ -> case d of
             UCaseLit (Is q) (Is arms) (Is def) ds da -> case sameLenR (litAltsUsageOkLen da) of

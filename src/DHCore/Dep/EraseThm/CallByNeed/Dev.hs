@@ -30,10 +30,11 @@ module DHCore.Dep.EraseThm.CallByNeed.Dev (
     devRs (..),
 ) where
 
-import DHCore.Dep.EraseThm.Runtime (RTerm (..), substRTerm (..))
+import DHCore.Dep.EraseThm.Runtime (RTerm (..), intOfR (..), substRTerm (..))
 import DHCore.Dep.EraseThm.Step (rApplyOrd (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Syntax (SlotTag (..))
 import Data.Nat.Dependent (Nat (..))
@@ -128,6 +129,12 @@ devRCaseR True (RCon d i ord es) alts = devRCaseRHit (nthMaybe alts i) d i ord e
 devRCaseR True e alts = RCaseR e alts
 
 -- | Contract a literal case only when the original scrutinee was a literal.
+-- | Develop both operands and contract only a ready source addition.
+devRIntAdd :: Maybe Signed -> Maybe Signed -> IntWidth -> RTerm -> RTerm -> RTerm
+devRIntAdd (Just a) (Just b) w _ _ = RLit (LInt (addMachineInt w a b))
+devRIntAdd Nothing _ w a b = RIntAdd w a b
+devRIntAdd (Just _) Nothing w a b = RIntAdd w a b
+
 devRCaseLit :: Bool -> RTerm -> List PrimLit -> List RTerm -> RTerm -> RTerm
 devRCaseLit False e keys arms def = RCaseLit e keys arms def
 devRCaseLit True (RLit l) keys arms def = substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def)
@@ -147,6 +154,7 @@ devR (RCase e alts) = devRCase (isRConReady e) (devR e) (devRs alts)
 devR (RCaseR e alts) = devRCaseR (isRConReady e) (devR e) (devRs alts)
 devR (RLet e b) = substRTerm Zero (devR e) (devR b)
 devR (RFix e) = substRTerm Zero (RFix (devR e)) (devR e)
+devR (RIntAdd w a b) = devRIntAdd (intOfR a) (intOfR b) w (devR a) (devR b)
 devR (RCaseLit e keys arms def) = devRCaseLit (isRLit e) (devR e) keys (devRs arms) (devR def)
 devR (RLit l) = RLit l
 devR RAbsurd = RAbsurd

@@ -1213,6 +1213,8 @@ tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case algKin
                             (kargsWk sig c g ts ks [] ins ka)
                             (slotsOkWk sig c g slots xs kos es (revTys ts) ins slotsOk)
 tyWk sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) = TyCaseMatch (tyWk sig c g e ins de) (runtimeWk sig c g r ins kr) (tyWk sig c g m ins dm) (tyWk sig c g u ins du)
+tyWk sig c g (EIntAdd _ a b) ins (TyIntAdd da db) =
+    TyIntAdd (tyWk sig c g a ins da) (tyWk sig c g b ins db)
 tyWk sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
     Is (TPrim p) -> case shiftShiftTy (LEZero :: LE Zero c) r of
         Refl -> TyCaseLit (tyWk sig c g e ins de) (runtimeWk sig c g r ins result) valid (litBranchesWk sig (Succ c) (ETerm (TPrim p) : g) arms (InsS ins) ds) (tyWk sig (Succ c) (ETerm (TPrim p) : g) def (InsS ins) df)
@@ -1796,6 +1798,15 @@ stepWk sig c g e ins st = case st of
     SCaseMatchU -> SCaseMatchU
     SCaseMatchCastM -> SCaseMatchCastM
     SCaseMatchCastU -> SCaseMatchCastU
+    SIntAddLeft (FieldReduces s) -> case e of
+        EIntAdd _ a _ -> SIntAddLeft (FieldReduces (stepWk sig c g a ins s))
+    SIntAddLeft (FieldDropsCast d) -> case e of
+        EIntAdd _ (ECastR (ELit _) r) _ -> SIntAddLeft (FieldDropsCast (rcoWk sig c g r ins d))
+    SIntAddRight (FieldReduces s) -> case e of
+        EIntAdd _ _ b -> SIntAddRight (FieldReduces (stepWk sig c g b ins s))
+    SIntAddRight (FieldDropsCast d) -> case e of
+        EIntAdd _ _ (ECastR (ELit _) r) -> SIntAddRight (FieldDropsCast (rcoWk sig c g r ins d))
+    SIntAddValues -> case e of EIntAdd _ (ELit (LInt _)) (ELit (LInt _)) -> SIntAddValues
     SCaseLitScrut st' -> case e of ECaseLit a _ _ _ _ -> SCaseLitScrut (stepWk sig c g a ins st')
     SLitCase -> case e of
         ECaseLit (ELit l) _ keys arms def -> case shiftInstE Zero c LEZero (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of
@@ -2251,6 +2262,7 @@ snocTy r (TyCastR de d kt) = TyCastR (snocTy r de) (snocRCo r d) (snocKind r kt)
 snocTy r (TySubMult de sc) = TySubMult (snocTy r de) (snocSubMult r sc)
 snocTy r (TyCon ld lc kts ok) = TyCon ld lc (snocKArgs r kts) (snocSlotsOk r ok)
 snocTy r (TyCaseMatch de kr dm du) = TyCaseMatch (snocTy r de) (snocRuntime r kr) (snocTy r dm) (snocTy r du)
+snocTy r (TyIntAdd da db) = TyIntAdd (snocTy r da) (snocTy r db)
 snocTy r (TyCaseLit de res valid ds df) = TyCaseLit (snocTy r de) (snocRuntime r res) valid (snocLitBranches (SnocCons r) ds) (snocTy (SnocCons r) df)
 snocTy r (TyCase kq de ld kts kr alts) = TyCase (snocKind r kq) (snocTy r de) ld (snocKArgs r kts) (snocRuntime r kr) (snocAlts r alts)
 snocTy r (TyCaseR kq de ki co ld kts kr alts) = TyCaseR (snocKind r kq) (snocTy r de) (snocKind r ki) (snocCo r co) ld (snocKArgs r kts) (snocKind r kr) (snocAltsR r alts)
@@ -2421,6 +2433,9 @@ snocStepWith _ SCaseMatchM = SCaseMatchM
 snocStepWith _ SCaseMatchU = SCaseMatchU
 snocStepWith _ SCaseMatchCastM = SCaseMatchCastM
 snocStepWith _ SCaseMatchCastU = SCaseMatchCastU
+snocStepWith r (SIntAddLeft s) = SIntAddLeft (snocPrimField r s)
+snocStepWith r (SIntAddRight s) = SIntAddRight (snocPrimField r s)
+snocStepWith _ SIntAddValues = SIntAddValues
 snocStepWith r (SCaseLitScrut st) = SCaseLitScrut (snocStepWith r st)
 snocStepWith _ SLitCase = SLitCase
 snocStepWith r (SLitCaseCast d) = SLitCaseCast (snocRCo r d)

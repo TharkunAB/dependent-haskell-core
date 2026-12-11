@@ -57,9 +57,9 @@ import DHCore.Dep.EraseThm.CallByNeed.Dev (
     fieldsReadyB (..),
     nthMaybe (..),
  )
-import DHCore.Dep.EraseThm.Runtime (RTerm (..), shiftRTerm (..))
+import DHCore.Dep.EraseThm.Runtime (RIntSource (..), RTerm (..), intSourceR, shiftRTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), rApplyOrd (..))
-import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.Prim (PrimLit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..))
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldsReady (..), LazySlot (..))
@@ -126,6 +126,7 @@ fieldsReadyBSound (TagPrim : ord) (x : es) eq = case x of
     RCaseR _ _ -> case eq of {}
     RLet _ _ -> case eq of {}
     RFix _ -> case eq of {}
+    RIntAdd _ _ _ -> case eq of {}
     RCaseLit _ _ _ _ -> case eq of {}
     RAbsurd -> case eq of {}
 
@@ -289,6 +290,12 @@ parRTriangle (RLet e b) (PRLetRed pe pb) = case parRTarget e pe of
 parRTriangle (RFix e) (PRFix pe) = PRFixRed (parRTriangle e pe)
 parRTriangle (RFix e) (PRFixRed pe) = case parRTarget e pe of
     Is e' -> parRSubst Zero (RFix e') (RFix (devR e)) e' (devR e) (PRFix (parRTriangle e pe)) (parRTriangle e pe)
+parRTriangle (RIntAdd _ a b) (PRIntAdd pa pb) = case intSourceR a of
+    RSourceOther Refl -> PRIntAdd (parRTriangle a pa) (parRTriangle b pb)
+    RSourceInt -> case intSourceR b of
+        RSourceOther Refl -> PRIntAdd (parRTriangle a pa) (parRTriangle b pb)
+        RSourceInt -> case pa of PRLit -> case pb of PRLit -> PRIntAddValues
+parRTriangle (RIntAdd _ (RLit (LInt _)) (RLit (LInt _))) PRIntAddValues = PRLit
 parRTriangle (RCaseLit e keys arms def) p = triangleCaseLit e keys arms def p
 parRTriangle (RLit _) PRLit = PRLit
 parRTriangle RAbsurd PRAbsurd = PRAbsurd
@@ -310,6 +317,7 @@ triangleApp (RCase s as) a (PRApp pf pa) = PRApp (parRTriangle (RCase s as) pf) 
 triangleApp (RCaseR s as) a (PRApp pf pa) = PRApp (parRTriangle (RCaseR s as) pf) (parRTriangle a pa)
 triangleApp (RLet e b) a (PRApp pf pa) = PRApp (parRTriangle (RLet e b) pf) (parRTriangle a pa)
 triangleApp (RFix e) a (PRApp pf pa) = PRApp (parRTriangle (RFix e) pf) (parRTriangle a pa)
+triangleApp (RIntAdd w l r) a (PRApp pf pa) = PRApp (parRTriangle (RIntAdd w l r) pf) (parRTriangle a pa)
 triangleApp (RCaseLit s ks as df) a (PRApp pf pa) = PRApp (parRTriangle (RCaseLit s ks as df) pf) (parRTriangle a pa)
 triangleApp (RLit l) a (PRApp pf pa) = PRApp (parRTriangle (RLit l) pf) (parRTriangle a pa)
 triangleApp RAbsurd a (PRApp pf pa) = PRApp (parRTriangle RAbsurd pf) (parRTriangle a pa)
@@ -330,6 +338,7 @@ triangleUnbox (RCase s as) (PRUnbox pe) = PRUnbox (parRTriangle (RCase s as) pe)
 triangleUnbox (RCaseR s as) (PRUnbox pe) = PRUnbox (parRTriangle (RCaseR s as) pe)
 triangleUnbox (RLet e b) (PRUnbox pe) = PRUnbox (parRTriangle (RLet e b) pe)
 triangleUnbox (RFix e) (PRUnbox pe) = PRUnbox (parRTriangle (RFix e) pe)
+triangleUnbox (RIntAdd w l r) (PRUnbox pe) = PRUnbox (parRTriangle (RIntAdd w l r) pe)
 triangleUnbox (RCaseLit s ks as df) (PRUnbox pe) = PRUnbox (parRTriangle (RCaseLit s ks as df) pe)
 triangleUnbox (RLit l) (PRUnbox pe) = PRUnbox (parRTriangle (RLit l) pe)
 triangleUnbox RAbsurd (PRUnbox pe) = PRUnbox (parRTriangle RAbsurd pe)
@@ -350,6 +359,7 @@ triangleCoApp (RCase s as) (PRCoApp pe) = PRCoApp (parRTriangle (RCase s as) pe)
 triangleCoApp (RCaseR s as) (PRCoApp pe) = PRCoApp (parRTriangle (RCaseR s as) pe)
 triangleCoApp (RLet e b) (PRCoApp pe) = PRCoApp (parRTriangle (RLet e b) pe)
 triangleCoApp (RFix e) (PRCoApp pe) = PRCoApp (parRTriangle (RFix e) pe)
+triangleCoApp (RIntAdd w l r) (PRCoApp pe) = PRCoApp (parRTriangle (RIntAdd w l r) pe)
 triangleCoApp (RCaseLit s ks as df) (PRCoApp pe) = PRCoApp (parRTriangle (RCaseLit s ks as df) pe)
 triangleCoApp (RLit l) (PRCoApp pe) = PRCoApp (parRTriangle (RLit l) pe)
 triangleCoApp RAbsurd (PRCoApp pe) = PRCoApp (parRTriangle RAbsurd pe)
@@ -415,6 +425,7 @@ triangleCase (RCase s as) alts (PRCase pe palts) = PRCase (parRTriangle (RCase s
 triangleCase (RCaseR s as) alts (PRCase pe palts) = PRCase (parRTriangle (RCaseR s as) pe) (parRsTriangle alts palts)
 triangleCase (RLet e b) alts (PRCase pe palts) = PRCase (parRTriangle (RLet e b) pe) (parRsTriangle alts palts)
 triangleCase (RFix e) alts (PRCase pe palts) = PRCase (parRTriangle (RFix e) pe) (parRsTriangle alts palts)
+triangleCase (RIntAdd w l r) alts (PRCase pe palts) = PRCase (parRTriangle (RIntAdd w l r) pe) (parRsTriangle alts palts)
 triangleCase (RCaseLit s ks as df) alts (PRCase pe palts) = PRCase (parRTriangle (RCaseLit s ks as df) pe) (parRsTriangle alts palts)
 triangleCase (RLit l) alts (PRCase pe palts) = PRCase (parRTriangle (RLit l) pe) (parRsTriangle alts palts)
 triangleCase RAbsurd alts (PRCase pe palts) = PRCase (parRTriangle RAbsurd pe) (parRsTriangle alts palts)
@@ -482,6 +493,7 @@ triangleCaseR (RCase s as) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RCas
 triangleCaseR (RCaseR s as) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RCaseR s as) pe) (parRsTriangle alts palts)
 triangleCaseR (RLet e b) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RLet e b) pe) (parRsTriangle alts palts)
 triangleCaseR (RFix e) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RFix e) pe) (parRsTriangle alts palts)
+triangleCaseR (RIntAdd w l r) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RIntAdd w l r) pe) (parRsTriangle alts palts)
 triangleCaseR (RCaseLit s ks as df) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RCaseLit s ks as df) pe) (parRsTriangle alts palts)
 triangleCaseR (RLit l) alts (PRCaseR pe palts) = PRCaseR (parRTriangle (RLit l) pe) (parRsTriangle alts palts)
 triangleCaseR RAbsurd alts (PRCaseR pe palts) = PRCaseR (parRTriangle RAbsurd pe) (parRsTriangle alts palts)
@@ -541,6 +553,8 @@ triangleCaseLit (RLet e b) _ arms def (PRCaseLit pe parms pdef) =
     PRCaseLit (parRTriangle (RLet e b) pe) (parRsTriangle arms parms) (parRTriangle def pdef)
 triangleCaseLit (RFix e) _ arms def (PRCaseLit pe parms pdef) =
     PRCaseLit (parRTriangle (RFix e) pe) (parRsTriangle arms parms) (parRTriangle def pdef)
+triangleCaseLit (RIntAdd w a b) _ arms def (PRCaseLit pe parms pdef) =
+    PRCaseLit (parRTriangle (RIntAdd w a b) pe) (parRsTriangle arms parms) (parRTriangle def pdef)
 triangleCaseLit (RCaseLit s ks as df) _ arms def (PRCaseLit pe parms pdef) =
     PRCaseLit (parRTriangle (RCaseLit s ks as df) pe) (parRsTriangle arms parms) (parRTriangle def pdef)
 triangleCaseLit RAbsurd _ arms def (PRCaseLit pe parms pdef) =

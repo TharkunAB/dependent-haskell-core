@@ -43,6 +43,7 @@ import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
     importBindsForCheckNamed,
+    targetIntWidth,
     importBindsForCheckWithUpstreamNamed,
     importBindsForFamiliesNamed,
  )
@@ -59,7 +60,7 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModule, verifyUpstreamModules)
+import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, mutateLinear, prettyTy)
 import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
 import Data.Maybe (isJust)
@@ -258,6 +259,9 @@ main = do
     let ghcOpts = GhcCompileOpts (moPkgDbs opts) (moPkgs opts)
     cc <- compileWithDepsWithOpts ghcOpts depMods (moIncDirs opts) libdir out opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
     when (moExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ccSafeMode cc)
+    let width = targetIntWidth (ccPlatform cc)
+    either (\err -> putStrLn ("failed to match .ohs target: " ++ err) >> exitFailure) pure $
+        checkUpstreamTarget (ccModuleName cc) width linkedUp
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
         keepOhs = isJust (moEmitOhs opts)
         imported
@@ -297,7 +301,7 @@ main = do
         Nothing -> pure ()
         Just outPath -> do
             checkedOhs <-
-                case packOhsModule (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (reverse ohsRev) of
+                case packOhsModuleAtWidth (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (reverse ohsRev) of
                     Left err -> putStrLn ("failed to pack .ohs: " ++ err) >> exitFailure
                     Right m -> pure m
             writeOhsFile outPath checkedOhs

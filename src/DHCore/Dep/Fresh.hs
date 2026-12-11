@@ -1103,6 +1103,7 @@ freshFlagE x (ESizeFin a0) = freshFlagE x a0
 freshFlagE _ ESizeInfty = True
 freshFlagE x (ELam _ a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
 freshFlagE x (ELamR _ _ a1 a2 a3) = freshBoth (freshFlagTy x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ x) a3))
+freshFlagE x (EIntAdd _ a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE x (EApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagE x a1)
 freshFlagE x (ETLam _ a0 a1) = freshBoth (freshFlagK x a0) (freshFlagE (Succ x) a1)
 freshFlagE x (ETApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagTy x a1)
@@ -1395,6 +1396,7 @@ freshFlagToDescE x (ESizeFin a0) = case freshFlagToDescE x a0 of Refl -> case fr
 freshFlagToDescE _ ESizeInfty = Refl
 freshFlagToDescE x (ELam _ a0 a1 a2) = case freshFlagToDescTy x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescE (Succ x) a2 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a0)) (freshBoth4 (freshFlag4 x (toDescTy a1)) (freshFlag4 (Succ x) (toDescE a2))) of Refl -> Refl
 freshFlagToDescE x (ELamR _ _ a1 a2 a3) = case freshFlagToDescTy x a1 of Refl -> case freshFlagToDescTy x a2 of Refl -> case freshFlagToDescE (Succ x) a3 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3)) of Refl -> case freshBothEq (freshFlag4 x (toDescTy a1)) (freshBoth4 (freshFlag4 x (toDescTy a2)) (freshFlag4 (Succ x) (toDescE a3))) of Refl -> Refl
+freshFlagToDescE x (EIntAdd _ a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (EApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescE x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ETLam _ a0 a1) = case freshFlagToDescK x a0 of Refl -> case freshFlagToDescE (Succ x) a1 of Refl -> case freshBoth4True (freshFlag4 (Succ x) (toDescE a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescK a0)) (freshFlag4 (Succ x) (toDescE a1)) of Refl -> Refl
 freshFlagToDescE x (ETApp a0 a1) = case freshFlagToDescE x a0 of Refl -> case freshFlagToDescTy x a1 of Refl -> case freshBoth4True (freshFlag4 x (toDescTy a1)) of Refl -> case freshBothEq (freshFlag4 x (toDescE a0)) (freshFlag4 x (toDescTy a1)) of Refl -> Refl
@@ -1704,6 +1706,7 @@ data TypeUnusedE x e where
     TUSizeInfty :: TypeUnusedE x ESizeInfty
     TULam :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELam tm mp a b)
     TULamR :: FreshTy x mp -> FreshTy x a -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ELamR tm vis mp a b)
+    TUIntAdd :: TypeUnusedE x a -> TypeUnusedE x b -> TypeUnusedE x (EIntAdd w a b)
     TUApp :: TypeUnusedE x f -> TypeUnusedE x a -> TypeUnusedE x (EApp f a)
     TUTLam :: FreshK x k -> TypeUnusedE (Succ x) b -> TypeUnusedE x (ETLam tm k b)
     TUTApp :: TypeUnusedE x e -> FreshTy x t -> TypeUnusedE x (ETApp e t)
@@ -1769,6 +1772,8 @@ freshToTypeUnusedEGo (ELam _ pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCon
     TULam (FreshTy pi p0) (FreshTy a p1) (freshToTypeUnusedEGo b p2)
 freshToTypeUnusedEGo (ELamR _ _ pi a b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) (FrArgsCons4 (FrUnder4 (FrOne4 p2)) FrArgsNil4)))) =
     TULamR (FreshTy pi p0) (FreshTy a p1) (freshToTypeUnusedEGo b p2)
+freshToTypeUnusedEGo (EIntAdd _ f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
+    TUIntAdd (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
 freshToTypeUnusedEGo (EApp f a) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrOne4 p1) FrArgsNil4))) =
     TUApp (freshToTypeUnusedEGo f p0) (freshToTypeUnusedEGo a p1)
 freshToTypeUnusedEGo (ETLam _ k b) (FrCon4 (FrArgsCons4 (FrOne4 p0) (FrArgsCons4 (FrUnder4 (FrOne4 p1)) FrArgsNil4))) =
@@ -1865,6 +1870,7 @@ typeUnusedShiftE c (TUSizeFin pi0) = TUSizeFin (typeUnusedShiftE c pi0)
 typeUnusedShiftE _ TUSizeInfty = TUSizeInfty
 typeUnusedShiftE c (TULam ppi pa pb) = TULam (freshShiftTy c ppi) (freshShiftTy c pa) (typeUnusedShiftE (Succ c) pb)
 typeUnusedShiftE c (TULamR ppi pa pb) = TULamR (freshShiftTy c ppi) (freshShiftTy c pa) (typeUnusedShiftE (Succ c) pb)
+typeUnusedShiftE c (TUIntAdd a b) = TUIntAdd (typeUnusedShiftE c a) (typeUnusedShiftE c b)
 typeUnusedShiftE c (TUApp pf pa) = TUApp (typeUnusedShiftE c pf) (typeUnusedShiftE c pa)
 typeUnusedShiftE c (TUTLam pk pb) = TUTLam (freshShiftK c pk) (typeUnusedShiftE (Succ c) pb)
 typeUnusedShiftE c (TUTApp pe pt) = TUTApp (typeUnusedShiftE c pe) (freshShiftTy c pt)
@@ -1957,6 +1963,8 @@ typeUnusedSubstAbove c s (ELamR _ _ pi a b) lt fr (TULamR ppi pa pb) =
         (freshSubstTy c pi lt fr ppi)
         (freshSubstTy c a lt fr pa)
         (typeUnusedSubstAbove (Succ c) (shiftRepl Zero s) b (LESucc lt) (freshShiftRepl fr) pb)
+typeUnusedSubstAbove c s (EIntAdd _ f a) lt fr (TUIntAdd pf pa) =
+    TUIntAdd (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
 typeUnusedSubstAbove c s (EApp f a) lt fr (TUApp pf pa) =
     TUApp (typeUnusedSubstAbove c s f lt fr pf) (typeUnusedSubstAbove c s a lt fr pa)
 typeUnusedSubstAbove c s (ETLam _ k b) lt fr (TUTLam pk pb) =
@@ -2165,6 +2173,8 @@ typeUnusedAdjustAt c co (ELamR _ _ pi a b) fco (TULamR ppi pa pb) =
     case substShiftAdjTy c (termRepl (ECast (EVar c) co)) pi ppi of
         Refl -> case substShiftAdjTy c (termRepl (ECast (EVar c) co)) a pa of
             Refl -> TULamR ppi pa (typeUnusedAdjustAt (Succ c) (shiftCo Zero co) b (freshShiftCo Zero fco) pb)
+typeUnusedAdjustAt c co (EIntAdd _ f a) fco (TUIntAdd pf pa) =
+    TUIntAdd (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
 typeUnusedAdjustAt c co (EApp f a) fco (TUApp pf pa) =
     TUApp (typeUnusedAdjustAt c co f fco pf) (typeUnusedAdjustAt c co a fco pa)
 typeUnusedAdjustAt c co (ETLam _ k b) fco (TUTLam pk pb) =
@@ -2364,6 +2374,8 @@ typeUnusedEDec x (ELamR _ _ pi a b) =
     freshDecTy x pi >>=? \ppi ->
         freshDecTy x a >>=? \pa ->
             typeUnusedEDec (Succ x) b >>=? \pb -> Just (TULamR ppi pa pb)
+typeUnusedEDec x (EIntAdd _ f a) =
+    typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUIntAdd pf pa)
 typeUnusedEDec x (EApp f a) =
     typeUnusedEDec x f >>=? \pf -> typeUnusedEDec x a >>=? \pa -> Just (TUApp pf pa)
 typeUnusedEDec x (ETLam _ k b) =

@@ -156,6 +156,7 @@ type ScopedRTerm :: Nat -> RTerm -> Type
 data ScopedRTerm n r where
     SRVar :: LTNat x n -> ScopedRTerm n (RVar x)
     SRLam :: ScopedRTerm (Succ n) b -> ScopedRTerm n (RLam b)
+    SRIntAdd :: ScopedRTerm n a -> ScopedRTerm n b -> ScopedRTerm n (RIntAdd w a b)
     SRApp :: ScopedRTerm n f -> ScopedRTerm n a -> ScopedRTerm n (RApp f a)
     SRBox :: ScopedRTerm (Succ n) b -> ScopedRTerm n (RBox b)
     SRUnbox :: ScopedRTerm n e -> ScopedRTerm n (RUnbox e)
@@ -197,6 +198,7 @@ shiftVarBound (Succ c) (Succ x) (LESucc lt) = LESucc (shiftVarBound c x lt)
 scopedRTermShift :: foreach (c :: Nat) (r :: RTerm) -> ScopedRTerm n r -> ScopedRTerm (Succ n) (shiftRTerm c r)
 scopedRTermShift c (RVar x) (SRVar lt) = SRVar (shiftVarBound c x lt)
 scopedRTermShift c (RLam b) (SRLam sb) = SRLam (scopedRTermShift (Succ c) b sb)
+scopedRTermShift c (RIntAdd _ f a) (SRIntAdd sf sa) = SRIntAdd (scopedRTermShift c f sf) (scopedRTermShift c a sa)
 scopedRTermShift c (RApp f a) (SRApp sf sa) = SRApp (scopedRTermShift c f sf) (scopedRTermShift c a sa)
 scopedRTermShift c (RBox b) (SRBox sb) = SRBox (scopedRTermShift (Succ c) b sb)
 scopedRTermShift c (RUnbox e) (SRUnbox se) = SRUnbox (scopedRTermShift c e se)
@@ -250,6 +252,8 @@ scopedRTermSubst ::
 scopedRTermSubst c n s (RVar x) le ss (SRVar lt) = scopedRVarSubst c n x s le ss lt
 scopedRTermSubst c n s (RLam b) le ss (SRLam sb) =
     SRLam (scopedRTermSubst (Succ c) (Succ n) (shiftRTerm Zero s) b (LESucc le) (scopedRTermShift Zero s ss) sb)
+scopedRTermSubst c n s (RIntAdd _ f a) le ss (SRIntAdd sf sa) =
+    SRIntAdd (scopedRTermSubst c n s f le ss sf) (scopedRTermSubst c n s a le ss sa)
 scopedRTermSubst c n s (RApp f a) le ss (SRApp sf sa) =
     SRApp (scopedRTermSubst c n s f le ss sf) (scopedRTermSubst c n s a le ss sa)
 scopedRTermSubst c n s (RBox b) le ss (SRBox sb) =
@@ -304,6 +308,7 @@ eraseTermScoped sig g (EMultMul p q) (TyMultMul dp dq) =
 eraseTermScoped _ _ (ELit _) TyLit = SRLit
 eraseTermScoped sig g (ELam _ _ a body) (TyLam _ _ db _) = SRLam (eraseTermScoped sig (ETerm a : g) body db)
 eraseTermScoped sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SRLam (eraseTermScoped sig (ERet a : g) body db)
+eraseTermScoped sig g (EIntAdd _ f e) (TyIntAdd df de) = SRIntAdd (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (EApp f e) (TyApp df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (EApp f e) (TyAppR df de) = SRApp (eraseTermScoped sig g f df) (eraseTermScoped sig g e de)
 eraseTermScoped sig g (ETLam _ k body) (TyTLam _ _ db) = SRBox (eraseTermScoped sig (EType k : g) body db)
@@ -435,6 +440,7 @@ data ScopedU n u where
     SULit :: ScopedU n (ULit l)
     SUVis :: ScopedU n (UVisibility v)
     SULam :: ScopedU (Succ n) b -> ScopedU n (ULam b)
+    SUIntAdd :: ScopedU n a -> ScopedU n b -> ScopedU n (UIntAdd w a b)
     SUApp :: ScopedU n f -> ScopedU n a -> ScopedU n (UApp f a)
     SUPack :: ScopedU n w -> ScopedU n x -> ScopedU n (UPack w x)
     SUOpen :: ScopedU n p -> ScopedU (Succ (Succ n)) b -> ScopedU n (UOpen p b)
@@ -476,6 +482,7 @@ scopedUShift c (UVar x) (SUVar lt) = SUVar (shiftVarBound c x lt)
 scopedUShift _ (ULit _) SULit = SULit
 scopedUShift _ (UVisibility _) SUVis = SUVis
 scopedUShift c (ULam b) (SULam sb) = SULam (scopedUShift (Succ c) b sb)
+scopedUShift c (UIntAdd _ f a) (SUIntAdd sf sa) = SUIntAdd (scopedUShift c f sf) (scopedUShift c a sa)
 scopedUShift c (UApp f a) (SUApp sf sa) = SUApp (scopedUShift c f sf) (scopedUShift c a sa)
 scopedUShift c (UPack w x) (SUPack sw sx) = SUPack (scopedUShift c w sw) (scopedUShift c x sx)
 scopedUShift c (UOpen p b) (SUOpen sp sb) = SUOpen (scopedUShift c p sp) (scopedUShift (Succ (Succ c)) b sb)
@@ -519,6 +526,8 @@ scopedUSubst _ _ _ (ULit _) _ _ SULit = SULit
 scopedUSubst _ _ _ (UVisibility _) _ _ SUVis = SUVis
 scopedUSubst c n s (ULam b) le ss (SULam sb) =
     SULam (scopedUSubst (Succ c) (Succ n) (shiftU Zero s) b (LESucc le) (scopedUShift Zero s ss) sb)
+scopedUSubst c n s (UIntAdd _ f a) le ss (SUIntAdd sf sa) =
+    SUIntAdd (scopedUSubst c n s f le ss sf) (scopedUSubst c n s a le ss sa)
 scopedUSubst c n s (UApp f a) le ss (SUApp sf sa) =
     SUApp (scopedUSubst c n s f le ss sf) (scopedUSubst c n s a le ss sa)
 scopedUSubst c n s (UPack w x) le ss (SUPack sw sx) =
@@ -822,6 +831,7 @@ tyExprScopedU sig g (EMultMul p q) (TyMultMul dp dq) =
 tyExprScopedU _ _ (ELit _) TyLit = SULit
 tyExprScopedU sig g (ELam _ _ a body) (TyLam _ _ db _) = SULam (tyExprScopedU sig (ETerm a : g) body db)
 tyExprScopedU sig g (ELamR _ _ _ a body) (TyLamR _ _ _ db) = SULam (tyExprScopedU sig (ERet a : g) body db)
+tyExprScopedU sig g (EIntAdd _ f e) (TyIntAdd df de) = SUIntAdd (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (EApp f e) (TyApp df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (EApp f e) (TyAppR df de) = SUApp (tyExprScopedU sig g f df) (tyExprScopedU sig g e de)
 tyExprScopedU sig g (ETLam _ k body) (TyTLam _ _ db) = SULam (tyExprScopedU sig (EType k : g) body db)
@@ -1085,6 +1095,7 @@ tyTypeScopedU sig g (ESubMult e sc) wg (TySubMult de dsc) =
     subMultTargetScopedU sig g sc dsc (tyTypeScopedU sig g e wg de)
 tyTypeScopedU sig g (ECon d _ ts _ _ _ _) _ (TyCon _ _ ka _) = scopedUApplyTyArgs (TCon d) ts (SUNode SUsNil) (kargsScopedU sig g ts ka)
 tyTypeScopedU sig g (ECaseMatch _ r _ _) _ (TyCaseMatch _ kr _ _) = runtimeScopedU sig g r kr
+tyTypeScopedU _ _ (EIntAdd _ _ _) _ TyIntAdd{} = SUNode SUsNil
 tyTypeScopedU sig g (ECaseLit _ r _ _ _) _ (TyCaseLit _ kr _ _ _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (ECase _ _ r _) _ (TyCase _ _ _ _ kr _) = runtimeScopedU sig g r kr
 tyTypeScopedU sig g (ECaseR _ _ _ _ r _) _ (TyCaseR _ _ _ _ _ _ kr _) = kindTyScopedU sig g r kr

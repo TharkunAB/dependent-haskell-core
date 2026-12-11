@@ -70,6 +70,8 @@ import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
 import DHCore.Dep.Preserve.Package (pushedPackageTypingOpen)
+import DHCore.Dep.Prim (Signed)
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (FunView (..), retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
@@ -716,6 +718,7 @@ progressRValueOpen _ _ _ _ _ _ (EUnpackNested _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (EObservedCase _ _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECase _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECaseR _ _ _ _ _ _) _ rv = case rv of {}
+progressRValueOpen _ _ _ _ _ _ (EIntAdd _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECaseLit _ _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ECaseMatch _ _ _ _) _ rv = case rv of {}
 progressRValueOpen _ _ _ _ _ _ (ELet _ _ _ _) _ rv = case rv of {}
@@ -1314,6 +1317,22 @@ matchStepOpen sig rt g ws lr nc (ECastR v rco) m u (VCastR crv) (TyCastR dv d _)
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
     CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
+
+-- | A typed Int operand exposes its literal or takes a strict step.
+data OpenIntOperand sig g e where
+    IntReady :: Is (n :: Signed) -> OpenIntOperand sig g (ELit (LInt n))
+    IntMoves :: Is e' -> PrimFieldReduction sig g e e' -> OpenIntOperand sig g e
+
+-- | Observe an Int operand in a coercion-free context.
+observeIntOpen ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig -> LeastRoles sig rt -> NoCoer g ->
+    foreach (e :: Expr) ->
+    Value sig g e -> HasType sig g e (TPrim PInt) -> OpenIntOperand sig g e
+observeIntOpen sig rt g ws lr nc e v d = case primitiveObservationOpen sig rt g ws lr nc e v d of
+    Reduces e' st -> IntMoves e' st
+    Observed (Is l) -> case d of
+        TyLit -> case l of LInt n -> IntReady (Is n)
 
 -- | Literal case step on a value in a coercion-free context.
 literalStepOpen ::
@@ -2132,6 +2151,26 @@ progressRStepOpen sig rt g ws lr nc (ECaseMatch e r m u) (TyCaseMatch de _ _ _) 
     RSCase ready _ -> case progressRValueOpen sig rt g ws lr nc e de (RVCon ready) of
         OSNext e' st -> OSNext (ECaseMatch e' r m u) (SCaseMatchScrut st)
         OSDone v -> matchStepOpen sig rt g ws lr nc e m u v de
+progressRStepOpen sig rt g ws lr nc (EIntAdd w a b) (TyIntAdd da db) rs = case rs of
+    RSIntAddLeft sa -> case progressRStepOpen sig rt g ws lr nc a da sa of
+        OSNext a' st -> OSNext (EIntAdd w a' b) (SIntAddLeft (FieldReduces st))
+        OSDone v -> case rValueNoStep (eraseValue v) sa of {}
+    RSIntAddRight sb -> case progressRValueOpen sig rt g ws lr nc a da RVLit of
+        OSNext a' st -> OSNext (EIntAdd w a' b) (SIntAddLeft (FieldReduces st))
+        OSDone v -> case observeIntOpen sig rt g ws lr nc a v da of
+            IntMoves (Is a') s -> OSNext (EIntAdd w a' b) (SIntAddLeft s)
+            IntReady _ -> case progressRStepOpen sig rt g ws lr nc b db sb of
+                OSNext b' st -> OSNext (EIntAdd w a b') (SIntAddRight (FieldReduces st))
+                OSDone vb -> case rValueNoStep (eraseValue vb) sb of {}
+    RSIntAddValues -> case progressRValueOpen sig rt g ws lr nc a da RVLit of
+        OSNext a' st -> OSNext (EIntAdd w a' b) (SIntAddLeft (FieldReduces st))
+        OSDone v -> case observeIntOpen sig rt g ws lr nc a v da of
+            IntMoves (Is a') s -> OSNext (EIntAdd w a' b) (SIntAddLeft s)
+            IntReady (Is x) -> case progressRValueOpen sig rt g ws lr nc b db RVLit of
+                OSNext b' st -> OSNext (EIntAdd w a b') (SIntAddRight (FieldReduces st))
+                OSDone vb -> case observeIntOpen sig rt g ws lr nc b vb db of
+                    IntMoves (Is b') s -> OSNext (EIntAdd w a b') (SIntAddRight s)
+                    IntReady (Is y) -> OSNext (ELit (LInt (addMachineInt w x y))) SIntAddValues
 progressRStepOpen sig rt g ws lr nc (ECaseLit e r ks arms def) (TyCaseLit de _ _ _ _) rs = case rs of
     RSCaseLitScrut rsE -> case progressRStepOpen sig rt g ws lr nc e de rsE of
         OSNext e' st -> OSNext (ECaseLit e' r ks arms def) (SCaseLitScrut st)
@@ -2598,6 +2637,18 @@ progressOpenWith sig rt g ws lr nc (ECaseMatch e r m u) d@(TyCaseMatch de _ _ _)
         OpenNext (Is e') st -> OpenNext (Is (ECaseMatch e' r m u)) (SCaseMatchScrut st)
         OpenBlocked i act -> OpenBlocked i (Through d MatchScrut act)
         OpenDone v -> fromProgress (matchStepOpen sig rt g ws lr nc e m u v de)
+progressOpenWith sig rt g ws lr nc (EIntAdd w a b) d@(TyIntAdd da db) =
+    case progressOpenWith sig rt g ws lr nc a da of
+        OpenNext (Is a') st -> OpenNext (Is (EIntAdd w a' b)) (SIntAddLeft (FieldReduces st))
+        OpenBlocked i act -> OpenBlocked i (Through d IntAddLeft act)
+        OpenDone v -> case observeIntOpen sig rt g ws lr nc a v da of
+            IntMoves (Is a') s -> OpenNext (Is (EIntAdd w a' b)) (SIntAddLeft s)
+            IntReady (Is x) -> case progressOpenWith sig rt g ws lr nc b db of
+                OpenNext (Is b') st -> OpenNext (Is (EIntAdd w a b')) (SIntAddRight (FieldReduces st))
+                OpenBlocked i act -> OpenBlocked i (Through d (IntAddRight (Is x) Refl) act)
+                OpenDone vb -> case observeIntOpen sig rt g ws lr nc b vb db of
+                    IntMoves (Is b') s -> OpenNext (Is (EIntAdd w a b')) (SIntAddRight s)
+                    IntReady (Is y) -> OpenNext (Is (ELit (LInt (addMachineInt w x y)))) SIntAddValues
 progressOpenWith sig rt g ws lr nc (ECaseLit e r ks arms def) d@(TyCaseLit de _ _ _ _) =
     case progressOpenWith sig rt g ws lr nc e de of
         OpenNext (Is e') st -> OpenNext (Is (ECaseLit e' r ks arms def)) (SCaseLitScrut st)

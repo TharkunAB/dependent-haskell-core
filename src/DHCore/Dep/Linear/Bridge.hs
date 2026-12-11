@@ -818,6 +818,7 @@ checkLinearExpr fuel sig depth lsig env e a = case e of
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
+    EIntAdd _ _ _ -> Nothing
     ECaseLit scrut _ _ arms def -> case checkLinearExpr fuel sig depth lsig env scrut LBase of
         Just (CheckedUsage ds dS) -> case checkLinearLitAlts fuel sig depth lsig env MOne arms def a of
             Just (CheckedLitAlts da dA) -> Just (CheckedUsage (addCtx (scaleCtx MOne ds) da) (UCaseLit (Is MOne) (Is arms) (Is def) dS dA))

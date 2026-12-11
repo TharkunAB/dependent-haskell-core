@@ -67,7 +67,7 @@ import DHCore.Dep.Surface (
     parseModule,
     parseProgram,
  )
-import DHCore.Dep.Syntax (Expr, Ty)
+import DHCore.Dep.Syntax (Expr, IntWidth (Int64Bits), Ty)
 import DHCoreHost.OHS (
     DeclKey (..),
     GlobalKey (..),
@@ -79,6 +79,7 @@ import DHCoreHost.OHS (
     OhsStatus (..),
     ohsVersion,
     stampOhsAbiHashes,
+    validateOhsTarget,
     zeroFingerprint,
  )
 import qualified Data.ByteString as BS
@@ -312,6 +313,7 @@ assembleOhs modName raw sig rdefs mEntry = do
         rawMod =
             OhsModule
                 { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = Nothing
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "SurfaceVerified"
@@ -321,7 +323,13 @@ assembleOhs modName raw sig rdefs mEntry = do
                 , ohsBindings = baseBinds ++ entryBinds
                 , ohsKernelChecked = True
                 }
-    stampOhsAbiHashes rawMod
+    -- Surface syntax has no target-width operations. Its machine literals
+    -- can still require the 64-bit range.
+    let artifact = case validateOhsTarget rawMod of
+            Right () -> rawMod
+            Left _ -> rawMod{ohsTargetWidth = Just Int64Bits}
+    validateOhsTarget artifact
+    stampOhsAbiHashes artifact
 
 -- | Elaborate, force kernel derivations, and export a complete 'SModule' to @.ohs@.
 surfaceModuleToOhs :: ModuleName -> SModule -> Either String OhsModule

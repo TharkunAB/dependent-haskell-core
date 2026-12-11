@@ -140,6 +140,8 @@ import DHCore.Dep.EraseThm.Step (RStep (..), RStepsTo, RValue (..), rApplyOrd (.
 import DHCore.Dep.Hilbert.BetaSyntax (TTerm (..), TTy (..))
 import DHCore.Dep.Hilbert.SystemT (HaltsNat (..), HasSysT (..), IsNumeral (..), TWhnfStep (..), TWhnfStepsTo (..))
 import DHCore.Dep.Hilbert.SystemTCompileSyntax (SysTTyDesc (..), TOpen (..), closeRAt (..), closeTO (..), descToTTy (..), natToRCon (..), natToTOpen (..), shiftRTermN (..), unwrapR (..), wrapFinishAlt (..), wrapUnwrapAlt (..))
+import DHCore.Dep.Prim (PrimLit (LInt))
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.StrictFields (ErasedSlot (..), FieldStep (..), FieldsReady (..), LazySlot (..))
 import DHCore.Dep.Syntax (MatchFlag (..), SlotTag (..), matchFlagTag (..))
@@ -743,6 +745,12 @@ rStepTarget (RCoApp (RCoLam b)) RSCoBeta = Reveal (substRTerm Zero RAbsurd b) Re
 rStepTarget (RApp f e) (RSAppL st) = case rStepTarget f st of Reveal f' Refl -> Reveal (RApp f' e) Refl
 rStepTarget (RUnbox e) (RSUnboxCong st) = case rStepTarget e st of Reveal e' Refl -> Reveal (RUnbox e') Refl
 rStepTarget (RCoApp f) (RSCoAppCong st) = case rStepTarget f st of Reveal f' Refl -> Reveal (RCoApp f') Refl
+rStepTarget (RIntAdd w a b) (RSIntAddLeft st) =
+    case rStepTarget a st of Reveal a' Refl -> Reveal (RIntAdd w a' b) Refl
+rStepTarget (RIntAdd w a b) (RSIntAddRight st) =
+    case rStepTarget b st of Reveal b' Refl -> Reveal (RIntAdd w a b') Refl
+rStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) RSIntAddValues =
+    Reveal (RLit (LInt (addMachineInt w a b))) Refl
 rStepTarget (RCaseLit e ks arms def) (RSCaseLitScrut st) =
     case rStepTarget e st of Reveal e' Refl -> Reveal (RCaseLit e' ks arms def) Refl
 rStepTarget (RCaseLit (RLit l) ks arms def) RSLitCase =

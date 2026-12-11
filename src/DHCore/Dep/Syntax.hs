@@ -10,6 +10,7 @@ Note [Expressions in types] and Note [Coherent replacements].
 -}
 module DHCore.Dep.Syntax (
     Kind (..),
+    IntWidth (..),
     PrimTy (..),
     UnliftedRep (..),
     PrimLit (..),
@@ -209,6 +210,7 @@ module DHCore.Dep.Syntax (
 ) where
 
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), UnliftedRep (..), litType (..), primRep (..))
+import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Type (shiftVar, thick)
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
@@ -997,6 +999,8 @@ data Expr
       ELam TermMode Ty Ty Expr
     | -- | A retained lambda (@foreach@): termination mode, visibility, multiplicity, domain type, body.
       ELamR TermMode RetVis Ty Ty Expr
+    | -- | Strict signed machine addition at an explicit target width.
+      EIntAdd IntWidth Expr Expr
     | EApp Expr Expr
     | -- | A type lambda with termination mode and the kind of its variable.
       ETLam TermMode Kind Expr
@@ -1847,6 +1851,7 @@ shiftE _ ESizeInfty = ESizeInfty
 shiftE c (EVar x) = EVar (shiftVar c x)
 shiftE c (ELam tm pi a b) = ELam tm (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (ELamR tm vis pi a b) = ELamR tm vis (shiftTy c pi) (shiftTy c a) (shiftE (Succ c) b)
+shiftE c (EIntAdd w a b) = EIntAdd w (shiftE c a) (shiftE c b)
 shiftE c (EApp f e) = EApp (shiftE c f) (shiftE c e)
 shiftE c (ETLam tm k b) = ETLam tm (shiftKind c k) (shiftE (Succ c) b)
 shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
@@ -1910,6 +1915,7 @@ substE c s (ELam tm pi a b) =
     ELam tm (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ELamR tm vis pi a b) =
     ELamR tm vis (substTy c s pi) (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (EIntAdd w a b) = EIntAdd w (substE c s a) (substE c s b)
 substE c s (EApp f e) = EApp (substE c s f) (substE c s e)
 substE c s (ETLam tm k b) =
     ETLam tm (substKind c s k) (substE (Succ c) (shiftRepl Zero s) b)
@@ -1995,6 +2001,7 @@ reflect (EVar x) = TVar x
 reflect (ECon d i ts ord xs kos es) = reflectCon d i ts ord xs kos es
 reflect (ELam tm pi a b) = TTm (ELam tm pi a b)
 reflect (ELamR tm vis pi a b) = TTm (ELamR tm vis pi a b)
+reflect (EIntAdd w a b) = TTm (EIntAdd w a b)
 reflect (EApp f e) = TTm (EApp f e)
 reflect (ETLam tm k b) = TTm (ETLam tm k b)
 reflect (ETApp e t) = TTm (ETApp e t)
@@ -2528,6 +2535,7 @@ substParamsED _ _ ESizeInfty = ESizeInfty
 substParamsED _ ts (EVar x) = unreflect (argTy (argAt ts x))
 substParamsED d ts (ELam tm pi a e) = ELam tm (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ELamR tm vis pi a e) = ELamR tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
+substParamsED d ts (EIntAdd w a b) = EIntAdd w (substParamsED d ts a) (substParamsED d ts b)
 substParamsED d ts (EApp f a) = EApp (substParamsED d ts f) (substParamsED d ts a)
 substParamsED d ts (ETLam tm k e) = ETLam tm (substParamsKindD d ts k) (substParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e)
 substParamsED d ts (ETApp e t) = ETApp (substParamsED d ts e) (substParamsD d ts t)

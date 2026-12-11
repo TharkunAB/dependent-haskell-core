@@ -37,9 +37,11 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    IntWidth (..),
     KCo (..),
     Kind (..),
     MatchFlag (..),
+    PrimTy (..),
     RArg (..),
     RCo (..),
     RetVis (..),
@@ -103,6 +105,7 @@ import DHCoreHost.OHS (
     stampOhsAbiHashes,
     zeroFingerprint,
  )
+import DHCoreHost.Prim (intLit, wordLit)
 import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileToOhs)
 import DHCoreHost.SurfaceDhs (renderOhsToDhs)
 import qualified Data.ByteString as BS
@@ -192,6 +195,7 @@ mkMod name imps decls globImps binds =
         ( stampOhsAbiHashes
             OhsModule
                 { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = Nothing
                 , ohsModuleName = name
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -702,6 +706,7 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 8)) "format-8 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 9)) "format-9 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 10)) "format-10 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 11)) "format-11 artifact must be rejected with a re-export hint"
     -- Roundtrip test for v9 nodes (TMultiplicity/TMultOne/TMultMany/TMultMul,
     -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
@@ -1031,8 +1036,8 @@ testOldFormat = do
     _ <- expectRight (checkLinkedOhs True False False [] ordinary) "ordinary cast control"
     v11Mod <- mkMod modName [] decls [] [binding "transport" node]
     let claimedChecked = v11Mod{ohsKernelChecked = True}
-    v11Rt <- expectRight (decodeOhs (encodeOhs claimedChecked)) "v11 raw function extensionality round-trip"
-    expect (v11Rt == claimedChecked) "v11 round-trip must preserve all coercion fields"
+    v11Rt <- expectRight (decodeOhs (encodeOhs claimedChecked)) "raw function extensionality round-trip"
+    expect (v11Rt == claimedChecked) "round-trip must preserve all coercion fields"
     expectLeftWith "verification failed in V11Nodes" (checkLinkedOhs True False False [] v11Rt) "function extensionality must remain untypable after decoding"
     v11Dhs <- expectRight (renderOhsToDhs Nothing v11Rt) "render raw function extensionality"
     v11Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v11Dhs))) "parse raw function extensionality"
@@ -1047,7 +1052,50 @@ testOldFormat = do
     expect (not (allowed TMatchability TMatchability (ECastR value (RCoVar n0)))) "function extensionality must inspect representational evidence in its proof"
     expect (allowed TMatchability TMatchability (underBinder n0)) "a newly bound coercion variable is outside the mask"
     expect (not (allowed TMatchability TMatchability (underBinder n1))) "the outer masked variable stays forbidden under a binder"
-    putStrLn "PASS TestOhsLink: old .ohs formats rejected and v11 function extensionality preserved as untypable syntax"
+    putStrLn "PASS TestOhsLink: old .ohs formats rejected and function extensionality preserved as untypable syntax"
+
+-- | Recheck machine addition after decoding. Reject width and literal mutations.
+testIntAddTarget :: IO ()
+testIntAddTarget = do
+    let mod64 = "Native64"
+        mod32 = "Native32"
+        scalar p = TArr ModeP uFlag TMultMany TMatchability (TPrim p)
+        constant = ELam ModeP TMultMany TMatchability
+        lit = ELit . intLit
+        binding m p e = mkBind m "computed" OhsVerified (Just (scalar p)) (Just (constant e))
+        at w m p e = do
+            artifact <- mkMod m [] [] [] [binding m p e]
+            pure artifact{ohsTargetWidth = Just w}
+    native64 <- at Int64Bits mod64 PInt (EIntAdd Int64Bits (lit 1) (lit 2))
+    native32 <- at Int32Bits mod32 PInt (EIntAdd Int32Bits (lit 1) (lit 2))
+    let encoded = encodeOhs native64
+        withWidthTag width = LBS.take 8 encoded <> LBS.singleton width <> LBS.drop 9 encoded
+    decoded <- expectRight (decodeOhs encoded) "decode width-stamped addition"
+    expect (decoded == native64) "round-trip retains the exact target and node width"
+    _ <- expectRight (checkLinkedOhs True False False [] decoded) "check decoded addition"
+    expectLeftWith "invalid .ohs target-width byte" (decodeOhs (withWidthTag 31)) "reject unknown target width"
+    expectLeftWith "IntAdd width disagrees" (decodeOhs (withWidthTag 32)) "reject wrong node width in the wire decoder"
+    expectLeftWith "IntAdd width disagrees" (decodeOhs (withWidthTag 0)) "reject addition in a portable artifact"
+    expectLeftWith "IntAdd width disagrees" (linkOhsModules [] native64{ohsTargetWidth = Just Int32Bits}) "reject wrong node width during direct linking"
+    expectLeftWith "mixed .ohs target widths" (linkOhsModules [native32] native64) "reject mixed machine targets"
+    portable <- mkMod "Portable" [] [] [] []
+    _ <- expectRight (linkOhsModules [portable] native64) "link portable literals alongside native arithmetic"
+    largeInt <- at Int32Bits mod32 PInt (lit (2 ^ (31 :: Int)))
+    largeWord <- at Int32Bits mod32 PWord (ELit (wordLit (2 ^ (32 :: Int))))
+    largeKey <- at Int32Bits mod32 PInt (ECaseLit (lit 0) (TPrim PInt) [intLit (2 ^ (31 :: Int))] [lit 1] (lit 0))
+    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs (encodeOhs largeInt)) "reject outside-range Int# literal"
+    expectLeftWith "Word# literal outside .ohs target range" (decodeOhs (encodeOhs largeWord)) "reject outside-range Word# literal"
+    expectLeftWith "Int# literal outside .ohs target range" (decodeOhs (encodeOhs largeKey)) "reject outside-range literal case key"
+    let fromSurface artifact = do
+            dhs <- renderOhsToDhs Nothing artifact
+            parsed <- parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) dhs))
+            surfaceFileToOhs "WideSurface" "" parsed
+    wideSurface <- expectRight (fromSurface largeInt{ohsTargetWidth = Just Int64Bits}) "surface retains a valid 64-bit literal"
+    expect (ohsTargetWidth wideSurface == Just Int64Bits) "surface records a required 64-bit literal range"
+    _ <- expectRight (checkLinkedOhs True False False [] wideSurface) "recheck the 64-bit surface artifact"
+    tooLarge <- at Int64Bits mod64 PInt (lit (2 ^ (63 :: Int)))
+    expectLeftWith "Int# literal outside .ohs target range" (fromSurface tooLarge) "surface rejects a literal outside both targets"
+    putStrLn "PASS TestOhsLink: machine addition, native target widths, and literal range checks"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
@@ -1539,6 +1587,7 @@ countFreeVars = goE
         ECase mp s r alts -> goT c mp + goE c s + goT c r + sum (map (goE c) alts)
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u
         ECaseR mp i s _ r alts -> goT c mp + goT c i + goE c s + goT c r + sum (map (goE c) alts)
+        EIntAdd _ a b -> goE c a + goE c b
         ECaseLit s r _ arms def -> goE c s + goT c r + sum (map (goE (c + 1)) arms) + goE (c + 1) def
         ELet mp a x b -> goT c mp + goT c a + goE c x + goE (c + 1) b
         EFix a x -> goT c a + goE (c + 1) x
@@ -1560,7 +1609,7 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v9)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect
@@ -1682,6 +1731,7 @@ main = do
     testAbiStability
     testSyntheticTamper
     testOldFormat
+    testIntAddTarget
     testTransparentGroupAbi
     testSearchPathDiscovery
     testBundleAndTreeShake

@@ -15,10 +15,11 @@ import DHCore.DepImport (
     Binding (..),
     CheckImportResult (..),
     importBindsForCheckNamed,
+    targetIntWidth,
     importBindsForCheckWithUpstreamNamed,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModule)
+import DHCoreHost.Link (discoverOhsUpstreamRoots, linkUpstreamOhs, checkUpstreamTarget, packOhsModuleAtWidth)
 import DHCoreHost.OHS (
     GlobalKey,
     OhsBinding (..),
@@ -117,6 +118,9 @@ main = do
                 Right lu -> pure (Just lu)
     let ghcOpts = GhcCompileOpts (eoPkgDbs opts) (eoPkgs opts)
     cc <- compileWithDepsWithOpts ghcOpts depMods (eoIncDirs opts) libdir outDir opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
+    let width = targetIntWidth (ccPlatform cc)
+    either (\err -> putStrLn ("failed to match .ohs target: " ++ err) >> exitFailure) pure $
+        checkUpstreamTarget (ccModuleName cc) width linkedUp
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
             Nothing -> importBindsForCheckNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
@@ -128,7 +132,7 @@ main = do
         Left err -> putStrLn ("exporter failed during replay: " ++ err) >> exitFailure
         Right bs -> pure (map bindingToOhs bs)
     ohs <-
-        case packOhsModule (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) False linkedUp (cirSig res) (cirDeclKeys res) ohsBinds of
+        case packOhsModuleAtWidth (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) False linkedUp (cirSig res) (cirDeclKeys res) ohsBinds of
             Left err -> putStrLn ("exporter failed during packing: " ++ err) >> exitFailure
             Right m -> pure m
     writeOhsFile outOhs ohs

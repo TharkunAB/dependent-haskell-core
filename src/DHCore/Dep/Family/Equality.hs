@@ -5,6 +5,7 @@
 module DHCore.Dep.Family.Equality (sameUs) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
+import DHCore.Dep.Prim.IntAdd (eqIntWidth)
 import DHCore.Dep.Prim (eqPrimLit)
 import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Untyped
@@ -37,6 +38,7 @@ sameU (UTyApp a1 a2) (UTyApp b1 b2) = sameU a1 b1 >>=? \Refl -> sameU a2 b2 >>=?
 sameU (UBind a1) (UBind b1) = sameU a1 b1 >>=? \Refl -> Just Refl
 sameU (UNom a1) (UNom b1) = sameU a1 b1 >>=? \Refl -> Just Refl
 sameU (UCase a1 a2) (UCase b1 b2) = sameU a1 b1 >>=? \Refl -> sameUs a2 b2 >>=? \Refl -> Just Refl
+sameU (UIntAdd wa a1 a2) (UIntAdd wb b1 b2) = eqIntWidth wa wb >>=? \Refl -> sameU a1 b1 >>=? \Refl -> sameU a2 b2 >>=? \Refl -> Just Refl
 sameU (UCaseLit a1 a2 a3 a4) (UCaseLit b1 b2 b3 b4) = sameU a1 b1 >>=? \Refl -> eqPrimKeys a2 b2 >>=? \Refl -> sameUs a3 b3 >>=? \Refl -> sameU a4 b4 >>=? \Refl -> Just Refl
 sameU (UCaseR a1 a2) (UCaseR b1 b2) = sameU a1 b1 >>=? \Refl -> sameUs a2 b2 >>=? \Refl -> Just Refl
 sameU (UFam a1 a2) (UFam b1 b2) = eqNatMaybe a1 b1 >>=? \Refl -> sameUs a2 b2 >>=? \Refl -> Just Refl

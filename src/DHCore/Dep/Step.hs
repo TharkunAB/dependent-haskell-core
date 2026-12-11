@@ -65,6 +65,7 @@ module DHCore.Dep.Step (
 import DHCore.Dep.Context (coEnds, isConSpineVal, lookupEntryUnique, rcoEnds)
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (neqIrrefl)
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig
@@ -938,6 +939,15 @@ stepUnique SCaseMatchCastU SCaseMatchCastU = Refl
 stepUnique SCaseMatchCastU (SCaseMatchScrut s) = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) SCaseMatchCastU = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) (SCaseMatchScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SIntAddLeft s) (SIntAddLeft t) = case fieldReductionUnique s t of Refl -> Refl
+stepUnique (SIntAddRight s) (SIntAddRight t) = case fieldReductionUnique s t of Refl -> Refl
+stepUnique (SIntAddLeft s) (SIntAddRight _) = literalNoReduction s
+stepUnique (SIntAddRight _) (SIntAddLeft s) = literalNoReduction s
+stepUnique (SIntAddLeft s) SIntAddValues = literalNoReduction s
+stepUnique SIntAddValues (SIntAddLeft s) = literalNoReduction s
+stepUnique (SIntAddRight s) SIntAddValues = literalNoReduction s
+stepUnique SIntAddValues (SIntAddRight s) = literalNoReduction s
+stepUnique SIntAddValues SIntAddValues = Refl
 stepUnique SLitCase SLitCase = Refl
 stepUnique (SLitCaseCast _) (SLitCaseCast _) = Refl
 stepUnique SLitCase (SCaseLitScrut s) = valueNoStep VLit s
@@ -996,6 +1006,11 @@ stepUnique SCoerceSizeCast SCoerceSizeCast = Refl
 stepUnique SCoerceSizeCast (SCoerceSizeCong eq _) = case eq of {}
 stepUnique (SCoerceSizeCong eq _) SCoerceSizeCast = case eq of {}
 stepUnique (SCoerceSizeCong _ s) (SCoerceSizeCong _ t) = case stepUnique s t of Refl -> Refl
+
+-- | Recover the target of an ordinary primitive observation.
+primitiveTarget :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> PrimFieldReduction sig g e e' -> Is e'
+primitiveTarget sig g e (FieldReduces s) = stepTarget sig g e s
+primitiveTarget _ _ (ECastR (ELit l) _) (FieldDropsCast _) = Is (ELit l)
 
 -- | Recover the retained target expression list of a single strict-field step.
 fieldTarget :: foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Is fs
@@ -1140,6 +1155,12 @@ stepTarget sig g e st = case st of
         ECaseMatch _ _ _ u -> Is u
     SCaseMatchCastU -> case e of
         ECaseMatch _ _ _ u -> Is u
+    SIntAddLeft s -> case e of
+        EIntAdd w a b -> case primitiveTarget sig g a s of Is a' -> Is (EIntAdd w a' b)
+    SIntAddRight s -> case e of
+        EIntAdd w a b -> case primitiveTarget sig g b s of Is b' -> Is (EIntAdd w a b')
+    SIntAddValues -> case e of
+        EIntAdd w (ELit (LInt a)) (ELit (LInt b)) -> Is (ELit (LInt (addMachineInt w a b)))
     SCaseLitScrut st' -> case e of
         ECaseLit e0 r keys arms def -> case stepTarget sig g e0 st' of
             Is e' -> Is (ECaseLit e' r keys arms def)

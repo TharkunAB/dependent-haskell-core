@@ -59,6 +59,7 @@ import DHCore.Dep.EraseThm.Step (
     substRTerms (..),
  )
 import DHCore.Dep.Preserve (preserveOpen)
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..), closeStep, closeValue)
 import DHCore.Dep.ScopedSelector.Demand (
@@ -256,6 +257,9 @@ rStepTarget (RUnbox e) (RSUnboxCong st) = case rStepTarget e st of
     Is e' -> Is (RUnbox e')
 rStepTarget (RCoApp f) (RSCoAppCong st) = case rStepTarget f st of
     Is f' -> Is (RCoApp f')
+rStepTarget (RIntAdd w a b) (RSIntAddLeft st) = case rStepTarget a st of Is a' -> Is (RIntAdd w a' b)
+rStepTarget (RIntAdd w a b) (RSIntAddRight st) = case rStepTarget b st of Is b' -> Is (RIntAdd w a b')
+rStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) RSIntAddValues = Is (RLit (LInt (addMachineInt w a b)))
 rStepTarget (RCaseLit e ks arms def) (RSCaseLitScrut st) = case rStepTarget e st of
     Is e' -> Is (RCaseLit e' ks arms def)
 rStepTarget (RCaseLit (RLit l) ks arms def) RSLitCase =
@@ -356,6 +360,7 @@ releaseAnyHeadBound sig r ps n i p parents ws frames bound sel parentFrames rv =
         D.CaseR _ -> case rv of {}
         D.Let -> case rv of {}
         D.Fix -> case rv of {}
+        D.IntAdd -> case rv of {}
         D.CaseLit -> case rv of {}
         D.Absurd -> case rv of {}
         D.Lam -> releaseOpenReady sig r ps i p parents ws frames sel RVLam
@@ -447,6 +452,18 @@ closeFramesList :: List Expr -> List RTerm -> List RTerm
 closeFramesList [] bs = bs
 closeFramesList (p : ps) bs = closeFramesList ps (substRTerms Zero (eraseTerm p) (substRTerms (Succ Zero) RAbsurd bs))
 
+-- | Closing the frame stack preserves both addends.
+closeFramesIntAdd ::
+    foreach (ps :: List Expr) (w :: IntWidth) (a :: RTerm) (b :: RTerm) ->
+    closeFrames ps (RIntAdd w a b) :~: RIntAdd w (closeFrames ps a) (closeFrames ps b)
+closeFramesIntAdd [] _ _ _ = Refl
+closeFramesIntAdd (p : ps) w a b =
+    closeFramesIntAdd
+        ps
+        w
+        (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd a))
+        (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd b))
+
 closeFramesApp :: foreach (ps :: List Expr) (f :: RTerm) (a :: RTerm) -> closeFrames ps (RApp f a) :~: RApp (closeFrames ps f) (closeFrames ps a)
 closeFramesApp [] _ _ = Refl
 closeFramesApp (p : ps) f a =
@@ -526,6 +543,8 @@ runtimeFieldAtFrames ps (FAfterErased fp) h = runtimeFieldAtFrames ps fp h
 -- | Runtime term with @h@ at the active focus and every inactive sibling closed under @ps@.
 runtimeAtFrames :: List Expr -> Context -> RTerm -> RTerm
 runtimeAtFrames _ Hole h = h
+runtimeAtFrames ps (CtxIntAddLeft w q b) h = RIntAdd w (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm b))
+runtimeAtFrames ps (CtxIntAddRight w a q) h = RIntAdd w (closeFrames ps (eraseTerm a)) (runtimeAtFrames ps q h)
 runtimeAtFrames ps (Fun q arg) h = RApp (runtimeAtFrames ps q h) (closeFrames ps (eraseTerm arg))
 runtimeAtFrames ps (CtxTApp q _) h = RUnbox (runtimeAtFrames ps q h)
 runtimeAtFrames ps (CtxCoApp q _) h = RCoApp (runtimeAtFrames ps q h)
@@ -575,6 +594,12 @@ closeEraseCtx ::
     foreach (ps :: List Expr) (q :: Context) (h :: RTerm) ->
     closeFrames ps (eraseCtx q h) :~: runtimeAtFrames ps q (closeFrames ps h)
 closeEraseCtx _ Hole _ = Refl
+closeEraseCtx ps (CtxIntAddLeft w q b) h =
+    case closeFramesIntAdd ps w (eraseCtx q h) (eraseTerm b) of
+        Refl -> case closeEraseCtx ps q h of Refl -> Refl
+closeEraseCtx ps (CtxIntAddRight w a q) h =
+    case closeFramesIntAdd ps w (eraseTerm a) (eraseCtx q h) of
+        Refl -> case closeEraseCtx ps q h of Refl -> Refl
 closeEraseCtx ps (Fun q arg) h =
     case closeFramesApp ps (eraseCtx q h) (eraseTerm arg) of
         Refl -> case closeEraseCtx ps q h of Refl -> Refl
@@ -673,6 +698,7 @@ runtimeFieldStepFrames ps (_ : ord) (FAfterPrim x fp) (FRAfterPrim eq rest) st =
     litOf (RCon _ _ _ _) e = case e of {}
     litOf (RCase _ _) e = case e of {}
     litOf (RCaseR _ _) e = case e of {}
+    litOf (RIntAdd _ _ _) e = case e of {}
     litOf (RCaseLit _ _ _ _) e = case e of {}
     litOf (RLet _ _) e = case e of {}
     litOf (RFix _) e = case e of {}
@@ -689,6 +715,9 @@ runtimeStepFrames ::
     RStep x y ->
     RStep (runtimeAtFrames ps q x) (runtimeAtFrames ps q y)
 runtimeStepFrames _ Hole CRHole st = st
+runtimeStepFrames ps (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (runtimeStepFrames ps q rq st)
+runtimeStepFrames ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
+    case closeFramesLit ps (LInt n) of Refl -> RSIntAddRight (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (Fun q _) (CRFun rq) st = RSAppL (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStepFrames ps q rq st)
 runtimeStepFrames ps (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStepFrames ps q rq st)
@@ -743,6 +772,8 @@ ctxValueFrames ::
     RValue (runtimeAtFrames ps q x) ->
     RValue x
 ctxValueFrames _ Hole CRHole v = v
+ctxValueFrames _ (CtxIntAddLeft _ _ _) (CRIntAddLeft _) v = case v of {}
+ctxValueFrames _ (CtxIntAddRight _ _ _) (CRIntAddRight _ _ _) v = case v of {}
 ctxValueFrames _ (Fun _ _) (CRFun _) v = case v of {}
 ctxValueFrames _ (CtxTApp _ _) (CRTApp _) v = case v of {}
 ctxValueFrames _ (CtxCoApp _ _) (CRCoApp _) v = case v of {}
@@ -803,6 +834,7 @@ invertFieldStep ps (_ : ord) (FAfterPrim x fp) (FRAfterPrim eq rest) fstep = cas
     litOf (RCon _ _ _ _) e = case e of {}
     litOf (RCase _ _) e = case e of {}
     litOf (RCaseR _ _) e = case e of {}
+    litOf (RIntAdd _ _ _) e = case e of {}
     litOf (RCaseLit _ _ _ _) e = case e of {}
     litOf (RLet _ _) e = case e of {}
     litOf (RFix _) e = case e of {}
@@ -825,6 +857,16 @@ invertRuntimeStep ::
     RStep (runtimeAtFrames ps q x) out ->
     InvertedStep x
 invertRuntimeStep _ Hole CRHole st = HoleSteps st
+invertRuntimeStep ps (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = case st of
+    RSIntAddLeft sa -> invertRuntimeStep ps q rq sa
+    RSIntAddRight _ -> HoleValue (ctxValueFrames ps q rq RVLit)
+    RSIntAddValues -> HoleValue (ctxValueFrames ps q rq RVLit)
+invertRuntimeStep ps (CtxIntAddRight _ _ q) (CRIntAddRight (Is n) Refl rq) st =
+    case closeFramesLit ps (LInt n) of
+        Refl -> case st of
+            RSIntAddLeft sa -> case sa of {}
+            RSIntAddRight sb -> invertRuntimeStep ps q rq sb
+            RSIntAddValues -> HoleValue (ctxValueFrames ps q rq RVLit)
 invertRuntimeStep ps (Fun q _) (CRFun rq) st = case st of
     RSAppL st' -> invertRuntimeStep ps q rq st'
     RSBeta -> HoleValue (ctxValueFrames ps q rq RVLam)
@@ -893,6 +935,8 @@ openFieldPathAt c rW rO (FAfterErased fp) = FAfterErased (openFieldPathAt c rW r
 -- | Open all inactive annotations and siblings in a 'Context' at depth @c@.
 openContextAt :: Nat -> Repl -> Repl -> Context -> Context
 openContextAt _ _ _ Hole = Hole
+openContextAt c rW rO (CtxIntAddLeft w q b) = CtxIntAddLeft w (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW b))
+openContextAt c rW rO (CtxIntAddRight w a q) = CtxIntAddRight w (substE c rO (substE (Succ c) rW a)) (openContextAt c rW rO q)
 openContextAt c rW rO (Fun q arg) = Fun (openContextAt c rW rO q) (substE c rO (substE (Succ c) rW arg))
 openContextAt c rW rO (CtxTApp q t) = CtxTApp (openContextAt c rW rO q) (substTy c rO (substTy (Succ c) rW t))
 openContextAt c rW rO (CtxCoApp q co) = CtxCoApp (openContextAt c rW rO q) (substCo c rO (substCo (Succ c) rW co))
@@ -981,6 +1025,8 @@ openFocusAt ::
     foreach (c :: Nat) (rW :: Repl) (rO :: Repl) (q :: Context) (x :: Expr) ->
     OpenExprAt c rW rO (fill q x) :~: fill (openContextAt c rW rO q) (OpenExprAt c rW rO x)
 openFocusAt _ _ _ Hole _ = Refl
+openFocusAt c rW rO (CtxIntAddLeft _ q _) x = case openFocusAt c rW rO q x of Refl -> Refl
+openFocusAt c rW rO (CtxIntAddRight _ _ q) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (Fun q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxTApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
 openFocusAt c rW rO (CtxCoApp q _) x = case openFocusAt c rW rO q x of Refl -> Refl
@@ -1096,6 +1142,13 @@ openCtxReadyAt ::
     HasType sig src (fill q x) b ->
     CtxReady (openContextAt c rW rO q)
 openCtxReadyAt _ _ _ _ _ _ _ Hole _ _ CRHole _ = CRHole
+openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddLeft _ q _) x op (CRIntAddLeft rq) (TyIntAdd da _) =
+    CRIntAddLeft (openCtxReadyAt sig c src dst rW rO rObs q x op rq da)
+openCtxReadyAt sig c src dst rW rO rObs (CtxIntAddRight _ a q) x op (CRIntAddRight n eq rq) (TyIntAdd da db) =
+    case applyOpen sig c src dst rW rO rObs a op da of
+        OpenedExpr _ eqOpen -> case eq of
+            Refl -> case eqOpen of
+                Refl -> CRIntAddRight n Refl (openCtxReadyAt sig c src dst rW rO rObs q x op rq db)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyApp df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (Fun q _) x op (CRFun rq) (TyAppR df _) = CRFun (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
 openCtxReadyAt sig c src dst rW rO rObs (CtxTApp q _) x op (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReadyAt sig c src dst rW rO rObs q x op rq df)
@@ -1147,6 +1200,10 @@ sameSiblingsFrames ::
     runtimeAtFrames ps q r0 :~: runtimeAtFrames ps' (openContextAt c rW rO q) r1 ->
     runtimeAtFrames ps q h :~: runtimeAtFrames ps' (openContextAt c rW rO q) h
 sameSiblingsFrames _ _ _ _ _ Hole _ _ _ _ = Refl
+sameSiblingsFrames ps ps' c rW rO (CtxIntAddLeft _ q _) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
+sameSiblingsFrames ps ps' c rW rO (CtxIntAddRight _ _ q) r0 r1 h eq = case eq of
+    Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (Fun q _) r0 r1 h eq = case eq of
     Refl -> case sameSiblingsFrames ps ps' c rW rO q r0 r1 h Refl of Refl -> Refl
 sameSiblingsFrames ps ps' c rW rO (CtxTApp q _) r0 r1 h eq = case eq of
@@ -1649,6 +1706,7 @@ releaseDirectValue sig r ps local frameT ty e i p parents parentLocal t0 f k a c
         D.CaseR _ -> case rv of {}
         D.Let -> case rv of {}
         D.Fix -> case rv of {}
+        D.IntAdd -> case rv of {}
         D.CaseLit -> case rv of {}
         D.Absurd -> case rv of {}
         D.Lam -> releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q ws sp parentFrames de eqFill rq dp dcur trace RVLam

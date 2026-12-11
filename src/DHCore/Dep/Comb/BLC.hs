@@ -126,6 +126,7 @@ rtermToLamNoProbe sig (RCaseR e alts) =
     NPLApp (noProbeAppList (rtermToLam sig e) (rtermsToLam sig alts) (rtermToLamNoProbe sig e) (rtermsToLamNoProbe sig alts)) (NPLLam NPLVar)
 rtermToLamNoProbe sig (RLet e b) = NPLApp (NPLLam (rtermToLamNoProbe sig b)) (rtermToLamNoProbe sig e)
 rtermToLamNoProbe sig (RFix b) = NPLApp NPLY (NPLLam (rtermToLamNoProbe sig b))
+rtermToLamNoProbe _ (RIntAdd _ _ _) = NPLLam NPLVar
 rtermToLamNoProbe _ (RCaseLit _ _ _ _) = NPLLam NPLVar
 rtermToLamNoProbe _ (RLit _) = NPLLam NPLVar
 rtermToLamNoProbe _ RAbsurd = NPLLam NPLVar

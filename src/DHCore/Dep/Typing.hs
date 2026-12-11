@@ -169,6 +169,7 @@ import DHCore.Dep.Fresh (FreshTy, LetIndexOk (..), Neq)
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (eqUnliftedRep, litLT (..))
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
@@ -1163,6 +1164,7 @@ data RoleExpr rt rs e where
     RESubMult :: RoleExpr rt rs e -> RoleExpr rt rs (ESubMult e sc)
     RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
     RECaseMatch :: RoleExpr rt rs e -> RoleExpr rt rs m -> RoleExpr rt rs u -> RoleExpr rt rs (ECaseMatch e r m u)
+    REIntAdd :: RoleExpr rt rs a -> RoleExpr rt rs b -> RoleExpr rt rs (EIntAdd w a b)
     RECaseLit :: RoleExpr rt rs e -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt (RNom : rs) def -> RoleExpr rt rs (ECaseLit e r ks arms def)
     RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase q e r alts)
     RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR q i e co r alts)
@@ -1998,6 +2000,7 @@ data HasType sig g e a where
         HasType sig g m r ->
         HasType sig g u r ->
         HasType sig g (ECaseMatch e r m u) r
+    TyIntAdd :: HasType sig g a (TPrim PInt) -> HasType sig g b (TPrim PInt) -> HasType sig g (EIntAdd w a b) (TPrim PInt)
     TyCaseLit ::
         HasType sig g e (TPrim p) ->
         RuntimeType sig g r ->
@@ -2560,6 +2563,7 @@ castView (ECon _ _ _ _ _ _ _) = NotCast Refl
 castView (ECase _ _ _ _) = NotCast Refl
 castView (ECaseMatch _ _ _ _) = NotCast Refl
 castView (ECaseR _ _ _ _ _ _) = NotCast Refl
+castView (EIntAdd _ _ _) = NotCast Refl
 castView (ECaseLit _ _ _ _ _) = NotCast Refl
 castView (ELet _ _ _ _) = NotCast Refl
 castView (EFix _ _) = NotCast Refl
@@ -2617,6 +2621,7 @@ isCastShift _ (ECon _ _ _ _ _ _ _) = Refl
 isCastShift _ (ECase _ _ _ _) = Refl
 isCastShift _ (ECaseMatch _ _ _ _) = Refl
 isCastShift _ (ECaseR _ _ _ _ _ _) = Refl
+isCastShift _ (EIntAdd _ _ _) = Refl
 isCastShift _ (ECaseLit _ _ _ _ _) = Refl
 isCastShift _ (ELet _ _ _ _) = Refl
 isCastShift _ (EFix _ _) = Refl
@@ -2671,6 +2676,7 @@ isCastSubst _ _ (ECon _ _ _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECase _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseMatch _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseR _ _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EIntAdd _ _ _) _ _ = Refl
 isCastSubst _ _ (ECaseLit _ _ _ _ _) _ _ = Refl
 isCastSubst _ _ (ELet _ _ _ _) _ _ = Refl
 isCastSubst _ _ (EFix _ _) _ _ = Refl
@@ -2963,6 +2969,9 @@ data Step sig g e e' where
     SCaseMatchU :: Step sig g (ECaseMatch (EMatch Unmatchable) r m u) u
     SCaseMatchCastM :: Step sig g (ECaseMatch (ECastR (EMatch Matchable) rco) r m u) m
     SCaseMatchCastU :: Step sig g (ECaseMatch (ECastR (EMatch Unmatchable) rco) r m u) u
+    SIntAddLeft :: PrimFieldReduction sig g a a' -> Step sig g (EIntAdd w a b) (EIntAdd w a' b)
+    SIntAddRight :: PrimFieldReduction sig g b b' -> Step sig g (EIntAdd w (ELit (LInt n)) b) (EIntAdd w (ELit (LInt n)) b')
+    SIntAddValues :: Step sig g (EIntAdd w (ELit (LInt a)) (ELit (LInt b))) (ELit (LInt (addMachineInt w a b)))
     SCaseLitScrut :: Step sig g e e' -> Step sig g (ECaseLit e r ks arms def) (ECaseLit e' r ks arms def)
     SLitCase :: Step sig g (ECaseLit (ELit l) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
     SLitCaseCast ::

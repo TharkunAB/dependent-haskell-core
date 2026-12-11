@@ -197,6 +197,7 @@ transparentGroupSample =
      in stampOhsAbiHashes
             OhsModule
                 { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = Nothing
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -323,6 +324,7 @@ transparentSample =
      in stampOhsAbiHashes
             OhsModule
                 { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = Nothing
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -354,6 +356,7 @@ illKindedSample =
      in stampOhsAbiHashes
             OhsModule
                 { ohsFileVersion = ohsVersion
+                , ohsTargetWidth = Nothing
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"

@@ -117,6 +117,7 @@ kindUnique (KTm d1 _) (KTm d2 _) = case tyUnique d1 d2 of Refl -> Refl
 
 -- | Lemma C.20 part 1 (typing): @HasType sig g e a1@ and @HasType sig g e a2@ imply @a1 :~: a2@.
 tyUnique :: HasType sig g e a1 -> HasType sig g e a2 -> a1 :~: a2
+tyUnique TyIntAdd{} TyIntAdd{} = Refl
 tyUnique (TyVar l1) (TyVar l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 tyUnique (TyVar l1) (TyVarR l2) = case lookupEntryUnique l1 l2 of {}
 tyUnique (TyVar l1) (TyVarTR l2) = case lookupEntryUnique l1 l2 of {}

@@ -15,7 +15,8 @@ module DHCore.Dep.Family.Development (
 import DHCore.Dep.Family.Equation (FamilyRule)
 import DHCore.Dep.Family.Redex (developAt (..))
 import DHCore.Dep.Family.Select (ChosenRhs (..), findBranch (..))
-import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.Prim (PrimLit (LInt), Signed)
+import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Sig, familyRules (..))
 import DHCore.Dep.Untyped
@@ -37,6 +38,7 @@ devNom sig (UTyApp f a) = UTyApp (devNom sig f) (devNom sig a)
 devNom sig (UBind b) = UBind (devNom sig b)
 devNom sig (UNom u) = UNom (devNom sig u)
 devNom sig (UCase s alts) = caseAt (isDataU s) (devNom sig s) (devsNom sig alts)
+devNom sig (UIntAdd w a b) = intAddAt (intOfU a) (intOfU b) w (devNom sig a) (devNom sig b)
 devNom sig (UCaseLit e keys arms def) = litAt (isLiteralU e) (devNom sig e) keys (devsNom sig arms) (devNom sig def)
 devNom sig (UCaseR s alts) = caseAtR (isDataU s) (devNom sig s) (devsNom sig alts)
 devNom sig (UFam f args) = developAt sig f args (devsNom sig args)
@@ -82,6 +84,12 @@ caseAtR :: Bool -> U -> List U -> U
 caseAtR False scrut arms = UCaseR scrut arms
 caseAtR True (UCon _ i args) arms = UApp (applyU (nthU arms i) args) (nthU [] Zero)
 caseAtR True scrut arms = UCaseR scrut arms
+
+-- | Contract addition only when both source operands are Int literals.
+intAddAt :: Maybe Signed -> Maybe Signed -> IntWidth -> U -> U -> U
+intAddAt (Just a) (Just b) w _ _ = ULit (LInt (addMachineInt w a b))
+intAddAt Nothing _ w a b = UIntAdd w a b
+intAddAt (Just _) Nothing w a b = UIntAdd w a b
 
 litAt :: Bool -> U -> List PrimLit -> List U -> U -> U
 litAt False scrut ks arms def = UCaseLit scrut ks arms def

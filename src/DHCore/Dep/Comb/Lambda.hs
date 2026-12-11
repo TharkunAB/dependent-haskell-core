@@ -112,6 +112,7 @@ rtermToLam sig (RCase e alts) = appList (rtermToLam sig e) (rtermsToLam sig alts
 rtermToLam sig (RCaseR e alts) = LApp (appList (rtermToLam sig e) (rtermsToLam sig alts)) (LLam (LVar Zero))
 rtermToLam sig (RLet e b) = LApp (LLam (rtermToLam sig b)) (rtermToLam sig e)
 rtermToLam sig (RFix b) = LApp LY (LLam (rtermToLam sig b))
+rtermToLam _ (RIntAdd _ _ _) = LLam (LVar Zero)
 rtermToLam _ (RCaseLit _ _ _ _) = LLam (LVar Zero)
 rtermToLam _ (RLit _) = LLam (LVar Zero)
 rtermToLam _ RAbsurd = LLam (LVar Zero)

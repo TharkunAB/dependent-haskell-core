@@ -98,6 +98,7 @@ module DHCore.Dep.Syntax.Desc (
 
 import DHCore.Dep.Desc (Arg4 (..), Repl4 (..), Tm4 (..), VarSort (..), shiftRepl4 (..), substArg4 (..), substArgs4 (..), substTm4 (..), substTms4 (..))
 import DHCore.Dep.Prim (PrimLit, PrimTy, UnliftedRep, eqPrimLit, eqPrimTy, eqUnliftedRep)
+import DHCore.Dep.Prim.IntAdd (eqIntWidth)
 import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Syntax
 import Data.Nat.Dependent (Nat (..))
@@ -359,6 +360,7 @@ data SynTag
     | SESizeInfty
     | SELam TermMode
     | SELamR TermMode RetVis
+    | SEIntAdd IntWidth
     | SEApp
     | SETLam TermMode
     | SETApp
@@ -799,6 +801,9 @@ eqSynTag (SELamR m0 x0) (SELamR n0 y0) =
                 Just Refl -> Just Refl
                 Nothing -> Nothing
         Nothing -> Nothing
+eqSynTag (SEIntAdd w) (SEIntAdd v) = case eqIntWidth w v of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqSynTag SEApp SEApp = Just Refl
 eqSynTag (SETLam m0) (SETLam n0) =
     case eqTermMode m0 n0 of
@@ -1085,6 +1090,7 @@ toDescE (ESizeFin a0) = DCon SESizeFin [AOne (toDescE a0)]
 toDescE ESizeInfty = DCon SESizeInfty []
 toDescE (ELam tm a0 a1 a2) = DCon (SELam tm) [AOne (toDescTy a0), AOne (toDescTy a1), AUnder (AOne (toDescE a2))]
 toDescE (ELamR tm a0 a1 a2 a3) = DCon (SELamR tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescE a3))]
+toDescE (EIntAdd w a b) = DCon (SEIntAdd w) [AOne (toDescE a), AOne (toDescE b)]
 toDescE (EApp a0 a1) = DCon SEApp [AOne (toDescE a0), AOne (toDescE a1)]
 toDescE (ETLam tm a0 a1) = DCon (SETLam tm) [AOne (toDescK a0), AUnder (AOne (toDescE a1))]
 toDescE (ETApp a0 a1) = DCon SETApp [AOne (toDescE a0), AOne (toDescTy a1)]
@@ -1417,6 +1423,7 @@ fromDescE (DCon SESizeFin [AOne a0]) = ESizeFin (fromDescE a0)
 fromDescE (DCon SESizeInfty []) = ESizeInfty
 fromDescE (DCon (SELam tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = ELam tm (fromDescTy a0) (fromDescTy a1) (fromDescE a2)
 fromDescE (DCon (SELamR tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = ELamR tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescE a3)
+fromDescE (DCon (SEIntAdd w) [AOne a, AOne b]) = EIntAdd w (fromDescE a) (fromDescE b)
 fromDescE (DCon SEApp [AOne a0, AOne a1]) = EApp (fromDescE a0) (fromDescE a1)
 fromDescE (DCon (SETLam tm) [AOne a0, AUnder (AOne a1)]) = ETLam tm (fromDescK a0) (fromDescE a1)
 fromDescE (DCon SETApp [AOne a0, AOne a1]) = ETApp (fromDescE a0) (fromDescTy a1)
@@ -1763,6 +1770,7 @@ fromToE (ESizeFin a0) = case fromToE a0 of Refl -> Refl
 fromToE ESizeInfty = Refl
 fromToE (ELam _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToE a2 of Refl -> Refl
 fromToE (ELamR _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToE a3 of Refl -> Refl
+fromToE (EIntAdd _ a b) = case fromToE a of Refl -> case fromToE b of Refl -> Refl
 fromToE (EApp a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
 fromToE (ETLam _ a0 a1) = case fromToK a0 of Refl -> case fromToE a1 of Refl -> Refl
 fromToE (ETApp a0 a1) = case fromToE a0 of Refl -> case fromToTy a1 of Refl -> Refl

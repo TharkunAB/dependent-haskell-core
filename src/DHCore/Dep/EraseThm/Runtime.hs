@@ -4,6 +4,9 @@
 
 -- | Runtime terms and their de Bruijn operations.
 module DHCore.Dep.EraseThm.Runtime (
+    RIntSource (..),
+    intOfR (..),
+    intSourceR,
     RTerm (..),
     shiftRTerm (..),
     shiftRTerms (..),
@@ -12,10 +15,13 @@ module DHCore.Dep.EraseThm.Runtime (
     substRTerms (..),
 ) where
 
-import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.Prim (PrimLit (..), Signed)
+import DHCore.Dep.Prim.IntAdd (IntWidth)
 import DHCore.Dep.Syntax (SlotTag)
 import DHCore.Type (shiftVar (..), thick (..))
+import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | Runtime terms of the type-erased calculus (no types, coercions, or casts).
@@ -32,15 +38,52 @@ data RTerm
     | RCaseR RTerm (List RTerm)
     | RLet RTerm RTerm
     | RFix RTerm
+    | RIntAdd IntWidth RTerm RTerm
     | RCaseLit RTerm (List PrimLit) (List RTerm) RTerm
     | RLit PrimLit
     | RAbsurd
     deriving (Eq, Show)
 
+-- | Read an Int literal without evaluating its term.
+intOfR :: RTerm -> Maybe Signed
+intOfR (RLit (LInt n)) = Just n
+intOfR _ = Nothing
+
+-- | Decide whether an operand has already reached its Int literal.
+type RIntSource :: RTerm -> Type
+data RIntSource u where
+    RSourceInt :: RIntSource (RLit (LInt n))
+    RSourceOther :: intOfR u :~: Nothing -> RIntSource u
+
+-- | Inspect the operand head before developing its subterms.
+intSourceR :: foreach (u :: RTerm) -> RIntSource u
+intSourceR (RLit (LInt _)) = RSourceInt
+intSourceR (RVar _) = RSourceOther Refl
+intSourceR (RLit (LChar _)) = RSourceOther Refl
+intSourceR (RLit (LWord _)) = RSourceOther Refl
+intSourceR (RLit (LFloat _)) = RSourceOther Refl
+intSourceR (RLit (LDouble _)) = RSourceOther Refl
+intSourceR (RLit (LBigNat _)) = RSourceOther Refl
+intSourceR (RLam _) = RSourceOther Refl
+intSourceR (RApp _ _) = RSourceOther Refl
+intSourceR (RBox _) = RSourceOther Refl
+intSourceR (RUnbox _) = RSourceOther Refl
+intSourceR (RCoLam _) = RSourceOther Refl
+intSourceR (RCoApp _) = RSourceOther Refl
+intSourceR (RCon _ _ _ _) = RSourceOther Refl
+intSourceR (RCase _ _) = RSourceOther Refl
+intSourceR (RCaseR _ _) = RSourceOther Refl
+intSourceR (RLet _ _) = RSourceOther Refl
+intSourceR (RFix _) = RSourceOther Refl
+intSourceR (RCaseLit _ _ _ _) = RSourceOther Refl
+intSourceR (RIntAdd _ _ _) = RSourceOther Refl
+intSourceR RAbsurd = RSourceOther Refl
+
 -- | Shift free runtime variables at or above cutoff @c@ by one.
 shiftRTerm :: Nat -> RTerm -> RTerm
 shiftRTerm c (RVar x) = RVar (shiftVar c x)
 shiftRTerm c (RLam b) = RLam (shiftRTerm (Succ c) b)
+shiftRTerm c (RIntAdd w f e) = RIntAdd w (shiftRTerm c f) (shiftRTerm c e)
 shiftRTerm c (RApp f e) = RApp (shiftRTerm c f) (shiftRTerm c e)
 shiftRTerm c (RBox b) = RBox (shiftRTerm (Succ c) b)
 shiftRTerm c (RUnbox e) = RUnbox (shiftRTerm c e)
@@ -69,6 +112,7 @@ substRVar _ (Just y) = RVar y
 substRTerm :: Nat -> RTerm -> RTerm -> RTerm
 substRTerm c s (RVar x) = substRVar s (thick c x)
 substRTerm c s (RLam b) = RLam (substRTerm (Succ c) (shiftRTerm Zero s) b)
+substRTerm c s (RIntAdd w f e) = RIntAdd w (substRTerm c s f) (substRTerm c s e)
 substRTerm c s (RApp f e) = RApp (substRTerm c s f) (substRTerm c s e)
 substRTerm c s (RBox b) = RBox (substRTerm (Succ c) (shiftRTerm Zero s) b)
 substRTerm c s (RUnbox e) = RUnbox (substRTerm c s e)

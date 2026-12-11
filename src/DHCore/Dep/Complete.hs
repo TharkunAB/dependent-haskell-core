@@ -1258,6 +1258,14 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ELamR _ _ _ _ b) sl ja (RELamR rb) = ca
     Refl ->
         let ja' = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja)
          in joinNomLam (joinRoleSubstParamsEU sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs1) (UVar Zero : shiftUs Zero bs2) b sl ja' rb)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EIntAdd _ f a) sl ja (REIntAdd rf ra) =
+    joinNomIntAdd
+        (substParamsU bs1 (eraseE f))
+        (substParamsU bs2 (eraseE f))
+        (substParamsU bs1 (eraseE a))
+        (substParamsU bs2 (eraseE a))
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 f sl ja rf)
+        (joinRoleSubstParamsEU sig rt rs bs1 bs2 a sl ja ra)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EApp f a) sl ja (REApp rf ra) =
     joinNomApp
         (substParamsU bs1 (eraseE f))

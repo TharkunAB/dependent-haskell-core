@@ -674,6 +674,7 @@ localAssumptions ty mBody past
             EForce j ev x -> goExpr d x (goSizeOrdEv d ev (goTy d j st))
             ECoerceSize x ev -> goSizeSubEv d ev (goExpr d x st)
             ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
+            EIntAdd _ a b -> goExpr d b (goExpr d a st)
             ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
             ECase q x r alts -> goList goExpr d alts (goTy d r (goExpr d x (goTy d q st)))
             ECaseMatch x r m u -> goExpr d u (goExpr d m (goTy d r (goExpr d x st)))

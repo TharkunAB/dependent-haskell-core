@@ -212,6 +212,7 @@ substReflect _ _ _ (EDelay _ _ _ _) = Refl
 substReflect _ _ _ (EForce _ _ _) = Refl
 substReflect _ _ _ (ECoerceSize _ _) = Refl
 substReflect _ _ _ (ECaseMatch _ _ _ _) = Refl
+substReflect _ _ _ (EIntAdd _ _ _) = Refl
 substReflect _ _ _ (ECaseLit _ _ _ _ _) = Refl
 substReflect _ _ _ (ECase _ _ _ _) = Refl
 substReflect _ _ _ (ECaseR _ _ _ _ _ _) = Refl

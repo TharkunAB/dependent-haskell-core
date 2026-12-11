@@ -4928,6 +4928,7 @@ recognizeCore af sig rt tbl ok modes g e ty dh = case e of
     EPrivateField _ _ _ -> Nothing
     EObservedCase _ _ _ _ _ -> Nothing
     EObservedField _ _ _ -> Nothing
+    EIntAdd _ _ _ -> Nothing
     ECaseLit _ _ _ _ _ -> Nothing
     ELit _ -> Nothing
     ETy _ -> Nothing

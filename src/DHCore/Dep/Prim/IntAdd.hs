@@ -4,15 +4,23 @@
 -- | Signed machine addition on the kernel's binary literal representation.
 module DHCore.Dep.Prim.IntAdd (
     IntWidth (..),
+    eqIntWidth,
     addMachineInt (..),
 ) where
 
 import DHCore.Dep.Prim (Binary (..), Signed (..))
 import Data.Nat.Dependent (Nat (..), plus)
+import Data.Type.Equality ((:~:) (Refl))
 
 -- | The signed Int# widths supported by the native compiler.
 data IntWidth = Int32Bits | Int64Bits
     deriving (Eq, Show)
+
+-- | Decide equality of target widths.
+eqIntWidth :: foreach (a :: IntWidth) (b :: IntWidth) -> Maybe (a :~: b)
+eqIntWidth Int32Bits Int32Bits = Just Refl
+eqIntWidth Int64Bits Int64Bits = Just Refl
+eqIntWidth _ _ = Nothing
 
 {- Note [Signed machine addition]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

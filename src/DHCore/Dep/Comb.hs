@@ -914,6 +914,7 @@ rtermToLamNoProbes sig (RCaseR e alts) =
         (NPLLam NPLVar)
 rtermToLamNoProbes sig (RLet e b) = NPLApp (NPLLam (rtermToLamNoProbes sig b)) (rtermToLamNoProbes sig e)
 rtermToLamNoProbes sig (RFix b) = NPLApp NPLY (NPLLam (rtermToLamNoProbes sig b))
+rtermToLamNoProbes _ (RIntAdd _ _ _) = NPLLam NPLVar
 rtermToLamNoProbes _ (RCaseLit _ _ _ _) = NPLLam NPLVar
 rtermToLamNoProbes _ (RLit _) = NPLLam NPLVar
 rtermToLamNoProbes _ RAbsurd = NPLLam NPLVar
@@ -1328,6 +1329,7 @@ decidePureRTerm (RFix e) = case decidePureRTerm e of
     Nothing -> Nothing
 decidePureRTerm RAbsurd = Just PRTAbsurd
 decidePureRTerm (RLit _) = Nothing
+decidePureRTerm (RIntAdd _ _ _) = Nothing
 decidePureRTerm (RCaseLit _ _ _ _) = Nothing
 
 decidePureRTerms :: foreach (es :: List RTerm) -> Maybe (PureRTerms es)

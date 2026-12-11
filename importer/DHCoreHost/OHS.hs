@@ -36,6 +36,7 @@ module DHCoreHost.OHS (
     OhsGlobalImport (..),
     OhsBinding (..),
     OhsModule (..),
+    validateOhsTarget,
     OhsStats (..),
     zeroFingerprint,
     computeDeclAbiHashes,
@@ -58,6 +59,7 @@ import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
     Expr (..),
+    IntWidth (..),
     KCo (..),
     Kind (..),
     MatchFlag (..),
@@ -177,6 +179,8 @@ Version history:
   ('NSubCovReserved', 'NSubContraReserved', 'NECloseCoReserved') for Merge #25b
   (@sizeSubCov#@, @sizeSubContra#@, @closeCo#@).
 - v11: added 'NCoFunExt' for the opaque function equality syntax.
+- v12: added a target-width byte in the header and 'NEIntAdd'. The byte is
+  zero for portable artifacts, or 32 or 64 for native machine integers.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -230,7 +234,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 11
+ohsVersion = 12
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -347,6 +351,7 @@ data OhsBinding = OhsBinding
 -- | One serialized @.ohs@ module artifact.
 data OhsModule = OhsModule
     { ohsFileVersion :: !Word32
+    , ohsTargetWidth :: !(Maybe IntWidth)
     , ohsModuleName :: !ModuleName
     , ohsOptLevel :: !Word8
     , ohsSafeMode :: !String
@@ -361,6 +366,7 @@ data OhsModule = OhsModule
 -- | Summary statistics extracted from a serialized @.ohs@ payload.
 data OhsStats = OhsStats
     { stVersion :: !Word32
+    , stTargetWidth :: !(Maybe IntWidth)
     , stModuleName :: !ModuleName
     , stOptLevel :: !Word8
     , stSafeMode :: !String
@@ -402,6 +408,22 @@ encodeNat = fromIntegral . natToInt
 -- ---------------------------------------------------------------------------
 -- Flat serializable mirrors for small enums, literals, and declarations
 -- ---------------------------------------------------------------------------
+
+-- | Width of the arithmetic on a flat addition node.
+data FIntWidth = FInt32Bits | FInt64Bits
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary FIntWidth
+
+-- | Encode a kernel width in the DAG.
+toFIntWidth :: IntWidth -> FIntWidth
+toFIntWidth Int32Bits = FInt32Bits
+toFIntWidth Int64Bits = FInt64Bits
+
+-- | Recover a kernel width from the DAG.
+fromFIntWidth :: FIntWidth -> IntWidth
+fromFIntWidth FInt32Bits = Int32Bits
+fromFIntWidth FInt64Bits = Int64Bits
 
 data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray
     deriving (Eq, Ord, Generic)
@@ -808,6 +830,7 @@ data FlatNode
     | NECase !NodeId !NodeId !NodeId ![NodeId]
     | NECaseMatch !NodeId !NodeId !NodeId !NodeId
     | NECaseR !NodeId !NodeId !NodeId !NodeId !NodeId ![NodeId]
+    | NEIntAdd !FIntWidth !NodeId !NodeId
     | NECaseLit !NodeId !NodeId ![FPrimLit] ![NodeId] !NodeId
     | NELet !NodeId !NodeId !NodeId !NodeId
     | NEFix !NodeId !NodeId
@@ -1731,6 +1754,10 @@ internExpr expr = case expr of
         r' <- internTy r
         alts' <- mapM internExpr alts
         internNode (NECaseR q' i' s' c' r' alts')
+    EIntAdd w a b -> do
+        a' <- internExpr a
+        b' <- internExpr b
+        internNode (NEIntAdd (toFIntWidth w) a' b')
     ECaseLit s r keys arms def -> do
         s' <- internExpr s
         r' <- internTy r
@@ -2118,6 +2145,7 @@ decodeTableFast total flatNodes = do
             NECase q s r alts -> (\q' s' r' alts' -> DE (ECase q' s' r' alts')) <$> getT q <*> getE s <*> getT r <*> mapM getE alts
             NECaseMatch s r m u -> (\s' r' m' u' -> DE (ECaseMatch s' r' m' u')) <$> getE s <*> getT r <*> getE m <*> getE u
             NECaseR q i s c r alts -> (\q' i' s' c' r' alts' -> DE (ECaseR q' i' s' c' r' alts')) <$> getT q <*> getT i <*> getE s <*> getC c <*> getT r <*> mapM getE alts
+            NEIntAdd w a b -> (\a' b' -> DE (EIntAdd (fromFIntWidth w) a' b')) <$> getE a <*> getE b
             NECaseLit s r keys arms def ->
                 (\s' r' arms' def' -> DE (ECaseLit s' r' (map fromFPrimLit keys) arms' def'))
                     <$> getE s
@@ -2137,6 +2165,7 @@ decodeTableFast total flatNodes = do
 
 data RawOhs = RawOhs
     { rawVersion :: !Word32
+    , rawTargetWidth :: !(Maybe IntWidth)
     , rawModuleName :: !ModuleName
     , rawOptLevel :: !Word8
     , rawSafeMode :: !String
@@ -2152,6 +2181,10 @@ putRawOhs :: RawOhs -> Put
 putRawOhs r = do
     putByteString ohsMagic
     putWord32be (rawVersion r)
+    putWord8 $ case rawTargetWidth r of
+        Nothing -> 0
+        Just Int32Bits -> 32
+        Just Int64Bits -> 64
     put (rawModuleName r)
     putWord8 (rawOptLevel r)
     put (rawSafeMode r)
@@ -2180,6 +2213,12 @@ getRawOhs = do
                             ++ "): re-export the module with the current dhcore-export"
                         )
                 else do
+                    widthTag <- getWord8
+                    width <- case widthTag of
+                        0 -> pure Nothing
+                        32 -> pure (Just Int32Bits)
+                        64 -> pure (Just Int64Bits)
+                        _ -> fail ("invalid .ohs target-width byte: " ++ show widthTag)
                     modName <- get
                     optLvl <- getWord8
                     safeMode <- get
@@ -2193,6 +2232,7 @@ getRawOhs = do
                     pure
                         RawOhs
                             { rawVersion = ver
+                            , rawTargetWidth = width
                             , rawModuleName = modName
                             , rawOptLevel = optLvl
                             , rawSafeMode = safeMode
@@ -2499,7 +2539,11 @@ stampOhsAbiHashes m = do
 
 -- | Serialize a module into a hash-consed binary @.ohs@ byte string.
 encodeOhs :: OhsModule -> LBS.ByteString
-encodeOhs m =
+encodeOhs = runPut . putRawOhs . flattenOhs
+
+-- | Intern the syntax once for wire encoding or target validation.
+flattenOhs :: OhsModule -> RawOhs
+flattenOhs m =
     let ((fDecls, fBinds), st) =
             runIM
                 ( do
@@ -2511,6 +2555,7 @@ encodeOhs m =
         raw =
             RawOhs
                 { rawVersion = ohsVersion
+                , rawTargetWidth = ohsTargetWidth m
                 , rawModuleName = ohsModuleName m
                 , rawOptLevel = ohsOptLevel m
                 , rawSafeMode = ohsSafeMode m
@@ -2521,7 +2566,42 @@ encodeOhs m =
                 , rawDecls = fDecls
                 , rawBindings = fBinds
                 }
-     in runPut (putRawOhs raw)
+     in raw
+
+-- | Validate an in-memory module whose nodes can bypass the wire decoder.
+validateOhsTarget :: OhsModule -> Either String ()
+validateOhsTarget m
+    | ohsFileVersion m /= ohsVersion = Left "unsupported .ohs version; re-export this module"
+    | otherwise = let raw = flattenOhs m in validateTargetNodes (rawTargetWidth raw) (rawNodes raw)
+
+-- | Enforce exact addition width and the literal range in this artifact.
+-- A portable artifact uses the range common to both native widths.
+validateTargetNodes :: Maybe IntWidth -> [FlatNode] -> Either String ()
+validateTargetNodes width = mapM_ check
+  where
+    bits = case width of
+        Just Int64Bits -> 64
+        _ -> 32
+    intBound = 2 ^ (bits - 1 :: Int) - 1
+    wordBound = 2 ^ bits - 1
+    check (NEIntAdd w _ _)
+        | Just (fromFIntWidth w) /= width = Left "IntAdd width disagrees with .ohs target"
+    check (NELit lit) = checkLit lit
+    check (NECaseLit _ _ keys _ _) = mapM_ checkLit keys
+    check _ = Right ()
+    checkLit (FLInt (FNonnegative n)) = inRange "Int#" intBound n
+    checkLit (FLInt (FNegative n)) = inRange "Int#" intBound n
+    checkLit (FLWord n) = inRange "Word#" wordBound n
+    checkLit _ = Right ()
+    inRange label bound n
+        | fitsBijective bound n = Right ()
+        | otherwise = Left (label ++ " literal outside .ohs target range")
+
+-- | Bound a bijective-binary magnitude without expanding it.
+fitsBijective :: Integer -> FBinary -> Bool
+fitsBijective _ FBZero = True
+fitsBijective maxValue (FB1 n) = maxValue >= 1 && fitsBijective ((maxValue - 1) `div` 2) n
+fitsBijective maxValue (FB2 n) = maxValue >= 2 && fitsBijective ((maxValue - 2) `div` 2) n
 
 -- | Inspect header and table statistics without rebuilding all syntax trees.
 inspectOhsBytes :: LBS.ByteString -> Either String OhsStats
@@ -2529,15 +2609,17 @@ inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
     Left (_, _, err) -> Left err
     Right (rest, _, raw)
         | not (LBS.null rest) -> Left "trailing bytes after .ohs payload"
-        | otherwise ->
+        | otherwise -> do
+            validateTargetNodes (rawTargetWidth raw) (rawNodes raw)
             let bs = rawBindings raw
                 ds = rawDecls raw
                 count st = length (filter ((== st) . fbStatus) bs)
                 nDeclImps = length [() | FDeclImport{} <- ds]
                 nDeclDefs = length [() | FDeclDef{} <- ds]
-             in Right
+            Right
                     OhsStats
                         { stVersion = rawVersion raw
+                        , stTargetWidth = rawTargetWidth raw
                         , stModuleName = rawModuleName raw
                         , stOptLevel = rawOptLevel raw
                         , stSafeMode = rawSafeMode raw
@@ -2561,6 +2643,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
     Right (rest, _, raw)
         | not (LBS.null rest) -> Left "trailing bytes after .ohs payload"
         | otherwise -> do
+            validateTargetNodes (rawTargetWidth raw) (rawNodes raw)
             let nNodes = length (rawNodes raw)
             arr <- decodeTableFast nNodes (rawNodes raw)
             let lookupNode w =
@@ -2616,6 +2699,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
             Right
                 OhsModule
                     { ohsFileVersion = rawVersion raw
+                    , ohsTargetWidth = rawTargetWidth raw
                     , ohsModuleName = rawModuleName raw
                     , ohsOptLevel = rawOptLevel raw
                     , ohsSafeMode = rawSafeMode raw

@@ -2682,6 +2682,7 @@ skelUSpineBounded _ _ _ _ (UBind _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UNom _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UCase _ _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UCaseLit _ _ _ _) _ _ _ = DBSKMatch
+skelUSpineBounded _ _ _ _ (UIntAdd _ _ _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UCaseR _ _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UFam _ _) _ _ _ = DBSKMatch
 skelUSpineBounded _ _ _ _ (UFix _) _ _ _ = DBSKMatch
@@ -2707,6 +2708,7 @@ skelUWithBounded _ _ _ _ (UBind _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UNom _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UCase _ _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UCaseLit _ _ _ _) _ = DBSKMatch
+skelUWithBounded _ _ _ _ (UIntAdd _ _ _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UCaseR _ _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UFam _ _) _ = DBSKMatch
 skelUWithBounded _ _ _ _ (UFix _) _ = DBSKMatch
@@ -2770,6 +2772,7 @@ skelUNode1Bounded sig rt fuel env [_, _, _, a, b] dEnv = case b of
     UNom _ -> DBSKMatch
     UCase _ _ -> DBSKMatch
     UCaseLit _ _ _ _ -> DBSKMatch
+    UIntAdd _ _ _ -> DBSKMatch
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch
@@ -2808,6 +2811,7 @@ skelUNode2Bounded sig rt fuel env [_, k, b] dEnv = case k of
                 UNom _ -> DBSKMatch
                 UCase _ _ -> DBSKMatch
                 UCaseLit _ _ _ _ -> DBSKMatch
+                UIntAdd _ _ _ -> DBSKMatch
                 UCaseR _ _ -> DBSKMatch
                 UFam _ _ -> DBSKMatch
                 UFix _ -> DBSKMatch
@@ -2826,6 +2830,7 @@ skelUNode2Bounded sig rt fuel env [_, k, b] dEnv = case k of
     UNom _ -> DBSKMatch
     UCase _ _ -> DBSKMatch
     UCaseLit _ _ _ _ -> DBSKMatch
+    UIntAdd _ _ _ -> DBSKMatch
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch
@@ -2854,6 +2859,7 @@ skelUNode4Bounded sig rt fuel env [_, _, b] dEnv = case b of
     UNom _ -> DBSKMatch
     UCase _ _ -> DBSKMatch
     UCaseLit _ _ _ _ -> DBSKMatch
+    UIntAdd _ _ _ -> DBSKMatch
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch
@@ -2882,6 +2888,7 @@ skelUNode11Bounded sig rt fuel env [_, _, b] dEnv = case b of
     UNom _ -> DBSKMatch
     UCase _ _ -> DBSKMatch
     UCaseLit _ _ _ _ -> DBSKMatch
+    UIntAdd _ _ _ -> DBSKMatch
     UCaseR _ _ -> DBSKMatch
     UFam _ _ -> DBSKMatch
     UFix _ -> DBSKMatch

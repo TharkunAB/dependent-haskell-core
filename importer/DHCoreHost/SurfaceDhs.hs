@@ -441,6 +441,7 @@ inferExprTy env sc = \case
     ECase _ _ resTy _ -> Just resTy
     ECaseR _ _ _ _ resTy _ -> Just resTy
     ECaseMatch _ resTy _ _ -> Just resTy
+    EIntAdd _ _ _ -> Just (TPrim PInt)
     ECaseLit _ resTy _ _ _ -> Just resTy
     EUnpack _ _ _ resTy _ -> Just resTy
     EUnpackCase _ _ resTy _ -> Just resTy
@@ -1722,6 +1723,7 @@ renderExpr env sc = \case
         sM <- renderExpr env sc mArm
         sU <- renderExpr env sc uArm
         Right ("caseMatch " ++ sScrut ++ " returning " ++ sRes ++ " of { Matchable -> " ++ sM ++ "; Unmatchable -> " ++ sU ++ " }")
+    EIntAdd{} -> Left "target-width IntAdd has no .dhs surface syntax"
     ECaseLit scrut resTy lits alts defAlt -> do
         if length lits /= length alts
             then Left "mismatched ECaseLit keys and branches"

@@ -57,6 +57,7 @@ import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
+import DHCore.Dep.Prim (Signed)
 import DHCore.Dep.ScopedSelector.OpenReflect (OpenStrippedLit (..), stripLitCastsOpen)
 import DHCore.Dep.Sig (Is (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step
@@ -125,6 +126,8 @@ data FieldReady (ord :: List SlotTag) (fp :: FieldPath) where
 -- | First-order representation of all 17 source evaluation contexts from 'Occurrence.Edge'.
 data Context
     = Hole
+    | CtxIntAddLeft IntWidth Context Expr
+    | CtxIntAddRight IntWidth Expr Context
     | Fun Context Expr
     | CtxTApp Context Ty
     | CtxCoApp Context Co
@@ -151,6 +154,8 @@ data Context
 -- | Plug an expression into the unique active focus of a 'Context'.
 fill :: Context -> Expr -> Expr
 fill Hole e = e
+fill (CtxIntAddLeft w q b) e = EIntAdd w (fill q e) b
+fill (CtxIntAddRight w a q) e = EIntAdd w a (fill q e)
 fill (Fun q arg) e = EApp (fill q e) arg
 fill (CtxTApp q t) e = ETApp (fill q e) t
 fill (CtxCoApp q co) e = ECoApp (fill q e) co
@@ -177,6 +182,8 @@ fill (ConField d j ts ord xs ks fp q) e = ECon d j ts ord xs ks (fillField fp (f
 -- | Proof that every 'ConField' node inside a 'Context' satisfies 'FieldReady'.
 data CtxReady (q :: Context) where
     CRHole :: CtxReady Hole
+    CRIntAddLeft :: CtxReady q -> CtxReady (CtxIntAddLeft w q b)
+    CRIntAddRight :: Is (n :: Signed) -> eraseTerm a :~: RLit (LInt n) -> CtxReady q -> CtxReady (CtxIntAddRight w a q)
     CRFun :: CtxReady q -> CtxReady (Fun q arg)
     CRTApp :: CtxReady q -> CtxReady (CtxTApp q t)
     CRCoApp :: CtxReady q -> CtxReady (CtxCoApp q co)
@@ -216,6 +223,10 @@ runtimeFieldAt p (FAfterErased fp) h = runtimeFieldAt p fp h
 -- | Runtime term with @h@ at the active focus and every inactive sibling at @p@.
 runtimeAt :: Expr -> Context -> RTerm -> RTerm
 runtimeAt _ Hole h = h
+runtimeAt p (CtxIntAddLeft w q b) h =
+    RIntAdd w (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm b)))
+runtimeAt p (CtxIntAddRight w a q) h =
+    RIntAdd w (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm a))) (runtimeAt p q h)
 runtimeAt p (Fun q arg) h = RApp (runtimeAt p q h) (substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm arg)))
 runtimeAt p (CtxTApp q _) h = RUnbox (runtimeAt p q h)
 runtimeAt p (CtxCoApp q _) h = RCoApp (runtimeAt p q h)
@@ -269,6 +280,8 @@ runtimeStep ::
     RStep x y ->
     RStep (runtimeAt p q x) (runtimeAt p q y)
 runtimeStep _ Hole CRHole st = st
+runtimeStep p (CtxIntAddLeft _ q _) (CRIntAddLeft rq) st = RSIntAddLeft (runtimeStep p q rq st)
+runtimeStep p (CtxIntAddRight _ _ q) (CRIntAddRight _ Refl rq) st = RSIntAddRight (runtimeStep p q rq st)
 runtimeStep p (Fun q _) (CRFun rq) st = RSAppL (runtimeStep p q rq st)
 runtimeStep p (CtxTApp q _) (CRTApp rq) st = RSUnboxCong (runtimeStep p q rq st)
 runtimeStep p (CtxCoApp q _) (CRCoApp rq) st = RSCoAppCong (runtimeStep p q rq st)
@@ -308,6 +321,8 @@ initialRuntime ::
     foreach (p :: Expr) (q :: Context) ->
     CloseSibling p (eraseTerm (fill q (EVar Zero))) :~: runtimeAt p q (eraseTerm p)
 initialRuntime _ Hole = Refl
+initialRuntime p (CtxIntAddLeft _ q _) = case initialRuntime p q of Refl -> Refl
+initialRuntime p (CtxIntAddRight _ _ q) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (Fun q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxTApp q _) = case initialRuntime p q of Refl -> Refl
 initialRuntime p (CtxCoApp q _) = case initialRuntime p q of Refl -> Refl
@@ -349,6 +364,8 @@ openFieldPath w s (FAfterErased fp) = FAfterErased (openFieldPath w s fp)
 -- | Open all inactive annotations and siblings in a 'Context', keeping the unique focus open.
 openContext :: Ty -> Expr -> Context -> Context
 openContext _ _ Hole = Hole
+openContext w s (CtxIntAddLeft n q b) = CtxIntAddLeft n (openContext w s q) (openPackBody w s b)
+openContext w s (CtxIntAddRight n a q) = CtxIntAddRight n (openPackBody w s a) (openContext w s q)
 openContext w s (Fun q a) = Fun (openContext w s q) (openPackBody w s a)
 openContext w s (CtxTApp q t) = CtxTApp (openContext w s q) (substTy Zero (termRepl s) (substTy (Succ Zero) (shiftRepl Zero (typeRepl w)) t))
 openContext w s (CtxCoApp q co) = CtxCoApp (openContext w s q) (substCo Zero (termRepl s) (substCo (Succ Zero) (shiftRepl Zero (typeRepl w)) co))
@@ -471,6 +488,8 @@ openFocus ::
     foreach (w :: Ty) (s :: Expr) (q :: Context) ->
     openPackBody w s (fill q (EVar Zero)) :~: fill (openContext w s q) s
 openFocus _ _ Hole = Refl
+openFocus w s (CtxIntAddLeft _ q _) = case openFocus w s q of Refl -> Refl
+openFocus w s (CtxIntAddRight _ _ q) = case openFocus w s q of Refl -> Refl
 openFocus w s (Fun q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxTApp q _) = case openFocus w s q of Refl -> Refl
 openFocus w s (CtxCoApp q _) = case openFocus w s q of Refl -> Refl
@@ -584,6 +603,13 @@ openCtxReady ::
     HasType sig [ETerm a, EType k] (fill q (EVar Zero)) b ->
     CtxReady (openContext w s q)
 openCtxReady _ _ _ Hole CRHole _ = CRHole
+openCtxReady sig w s (CtxIntAddLeft _ q _) (CRIntAddLeft rq) (TyIntAdd da _) =
+    CRIntAddLeft (openCtxReady sig w s q rq da)
+openCtxReady sig w s (CtxIntAddRight _ a q) (CRIntAddRight n eq rq) (TyIntAdd da db) =
+    case rStepUnique RSLet (eraseOpenPack w s a da) of
+        eqOpen -> case eq of
+            Refl -> case eqOpen of
+                Refl -> CRIntAddRight n Refl (openCtxReady sig w s q rq db)
 openCtxReady sig w s (Fun q _) (CRFun rq) (TyApp df _) = CRFun (openCtxReady sig w s q rq df)
 openCtxReady sig w s (Fun q _) (CRFun rq) (TyAppR df _) = CRFun (openCtxReady sig w s q rq df)
 openCtxReady sig w s (CtxTApp q _) (CRTApp rq) (TyTApp df _) = CRTApp (openCtxReady sig w s q rq df)
@@ -702,6 +728,8 @@ eraseFieldCtx (FAfterErased fp) h = eraseFieldCtx fp h
 -- | Runtime erasure of a 'Context' parameterized by its active focus.
 eraseCtx :: Context -> RTerm -> RTerm
 eraseCtx Hole h = h
+eraseCtx (CtxIntAddLeft w q b) h = RIntAdd w (eraseCtx q h) (eraseTerm b)
+eraseCtx (CtxIntAddRight w a q) h = RIntAdd w (eraseTerm a) (eraseCtx q h)
 eraseCtx (Fun q arg) h = RApp (eraseCtx q h) (eraseTerm arg)
 eraseCtx (CtxTApp q _) h = RUnbox (eraseCtx q h)
 eraseCtx (CtxCoApp q _) h = RCoApp (eraseCtx q h)
@@ -738,6 +766,8 @@ eraseFillField (FAfterErased fp) e = eraseFillField fp e
 -- | 'eraseTerm' distributes over 'fill'.
 eraseFill :: foreach (q :: Context) (e :: Expr) -> eraseTerm (fill q e) :~: eraseCtx q (eraseTerm e)
 eraseFill Hole _ = Refl
+eraseFill (CtxIntAddLeft _ q _) e = case eraseFill q e of Refl -> Refl
+eraseFill (CtxIntAddRight _ _ q) e = case eraseFill q e of Refl -> Refl
 eraseFill (Fun q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxTApp q _) e = case eraseFill q e of Refl -> Refl
 eraseFill (CtxCoApp q _) e = case eraseFill q e of Refl -> Refl
@@ -781,6 +811,8 @@ sameSiblings ::
     runtimeAt p q r0 :~: eraseCtx (openContext w s q) r0 ->
     runtimeAt p q h :~: eraseCtx (openContext w s q) h
 sameSiblings _ _ _ Hole _ _ _ = Refl
+sameSiblings p w s (CtxIntAddLeft _ q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
+sameSiblings p w s (CtxIntAddRight _ _ q) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (Fun q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxTApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
 sameSiblings p w s (CtxCoApp q _) r0 h eq = case eq of Refl -> case sameSiblings p w s q r0 h Refl of Refl -> Refl
@@ -1316,6 +1348,8 @@ sizeSubFuel (SubTrans s1 s2) = Succ (Succ (plus (sizeSubFuel s1) (sizeSubFuel s2
 -- | Fuel bound for lifting a single focus step through any 'Context'.
 ctxFuel :: Context -> Nat
 ctxFuel Hole = Zero
+ctxFuel (CtxIntAddLeft _ q _) = Succ (ctxFuel q)
+ctxFuel (CtxIntAddRight _ _ q) = Succ (ctxFuel q)
 ctxFuel (Fun q _) = Succ (ctxFuel q)
 ctxFuel (CtxTApp q _) = Succ (ctxFuel q)
 ctxFuel (CtxCoApp q _) = Succ (ctxFuel q)
@@ -1372,6 +1406,8 @@ ctxCastView (CastR q0 r) = CtxRepCast q0 r
 ctxCastView (SubMult q0 sc) = CtxSubMult q0 sc
 ctxCastView (CoerceSize q0 sc) = CtxCoerceSize q0 sc
 ctxCastView Hole = CtxNotCast Refl
+ctxCastView (CtxIntAddLeft _ _ _) = CtxNotCast Refl
+ctxCastView (CtxIntAddRight _ _ _) = CtxNotCast Refl
 ctxCastView (Fun _ _) = CtxNotCast Refl
 ctxCastView (CtxTApp _ _) = CtxNotCast Refl
 ctxCastView (CtxCoApp _ _) = CtxNotCast Refl
@@ -1394,6 +1430,8 @@ ctxCastView (ConField _ _ _ _ _ _ _ _) = CtxNotCast Refl
 -- | First-order congruence wrapper for the non-cast non-modifying evaluation frames.
 data Wrap
     = WFun Expr
+    | WIntAddLeft IntWidth Expr
+    | WIntAddRight IntWidth Signed
     | WTApp Ty
     | WCoApp Co
     | WCoAppR RCo
@@ -1411,6 +1449,8 @@ data Wrap
     | WCase Ty Ty (List Expr)
 
 applyWrap :: Wrap -> Expr -> Expr
+applyWrap (WIntAddLeft w b) e = EIntAdd w e b
+applyWrap (WIntAddRight w n) e = EIntAdd w (ELit (LInt n)) e
 applyWrap (WFun arg) x = EApp x arg
 applyWrap (WTApp t) x = ETApp x t
 applyWrap (WCoApp co) x = ECoApp x co
@@ -1441,6 +1481,8 @@ data WrappedStep sig g w a b where
     WrappedStep :: isCast (applyWrap w a) :~: False -> Step sig g (applyWrap w a) (applyWrap w b) -> WrappedStep sig g w a b
 
 liftWrapStep :: foreach (w :: Wrap) -> Step sig g a b -> WrappedStep sig g w a b
+liftWrapStep (WIntAddLeft _ _) st = WrappedStep Refl (SIntAddLeft (FieldReduces st))
+liftWrapStep (WIntAddRight _ _) st = WrappedStep Refl (SIntAddRight (FieldReduces st))
 liftWrapStep (WFun _) st = WrappedStep Refl (SAppL st)
 liftWrapStep (WTApp _) st = WrappedStep Refl (STAppL st)
 liftWrapStep (WCoApp _) st = WrappedStep Refl (SCoAppL st)
@@ -1458,6 +1500,13 @@ liftWrapStep (WMatch _ _ _) st = WrappedStep Refl (SCaseMatchScrut st)
 liftWrapStep (WCaseLit _ _ _ _) st = WrappedStep Refl (SCaseLitScrut st)
 liftWrapStep (WCase _ _ _) st = WrappedStep Refl (SCaseScrut st)
 
+-- | Expose the first literal before stepping the second addend.
+liftIntAddPrefix ::
+    Star (PrimFieldReduction sig g) a a' ->
+    NonCastSteps sig g (EIntAdd w a b) (EIntAdd w a' b)
+liftIntAddPrefix StarRefl = NCSRefl
+liftIntAddPrefix (StarStep s rest) = NCSStep Refl (SIntAddLeft s) (liftIntAddPrefix rest)
+
 -- | Lift a single non-cast focus step through a non-cast 'Context', preserving the non-cast invariant.
 liftNonCastSingle ::
     foreach (sig :: Sig) (g :: List Entry) (fuel :: Nat) (q :: Context) (e :: Expr) (e' :: Expr) ->
@@ -1471,6 +1520,21 @@ liftNonCastSingle ::
     Step sig g e e' ->
     LiftedNonCast sig g q e e'
 liftNonCastSingle _ _ _ Hole _ _ _ _ _ CRHole _ _ eqNotCast st = LiftedNonCast (Is Hole) CRHole (NCSStep eqNotCast st NCSRefl) (\_ -> Refl)
+liftNonCastSingle sig g fuel (CtxIntAddLeft w q b) e e' ws nc bound (CRIntAddLeft rq) (TyIntAdd da _) _ eqNotCast st = case fuel of
+    Zero -> case bound of {}
+    Succ fuel' -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq da eqNotCast st of
+        LiftedStep (Is q') rq' ss eq ->
+            LiftedNonCast (Is (CtxIntAddLeft w q' b)) (CRIntAddLeft rq') (liftWrapNonCast (WIntAddLeft w b) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g fuel (CtxIntAddRight w a q) e e' ws nc bound (CRIntAddRight (Is n) eqA rq) (TyIntAdd da db) _ eqNotCast st = case fuel of
+    Zero -> case bound of {}
+    Succ fuel' -> case stripLitCastsOpen sig g a ws nc da eqA of
+        OpenStrippedLit pre -> case liftSingleStepBound sig g fuel' q e e' ws nc (invLESucc bound) rq db eqNotCast st of
+            LiftedStep (Is q') rq' ss eq ->
+                LiftedNonCast
+                    (Is (CtxIntAddRight w (ELit (LInt n)) q'))
+                    (CRIntAddRight (Is n) Refl rq')
+                    (ncsTrans (liftIntAddPrefix pre) (liftWrapNonCast (WIntAddRight w n) ss))
+                    (\h -> case eqA of Refl -> case eq h of Refl -> Refl)
 liftNonCastSingle sig g fuel (Fun q arg) e e' ws nc b (CRFun rq) d _ eqNotCast st = case fuel of
     Zero -> case b of {}
     Succ fuel' -> case d of
@@ -1990,6 +2054,12 @@ fromActiveContext ::
     FromActive e i
 fromActiveContext _ _ (At _) = FromActive (Is Hole) CRHole Refl
 fromActiveContext e i (Through _ edge sub) = case edge of
+    IntAddLeft -> case e of
+        EIntAdd w a b -> case fromActiveContext a i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (CtxIntAddLeft w q b)) (CRIntAddLeft rq) Refl
+    IntAddRight n eq -> case e of
+        EIntAdd w a b -> case fromActiveContext b i sub of
+            FromActive (Is q) rq Refl -> FromActive (Is (CtxIntAddRight w a q)) (CRIntAddRight n eq rq) Refl
     Function -> case e of
         EApp f arg -> case fromActiveContext f i sub of
             FromActive (Is q) rq Refl -> FromActive (Is (Fun q arg)) (CRFun rq) Refl

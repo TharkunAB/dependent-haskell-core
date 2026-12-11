@@ -34,6 +34,7 @@ module DHCore.Dep.Eq (
 
 import DHCore.Dep.Desc (eqTm4, eqTms4)
 import DHCore.Dep.Prim (PrimLit, eqPrimLit, eqPrimTy, eqUnliftedRep)
+import DHCore.Dep.Prim.IntAdd (eqIntWidth)
 import DHCore.Dep.Syntax (Co, ExistsFlag (..), Expr (..), KCo, Kind (..), RArg, RCo, SizeOrdEv, SizeSubEv, SubMultCo, Ty (..))
 import DHCore.Dep.Syntax.Desc (
     eqMatchFlag (..),
@@ -382,6 +383,13 @@ eqE (ELamR tm1 v1 p1 a1 b1) (ELamR tm2 v2 p2 a2 b2) = case eqTermMode tm1 tm2 of
                     Just Refl -> Just Refl
                     Nothing -> Nothing
                 Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EIntAdd w a b) (EIntAdd v c d) = case eqIntWidth w v of
+    Just Refl -> case eqE a c of
+        Just Refl -> case eqE b d of
+            Just Refl -> Just Refl
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

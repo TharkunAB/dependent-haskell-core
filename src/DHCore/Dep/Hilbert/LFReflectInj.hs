@@ -2110,6 +2110,7 @@ decodeEncodeExprOnly (EUnpack _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EPrivateField _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EObservedCase _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (EObservedField _ _ _) _ eq = case eq of {}
+decodeEncodeExprOnly (EIntAdd _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ECaseLit _ _ _ _ _) _ eq = case eq of {}
 decodeEncodeExprOnly (ELit _) _ eq = case eq of {}
 decodeEncodeExprOnly ESize0 _ eq = case eq of {}

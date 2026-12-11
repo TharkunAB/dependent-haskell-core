@@ -92,6 +92,7 @@ scopedRTermSize (SRCoApp e) = 1 + scopedRTermSize e
 scopedRTermSize (SRCon es) = 1 + scopedRTermsSize es
 scopedRTermSize (SRCase e alts) = 1 + scopedRTermSize e + scopedRTermsSize alts
 scopedRTermSize (SRCaseR e alts) = 1 + scopedRTermSize e + scopedRTermsSize alts
+scopedRTermSize (SRIntAdd a b) = 1 + scopedRTermSize a + scopedRTermSize b
 scopedRTermSize (SRCaseLit e arms def) = 1 + scopedRTermSize e + scopedRTermsSize arms + scopedRTermSize def
 scopedRTermSize (SRLet a b) = 1 + scopedRTermSize a + scopedRTermSize b
 scopedRTermSize (SRFix e) = 1 + scopedRTermSize e

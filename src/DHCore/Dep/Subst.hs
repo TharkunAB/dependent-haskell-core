@@ -1898,6 +1898,8 @@ tySubst sig c g g' k0 e0 (ECon d _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) =
                             (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                             (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts) sub slotsOk)
 tySubst sig c g g' k0 e0 (ECaseMatch e r m u) sub (TyCaseMatch de kr dm du) = TyCaseMatch (tySubst sig c g g' k0 e0 e sub de) (runtimeSubst sig c g g' k0 e0 r sub kr) (tySubst sig c g g' k0 e0 m sub dm) (tySubst sig c g g' k0 e0 u sub du)
+tySubst sig c g g' k0 e0 (EIntAdd _ a b) sub (TyIntAdd da db) =
+    TyIntAdd (tySubst sig c g g' k0 e0 a sub da) (tySubst sig c g g' k0 e0 b sub db)
 tySubst sig c g g' k0 e0 (ECaseLit e r _ arms def) sub (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
     Is (TPrim p) -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
         Refl -> case shiftCohEvidence Zero k0 e0 of
@@ -2778,6 +2780,15 @@ stepSubst sig c g g' k0 e0 e sub st =
             SCaseMatchU -> SCaseMatchU
             SCaseMatchCastM -> SCaseMatchCastM
             SCaseMatchCastU -> SCaseMatchCastU
+            SIntAddLeft (FieldReduces s) -> case e of
+                EIntAdd _ a _ -> SIntAddLeft (FieldReduces (stepSubst sig c g g' k0 e0 a sub s))
+            SIntAddLeft (FieldDropsCast d) -> case e of
+                EIntAdd _ (ECastR (ELit _) r) _ -> SIntAddLeft (FieldDropsCast (rcoSubst sig c g g' k0 e0 r sub d))
+            SIntAddRight (FieldReduces s) -> case e of
+                EIntAdd _ _ b -> SIntAddRight (FieldReduces (stepSubst sig c g g' k0 e0 b sub s))
+            SIntAddRight (FieldDropsCast d) -> case e of
+                EIntAdd _ _ (ECastR (ELit _) r) -> SIntAddRight (FieldDropsCast (rcoSubst sig c g g' k0 e0 r sub d))
+            SIntAddValues -> case e of EIntAdd _ (ELit (LInt _)) (ELit (LInt _)) -> SIntAddValues
             SCaseLitScrut st' -> case e of ECaseLit a _ _ _ _ -> SCaseLitScrut (stepSubst sig c g g' k0 e0 a sub st')
             SLitCase -> case e of
                 ECaseLit (ELit l) _ keys arms def -> case substSubstE Zero c LEZero (cohEvidence k0 e0) (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of

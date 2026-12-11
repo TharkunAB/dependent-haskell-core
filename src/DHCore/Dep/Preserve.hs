@@ -1518,6 +1518,7 @@ stepReflect (EUnpackNested _ _ _ _) _ = Refl
 stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _ _) _ = Refl
 stepReflect (ECaseMatch _ _ _ _) _ = Refl
+stepReflect (EIntAdd _ _ _) _ = Refl
 stepReflect (ECaseLit _ _ _ _ _) _ = Refl
 stepReflect (ECase _ _ _ _) _ = Refl
 stepReflect (ECaseR _ _ _ _ _ _) _ = Refl
@@ -2082,6 +2083,11 @@ preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchM = dm
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchU = du
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchCastM = dm
 preserveOpen _ _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchCastU = du
+preserveOpen sig g ws (EIntAdd _ a _) (TyIntAdd da db) (SIntAddLeft s) =
+    TyIntAdd (preservePrimitive sig g ws a da s) db
+preserveOpen sig g ws (EIntAdd _ _ b) (TyIntAdd da db) (SIntAddRight s) =
+    TyIntAdd da (preservePrimitive sig g ws b db s)
+preserveOpen _ _ _ (EIntAdd _ _ _) TyIntAdd{} SIntAddValues = TyLit
 preserveOpen sig g ws (ECaseLit e _ _ _ _) (TyCaseLit de result valid ds df) (SCaseLitScrut st) =
     TyCaseLit (preserveOpen sig g ws e de st) result valid ds df
 preserveOpen sig g _ (ECaseLit (ELit l) r keys arms def) (TyCaseLit TyLit _ _ ds df) SLitCase =
@@ -2236,6 +2242,19 @@ preserveFields sig g ws (SPrimField _ : slots) (e : es) (SlotsPrim d rest) st = 
     FieldPastPrim s -> SlotsPrim d (preserveFields sig g ws slots es rest s)
     FieldPastLazy l _ -> case l of {}
     FieldPastErased n _ -> case n of {}
+
+-- | A primitive observation preserves its primitive type.
+preservePrimitive ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    WfSig sig ->
+    foreach (e :: Expr) ->
+    HasType sig g e (TPrim p) ->
+    PrimFieldReduction sig g e e' ->
+    HasType sig g e' (TPrim p)
+preservePrimitive sig g ws e d (FieldReduces s) = preserveOpen sig g ws e d s
+preservePrimitive _ _ _ (ECastR (ELit _) _) (TyCastRPrim TyLit dc) (FieldDropsCast s) =
+    case rcoUnique dc s of Eq2 _ Refl -> TyLit
+preservePrimitive _ _ _ (ECastR (ELit _) _) (TyCastR _ _ kt) (FieldDropsCast _) = case kt of {}
 
 -- | Preservation for the match step of a retained match.
 caseRPres ::

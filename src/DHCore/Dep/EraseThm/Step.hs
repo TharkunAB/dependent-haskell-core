@@ -50,7 +50,8 @@ import DHCore.Dep.Context (Is (..), Is2 (..), algKinds, lookupEntryUnique, looku
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftInstRTerms, shiftShiftRTerm, shiftSubstRTerm, substShiftRTerm, substSubstRTerm, substSubstRTerms)
-import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.Prim (PrimLit (..), PrimTy (..))
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (AlgDecl (..), AlgEq (..), Con (..), Decl (..), Found (..), LookupAlg (..), Slot (..), lookupAlgUnique, lookupAt, lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), PrimFieldReduction (..), Step (..), Value (..), applyOrd (..), pushedParts (..), stepTarget (..))
@@ -151,6 +152,7 @@ eraseTerm :: Expr -> RTerm
 eraseTerm (EVar x) = RVar x
 eraseTerm (ELam _ _ _ b) = RLam (eraseTerm b)
 eraseTerm (ELamR _ _ _ _ b) = RLam (eraseTerm b)
+eraseTerm (EIntAdd w f e) = RIntAdd w (eraseTerm f) (eraseTerm e)
 eraseTerm (EApp f e) = RApp (eraseTerm f) (eraseTerm e)
 eraseTerm (ETLam _ _ b) = RBox (eraseTerm b)
 eraseTerm (ETApp e _) = RUnbox (eraseTerm e)
@@ -233,6 +235,9 @@ data RStep r r' where
     RSAppL :: RStep f f' -> RStep (RApp f e) (RApp f' e)
     RSUnboxCong :: RStep e e' -> RStep (RUnbox e) (RUnbox e')
     RSCoAppCong :: RStep f f' -> RStep (RCoApp f) (RCoApp f')
+    RSIntAddLeft :: RStep a a' -> RStep (RIntAdd w a b) (RIntAdd w a' b)
+    RSIntAddRight :: RStep b b' -> RStep (RIntAdd w (RLit (LInt n)) b) (RIntAdd w (RLit (LInt n)) b')
+    RSIntAddValues :: RStep (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) (RLit (LInt (addMachineInt w a b)))
     RSCaseLitScrut :: RStep e e' -> RStep (RCaseLit e keys arms def) (RCaseLit e' keys arms def)
     RSLitCase :: RStep (RCaseLit (RLit l) keys arms def) (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
     RSCaseScrut :: RStep e e' -> RStep (RCase e alts) (RCase e' alts)
@@ -274,6 +279,8 @@ eraseShift :: foreach (c :: Nat) (e :: Expr) -> eraseTerm (shiftE c e) :~: shift
 eraseShift _ (EVar _) = Refl
 eraseShift c (ELam _ _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
 eraseShift c (ELamR _ _ _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
+eraseShift c (EIntAdd _ f e) = case eraseShift c f of
+    Refl -> case eraseShift c e of Refl -> Refl
 eraseShift c (EApp f e) = case eraseShift c f of
     Refl -> case eraseShift c e of Refl -> Refl
 eraseShift c (ETLam _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
@@ -367,6 +374,8 @@ eraseSubst c (Repl rt rc re) (ELam _ _ _ b) = case eraseSubst (Succ c) (shiftRep
     Refl -> case eraseShift Zero re of Refl -> Refl
 eraseSubst c (Repl rt rc re) (ELamR _ _ _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
     Refl -> case eraseShift Zero re of Refl -> Refl
+eraseSubst c r (EIntAdd _ f e) = case eraseSubst c r f of
+    Refl -> case eraseSubst c r e of Refl -> Refl
 eraseSubst c r (EApp f e) = case eraseSubst c r f of
     Refl -> case eraseSubst c r e of Refl -> Refl
 eraseSubst c (Repl rt rc re) (ETLam _ _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
@@ -638,6 +647,9 @@ irrelSubst c s (ELam _ _ _ b) ai (TyLam _ _ db _) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (ELamR _ _ _ _ b) ai (TyLamR _ _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
+irrelSubst c s (EIntAdd _ f e) ai (TyIntAdd df de) =
+    case irrelSubst c s f ai df of
+        Refl -> case irrelSubst c s e ai de of Refl -> Refl
 irrelSubst c s (EApp f e) ai (TyApp df de) =
     case irrelSubst c s f ai df of
         Refl -> case irrelSubst c s e ai de of Refl -> Refl
@@ -881,6 +893,15 @@ rStepUnique (RSCoAppCong st) RSCoBeta = case rValueNoStep RVCoLam st of {}
 rStepUnique (RSAppL s1) (RSAppL s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSUnboxCong s1) (RSUnboxCong s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSCoAppCong s1) (RSCoAppCong s2) = case rStepUnique s1 s2 of Refl -> Refl
+rStepUnique (RSIntAddLeft s) (RSIntAddLeft t) = case rStepUnique s t of Refl -> Refl
+rStepUnique (RSIntAddRight s) (RSIntAddRight t) = case rStepUnique s t of Refl -> Refl
+rStepUnique (RSIntAddLeft s) (RSIntAddRight _) = case rValueNoStep RVLit s of {}
+rStepUnique (RSIntAddRight _) (RSIntAddLeft s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSIntAddLeft s) RSIntAddValues = case rValueNoStep RVLit s of {}
+rStepUnique RSIntAddValues (RSIntAddLeft s) = case rValueNoStep RVLit s of {}
+rStepUnique (RSIntAddRight s) RSIntAddValues = case rValueNoStep RVLit s of {}
+rStepUnique RSIntAddValues (RSIntAddRight s) = case rValueNoStep RVLit s of {}
+rStepUnique RSIntAddValues RSIntAddValues = Refl
 rStepUnique (RSCaseLitScrut s1) (RSCaseLitScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique RSLitCase RSLitCase = Refl
 rStepUnique RSLitCase (RSCaseLitScrut st) = case rValueNoStep RVLit st of {}
@@ -1083,6 +1104,7 @@ headCastWeight (ESizeSubApp f _) = doubleNat (headCastWeight f)
 headCastWeight (EForce _ _ d) = doubleNat (headCastWeight d)
 headCastWeight (ECon _ _ _ ord _ _ es) = fieldsWeight ord es
 headCastWeight (ECaseMatch e _ _ _) = headCastWeight e
+headCastWeight (EIntAdd _ a b) = plus (headCastWeight a) (headCastWeight b)
 headCastWeight (ECaseLit e _ _ _ _) = headCastWeight e
 headCastWeight (EObservedField _ cur _) = Succ (Succ (headCastWeight cur))
 headCastWeight (EPrivateField _ _ cur) = Succ (Succ (headCastWeight cur))
@@ -1505,6 +1527,17 @@ eraseStepW sig e d st = case st of
         ECaseMatch (EMatch Unmatchable) _ _ _ -> SimOneW (RSCase ReadyEnd (LThere LHere))
     SCaseMatchCastU -> case e of
         ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ _ -> SimOneW (RSCase ReadyEnd (LThere LHere))
+    SIntAddLeft s -> case e of
+        EIntAdd _ a b -> case d of
+            TyIntAdd da _ -> case erasePrimitiveObservation sig a da s of
+                SimZeroW Refl lt -> SimZeroW Refl (addLtR (headCastWeight a) lt (headCastWeight b))
+                SimOneW rs -> SimOneW (RSIntAddLeft rs)
+    SIntAddRight s -> case e of
+        EIntAdd _ (ELit (LInt _)) b -> case d of
+            TyIntAdd _ db -> case erasePrimitiveObservation sig b db s of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSIntAddRight rs)
+    SIntAddValues -> SimOneW RSIntAddValues
     SCaseLitScrut st' -> case e of
         ECaseLit e0 _ _ _ _ -> case d of
             TyCaseLit de _ _ _ _ -> case eraseStepW sig e0 de st' of
@@ -1621,6 +1654,15 @@ eraseBranchAt (Just _) [] _ = Refl
 eraseBranchAt (Just Zero) (_ : _) _ = Refl
 eraseBranchAt (Just (Succ i)) (_ : arms) def = eraseBranchAt (Just i) arms def
 
+-- | A primitive observation either erases to a step or removes a cast.
+erasePrimitiveObservation ::
+    foreach (sig :: Sig) (e :: Expr) ->
+    HasType sig gt e (TPrim p) ->
+    PrimFieldReduction sig gs e e' ->
+    SimStepW e e'
+erasePrimitiveObservation sig e d (FieldReduces s) = eraseStepW sig e d s
+erasePrimitiveObservation _ (ECastR (ELit _) _) _ (FieldDropsCast _) = SimZeroW Refl (ltStep1 Zero)
+
 -- | A literal case substitutes the observed unboxed value in one runtime step.
 eraseLitCase ::
     foreach (l :: PrimLit) (keys :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
@@ -1646,6 +1688,14 @@ runtimeStep :: foreach (e :: RTerm) -> Maybe (RuntimeStep e)
 runtimeStep (RApp (RLam b) e) = Just (RuntimeStep (Is (substRTerm Zero e b)) RSBeta)
 runtimeStep (RUnbox (RBox b)) = Just (RuntimeStep (Is (substRTerm Zero RAbsurd b)) RSUnbox)
 runtimeStep (RCoApp (RCoLam b)) = Just (RuntimeStep (Is (substRTerm Zero RAbsurd b)) RSCoBeta)
+runtimeStep (RIntAdd w (RLit (LInt a)) (RLit (LInt b))) =
+    Just (RuntimeStep (Is (RLit (LInt (addMachineInt w a b)))) RSIntAddValues)
+runtimeStep (RIntAdd w (RLit (LInt a)) b) = case runtimeStep b of
+    Just (RuntimeStep (Is b') s) -> Just (RuntimeStep (Is (RIntAdd w (RLit (LInt a)) b')) (RSIntAddRight s))
+    Nothing -> Nothing
+runtimeStep (RIntAdd w a b) = case runtimeStep a of
+    Just (RuntimeStep (Is a') s) -> Just (RuntimeStep (Is (RIntAdd w a' b)) (RSIntAddLeft s))
+    Nothing -> Nothing
 runtimeStep (RCaseLit (RLit l) keys arms def) = Just (RuntimeStep (Is (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))) RSLitCase)
 runtimeStep (RApp f e) = case runtimeStep f of
     Just (RuntimeStep (Is v) s) -> Just (RuntimeStep (Is (RApp v e)) (RSAppL s))

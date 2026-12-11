@@ -485,6 +485,8 @@ traverseDeclsExpr f (ECaseMatch s r m u) =
     ECaseMatch <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverseDeclsExpr f m <*> traverseDeclsExpr f u
 traverseDeclsExpr f (ECaseR q i s c r alts) =
     ECaseR <$> traverseDeclsTy f q <*> traverseDeclsTy f i <*> traverseDeclsExpr f s <*> traverseDeclsCo f c <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
+traverseDeclsExpr f (EIntAdd w a b) =
+    EIntAdd w <$> traverseDeclsExpr f a <*> traverseDeclsExpr f b
 traverseDeclsExpr f (ECaseLit s r keys arms def) =
     ECaseLit <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> pure keys <*> traverse (traverseDeclsExpr f) arms <*> traverseDeclsExpr f def
 traverseDeclsExpr f (ELet mp a e b) = ELet <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f e <*> traverseDeclsExpr f b
@@ -907,6 +909,8 @@ traverseVarsExpr f c (ECon d i ts ord xs kos es) =
         <*> traverse (traverseVarsExpr f c) es
 traverseVarsExpr f c (ECaseMatch e r m u) =
     ECaseMatch <$> traverseVarsExpr f c e <*> traverseVarsTy f c r <*> traverseVarsExpr f c m <*> traverseVarsExpr f c u
+traverseVarsExpr f c (EIntAdd w a b) =
+    EIntAdd w <$> traverseVarsExpr f c a <*> traverseVarsExpr f c b
 traverseVarsExpr f c (ECaseLit e r keys alts def) =
     ECaseLit
         <$> traverseVarsExpr f c e

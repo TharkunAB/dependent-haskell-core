@@ -4498,6 +4498,7 @@ exprContainsEFix = \case
     ESubMult e _ -> exprContainsEFix e
     ECon _ _ _ _ _ _ es -> any exprContainsEFix es
     ECaseMatch e _ m u -> exprContainsEFix e || exprContainsEFix m || exprContainsEFix u
+    EIntAdd _ a b -> exprContainsEFix a || exprContainsEFix b
     ECaseLit e _ _ arms def -> exprContainsEFix e || any exprContainsEFix arms || exprContainsEFix def
     ECase _ e _ alts -> exprContainsEFix e || any exprContainsEFix alts
     ECaseR _ _ e _ _ alts -> exprContainsEFix e || any exprContainsEFix alts

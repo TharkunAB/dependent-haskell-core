@@ -661,6 +661,7 @@ typeOfD sig g (ESubMult _ sc) (TySubMult _ dsc) = case subMultEnds sig g sc dsc 
     Is2 _ t2 -> Is t2
 typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (tConApp d ts)
 typeOfD _ _ (ECaseMatch _ r _ _) TyCaseMatch{} = Is r
+typeOfD _ _ (EIntAdd _ _ _) TyIntAdd{} = Is (TPrim PInt)
 typeOfD _ _ (ECaseLit _ r _ _ _) TyCaseLit{} = Is r
 typeOfD _ _ (ECase _ _ r _) TyCase{} = Is r
 typeOfD _ _ (ECaseR _ _ _ _ r _) TyCaseR{} = Is r

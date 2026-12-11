@@ -75,6 +75,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
+import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
@@ -241,6 +242,20 @@ progressWith sig ws rt lr (ESubMult e sc) (TySubMult de _) = case sc of
     SMCoPi _ _ _ _ _ -> case progressWith sig ws rt lr e de of
         Next e' s -> Next (ESubMult e' sc) (SSubMultCong Refl s)
         Done v -> Done (VSubMult Refl v)
+progressWith sig ws rt lr (EIntAdd w a b) (TyIntAdd da db) =
+    case progressWith sig ws rt lr a da of
+        Next a' s -> Next (EIntAdd w a' b) (SIntAddLeft (FieldReduces s))
+        Done va -> case primitiveObservation sig rt ws lr a va da of
+            Reduces (Is a') s -> Next (EIntAdd w a' b) (SIntAddLeft s)
+            Observed (Is l) -> case da of
+                TyLit -> case l of
+                    LInt x -> case progressWith sig ws rt lr b db of
+                        Next b' s -> Next (EIntAdd w (ELit (LInt x)) b') (SIntAddRight (FieldReduces s))
+                        Done vb -> case primitiveObservation sig rt ws lr b vb db of
+                            Reduces (Is b') s -> Next (EIntAdd w (ELit (LInt x)) b') (SIntAddRight s)
+                            Observed (Is r) -> case db of
+                                TyLit -> case r of
+                                    LInt y -> Next (ELit (LInt (addMachineInt w x y))) SIntAddValues
 progressWith sig ws rt lr (ECaseLit e r keys arms def) (TyCaseLit de _ _ _ _) = case progressWith sig ws rt lr e de of
     Next e' st -> Next (ECaseLit e' r keys arms def) (SCaseLitScrut st)
     Done v -> literalStep sig rt ws lr e keys arms def v de

@@ -1257,6 +1257,7 @@ data TermEraseHead u where
     TEHApp :: TermEraseHead (UApp f a)
     TEHCon :: TermEraseHead (UCon d i as)
     TEHCase :: TermEraseHead (UCase e alts)
+    TEHIntAdd :: TermEraseHead (UIntAdd w a b)
     TEHCaseLit :: TermEraseHead (UCaseLit e ks alts def)
     TEHCaseR :: TermEraseHead (UCaseR e alts)
     TEHFix :: TermEraseHead (UFix b)
@@ -1313,6 +1314,7 @@ termEraseHead (ECoAppR _ _) _ = TEHApp
 termEraseHead (ECon _ _ _ _ _ _ _) _ = TEHCon
 termEraseHead (ECase _ _ _ _) _ = TEHCase
 termEraseHead (ECaseMatch _ _ _ _) _ = TEHCase
+termEraseHead (EIntAdd _ _ _) _ = TEHIntAdd
 termEraseHead (ECaseLit _ _ _ _ _) _ = TEHCaseLit
 termEraseHead (ECaseR _ _ _ _ _ _) _ = TEHCaseR
 termEraseHead (ELet _ _ _ _) _ = TEHApp
@@ -1411,6 +1413,7 @@ skelUFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt of
     TEHApp -> Refl
     TEHCon -> Refl
     TEHCase -> Refl
+    TEHIntAdd -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1491,6 +1494,7 @@ skelUSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead e
     TEHApp -> Refl
     TEHCon -> Refl
     TEHCase -> Refl
+    TEHIntAdd -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1584,6 +1588,7 @@ uHeightFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ (DBTm nt) = case termEraseHead e nt o
     TEHApp -> Refl
     TEHCon -> Refl
     TEHCase -> Refl
+    TEHIntAdd -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -1633,6 +1638,7 @@ uHeightSpineFuelIndep _ _ _ _ _ _ _ (TTm e) _ _ _ (DBTm nt) = case termEraseHead
     TEHApp -> Refl
     TEHCon -> Refl
     TEHCase -> Refl
+    TEHIntAdd -> Refl
     TEHCaseLit -> Refl
     TEHCaseR -> Refl
     TEHFix -> Refl
@@ -2594,6 +2600,7 @@ skelUWithDropShift _ _ _ _ _ _ (UCon _ _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
+skelUWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 skelUWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -2686,6 +2693,7 @@ skelNodeNonArrDropShift sig rt f pre s post [_, _, _, a, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2717,6 +2725,7 @@ skelNodeNonBoxDropShift sig rt f pre s post [_, k, b] = case k of
         UTyApp _ _ -> Refl
         UNom _ -> Refl
         UCase _ _ -> Refl
+        UIntAdd _ _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -2742,6 +2751,7 @@ skelNodeNonBoxDropShift sig rt f pre s post [_, k, b] = case k of
     UBind _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2771,6 +2781,7 @@ skelNodeNonCoDropShift sig rt f pre s post [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2800,6 +2811,7 @@ skelNodeNonCoRDropShift sig rt f pre s post [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2822,6 +2834,7 @@ skelUSpineDropShift _ _ _ _ _ _ (UCon _ _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
+skelUSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 skelUSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -2862,6 +2875,7 @@ uHeightWithDropShift _ _ _ _ _ _ (UCon _ _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
+uHeightWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 uHeightWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -2938,6 +2952,7 @@ uHeightNodeNonArrDropShift sig rt f pre n post [_, _, _, a, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -2968,6 +2983,7 @@ uHeightNodeNonBoxDropShift sig rt f pre n post [_, k, b] = case k of
         UTyApp _ _ -> Refl
         UNom _ -> Refl
         UCase _ _ -> Refl
+        UIntAdd _ _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -2993,6 +3009,7 @@ uHeightNodeNonBoxDropShift sig rt f pre n post [_, k, b] = case k of
     UBind _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3021,6 +3038,7 @@ uHeightNodeNonCoDropShift sig rt f pre n post [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3049,6 +3067,7 @@ uHeightNodeNonCoRDropShift sig rt f pre n post [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -3071,6 +3090,7 @@ uHeightSpineDropShift _ _ _ _ _ _ (UCon _ _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
+uHeightSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 uHeightSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -4450,6 +4470,7 @@ skelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termEraseHead
     TEHApp -> DBSKMatch
     TEHCon -> DBSKMatch
     TEHCase -> DBSKMatch
+    TEHIntAdd -> DBSKMatch
     TEHCaseLit -> DBSKMatch
     TEHCaseR -> DBSKMatch
     TEHFix -> DBSKMatch
@@ -4514,6 +4535,7 @@ skelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termEraseHead
     TEHApp -> DBSKMatch
     TEHCon -> DBSKMatch
     TEHCase -> DBSKMatch
+    TEHIntAdd -> DBSKMatch
     TEHCaseLit -> DBSKMatch
     TEHCaseR -> DBSKMatch
     TEHFix -> DBSKMatch
@@ -4755,6 +4777,7 @@ openSkelUWithDropShift _ _ _ _ _ _ (UCon _ _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UBind _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UNom _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCase _ _) = Refl
+openSkelUWithDropShift _ _ _ _ _ _ (UIntAdd _ _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UCaseR _ _) = Refl
 openSkelUWithDropShift _ _ _ _ _ _ (UFam _ _) = Refl
@@ -4827,6 +4850,7 @@ openSkelNode1DropShift sig rt f pre s post [_, _, _, a, b] = case b of
     UCon _ _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -4866,6 +4890,7 @@ openSkelNode2DropShift sig rt f pre s post [_, k, b] = case k of
                 UCon _ _ _ -> Refl
                 UNom _ -> Refl
                 UCase _ _ -> Refl
+                UIntAdd _ _ _ -> Refl
                 UCaseLit _ _ _ _ -> Refl
                 UCaseR _ _ -> Refl
                 UFam _ _ -> Refl
@@ -4885,6 +4910,7 @@ openSkelNode2DropShift sig rt f pre s post [_, k, b] = case k of
     UBind _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -4913,6 +4939,7 @@ openSkelNode4DropShift sig rt f pre s post [_, _, b] = case b of
     UCon _ _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -4942,6 +4969,7 @@ openSkelNode11DropShift sig rt f pre s post [_, _, b] = case b of
     UCon _ _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -4966,6 +4994,7 @@ openSkelUSpineDropShift _ _ _ _ _ _ (UCon _ _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UBind _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UNom _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCase _ _) _ = Refl
+openSkelUSpineDropShift _ _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UCaseR _ _) _ = Refl
 openSkelUSpineDropShift _ _ _ _ _ _ (UFam _ _) _ = Refl
@@ -5049,6 +5078,7 @@ openSkelUWithBounded _ _ _ _ _ _ env (TTm e) _ _ denv (DBTm nt) = case termErase
     TEHApp -> DBOSMatch
     TEHCon -> DBOSMatch
     TEHCase -> DBOSMatch
+    TEHIntAdd -> DBOSMatch
     TEHCaseLit -> DBOSMatch
     TEHCaseR -> DBOSMatch
     TEHFix -> DBOSMatch
@@ -5113,6 +5143,7 @@ openSkelUSpineBounded _ _ _ _ _ _ _ (TTm e) _ _ _ _ (DBTm nt) _ = case termErase
     TEHApp -> DBOSMatch
     TEHCon -> DBOSMatch
     TEHCase -> DBOSMatch
+    TEHIntAdd -> DBOSMatch
     TEHCaseLit -> DBOSMatch
     TEHCaseR -> DBOSMatch
     TEHFix -> DBOSMatch
@@ -5562,6 +5593,7 @@ instOpenSkelCommute _ _ _ _ _ (UCon _ _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UBind _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UNom _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCase _ _) = Refl
+instOpenSkelCommute _ _ _ _ _ (UIntAdd _ _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCaseLit _ _ _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UCaseR _ _) = Refl
 instOpenSkelCommute _ _ _ _ _ (UFam _ _) = Refl
@@ -5626,6 +5658,7 @@ instOpenNode1Commute sig rt f args env [_, _, _, a, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5655,6 +5688,7 @@ instOpenNode2Commute sig rt f args env [_, k, b] = case k of
         UTyApp _ _ -> Refl
         UNom _ -> Refl
         UCase _ _ -> Refl
+        UIntAdd _ _ _ -> Refl
         UCaseLit _ _ _ _ -> Refl
         UCaseR _ _ -> Refl
         UFam _ _ -> Refl
@@ -5680,6 +5714,7 @@ instOpenNode2Commute sig rt f args env [_, k, b] = case k of
     UBind _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5708,6 +5743,7 @@ instOpenNode4Commute sig rt f args env [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5736,6 +5772,7 @@ instOpenNode11Commute sig rt f args env [_, _, b] = case b of
     UTyApp _ _ -> Refl
     UNom _ -> Refl
     UCase _ _ -> Refl
+    UIntAdd _ _ _ -> Refl
     UCaseLit _ _ _ _ -> Refl
     UCaseR _ _ -> Refl
     UFam _ _ -> Refl
@@ -5758,6 +5795,7 @@ instOpenSkelSpineCommute _ _ _ _ _ (UCon _ _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UBind _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UNom _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCase _ _) _ = Refl
+instOpenSkelSpineCommute _ _ _ _ _ (UIntAdd _ _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCaseLit _ _ _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UCaseR _ _) _ = Refl
 instOpenSkelSpineCommute _ _ _ _ _ (UFam _ _) _ = Refl

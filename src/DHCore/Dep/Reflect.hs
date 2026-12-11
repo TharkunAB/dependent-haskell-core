@@ -37,6 +37,7 @@ shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos
 shiftReflect _ (ELam _ _ _ _) = Refl
 shiftReflect _ (ELit _) = Refl
 shiftReflect _ (ELamR _ _ _ _ _) = Refl
+shiftReflect _ (EIntAdd _ _ _) = Refl
 shiftReflect _ (EApp _ _) = Refl
 shiftReflect _ (ETLam _ _ _) = Refl
 shiftReflect _ (ETApp _ _) = Refl

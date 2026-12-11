@@ -73,6 +73,7 @@ occReflect (ECon d i ts ord xs kos es) o = occReflectCon d i ts ord xs kos es o
 occReflect (ETy _) (OccCon4 (OccArgsCons4 (OccOne4 o) OccArgsNil4)) = o
 occReflect e@(ELam _ _ _ _) o = occTTm e o
 occReflect e@(ELamR _ _ _ _ _) o = occTTm e o
+occReflect e@(EIntAdd _ _ _) o = occTTm e o
 occReflect e@(EApp _ _) o = occTTm e o
 occReflect e@(ETLam _ _ _) o = occTTm e o
 occReflect e@(ETApp _ _) o = occTTm e o

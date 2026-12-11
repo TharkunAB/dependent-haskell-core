@@ -742,6 +742,9 @@ typedStepToAritySafe ::
     Step sig g e e' ->
     OptStep (AritySafeStep sig) (eraseTerm e) (eraseTerm e')
 typedStepToAritySafe sig e d pe st = case st of
+    SIntAddLeft _ -> case pe of {}
+    SIntAddRight _ -> case pe of {}
+    SIntAddValues -> case pe of {}
     SConField _ -> case er of
         OptZero -> OptZero
         OptOne (RSConField fstep) -> case pe of

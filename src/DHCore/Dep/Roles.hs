@@ -360,6 +360,7 @@ bumpExpr _ _ ESizeInfty rs = rs
 bumpExpr _ d (EVar x) rs = bumpVar d x RNom rs
 bumpExpr rt d (ELam _ _ _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ELamR _ vis _ _ b) rs = bumpExpr rt (Succ d) b rs
+bumpExpr rt d (EIntAdd _ f a) rs = bumpExpr rt d a (bumpExpr rt d f rs)
 bumpExpr rt d (EApp f a) rs = bumpExpr rt d a (bumpExpr rt d f rs)
 bumpExpr rt d (ETLam _ _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ETApp e t) rs = bumpTy rt d t RNom (bumpExpr rt d e rs)
@@ -729,6 +730,8 @@ bumpExprMono _ _ ESizeInfty rs = rolesLeRefl rs
 bumpExprMono _ d (EVar x) rs = bumpVarMono d x RNom rs
 bumpExprMono rt d (ELam _ _ _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (ELamR _ vis _ _ b) rs = bumpExprMono rt (Succ d) b rs
+bumpExprMono rt d (EIntAdd _ f a) rs =
+    rolesLeTrans (bumpExprMono rt d f rs) (bumpExprMono rt d a (bumpExpr rt d f rs))
 bumpExprMono rt d (EApp f a) rs =
     rolesLeTrans (bumpExprMono rt d f rs) (bumpExprMono rt d a (bumpExpr rt d f rs))
 bumpExprMono rt d (ETLam _ _ b) rs = bumpExprMono rt (Succ d) b rs
@@ -1170,6 +1173,8 @@ bumpExprLe _ _ ESizeInfty _ _ le RESizeInfty = le
 bumpExprLe _ d (EVar x) rs _ le (REVar l g) = bumpVarLe d x RNom rs le l g
 bumpExprLe rt d (ELam _ _ _ b) rs rtle le (RELam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
 bumpExprLe rt d (ELamR _ vis _ _ b) rs rtle le (RELamR rb) = bumpExprLe rt (Succ d) b rs rtle le rb
+bumpExprLe rt d (EIntAdd _ f a) rs rtle le (REIntAdd rf ra) =
+    bumpExprLe rt d a (bumpExpr rt d f rs) rtle (bumpExprLe rt d f rs rtle le rf) ra
 bumpExprLe rt d (EApp f a) rs rtle le (REApp rf ra) =
     bumpExprLe rt d a (bumpExpr rt d f rs) rtle (bumpExprLe rt d f rs rtle le rf) ra
 bumpExprLe rt d (ETLam _ _ b) rs rtle le (RETLam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
@@ -1732,6 +1737,10 @@ bumpExprOk rt d (ELam _ _ _ b) rs sh cl (TyLam _ _ hb _) le =
     RELam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (ELamR _ vis _ _ b) rs sh cl (TyLamR _ _ _ hb) le =
     RELamR (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
+bumpExprOk rt d (EIntAdd _ a b) rs sh cl (TyIntAdd da db) le =
+    let rs1 = bumpExpr rt d a rs
+        le1 = rolesLeTrans (bumpExprMono rt d b rs1) le
+     in REIntAdd (bumpExprOk rt d a rs sh cl da le1) (bumpExprOk rt d b rs1 sh cl db le)
 bumpExprOk rt d (EApp f a) rs sh cl he le =
     let rs1 = bumpExpr rt d f rs
         le1 = rolesLeTrans (bumpExprMono rt d a rs1) le
