@@ -1554,15 +1554,12 @@ Order:
     - `Co_Step` (`CStep`; done: it types its redex at the type of its reduct,
       and the checker compares the two types with `eqTy`);
   - Remainder of 11c (alignment with the thesis lemma C.44, regularity of
-    propositions). `SortedHyp` states the sortedness of raw coercion
-    syntax, and a premise is needed only where a raw subterm has no kinding
-    evidence. The items below are not needed for `SortedHyp`. The funext
-    paper model (v2.4) finds that its consistency proof does not use
-    C.44, so they are not funext dependencies either:
+    propositions). The kernel sortedness fold in 13b-4b uses the premises
+    listed above. The items below concern regularity of the endpoints.
+    The funext paper model (v2.4) also does not use C.44:
     - `CFieldR` (`RolesSig`): the field-type kinding through `Project` and
-      the prefix; est. 8 or more builds. The raw syntax has no unkinded
-      subterm that `SortedHyp` reads, but its fold needs a fold over
-      `SlotsOk` that does not exist yet.
+      the prefix; est. 8 or more builds. The sortedness fold uses
+      `SlotsOk` for the raw constructor arguments.
     - `KCAllDom`: the kinding of both domain kinds. Kind coercions carry
       `WfKind` at `KCRefl`, which covers the raw leaves.
     - The `CAll` body-kind premise (Pico `Co_Forall`): the body is a
@@ -2329,62 +2326,37 @@ Rules for the whole slice:
    `IdWf`, not `LogicalWfCtx`: `IdWf` asks for term entries kinded at
    level 0 and has no size entries. `LogicalWfCtx` does not imply it,
    because a kinding at level 1 cannot be lowered to level 0.
-   **13b-4b**: the identity law for every typed type and term (and so
-   `IdFixes` for every well-formed context), at every cutoff over
-   `ctxAppend pre g`. A typed induction over the logical judgments must
-   also fold the kernel judgments, because the logical rules carry
-   `HasKind`, `HasType` and `CoHas` premises (37, 51 and 67 constructors,
-   and 33 for `RCoHas`): about 3,500 to 4,500 lines and 30 or more
-   builds. The chosen route is cheaper: a predicate on the syntax, over
-   `DHCore.Dep.Desc`, that says each variable occurrence has the sort of
-   its context entry, with a generic identity law for sorted syntax;
-   then one fold that shows that typed syntax is sorted, over the kernel
-   and the logical judgments, with about five lines per constructor.
-   Status: the generic law (`DHCore.Dep.Logical.SortedId`), its
-   transport to the kernel sorts (`SortedIdKernel`) and the entry level
-   (`SortedIdEntry`: `IdFixes` from a sorted context, and `idSub` with
-   sortedness instead of `IdFixes`) are done, and so are the combinators
-   of the fold, the hypothesis record `KernelSorted` and the logical
-   results (`SortedComb`, `SortedKernelSpec`, `SortedLogical`). The
-   logical judgments embed into the kernel judgments, so the logical
-   fold has no cases of its own. Typed does not imply sorted for two
-   coercion rules: `CStep` types only its reduct, and `CCall` does not
-   type its function. This is the gap of proposition regularity (C.44)
-   that 11c closes with the premises of `Co_Step` and `Co_AppRel`. Until
-   11c, the coercion folds are a hypothesis record (`SortedHyp`). The
-   subject folds and the sortedness of result types are done
-   (`SortedShift`, `SortedSubstAll`; every fold takes `SortedCtx g`), so
-   `SortedHyp` holds only the three coercion folds. A binder type is
-   sorted from cutoff 1: the sort of the bound variable comes from its
-   binder, and substitution puts a sorted replacement there. What
-   remains is 11c: first a probe that adds the two premises to the
-   checker only and measures whether every coercion of the importer and
-   the self-host satisfies them, then the constructor change.
-   Update (2026-12-09, paused): the 11c premises that `SortedHyp` needs
-   are in (`Co_Coherence`, `Co_Con`, `KCRefl`, `Co_Refl`). Discharging
-   the three coercion folds is the next step, not started: 113
-   constructors in one recursive group with `hkS`, `tyS` and `wfkS`
-   (about 600 to 800 lines), in four slices of at most 4 builds, each
-   removing one field of `SortedHyp`: `KCoHas`; `CoArgs`/`RCoArgs`;
-   `RCoHas` (with an inversion of the `tConApp` spine for `RAPhant`);
-   `CoHas` (with inversions for `CCase`/`CCaseR`, `CCall` and `CCApp`, a
-   `SortedCtx (relCtx g)` lemma for `CAbsurd`, `CStep` and `CCall`, and a
-   fold over `SlotsOk` for `CFieldR`). The theorems need a `SortedCtx`
-   argument that the hypothesis fields do not take. The
-   identity laws take `IdWf`; whether they need its typing or only the
-   shape of the context is open. No existing scoping
-   result gives sorts: `LocalScope g` uses one index space for all sorts.
-   A change of the replacement type (a value for each sort at each index)
-   was rejected: `RArg` is a sum that all kinds of evidence share, so a
-   variable of the wrong sort still meets a placeholder, and the change
-   would touch `Repl` in `Syntax.hs` and every generic substitution lemma.
-   The sort condition is part of Pico's single namespace. Until 13b-4b
-   lands, `logicalWhnf` (13b-3) takes the identity equations as
-   hypotheses, and the category of 14e is the sub-category with families
-   of fixed contexts, types, terms and replacements. It is closed under
-   substitution by the composition law, which needs the `Expr` and
-   `RArg` cases (the `Kind` and `Ty` cases are done). `LWCTerm` does not
-   change.
+   **13b-4b** derives identity substitution for typed syntax from a sort
+   check on variable occurrences. The generic law works at a cutoff
+   over a context prefix. `LocalScope g` uses one index space and cannot
+   supply the required sorts. Use the existing replacement slots and
+   the syntax descriptions in `DHCore.Dep.Desc`. The logical judgments
+   embed into the kernel judgments.
+
+   `DHCore.Dep.Logical.SortedKernel` proves sortedness of the
+   subjects of `HasKind`, `WfKind`, `HasType`, `KCoHas`, `RCoHas`,
+   `CoHas` and the coercion argument lists. It also proves sortedness of
+   the type returned by `HasType`. These folds take `SortedCtx g`. They
+   extend the sorted context with the checked types or kinds of new
+   binders. A binder type is sorted from cutoff 1 when substitution
+   replaces variable 0 with a sorted replacement.
+
+   `RCoHas` obtains sorted phantom arguments from the kinded constructor
+   applications at both endpoints. `CoHas` uses both typing premises of
+   `CStep`, the application typing premise of `CCall`, the checked
+   cases of `CCase` and `CCaseR`, and the slots of `CFieldR`. The
+   existing 11c premises suffice for this result.
+
+   `kernelSorted` supplies the logical folds without a coercion
+   hypothesis. `sortedLogicalWfCtx` derives a sorted context from
+   `LogicalWfCtx`. `logicalWhnfSorted` uses that context to discharge
+   `IdFixes` and both identity equations in `logicalWhnf`. The
+   sortedness result does not establish proposition regularity (C.44).
+   `IdFixes` still uses the context shape given by `LogicalWfCtx`, which
+   excludes size entries, and `idSubSorted` still uses `IdWf`.
+
+   The composition law for 14e still needs the `Expr` and `RArg` cases.
+   The `Kind` and `Ty` cases are done.
 5. **13b-5 Erasure soundness** (after 13b-3). The theorem after
    graded-type-theory's `soundness-ℕ`: erasing the irrelevant parts of a
    closed term of a first-order type does not change its value. Its
