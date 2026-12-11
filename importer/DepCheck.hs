@@ -3,11 +3,12 @@
 
 {- | Standalone kernel verifier for binary @.ohs@ module artifacts.
 
-Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]@
+Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--check-declared-premises] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]@
 
 This executable links only the verified kernel ("DHCore.Dep.*") and the
 GHC-free host modules ("DHCoreHost.OHS", "DHCoreHost.CheckedEnv",
-"DHCoreHost.Link", "DHCoreHost.Mutate"). It never links @-package ghc@ and
+"DHCoreHost.Link", "DHCoreHost.DeclaredPremises", "DHCoreHost.Mutate").
+It never links @-package ghc@ and
 never trusts the advisory 'ohsKernelChecked' flag stored on disk.
 -}
 module Main (main) where
@@ -23,6 +24,7 @@ import DHCoreHost.CheckedEnv (
     formatAssumptions,
     inferInCheckedEnv,
  )
+import DHCoreHost.DeclaredPremises (rederivePremises)
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
@@ -59,6 +61,7 @@ data CheckOpts = CheckOpts
     , optIncDirs :: ![FilePath]
     , optEval :: !Bool
     , optCheckLinear :: !Bool
+    , optCheckPremises :: !Bool
     , optExplain :: !Bool
     , optInspect :: !Bool
     , optWriteChecked :: !(Maybe FilePath)
@@ -68,10 +71,10 @@ data CheckOpts = CheckOpts
 
 usage :: String
 usage =
-    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
+    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--check-linear] [--check-declared-premises] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
 
 parseFlags :: [String] -> Either String (CheckOpts, [String])
-parseFlags = go (CheckOpts [] [] True False False False Nothing Nothing []) []
+parseFlags = go (CheckOpts [] [] True False False False False Nothing Nothing []) []
   where
     go o posRev [] =
         Right
@@ -92,6 +95,7 @@ parseFlags = go (CheckOpts [] [] True False False False Nothing Nothing []) []
     go o posRev (('-' : 'i' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
     go o posRev ("--no-eval" : rest) = go o{optEval = False} posRev rest
     go o posRev ("--check-linear" : rest) = go o{optCheckLinear = True} posRev rest
+    go o posRev ("--check-declared-premises" : rest) = go o{optCheckPremises = True} posRev rest
     go o posRev ("--show-assumptions" : rest) = go o{optExplain = True} posRev rest
     go o posRev ("--inspect" : rest) = go o{optInspect = True} posRev rest
     go o posRev ("--write-checked" : path : rest) = go o{optWriteChecked = Just path} posRev rest
@@ -223,6 +227,8 @@ main = do
         putStrLn "--bundle cannot be combined with --inspect" >> exitFailure
     when (isJust (optBundle opts) && mode == Mutate) $
         putStrLn "--bundle requires kernel verification (use plain or both mode, not mutate)" >> exitFailure
+    when (optCheckPremises opts && (optInspect opts || mode == Mutate)) $
+        putStrLn "--check-declared-premises requires ordinary kernel verification" >> exitFailure
     if optInspect opts
         then do
             bytes <- LBS.readFile ohsPath
@@ -280,6 +286,10 @@ main = do
                 putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
             (_, plainRev, mutRev, linMutRev) <- foldM (checkRow mode (optCheckLinear opts) (optExplain opts)) (env0, [], [], []) (lmBindings (loTarget linked))
             when (mode /= Mutate) (report mode plainRev)
+            when (optCheckPremises opts) $
+                case rederivePremises linked of
+                    Left err -> putStrLn err >> exitFailure
+                    Right results -> mapM_ putStrLn results
             when (mode == Both || mode == Mutate) $ do
                 let results = reverse mutRev
                 mapM_ (maybe (pure ()) putStrLn . snd) results

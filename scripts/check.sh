@@ -918,7 +918,7 @@ legacy_argument_errors() {
 
 # Replay the two provider premises across a source-hidden import.
 check_declared_premises() {
-  local lvl out_dir provider consumer native observation expected runtime pkg_dir pkg_db ghc_pkg base_id
+  local lvl out_dir provider consumer native observation expected runtime pkg_dir pkg_db ghc_pkg base_id verdict
   local provider_unit=dhcore-mode-provider-0
   local -a provider_flags native_flags
   ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
@@ -973,6 +973,20 @@ EOF_PKG
     "$build_dir/raw-checks" --declared-premises "$ohs_libdir" "$provider_unit" \
       "$pkg_dir/ModeProvider.hi" "$native/ModeConsumer.hi" "$out_dir/stale/ModeProvider.hi" \
       "$out_dir/ModeProvider.ohs" "$out_dir/ModeConsumer.ohs"
+    "$build_dir/dhcore-check" --no-eval --check-declared-premises --dep "$out_dir/ModeProvider.ohs" \
+      "$out_dir/ModeConsumer.ohs" >"$out_dir/unary-premises.stdout"
+    for verdict in \
+      'UNARY ModeProvider.ignoreP: proved with programmatic input' \
+      'UNARY ModeProvider.idP: proved for finite input' \
+      'UNARY ModeProvider.idL: proved with logical input' \
+      'UNARY ModeConsumer.pass: proved with programmatic input' \
+      'UNARY ModeConsumer.legacyFinite: unsupported'; do
+      if ! grep -Fxq "$verdict" "$out_dir/unary-premises.stdout"; then
+        cat "$out_dir/unary-premises.stdout"
+        echo "FAIL independent unary premise: $verdict"
+        exit 1
+      fi
+    done
 
     cp "$ROOT/importer/examples/ModeLegacyStatic.hs" "$native/"
     cp "$ROOT/importer/examples/ModeLegacyNative.hs" "$native/Main.hs"
