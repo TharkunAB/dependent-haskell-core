@@ -15,12 +15,13 @@ import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCoreHost.Link (LinkedOhs (loSig), bindingSlotWidth, checkLinkedOhs)
-import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsGlobalImport (..), OhsModule (..), OhsSlotRef (..), OhsStatus (..), readOhsFile)
+import DHCoreHost.OHS (GlobalKey (..), OhsBinding (..), OhsGlobalImport (..), OhsModule (..), OhsSlotRef (..), OhsStatus (..), readOhsFile, stampOhsAbiHashes)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.Internal.Tuple (Unit)
 import GHC.Tuple (Tuple3)
+import qualified RawDeclaredIface
 
 -- | The independent Bool signature used by the fixture.
 type BoolSig = [MkDecl [] [MkCon [], MkCon []]]
@@ -129,17 +130,29 @@ legacyBottomDiverges (ReturnsNullary _ _ (StarStep step rest)) = case stepUnique
     Refl -> selfStepNoValue SFix rest (VCon ReadyEnd)
 
 -- | Replay the declarations linked by the source-hidden client.
-run :: FilePath -> FilePath -> IO Unit
-run providerArtifact consumerArtifact = do
+run :: FilePath -> String -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO Unit
+run libdir providerUnit providerIface consumerIface staleIface providerArtifact consumerArtifact = do
     provider <- readOhsFile providerArtifact >>= either fail pure
     consumer <- readOhsFile consumerArtifact >>= either fail pure
+    unless (ohsModuleName provider == "ModeProvider" && ohsModuleName consumer == "ModeConsumer") $
+        fail "wrong OHS modules for the GHC fixture"
+    unless (all ((/= OhsAssumed) . ohbStatus) (ohsBindings provider ++ ohsBindings consumer)) $
+        fail "unexpected assumptions in the declared-premises fixture"
+    RawDeclaredIface.check libdir providerUnit providerIface consumerIface staleIface
     (linked, _) <- either fail pure (checkLinkedOhs False False False [provider] consumer)
     unless (loSig linked == [MkDecl [] [MkCon [], MkCon []]]) $
         fail "expected an independent Bool signature"
-    checkProvider provider "ignoreP" ModeP (ECon Zero (Succ Zero) [] [] [] [] [])
-    checkProvider provider "idP" ModeP (EVar Zero)
-    checkProvider provider "idL" ModeL (EVar Zero)
-    (passSlots, passTy, passBody) <- findBinding consumer "pass"
+    let trueBody = ECon Zero (Succ Zero) [] [] [] [] []
+    either fail pure (checkProvider provider "ignoreP" ModeP trueBody)
+    either fail pure (checkProvider provider "idP" ModeP (EVar Zero))
+    either fail pure (checkProvider provider "idL" ModeL (EVar Zero))
+    -- Recompute the equation hash. The client imports the value slot.
+    alteredProvider <- either fail pure (stampOhsAbiHashes provider{ohsBindings = map replaceIgnoreBody (ohsBindings provider)})
+    _ <- either fail pure (checkLinkedOhs False False False [alteredProvider] consumer)
+    case checkProvider alteredProvider "ignoreP" ModeP trueBody of
+        Left "unexpected provider declaration: ignoreP" -> pure ()
+        _ -> fail "expected type-correct looping body to fail the True proof check"
+    (passSlots, passTy, passBody) <- either fail pure (findBinding consumer "pass")
     unless (passTy == arrow ModeP) (fail "unexpected type of pass")
     case passBody of
         ELam ModeP TMultMany (TCon Zero) (EApp (EVar f) (EVar Zero)) -> do
@@ -150,7 +163,7 @@ run providerArtifact consumerArtifact = do
             checkImport provider consumer "ignoreP" passSlots f
             expectTrue "pass bottom" ignoreBottom
         _ -> fail ("expected pass to forward its parameter: " ++ show passBody)
-    (finiteSlots, finiteTy, finiteBody) <- findBinding consumer "legacyFinite"
+    (finiteSlots, finiteTy, finiteBody) <- either fail pure (findBinding consumer "legacyFinite")
     case (finiteTy, finiteBody) of
         (TCon Zero, EApp (EVar f) (ECon Zero (Succ Zero) [] [] [] [] [])) ->
             checkImport provider consumer "idP" finiteSlots f
@@ -158,17 +171,24 @@ run providerArtifact consumerArtifact = do
     expectTrue "ignoreP bottom" ignoreBottom
     expectTrue "legacy idP True" legacyFinite
     expectTrue "logical idL True" logicalFinite
-    putStrLn "PASS linked declaration premises and finite-input controls"
+    putStrLn "PASS linked declaration premises, independent body and finite-input controls"
 
--- | Check a closed provider against the exact declaration certified below.
-checkProvider :: OhsModule -> String -> TermMode -> Expr -> IO Unit
+-- | Replace the provider body with the closed Bool loop.
+replaceIgnoreBody :: OhsBinding -> OhsBinding
+replaceIgnoreBody b
+    | ohbName b == "ignoreP" =
+        b{ohbBody = Just (ELam ModeP TMultMany (TCon Zero) (EFix (TCon Zero) (EVar Zero)))}
+    | otherwise = b
+
+-- | Check a closed provider against the exact declaration used by the proof.
+checkProvider :: OhsModule -> String -> TermMode -> Expr -> Either String Unit
 checkProvider artifact name tm body = do
     (_, ty, term) <- findBinding artifact name
     unless (ty == arrow tm && term == ELam tm TMultMany (TCon Zero) body) $
-        fail ("unexpected provider declaration: " ++ name ++ " " ++ show term)
+        Left ("unexpected provider declaration: " ++ name)
 
 -- | Return a checked row with the width of its earlier local declarations.
-findBinding :: OhsModule -> String -> IO (Tuple3 Int Ty Expr)
+findBinding :: OhsModule -> String -> Either String (Tuple3 Int Ty Expr)
 findBinding artifact name = case break ((== name) . ohbName) (ohsBindings artifact) of
     (prefix, b : _)
         | ohbKey b == GKBinding (ohsModuleName artifact) name
@@ -176,7 +196,7 @@ findBinding artifact name = case break ((== name) . ohbName) (ohsBindings artifa
         , Just ty <- ohbType b
         , Just body <- ohbBody b ->
             pure (sum (map (bindingSlotWidth . ohbStatus) prefix), ty, body)
-    _ -> fail ("missing checked declaration: " ++ name)
+    _ -> Left ("missing checked declaration: " ++ name)
 
 -- | Resolve a client variable to its named value import.
 checkImport :: OhsModule -> OhsModule -> String -> Int -> Nat -> IO Unit

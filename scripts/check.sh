@@ -928,15 +928,19 @@ check_declared_premises() {
     out_dir=$(cd "$build_dir/declared-premises-O$lvl" && pwd)
     native="$out_dir/native"
     pkg_dir="$out_dir/package"
-    mkdir -p "$out_dir/provider" "$out_dir/consumer" "$out_dir/import" "$native" "$pkg_dir"
+    mkdir -p "$out_dir/provider" "$out_dir/consumer" "$out_dir/import" "$out_dir/stale" "$native" "$pkg_dir"
     provider="$out_dir/provider/ModeProvider.hs"
     consumer="$out_dir/consumer/ModeConsumer.hs"
     cp "$ROOT/importer/examples/ModeProvider.hs" "$provider"
     cp "$ROOT/importer/examples/ModeConsumer.hs" "$consumer"
     "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/ModeProvider.ohs" \
       "$ohs_libdir" "$out_dir/import" "$lvl" "$provider"
-    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
-      -this-unit-id "$provider_unit" -hidir "$pkg_dir" -odir "$pkg_dir" "$provider"
+    provider_flags=(-v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint
+      -fwrite-totality -fomit-interface-pragmas -fno-write-if-simplified-core -this-unit-id "$provider_unit")
+    "$GHC" "${provider_flags[@]}" -hidir "$pkg_dir" -odir "$pkg_dir" "$provider"
+    # Same qualified name and arrow, weaker published premises.
+    sed 's/^ignoreP :: %L /ignoreP :: %P /' "$provider" >"$out_dir/stale/ModeProvider.hs"
+    "$GHC" "${provider_flags[@]}" -hidir "$out_dir/stale" -odir "$out_dir/stale" "$out_dir/stale/ModeProvider.hs"
     mv "$provider" "$out_dir/ModeProvider.source"
     # The GHC API needs source for a home module. Expose only the package interface.
     pkg_db="$out_dir/provider-db"
@@ -962,18 +966,14 @@ EOF_PKG
       --package-db "$pkg_db" --package "$provider_unit" \
       --emit-ohs "$out_dir/ModeConsumer.ohs" "$ohs_libdir" "$out_dir/import" "$lvl" \
       "$consumer"
-    "$build_dir/raw-checks" --declared-premises "$out_dir/ModeProvider.ohs" "$out_dir/ModeConsumer.ohs"
-
-    "$GHC" --show-iface "$pkg_dir/ModeProvider.hi" >"$out_dir/ModeProvider.iface"
-    awk '
-      $1 == "idP" && $2 == "::" { in_decl = 1; next }
-      in_decl && /^[[:xdigit:]]+$/ && length($0) == 32 { in_decl = 0 }
-      in_decl && /LogicalResult: certified/ { found = 1 }
-      END { exit !found }
-    ' "$out_dir/ModeProvider.iface"
     native_flags=(-v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint
       "${provider_flags[@]}" -i"$native" -hidir "$native" -odir "$native")
     "$GHC" "${native_flags[@]}" "$consumer"
+    mv "$consumer" "$out_dir/ModeConsumer.source"
+    "$build_dir/raw-checks" --declared-premises "$ohs_libdir" "$provider_unit" \
+      "$pkg_dir/ModeProvider.hi" "$native/ModeConsumer.hi" "$out_dir/stale/ModeProvider.hi" \
+      "$out_dir/ModeProvider.ohs" "$out_dir/ModeConsumer.ohs"
+
     cp "$ROOT/importer/examples/ModeLegacyStatic.hs" "$native/"
     cp "$ROOT/importer/examples/ModeLegacyNative.hs" "$native/Main.hs"
 

@@ -1,15 +1,14 @@
-{-# LANGUAGE DependentTypes, LogicalTypes #-}
+{-# LANGUAGE DependentTypes, Logical #-}
+module ModeProvider (ignoreP, idP (..), idL, advisoryOnly) where
 
-module ModeProvider (ignoreP, idP (..), idL) where
-
-{-# NOINLINE ignoreP #-}
-ignoreP :: Bool %P -> Bool
+ignoreP :: %L Bool %P -> Bool
 ignoreP _ = True
 
-{-# NOINLINE idP #-}
-idP :: Bool %P -> Bool
+idP :: %P Bool %P -> Bool
 idP b = b
 
-{-# NOINLINE idL #-}
-idL :: Bool %L -> Bool
+idL :: %L Bool %L -> Bool
 idL b = b
+
+advisoryOnly :: %P Bool %P -> Bool
+advisoryOnly b = if b then b else False

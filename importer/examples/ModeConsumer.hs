@@ -1,11 +1,9 @@
-{-# LANGUAGE DependentTypes, LogicalTypes #-}
-
+{-# LANGUAGE DependentTypes, Logical #-}
 module ModeConsumer (pass, legacyFinite) where
 
 import ModeProvider
 
-{-# NOINLINE pass #-}
-pass :: Bool %P -> Bool
+pass :: %L Bool %P -> Bool
 pass b = ignoreP b
 
 legacyFinite :: Bool
