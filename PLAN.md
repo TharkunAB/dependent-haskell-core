@@ -2893,6 +2893,17 @@ fixes with the existing Nat rules and tests both the original Zero and a
 noncanonical successor. Replacing the structural proof by a self-call at the
 same input fails logical recognition after ordinary typing succeeds.
 
+`FunExt.PointwiseOpen` applies the open fundamental theorem to an already
+checked pointwise witness under a semantic substitution. At an open target
+the witness can leave a well-typed neutral case. A constructor exposes one
+nominal equation and preservation gives the arm with that equation bound.
+The arm's substitution runs under the coercion binder. The singleton closing
+substitution derives the same result for a checked closed logical operand
+and rules out the neutral result at the empty target. The two endpoints
+then use the existing closed nominal observation lemma. The fixture checks
+one retained Bool, including a noncanonical closing operand and an arm that
+uses the selected coercion slot.
+
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found
 the repaired proof unsound as written (its relation must be typed); a

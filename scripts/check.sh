@@ -179,6 +179,9 @@ run_compile_time() {
   DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 \
     "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs" "$ROOT/test/FunExtObservation.hs"
   echo "PASS CompileTime.hs"
+  DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -dcore-lint -dstg-lint -rtsopts -v0 \
+    -main-is OpenPointwise "$ROOT/test/OpenPointwise.hs" -o "$build_dir/open-pointwise"
+  timeout 30 "$build_dir/open-pointwise" +RTS -M1G -RTS
 }
 
 if [[ "$has_O0" -eq 1 && "$has_O2" -eq 1 && "${#levels[@]}" -eq 2 ]]; then
