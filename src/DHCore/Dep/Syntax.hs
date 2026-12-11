@@ -658,6 +658,9 @@ data Co
       [Congruence into calls] in "DHCore.Dep.Typing".
       -}
       CoCall Expr (List Co)
+    | -- Opaque function equality with the equality declaration, endpoints, and proof.
+      -- The proof is in the surrounding scope.
+      CoFunExt Nat Ty Ty Expr
     | CoCase Ty Co Co (List Co)
     | CoCaseR Ty Co Co Co Co Co (List Co)
     | -- | Nominal equation-slot coercion extracted from pushing a representational coercion into a constructor.
@@ -1458,6 +1461,7 @@ shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
 shiftCo c (CoCaseR q i k1 k2 r s0 ks) = CoCaseR (shiftTy c q) (shiftCo c i) (shiftCo c k1) (shiftCo c k2) (shiftCo c r) (shiftCo c s0) (shiftCos c ks)
 shiftCo c (CoCase q r s0 ks) = CoCase (shiftTy c q) (shiftCo c r) (shiftCo c s0) (shiftCos c ks)
 shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
+shiftCo c (CoFunExt d f g p) = CoFunExt d (shiftTy c f) (shiftTy c g) (shiftE c p)
 shiftCo c (CoFieldR j k xs kos es rco) = CoFieldR j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftRCo c rco)
 shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
 shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
@@ -1535,6 +1539,7 @@ substCo c s (CoNth k co) = CoNth k (substCo c s co)
 substCo c s (CoCaseR q i k1 k2 r s0 ks) = CoCaseR (substTy c s q) (substCo c s i) (substCo c s k1) (substCo c s k2) (substCo c s r) (substCo c s s0) (substCos c s ks)
 substCo c s (CoCase q r s0 ks) = CoCase (substTy c s q) (substCo c s r) (substCo c s s0) (substCos c s ks)
 substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
+substCo c s (CoFunExt d f g p) = CoFunExt d (substTy c s f) (substTy c s g) (substE c s p)
 substCo c s (CoFieldR j k xs kos es rco) = CoFieldR j k (substTys c s xs) (substRArgs c s kos) (substEs c s es) (substRCo c s rco)
 substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
 substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
@@ -2334,6 +2339,7 @@ substParamsCoD d ts (CoNth k co) = CoNth k (substParamsCoD d ts co)
 substParamsCoD d ts (CoCaseR q i k1 k2 r s0 ks) = CoCaseR (substParamsD d ts q) (substParamsCoD d ts i) (substParamsCoD d ts k1) (substParamsCoD d ts k2) (substParamsCoD d ts r) (substParamsCoD d ts s0) (substParamsCosD d ts ks)
 substParamsCoD d ts (CoCase q r s0 ks) = CoCase (substParamsD d ts q) (substParamsCoD d ts r) (substParamsCoD d ts s0) (substParamsCosD d ts ks)
 substParamsCoD d ts (CoCall f ks) = CoCall (substParamsED d ts f) (substParamsCosD d ts ks)
+substParamsCoD d ts (CoFunExt i f g p) = CoFunExt i (substParamsD d ts f) (substParamsD d ts g) (substParamsED d ts p)
 substParamsCoD d ts (CoFieldR j k xs kos es rco) =
     CoFieldR j k (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoCoArrL rco) = CoCoArrL (substParamsRCoD d ts rco)

@@ -26,6 +26,7 @@ module DHCore.Dep.Force (
 import DHCore.Dep.AlmostDevoid (DevoidCo (..), DevoidCos (..), DevoidKCo (..), DevoidRArg (..), DevoidRArgs (..), DevoidRCo (..))
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Desc (freshTm4Size, freshTms4Size)
+import DHCore.Dep.Desc.Mask (maskedTmSize)
 import DHCore.Dep.Family.Match
 import DHCore.Dep.Family.Select (SelectedAt (..))
 import DHCore.Dep.Fresh (FreshCo (..), FreshK (..), FreshRArg (..), FreshRArgs (..), FreshRCo (..), FreshSizeOrd (..), FreshSizeSub (..), FreshSubMultCo (..), FreshTy (..), FreshTys (..), LetIndexOk (..), Neq (..), TypeUnusedE (..), TypeUnusedEs (..))
@@ -1008,6 +1009,7 @@ devoidCoSize (DCPro ds) = 1 + devoidCosSize ds
 devoidCoSize DCStep = 1
 devoidCoSize (DCNth d) = 1 + devoidCoSize d
 devoidCoSize (DCCall ds) = 1 + devoidCosSize ds
+devoidCoSize (DCFunExt f g p) = 1 + maskedTmSize f + maskedTmSize g + maskedTmSize p
 devoidCoSize (DCCase r s ks) = 1 + devoidCoSize r + devoidCoSize s + devoidCosSize ks
 devoidCoSize (DCCaseR i k1 k2 r s ks) = 1 + devoidCoSize i + devoidCoSize k1 + devoidCoSize k2 + devoidCoSize r + devoidCoSize s + devoidCosSize ks
 devoidCoSize (DCFieldR kos r) = 1 + devoidRArgsSize kos + devoidRCoSize r

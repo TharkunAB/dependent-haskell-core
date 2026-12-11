@@ -182,6 +182,7 @@ coKeywords =
         , "nth"
         , "step"
         , "call"
+        , "funext"
         , "unfold"
         , "eval"
         , "dom"
@@ -967,6 +968,12 @@ renderCo env sc = \case
         sfn <- renderExprAtom env sc fn
         scs <- traverse (renderCoAtom env sc) cs
         Right (unwords ("call" : sfn : scs))
+    CoFunExt d f g p -> do
+        dnm <- diName <$> lookupDeclInfo env d
+        sf <- renderTyAtom env sc f
+        sg <- renderTyAtom env sc g
+        sp <- renderExprAtom env sc p
+        Right (unwords ["funext", dnm, sf, sg, sp])
     CoCase q cr cs cks -> do
         sr <- renderCoAtom env sc cr
         ss <- renderCoAtom env sc cs

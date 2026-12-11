@@ -21,6 +21,9 @@ module FunExtObservation (
     constantNatZeroType,
     identityConstantNatApart,
     closedLogicalNatSettlement,
+    funExtShift,
+    funExtProofSubstitution,
+    funExtCastErasure,
 ) where
 
 import DHCore.Dep.Context (Is (..))
@@ -37,7 +40,7 @@ import DHCore.Dep.Logical.Positivity (DeclBoundTy (..), LogicalParamKinds (..), 
 import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), conJoinNom, confluenceNom, fromConNom, parNomRefl)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..), shiftCo (..), substCo (..), termRepl (..))
 import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..))
 import DHCore.Dep.Untyped (U (..))
 import Data.List.Dependent.All (All2 (..))
@@ -288,3 +291,19 @@ logicalBetaTerm =
 -- | The closed theorem settles the redex in the field of the constructor.
 closedLogicalNatSettlement :: GroundSettlement natSig NatDatatype Zero (eraseE betaTerm) (eraseE betaTerm)
 closedLogicalNatSettlement = logicalNatSettlement natSig Zero betaTerm (mkLogicalWfSig natSig wfNatSig positiveNatSig) LHere logicalBetaTerm
+
+-- | A raw coercion with free variables in the endpoints and proof.
+rawFunExt :: Co
+rawFunExt = CoFunExt (Succ Zero) (TVar Zero) (TVar (Succ Zero)) (EVar Zero)
+
+-- | Shifting reaches all fields except the declaration index.
+funExtShift :: shiftCo Zero rawFunExt :~: CoFunExt (Succ Zero) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))) (EVar (Succ Zero))
+funExtShift = Refl
+
+-- | A let substitution can replace the proof variable with an expression.
+funExtProofSubstitution :: substCo Zero (termRepl natZero) rawFunExt :~: CoFunExt (Succ Zero) (reflect natZero) (TVar Zero) natZero
+funExtProofSubstitution = Refl
+
+-- | A cast discards the raw coercion on the nominal-erasure path.
+funExtCastErasure :: eraseE (ECast natZero rawFunExt) :~: eraseE natZero
+funExtCastErasure = Refl

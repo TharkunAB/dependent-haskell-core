@@ -345,6 +345,7 @@ data SCo
     | SCoNth Nat SCo
     | SCoStep SExpr SExpr
     | SCoCall SExpr (List SCo)
+    | SCoFunExt Name STy STy SExpr
     | SCoCase SCo SCo (List SCo)
     | SCoCaseMult STy SCo SCo (List SCo)
     | SCoCaseR SCo SCo SCo SCo SCo (List SCo)

@@ -237,6 +237,10 @@ substParamsIdCo d p (I.CoNth _ x1) = case substParamsIdCo d p x1 of
 substParamsIdCo d p (I.CoCall x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdCos d p x1 of
         Refl -> Refl
+substParamsIdCo d p (I.CoFunExt _ f g proof) = case substParamsIdTy d p f of
+    Refl -> case substParamsIdTy d p g of
+        Refl -> case substParamsIdE d p proof of
+            Refl -> Refl
 substParamsIdCo d p (I.CoCase x0 x1 x2 x3) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdCo d p x1 of
         Refl -> case substParamsIdCo d p x2 of

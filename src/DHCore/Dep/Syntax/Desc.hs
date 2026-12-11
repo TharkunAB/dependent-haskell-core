@@ -216,6 +216,7 @@ data SynTag
     | SCoStep
     | SCoNth Nat
     | SCoCall
+    | SCoFunExt Nat
     | SCoCase
     | SCoCaseR
     | SCoFieldR Nat Nat
@@ -507,6 +508,9 @@ eqSynTag (SCoNth x0) (SCoNth y0) =
         Just Refl -> Just Refl
         Nothing -> Nothing
 eqSynTag SCoCall SCoCall = Just Refl
+eqSynTag (SCoFunExt d) (SCoFunExt e) = case eqNatMaybe d e of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqSynTag SCoCase SCoCase = Just Refl
 eqSynTag SCoCaseR SCoCaseR = Just Refl
 eqSynTag (SCoFieldR x0 x1) (SCoFieldR y0 y1) =
@@ -912,6 +916,7 @@ toDescCo (CoPro a0 a1 a2 a3) = DCon (SCoPro a0 a1) [AMany (toDescTys a2), AMany 
 toDescCo (CoStep a0 a1) = DCon SCoStep [AOne (toDescE a0), AOne (toDescE a1)]
 toDescCo (CoNth a0 a1) = DCon (SCoNth a0) [AOne (toDescCo a1)]
 toDescCo (CoCall a0 a1) = DCon SCoCall [AOne (toDescE a0), AMany (toDescCos a1)]
+toDescCo (CoFunExt d f g p) = DCon (SCoFunExt d) [AOne (toDescTy f), AOne (toDescTy g), AOne (toDescE p)]
 toDescCo (CoCase a0 a1 a2 a3) = DCon SCoCase [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescCo a2), AMany (toDescCos a3)]
 toDescCo (CoCaseR a0 a1 a2 a3 a4 a5 a6) = DCon SCoCaseR [AOne (toDescTy a0), AOne (toDescCo a1), AOne (toDescCo a2), AOne (toDescCo a3), AOne (toDescCo a4), AOne (toDescCo a5), AMany (toDescCos a6)]
 toDescCo (CoFieldR a0 a1 a2 a3 a4 a5) = DCon (SCoFieldR a0 a1) [AMany (toDescTys a2), AMany (toDescRArgs a3), AMany (toDescEs a4), AOne (toDescRCo a5)]
@@ -1236,6 +1241,7 @@ fromDescCo (DCon (SCoPro a0 a1) [AMany a2, AMany a3]) = CoPro a0 a1 (fromDescTys
 fromDescCo (DCon SCoStep [AOne a0, AOne a1]) = CoStep (fromDescE a0) (fromDescE a1)
 fromDescCo (DCon (SCoNth a0) [AOne a1]) = CoNth a0 (fromDescCo a1)
 fromDescCo (DCon SCoCall [AOne a0, AMany a1]) = CoCall (fromDescE a0) (fromDescCos a1)
+fromDescCo (DCon (SCoFunExt d) [AOne f, AOne g, AOne p]) = CoFunExt d (fromDescTy f) (fromDescTy g) (fromDescE p)
 fromDescCo (DCon SCoCase [AOne a0, AOne a1, AOne a2, AMany a3]) = CoCase (fromDescTy a0) (fromDescCo a1) (fromDescCo a2) (fromDescCos a3)
 fromDescCo (DCon SCoCaseR [AOne a0, AOne a1, AOne a2, AOne a3, AOne a4, AOne a5, AMany a6]) = CoCaseR (fromDescTy a0) (fromDescCo a1) (fromDescCo a2) (fromDescCo a3) (fromDescCo a4) (fromDescCo a5) (fromDescCos a6)
 fromDescCo (DCon (SCoFieldR a0 a1) [AMany a2, AMany a3, AMany a4, AOne a5]) = CoFieldR a0 a1 (fromDescTys a2) (fromDescRArgs a3) (fromDescEs a4) (fromDescRCo a5)
@@ -1541,6 +1547,7 @@ fromToCo (CoPro _ _ a2 a3) = case fromToTys a2 of Refl -> case fromToCos a3 of R
 fromToCo (CoStep a0 a1) = case fromToE a0 of Refl -> case fromToE a1 of Refl -> Refl
 fromToCo (CoNth _ a1) = case fromToCo a1 of Refl -> Refl
 fromToCo (CoCall a0 a1) = case fromToE a0 of Refl -> case fromToCos a1 of Refl -> Refl
+fromToCo (CoFunExt _ f g p) = case fromToTy f of Refl -> case fromToTy g of Refl -> case fromToE p of Refl -> Refl
 fromToCo (CoCase a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> case fromToCos a3 of Refl -> Refl
 fromToCo (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case fromToTy a0 of Refl -> case fromToCo a1 of Refl -> case fromToCo a2 of Refl -> case fromToCo a3 of Refl -> case fromToCo a4 of Refl -> case fromToCo a5 of Refl -> case fromToCos a6 of Refl -> Refl
 fromToCo (CoFieldR _ _ a2 a3 a4 a5) = case fromToTys a2 of Refl -> case fromToRArgs a3 of Refl -> case fromToEs a4 of Refl -> case fromToRCo a5 of Refl -> Refl

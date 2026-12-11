@@ -29,6 +29,7 @@ module DHCore.Dep.Desc.Mask (
     maskedUnshift,
     maskedSubst,
     maskedDec,
+    maskedTmSize,
 ) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
@@ -201,6 +202,27 @@ data MaskedReplSlots m (t :: Tm4 tag) (co :: Tm4 tag) (rco :: Tm4 tag) (e :: Tm4
 -- | Every projected replacement satisfies the mask.
 type MaskedRepl :: forall {tag}. List Bool -> Repl4 tag -> Type
 type MaskedRepl m r = MaskedReplSlots m (pick4 VTy r) (pick4 VCo r) (pick4 VRCo r) (pick4 VEx r) (pick4 VSizeOrd r) (pick4 VSizeSub r)
+
+-- | Force a complete mask witness and count its constructors.
+maskedTmSize :: MaskedTm m t -> Int
+maskedTmSize (MaskVar Refl) = 1
+maskedTmSize (MaskCon as) = 1 + maskedArgsSize as
+
+-- | Force each witness in a list of terms.
+maskedTmsSize :: MaskedTms m ts -> Int
+maskedTmsSize MaskTmsNil = 1
+maskedTmsSize (MaskTmsCons t ts) = 1 + maskedTmSize t + maskedTmsSize ts
+
+-- | Force an argument witness, including any body under a binder.
+maskedArgSize :: MaskedArg m a -> Int
+maskedArgSize (MaskOne t) = 1 + maskedTmSize t
+maskedArgSize (MaskMany ts) = 1 + maskedTmsSize ts
+maskedArgSize (MaskUnder a) = 1 + maskedArgSize a
+
+-- | Force each witness in a list of arguments.
+maskedArgsSize :: MaskedArgs m as -> Int
+maskedArgsSize MaskArgsNil = 1
+maskedArgsSize (MaskArgsCons a as) = 1 + maskedArgSize a + maskedArgsSize as
 
 -- | A mask with no forbidden position permits every term.
 maskedAllFalse :: forall {tag}. foreach (m :: List Bool) (t :: Tm4 tag) -> AllFalseMask m -> MaskedTm m t

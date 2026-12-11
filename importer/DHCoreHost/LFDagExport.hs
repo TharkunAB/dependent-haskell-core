@@ -564,6 +564,7 @@ emitCo (CoAll ModeP mf k c) = do
     kId <- emitKind k
     cId <- emitCo c
     emitSyn SCoAll [mfId, kId, cId]
+emitCo (CoFunExt _ _ _ _) = failDag "unsupported CoFunExt in LF fragment"
 emitCo other = failDag ("unsupported Co constructor in LF fragment: " ++ take 48 (show other))
 
 emitCos :: [Co] -> DagM NodeId

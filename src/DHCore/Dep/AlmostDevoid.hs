@@ -78,6 +78,7 @@ import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Desc.Mask (
     AllFalseMask (..),
     MaskedRepl,
+    MaskedTm,
     deleteMask (..),
     eqFalseDec,
     insertMask (..),
@@ -88,17 +89,26 @@ import DHCore.Dep.Desc.Mask (
     lookupMask (..),
     lookupMaskAllFalse,
     lookupOrMask,
+    maskedAllFalse,
+    maskedDec,
     maskedReplAllFalse,
     maskedReplShiftWith,
+    maskedShift,
+    maskedShiftWith,
+    maskedSubst,
+    maskedUnion,
+    maskedUnshift,
     orBool (..),
     orMask (..),
  )
 import DHCore.Dep.Syntax (
     Co (..),
+    Expr,
     KCo (..),
     RArg (..),
     RCo (..),
     Repl (..),
+    Ty,
     replCo (..),
     replRCo (..),
     shiftCo (..),
@@ -117,8 +127,8 @@ import DHCore.Dep.Syntax (
     substRCo (..),
     substRCoVar (..),
  )
-import DHCore.Dep.Syntax.Desc (toDescRepl (..))
-import DHCore.Dep.Syntax.DescLaws (toShiftRepl)
+import DHCore.Dep.Syntax.Desc (toDescE (..), toDescRepl (..), toDescTy (..))
+import DHCore.Dep.Syntax.DescLaws (toShiftE, toShiftRepl, toShiftTy, toSubstE, toSubstTy)
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -136,6 +146,8 @@ Occurrences of @c@ inside types and expressions embedded in @b@ (for example
 the type argument of 'CoRefl' or 'CoGRefl') are permitted, because erasure
 replaces coercion arguments in types with a constant bullet and drops casts in
 expressions.
+In 'CoFunExt', a coercion variable used in either endpoint or in the
+pointwise proof counts as used. These fields use the full syntax mask.
 
 We index the predicate by a Boolean mask @m :: List Bool@ of forbidden de
 Bruijn coercion variable indices (@True@ forbids index @x@; indices past the
@@ -172,6 +184,11 @@ data DevoidCo m co where
     DCStep :: DevoidCo m (CoStep e e')
     DCNth :: DevoidCo m co -> DevoidCo m (CoNth k co)
     DCCall :: DevoidCos m cs -> DevoidCo m (CoCall f cs)
+    DCFunExt ::
+        MaskedTm m (toDescTy f) ->
+        MaskedTm m (toDescTy g) ->
+        MaskedTm m (toDescE p) ->
+        DevoidCo m (CoFunExt d f g p)
     DCCase :: DevoidCo m r -> DevoidCo m s -> DevoidCos m ks -> DevoidCo m (CoCase q r s ks)
     DCCaseR :: DevoidCo m i -> DevoidCo m k1 -> DevoidCo m k2 -> DevoidCo m r -> DevoidCo m s -> DevoidCos m ks -> DevoidCo m (CoCaseR q i k1 k2 r s ks)
     DCFieldR :: DevoidRArgs m kos -> DevoidRCo m rco -> DevoidCo m (CoFieldR j k xs kos es rco)
@@ -313,6 +330,8 @@ devoidAllFalse m (CoPro _ _ _ cs) af = DCPro (devoidCosAllFalse m cs af)
 devoidAllFalse _ (CoStep _ _) _ = DCStep
 devoidAllFalse m (CoNth _ co) af = DCNth (devoidAllFalse m co af)
 devoidAllFalse m (CoCall _ cs) af = DCCall (devoidCosAllFalse m cs af)
+devoidAllFalse m (CoFunExt _ f g p) af =
+    DCFunExt (maskedAllFalse m (toDescTy f) af) (maskedAllFalse m (toDescTy g) af) (maskedAllFalse m (toDescE p) af)
 devoidAllFalse m (CoCase _ r s ks) af = DCCase (devoidAllFalse m r af) (devoidAllFalse m s af) (devoidCosAllFalse m ks af)
 devoidAllFalse m (CoCaseR _ i k1 k2 r s ks) af =
     DCCaseR
@@ -485,6 +504,11 @@ devoidUnion m1 m2 (CoPro _ _ _ cs) (DCPro d1) (DCPro d2) = DCPro (devoidCosUnion
 devoidUnion _ _ (CoStep _ _) DCStep DCStep = DCStep
 devoidUnion m1 m2 (CoNth _ co) (DCNth d1) (DCNth d2) = DCNth (devoidUnion m1 m2 co d1 d2)
 devoidUnion m1 m2 (CoCall _ cs) (DCCall d1) (DCCall d2) = DCCall (devoidCosUnion m1 m2 cs d1 d2)
+devoidUnion m1 m2 (CoFunExt _ f g p) (DCFunExt f1 g1 p1) (DCFunExt f2 g2 p2) =
+    DCFunExt
+        (maskedUnion m1 m2 (toDescTy f) f1 f2)
+        (maskedUnion m1 m2 (toDescTy g) g1 g2)
+        (maskedUnion m1 m2 (toDescE p) p1 p2)
 devoidUnion m1 m2 (CoCase _ r s ks) (DCCase r1 s1 k1) (DCCase r2 s2 k2) =
     DCCase (devoidUnion m1 m2 r r1 r2) (devoidUnion m1 m2 s s1 s2) (devoidCosUnion m1 m2 ks k1 k2)
 devoidUnion m1 m2 (CoCaseR _ i k1 k2 r s ks) (DCCaseR i1 a1 b1 r1 s1 ks1) (DCCaseR i2 a2 b2 r2 s2 ks2) =
@@ -670,6 +694,10 @@ devoidShift c m (CoPro _ _ _ cs) (DCPro d) = DCPro (devoidCosShift c m cs d)
 devoidShift _ _ (CoStep _ _) DCStep = DCStep
 devoidShift c m (CoNth _ co) (DCNth d) = DCNth (devoidShift c m co d)
 devoidShift c m (CoCall _ cs) (DCCall d) = DCCall (devoidCosShift c m cs d)
+devoidShift c m (CoFunExt _ f g p) (DCFunExt df dg dp) = case toShiftTy c f of
+    Refl -> case toShiftTy c g of
+        Refl -> case toShiftE c p of
+            Refl -> DCFunExt (maskedShift c m (toDescTy f) df) (maskedShift c m (toDescTy g) dg) (maskedShift c m (toDescE p) dp)
 devoidShift c m (CoCase _ r s ks) (DCCase dr ds dks) = DCCase (devoidShift c m r dr) (devoidShift c m s ds) (devoidCosShift c m ks dks)
 devoidShift c m (CoCaseR _ i k1 k2 r s ks) (DCCaseR di dk1 dk2 dr ds dks) =
     DCCaseR
@@ -835,6 +863,10 @@ devoidShiftWith b c m (CoPro _ _ _ cs) (DCPro d) = DCPro (devoidCosShiftWith b c
 devoidShiftWith _ _ _ (CoStep _ _) DCStep = DCStep
 devoidShiftWith b c m (CoNth _ co) (DCNth d) = DCNth (devoidShiftWith b c m co d)
 devoidShiftWith b c m (CoCall _ cs) (DCCall d) = DCCall (devoidCosShiftWith b c m cs d)
+devoidShiftWith b c m (CoFunExt _ f g p) (DCFunExt df dg dp) = case toShiftTy c f of
+    Refl -> case toShiftTy c g of
+        Refl -> case toShiftE c p of
+            Refl -> DCFunExt (maskedShiftWith b c m (toDescTy f) df) (maskedShiftWith b c m (toDescTy g) dg) (maskedShiftWith b c m (toDescE p) dp)
 devoidShiftWith b c m (CoCase _ r s ks) (DCCase dr ds dks) =
     DCCase (devoidShiftWith b c m r dr) (devoidShiftWith b c m s ds) (devoidCosShiftWith b c m ks dks)
 devoidShiftWith b c m (CoCaseR _ i k1 k2 r s ks) (DCCaseR di dk1 dk2 dr ds dks) =
@@ -1005,6 +1037,10 @@ devoidUnshift c m (CoPro _ _ _ cs) (DCPro d) = DCPro (devoidCosUnshift c m cs d)
 devoidUnshift _ _ (CoStep _ _) DCStep = DCStep
 devoidUnshift c m (CoNth _ co) (DCNth d) = DCNth (devoidUnshift c m co d)
 devoidUnshift c m (CoCall _ cs) (DCCall d) = DCCall (devoidCosUnshift c m cs d)
+devoidUnshift c m (CoFunExt _ f g p) (DCFunExt df dg dp) = case toShiftTy c f of
+    Refl -> case toShiftTy c g of
+        Refl -> case toShiftE c p of
+            Refl -> DCFunExt (maskedUnshift c m (toDescTy f) df) (maskedUnshift c m (toDescTy g) dg) (maskedUnshift c m (toDescE p) dp)
 devoidUnshift c m (CoCase _ r s ks) (DCCase dr ds dks) =
     DCCase (devoidUnshift c m r dr) (devoidUnshift c m s ds) (devoidCosUnshift c m ks dks)
 devoidUnshift c m (CoCaseR _ i k1 k2 r s ks) (DCCaseR di dk1 dk2 dr ds dks) =
@@ -1207,12 +1243,11 @@ shiftDevoidReplacement ::
 shiftDevoidReplacement b m s (DevoidReplacement nominal representational deep) =
     case replCoShift Zero s of
         Refl -> case replRCoShift Zero s of
-            Refl -> case toShiftRepl Zero s of
-                Refl ->
-                    DevoidReplacement
-                        (devoidShiftWith b Zero m (replCo s) nominal)
-                        (devoidRShiftWith b Zero m (replRCo s) representational)
-                        (maskedReplShiftWith b Zero m (toDescRepl s) deep)
+            Refl ->
+                DevoidReplacement
+                    (devoidShiftWith b Zero m (replCo s) nominal)
+                    (devoidRShiftWith b Zero m (replRCo s) representational)
+                    (case toShiftRepl Zero s of Refl -> maskedReplShiftWith b Zero m (toDescRepl s) deep)
 
 -- | A shifted replacement cannot mention the new coercion variable at zero.
 devoidShiftedReplacement :: foreach (s :: Repl) -> DevoidReplacement [True] (shiftRepl Zero s)
@@ -1247,6 +1282,15 @@ devoidSubst c m s (CoPro _ _ _ cs) replacement (DCPro d) = DCPro (devoidCosSubst
 devoidSubst _ _ _ (CoStep _ _) _ DCStep = DCStep
 devoidSubst c m s (CoNth _ co) replacement (DCNth d) = DCNth (devoidSubst c m s co replacement d)
 devoidSubst c m s (CoCall _ cs) replacement (DCCall d) = DCCall (devoidCosSubst c m s cs replacement d)
+devoidSubst c m s (CoFunExt _ f g p) (DevoidReplacement _ _ deep) (DCFunExt df dg dp) = case toSubstTy c s f of
+    Refl -> case toSubstTy c s g of
+        Refl -> case toSubstE c s p of
+            Refl ->
+                let replacement = toDescRepl s
+                 in DCFunExt
+                        (maskedSubst c m replacement (toDescTy f) deep df)
+                        (maskedSubst c m replacement (toDescTy g) deep dg)
+                        (maskedSubst c m replacement (toDescE p) deep dp)
 devoidSubst c m s (CoCase _ r sw ks) replacement (DCCase dr dsw dks) =
     DCCase (devoidSubst c m s r replacement dr) (devoidSubst c m s sw replacement dsw) (devoidCosSubst c m s ks replacement dks)
 devoidSubst c m s (CoCaseR _ i k1 k2 r sw ks) replacement (DCCaseR di dk1 dk2 dr dsw dks) =
@@ -1605,6 +1649,10 @@ devoidDec m (CoPro _ _ _ cs) = devoidCosDec m cs >>=? \d -> Just (DCPro d)
 devoidDec _ (CoStep _ _) = Just DCStep
 devoidDec m (CoNth _ co) = devoidDec m co >>=? \d -> Just (DCNth d)
 devoidDec m (CoCall _ cs) = devoidCosDec m cs >>=? \d -> Just (DCCall d)
+devoidDec m (CoFunExt _ f g p) =
+    maskedDec m (toDescTy f) >>=? \df ->
+        maskedDec m (toDescTy g) >>=? \dg ->
+            maskedDec m (toDescE p) >>=? \dp -> Just (DCFunExt df dg dp)
 devoidDec m (CoCase _ r s ks) =
     devoidDec m r >>=? \dr -> devoidDec m s >>=? \ds -> devoidCosDec m ks >>=? \dks -> Just (DCCase dr ds dks)
 devoidDec m (CoCaseR _ i k1 k2 r s ks) =

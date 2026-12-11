@@ -984,6 +984,16 @@ resCo env (SCoCall sf scs) = case resExpr env sf of
     ElabOk f -> case resCos env scs of
         ElabErr err -> ElabErr err
         ElabOk cs -> ElabOk (CoCall f cs)
+resCo env@(MkResEnv (MkSigEnv (MkRawSigTable tms _) _) _) (SCoFunExt nm sl sr sp) =
+    case lookupTypeMeta nm tms of
+        Nothing -> ElabErr (ErrUnknownType nm)
+        Just (MkTypeMeta _ d _ _) -> case resTy env sl of
+            ElabErr err -> ElabErr err
+            ElabOk l -> case resTy env sr of
+                ElabErr err -> ElabErr err
+                ElabOk r -> case resExpr env sp of
+                    ElabErr err -> ElabErr err
+                    ElabOk p -> ElabOk (CoFunExt d l r p)
 resCo env (SCoCase scr scs scks) = case resCo env scr of
     ElabErr err -> ElabErr err
     ElabOk cr -> case resCo env scs of

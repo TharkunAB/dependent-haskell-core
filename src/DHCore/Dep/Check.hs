@@ -2235,6 +2235,7 @@ coSynthFinite sig cr g wg (I.CoCall f kos) =
             callArguments sig cr g wg kos ks (I.forgetE f) hf LeftEnd >>=? \(Synth _ d1) ->
                 callArguments sig cr g wg kos ks (I.forgetE f) hf RightEnd >>=? \(Synth _ d2) ->
                     Just (CoSynth (reflect (applyArgs (I.forgetE f) (unreflects ts1))) (reflect (applyArgs (I.forgetE f) (unreflects ts2))) (CCall ks d1 d2))
+coSynthFinite _ _ _ _ (I.CoFunExt _ _ _ _) = Nothing
 coSynthFinite sig cr g wg (I.CoMultMul c1 c2) =
     bindMaybeDep2
         (coSynthFinite sig cr g wg c1)

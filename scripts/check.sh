@@ -837,10 +837,10 @@ check_dep_linear() {
      ! grep -q "changed bindings rejected, 0 accepted," <<<"$ohs_out" ||
      ! grep -q "linear mutations rejected, 0 accepted," <<<"$ohs_out"; then
     echo "$ohs_out"
-    echo "FAIL DepLinear.hs GHC-free .ohs v9 --check-linear at -O$ohs_lvl"
+    echo "FAIL DepLinear.hs GHC-free .ohs v11 --check-linear at -O$ohs_lvl"
     exit 1
   fi
-  echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v10 + linear mutation rejection)"
+  echo "PASS DepLinear.hs (--check-linear + GHC-free .ohs v11 + linear mutation rejection)"
 }
 
 # D1 step 4a (PLAN Slice 15): the recognizer of the logical fragment gives the
@@ -906,10 +906,10 @@ check_dep_logical_mode() {
   if ! grep -q "checked, 0 failed, 0 outside the subset$" <<<"$ohs_out" ||
      ! grep -q "changed bindings rejected, 0 accepted, 0 not changed$" <<<"$ohs_out"; then
     echo "$ohs_out"
-    echo "FAIL DepLogicalMode.hs GHC-free .ohs v10 at -O$ohs_lvl"
+    echo "FAIL DepLogicalMode.hs GHC-free .ohs v11 at -O$ohs_lvl"
     exit 1
   fi
-  echo "PASS DepLogicalMode.hs (%L/%P modes + GHC-free .ohs v10 + mutation rejection)"
+  echo "PASS DepLogicalMode.hs (%L/%P modes + GHC-free .ohs v11 + mutation rejection)"
 }
 
 check_dep_sized() {
@@ -941,10 +941,10 @@ check_dep_sized() {
      ! grep -q "SKIP widenSListPhase2.*Phase-2 sizeSubCov#" <<<"$ohs_out" ||
      ! grep -q "changed bindings rejected, 0 accepted," <<<"$ohs_out"; then
     echo "$ohs_out"
-    echo "FAIL DepSized.hs GHC-free .ohs v10 at -O$ohs_lvl"
+    echo "FAIL DepSized.hs GHC-free .ohs v11 at -O$ohs_lvl"
     exit 1
   fi
-  echo "PASS DepSized.hs (Size/ExtSize/CoDecl/Delayed/SubDelay + fail-closed Phase-2 sizeSubCov# + GHC-free .ohs v10)"
+  echo "PASS DepSized.hs (Size/ExtSize/CoDecl/Delayed/SubDelay + fail-closed Phase-2 sizeSubCov# + GHC-free .ohs v11)"
 }
 
 check_dep_function_witness() {

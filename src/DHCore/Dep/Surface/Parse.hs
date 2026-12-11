@@ -623,6 +623,10 @@ kwNth = bn : bt : bh : []
 kwStep = bs : bt : be : bp : []
 kwCall = bc : ba : bl : bl : []
 
+-- | The opaque extensionality coercion keyword.
+kwFunExt :: List Binary
+kwFunExt = bf : bu : bn : be : bx : bt : []
+
 kwUnfold, kwEval, kwDom, kwCod, kwPiDom, kwInst, kwInstR, kwCoInst, kwGRefl :: List Binary
 kwUnfold = bu : bn : bf : bo : bl : bd : []
 kwEval = be : bv : ba : bl : []
@@ -1748,6 +1752,15 @@ parseCo (Succ f) (TokLower nm : ts)
         ParseOk (MkStep fn ts1) -> case parseCoAtoms f ts1 of
             ParseErr err -> ParseErr err
             ParseOk (MkStep cs ts2) -> ParseOk (MkStep (SCoCall fn cs) ts2)
+    | isKw kwFunExt nm = case parseUpperName ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep d ts1) -> case parseTyAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep left ts2) -> case parseTyAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep right ts3) -> case parseExprAtom f ts3 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep proof ts4) -> ParseOk (MkStep (SCoFunExt d left right proof) ts4)
     | isKw kwCaseCo nm = case parseCoAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep cr ts1) -> case parseCoAtom f ts1 of

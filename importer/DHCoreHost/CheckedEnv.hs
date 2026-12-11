@@ -476,6 +476,7 @@ localAssumptions ty mBody past
             CoStep e1 e2 -> goExpr d e2 (goExpr d e1 st)
             CoNth _ c1 -> goCo d c1 st
             CoCall f cs -> goList goCo d cs (goExpr d f st)
+            CoFunExt _ left right proof -> goExpr d proof (goTy d right (goTy d left st))
             CoCase q c1 c2 cs -> goList goCo d cs (goCo d c2 (goCo d c1 (goTy d q st)))
             CoCaseR q c1 c2 c3 c4 c5 cs -> goList goCo d cs (goCo d c5 (goCo d c4 (goCo d c3 (goCo d c2 (goCo d c1 (goTy d q st))))))
             CoFieldR _ _ xs kos es rco -> goRCo d rco (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))

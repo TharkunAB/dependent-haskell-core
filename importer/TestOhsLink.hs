@@ -29,6 +29,7 @@ Exercises:
 module TestOhsLink (main) where
 
 import Control.Monad (foldM, unless, when)
+import DHCore.Dep.AlmostDevoid (devoidDec)
 import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
@@ -685,7 +686,7 @@ testSyntheticTamper = do
     expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
 
--- | Test 7: The reader rejects format-1 through format-8 artifacts and round-trips v9 nodes.
+-- | Test 7: Reject earlier headers and round-trip representative syntax in the current format.
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
@@ -700,6 +701,7 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 7)) "format-7 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 8)) "format-8 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 9)) "format-9 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 10)) "format-10 artifact must be rejected with a re-export hint"
     -- Roundtrip test for v9 nodes (TMultiplicity/TMultOne/TMultMany/TMultMul,
     -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
@@ -1019,7 +1021,33 @@ testOldFormat = do
     expect (v10Rt == v10Mod) "v10 round-trip mismatch"
     _ <- expectRight (checkLinkedOhs True True False [] v10Rt) "v10 kernel check"
     expectLeftWith "Merge #25b" (renderOhsToDhs Nothing v10Rt) "v10 .dhs renderer must fail closed on %L/Size"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs formats 1/3/4/5/6/7/8/9 and round-trips v9 multiplicities + v10 TermMode/Size/CoDecl/SubDelay"
+    let modName = "V11Nodes"
+        decls = [mkDef (DKTyCon modName "Equality" []) (MkDecl [] [MkCon []])]
+        funTy = TArr ModeP uFlag TMultMany TMatchability TMatchability
+        castBody co = ELam ModeP TMultMany TMatchability (ECast (EVar n0) co)
+        node = CoFunExt n0 TMatchability (TCon n0) (EVar n0)
+        binding name co = mkBind modName name OhsVerified (Just funTy) (Just (castBody co))
+    ordinary <- mkMod modName [] decls [] [binding "transport" (CoRefl TMatchability)]
+    _ <- expectRight (checkLinkedOhs True False False [] ordinary) "ordinary cast control"
+    v11Mod <- mkMod modName [] decls [] [binding "transport" node]
+    let claimedChecked = v11Mod{ohsKernelChecked = True}
+    v11Rt <- expectRight (decodeOhs (encodeOhs claimedChecked)) "v11 raw function extensionality round-trip"
+    expect (v11Rt == claimedChecked) "v11 round-trip must preserve all coercion fields"
+    expectLeftWith "verification failed in V11Nodes" (checkLinkedOhs True False False [] v11Rt) "function extensionality must remain untypable after decoding"
+    v11Dhs <- expectRight (renderOhsToDhs Nothing v11Rt) "render raw function extensionality"
+    v11Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v11Dhs))) "parse raw function extensionality"
+    expectLeftWith "definition body failed kernel type check" (surfaceFileToOhs modName "" v11Parsed) "surface function extensionality must remain untypable"
+
+    let allowed f g p = isJust (devoidDec [True] (CoFunExt n0 f g p))
+        value = EMatch Unmatchable
+        maskedType = TTm (ECast value (CoVar n0))
+        underBinder index = ECoLam TMatchability TMatchability (ECast value (CoVar index))
+    expect (not (allowed maskedType TMatchability value)) "function extensionality must inspect its left endpoint"
+    expect (not (allowed TMatchability maskedType value)) "function extensionality must inspect its right endpoint"
+    expect (not (allowed TMatchability TMatchability (ECastR value (RCoVar n0)))) "function extensionality must inspect representational evidence in its proof"
+    expect (allowed TMatchability TMatchability (underBinder n0)) "a newly bound coercion variable is outside the mask"
+    expect (not (allowed TMatchability TMatchability (underBinder n1))) "the outer masked variable stays forbidden under a binder"
+    putStrLn "PASS TestOhsLink: old .ohs formats rejected and v11 function extensionality preserved as untypable syntax"
 
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).

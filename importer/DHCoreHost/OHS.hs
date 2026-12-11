@@ -176,6 +176,7 @@ Version history:
   'NESizeOrdLam'..'NECoerceSize'), and three reserved wire tags
   ('NSubCovReserved', 'NSubContraReserved', 'NECloseCoReserved') for Merge #25b
   (@sizeSubCov#@, @sizeSubContra#@, @closeCo#@).
+- v11: added 'NCoFunExt' for the opaque function equality syntax.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -229,7 +230,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 10
+ohsVersion = 11
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -813,6 +814,7 @@ data FlatNode
     | NELit !FPrimLit
     | NETy !NodeId
     | NEAbsurd !NodeId !NodeId
+    | NCoFunExt !Word32 !NodeId !NodeId !NodeId
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FlatNode
@@ -1161,6 +1163,11 @@ internCo co = case co of
         f' <- internExpr f
         cs' <- mapM internCo cs
         internNode (NCoCall f' cs')
+    CoFunExt d f g p -> do
+        f' <- internTy f
+        g' <- internTy g
+        p' <- internExpr p
+        internNode (NCoFunExt (encodeNat d) f' g' p')
     CoCase q r s cs -> do
         q' <- internTy q
         r' <- internCo r
@@ -1908,6 +1915,7 @@ decodeTableFast total flatNodes = do
             NCoStep e1 e2 -> (\e1' e2' -> DC (CoStep e1' e2')) <$> getE e1 <*> getE e2
             NCoNth k c -> DC . CoNth (decodeNat k) <$> getC c
             NCoCall f cs -> (\f' cs' -> DC (CoCall f' cs')) <$> getE f <*> mapM getC cs
+            NCoFunExt d f g p -> (\f' g' p' -> DC (CoFunExt (decodeNat d) f' g' p')) <$> getT f <*> getT g <*> getE p
             NCoCase q r s cs -> (\q' r' s' cs' -> DC (CoCase q' r' s' cs')) <$> getT q <*> getC r <*> getC s <*> mapM getC cs
             NCoCaseR q i k1 k2 r s cs ->
                 (\q' i' k1' k2' r' s' cs' -> DC (CoCaseR q' i' k1' k2' r' s' cs'))

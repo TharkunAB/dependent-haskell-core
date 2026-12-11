@@ -71,6 +71,7 @@ isReflKernelCo rvs co = case co of
     CoCase _ r s cs -> all (isReflKernelCo rvs) (r : s : cs)
     CoCaseR _ i k1 k2 r s cs -> k1 == k2 && all (isReflKernelCo rvs) (i : r : s : cs)
     CoCall _ cs -> all (isReflKernelCo rvs) cs
+    CoFunExt _ _ _ _ -> False
     CoMultMul c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoSelMult c -> isReflKernelCo rvs c
     CoSelMultR r -> isReflKernelRCo rvs r
