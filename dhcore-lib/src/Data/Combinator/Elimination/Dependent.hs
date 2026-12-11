@@ -191,7 +191,6 @@ import Data.Relation.Rewriting.Dependent (
     starSingle,
     starTrans,
  )
-import Data.Retained.Dependent (Is (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
@@ -756,8 +755,8 @@ type OpSplit :: CombOp -> List CombTerm -> Type
 data OpSplit op args where
     OpUnder :: UnderArity op args -> OpSplit op args
     OpSat ::
-        Is rhs ->
-        Is rest ->
+        forall (op :: CombOp) (args :: List CombTerm) (lhs :: CombTerm).
+        foreach (rhs :: CombTerm) (rest :: List CombTerm) ->
         OpRule op lhs rhs ->
         appSpine (CComb op) args :~: appSpine lhs rest ->
         OpSplit op args
@@ -766,99 +765,99 @@ splitOpSpine :: foreach (op :: CombOp) (args :: List CombTerm) -> OpSplit op arg
 splitOpSpine op args = case args of
     [] -> OpUnder UA0
     x : rs1 -> case op of
-        CI -> OpSat (Is x) (Is rs1) ORI Refl
-        CY -> OpSat (Is (CApp x (CApp (CComb CY) x))) (Is rs1) ORY Refl
+        CI -> OpSat x rs1 ORI Refl
+        CY -> OpSat (CApp x (CApp (CComb CY) x)) rs1 ORY Refl
         CK -> case rs1 of
             [] -> OpUnder (UA1 Gt1K)
-            y : rs2 -> OpSat (Is x) (Is rs2) (ORK :: OpRule CK (CApp (CApp (CComb CK) x) y) x) Refl
+            y : rs2 -> OpSat x rs2 (ORK :: OpRule CK (CApp (CApp (CComb CK) x) y) x) Refl
         CA -> case rs1 of
             [] -> OpUnder (UA1 Gt1A)
-            y : rs2 -> OpSat (Is y) (Is rs2) (ORA :: OpRule CA (CApp (CApp (CComb CA) x) y) y) Refl
+            y : rs2 -> OpSat y rs2 (ORA :: OpRule CA (CApp (CApp (CComb CA) x) y) y) Refl
         CU -> case rs1 of
             [] -> OpUnder (UA1 Gt1U)
-            y : rs2 -> OpSat (Is (CApp y x)) (Is rs2) ORU Refl
+            y : rs2 -> OpSat (CApp y x) rs2 ORU Refl
         CS -> case rs1 of
             [] -> OpUnder (UA1 Gt1S)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2S)
-                z : rs3 -> OpSat (Is (CApp (CApp x z) (CApp y z))) (Is rs3) ORS Refl
+                z : rs3 -> OpSat (CApp (CApp x z) (CApp y z)) rs3 ORS Refl
         CB -> case rs1 of
             [] -> OpUnder (UA1 Gt1B)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2B)
-                z : rs3 -> OpSat (Is (CApp x (CApp y z))) (Is rs3) ORB Refl
+                z : rs3 -> OpSat (CApp x (CApp y z)) rs3 ORB Refl
         CC -> case rs1 of
             [] -> OpUnder (UA1 Gt1C)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2C)
-                z : rs3 -> OpSat (Is (CApp (CApp x z) y)) (Is rs3) ORC Refl
+                z : rs3 -> OpSat (CApp (CApp x z) y) rs3 ORC Refl
         CZ -> case rs1 of
             [] -> OpUnder (UA1 Gt1Z)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2Z)
-                z : rs3 -> OpSat (Is (CApp x y)) (Is rs3) (ORZ :: OpRule CZ (CApp (CApp (CApp (CComb CZ) x) y) z) (CApp x y)) Refl
+                z : rs3 -> OpSat (CApp x y) rs3 (ORZ :: OpRule CZ (CApp (CApp (CApp (CComb CZ) x) y) z) (CApp x y)) Refl
         CP -> case rs1 of
             [] -> OpUnder (UA1 Gt1P)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2P)
-                z : rs3 -> OpSat (Is (CApp (CApp z x) y)) (Is rs3) ORP Refl
+                z : rs3 -> OpSat (CApp (CApp z x) y) rs3 ORP Refl
         CR -> case rs1 of
             [] -> OpUnder (UA1 Gt1R)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2R)
-                z : rs3 -> OpSat (Is (CApp (CApp y z) x)) (Is rs3) ORR Refl
+                z : rs3 -> OpSat (CApp (CApp y z) x) rs3 ORR Refl
         CJ -> case rs1 of
             [] -> OpUnder (UA1 Gt1J)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2J)
-                z : rs3 -> OpSat (Is (CApp z x)) (Is rs3) (ORJ :: OpRule CJ (CApp (CApp (CApp (CComb CJ) x) y) z) (CApp z x)) Refl
+                z : rs3 -> OpSat (CApp z x) rs3 (ORJ :: OpRule CJ (CApp (CApp (CApp (CComb CJ) x) y) z) (CApp z x)) Refl
         CK2 -> case rs1 of
             [] -> OpUnder (UA1 Gt1K2)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2K2)
-                z : rs3 -> OpSat (Is x) (Is rs3) (ORK2 :: OpRule CK2 (CApp (CApp (CApp (CComb CK2) x) y) z) x) Refl
+                z : rs3 -> OpSat x rs3 (ORK2 :: OpRule CK2 (CApp (CApp (CApp (CComb CK2) x) y) z) x) Refl
         CS' -> case rs1 of
             [] -> OpUnder (UA1 Gt1S')
             f : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2S')
                 g : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3S')
-                    arg : rs4 -> OpSat (Is (CApp (CApp x (CApp f arg)) (CApp g arg))) (Is rs4) ORS' Refl
+                    arg : rs4 -> OpSat (CApp (CApp x (CApp f arg)) (CApp g arg)) rs4 ORS' Refl
         CB' -> case rs1 of
             [] -> OpUnder (UA1 Gt1B')
             f : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2B')
                 g : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3B')
-                    arg : rs4 -> OpSat (Is (CApp (CApp x f) (CApp g arg))) (Is rs4) ORB' Refl
+                    arg : rs4 -> OpSat (CApp (CApp x f) (CApp g arg)) rs4 ORB' Refl
         CC' -> case rs1 of
             [] -> OpUnder (UA1 Gt1C')
             f : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2C')
                 g : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3C')
-                    arg : rs4 -> OpSat (Is (CApp (CApp x (CApp f arg)) g)) (Is rs4) ORC' Refl
+                    arg : rs4 -> OpSat (CApp (CApp x (CApp f arg)) g) rs4 ORC' Refl
         CC'B -> case rs1 of
             [] -> OpUnder (UA1 Gt1C'B)
             f : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2C'B)
                 g : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3C'B)
-                    arg : rs4 -> OpSat (Is (CApp (CApp x g) (CApp f arg))) (Is rs4) ORC'B Refl
+                    arg : rs4 -> OpSat (CApp (CApp x g) (CApp f arg)) rs4 ORC'B Refl
         CO -> case rs1 of
             [] -> OpUnder (UA1 Gt1O)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2O)
                 z : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3O)
-                    w : rs4 -> OpSat (Is (CApp (CApp w x) y)) (Is rs4) (ORO :: OpRule CO (CApp (CApp (CApp (CApp (CComb CO) x) y) z) w) (CApp (CApp w x) y)) Refl
+                    w : rs4 -> OpSat (CApp (CApp w x) y) rs4 (ORO :: OpRule CO (CApp (CApp (CApp (CApp (CComb CO) x) y) z) w) (CApp (CApp w x) y)) Refl
         CK3 -> case rs1 of
             [] -> OpUnder (UA1 Gt1K3)
             y : rs2 -> case rs2 of
                 [] -> OpUnder (UA2 Gt2K3)
                 z : rs3 -> case rs3 of
                     [] -> OpUnder (UA3 Gt3K3)
-                    w : rs4 -> OpSat (Is x) (Is rs4) (ORK3 :: OpRule CK3 (CApp (CApp (CApp (CApp (CComb CK3) x) y) z) w) x) Refl
+                    w : rs4 -> OpSat x rs4 (ORK3 :: OpRule CK3 (CApp (CApp (CApp (CApp (CComb CK3) x) y) z) w) x) Refl
         CK4 -> case rs1 of
             [] -> OpUnder (UA1 Gt1K4)
             y : rs2 -> case rs2 of
@@ -867,7 +866,7 @@ splitOpSpine op args = case args of
                     [] -> OpUnder (UA3 Gt3K4)
                     w : rs4 -> case rs4 of
                         [] -> OpUnder UA4
-                        v : rs5 -> OpSat (Is x) (Is rs5) (ORK4 :: OpRule CK4 (CApp (CApp (CApp (CApp (CApp (CComb CK4) x) y) z) w) v) x) Refl
+                        v : rs5 -> OpSat x rs5 (ORK4 :: OpRule CK4 (CApp (CApp (CApp (CApp (CApp (CComb CK4) x) y) z) w) v) x) Refl
 
 opRuleHead :: OpRule op a b -> CombHeadStep a b
 opRuleHead ORI = CHI
@@ -943,7 +942,7 @@ elimOpReflectAcc n c def spec (CComb op) args le =
                     Refl ->
                         let ua' = underMapElimOp @c @def ua
                          in absurd (stuckToAbsurd StarRefl (nfUnder ua') (notProbeUnder ua') (combHeadLeToSteps le))
-        OpSat (Is rhs) (Is rest) rule eqSpine -> case eqSpine of
+        OpSat rhs rest rule eqSpine -> case eqSpine of
             Refl ->
                 let hSrc = chStepAppSpine rest (opRuleHead rule)
                     posFull = elimOpHeadStep c def spec hSrc
