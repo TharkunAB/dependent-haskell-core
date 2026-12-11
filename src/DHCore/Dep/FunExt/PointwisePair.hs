@@ -8,7 +8,7 @@ module DHCore.Dep.FunExt.PointwisePair (
     pointwiseWitnessAt,
     PairCast,
     PairCases,
-    pairCases,
+    pairCases (..),
     OpenPairTransport (..),
     openPairTransport,
 ) where
@@ -29,7 +29,7 @@ import DHCore.Dep.Logical.SubstCompose (hasTypeSubstList)
 import DHCore.Dep.Logical.Typing (Level (L0), LogicalHasType, logicalToHasType)
 import DHCore.Dep.Logical.Wk (Wk (WkId))
 import DHCore.Dep.Roles (LeastRoles)
-import DHCore.Dep.Sig (Is (..), Lookup, RoleTable, Sig)
+import DHCore.Dep.Sig (Lookup, RoleTable, Sig)
 import DHCore.Dep.Step (StepsTo)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (CoHas, Entry, HasType, WfSig)
@@ -75,44 +75,43 @@ pointwiseWitnessAt sig rt gt g sl d proof a lhs rhs ws ls lr wd ss typed =
                                     (fundamentalO sig rt ws ls lr gt g sl L0 proof (tConApp d [a, lhs, rhs]) wd ss typed)
 
 -- | The residual cast. The equations supplied by the witnesses are right to left.
-type PairCast pair payload co1 co2 =
+type PairCast :: Nat -> Expr -> Co -> Co -> Expr
+type PairCast pair payload co1 co2 = pairCast pair payload co1 co2
+
+-- | Construct the cast in the order of its retained indices.
+pairCast :: Nat -> Expr -> Co -> Co -> Expr
+pairCast pair payload co1 co2 =
     ECastR payload (RCoSub (CoCon pair [CoSym co1, CoSym co2]))
 
--- | The inner case once the outer equation has replaced slot one in its arm.
-type PairRest pair payload q proof out lhs rhs co =
-    ECase q proof out [ECoLam rhs lhs (PairCast pair (shiftE Zero payload) (shiftCo Zero co) (CoVar Zero))]
+-- | Build the case with the first selected equation under the remaining binder.
+pairRest :: Nat -> Expr -> Ty -> Expr -> Ty -> Ty -> Ty -> Co -> Expr
+pairRest pair payload q proof out lhs rhs co =
+    ECase q proof out [ECoLam rhs lhs (pairCast pair (shiftE Zero payload) (shiftCo Zero co) (CoVar Zero))]
 
--- | The original inner case, under the outer equation binder.
-type PairInner pair payload q proof out lhs rhs =
-    ECase (shiftTy Zero q) (shiftE Zero proof) (shiftTy Zero out)
+-- | Build the inner case under the binders of both nominal equations.
+pairInner :: Nat -> Expr -> Ty -> Expr -> Ty -> Ty -> Ty -> Expr
+pairInner pair payload q proof out lhs rhs =
+    ECase
+        (shiftTy Zero q)
+        (shiftE Zero proof)
+        (shiftTy Zero out)
         [ ECoLam (shiftTy Zero rhs) (shiftTy Zero lhs)
-            (PairCast pair (shiftE (Succ Zero) (shiftE Zero payload)) (CoVar (Succ Zero)) (CoVar Zero))
+            (pairCast pair (shiftE (Succ Zero) (shiftE Zero payload)) (CoVar (Succ Zero)) (CoVar Zero))
         ]
 
--- | The two cases and their arm, in the order used by the retained transport.
+-- | The type-level use of the ordinary nested case constructor.
+type PairCases :: Nat -> Expr -> Ty -> Expr -> Ty -> Ty -> Ty -> Expr -> Ty -> Ty -> Expr
 type PairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2 =
-    ECase q1 proof1 (tConApp pair [rhs1, rhs2])
-        [ECoLam rhs1 lhs1 (PairInner pair payload q2 proof2 (tConApp pair [rhs1, rhs2]) lhs2 rhs2)]
+    pairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2
 
--- | Reify the exact body shape used by the transport theorem.
-pairCases ::
-    foreach
-        (pair :: Nat) (payload :: Expr)
-        (q1 :: Ty) (proof1 :: Expr) (lhs1 :: Ty) (rhs1 :: Ty)
-        (q2 :: Ty) (proof2 :: Expr) (lhs2 :: Ty) (rhs2 :: Ty) ->
-    Is (PairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2)
+-- | Build the two cases in the order used by retained Pair transport.
+pairCases :: Nat -> Expr -> Ty -> Expr -> Ty -> Ty -> Ty -> Expr -> Ty -> Ty -> Expr
 pairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2 =
-    let out = tConApp pair [rhs1, rhs2]
-     in Is
-            ( ECase q1 proof1 out
-                [ ECoLam rhs1 lhs1
-                    ( ECase (shiftTy Zero q2) (shiftE Zero proof2) (shiftTy Zero out)
-                        [ ECoLam (shiftTy Zero rhs2) (shiftTy Zero lhs2)
-                            (ECastR (shiftE (Succ Zero) (shiftE Zero payload)) (RCoSub (CoCon pair [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
-                        ]
-                    )
-                ]
-            )
+    ECase
+        q1
+        proof1
+        (tConApp pair [rhs1, rhs2])
+        [ECoLam rhs1 lhs1 (pairInner pair payload q2 proof2 (tConApp pair [rhs1, rhs2]) lhs2 rhs2)]
 
 {- Note [The two Pair coercion slots]
 -------------------------------------
@@ -126,8 +125,8 @@ The preservation theorem in matchAtTarget supplies the two arm typings.
 -- | Substitute the first selected equation under the second binder.
 firstSlot ::
     foreach (pair :: Nat) (payload :: Expr) (q :: Ty) (proof :: Expr) (out :: Ty) (lhs :: Ty) (rhs :: Ty) (co :: Co) ->
-    substE Zero (coerRepl co) (PairInner pair payload q proof out lhs rhs)
-        :~: PairRest pair payload q proof out lhs rhs co
+    substE Zero (coerRepl co) (pairInner pair payload q proof out lhs rhs)
+        :~: pairRest pair payload q proof out lhs rhs co
 firstSlot _ payload q proof out lhs rhs co =
     let r = coerRepl co
      in case substShiftTy Zero r q of
@@ -187,18 +186,14 @@ openPairTransport ::
     OpenPairTransport sig g (PairCases pair payload q1 proof1 lhs1 rhs1 q2 proof2 lhs2 rhs2) pair payload lhs1 rhs1 lhs2 rhs2
 openPairTransport sig rt g d pair payload q1 proof1 a1 lhs1 rhs1 q2 proof2 a2 lhs2 rhs2 ws wd decl (PointwiseWitnessAt typed1 red1) (PointwiseWitnessAt typed2 red2) typedCase =
     let out = tConApp pair [rhs1, rhs2]
-        inner =
-            ECase (shiftTy Zero q2) (shiftE Zero proof2) (shiftTy Zero out)
-                [ ECoLam (shiftTy Zero rhs2) (shiftTy Zero lhs2)
-                    (ECastR (shiftE (Succ Zero) (shiftE Zero payload)) (RCoSub (CoCon pair [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
-                ]
+        inner = pairInner pair payload q2 proof2 out lhs2 rhs2
         nc = worldNoCoer wd
      in case matchAtTarget sig rt g d q1 proof1 out a1 lhs1 rhs1 inner ws nc decl typed1 typedCase red1 of
             OpenPointwiseNeutral n ne trace typed -> PairFirstNeutral n ne trace typed
             OpenPointwiseSelected co1 evidence1 prefix typedInner ->
                 case firstSlot pair payload q2 proof2 out lhs2 rhs2 co1 of
                     Refl ->
-                        let arm = ECastR (shiftE Zero payload) (RCoSub (CoCon pair [CoSym (shiftCo Zero co1), CoSym (CoVar Zero)]))
+                        let arm = pairCast pair (shiftE Zero payload) (shiftCo Zero co1) (CoVar Zero)
                          in case matchAtTarget sig rt g d q2 proof2 out a2 lhs2 rhs2 arm ws nc decl typed2 typedInner red2 of
                                 OpenPointwiseNeutral n ne suffix typed -> PairSecondNeutral co1 n evidence1 ne (starTrans prefix suffix) typed
                                 OpenPointwiseSelected co2 evidence2 suffix typed -> case secondSlot pair payload co1 co2 of

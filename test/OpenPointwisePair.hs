@@ -167,27 +167,27 @@ checkInstances ::
 checkInstances rt g p1 l1 r1 p2 l2 r2 ws wd one two expect =
     let roles = checkedRolesOf fixtureSig ws
         out = tConApp (Succ (Succ Zero)) [r1, r2]
-     in case pairCases (Succ (Succ Zero)) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2 of
-            Is body -> case (check fixtureSig roles g body out, check fixtureSig roles g (swapSlots body) out) of
-                (Just typed, Nothing) ->
-                    case (expect, openPairTransport fixtureSig rt g (Succ Zero) (Succ (Succ Zero)) (EVar Zero) TMultMany p1 (TCon Zero) l1 r1 TMultMany p2 (TCon Zero) l2 r2 ws wd eqDecl one two typed) of
-                        (FirstNeutral, PairFirstNeutral _ (NeCase (NeCase (NeVar (EThere (EThere EHere))))) steps _) -> do
-                            unless (stepsCount steps == 1) (fail "first neutral trace demands the wrong index")
-                            putStrLn "PASS outer neutral: only the older retained Bool was demanded"
-                        (SecondNeutral, PairSecondNeutral co residual ev (NeCase (NeCase (NeVar (EThere EHere)))) steps _) ->
-                            case coEnds fixtureSig g co ev of
-                                Is2 right left -> do
-                                    unless (stepsCount steps == 5 && right == r1 && left == l1 && keepsFirst co residual) (fail "inner neutral trace lost the outer equation")
-                                    putStrLn "PASS inner neutral: the selected first equation remains under the second binder"
-                        (Selected, PairTransported co1 co2 ev1 ev2 steps _) ->
-                            case (coEnds fixtureSig g co1 ev1, coEnds fixtureSig g co2 ev2) of
-                                (Is2 firstR firstL, Is2 secondR secondL) -> do
-                                    unless (stepsCount steps == 8 && firstR == r1 && firstL == l1 && secondR == r2 && secondL == l2 && firstR /= secondR) $
-                                        fail "the selected cast uses the wrong index order or endpoints"
-                                    putStrLn "PASS both selected: distinct oriented equations in the actual Pair arm order"
-                        _ -> fail "the nested matches selected a case out of order"
-                (Just _, Just _) -> fail "kernel accepted the swapped coercion slots"
-                (Nothing, _) -> fail "kernel rejects the original nested Pair cast"
+        body = pairCases (Succ (Succ Zero)) (EVar Zero) TMultMany p1 l1 r1 TMultMany p2 l2 r2
+     in case (check fixtureSig roles g body out, check fixtureSig roles g (swapSlots body) out) of
+            (Just typed, Nothing) ->
+                case (expect, openPairTransport fixtureSig rt g (Succ Zero) (Succ (Succ Zero)) (EVar Zero) TMultMany p1 (TCon Zero) l1 r1 TMultMany p2 (TCon Zero) l2 r2 ws wd eqDecl one two typed) of
+                    (FirstNeutral, PairFirstNeutral _ (NeCase (NeCase (NeVar (EThere (EThere EHere))))) steps _) -> do
+                        unless (stepsCount steps == 1) (fail "first neutral trace demands the wrong index")
+                        putStrLn "PASS outer neutral: only the older retained Bool was demanded"
+                    (SecondNeutral, PairSecondNeutral co residual ev (NeCase (NeCase (NeVar (EThere EHere)))) steps _) ->
+                        case coEnds fixtureSig g co ev of
+                            Is2 right left -> do
+                                unless (stepsCount steps == 5 && right == r1 && left == l1 && keepsFirst co residual) (fail "inner neutral trace lost the outer equation")
+                                putStrLn "PASS inner neutral: the selected first equation remains under the second binder"
+                    (Selected, PairTransported co1 co2 ev1 ev2 steps _) ->
+                        case (coEnds fixtureSig g co1 ev1, coEnds fixtureSig g co2 ev2) of
+                            (Is2 firstR firstL, Is2 secondR secondL) -> do
+                                unless (stepsCount steps == 8 && firstR == r1 && firstL == l1 && secondR == r2 && secondL == l2 && firstR /= secondR) $
+                                    fail "the selected cast uses the wrong index order or endpoints"
+                                putStrLn "PASS both selected: distinct oriented equations in the actual Pair arm order"
+                    _ -> fail "the nested matches selected a case out of order"
+            (Just _, Just _) -> fail "kernel accepted the swapped coercion slots"
+            (Nothing, _) -> fail "kernel rejects the original nested Pair cast"
 
 -- | The inner arm retains the first equation and its own bound slot.
 keepsFirst :: Co -> Expr -> Bool

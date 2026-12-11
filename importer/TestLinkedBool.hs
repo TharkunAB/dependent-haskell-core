@@ -166,7 +166,7 @@ checkTransport index provider transport = do
         (Just openBool, Just openEq) -> do
             putStrLn ("open body reachable declarations " ++ show (length openSig) ++ "/" ++ show (length sig))
             checkOpenBody openSig openBool openEq openClosure
-        _ -> fail "the remapped open signature lost the Bool or equality declaration"
+        _ -> fail "the remapped open signature needs one Bool and one equality declaration"
     case checkClosed sig closed of
         Nothing -> fail "cannot type the closed saturated transport"
         Just (Checked ws _ typed) ->
@@ -190,14 +190,11 @@ checkTransport index provider transport = do
         Left message -> fail ("unexpected swapped-slot diagnostic: " ++ message)
         Right _ -> fail "swapped pointwise coercion slots type-checked"
 
--- | Recover a declaration index after compacting the signature.
+-- | Recover an unambiguous declaration index after compacting the signature.
 findDecl :: Sig -> Decl -> Maybe Nat
-findDecl sig want = seek Zero sig
-  where
-    seek _ [] = Nothing
-    seek n (decl : rest)
-        | decl == want = Just n
-        | otherwise = seek (Succ n) rest
+findDecl sig want = case [toNat i | (i, decl) <- zip [0 ..] sig, decl == want] of
+    [slot] -> Just slot
+    _ -> Nothing
 
 -- | Recheck the two actual witnesses in the open client context.
 checkOpenBody :: foreach (sig :: Sig) (b :: Nat) (d :: Nat) (closure :: Expr) -> IO Unit
@@ -261,8 +258,8 @@ checkActualCases ::
 checkActualCases sig rt g b d body ws ls lr wd ss eqDecl = case openCaseParts body of
     Nothing -> fail "the open client does not have the two pointwise cases"
     Just (OpenCaseParts pair q1 first l1 r1 q2 second l2 r2) ->
-        case pairCases pair (EVar Zero) q1 first l1 r1 q2 second l2 r2 of
-            Is expected -> case eqE body expected of
+        let expected = pairCases pair (EVar Zero) q1 first l1 r1 q2 second l2 r2
+         in case eqE body expected of
                 Nothing -> fail "the relocated client has a different arm shape"
                 Just Refl ->
                     case
