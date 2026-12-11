@@ -510,57 +510,57 @@ data ParsNom (sig :: Sig) as bs where
 -- | A parallel step of a curried nominal application.
 type AppliedNom :: Sig -> U -> List U -> U -> Type
 data AppliedNom sig f args target where
-    AppliedNom :: Is f' -> Is args' -> ParNom sig f f' -> ParsNom sig args args' -> AppliedNom sig f args (applyTyU f' args')
+    AppliedNom :: forall sig f args. foreach (f' :: U) (args' :: List U) -> ParNom sig f f' -> ParsNom sig args args' -> AppliedNom sig f args (applyTyU f' args')
 
 -- | Recover the head and argument steps at a curried application.
 appliedNom :: foreach (f :: U) (args :: List U) -> ParNom sig (applyTyU f args) target -> AppliedNom sig f args target
 appliedNom f [] p = case parNomTarget f p of
-    Is f' -> AppliedNom (Is f') (Is []) p PNNil
+    Is f' -> AppliedNom f' [] p PNNil
 appliedNom f (a : args) p = case appliedNom (UTyApp f a) args p of
-    AppliedNom (Is fa) (Is bs) step rest -> case step of
+    AppliedNom fa bs step rest -> case step of
         PNTyApp pf pa -> case fa of
-            UTyApp f' b -> AppliedNom (Is f') (Is (b : bs)) pf (PNCons pa rest)
+            UTyApp f' b -> AppliedNom f' (b : bs) pf (PNCons pa rest)
 
 -- | A nominal data head persists and its arguments step nominally.
 type NominalSpine :: Sig -> Nat -> List U -> U -> Type
 data NominalSpine sig d args target where
-    NominalSpine :: Is args' -> uConSpine target :~: IsUConSpine d args' -> ParsNom sig args args' -> NominalSpine sig d args target
+    NominalSpine :: forall sig d args target. foreach (args' :: List U) -> uConSpine target :~: IsUConSpine d args' -> ParsNom sig args args' -> NominalSpine sig d args target
 
 nominalSpine :: foreach (u :: U) -> uConSpine u :~: IsUConSpine d args -> ParNom sig u b -> NominalSpine sig d args b
 nominalSpine u eq step = case uConSpineVal u eq of
     Is2 d args -> case uConSpineSound u eq of
         Refl -> case appliedNom (UNode Zero d []) args step of
-            AppliedNom _ (Is bs) (PNNode PNNil) rest -> NominalSpine (Is bs) (uConSpineConApp d bs) rest
+            AppliedNom _ bs (PNNode PNNil) rest -> NominalSpine bs (uConSpineConApp d bs) rest
 
 -- | A selected clause still matches after the arguments and suffix step.
 type MatchedStep :: Sig -> List U -> (List U -> Type) -> Type
 data MatchedStep sig env proof where
-    MatchedStep :: Is next -> proof next -> ParsNom sig env next -> MatchedStep sig env proof
+    MatchedStep :: forall sig env proof. foreach (next :: List U) -> proof next -> ParsNom sig env next -> MatchedStep sig env proof
 
 stepFamilyMatch ::
     foreach (p :: FamilyPat) (u :: U) (suffix :: List U) ->
     MatchU p u suf env -> ParNom sig u v -> ParsNom sig suf suffix -> MatchedStep sig env (MatchU p v suffix)
 stepFamilyMatch Capture u suffix MatchCapture uv tailStep = case parNomTarget u uv of
-    Is v -> MatchedStep (Is (v : suffix)) MatchCapture (PNCons uv tailStep)
+    Is v -> MatchedStep (v : suffix) MatchCapture (PNCons uv tailStep)
 stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv tailStep = case nominalSpine u eq uv of
-    NominalSpine (Is bs) target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
+    NominalSpine bs target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchCon (Is bs) target match) step
 
 stepFamilyMatches ::
     foreach (ps :: List FamilyPat) (us :: List U) (suffix :: List U) ->
     MatchesU ps us suf env -> ParsNom sig us vs -> ParsNom sig suf suffix -> MatchedStep sig env (MatchesU ps vs suffix)
-stepFamilyMatches [] [] suffix MatchNil PNNil tailStep = MatchedStep (Is suffix) MatchNil tailStep
+stepFamilyMatches [] [] suffix MatchNil PNNil tailStep = MatchedStep suffix MatchNil tailStep
 stepFamilyMatches (p : ps) (u : us) suffix (MatchCons _ headMatch tailMatch) (PNCons uv rest) tailStep =
     case stepFamilyMatches ps us suffix tailMatch rest tailStep of
-        MatchedStep (Is mid) nextTail midStep -> case stepFamilyMatch p u mid headMatch uv midStep of
+        MatchedStep mid nextTail midStep -> case stepFamilyMatch p u mid headMatch uv midStep of
             MatchedStep env nextHead envStep -> MatchedStep env (MatchCons (Is mid) nextHead nextTail) envStep
 
 -- | A verified constructor mismatch persists under nominal reduction.
 stepFamilyMiss :: foreach (p :: FamilyPat) (u :: U) -> MissU p u -> ParNom sig u v -> MissU p v
 stepFamilyMiss (Constructor _ _) u (MissHead _ eq neq) uv = case nominalSpine u eq uv of
-    NominalSpine args next _ -> MissHead args next neq
+    NominalSpine args next _ -> MissHead (Is args) next neq
 stepFamilyMiss (Constructor _ ps) u (MissBelow (Is args) eq miss) uv = case nominalSpine u eq uv of
-    NominalSpine nextArgs next rest -> MissBelow nextArgs next (stepFamilyMisses ps args miss rest)
+    NominalSpine nextArgs next rest -> MissBelow (Is nextArgs) next (stepFamilyMisses ps args miss rest)
 
 stepFamilyMisses :: foreach (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> ParsNom sig us vs -> MissesU ps vs
 stepFamilyMisses (p : _) (u : _) (MissHere miss) (PNCons step _) = MissHere (stepFamilyMiss p u miss step)
@@ -1040,7 +1040,7 @@ triangleNom sig (UFam f args) (PNFamily steps) = case developAtLaw sig f args (d
         Chosen (Is rhs) _ chosen -> case stepOrdered (familyRules sig f) args chosen steps of
             MatchedStep _ chosen2 _ -> case parNomTargets args steps of
                 Is args2 -> case stepOrdered (familyRules sig f) args2 chosen2 (trianglesNom sig args steps) of
-                    MatchedStep (Is env3) chosen3 _ -> case reflectBranch (familyRules sig f) (devsNom sig args) chosen3 of
+                    MatchedStep env3 chosen3 _ -> case reflectBranch (familyRules sig f) (devsNom sig args) chosen3 of
                         Refl -> PNFamilyBeta (Is (familyRules sig f)) (Is rhs) (Is env3) chosen2 (trianglesNom sig args steps) chosen3
 triangleNom sig (UFam f args) (PNFamilyBeta _ (Is rhs) (Is env2) chosen steps chosen2) = case developAtLaw sig f args (devsNom sig args) of
     Refl -> case reflectBranch (familyRules sig f) args chosen of
