@@ -14,12 +14,17 @@ module DHCore.Dep.Logical.FixDataSteps (
     argsSteps,
     selectStructuralHead,
     reflectStructuralCase,
-    simpleDataCase,
-    selectFixBranch,
+    selectDataCaseAt,
+    reduceDataCaseAt,
+    reflectDataCaseAt,
+    caseArgsLength,
+    scrutineeLength,
+    StructuralBody,
+    UnfoldedDataFixAt,
+    unfoldDataFixAt,
+    betaScrutineeAt,
+    appSLNil,
     shiftLamArgs,
-    UnfoldedDataFix,
-    unaryFixStep,
-    unaryBeta,
     bindArgsAppend,
     lenBindArgs,
     betaField,
@@ -31,14 +36,15 @@ import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), applyDirectCalls (..),
 import DHCore.Dep.Logical.FixDataUnfold (unfoldDirectCalls)
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsE (..), lamsLen (..), shiftLamBs (..))
-import DHCore.Dep.Logical.NbE (DummyK, SubList (..))
+import DHCore.Dep.Logical.NbE (SubList (..))
 import DHCore.Dep.Logical.Neutral (Ne (NeCase), NeReach (..), NeVal (NVBase))
 import DHCore.Dep.Logical.Open.Elim (reflect0)
+import DHCore.Dep.Logical.Open.FixNatN (actEAtPos)
 import DHCore.Dep.Logical.Open.Relation (Red0O)
 import DHCore.Dep.Logical.Open.Steps (ncsTrans, stepsCaseScrut)
 import DHCore.Dep.Logical.Skeleton (SkelTy)
 import DHCore.Dep.Logical.SubAction (actEAt (..), actEsAt (..), actTyAt (..), lenSL (..))
-import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEAtVarZero, actEsAtCons)
+import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtLam, actEsAtCons)
 import DHCore.Dep.Reflect (shiftReflect)
 import DHCore.Dep.Sig (Lookup (..), RoleTable, Sig)
 import DHCore.Dep.StrictFields (FieldsReady)
@@ -187,81 +193,145 @@ lenBindArgs _ [] [] NoArgs = Refl
 lenBindArgs sl (_ : bs) (e : es) (OneArg rest) =
     lenBindArgs (SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) e sl) bs es rest
 
--- | Scope the selected structural branch under the fixed point and scrutinee.
-selectFixBranch ::
-    foreach (sl :: SubList) (alts :: List DataFixAlt) ->
+-- | Locate an ordinary alternative under the fixed point and argument binders.
+selectFixBranchAt ::
+    foreach (sl :: SubList) (t :: Nat) (alts :: List DataFixAlt) ->
     Lookup alts j (MkDataFixAlt bs ps e) ->
     Lookup
-        (actEsAt Zero Zero sl (dataFixAlts Zero alts))
+        (actEsAt Zero Zero sl (dataFixAlts t alts))
         j
-        (actEAt Zero Zero sl (lamsE (shiftLamBs (Succ Zero) bs) (applyDirectCalls Zero (lamsLen (Succ Zero) bs) ps e)))
-selectFixBranch _ [] l = case l of {}
-selectFixBranch sl (MkDataFixAlt bs ps e : as) l =
-    case actEsAtCons Zero Zero sl (lamsE (shiftLamBs (Succ Zero) bs) (applyDirectCalls Zero (lamsLen (Succ Zero) bs) ps e)) (dataFixAlts Zero as) of
+        (actEAt Zero Zero sl (lamsE (shiftLamBs (Succ t) bs) (applyDirectCalls Zero (lamsLen (Succ t) bs) ps e)))
+selectFixBranchAt _ _ [] l = case l of {}
+selectFixBranchAt sl t (MkDataFixAlt bs ps e : as) l =
+    case actEsAtCons Zero Zero sl (lamsE (shiftLamBs (Succ t) bs) (applyDirectCalls Zero (lamsLen (Succ t) bs) ps e)) (dataFixAlts t as) of
         Refl -> case l of
             LHere -> LHere
-            LThere at -> LThere (selectFixBranch sl as at)
+            LThere at -> LThere (selectFixBranchAt sl t as at)
 
-{- | The case with the scrutinee and fixed point already bound reaches the
-branch premise with the observed fields and its direct recursive calls.
--}
-simpleDataCase ::
-    foreach (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (bs :: List LamB) (ps :: List Nat) (e :: Expr) ->
-    foreach (w :: Expr) (f :: Expr) (es :: List Expr) (recs :: List Expr) ->
+-- | Binding the scrutinee adds one entry after the trailing arguments.
+scrutineeLength :: foreach (ys :: SubList) (w :: Expr) -> lenSL (appSL ys (bindArg w SLNil)) :~: Succ (lenSL ys)
+scrutineeLength SLNil _ = Refl
+scrutineeLength (SLCons _ _ ys) w = case scrutineeLength ys w of Refl -> Refl
+
+-- | Moving the suffix after the scrutinee preserves the substitution.
+appendScrutinee ::
+    foreach (ys :: SubList) (w :: Expr) (f :: Expr) ->
+    appSL ys (bindArg w (bindArg f SLNil)) :~: appSL (appSL ys (bindArg w SLNil)) (bindArg f SLNil)
+appendScrutinee SLNil _ _ = Refl
+appendScrutinee (SLCons _ _ ys) w f = case appendScrutinee ys w f of Refl -> Refl
+
+-- | Select the fully applied alternative and expose its field applications.
+selectDataCaseAt ::
+    foreach (ys :: SubList) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (bs :: List LamB) (ps :: List Nat) (e :: Expr) ->
+    foreach (w :: Expr) (f :: Expr) (es :: List Expr) ->
     Lookup alts j (MkDataFixAlt bs ps e) ->
-    LamArgs bs es ->
-    BoundFields (bindArgs es (SLCons DummyK w SLNil)) ps recs ->
     StepsTo sig g w (ECon d j ts (ordinaryTags es) [] [] es) ->
     FieldsReady ELit (ordinaryTags es) es ->
     NonCastSteps
         sig
         g
-        (actEAt Zero Zero (SLCons DummyK w (SLCons DummyK f SLNil)) (ECase q (EVar Zero) r (dataFixAlts Zero alts)))
-        (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs es (SLCons DummyK w SLNil)) SLNil)) e)
-simpleDataCase q r alts bs ps e w f es recs at args bound st ready =
-    let wsl = SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w SLNil
-        fsl = SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil
-        sl = SLCons (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) w fsl
-     in case actEAtCase Zero Zero sl q (EVar Zero) r (dataFixAlts Zero alts) of
-            Refl -> case actEAtVarZero Zero Zero fsl of
-                Refl -> case bindArgsAppend es wsl fsl of
-                    Refl -> case lenBindArgs wsl bs es args of
-                        Refl -> case unfoldDirectCalls Zero Zero (bindArgs es wsl) (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) f SLNil ps recs e bound of
-                            Refl ->
-                                selectStructuralAlt
-                                    Zero
-                                    sl
-                                    (shiftLamBs (Succ Zero) bs)
-                                    (applyDirectCalls Zero (lamsLen (Succ Zero) bs) ps e)
-                                    es
-                                    st
-                                    ready
-                                    (selectFixBranch sl alts at)
-                                    (shiftLamArgs (Succ Zero) bs args)
+        (actEAt Zero Zero (appSL ys (bindArg w (bindArg f SLNil))) (ECase q (EVar (lenSL ys)) r (dataFixAlts (lenSL ys) alts)))
+        (applyArgs (actEAt Zero Zero (appSL ys (bindArg w (bindArg f SLNil))) (lamsE (shiftLamBs (Succ (lenSL ys)) bs) (applyDirectCalls Zero (lamsLen (Succ (lenSL ys)) bs) ps e))) es)
+selectDataCaseAt ys q r alts bs ps e w f es at st ready =
+    let sl = appSL ys (bindArg w (bindArg f SLNil))
+        t = lenSL ys
+        branch = lamsE (shiftLamBs (Succ t) bs) (applyDirectCalls Zero (lamsLen (Succ t) bs) ps e)
+     in case actEAtCase Zero Zero sl q (EVar t) r (dataFixAlts t alts) of
+            Refl -> case actEAtPos Zero ys (RANom (CoRefl unitBody)) w (bindArg f SLNil) of
+                Refl -> selectStructuralHead (actEAt Zero Zero sl branch) es st ready (selectFixBranchAt sl t alts at)
 
--- | The lambda after unfolding the fixed point, with its argument still bound.
-type UnfoldedDataFix f tm mp d q r alts =
+-- | Return the selected branch after binding its fields and recursive results.
+reduceDataCaseAt ::
+    foreach (ys :: SubList) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (bs :: List LamB) (ps :: List Nat) (e :: Expr) ->
+    foreach (w :: Expr) (f :: Expr) (es :: List Expr) (recs :: List Expr) ->
+    Lookup alts j (MkDataFixAlt bs ps e) ->
+    StepsTo sig g w (ECon d j ts (ordinaryTags es) [] [] es) ->
+    FieldsReady ELit (ordinaryTags es) es ->
+    LamArgs bs es ->
+    BoundFields (bindArgs es (appSL ys (bindArg w SLNil))) ps recs ->
+    NonCastSteps
+        sig
+        g
+        (actEAt Zero Zero (appSL ys (bindArg w (bindArg f SLNil))) (ECase q (EVar (lenSL ys)) r (dataFixAlts (lenSL ys) alts)))
+        (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs es (appSL ys (bindArg w SLNil))) SLNil)) e)
+reduceDataCaseAt ys q r alts bs ps e w f es recs at step ready args bound =
+    let sl = appSL ys (bindArg w (bindArg f SLNil))
+        prefix = appSL ys (bindArg w SLNil)
+        fsl = bindArg f SLNil
+        t = lenSL ys
+        body = applyDirectCalls Zero (lamsLen (Succ t) bs) ps e
+     in case appendScrutinee ys w f of
+            Refl -> case bindArgsAppend es prefix fsl of
+                Refl -> case lenBindArgs prefix bs es args of
+                    Refl -> case scrutineeLength ys w of
+                        Refl -> case unfoldDirectCalls Zero Zero (bindArgs es prefix) (RANom (CoRefl unitBody)) f SLNil ps recs e bound of
+                            Refl ->
+                                ncsTrans
+                                    (selectDataCaseAt ys q r alts bs ps e w f es at step ready)
+                                    (betaFields Zero sl (shiftLamBs (Succ t) bs) body es (shiftLamArgs (Succ t) bs args))
+
+-- | The list binds the trailing arguments, scrutinee and fixed point.
+caseArgsLength :: foreach (ys :: SubList) (w :: Expr) (f :: Expr) -> lenSL (appSL ys (bindArg w (bindArg f SLNil))) :~: Succ (Succ (lenSL ys))
+caseArgsLength SLNil _ _ = Refl
+caseArgsLength (SLCons _ _ ys) w f = case caseArgsLength ys w f of Refl -> Refl
+
+-- | Appending an empty list leaves the substitution alone.
+appSLNil :: foreach (pre :: SubList) -> appSL pre SLNil :~: pre
+appSLNil SLNil = Refl
+appSLNil (SLCons _ _ pre) = case appSLNil pre of Refl -> Refl
+
+-- | An open scrutinee remains neutral after the case is exposed.
+reflectDataCaseAt ::
+    foreach (sig :: Sig) (rt :: RoleTable) (sk :: SkelTy) (ys :: SubList) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (w :: Expr) (f :: Expr) ->
+    NeReach sig g w ->
+    Red0O
+        sig
+        rt
+        sk
+        g
+        ( actEAt
+            Zero
+            Zero
+            (appSL ys (bindArg w (bindArg f SLNil)))
+            (ECase q (EVar (lenSL ys)) r (dataFixAlts (lenSL ys) alts))
+        )
+reflectDataCaseAt sig rt sk ys q r alts w f neutral =
+    let sl = appSL ys (bindArg w (bindArg f SLNil))
+        depth = lenSL ys
+        branches = dataFixAlts depth alts
+     in case actEAtCase Zero Zero sl q (EVar depth) r branches of
+            Refl -> case actEAtPos Zero ys (RANom (CoRefl unitBody)) w (bindArg f SLNil) of
+                Refl -> reflectStructuralCase sig rt sk (actTyAt Zero Zero sl q) (actTyAt Zero Zero sl r) (actEsAt Zero Zero sl branches) neutral
+
+-- | The body of a structural fixed point under the scrutinee and self.
+type StructuralBody bs q r alts =
+    lamsE
+        (shiftLamBs (Succ Zero) bs)
+        (ECase q (EVar (lamsLen Zero bs)) r (dataFixAlts (lamsLen Zero bs) alts))
+
+-- | The initial lambda after unfolding a fixed point.
+type UnfoldedDataFixAt f tm mp d bs q r alts =
     ELam
         tm
         (substTy Zero (termRepl f) mp)
         (substTy Zero (termRepl f) d)
-        (substE (Succ Zero) (shiftRepl Zero (termRepl f)) (ECase q (EVar Zero) r (dataFixAlts Zero alts)))
+        (substE (Succ Zero) (shiftRepl Zero (termRepl f)) (StructuralBody bs q r alts))
 
--- | Unfold a structural fixed point with no lambdas after the scrutinee.
-unaryFixStep ::
+-- | Unfold a structural fixed point without moving its cases under lambdas.
+unfoldDataFixAt ::
     forall sig g.
-    foreach (a :: Ty) (d :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) ->
-    Step sig g (dataFix a d tm mp [] q r alts) (UnfoldedDataFix (dataFix a d tm mp [] q r alts) tm mp d q r alts)
-unaryFixStep _ _ _ _ _ _ _ = SFix
+    foreach (a :: Ty) (d :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) ->
+    Step sig g (dataFix a d tm mp bs q r alts) (UnfoldedDataFixAt (dataFix a d tm mp bs q r alts) tm mp d bs q r alts)
+unfoldDataFixAt _ _ _ _ _ _ _ _ = SFix
 
--- | Apply the unfolded lambda and bind the scrutinee and fixed point.
-unaryBeta ::
-    foreach (f :: Expr) (d :: Ty) (tm :: TermMode) (mp :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (w :: Expr) ->
+-- | Substitute the first argument under the remaining lambdas.
+betaScrutineeAt ::
+    foreach (f :: Expr) (d :: Ty) (tm :: TermMode) (mp :: Ty) (bs :: List LamB) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (w :: Expr) ->
     NonCastSteps
         sig
         g
-        (EApp (UnfoldedDataFix f tm mp d q r alts) w)
-        (actEAt Zero Zero (SLCons DummyK w (SLCons DummyK f SLNil)) (ECase q (EVar Zero) r (dataFixAlts Zero alts)))
-unaryBeta f _ _ _ _ _ _ _ =
+        (EApp (UnfoldedDataFixAt f tm mp d bs q r alts) w)
+        (actEAt Zero Zero (bindArg w (bindArg f SLNil)) (StructuralBody bs q r alts))
+betaScrutineeAt f _ _ _ _ _ _ _ _ =
     case shiftReflect Zero f of
         Refl -> NCSStep Refl SBeta NCSRefl

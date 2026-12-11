@@ -9,6 +9,7 @@ module DHCore.Dep.Logical.FixDataAct (
     FieldsThrough (..),
     FixAltScope (..),
     actStructuralAlts (..),
+    actFixAlts,
     actDataFix,
     BoundFields (..),
     boundTerms (..),

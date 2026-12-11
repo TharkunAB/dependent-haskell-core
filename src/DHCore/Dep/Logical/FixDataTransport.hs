@@ -70,12 +70,12 @@ actSubLamBs c k e (MkLamB _ _ _ : bs) =
 
 -- | The ambient cutoff is above the scrutinee, fields and hypotheses.
 branchCutoffTransport ::
-    foreach (c :: Nat) (bs :: List LamB) (ps :: List Nat) ->
-    hypothesisCutoff Zero (lamsLen (Succ c) bs) ps :~: plus (plus (positionCount ps) (lamsLen (Succ Zero) bs)) c
-branchCutoffTransport c bs ps =
-    case cutoffArgLen Zero (lamsLen (Succ c) bs) ps of
-        Refl -> case lamsLenPlus (Succ Zero) c bs of
-            Refl -> case plusAssoc (positionCount ps) (lamsLen (Succ Zero) bs) c of Refl -> Refl
+    foreach (base :: Nat) (c :: Nat) (bs :: List LamB) (ps :: List Nat) ->
+    hypothesisCutoff Zero (lamsLen (plus base c) bs) ps :~: plus (plus (positionCount ps) (lamsLen base bs)) c
+branchCutoffTransport base c bs ps =
+    case cutoffArgLen Zero (lamsLen (plus base c) bs) ps of
+        Refl -> case lamsLenPlus base c bs of
+            Refl -> case plusAssoc (positionCount ps) (lamsLen base bs) c of Refl -> Refl
 
 -- | Keep the insertion below each recursive result binder.
 ihInsert ::

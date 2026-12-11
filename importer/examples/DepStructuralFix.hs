@@ -13,6 +13,11 @@ listLength :: NatList Nat -> Nat
 listLength Nil = Z
 listLength (Cons _ xs) = S (listLength xs)
 
+-- | Recurse on the first list and return a function of the second list.
+listAppend :: NatList Nat -> NatList Nat -> NatList Nat
+listAppend Nil ys = ys
+listAppend (Cons x xs) ys = Cons x (listAppend xs ys)
+
 -- | A recursive call that rebuilds its argument.
 listRebuild :: NatList Nat -> Nat
 listRebuild Nil = Z

@@ -16,14 +16,13 @@ import DHCore.Dep.Logical.FixDataAct (BoundFields (..), boundTerms (..), recursi
 import DHCore.Dep.Logical.FixDataFields (CodeChoice (..), FieldTypes (..), FieldTyping, UniformFields (..), selectFieldTypes, shiftUniformFields, typeFields)
 import DHCore.Dep.Logical.FixDataForce (CastIH (..), FieldCasts (..))
 import DHCore.Dep.Logical.FixDataInduction (DirectIH (..))
-import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), bindArg (..), bindArgs (..), bindArgsCons, bindArgsNil, ordinaryTags (..), selectFixBranch, selectStructuralHead, shiftLamArgs, simpleDataCase)
+import DHCore.Dep.Logical.FixDataSteps (LamArgs (..), appSLNil, bindArg (..), bindArgs (..), bindArgsCons, bindArgsNil, caseArgsLength, ordinaryTags (..), reduceDataCaseAt, selectDataCaseAt, shiftLamArgs)
 import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), applyDirectCalls (..), dataFixAlts (..))
 import DHCore.Dep.Logical.FixNat (appSL (..))
 import DHCore.Dep.Logical.FixNatSyntax (LamB, lamsE (..), lamsLen (..), shiftLamBs (..))
 import DHCore.Dep.Logical.NbE (SubList (..))
 import DHCore.Dep.Logical.Open.Steps (preserveNcs, wrapCS (..))
-import DHCore.Dep.Logical.SubAction (actEAt (..), actEsAt (..), actTyAt (..))
-import DHCore.Dep.Logical.SubActionCon (actEAtCase, actEAtVarZero)
+import DHCore.Dep.Logical.SubAction (actEAt (..), lenSL (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..), Sig)
 import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (Expr (..), Ty, applyArgs (..))
@@ -100,68 +99,69 @@ boundSelection sl (_ : bs) (e : es) (OneArg args) (UniformSelect fs) (FieldsUse 
                 (boundSelection (bindArg e sl) bs es args fs ihs)
 
 -- | The arguments and the fixed point to substitute into the active case.
-type CaseArgs w f = bindArg w (bindArg f SLNil)
+type CaseArgs ys w f = appSL ys (bindArg w (bindArg f SLNil))
 
 -- | The active branch syntax with the fixed point and scrutinee bound.
-type ActiveCase w f q r alts = actEAt Zero Zero (CaseArgs w f) (ECase q (EVar Zero) r (dataFixAlts Zero alts))
+type ActiveCase ys w f q r alts = actEAt Zero Zero (CaseArgs ys w f) (ECase q (EVar (lenSL ys)) r (dataFixAlts (lenSL ys) alts))
 
 -- | The field typing of the actual branch with its instantiations.
-type FieldSpineTyping :: Sig -> List Entry -> List LamB -> Expr -> Expr -> List Expr -> Type
-data FieldSpineTyping sig g bs w f fs where
+type FieldSpineTyping :: Sig -> List Entry -> SubList -> List LamB -> Expr -> Expr -> List Expr -> Type
+data FieldSpineTyping sig g ys bs w f fs where
     FieldSpineTyping ::
-        FieldTyping sig g Zero (CaseArgs w f) (shiftLamBs (Succ Zero) bs) body fs r ->
-        FieldSpineTyping sig g bs w f fs
+        FieldTyping sig g Zero (CaseArgs ys w f) (shiftLamBs (Succ (lenSL ys)) bs) body fs r ->
+        FieldSpineTyping sig g ys bs w f fs
 
 -- | The recursive inputs and the steps to the branch's premise.
-type StructuralBranch :: Sig -> List Entry -> Ty -> (Expr -> Type) -> List Bool -> List Expr -> List LamB -> List Nat -> Expr -> Expr -> Expr -> Expr -> Type
-data StructuralBranch sig g a p mask fs bs ps e w f eCase where
+type StructuralBranch :: Sig -> List Entry -> SubList -> Ty -> (Expr -> Type) -> List Bool -> List Expr -> List LamB -> List Nat -> Expr -> Expr -> Expr -> Expr -> Type
+data StructuralBranch sig g ys a p mask fs bs ps e w f eCase where
     StructuralBranch ::
         foreach (recs :: List Expr) ->
         FieldIHs sig g a p mask fs recs ->
-        FieldSpineTyping sig g bs w f fs ->
-        BoundFields (bindArgs fs (bindArg w SLNil)) ps recs ->
-        NonCastSteps sig g eCase (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs fs (bindArg w SLNil)) SLNil)) e) ->
-        StructuralBranch sig g a p mask fs bs ps e w f eCase
+        FieldSpineTyping sig g ys bs w f fs ->
+        BoundFields (bindArgs fs (appSL ys (bindArg w SLNil))) ps recs ->
+        NonCastSteps sig g eCase (actEAt Zero Zero (recursiveArgs recs f (appSL (bindArgs fs (appSL ys (bindArg w SLNil))) SLNil)) e) ->
+        StructuralBranch sig g ys a p mask fs bs ps e w f eCase
 
 -- | The case reduces to the premise with all its recursive calls justified.
 structuralBranch ::
-    foreach (sig :: Sig) (g :: List Entry) ->
+    foreach (sig :: Sig) (g :: List Entry) (ys :: SubList) ->
     WfSig sig ->
     foreach (a :: Ty) (q :: Ty) (r :: Ty) (alts :: List DataFixAlt) (bs :: List LamB) (ps :: List Nat) (e :: Expr) ->
     foreach (w :: Expr) (f :: Expr) (es :: List Expr) (fs :: List Expr) ->
     Lookup alts j (MkDataFixAlt bs ps e) ->
     CodeChoice codes mask ->
-    UniformFields a (Succ Zero) bs mask ps ->
+    UniformFields a (Succ (lenSL ys)) bs mask ps ->
     LamArgs bs fs ->
     FieldCasts es fs ->
     All2 (DirectIH (CastIH sig g a p)) codes es ->
     StepsTo sig g w (ECon d j ts (ordinaryTags fs) [] [] fs) ->
     FieldsReady ELit (ordinaryTags fs) fs ->
-    HasType sig g (ActiveCase w f q r alts) t ->
-    StructuralBranch sig g a p mask fs bs ps e w f (ActiveCase w f q r alts)
-structuralBranch sig g ws a q r alts bs ps e w f es fs at codes uniform args cast ih st ready dcase =
-    let sl = bindArg w (bindArg f SLNil)
-        altsE = dataFixAlts Zero alts
-        bs' = shiftLamBs (Succ Zero) bs
-        body = applyDirectCalls Zero (lamsLen (Succ Zero) bs) ps e
+    HasType sig g (ActiveCase ys w f q r alts) t ->
+    StructuralBranch sig g ys a p mask fs bs ps e w f (ActiveCase ys w f q r alts)
+structuralBranch sig g ys ws a q r alts bs ps e w f es fs at codes uniform args cast ih st ready dcase =
+    let sl = appSL ys (bindArg w (bindArg f SLNil))
+        depth = Succ (lenSL ys)
+        altsE = dataFixAlts (lenSL ys) alts
+        bs' = shiftLamBs depth bs
+        body = applyDirectCalls Zero (lamsLen depth bs) ps e
         chosen = actEAt Zero Zero sl (lamsE bs' body)
-     in case actEAtCase Zero Zero sl q (EVar Zero) r altsE of
-            Refl -> case actEAtVarZero Zero Zero (bindArg f SLNil) of
+     in case caseArgsLength ys w f of
+            Refl -> case appSLNil sl of
                 Refl ->
                     let dapp =
                             preserveNcs
                                 sig
                                 g
                                 ws
-                                (ECase (actTyAt Zero Zero sl q) w (actTyAt Zero Zero sl r) (actEsAt Zero Zero sl altsE))
+                                (actEAt Zero Zero sl (ECase q (EVar (lenSL ys)) r altsE))
                                 (applyArgs chosen fs)
                                 dcase
-                                (selectStructuralHead chosen fs st ready (selectFixBranch sl alts at))
-                        args' = shiftLamArgs (Succ Zero) bs args
-                        uf = shiftUniformFields a (Succ Zero) bs uniform
+                                (selectDataCaseAt ys q r alts bs ps e w f fs at st ready)
+                        args' = shiftLamArgs depth bs args
+                        uf = shiftUniformFields a depth bs uniform
                         typed = typeFields sig g ws Zero sl bs' body fs args' dapp
                         fields = selectFieldTypes Zero a sl SLNil bs' fs args' uf typed
                      in case collectFieldIH es codes cast fields ih of
                             SomeFieldIHs recs rr ->
-                                let binding = boundSelection (bindArg w SLNil) bs fs args uniform rr
-                                 in StructuralBranch recs rr (FieldSpineTyping typed) binding (simpleDataCase q r alts bs ps e w f fs recs at args binding st ready)
+                                let binding = boundSelection (appSL ys (bindArg w SLNil)) bs fs args uniform rr
+                                 in StructuralBranch recs rr (FieldSpineTyping typed) binding (reduceDataCaseAt ys q r alts bs ps e w f fs recs at st ready args binding)
