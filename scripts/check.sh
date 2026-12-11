@@ -907,11 +907,19 @@ check_dep_data_fix() {
   echo "PASS DepStructuralFix.hs logical unary and curried recursion, mutation and demand controls"
 }
 
+# Require only logical-argument errors and check the failing expressions.
+legacy_argument_errors() {
+  local log=$1 count=$2 site
+  shift 2
+  [[ "$(grep -c 'error:' "$log")" -eq "$count" && "$(grep -Fc '[GHC-89317]' "$log")" -eq "$count" ]] || return 1
+  for site in "$@"; do grep -Fq "$site" "$log" || return 1; done
+}
+
 # Replay the two provider premises across a source-hidden import.
 check_declared_premises() {
-  local lvl out_dir provider consumer native runtime pkg_dir pkg_db ghc_pkg base_id
+  local lvl out_dir provider consumer native observation expected runtime pkg_dir pkg_db ghc_pkg base_id
   local provider_unit=dhcore-mode-provider-0
-  local -a provider_flags
+  local -a provider_flags native_flags
   ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
   base_id=$("$ghc_pkg" --global field base id --simple-output)
   for lvl in $(ex_opts 0 2); do
@@ -962,42 +970,52 @@ EOF_PKG
       in_decl && /LogicalResult: certified/ { found = 1 }
       END { exit !found }
     ' "$out_dir/ModeProvider.iface"
-    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
-      "${provider_flags[@]}" -hidir "$native" -odir "$native" "$consumer"
-    cat >"$native/Main.hs" <<'EOF_HS'
-{-# LANGUAGE LogicalTypes #-}
-module Main where
+    native_flags=(-v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint
+      "${provider_flags[@]}" -i"$native" -hidir "$native" -odir "$native")
+    "$GHC" "${native_flags[@]}" "$consumer"
+    cp "$ROOT/importer/examples/ModeLegacyStatic.hs" "$native/"
+    cp "$ROOT/importer/examples/ModeLegacyNative.hs" "$native/Main.hs"
 
-import ModeConsumer (pass)
-import ModeProvider (idP)
+    # Checked logical declarations require the legacy input to be finite.
+    "$GHC" "${native_flags[@]}" "$native/ModeLegacyStatic.hs"
+    if "$GHC" "${native_flags[@]}" -DCHECK_BOTTOM "$native/ModeLegacyStatic.hs" >"$native/legacy-static.stderr" 2>&1 ||
+      ! legacy_argument_errors "$native/legacy-static.stderr" 1 'invalid = uses (idP (error "legacy static bottom"))'; then
+      cat "$native/legacy-static.stderr"
+      echo "FAIL legacy all-finite certificate in a checked logical declaration at -O$lvl"
+      exit 1
+    fi
 
-uses :: Bool %L -> Bool
-uses b = b
-
-main :: IO ()
-main = print (pass (error "unused input"), uses (idP True))
-EOF_HS
-    "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c -dcore-lint -dstg-lint \
-      "${provider_flags[@]}" -i"$native" -hidir "$native" -odir "$native" "$native/Main.hs"
+    # Later compilers observe an ordinary Bool at a programmatic call site.
+    if "$GHC" "${native_flags[@]}" -DCHECK_OBSERVATION "$native/Main.hs" >"$native/observation.stderr" 2>&1; then
+      "$GHC" "${native_flags[@]}" -DCHECK_BOTTOM "$native/Main.hs"
+      expected=$'(True,True)\nlegacy programmatic bottom demanded\nTrue'
+      observation="checked programmatic Bool observation"
+    else
+      if ! legacy_argument_errors "$native/observation.stderr" 1 'observe b = uses b'; then
+        cat "$native/observation.stderr"
+        echo "FAIL ordinary Bool observation probe at -O$lvl"
+        exit 1
+      fi
+      if "$GHC" "${native_flags[@]}" -DCHECK_BOTTOM "$native/Main.hs" >"$native/legacy-programmatic.stderr" 2>&1 ||
+        ! legacy_argument_errors "$native/legacy-programmatic.stderr" 2 \
+          'reached = uses (idP (error "legacy programmatic bottom"))' \
+          'discarded = const True (uses (idP (error "discarded legacy input")))'; then
+        cat "$native/legacy-programmatic.stderr"
+        echo "FAIL legacy all-finite certificate at a programmatic call site at -O$lvl"
+        exit 1
+      fi
+      "$GHC" "${native_flags[@]}" "$native/Main.hs"
+      expected="(True,True)"
+      observation="static-only programmatic Bool restriction"
+    fi
     "$GHC" -v0 -package-env - "${provider_flags[@]}" -rtsopts \
       "$native/Main.o" "$native/ModeConsumer.o" -o "$native/control"
     runtime=$(timeout 30 "$native/control" +RTS -M1G -RTS)
-    if [[ "$runtime" != "(True,True)" ]]; then
+    if [[ "$runtime" != "$expected" ]]; then
       echo "FAIL declared-premises native control at -O$lvl: $runtime"
       exit 1
     fi
-    cat >>"$native/Main.hs" <<'EOF_HS'
-
-invalid :: Bool
-invalid = uses (idP (error "legacy bottom"))
-EOF_HS
-    if "$GHC" -v0 -package-env - -fforce-recomp -O"$lvl" -c "${provider_flags[@]}" \
-      -i"$native" -hidir "$native" -odir "$native" "$native/Main.hs" >"$native/legacy-bottom.stderr" 2>&1 ||
-      ! grep -Fq '[GHC-89317]' "$native/legacy-bottom.stderr"; then
-      cat "$native/legacy-bottom.stderr"
-      echo "FAIL legacy idP on bottom must fail the logical argument check at -O$lvl"
-      exit 1
-    fi
+    echo "PASS $observation at -O$lvl"
   done
   echo "PASS declared programmatic premises and source-hidden legacy all-finite controls"
 }
