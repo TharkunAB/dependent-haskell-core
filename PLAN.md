@@ -2868,6 +2868,15 @@ equality transport still needs typing for the arm using the selected
 pointwise evidence. These proofs use the current consistency argument, so
 an extended kernel must retain the NoFunExt boundary for these results.
 
+`FunExt.PointwiseNominal` covers the imported single nominal slot of `(:~:)`.
+It preserves the checked continuation through selection and coercion
+substitution. The selected closed coercion establishes observations at the
+pointwise endpoints. The Pair arm uses the first match for the first index
+and the second match for the second index. The artifact replay confirms the
+same order after inlining. The artifact format stores the expression and
+its type. Applying the theorem to a linked artifact still needs the actual
+logical derivation of the closed provider and typing of the closed arm.
+
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found
 the repaired proof unsound as written (its relation must be typed); a
