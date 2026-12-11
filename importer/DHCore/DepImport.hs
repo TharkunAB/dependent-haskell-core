@@ -9361,6 +9361,19 @@ checkUnpackedWorkerAlts tc mask tyArgs alts = do
                         failM ("scalar worker alternative disagrees with its representation: " ++ pp dc)
         _ -> failM ("invalid constructor alternative for scalar worker type: " ++ pp tc)
 
+{- Note [Int# result of an indexed constructor case]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A GADT constructor alternative can end in a nominal equality binder.
+The kernel represents that binder by a coercion lambda whose result
+must have kind KType. Core allows the alternative to return Int#.
+
+Translate this case with result Int. Each selected alternative puts
+its Int# in I#. ECon demands a TagPrim field before the constructor
+is ready. The outer case demands that I# and immediately returns the
+observed field. This adds no demand to unselected alternatives and
+preserves the original worker result type and its call sites.
+-}
+
 -- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
@@ -9430,7 +9443,28 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
         scrut' <- trExpr env scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
         let caseAlg cons = do
-                let bDead =
+                -- See Note [Int# result of an indexed constructor case].
+                let endsInNominalEq (MkCon slots) = case reverse slots of
+                        SEq{} : _ -> True
+                        _ -> False
+                resultBox <-
+                    if resTy `eqType` mkTyConApp intPrimTyCon [] && any endsInNominalEq cons
+                        then do
+                            unless (idType b `eqType` exprType scrut && all (\(Core.Alt _ _ rhs) -> exprType rhs `eqType` resTy) alts) $
+                                failM "Int# constructor case has a mismatched binder or result type"
+                            (intDecl, _) <- tyConInfoMasked (dataConTyCon intDataCon) []
+                            pure (Just (nat intDecl))
+                        else pure Nothing
+                let boxResult = maybe id (\intDecl e -> ECon intDecl Zero [] [TagPrim] [] [] [e]) resultBox
+                    trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
+                    resultType scope = maybe (trTy scope resTy) (pure . TCon) resultBox
+                    unbox e = case resultBox of
+                        Nothing -> e
+                        Just _ ->
+                            let selectorTy = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)
+                                alt = ELam ModeP TMultMany selectorTy (EApp (EVar Zero) (EMatch Matchable))
+                             in ECase TMultMany e (TPrim PInt) [alt]
+                    bDead =
                         not (isCoVar b)
                             && not (any ((b `elemVarSet`) . tyCoVarsOfType) (resTy : tyArgs))
                             && not (any (\(Core.Alt _ bs rhs) -> b `elemVarSet` exprFreeVars (Core.mkLams bs rhs)) alts)
@@ -9457,7 +9491,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                                     _ -> True
                                 )
                                 (zip (tyConDataCons tc) cons)
-                let liftedRes = isLiftedTypeKind (typeKind resTy)
+                let liftedRes = isJust resultBox || isLiftedTypeKind (typeKind resTy)
                 if bDead || canReconstructCaseBndr
                     then do
                         -- GHC's IfaceToCore.tcIfaceExpr hardcodes case_mult = ManyTy for every
@@ -9468,7 +9502,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                                 if bDead && q == TMultMany && hasLinearInEnv && all (\(MkCon ss) -> null ss) cons
                                     then TMultOne
                                     else q
-                        r <- trTy env resTy
+                        r <- resultType env
                         slotArgs <- mapM (slotArgIn env) declSlots
                         ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
@@ -9483,29 +9517,29 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                                                 conExpr = Core.mkConApp dc (map Core.Type tyArgs ++ map Core.varToCoreExpr bs)
                                              in Core.Let (Core.NonRec bLocal conExpr) rhs
                                         | otherwise = rhs
-                                 in altLams env dc qEff argEnv slots bs resTy rhs' liftedRes
+                                 in altLams env dc qEff argEnv slots bs trArm rhs' liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis qEff slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
-                                        [rhs] -> defaultAlt env dc slots ty (\env' -> trExprAt env' resTy rhs)
+                                        [rhs] -> defaultAlt env dc slots ty (`trArm` rhs)
                                         _ -> absurdAlt env dc slots ty
-                        pure (ECase qEff scrut' r alts')
+                        pure (unbox (ECase qEff scrut' r alts'))
                     else do
                         bTy <- trTy env (idType b)
                         let inner = BVar b : env
                             q1 = shiftTy Zero q
-                        r <- trTy inner resTy
+                        r <- resultType inner
                         slotArgs <- mapM (slotArgIn inner) declSlots
                         ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         let argEnv = Syn.tyArgs (revTys ts)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs resTy rhs liftedRes
+                            Just (Core.Alt _ bs rhs) -> altLams inner dc q1 argEnv slots bs trArm rhs liftedRes
                             Nothing ->
                                 let ty = galtTy slots (slotFieldPis q1 slots argEnv) argEnv r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
-                                        [rhs] -> defaultAlt inner dc slots ty (\env' -> trExprAt env' resTy rhs)
+                                        [rhs] -> defaultAlt inner dc slots ty (`trArm` rhs)
                                         _ -> absurdAlt inner dc slots ty
-                        pure (ELet q bTy scrut' (ECase q1 (EVar 0) r alts'))
+                        pure (ELet q bTy scrut' (unbox (ECase q1 (EVar 0) r alts')))
         case decl of
             Just (MkNewDecl _ _) -> case alts of
                 [Core.Alt Core.DEFAULT [] rhs] -> do
@@ -9560,48 +9594,48 @@ varUsedInTypes x xs rhs = any ((x `elemVarSet`) . tyCoVarsOfType . varType) xs |
 type lambda at an existential slot, a coercion lambda at an equation
 slot, and an ordinary or retained lambda at a field slot.
 -}
-altLams :: [Bnd] -> DataCon -> Ty -> [Arg] -> [Slot] -> [Var] -> R.Type -> Core.CoreExpr -> Bool -> M Expr
-altLams env _ _ _ [] [] resTy rhs _ = trExprAt env resTy rhs
-altLams env dc q argEnv (SEx _ : slots) (x : xs) resTy rhs liftedRes
+altLams :: [Bnd] -> DataCon -> Ty -> [Arg] -> [Slot] -> [Var] -> ([Bnd] -> Core.CoreExpr -> M Expr) -> Core.CoreExpr -> Bool -> M Expr
+altLams env _ _ _ [] [] trArm rhs _ = trArm env rhs
+altLams env dc q argEnv (SEx _ : slots) (x : xs) trArm rhs liftedRes
     | isTyVar x =
         ETLam ModeP
             <$> trKind env (tyVarKind x)
-            <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
-altLams env dc q argEnv (SEq _ : slots) (x : xs) resTy rhs liftedRes
+            <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+altLams env dc q argEnv (SEq _ : slots) (x : xs) trArm rhs liftedRes
     | isCoVar x
     , Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType x) =
         let Pair t1 t2 = coVarTypes x
          in ECoLam
                 <$> trTy env t1
                 <*> trTy env t2
-                <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgCo (CoVar Zero) : shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
-altLams env dc q argEnv (SEqR _ : slots) (x : xs) resTy rhs liftedRes
+                <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgCo (CoVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+altLams env dc q argEnv (SEqR _ : slots) (x : xs) trArm rhs liftedRes
     | isCoVar x
     , Just (R.Representational, l, r) <- getEqPredTys_maybe (varType x) =
         ECoLamR
             <$> trLiftedTy env l
             <*> trLiftedTy env r
-            <*> altLams (BVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
-altLams env dc q argEnv (SPrimField p : slots) (x : xs) resTy rhs liftedRes
+            <*> altLams (BVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+altLams env dc q argEnv (SPrimField p : slots) (x : xs) trArm rhs liftedRes
     | not (isTyVar x || isCoVar x) = do
         t <- trTy env (varType x)
         unless (t == TPrim p) $ failM ("wrong primitive field binder: " ++ pp x)
         ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim p))
-            <$> altLams (BPrimVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
-altLams env dc q argEnv (SSizeOrd{} : slots) (x : xs) resTy rhs liftedRes
+            <$> altLams (BPrimVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+altLams env dc q argEnv (SSizeOrd{} : slots) (x : xs) trArm rhs liftedRes
     | not (isTyVar x || isCoVar x)
     , Size.isSizeOrdPredTy (varType x) =
         ESizeOrdLam
             <$> trTy env (varType x)
-            <*> altLams (BVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
-altLams env dc q argEnv (SField fieldPi _ : slots) (x : xs) resTy rhs liftedRes
+            <*> altLams (BVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
+altLams env dc q argEnv (SField fieldPi _ : slots) (x : xs) trArm rhs liftedRes
     | not (isTyVar x || isCoVar x) =
         let mp = caseFieldMult q (substParamsD Zero argEnv fieldPi)
             useRet = slotsMention Zero slots || ((not (null slots) || liftedRes) && varUsedInTypes x xs rhs)
             mkLam = if useRet then ELamR ModeP Required mp else ELam ModeP mp
          in mkLam
                 <$> trTy env (varType x)
-                <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs resTy rhs liftedRes
+                <*> altLams (BVar x : env) dc (shiftTy Zero q) (ArgTy (TVar Zero) : shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
 altLams _ dc _ _ _ _ _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
 
 {- | The expansion of a @DEFAULT@ alternative: binders that follow the

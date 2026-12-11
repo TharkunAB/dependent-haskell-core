@@ -1604,6 +1604,26 @@ check_strict_primitive() {
   echo "PASS strict primitive constructor fields"
 }
 
+check_indexed_int_worker() {
+  local lvl output
+  for lvl in $(ex_opts 0 2); do
+    output=$(run_dep_example "$ROOT/importer/examples/DepIndexedInt.hs" "$lvl") || { echo "$output"; exit 1; }
+    if ! {
+      grep -Eq '^OK +observe :: ' <<<"$output" &&
+      grep -Eq '^ +observed = ECon .*\[TagPrim\].*ELit \(LInt \(Nonnegative \(B2 BZero\)\)\)' <<<"$output" &&
+      grep -Eq '^[0-9]+ checked, 0 failed, 0 outside the subset' <<<"$output" &&
+      ! grep -Eq '^OK +.*\[assumes:' <<<"$output" &&
+      grep -q 'changed bindings rejected, 0 accepted,' <<<"$output" &&
+      { [[ $lvl == 0 ]] || grep -Eq '^OK +\$wvalue :: .*Int#' <<<"$output"; }
+    }; then
+      echo "$output"
+      echo "FAIL indexed Int# result at -O$lvl"
+      exit 1
+    fi
+  done
+  echo "PASS indexed Int# result"
+}
+
 check_unit_worker() {
   local lvl output
   for lvl in $(ex_opts 0 2); do
@@ -3336,6 +3356,7 @@ batch_add "DepPrimitive" check_dep_primitive
 batch_add "DepPrimitiveIndex" check_dep_primitive_index
 batch_add "DepWordIndex" check_dep_word_index
 batch_add "DepStrictPrimitive" check_strict_primitive
+batch_add "DepIndexedInt" check_indexed_int_worker
 batch_add "DepUnitWorker" check_unit_worker
 batch_add "DepSoloWorker" check_solo_worker
 batch_add "BigMagnitude" check_big_magnitude
