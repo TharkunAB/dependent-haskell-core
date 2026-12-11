@@ -36,7 +36,7 @@ data GroundDatatype = NatDatatype | BoolDatatype | EmptyDatatype
 -- | The signature contains the exact declaration of the designated datatype.
 type GroundDecl :: Sig -> GroundDatatype -> Nat -> Type
 data GroundDecl sig datatype d where
-    GroundNatDecl :: Lookup sig d (NatDecl TMultMany d) -> GroundDecl sig NatDatatype d
+    GroundNatDecl :: Lookup sig d (NatDecl m d) -> GroundDecl sig NatDatatype d
     GroundBoolDecl :: Lookup sig d (MkDecl [] [MkCon [], MkCon []]) -> GroundDecl sig BoolDatatype d
     GroundEmptyDecl :: Lookup sig d (MkDecl [] []) -> GroundDecl sig EmptyDatatype d
 

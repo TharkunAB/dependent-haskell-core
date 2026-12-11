@@ -27,7 +27,7 @@ natValue d (Succ n) = ECon d (Succ Zero) [] [TagTm] [] [] [natValue d n]
 -- | The Peano declaration types each numeral in the empty context.
 natValueHasType ::
     foreach (n :: Nat) ->
-    Lookup sig d (NatDecl TMultMany d) ->
+    Lookup sig d (NatDecl m d) ->
     HasType sig [] (natValue d n) (TCon d)
 natValueHasType Zero decl = TyCon (lookupAlgInd decl) LHere KArgsNil SlotsNil
 natValueHasType (Succ n) decl =
@@ -36,7 +36,7 @@ natValueHasType (Succ n) decl =
 -- | The reflected numeral has the declared index kind in the empty context.
 natValueHasKind ::
     foreach (n :: Nat) ->
-    Lookup sig d (NatDecl TMultMany d) ->
+    Lookup sig d (NatDecl m d) ->
     HasKind sig [] (reflect (natValue d n)) (KTy (TCon d))
 natValueHasKind Zero decl = KPro (lookupAlgInd decl) KArgsNil LHere FieldsOfNil KFieldsNil
 natValueHasKind (Succ n) decl =
