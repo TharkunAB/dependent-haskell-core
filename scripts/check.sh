@@ -883,6 +883,20 @@ check_dep_retained_fix() {
   echo "PASS DepDepFunCo.hs retained recursion controls"
 }
 
+# D1 step 5a: check the ordinary list and tree shapes on imported Core.
+check_dep_data_fix() {
+  local lvl out_dir artifact out
+  for lvl in $(ex_opts 0 2); do
+    out_dir="$build_dir/import-data-fix-O$lvl"
+    mkdir -p "$out_dir"
+    artifact="$out_dir/DepStructuralFix.ohs"
+    out=$("$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$artifact" \
+      "$ohs_libdir" "$out_dir" "$lvl" "$ROOT/importer/examples/DepStructuralFix.hs") || { echo "$out"; exit 1; }
+    "$build_dir/raw-checks" --data-fix "$artifact"
+  done
+  echo "PASS DepStructuralFix.hs list and tree recursion shapes and mutation controls"
+}
+
 check_dep_logical_mode() {
   local lvl out ohs_lvl ohs_dir ohs_file ohs_out
   for lvl in $(ex_opts 0 1 2); do
@@ -3032,6 +3046,7 @@ batch_add "SourceCoherence" check_source_coherence
 batch_add "DepPlus" check_dep_plus
 batch_add "DepPlusLogical" check_dep_plus_logical
 batch_add "DepRetainedFix" check_dep_retained_fix
+batch_add "DepDataFix" check_dep_data_fix
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy

@@ -14,6 +14,9 @@ module DHCore.Dep.Logical.FixShape (
     NatFixPartsR (..),
     natFixOfR,
     natFixPartsR,
+    DataFixParts (..),
+    dataFixOf,
+    dataFixParts,
     FixArrow (..),
     fixArrow,
     FixPi (..),
@@ -21,11 +24,14 @@ module DHCore.Dep.Logical.FixShape (
 ) where
 
 import DHCore.Dep.Desc (Arg4 (..), Tm4 (..), VarSort (..))
-import DHCore.Dep.Eq (eqE)
-import DHCore.Dep.Logical.FixNatSyntax (LamB (..), natFixN, natFixR)
-import DHCore.Dep.Syntax (Co (..), Expr (..), RArg (..), Repl (..), RetVis, TermMode, Ty (..), substE, substTy, unitBody)
+import DHCore.Dep.Eq (eqE, eqTy)
+import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..), dataFix)
+import DHCore.Dep.Logical.FixNatSyntax (LamB (..), lamsLen, natFixN, natFixR)
+import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Sig, Slot (..), lookupAt)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), RArg (..), Repl (..), RetVis, TermMode, Ty (..), shiftTy, shiftTyN, substE, substTy, tConSpine, unitBody)
 import DHCore.Dep.Syntax.Desc (SynTag (..), fromDescE, toDescE)
 import Data.Nat.Dependent (Nat (..), plus)
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Recognizing recursor-shaped fixed points]
@@ -165,6 +171,75 @@ checkPartsR e p = case eqE (natFixOfR p) e of
     Just _ -> Just p
     Nothing -> Nothing
 
+-- | The arguments of 'dataFix', in its order.
+data DataFixParts = MkDataFixParts Ty Ty TermMode Ty (List LamB) Ty Ty (List DataFixAlt)
+
+-- | The fixed point that the arguments describe.
+dataFixOf :: DataFixParts -> Expr
+dataFixOf (MkDataFixParts a d tm mp bs q r alts) = dataFix a d tm mp bs q r alts
+
+{- | Read a structural fixed point on ordinary constructor fields. Use the
+declaration to delimit each alternative's field binders. Compare the
+reconstructed fixed point with the input before returning the parts.
+-}
+dataFixParts :: foreach (sig :: Sig) -> Expr -> Maybe DataFixParts
+dataFixParts sig e@(EFix a (ELam tm mp d body)) = case tConSpine d of
+    IsConSpine dn _ -> case lookupAt sig dn of
+        Just (Found (MkDecl _ cs) _) ->
+            let bs = lamsBinders body
+                n = lamsLen Zero bs
+             in case lamsBody body of
+                    ECase q (EVar x) r alts | n == x ->
+                        case dataAlts d n cs alts of
+                            Just alts' ->
+                                let p = MkDataFixParts a d tm mp (unshiftLamBs (Succ Zero) bs) q r alts'
+                                 in case eqE (dataFixOf p) e of
+                                        Just _ -> Just p
+                                        Nothing -> Nothing
+                            Nothing -> Nothing
+                    _ -> Nothing
+        _ -> Nothing
+    _ -> Nothing
+dataFixParts _ _ = Nothing
+
+-- | Read one alternative for each constructor.
+dataAlts :: Ty -> Nat -> List Con -> List Expr -> Maybe (List DataFixAlt)
+dataAlts _ _ [] [] = Just []
+dataAlts d n (MkCon slots : cs) (alt : alts) =
+    case fieldLams slots alt of
+        Just (MkFieldLams fields body) ->
+            let recs = directFields (shiftTyN (Succ n) d) fields
+             in case abstractRecFields (lamsLen (Succ n) fields) recs Zero (toDescE body) of
+                    Just premise ->
+                        fmap
+                            (MkDataFixAlt (unshiftLamBs (Succ n) fields) recs (fromDescE premise) :)
+                            (dataAlts d n cs alts)
+                    Nothing -> Nothing
+        Nothing -> Nothing
+dataAlts _ _ _ _ = Nothing
+
+-- | The ordinary field lambda binders and their body.
+data FieldLams = MkFieldLams (List LamB) Expr
+
+-- | Peel exactly the number of ordinary lambdas required by the slots.
+fieldLams :: List Slot -> Expr -> Maybe FieldLams
+fieldLams [] e = Just (MkFieldLams [] e)
+fieldLams (SField _ _ : slots) (ELam tm mp t e) = case fieldLams slots e of
+    Just (MkFieldLams fields body) -> Just (MkFieldLams (MkLamB tm mp t : fields) body)
+    Nothing -> Nothing
+fieldLams _ _ = Nothing
+
+{- | Read direct field positions in constructor order. The field type and
+scrutinee type are compared in the scope of the field annotation.
+-}
+directFields :: Ty -> List LamB -> List Nat
+directFields _ [] = []
+directFields d (MkLamB _ _ t : bs) =
+    let rest = directFields (shiftTy Zero d) bs
+     in case eqTy d t of
+            Just Refl -> lamsLen Zero bs : rest
+            Nothing -> rest
+
 -- | The parts of the type of a fixed point, in the order of 'LTyFixNat': @tmA@, @mfA@, @mpA@, @cbs@ and @rB@.
 data FixArrow = MkFixArrow TermMode Ty Ty (List LamB) Ty
 
@@ -222,51 +297,65 @@ closedRepl = Repl unitBody (RANom (CoRefl unitBody)) (ETy unitBody)
 branch. The result has @ih@ at @d@. Any other use of @rec@ fails.
 -}
 abstractRec :: Nat -> Nat -> Nat -> Tm4 SynTag -> Maybe (Tm4 SynTag)
-abstractRec k p d (DCon STTm [AOne (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])])
-    | isRecCall k p d f x = Just (DVar VTy d)
-abstractRec k p d (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])
-    | isRecCall k p d f x = Just (DVar VEx d)
-abstractRec k _ d (DVar v x) = fmap (DVar v) (abstractVar k d x)
-abstractRec k p d (DCon tag args) = fmap (DCon tag) (abstractArgs k p d args)
+abstractRec k p = abstractRecFields k [p]
 
--- | Whether @f x@ is the call @rec pred@ under @d@ binders.
-isRecCall :: Nat -> Nat -> Nat -> Nat -> Nat -> Bool
-isRecCall k p d f x = f == plus d k && x == plus d p
+{- | Replace calls on direct fields by their hypotheses. The hypothesis
+order is the order of the field indices. Reject other uses of the fixed
+point binder in terms, types, and coercions.
+-}
+abstractRecFields :: Nat -> List Nat -> Nat -> Tm4 SynTag -> Maybe (Tm4 SynTag)
+abstractRecFields k ps d (DCon STTm [AOne (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])])
+    | f == plus d k = fmap (DVar VTy) (directIndex d x d ps)
+abstractRecFields k ps d (DCon SEApp [AOne (DVar VEx f), AOne (DVar VEx x)])
+    | f == plus d k = fmap (DVar VEx) (directIndex d x d ps)
+abstractRecFields k ps d (DVar v x) = fmap (DVar v) (abstractVar k (fieldCount Zero ps) d x)
+abstractRecFields k ps d (DCon tag args) = fmap (DCon tag) (abstractArgs k ps d args)
 
--- | 'abstractRec' on each constructor field.
-abstractArgs :: Nat -> Nat -> Nat -> List (Arg4 SynTag) -> Maybe (List (Arg4 SynTag))
+-- | Find the hypothesis index for a direct recursive call under @d@ binders.
+directIndex :: Nat -> Nat -> Nat -> List Nat -> Maybe Nat
+directIndex _ _ _ [] = Nothing
+directIndex d x i (p : ps)
+    | x == plus d p = Just i
+    | otherwise = directIndex d x (Succ i) ps
+
+-- | Count the induction hypotheses.
+fieldCount :: Nat -> List Nat -> Nat
+fieldCount n [] = n
+fieldCount n (_ : ps) = fieldCount (Succ n) ps
+
+-- | 'abstractRecFields' on each constructor field.
+abstractArgs :: Nat -> List Nat -> Nat -> List (Arg4 SynTag) -> Maybe (List (Arg4 SynTag))
 abstractArgs _ _ _ [] = Just []
-abstractArgs k p d (a : as) = case abstractArg k p d a of
-    Just a' -> fmap (a' :) (abstractArgs k p d as)
+abstractArgs k ps d (a : as) = case abstractArg k ps d a of
+    Just a' -> fmap (a' :) (abstractArgs k ps d as)
     Nothing -> Nothing
 
--- | 'abstractRec' on one constructor field.
-abstractArg :: Nat -> Nat -> Nat -> Arg4 SynTag -> Maybe (Arg4 SynTag)
-abstractArg k p d (AOne t) = fmap AOne (abstractRec k p d t)
-abstractArg k p d (AMany ts) = fmap AMany (abstractTms k p d ts)
-abstractArg k p d (AUnder a) = fmap AUnder (abstractArg k p (Succ d) a)
+-- | 'abstractRecFields' on one constructor field.
+abstractArg :: Nat -> List Nat -> Nat -> Arg4 SynTag -> Maybe (Arg4 SynTag)
+abstractArg k ps d (AOne t) = fmap AOne (abstractRecFields k ps d t)
+abstractArg k ps d (AMany ts) = fmap AMany (abstractTms k ps d ts)
+abstractArg k ps d (AUnder a) = fmap AUnder (abstractArg k ps (Succ d) a)
 
--- | 'abstractRec' on each term of a list.
-abstractTms :: Nat -> Nat -> Nat -> List (Tm4 SynTag) -> Maybe (List (Tm4 SynTag))
+-- | 'abstractRecFields' on each term of a list.
+abstractTms :: Nat -> List Nat -> Nat -> List (Tm4 SynTag) -> Maybe (List (Tm4 SynTag))
 abstractTms _ _ _ [] = Just []
-abstractTms k p d (t : ts) = case abstractRec k p d t of
-    Just t' -> fmap (t' :) (abstractTms k p d ts)
+abstractTms k ps d (t : ts) = case abstractRecFields k ps d t of
+    Just t' -> fmap (t' :) (abstractTms k ps d ts)
     Nothing -> Nothing
 
 {- | The new index of a variable under @d@ binders. A bound variable keeps
 its index. Outside the branch, see 'abstractFree'.
 -}
-abstractVar :: Nat -> Nat -> Nat -> Maybe Nat
-abstractVar k Zero x = abstractFree k x
-abstractVar _ (Succ _) Zero = Just Zero
-abstractVar k (Succ d) (Succ x) = fmap Succ (abstractVar k d x)
+abstractVar :: Nat -> Nat -> Nat -> Nat -> Maybe Nat
+abstractVar k n Zero x = abstractFree k n x
+abstractVar _ _ (Succ _) Zero = Just Zero
+abstractVar k n (Succ d) (Succ x) = fmap Succ (abstractVar k n d x)
 
-{- | The new index of a variable outside the branch. @rec@ is at @k@ and
-fails. A variable below @k@ moves up by one for @ih@. A variable above
-@k@ keeps its index, because @rec@ goes away.
+{- | The new index of a variable outside the branch. Remove @rec@ at @k@
+and add @n@ induction hypothesis binders at the head of the context.
 -}
-abstractFree :: Nat -> Nat -> Maybe Nat
-abstractFree Zero Zero = Nothing
-abstractFree Zero (Succ x) = Just (Succ x)
-abstractFree (Succ _) Zero = Just (Succ Zero)
-abstractFree (Succ k) (Succ x) = fmap Succ (abstractFree k x)
+abstractFree :: Nat -> Nat -> Nat -> Maybe Nat
+abstractFree Zero _ Zero = Nothing
+abstractFree Zero n (Succ x) = Just (plus n x)
+abstractFree (Succ _) n Zero = Just n
+abstractFree (Succ k) n (Succ x) = fmap Succ (abstractFree k n x)
