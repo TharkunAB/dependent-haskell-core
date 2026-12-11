@@ -5,6 +5,7 @@
 -- | Select one nominal pointwise equation under a semantic substitution.
 module DHCore.Dep.FunExt.PointwiseOpen (
     OpenPointwiseMatch (..),
+    matchAtTarget,
     openPointwiseMatch,
     closedRetainedPointwiseMatch,
 ) where

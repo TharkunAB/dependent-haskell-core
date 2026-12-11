@@ -168,7 +168,7 @@ checkTransport index provider transport = do
     case checkLinkedOhs True False True deps mutated of
         Left message
             | "transport" `isInfixOf` message ->
-                putStrLn ("PASS swapped pointwise coercion slots rejected: " ++ message)
+                putStrLn ("PASS actual nested Pair shape and swapped pointwise coercion rejection: " ++ message)
         Left message -> fail ("unexpected swapped-slot diagnostic: " ++ message)
         Right _ -> fail "swapped pointwise coercion slots type-checked"
 
@@ -227,6 +227,9 @@ swapTransportSlots m = do
     swap (ELamR mode1 v1 mp1 a1 (ELamR mode2 v2 mp2 a2 (ELam mode3 mp3 a3 e))) =
         (ELamR mode1 v1 mp1 a1 . ELamR mode2 v2 mp2 a2 . ELam mode3 mp3 a3) <$> swapCase e
     swap _ = Nothing
+    -- Check the same weakening equations used by PointwisePair.PairCases before
+    -- changing the arm. Removing the outer binder and weakening again must
+    -- recover the actual inner scrutinee and annotations.
     swapCase
         ( ECase
                 q1
@@ -246,7 +249,15 @@ swapTransportSlots m = do
                                     ]
                             )
                     ]
-            ) =
+            )
+        | let dropCo = coerRepl (CoRefl unitBody)
+        , shiftE Zero (substE Zero dropCo e2) == e2
+        , shiftTy Zero (substTy Zero dropCo q2) == q2
+        , r2 == shiftTy Zero r1
+        , shiftTy Zero (substTy Zero dropCo l2) == l2
+        , shiftTy Zero (substTy Zero dropCo h2) == h2
+        , r1 == tConApp p [l1, substTy Zero dropCo l2]
+        , payload == EVar (Succ (Succ Zero)) =
             Just
                 ( ECase
                     q1
