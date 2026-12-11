@@ -2873,9 +2873,15 @@ It preserves the checked continuation through selection and coercion
 substitution. The selected closed coercion establishes observations at the
 pointwise endpoints. The Pair arm uses the first match for the first index
 and the second match for the second index. The artifact replay confirms the
-same order after inlining. The artifact format stores the expression and
-its type. Applying the theorem to a linked artifact still needs the actual
-logical derivation of the closed provider and typing of the closed arm.
+same order after inlining. The artifact replay derives logical typing for
+the closed provider from its reachable declaration signature and its checked
+bodies. The closed ordinary call to the two-index client selects the original
+two nominal slots and preserves typing through both substitutions. Changing
+their order fails the kernel check. The replay uses v11 artifact terms and
+types. It needs the defining equation of the imported `flipB`. After inlining,
+it needs the producer interface to retain its coercions and proof terms.
+The ordinary optimized provider interface can include a zapped coercion
+that the importer places outside its checked subset.
 
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found

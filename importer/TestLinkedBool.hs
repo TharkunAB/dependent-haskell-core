@@ -1,11 +1,17 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 
-module Main (main) where
+module TestLinkedBool (run) where
 
 import Control.Monad (unless)
 import DHCore.Dep.Check (Checked (..), checkClosed, checkKind, checkedRolesOf)
+import DHCore.Dep.Context (coEnds)
 import DHCore.Dep.Eq (eqKind, eqTy)
+import DHCore.Dep.Erase (eraseE)
+import DHCore.Dep.Preserve (preserve)
+import DHCore.Dep.Run (EvalResult (..), eval)
+import DHCore.Dep.Step (StepsTo, stepTarget)
+import DHCore.Dep.Untyped (U (..))
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as Map
 import qualified Data.IntSet as Set
@@ -27,33 +33,30 @@ import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing hiding (Sig)
 
-import DHCoreHost.CheckedEnv (CheckedEntry (..), checkedEnvEntries, checkedEnvSig, closeInCheckedEnv)
-import DHCoreHost.Link (checkLinkedOhs, linkOhsModules)
+import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig, closeInCheckedEnv)
+import DHCoreHost.Link (LinkedOhs (..), bindingSlotWidth, checkLinkedOhs, linkOhsModules)
 import DHCoreHost.OHS
 import DHCoreHost.Traverse (declRefs, exprRefs, remapDecl, remapExpr)
 import GHC.List (List)
 import GHC.Tuple (Tuple2, Unit)
-import System.Environment (getArgs)
 
-main :: IO Unit
-main = do
-    args <- getArgs
-    case args of
-        [indexPath, providerPath] -> do
-            index <- readOhsFile indexPath >>= either fail pure
-            provider <- readOhsFile providerPath >>= either fail pure
-            (_, env) <- either fail pure (checkLinkedOhs True False True [index] provider)
-            case reverse (checkedEnvEntries env) of
-                CheckedEntry "BoolProvider.projectB" _ _ _ _ : _ -> do
-                    closed <- maybe (fail "missing reachable closure") pure (closeInCheckedEnv env (EVar Zero))
-                    let sig = checkedEnvSig env
-                    putStrLn ("full signature strictly positive: " ++ show (isJust (checkLogicalSig sig)))
-                    (reachable, remapped) <- either fail pure (reachableSignature sig closed)
-                    putStrLn ("reachable declarations: " ++ show (length reachable) ++ "/" ++ show (length sig))
-                    runClosedProvider reachable remapped
-                    checkOpaqueDependency index provider
-                _ -> fail "target provider is not the final value slot"
-        _ -> fail "expected index and provider artifacts"
+-- | Recheck the logical provider and the original source-hidden client.
+run :: FilePath -> FilePath -> FilePath -> IO Unit
+run indexPath providerPath transportPath = do
+    index <- readOhsFile indexPath >>= either fail pure
+    provider <- readOhsFile providerPath >>= either fail pure
+    transport <- readOhsFile transportPath >>= either fail pure
+    (_, env) <- either fail pure (checkLinkedOhs True False True [index] provider)
+    case reverse (checkedEnvEntries env) of
+        CheckedEntry "BoolProvider.projectB" _ _ _ _ : _ -> do
+            closed <- maybe (fail "missing reachable closure") pure (closeInCheckedEnv env (EVar Zero))
+            let sig = checkedEnvSig env
+            (reachable, remapped) <- either fail pure (reachableSignature sig closed)
+            putStrLn ("reachable declarations: " ++ show (length reachable) ++ "/" ++ show (length sig))
+            runClosedProvider reachable remapped
+            checkOpaqueDependency index provider
+            checkTransport index provider transport
+        _ -> fail "target provider is not the final value slot"
 
 -- Keep the named definitions reachable from the already closed term. The
 -- kernel will independently check the pruned signature, with earlier kinds first.
@@ -78,7 +81,10 @@ reachableSignature sig expr = do
 -- Opaqueness removes the equation slot even when the value body is still present.
 checkOpaqueDependency :: OhsModule -> OhsModule -> IO Unit
 checkOpaqueDependency index provider = do
-    let flipRows = [b{ohbStatus = OhsVerified, ohbEqAbiHash = Nothing} | b <- ohsBindings index, ohbName b == "flipB"]
+    let strip b
+            | ohbName b == "flipB" = b{ohbStatus = OhsVerified, ohbEqAbiHash = Nothing}
+            | otherwise = b
+        flipRows = map strip (ohsBindings index)
     opaque <- either fail pure (stampOhsAbiHashes (index{ohsBindings = flipRows}))
     case linkOhsModules [opaque] provider of
         Left message
@@ -243,3 +249,168 @@ sameList eq xs ys = case xs of
                 Just Refl -> Just Refl
                 Nothing -> Nothing
             Nothing -> Nothing
+
+-- | Close the original saturated call. The payload is the linked example value.
+checkTransport :: OhsModule -> OhsModule -> OhsModule -> IO Unit
+checkTransport index provider transport = do
+    let imports = [(ogiKey row, ogiSlot row) | row <- ohsGlobalImports transport]
+        providers = if (GKBinding "BoolProvider" "projectB", SlotVal) `elem` imports then [provider] else []
+        deps = index : providers
+    putStrLn ("transport imports: " ++ show imports)
+    (linked, env) <- either fail pure (checkLinkedOhs True False True deps transport)
+    transportSlot <- entrySlot env "BoolTransport.transport"
+    payloadSlot <- entrySlot env "BoolIndexed.example"
+    b <- declSlot linked "GHC.Internal.Types" "Bool"
+    d <- declSlot linked "GHC.Internal.Data.Type.Equality" ":~:"
+    p <- declSlot linked "BoolIndexed" "Pair"
+    s <- declSlot linked "BoolIndexed" "SBool"
+    let false = ECon b Zero [] [] [] [] []
+        true = ECon b (Succ Zero) [] [] [] [] []
+        app = EApp (EApp (EApp (EVar transportSlot) true) false) (EVar payloadSlot)
+    closed <- maybe (fail "cannot close saturated transport and original payload") pure (closeInCheckedEnv env app)
+    let sig = checkedEnvSig env
+    case checkClosed sig closed of
+        Nothing -> fail "cannot type the closed saturated transport"
+        Just (Checked ws _ typed) ->
+            case eval sig ws (nat 96) closed typed of
+                OutOfFuel _ _ _ -> fail "transport exhausted the finite trace budget"
+                Evaluated value steps _ final -> do
+                    unless (derivSize final > 0) (fail "missing preserved result typing")
+                    case eraseE value of
+                        UCon pp Zero [UCon ss1 (Succ Zero) [_], UCon ss2 Zero [_]]
+                            | pp == Succ p && ss1 == Succ s && ss2 == Succ s -> pure ()
+                        other -> fail ("unexpected transported payload: " ++ show other)
+                    evidence <- either fail pure (selectedIndices sig ws b d closed typed steps)
+                    unless (evidence == [Succ Zero, Zero]) $
+                        fail ("selected pointwise coercions have indices " ++ show evidence)
+                    putStrLn ("PASS actual saturated Pair transport selected True then False in " ++ show (traceLength steps) ++ " typed steps")
+    mutated <- either fail pure (swapTransportSlots transport)
+    case checkLinkedOhs True False True deps mutated of
+        Left message
+            | "transport" `isInfixOf` message ->
+                putStrLn ("PASS swapped pointwise coercion slots rejected: " ++ message)
+        Left message -> fail ("unexpected swapped-slot diagnostic: " ++ message)
+        Right _ -> fail "swapped pointwise coercion slots type-checked"
+
+-- | Locate a linked value in the mixed value/equation telescope.
+entrySlot :: CheckedEnv -> String -> IO Nat
+entrySlot env name = findSlot 0 (reverse (checkedEnvEntries env))
+  where
+    findSlot _ [] = fail ("missing checked value " ++ name)
+    findSlot n (entry : rest)
+        | ceName entry == name =
+            case ceStatus entry of
+                OhsVerified -> pure (nat n)
+                OhsTransparent -> pure (nat (n + 1))
+                _ -> fail ("value lacks a checked body " ++ name)
+        | otherwise = findSlot (n + bindingSlotWidth (ceStatus entry)) rest
+
+-- | Find the named declaration in the relocated linked signature.
+declSlot :: LinkedOhs -> String -> String -> IO Nat
+declSlot linked modName occ =
+    case [nat i | (i, DKTyCon m t _) <- Map.toList (loDeclKeys linked), modName == m, occ == t] of
+        [i] -> pure i
+        _ -> fail ("expected one linked declaration for " ++ modName ++ "." ++ occ)
+
+-- | Turn a finite list position or fuel bound into a kernel natural.
+nat :: Int -> Nat
+nat n
+    | n <= 0 = Zero
+    | otherwise = Succ (nat (n - 1))
+
+-- | Each Refl case selects a checked single nominal slot and applies it to its arm.
+selectedIndices ::
+    forall a end.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    Nat ->
+    Nat ->
+    foreach (e :: Expr) -> HasType sig [] e a -> StepsTo sig [] e end -> Either String (List Nat)
+selectedIndices _ _ _ _ _ _ StarRefl = Right []
+selectedIndices sig ws b d e typing (StarStep step rest) =
+    case stepTarget sig [] e step of
+        Is next ->
+            let after = preserve sig ws e typing step
+                continue = selectedIndices sig ws b d next after rest
+             in case step of
+                    SCase _ _ -> case selectedIndex sig b d e typing of
+                        Nothing -> continue
+                        Just result -> case rest of
+                            StarStep SCoBeta _ -> (:) <$> result <*> continue
+                            _ -> Left "pointwise Refl arm did not consume its equality slot"
+                    _ -> continue
+
+-- | Inspect the nominal slot of a typed Refl scrutinee at its original index.
+selectedIndex :: foreach (sig :: Sig) -> Nat -> Nat -> foreach (e :: Expr) -> HasType sig [] e a -> Maybe (Either String Nat)
+selectedIndex sig b d (ECase _ (ECon eq Zero [_kind, _left, right] [TagCo] [] [RANom co] []) _ _) typing
+    | eq == d =
+        Just $ case typing of
+            TyCase _ (TyCon _ _ _ (SlotsEq evidence SlotsNil)) _ _ _ _ ->
+                case coEnds sig [] co evidence of
+                    Is2 source _
+                        | source == right -> originalIndex b right
+                    _ -> Left "selected nominal slot does not start at the expected IdB endpoint"
+selectedIndex _ _ _ _ _ = Nothing
+
+-- | Read the concrete input of the imported IdB endpoint without reducing it.
+originalIndex :: Nat -> Ty -> Either String Nat
+originalIndex b (TTm (EApp (ELam ModeL _ (TCon b') (EVar Zero)) (ECon b'' tag [] [] [] [] [])))
+    | b == b' && b == b'' = Right tag
+originalIndex b (TPro b' tag [] [])
+    | b == b' = Right tag
+originalIndex _ other = Left ("unexpected IdB endpoint: " ++ show other)
+
+-- | Change only the use of the two bound pointwise equations in the actual body.
+swapTransportSlots :: OhsModule -> Either String OhsModule
+swapTransportSlots m = do
+    rows <- traverse swapRow (ohsBindings m)
+    stampOhsAbiHashes (m{ohsBindings = rows})
+  where
+    swapRow row | ohbName row /= "transport" = Right row
+    swapRow row = case ohbBody row >>= swap of
+        Just body -> Right (row{ohbBody = Just body})
+        Nothing -> Left "could not find the two pointwise slots in transport"
+    swap (ELamR mode1 v1 mp1 a1 (ELamR mode2 v2 mp2 a2 (ELam mode3 mp3 a3 e))) =
+        (ELamR mode1 v1 mp1 a1 . ELamR mode2 v2 mp2 a2 . ELam mode3 mp3 a3) <$> swapCase e
+    swap _ = Nothing
+    swapCase
+        ( ECase
+                q1
+                e1
+                r1
+                [ ECoLam
+                        l1
+                        h1
+                        ( ECase
+                                q2
+                                e2
+                                r2
+                                [ ECoLam
+                                        l2
+                                        h2
+                                        (ECastR payload (RCoSub (CoCon p [CoSym (CoVar (Succ Zero)), CoSym (CoVar Zero)])))
+                                    ]
+                            )
+                    ]
+            ) =
+            Just
+                ( ECase
+                    q1
+                    e1
+                    r1
+                    [ ECoLam
+                        l1
+                        h1
+                        ( ECase
+                            q2
+                            e2
+                            r2
+                            [ ECoLam
+                                l2
+                                h2
+                                (ECastR payload (RCoSub (CoCon p [CoSym (CoVar Zero), CoSym (CoVar (Succ Zero))])))
+                            ]
+                        )
+                    ]
+                )
+    swapCase _ = Nothing

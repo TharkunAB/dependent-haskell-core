@@ -21,6 +21,7 @@ import qualified RawUnitJoin
 import qualified RawVisibility
 import qualified RawWithheld
 import System.Environment (getArgs, withArgs)
+import qualified TestLinkedBool
 
 -- | Pass each probe the same arguments as its standalone entry point.
 main :: IO ()
@@ -30,6 +31,7 @@ main = do
         ["--data-fix", artifact] -> RawDataFix.run artifact
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->
             RawDeclaredPremises.run libdir unit providerIface consumerIface staleIface provider consumer
+        ["--signed-bool", index, provider, transport] -> TestLinkedBool.run index provider transport
         ["--retained-fix", artifact] -> RawRetainedFix.run artifact
         ["--raw11g", libdir, raw11gOut, aliasFile, helperFile, globalFile] ->
             Raw11g.run libdir raw11gOut aliasFile helperFile globalFile

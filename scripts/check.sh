@@ -919,6 +919,55 @@ legacy_argument_errors() {
   for site in "$@"; do grep -Fq "$site" "$log" || return 1; done
 }
 
+# Link the signed provider and the original two-index client from package interfaces.
+check_signed_bool_transport() {
+  local out_dir pkg_db base_id ghc_pkg mod unit upstream
+  local -a deps=() packages=() units=()
+  mkdir -p "$build_dir/signed-bool-transport"
+  out_dir=$(cd "$build_dir/signed-bool-transport" && pwd)
+  pkg_db="$out_dir/db"
+  ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
+  base_id=$("$ghc_pkg" --global field base id --simple-output)
+  if [[ ! -d "$pkg_db" ]]; then
+    "$ghc_pkg" init "$pkg_db"
+  fi
+  for mod in BoolIndexed BoolProvider BoolTransport; do
+    local source_dir="$out_dir/target-$mod" package_dir="$out_dir/package-$mod"
+    mkdir -p "$source_dir" "$package_dir"
+    cp "$ROOT/importer/examples/signed-bool/$mod.hs" "$source_dir/"
+    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/$mod.ohs" \
+      --package-db "$pkg_db" "${packages[@]}" "${deps[@]}" \
+      "$ohs_libdir" "$out_dir" 0 "$source_dir/$mod.hs"
+    if [[ "$mod" == BoolTransport ]]; then break; fi
+    unit="dhcore-signed-${mod,,}-0"
+    local -a flags=()
+    for upstream in "${units[@]}"; do flags+=(-package-id "$upstream"); done
+    "$GHC" -v0 -package-env - -fforce-recomp -O0 -c -dcore-lint -dstg-lint \
+      -fwrite-totality -fno-zap-coercions -fno-erase-total-proofs \
+      -package-db "$pkg_db" "${flags[@]}" -this-unit-id "$unit" \
+      -hidir "$package_dir" -odir "$package_dir" "$source_dir/$mod.hs"
+    mv "$source_dir/$mod.hs" "$source_dir/$mod.source"
+    ar rcs "$package_dir/libHS$unit.a" "$package_dir/$mod.o"
+    cat > "$package_dir/package.conf" <<EOF_PKG
+name: ${unit%-0}
+version: 0
+id: $unit
+key: $unit
+exposed: True
+exposed-modules: $mod
+import-dirs: $package_dir
+library-dirs: $package_dir
+hs-libraries: HS$unit
+depends: $base_id ${units[*]}
+EOF_PKG
+    "$ghc_pkg" --package-db "$pkg_db" update "$package_dir/package.conf"
+    deps+=(--dep "$out_dir/$mod.ohs")
+    packages+=(--package "$unit")
+    units+=("$unit")
+  done
+  "$build_dir/raw-checks" --signed-bool "$out_dir/BoolIndexed.ohs" "$out_dir/BoolProvider.ohs" "$out_dir/BoolTransport.ohs"
+}
+
 # Replay the two provider premises across a source-hidden import.
 check_declared_premises() {
   local lvl out_dir provider consumer native observation expected runtime pkg_dir pkg_db ghc_pkg base_id verdict
@@ -3275,6 +3324,7 @@ batch_add "DepPlusLogical" check_dep_plus_logical
 batch_add "DepRetainedFix" check_dep_retained_fix
 batch_add "DepDataFix" check_dep_data_fix
 batch_add "DeclaredPremises" check_declared_premises
+batch_add "SignedBoolTransport" check_signed_bool_transport
 batch_add "DepVec" check_dep_vec
 batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy
