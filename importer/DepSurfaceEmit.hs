@@ -149,6 +149,14 @@ loadSurfaceFile opts = case (optInput opts, optDemo opts) of
         Nothing -> die "missing input .dhs file or --demo"
         Just (modNm, p) -> pure (modNm, ParsedProgram p)
 
+-- | Report either a module name or the qualified program entry point.
+fileDescription :: ParsedFile -> String -> String -> String
+fileDescription pf modName entryName = case pf of
+    ParsedModule _ -> "module " ++ modName
+    ParsedTargetModule{} -> "module " ++ modName
+    ParsedProgram _ -> modName ++ "." ++ entryName
+    ParsedTargetProgram{} -> modName ++ "." ++ entryName
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -184,20 +192,12 @@ main = do
                         entryName = fromMaybe "main" (optEntry opts)
                     if optEmitHs opts
                         then do
-                            let hsSrc = emitHaskellFile modName entryName pf
+                            hsSrc <- either die pure (emitHaskellFile modName entryName pf)
                             writeFile outPath hsSrc
-                            case pf of
-                                ParsedModule _ ->
-                                    putStrLn ("wrote Haskell " ++ outPath ++ " (module " ++ modName ++ ")")
-                                ParsedProgram _ ->
-                                    putStrLn ("wrote Haskell " ++ outPath ++ " (" ++ modName ++ "." ++ entryName ++ ")")
+                            putStrLn ("wrote Haskell " ++ outPath ++ " (" ++ fileDescription pf modName entryName ++ ")")
                         else do
                             ohs <- case surfaceFileToOhs modName entryName pf of
                                 Left err -> die err
                                 Right m -> pure m
                             writeOhsFile outPath ohs
-                            case pf of
-                                ParsedModule _ ->
-                                    putStrLn ("wrote verified " ++ outPath ++ " (module " ++ modName ++ ")")
-                                ParsedProgram _ ->
-                                    putStrLn ("wrote verified " ++ outPath ++ " (" ++ modName ++ "." ++ entryName ++ ")")
+                            putStrLn ("wrote verified " ++ outPath ++ " (" ++ fileDescription pf modName entryName ++ ")")

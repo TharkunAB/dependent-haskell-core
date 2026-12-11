@@ -31,6 +31,7 @@ module TestOhsLink (main) where
 import Control.Monad (foldM, unless, when)
 import DHCore.Dep.AlmostDevoid (devoidDec)
 import DHCore.Dep.Erase (eraseE)
+import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
@@ -106,8 +107,9 @@ import DHCoreHost.OHS (
     zeroFingerprint,
  )
 import DHCoreHost.Prim (intLit, wordLit)
-import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileToOhs)
+import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileBytesToOhs, surfaceFileToOhs)
 import DHCoreHost.SurfaceDhs (renderOhsToDhs)
+import DHCoreHost.SurfaceHs (emitHaskellFile)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Functor.Identity (Identity (..))
@@ -1097,6 +1099,73 @@ testIntAddTarget = do
     expectLeftWith "Int# literal outside .ohs target range" (fromSurface tooLarge) "surface rejects a literal outside both targets"
     putStrLn "PASS TestOhsLink: machine addition, native target widths, and literal range checks"
 
+-- | Reparse the same strict primitive-result binder used by the computed
+-- Seq cache, and keep the wire target and transparent equation ABI.
+testIntAddSurface :: IO ()
+testIntAddSurface = do
+    let mdl = "MachineCache"
+        result = TPrim PInt
+        fuel = iterate Succ Zero !! 24
+        arrow = TArr ModeP uFlag TMultMany TMatchability result
+        lit = ELit . intLit
+        bytes = BS.pack . map (fromIntegral . fromEnum)
+        render artifact = expectRight (renderOhsToDhs Nothing artifact) "render a target-stamped module"
+        reparse text = surfaceFileBytesToOhs mdl "main" (bytes text)
+        loop = EApp (EFix arrow (EVar n0)) (EMatch Matchable)
+        applyClosed f = EApp f (EMatch Matchable)
+        strictCache w left right =
+            ELam ModeP TMultMany TMatchability (ECaseLit (EIntAdd w left right) result [] [] (EVar n0))
+        opaque name ty body = mkBind mdl name OhsVerified (Just ty) (Just body)
+    env <- expectRight (initCheckedEnv True True False []) "initialize the closed evaluator"
+    let runWidth w digits bound = do
+            let body = strictCache w (lit (bound - 1)) (lit 1)
+                cache = mkBind mdl "computed" OhsTransparent (Just arrow) (Just body)
+                left = opaque "leftDemand" arrow (strictCache w loop (lit 1))
+                right = opaque "rightDemand" arrow (strictCache w (lit 1) loop)
+                unused = ELet TMultMany arrow (strictCache w loop loop) (EMatch Matchable)
+            original <- mkMod mdl [] [] [] [cache, left, right, opaque "discarded" TMatchability unused]
+            let artifact = original{ohsTargetWidth = Just w}
+            decoded <- expectRight (decodeOhs (encodeOhs artifact)) "read the original width-stamped kernel artifact"
+            source <- render decoded
+            expect (("@target " ++ digits ++ ";") `isInfixOf` source) "print the target declaration"
+            surface <- expectRight (reparse source) "reparse kernel addition with its target"
+            expect (ohsTargetWidth surface == Just w) "reparse retains the exact machine width"
+            expect (ohsBindings surface == ohsBindings decoded) "bindings, types, bodies, and slot ABIs round trip"
+            _ <- expectRight (checkLinkedOhs True False False [] surface) "GHC-free replay of the surface closure"
+            case map ohbBody (ohsBindings surface) of
+                [Just finite, Just demandLeft, Just demandRight, Just discarded] -> do
+                    let wrapped = intLit (negate bound)
+                        checkCache = ECaseLit (applyClosed finite) TMatchability [wrapped] [EMatch Matchable] (EMatch Unmatchable)
+                    expect (evalInCheckedEnv env TMatchability checkCache == Just (show (EMatch Matchable))) "observed cache wraps at its target width"
+                    expect (evalRTerm fuel (eraseTerm (applyClosed finite)) == Just (eraseTerm (ELit wrapped))) "erased cache wraps at the same width"
+                    expect (evalRTerm fuel (eraseTerm (applyClosed demandLeft)) == Nothing) "left operand stays strict"
+                    expect (evalRTerm fuel (eraseTerm (applyClosed demandRight)) == Nothing) "right operand stays strict"
+                    expect (evalInCheckedEnv env TMatchability discarded == Just (show (EMatch Matchable))) "discarded cache stays lazy"
+                _ -> fail "replayed binding bodies changed"
+    runWidth Int32Bits "32" (2 ^ (31 :: Int))
+    runWidth Int64Bits "64" (2 ^ (63 :: Int))
+    let portable = "def target :: Matchability = Matchable; def intAdd :: Matchability = target;"
+    portableModule <- expectRight (reparse portable) "older portable identifiers remain legal"
+    expect (ohsTargetWidth portableModule == Nothing) "portable module keeps its unconstrained target"
+    targetOnly <- render portableModule{ohsTargetWidth = Just Int64Bits}
+    targetModule <- expectRight (reparse targetOnly) "preserve a native target on a width-independent module"
+    expect (ohsTargetWidth targetModule == Just Int64Bits) "keep the explicit width even with no machine literals"
+    expect (ohsBindings targetModule == ohsBindings portableModule) "target stamp preserves representative value ABI"
+    targetProgram <- expectRight (reparse (targetOnly ++ "main = intAdd;")) "preserve the target on a program with an entry"
+    expect (ohsTargetWidth targetProgram == Just Int64Bits) "entry-program export keeps the target"
+    let sumDef width = "def computed :: Int# = @intAdd " ++ width ++ " (lit int 1) (lit int 2);"
+    expectLeftWith "IntAdd width disagrees" (reparse ("@target 32;" ++ sumDef "64")) "reject an operator at another width"
+    expectLeftWith "expected machine width 32 or 64" (reparse ("@target 48;" ++ portable)) "reject an unknown target width"
+    expectLeftWith "expected machine width 32 or 64" (reparse (sumDef "48")) "reject an unknown operator width"
+    expectLeftWith "definition body failed kernel type check"
+        (reparse "@target 64; def wrong :: Int# = @intAdd 64 Matchable (lit int 2);")
+        "reject an operand of the wrong kernel type"
+    parsed <- expectRight (parseSurfaceFileBytes (bytes targetOnly)) "parse native metadata for Haskell emission"
+    expectLeftWith "cannot preserve a declared machine target" (emitHaskellFile mdl "main" parsed) "reject width loss during native Haskell emission"
+    bare <- expectRight (parseSurfaceFileBytes (bytes (sumDef "32"))) "parse a bare width-tagged addition"
+    expectLeftWith "cannot preserve the target width of IntAdd" (emitHaskellFile mdl "main" bare) "reject host-width substitution for a bare addition"
+    putStrLn "PASS TestOhsLink: surface addition, target metadata, demand, overflow, and binding ABI"
+
 {- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
 
@@ -1732,6 +1801,7 @@ main = do
     testSyntheticTamper
     testOldFormat
     testIntAddTarget
+    testIntAddSurface
     testTransparentGroupAbi
     testSearchPathDiscovery
     testBundleAndTreeShake

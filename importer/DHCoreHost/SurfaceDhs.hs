@@ -33,6 +33,7 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     ExistsFlag (..),
     Expr (..),
+    IntWidth (..),
     KCo (..),
     Kind (..),
     MatchFlag (..),
@@ -1723,7 +1724,10 @@ renderExpr env sc = \case
         sM <- renderExpr env sc mArm
         sU <- renderExpr env sc uArm
         Right ("caseMatch " ++ sScrut ++ " returning " ++ sRes ++ " of { Matchable -> " ++ sM ++ "; Unmatchable -> " ++ sU ++ " }")
-    EIntAdd{} -> Left "target-width IntAdd has no .dhs surface syntax"
+    EIntAdd width left right -> do
+        sLeft <- renderExprAtom env sc left
+        sRight <- renderExprAtom env sc right
+        Right ("@intAdd " ++ renderWidth width ++ " " ++ sLeft ++ " " ++ sRight)
     ECaseLit scrut resTy lits alts defAlt -> do
         if length lits /= length alts
             then Left "mismatched ECaseLit keys and branches"
@@ -2002,6 +2006,11 @@ buildRenderEnv entries = do
                 }
     Right (env, infos)
 
+-- | The width spelling shared by the expression and file target.
+renderWidth :: IntWidth -> String
+renderWidth Int32Bits = "32"
+renderWidth Int64Bits = "64"
+
 {- | Render a standalone or bundled @.ohs@ artifact to valid explicit-delimiter
 @.dhs@ source text. If an entry binding name is given, emits a trailing
 @main = <name>;@ entry point.
@@ -2064,7 +2073,8 @@ renderOhsToDhs mEntry ohs
                 Just nm -> Right ["main = " ++ nm ++ ";\n"]
                 Nothing -> Left ("unknown --entry binding in .ohs: " ++ target)
         let banner = "-- Rendered from .ohs module " ++ ohsModuleName ohs ++ "\n"
-        Right (concat (banner : declTexts ++ defTexts ++ entryText))
+            target = maybe "" (\w -> "@target " ++ renderWidth w ++ ";\n") (ohsTargetWidth ohs)
+        Right (concat (banner : target : declTexts ++ defTexts ++ entryText))
   where
     lookupEntry target pairs = case [san | (orig, san) <- pairs, orig == target || san == target] of
         (x : _) -> Just x

@@ -67,7 +67,7 @@ module DHCore.Dep.Surface.AST (
 
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), UnliftedRep (..))
-import DHCore.Dep.Syntax (ExistsFlag (..), MatchFlag (..), RetVis (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth, MatchFlag (..), RetVis (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -494,6 +494,7 @@ data SExpr
     | SEMultMul SExpr SExpr
     | SELam STy Name STy SExpr
     | SELamR RetVis STy Name STy SExpr
+    | SEIntAdd IntWidth SExpr SExpr
     | SEApp SExpr SExpr
     | SETLam Name SKind SExpr
     | SETApp SExpr STy

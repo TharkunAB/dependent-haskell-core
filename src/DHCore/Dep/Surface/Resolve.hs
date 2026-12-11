@@ -1637,6 +1637,11 @@ resExpr env (SELamR vis smp nm sa sb) = case resTy env smp of
         ElabOk a -> case resExpr (envPush nm env) sb of
             ElabErr err -> ElabErr err
             ElabOk b -> ElabOk (ELamR ModeP vis mp a b)
+resExpr env (SEIntAdd width sl sr) = case resExpr env sl of
+    ElabErr err -> ElabErr err
+    ElabOk left -> case resExpr env sr of
+        ElabErr err -> ElabErr err
+        ElabOk right -> ElabOk (EIntAdd width left right)
 resExpr env (SEApp sf sa) = case resExpr env sf of
     ElabErr err -> ElabErr err
     ElabOk f -> case resExpr env sa of

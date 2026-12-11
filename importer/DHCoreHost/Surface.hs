@@ -64,10 +64,9 @@ import DHCore.Dep.Surface (
     elaborateModuleWithAssumptions,
     elaborateOpenProgram,
     parseFile,
-    parseModule,
     parseProgram,
  )
-import DHCore.Dep.Syntax (Expr, IntWidth (Int64Bits), Ty)
+import DHCore.Dep.Syntax (Expr, IntWidth (..), Ty)
 import DHCoreHost.OHS (
     DeclKey (..),
     GlobalKey (..),
@@ -223,6 +222,7 @@ formatParseError = \case
     ErrUnexpectedEof -> "unexpected end of input"
     ErrUnexpectedTok tok -> "unexpected token: " ++ formatToken tok
     ErrExpectedTok tok -> "expected token: " ++ formatToken tok
+    ErrBadIntWidth w -> "expected machine width 32 or 64, got " ++ show (binaryToInteger w)
     ErrBadConResult dnm -> "constructor result type must be headed by: " ++ unpackName dnm
     ErrTrailingTokens -> "unexpected trailing tokens after program"
     ErrParseFuel -> "parser exhausted fuel bound"
@@ -297,13 +297,14 @@ buildOhsBindings modName = map oneDef
              in OhsBinding occ (GKBinding modName occ) OhsAssumed (Just ty) Nothing "surface assumed" zeroFingerprint Nothing
 
 assembleOhs ::
+    Maybe IntWidth ->
     ModuleName ->
     RawSigTable ->
     Sig ->
     [ResolvedDef] ->
     Maybe (OccName, Ty, Expr) ->
     Either String OhsModule
-assembleOhs modName raw sig rdefs mEntry = do
+assembleOhs target modName raw sig rdefs mEntry = do
     decls <- buildOhsDecls modName raw sig
     let baseBinds = buildOhsBindings modName rdefs
         entryBinds = case mEntry of
@@ -313,7 +314,7 @@ assembleOhs modName raw sig rdefs mEntry = do
         rawMod =
             OhsModule
                 { ohsFileVersion = ohsVersion
-                , ohsTargetWidth = Nothing
+                , ohsTargetWidth = target
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "SurfaceVerified"
@@ -323,57 +324,76 @@ assembleOhs modName raw sig rdefs mEntry = do
                 , ohsBindings = baseBinds ++ entryBinds
                 , ohsKernelChecked = True
                 }
-    -- Surface syntax has no target-width operations. Its machine literals
-    -- can still require the 64-bit range.
-    let artifact = case validateOhsTarget rawMod of
+        atWidth width = rawMod{ohsTargetWidth = Just width}
+        inferred = case validateOhsTarget rawMod of
             Right () -> rawMod
-            Left _ -> rawMod{ohsTargetWidth = Just Int64Bits}
+            Left _ -> case validateOhsTarget (atWidth Int32Bits) of
+                Right () -> atWidth Int32Bits
+                Left _ -> atWidth Int64Bits
+        artifact = maybe inferred atWidth target
     validateOhsTarget artifact
     stampOhsAbiHashes artifact
 
 -- | Elaborate, force kernel derivations, and export a complete 'SModule' to @.ohs@.
 surfaceModuleToOhs :: ModuleName -> SModule -> Either String OhsModule
-surfaceModuleToOhs modName smod = case elaborateModule smod of
+surfaceModuleToOhs = surfaceModuleAtWidth Nothing
+
+surfaceModuleAtWidth :: Maybe IntWidth -> ModuleName -> SModule -> Either String OhsModule
+surfaceModuleAtWidth target modName smod = case elaborateModule smod of
     ElabErr err -> Left (formatSurfaceError err)
     ElabOk (ElaboratedModule sig _ (MkSigEnv raw _) rdefs ws defs) ->
         if wfSigSize ws > 0 && checkedDefsSize defs > 0
-            then assembleOhs modName raw sig rdefs Nothing
+            then assembleOhs target modName raw sig rdefs Nothing
             else Left "kernel derivation forcing failed"
 
 -- | Elaborate (allowing @assume@ declarations), force kernel derivations, and export a 'SModule' to @.ohs@.
 surfaceAnyModuleToOhs :: ModuleName -> SModule -> Either String OhsModule
-surfaceAnyModuleToOhs modName smod = case elaborateModuleWithAssumptions smod of
+surfaceAnyModuleToOhs = surfaceAnyModuleAtWidth Nothing
+
+surfaceAnyModuleAtWidth :: Maybe IntWidth -> ModuleName -> SModule -> Either String OhsModule
+surfaceAnyModuleAtWidth target modName smod = case elaborateModuleWithAssumptions smod of
     ElabErr err -> Left (formatSurfaceError err)
     ElabOk (ElaboratedAnyModule sig _ (MkSigEnv raw _) rdefs ws defs) ->
         if wfSigSize ws > 0 && checkedDefsSize defs > 0
-            then assembleOhs modName raw sig rdefs Nothing
+            then assembleOhs target modName raw sig rdefs Nothing
             else Left "kernel derivation forcing failed"
 
 -- | Elaborate, force open and closed derivations, and export a complete 'SProgram' to @.ohs@.
 surfaceProgramToOhs :: ModuleName -> OccName -> SProgram -> Either String OhsModule
-surfaceProgramToOhs modName entryName prog = case elaborateOpenProgram prog of
+surfaceProgramToOhs = surfaceProgramAtWidth Nothing
+
+surfaceProgramAtWidth :: Maybe IntWidth -> ModuleName -> OccName -> SProgram -> Either String OhsModule
+surfaceProgramAtWidth target modName entryName prog = case elaborateOpenProgram prog of
     ElabErr err -> Left (formatSurfaceError err)
     ElabOk (ElaboratedOpenProgram sig _ openE openA _ _ (MkSigEnv raw _) rdefs ws defs openD closedD) ->
         if wfSigSize ws > 0 && checkedDefsSize defs > 0 && derivSize openD > 0 && derivSize closedD > 0
-            then assembleOhs modName raw sig rdefs (Just (entryName, openA, openE))
+            then assembleOhs target modName raw sig rdefs (Just (entryName, openA, openE))
             else Left "kernel derivation forcing failed"
 
 -- | Elaborate and export either a 'SModule' (allowing @assume@) or a complete 'SProgram' to @.ohs@.
 surfaceFileToOhs :: ModuleName -> OccName -> ParsedFile -> Either String OhsModule
 surfaceFileToOhs modName _ (ParsedModule smod) = surfaceAnyModuleToOhs modName smod
 surfaceFileToOhs modName entryName (ParsedProgram prog) = surfaceProgramToOhs modName entryName prog
+surfaceFileToOhs modName _ (ParsedTargetModule width mdl) = surfaceAnyModuleAtWidth (Just width) modName mdl
+surfaceFileToOhs modName entryName (ParsedTargetProgram width prog) = surfaceProgramAtWidth (Just width) modName entryName prog
 
 -- | Parse raw @.dhs@ bytes in-kernel, elaborate, force kernel derivations, and export @.ohs@.
 surfaceBytesToOhs :: ModuleName -> OccName -> BS.ByteString -> Either String OhsModule
 surfaceBytesToOhs modName entryName bs = do
-    prog <- parseSurfaceBytes bs
-    surfaceProgramToOhs modName entryName prog
+    pf <- parseSurfaceFileBytes bs
+    case pf of
+        ParsedProgram prog -> surfaceProgramToOhs modName entryName prog
+        ParsedTargetProgram width prog -> surfaceProgramAtWidth (Just width) modName entryName prog
+        _ -> Left "expected a surface program with a main entry"
 
 -- | Parse raw @.dhs@ module bytes in-kernel, elaborate, force derivations, and export @.ohs@.
 surfaceModuleBytesToOhs :: ModuleName -> BS.ByteString -> Either String OhsModule
-surfaceModuleBytesToOhs modName bs = case parseModule (bytesToBinaryList bs) of
-    ParseErr err -> Left ("parse error: " ++ formatParseError err)
-    ParseOk smod -> surfaceModuleToOhs modName smod
+surfaceModuleBytesToOhs modName bs = do
+    pf <- parseSurfaceFileBytes bs
+    case pf of
+        ParsedModule mdl -> surfaceModuleToOhs modName mdl
+        ParsedTargetModule width mdl -> surfaceModuleAtWidth (Just width) modName mdl
+        _ -> Left "expected a surface module without a main entry"
 
 -- | Parse raw @.dhs@ file bytes (module or program) in-kernel, elaborate, and export @.ohs@.
 surfaceFileBytesToOhs :: ModuleName -> OccName -> BS.ByteString -> Either String OhsModule

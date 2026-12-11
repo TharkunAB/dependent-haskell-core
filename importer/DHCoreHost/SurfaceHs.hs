@@ -193,14 +193,15 @@ data UsageFlags = UsageFlags
     , ufFamily :: !Bool
     , ufMatchability :: !Bool
     , ufLinear :: !Bool
+    , ufIntAdd :: !Bool
     }
 
 instance Semigroup UsageFlags where
-    UsageFlags a1 p1 f1 m1 l1 <> UsageFlags a2 p2 f2 m2 l2 =
-        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2)
+    UsageFlags a1 p1 f1 m1 l1 i1 <> UsageFlags a2 p2 f2 m2 l2 i2 =
+        UsageFlags (a1 || a2) (p1 || p2) (f1 || f2) (m1 || m2) (l1 || l2) (i1 || i2)
 
 instance Monoid UsageFlags where
-    mempty = UsageFlags False False False False False
+    mempty = UsageFlags False False False False False False
 
 usePrims, useFamily, useMatchability, useAssumed, useLinear :: UsageFlags
 usePrims = mempty{ufPrims = True}
@@ -290,6 +291,7 @@ scanExpr = \case
     SELit _ -> usePrims
     SELam mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
     SELamR _ mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
+    SEIntAdd _ left right -> mempty{ufIntAdd = True} <> scanExpr left <> scanExpr right
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
     SETApp e t -> scanExpr e <> scanTy t
@@ -640,6 +642,7 @@ renameFreeSExpr old new = \case
         SELam (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
     SELamR vis mp nm a b ->
         SELamR vis (renameFreeSTy old new mp) nm (renameFreeSTy old new a) (if emitName nm == old then b else renameFreeSExpr old new b)
+    SEIntAdd w left right -> SEIntAdd w (renameFreeSExpr old new left) (renameFreeSExpr old new right)
     SEApp f a -> SEApp (renameFreeSExpr old new f) (renameFreeSExpr old new a)
     SETLam nm k b ->
         SETLam nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSExpr old new b)
@@ -942,6 +945,7 @@ emitExpr env ind = \case
     SELit lit -> emitPrimLit lit
     SELam _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
     SELamR _ _ nm a b -> "(\\" ++ "(" ++ emitName nm ++ " :: " ++ emitTy env a ++ ") -> " ++ emitExpr env ind b ++ ")"
+    SEIntAdd{} -> error "IntAdd reached Haskell emission after the feature check"
     SEApp f a -> emitExprApp env ind f ++ " " ++ emitExprAtom env a
     SETLam nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"
     SETApp e t -> emitExprApp env ind e ++ " @" ++ emitTyAtom env t
@@ -1149,7 +1153,7 @@ emitTopBinding env fnNm ty body =
         defLine = lhs ++ " = " ++ emitExpr env 4 rhs
      in sigLine ++ "\n" ++ defLine ++ "\n"
 
-emitHaskellCore :: String -> [SDecl] -> [SDef] -> Maybe (String, SExpr) -> String
+emitHaskellCore :: String -> [SDecl] -> [SDef] -> Maybe (String, SExpr) -> Either String String
 emitHaskellCore modName decls defs mEntry =
     let env = buildPrintEnv modName decls
         flags =
@@ -1199,16 +1203,20 @@ emitHaskellCore modName decls defs mEntry =
         entryBlocks = case mEntry of
             Nothing -> []
             Just (entryName, entry) -> [entryName ++ " = " ++ emitExpr env 4 entry ++ "\n"]
-     in intercalate "\n" (header : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks)
+     in if ufIntAdd flags
+            then Left "--emit-hs cannot preserve the target width of IntAdd"
+            else Right (intercalate "\n" (header : matchDecl ++ declBlocks ++ defBlocks ++ entryBlocks))
 
 -- | Print a parsed 'SProgram' as a standalone @-XDependentTypes@ Haskell module.
-emitHaskellModule :: String -> String -> SProgram -> String
+emitHaskellModule :: String -> String -> SProgram -> Either String String
 emitHaskellModule modName entryName (SProgram decls defs entry) =
     emitHaskellCore modName decls defs (Just (entryName, entry))
 
 -- | Print either a parsed 'SModule' or 'SProgram' as standalone @-XDependentTypes@ Haskell.
-emitHaskellFile :: String -> String -> ParsedFile -> String
+emitHaskellFile :: String -> String -> ParsedFile -> Either String String
 emitHaskellFile modName _ (ParsedModule (SModule decls defs)) =
     emitHaskellCore modName decls defs Nothing
 emitHaskellFile modName entryName (ParsedProgram prog) =
     emitHaskellModule modName entryName prog
+emitHaskellFile _ _ ParsedTargetModule{} = Left "--emit-hs cannot preserve a declared machine target"
+emitHaskellFile _ _ ParsedTargetProgram{} = Left "--emit-hs cannot preserve a declared machine target"

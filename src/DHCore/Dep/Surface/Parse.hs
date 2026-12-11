@@ -41,7 +41,7 @@ import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Surface.AST
-import DHCore.Dep.Syntax (ExistsFlag (..), MatchFlag (..), RetVis (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), IntWidth (..), MatchFlag (..), RetVis (..))
 import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
@@ -72,6 +72,12 @@ definitions (@def@, @fun@ / @transparent@, @assume@), and a final @main = e;@
   * @transparent f [eq_f] :: Ty = Expr;@ (or @fun f [eq_f] :: Ty = Expr;@)
   * @assume f :: Ty;@
   * @main = Expr;@
+
+A module or a program can start with @\@target 32;@ or @\@target 64;@.
+The target also records the requirement of a width-independent body.
+Write @\@intAdd 32 (left) (right)@ or @\@intAdd 64 (left) (right)@ for
+strict machine Int addition. Use parentheses around the full addition
+when it is itself an argument. The marker names are contextual.
 
 Case expressions carry explicit scrutinee and result types and named arms in
 any order:
@@ -394,6 +400,8 @@ data Token
 data ParsedFile
     = ParsedModule SModule
     | ParsedProgram SProgram
+    | ParsedTargetModule IntWidth SModule
+    | ParsedTargetProgram IntWidth SProgram
     deriving (Eq, Show)
 
 -- | Structured lexer or parser diagnostic.
@@ -402,6 +410,7 @@ data ParseError
     | ErrUnexpectedEof
     | ErrUnexpectedTok Token
     | ErrExpectedTok Token
+    | ErrBadIntWidth Binary
     | ErrBadConResult Name
     | ErrTrailingTokens
     | ErrParseFuel
@@ -739,6 +748,10 @@ kwInf = bi : bn : bf : []
 kwInferred = bi : bn : bf : be : br : br : be : bd : []
 kwDict = bd : bi : bc : bt : []
 
+kwTarget, kwIntAdd :: List Binary
+kwTarget = bt : ba : br : bg : be : bt : []
+kwIntAdd = bi : bn : bt : bA : bd : bd : []
+
 kwLitInt, kwLitNeg, kwLitChar, kwLitWord, kwLitFloat, kwLitDouble, kwLitBigNat :: List Binary
 kwLitInt = bi : bn : bt : []
 kwLitNeg = bn : be : bg : []
@@ -940,6 +953,15 @@ parseFamilyMode (TokLower nm : ts)
     | otherwise = ParseErr (ErrUnexpectedTok (TokLower nm))
 parseFamilyMode (t : _) = ParseErr (ErrUnexpectedTok t)
 parseFamilyMode [] = ParseErr ErrUnexpectedEof
+
+-- | Read a machine width from the contextual target or operation syntax.
+parseIntWidth :: List Token -> ParseResult (Step IntWidth)
+parseIntWidth (TokNum n : ts) = case n of
+    B2 (B1 (B1 (B1 (B1 BZero)))) -> ParseOk (MkStep Int32Bits ts)
+    B2 (B1 (B1 (B1 (B1 (B1 BZero))))) -> ParseOk (MkStep Int64Bits ts)
+    _ -> ParseErr (ErrBadIntWidth n)
+parseIntWidth (t : _) = ParseErr (ErrUnexpectedTok t)
+parseIntWidth [] = ParseErr ErrUnexpectedEof
 
 parsePrimLit :: List Token -> ParseResult (Step PrimLit)
 parsePrimLit (TokKwLit : TokLower nm : TokNum n : ts)
@@ -3262,6 +3284,14 @@ parseExprAppLoop (Succ f) acc ts = case startsExprAtom ts of
 
 parseExprAtom :: Nat -> List Token -> ParseResult (Step SExpr)
 parseExprAtom Zero _ = ParseErr ErrParseFuel
+parseExprAtom (Succ f) (TokAt : TokLower nm : ts)
+    | isKw kwIntAdd nm = case parseIntWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep width ts1) -> case parseExprAtom f ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep left ts2) -> case parseExprAtom f ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep right ts3) -> ParseOk (MkStep (SEIntAdd width left right) ts3)
 parseExprAtom _ (TokLower nm : ts) = ParseOk (MkStep (SEVar nm) ts)
 parseExprAtom _ (TokUpper cname : ts) = ParseOk (MkStep (SECon cname [] []) ts)
 parseExprAtom _ (TokKwMatchable : ts) = ParseOk (MkStep (SEMatch Matchable) ts)
@@ -3652,7 +3682,17 @@ parseTokensProgram toks =
 
 -- | Parse a token stream into either a 'SProgram' (with @main = ...;@) or a 'SModule'.
 parseTokensFile :: List Token -> ParseResult ParsedFile
-parseTokensFile toks =
+parseTokensFile (TokAt : TokLower nm : ts)
+    | isKw kwTarget nm = case parseIntWidth ts of
+        ParseErr err -> ParseErr err
+        ParseOk (MkStep width ts1) -> case expectTok TokSemi ts1 of
+            ParseErr err -> ParseErr err
+            ParseOk ts2 -> parseTokensFileBody (Just width) ts2
+parseTokensFile toks = parseTokensFileBody Nothing toks
+
+-- | Parse a file body preserving its declared width alongside the surface AST.
+parseTokensFileBody :: Maybe IntWidth -> List Token -> ParseResult ParsedFile
+parseTokensFileBody target toks =
     let fuel = mul8 (Succ (lenTokens toks))
      in case parseDecls fuel toks of
             ParseErr err -> ParseErr err
@@ -3664,10 +3704,18 @@ parseTokensFile toks =
                         ParseOk ts4 -> case parseExpr fuel ts4 of
                             ParseErr err -> ParseErr err
                             ParseOk (MkStep entry ts5) -> case eatOptionalSemi ts5 of
-                                [] -> ParseOk (ParsedProgram (SProgram decls defs entry))
+                                [] ->
+                                    let program = SProgram decls defs entry
+                                     in case target of
+                                            Nothing -> ParseOk (ParsedProgram program)
+                                            Just width -> ParseOk (ParsedTargetProgram width program)
                                 _ -> ParseErr ErrTrailingTokens
                     _ -> case eatOptionalSemi ts2 of
-                        [] -> ParseOk (ParsedModule (SModule decls defs))
+                        [] ->
+                            let mdl = SModule decls defs
+                             in case target of
+                                    Nothing -> ParseOk (ParsedModule mdl)
+                                    Just width -> ParseOk (ParsedTargetModule width mdl)
                         _ -> ParseErr ErrTrailingTokens
 
 -- | Lex and parse raw bytes into a surface module ('SModule').
