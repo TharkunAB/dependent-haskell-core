@@ -88,8 +88,8 @@ module Data.Lambda.Binary.Properties.Dependent (
 ) where
 
 import Data.Codec.PrefixBit.Dependent (Bit (..), lenBits (..))
-import Data.Combinator.Dependent (andBool (..))
 import Data.Combinator.Iota.Properties.Dependent (BetaStep (..), BetaStepsTo, betaConfluentR)
+import Data.Combinator.Properties.Dependent (andBoolSound)
 import Data.Kind (Type)
 import Data.Lambda.Binary.Dependent (blcBitLen (..), countFreeL (..), decodeBLC (..), decodeBLCAt (..), decodeBLCVar (..), elimYLam (..), encodeBLC (..), encodeBLCAcc (..), encodeVarAcc (..), eqLTerm (..), hoistDup (..), hoistDupApp (..), hoistDupApp1 (..), hoistDupCheck (..), optApp (..), optLam (..), optLamApp (..), optLamIter (..))
 import Data.Lambda.Dependent (LTerm (..), appList (..), scottCon (..), shiftL (..), shiftLN (..), shiftLNList (..), subNat (..), substL (..), wrapLams (..))
@@ -102,7 +102,6 @@ import Data.Relation.Rewriting.Dependent (Join (..), Star (..), StepTarget, star
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
-import GHC.Tuple (Tuple2)
 
 {- Note [Verified BLC compilation, 25-bit Y_Tromp, and optimization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -517,11 +516,6 @@ elimYLamStepsJoin a (StarStep st rest) = case lamStepTarget a st of
 --------------------------------------------------------------------------------
 -- Part 4: Soundness of dead/linear beta-contraction and duplicate hoisting
 --------------------------------------------------------------------------------
-
-andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
-andBoolSound True True _ = (Refl, Refl)
-andBoolSound True False eq = case eq of {}
-andBoolSound False _ eq = case eq of {}
 
 -- | Structural equality 'eqLTerm' is sound for propositional equality on 'LTerm'.
 eqLTermSound :: foreach (a :: LTerm) (b :: LTerm) -> eqLTerm a b :~: True -> a :~: b

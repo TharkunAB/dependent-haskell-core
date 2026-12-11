@@ -85,10 +85,11 @@ We expect these to move upstream:
     beta-step lemmas. Upstream they go next to
     @Data.Syntax.DeBruijn.Dependent@.
   * @Data.Combinator.Dependent@, @Data.Combinator.Confluence.Dependent@
-    and @Data.Combinator.Nontrivial.Dependent@: the combinator terms
-    (S, K, I, B, C, Y, iota), bracket abstraction, Takahashi confluence
-    and the proof that K and S are not convertible. Upstream they get a
-    @Data.Combinator@ subtree of their own.
+    @Data.Combinator.Nontrivial.Dependent@ and @Data.Combinator.Properties.Dependent@:
+    combinator terms (S, K, I, B, C, Y, iota), bracket abstraction,
+    Takahashi confluence, the proof that K and S are not convertible,
+    and the conjunction result proof. Upstream they get a @Data.Combinator@
+    subtree of their own.
   * @Data.Combinator.Elimination.Dependent@ and
     @Data.Combinator.Bracket.Dependent@: the elimination of combinators
     down to a basis (S, K), and the correctness of bracket abstraction.

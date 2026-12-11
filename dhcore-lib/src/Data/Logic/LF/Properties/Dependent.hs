@@ -66,6 +66,7 @@ module Data.Logic.LF.Properties.Dependent (
 ) where
 
 import Data.Combinator.Dependent (andBool (..))
+import Data.Combinator.Properties.Dependent (andBoolSound)
 import Data.Kind (Type)
 import Data.Logic.Hilbert.Dependent (Form (..))
 import Data.Logic.LF.Dependent (
@@ -134,11 +135,6 @@ axioms and zero fuel leaks in the public theorem 'checkLFObjSound'.
 
 reveal :: foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
-
-andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
-andBoolSound True True _ = (Refl, Refl)
-andBoolSound True False eq = case eq of {}
-andBoolSound False _ eq = case eq of {}
 
 --------------------------------------------------------------------------------
 -- Part 1: Structural equality soundness

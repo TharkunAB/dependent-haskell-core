@@ -90,7 +90,7 @@ import Data.Codec.PrefixBit.Dependent (
     lenEncodeNatBinAt,
     lenEncodeNatListAcc,
  )
-import Data.Combinator.Dependent (andBool (..))
+import Data.Combinator.Properties.Dependent (andBoolSound (..))
 import Data.Kind (Type)
 import Data.List.Thinning.Dependent (thick (..))
 import Data.Logic.LF.Dag.Dependent (
@@ -179,11 +179,6 @@ import GHC.Tuple (Tuple2)
 
 reveal :: forall {a :: Type}. foreach (x :: a) -> Inspect x
 reveal x = Reveal x Refl
-
-andBoolSound :: foreach (a :: Bool) (b :: Bool) -> andBool a b :~: True -> Tuple2 (a :~: True) (b :~: True)
-andBoolSound True True _ = (Refl, Refl)
-andBoolSound True False eq = case eq of {}
-andBoolSound False _ eq = case eq of {}
 
 --------------------------------------------------------------------------------
 -- Part 1: Acyclicity, specification unfolding, and eqDagObj/eqDagFam soundness
