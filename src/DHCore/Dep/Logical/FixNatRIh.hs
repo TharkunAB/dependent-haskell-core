@@ -16,6 +16,7 @@ import DHCore.Arith (LE (..), leSuccR)
 import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Lemmas (shiftInstTy, shiftShiftTy, shiftSubstTy, substShiftTy, substSubstTy)
 import DHCore.Dep.Logical.FixNat (appSL (..), shiftReplLow)
+import DHCore.Dep.Logical.FixNatSyntax (RetIhTy, shiftIhTy (..))
 import DHCore.Dep.Logical.FixNatAct (actReplAtTerm)
 import DHCore.Dep.Logical.NbE (DummyK, SubList (..), shiftRArgN (..))
 import DHCore.Dep.Logical.Open.FixNat (actTyAtConsShift)
@@ -24,20 +25,6 @@ import DHCore.Dep.Logical.SubAction (actTyAt (..), actTyShift, actTySubst, lenSL
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), Repl, TermMode (..), Ty (..), cohEvidence (..), instTm (..), shiftEN (..), shiftRepl (..), shiftReplN (..), shiftTy (..), substTy (..), termRepl (..))
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
-
-{- | Shift the free variables of the codomain under a binder. Keep the
-codomain's bound index at zero during all the shifts.
--}
-shiftIhTy :: Nat -> Ty -> Ty
-shiftIhTy Zero t = t
-shiftIhTy (Succ n) t = shiftTy (Succ Zero) (shiftIhTy n t)
-
-{- | The codomain of the retained fixed point at its predecessor. The
-substitution starts with the equation, the predecessor, @n@ trailing
-arguments and the original scrutinee. Keep the bound variable at zero
-until the predecessor replaces it.
--}
-type RetIhTy n b = shiftTy Zero (instTm (shiftIhTy (Succ (Succ n)) b) (EVar Zero))
 
 -- | The singleton form of the induction-hypothesis type.
 retIhTy :: foreach (n :: Nat) (b :: Ty) -> Is (RetIhTy n b)

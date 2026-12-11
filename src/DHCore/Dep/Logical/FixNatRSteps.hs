@@ -5,20 +5,26 @@
 -- | Step traces for the branches of a retained Peano case.
 module DHCore.Dep.Logical.FixNatRSteps (
     RetNatBranch (..),
+    RetCaseProof (..),
+    proveRetCase,
     natCaseZeroSteps,
     natCaseSuccSteps,
     natCaseNeutral,
 ) where
 
 import DHCore.Dep.Context (Is (..))
-import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
+import DHCore.Dep.Logical.FixNat (appSL (..))
+import DHCore.Dep.Logical.FixNatRUnfold (actNatCaseR)
+import DHCore.Dep.Logical.FixNatSyntax (NatDecl, natCaseR (..), natStepBodyR (..))
+import DHCore.Dep.Logical.SubAction (actCoAt (..), actEAt (..), actTyAt (..), lenSL (..))
+import DHCore.Dep.Logical.NbE (DummyK, SubList (..), lenEntries (..))
 import DHCore.Dep.Logical.Neutral (Ne (..), NeReach (..), NeVal (..))
 import DHCore.Dep.Logical.Open.Steps (CaseRScrutSteps (..), ncsSingle, ncsTrans, stepsCaseRScrut)
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Sig (AlgEq (..), Lookup (..), Sig, lookupAlgInd, lookupAlgUnique)
 import DHCore.Dep.Step (stepTarget)
 import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (..))
-import DHCore.Dep.Syntax (Co, Expr (..), RArg, RetVis, SlotTag (..), TermMode, Ty (..), coerRepl (..), reflect (..), shiftRepl (..), substE (..), termRepl (..))
+import DHCore.Dep.Syntax (Kind (..), MatchFlag (..), shiftTy (..), Co (..), Expr (..), RArg (..), RetVis, SlotTag (..), TermMode (..), Ty (..), coerRepl (..), reflect (..), shiftRepl (..), substE (..), termRepl (..))
 import DHCore.Dep.Typing (CoHas, Entry, HasType (..), KArgs (..), NonCastSteps (..), SlotsOk (..), Star (..), Step (..), StepsTo, WfSig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -127,3 +133,64 @@ natCaseNeutral sig g ws q i w co r alts dw hco (NeReach v trace ne) =
     case stepsCaseRScrut sig g q i w v co r alts ws dw hco trace of
         CaseRScrutSteps co' _ steps ->
             NVBase (ECaseR q i v co' r alts) (NeCaseR ne) steps
+
+-- | The three possible continuations at the typed leaf of the telescope.
+type RetCaseProof :: Sig -> List Entry -> Nat -> SubList -> Expr -> Expr -> SubList -> Ty -> Expr -> Expr -> Expr -> Type
+data RetCaseProof sig g d ys w f sl i z s cas where
+    RetCaseProof ::
+        ( forall (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
+          StepsTo sig g w (ECon d Zero ts [] xs kos []) ->
+          RetNatBranch sig g cas
+            (actTyAt (lenEntries g) Zero (appSL ys (SLCons DummyK w sl)) i)
+            (TPro d Zero [] [])
+            (actEAt (lenEntries g) (Succ Zero) (appSL ys (SLCons DummyK w sl)) z)
+        ) ->
+        ( forall (p :: Expr) (ts :: List Ty) (xs :: List Ty) (kos :: List RArg).
+          Is p ->
+          StepsTo sig g w (ECon d (Succ Zero) ts [TagTm] xs kos [p]) ->
+          RetNatBranch sig g cas
+            (actTyAt (lenEntries g) Zero (appSL ys (SLCons DummyK w sl)) i)
+            (TPro d (Succ Zero) [] [reflect p])
+            (substE (Succ Zero) (shiftRepl Zero (termRepl p))
+                (actEAt (lenEntries g) (Succ (Succ Zero)) (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natStepBodyR (lenSL ys) s)))
+        ) ->
+        (NeReach sig g w -> NeVal sig g cas) ->
+        RetCaseProof sig g d ys w f sl i z s cas
+
+-- | Recover the starting equation from the case typing before following the scrutinee trace.
+proveRetCase ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    WfSig sig ->
+    foreach (d :: Nat) ->
+    Lookup sig d (NatDecl m d) ->
+    foreach (ys :: SubList) (w :: Expr) (f :: Expr) (sl :: SubList) (q :: Ty) (i :: Ty) (co :: Co) (r :: Ty) (z :: Expr) (tm2 :: TermMode) (vis2 :: RetVis) (mp2 :: Ty) (a2 :: Ty) (s :: Expr) ->
+    HasType sig g w (TCon d) ->
+    HasType sig g (actEAt (lenEntries g) Zero (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natCaseR d (lenSL ys) q i co r z tm2 vis2 mp2 a2 s)) a ->
+    RetCaseProof sig g d ys w f sl i z s (actEAt (lenEntries g) Zero (appSL ys (SLCons DummyK w (SLCons DummyK f sl))) (natCaseR d (lenSL ys) q i co r z tm2 vis2 mp2 a2 s))
+proveRetCase sig g ws d lNat ys w f sl q i co r z tm2 vis2 mp2 a2 s dw der =
+    case actNatCaseR (lenEntries g) ys w f sl d q i co r z tm2 vis2 mp2 a2 s of
+        Refl -> case der of
+            TyCaseR _ _ _ hco _ _ _ _ ->
+                case Is (RANom (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) of
+                    Is k -> case Is (appSL ys (SLCons k w (SLCons k f sl))) of
+                        Is full -> case Is (appSL ys (SLCons k w sl)) of
+                            Is short ->
+                                case Is (actTyAt (lenEntries g) Zero full q) of
+                                    Is qs -> case Is (actTyAt (lenEntries g) Zero short i) of
+                                        Is ix -> case Is (actCoAt (lenEntries g) Zero full co) of
+                                            Is eq -> case Is (actTyAt (lenEntries g) Zero full r) of
+                                                Is rs -> case Is (actEAt (lenEntries g) (Succ Zero) short z) of
+                                                    Is zb -> case Is (actTyAt (lenEntries g) Zero full mp2) of
+                                                        Is mp -> case Is (actTyAt (lenEntries g) Zero full a2) of
+                                                            Is a -> case Is (actEAt (lenEntries g) (Succ (Succ Zero)) full (natStepBodyR (lenSL ys) s)) of
+                                                                Is sb ->
+                                                                    RetCaseProof
+                                                                        (natCaseZeroSteps sig g ws d lNat qs ix w eq rs ix (TPro d Zero [] []) zb
+                                                                            (ELamR tm2 vis2 mp a (ECoLam (shiftTy Zero ix) (TPro d (Succ Zero) [] [TVar Zero]) sb)) dw hco)
+                                                                        ( \(Is p) -> natCaseSuccSteps sig g ws d lNat qs ix w eq rs (ECoLam ix (TPro d Zero [] []) zb)
+                                                                            tm2 vis2 mp a (shiftTy Zero ix) (TPro d (Succ Zero) [] [TVar Zero]) sb p dw hco
+                                                                        )
+                                                                        (natCaseNeutral sig g ws qs ix w eq rs
+                                                                            [ ECoLam ix (TPro d Zero [] []) zb
+                                                                            , ELamR tm2 vis2 mp a (ECoLam (shiftTy Zero ix) (TPro d (Succ Zero) [] [TVar Zero]) sb)
+                                                                            ] dw hco)

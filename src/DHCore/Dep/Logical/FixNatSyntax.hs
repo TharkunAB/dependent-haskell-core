@@ -23,6 +23,13 @@ module DHCore.Dep.Logical.FixNatSyntax (
     natStepBodyR (..),
     natCaseR (..),
     natFixR (..),
+    RetIhTy,
+    shiftIhTy (..),
+    RetNatCtx,
+    RetZeroCtx,
+    RetSuccCtx,
+    retZeroCtx (..),
+    retSuccCtx (..),
     substLamBs (..),
     telLift (..),
     arrsTy (..),
@@ -44,6 +51,7 @@ import DHCore.Dep.Syntax (
     RetVis,
     TermMode,
     Ty (..),
+    instTm (..),
     shiftE (..),
     shiftRArg (..),
     shiftRepl (..),
@@ -215,3 +223,42 @@ telE (_ : bs) e = telE bs (shiftE Zero e)
 telH :: List LamB -> Entry -> Entry
 telH [] h = h
 telH (_ : bs) h = telH bs (shiftEntry Zero h)
+
+{- | Shift the free variables of the codomain under a binder. Keep the
+codomain's bound index at zero during all the shifts.
+-}
+shiftIhTy :: Nat -> Ty -> Ty
+shiftIhTy Zero t = t
+shiftIhTy (Succ n) t = shiftTy (Succ Zero) (shiftIhTy n t)
+
+{- | The codomain of the retained fixed point at its predecessor. The
+substitution starts with the equation, the predecessor, @n@ trailing
+arguments and the original scrutinee. Keep the bound variable at zero
+until the predecessor replaces it.
+-}
+type RetIhTy n b = shiftTy Zero (instTm (shiftIhTy (Succ (Succ n)) b) (EVar Zero))
+
+-- | The branch context before the constructor fields and equation.
+type RetNatCtx d cbs g = telCtx (telLift Zero cbs) (ERet (TCon d) : g)
+
+-- | The zero branch has the equation from the retained scrutinee.
+type RetZeroCtx d cbs i g = ECoer i (TPro d Zero [] []) : RetNatCtx d cbs g
+
+-- | The successor branch also has the predecessor and the recursive result.
+type RetSuccCtx d cbs i rB g =
+    ETerm (RetIhTy (lamsLen Zero cbs) (arrsTy cbs rB))
+        : ECoer (shiftTy Zero i) (TPro d (Succ Zero) [] [TVar Zero])
+        : ERet (TCon d)
+        : RetNatCtx d cbs g
+
+-- | The context used to check the zero branch.
+retZeroCtx :: Nat -> List LamB -> Ty -> List Entry -> List Entry
+retZeroCtx d cbs i g = ECoer i (TPro d Zero [] []) : telCtx (telLift Zero cbs) (ERet (TCon d) : g)
+
+-- | The context used to check the successor branch.
+retSuccCtx :: Nat -> List LamB -> Ty -> Ty -> List Entry -> List Entry
+retSuccCtx d cbs i rB g =
+    ETerm (shiftTy Zero (instTm (shiftIhTy (Succ (Succ (lamsLen Zero cbs))) (arrsTy cbs rB)) (EVar Zero)))
+        : ECoer (shiftTy Zero i) (TPro d (Succ Zero) [] [TVar Zero])
+        : ERet (TCon d)
+        : telCtx (telLift Zero cbs) (ERet (TCon d) : g)

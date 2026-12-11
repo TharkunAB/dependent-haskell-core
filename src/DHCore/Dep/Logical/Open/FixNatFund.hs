@@ -21,8 +21,10 @@ module DHCore.Dep.Logical.Open.FixNatFund (
     -- * The telescope
     InvRes (..),
     TelInv,
+    TelInvAt,
     invBase,
     invStep,
+    invStepAt,
     LeafFn,
     telO,
 
@@ -135,11 +137,15 @@ data InvRes sig rt g1 x y where
 @gt@.
 -}
 type TelInv :: Sig -> RoleTable -> List Entry -> List Entry -> SubList -> List Entry -> SubList -> Nat -> Type
-type TelInv sig rt g gt sl g1 sl1 k =
+type TelInv sig rt g gt sl g1 sl1 k = TelInvAt sig rt g gt Zero sl g1 sl1 k
+
+-- | The telescope invariant with a protected source binder at the root.
+type TelInvAt :: Sig -> RoleTable -> List Entry -> List Entry -> Nat -> SubList -> List Entry -> SubList -> Nat -> Type
+type TelInvAt sig rt g gt c sl g1 sl1 k =
     forall (t :: Ty).
     Is t ->
     LogicalRuntimeType sig g L0 t ->
-    InvRes sig rt g1 (actTyAt (lenEntries g1) Zero sl1 (shiftTyN k t)) (actTyAt (lenEntries gt) Zero sl t)
+    InvRes sig rt g1 (actTyAt (lenEntries g1) Zero sl1 (shiftTyN k t)) (actTyAt (lenEntries gt) c sl t)
 
 -- | The invariant at the start: no entries above @g@.
 invBase :: foreach (sig :: Sig) (rt :: RoleTable) (gt :: List Entry) (g :: List Entry) (sl :: SubList) -> SemSub sig rt gt sl g -> TelInv sig rt g gt sl gt sl Zero
@@ -154,7 +160,18 @@ invStep ::
     World sig w g' g1 ->
     TelInv sig rt g gt sl g1 sl1 k ->
     TelInv sig rt g gt sl g' (SLCons k0 u (wkSL w sl1)) (Succ k)
-invStep sig rt rsig _ _ g1 sl1 k k0 u wd inv (Is t) kt = case wd of
+invStep sig rt rsig gt sl = invStepAt sig rt rsig gt Zero sl
+
+-- | Extend the telescope with an argument while keeping the root cutoff.
+invStepAt ::
+    forall w g' g.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    RolesSig sig rt ->
+    foreach (gt :: List Entry) (c :: Nat) (sl :: SubList) (g1 :: List Entry) (sl1 :: SubList) (k :: Nat) (k0 :: RArg) (u :: Expr) ->
+    World sig w g' g1 ->
+    TelInvAt sig rt g gt c sl g1 sl1 k ->
+    TelInvAt sig rt g gt c sl g' (SLCons k0 u (wkSL w sl1)) (Succ k)
+invStepAt sig rt rsig _ _ _ g1 sl1 k k0 u wd inv (Is t) kt = case wd of
     World we _ _ _ -> case worldWk wd of
         Is wv -> case worldTarget g1 wd of
             Is g' -> case inv (Is t) kt of
