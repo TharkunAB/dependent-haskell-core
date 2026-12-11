@@ -2855,6 +2855,19 @@ Steps (each one is a decision point):
 
 ## Slice 15: function extensionality through proof-carrying coercions
 
+The existing kernel proves closed ground results independently of the
+proposed equality rule. With an exact Bool declaration and `LogicalWfSig`,
+`FunExt.ClosedEnum.logicalBoolSettlement` specializes closed canonicity to
+an erased trace ending in False or True. `logicalConsistent` already
+excludes a closed logical inhabitant of the exact Empty declaration.
+`logicalBoolApplicationObservations` uses the original argument and needs
+`GroundRelatedApplications` for the two actual applications. It needs a
+common settlement of their results. `logicalPointwiseCase` constructs the
+retained application and gives the reduction through its one-arm case. An
+equality transport still needs typing for the arm using the selected
+pointwise evidence. These proofs use the current consistency argument, so
+an extended kernel must retain the NoFunExt boundary for these results.
+
 **Status: design (Matti chose the small design on 2026-12-09). An
 independent review refuted the first restrictions; a second review found
 the repaired proof unsound as written (its relation must be typed); a

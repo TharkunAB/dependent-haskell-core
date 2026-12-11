@@ -101,6 +101,7 @@ import DHCore.Dep.Typing (
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
+import FunExtGroundArrow (checkClosedLogicalGround)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -813,7 +814,8 @@ testConsistencyAndNecessity =
 -- | Runtime test suite for Slice 10a-1 logical soundness.
 logicalTests :: List (Tuple2 String Bool)
 logicalTests =
-    [ ("logical positivity accepts Void", isLogicalSig voidSig)
+    [ ("closed logical Bool observation and retained pointwise case", checkClosedLogicalGround)
+    , ("logical positivity accepts Void", isLogicalSig voidSig)
     , ("logical positivity accepts Unit/Bool/Nat/List/Eq/Cmp", isLogicalSig sigPositiveExtra)
     , ("logical positivity accepts rich signature (Vec, Tree, Age, Endo, TagW, AgeBox, BoxInt)", hasLogicalTestSig)
     , ("logical positivity rejects negative datatype Bad = MkBad (Bad -> Void)", not (isLogicalSig negDataSig))

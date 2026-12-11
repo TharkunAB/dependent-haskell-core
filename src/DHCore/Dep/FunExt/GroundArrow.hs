@@ -13,6 +13,7 @@ module DHCore.Dep.FunExt.GroundArrow (
     GroundRelatedApplications,
     GroundArrowObservations,
     groundArrowObservations,
+    groundApplicationObservations,
 ) where
 
 import DHCore.Dep.Erase (eraseE (..))
@@ -107,10 +108,26 @@ groundArrowObservations ::
     GroundRelatedApplications sig domain d codomain c f g ->
     GroundArrowObservations sig domain d (eraseE f) (eraseE g)
 groundArrowObservations sig c f g declaration related arg value =
-    let typed = groundValueHasType declaration value
-        settled = GroundSettlement arg declaration value StarRefl StarRefl
-     in sameTreeObservations
-            sig
-            (UApp (eraseE f) (eraseE arg))
-            (UApp (eraseE g) (eraseE arg))
-            (groundSettlementTree c (related arg arg typed typed settled))
+    groundApplicationObservations
+        sig
+        c
+        f
+        g
+        arg
+        (groundValueHasType declaration value)
+        (GroundSettlement arg declaration value StarRefl StarRefl)
+        related
+
+-- | Observe both applications at the original closed argument that settles.
+groundApplicationObservations ::
+    foreach (sig :: Sig) (c :: Nat) (f :: Expr) (g :: Expr) (arg :: Expr) ->
+    HasType sig [] arg (TCon d) ->
+    GroundSettlement sig domain d (eraseE arg) (eraseE arg) ->
+    GroundRelatedApplications sig domain d codomain c f g ->
+    AllObservations sig (eraseE (EApp f arg)) (eraseE (EApp g arg))
+groundApplicationObservations sig c f g arg typed settled related =
+    sameTreeObservations
+        sig
+        (UApp (eraseE f) (eraseE arg))
+        (UApp (eraseE g) (eraseE arg))
+        (groundSettlementTree c (related arg arg typed typed settled))
