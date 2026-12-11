@@ -168,7 +168,7 @@ run_kernel_level() {
     "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" \
     "$ROOT/src/DHCore/Dep/Logical/MobileEnum.hs" "$ROOT/src/DHCore/Dep/Logical/MapNullObservation.hs" \
     "$ROOT/src/DHCore/Dep/Logical/UnitWorker.hs" "$ROOT/src/DHCore/Dep/Logical/ValidateMap.hs" \
-    "$ROOT/src/DHCore/Dep/Logical/ValidateRows.hs" -o "$build_dir/main-$lvl"
+    "$ROOT/src/DHCore/Dep/Logical/ValidateRows.hs" "$ROOT/src/DHCore/Dep/Logical/SequenceOrder.hs" -o "$build_dir/main-$lvl"
   "$build_dir/main-$lvl"
 }
 
