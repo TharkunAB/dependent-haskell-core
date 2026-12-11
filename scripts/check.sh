@@ -990,6 +990,20 @@ EOF_PKG
       fi
     done
 
+    "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$out_dir/MixedProvider.ohs" \
+      "$ohs_libdir" "$out_dir/import" "$lvl" "$ROOT/importer/examples/MixedProvider.hs"
+    "$build_dir/dhcore-check" --no-eval --check-declared-premises \
+      "$out_dir/MixedProvider.ohs" >"$out_dir/binary-premises.stdout"
+    for verdict in \
+      'BINARY MixedProvider.first: proved with logical first input and programmatic second input' \
+      'BINARY MixedProvider.second: proved with programmatic first input and logical second input'; do
+      if ! grep -Fxq "$verdict" "$out_dir/binary-premises.stdout"; then
+        cat "$out_dir/binary-premises.stdout"
+        echo "FAIL independent binary premise: $verdict"
+        exit 1
+      fi
+    done
+
     cp "$ROOT/importer/examples/ModeLegacyStatic.hs" "$native/"
     cp "$ROOT/importer/examples/ModeLegacyNative.hs" "$native/Main.hs"
 
