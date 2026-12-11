@@ -39,13 +39,7 @@ run indexPath providerPath consumerPath = do
     unless ((GKBinding "Provider" importedProof, SlotVal) `elem` imports) $
         fail ("missing actual client proof dependency: " ++ show imports)
     putStrLn ("PASS actual hidden client uses " ++ importedProof)
-    let assumed = [ceName row | row <- checkedEnvEntries env, ceStatus row == OhsAssumed]
-    case assumed of
-        name : _ -> do
-            slot <- assumedSlot env name
-            unless (isNothing (closeInCheckedEnv env (EVar slot))) (fail "reachable observer closed")
-            putStrLn ("PASS unrelated observer pruned; reaching " ++ name ++ " cannot close")
-        [] -> fail "expected an unrelated outside-subset observer"
+    checkObserver hasLifted env
     bad <- either fail pure (changeRecursiveCall importedProof provider)
     (_, envBad) <- either fail pure (checkLinkedOhs True False True [index] bad)
     (sigBad, closedBad) <- closeBinding envBad ("Provider." ++ importedProof)
@@ -57,15 +51,17 @@ run indexPath providerPath consumerPath = do
     putStrLn "PASS changed recursive proof keeps ordinary typing and fails logical recognition"
     checkUnavailableSlots
 
--- | Locate a known assumed value slot for the direct reachability control.
-assumedSlot :: CheckedEnv -> String -> IO Nat
-assumedSlot env name = go 0 (reverse (checkedEnvEntries env))
-  where
-    go _ [] = fail "missing observer"
-    go i (row : rest)
-        | ceName row == name = pure (toNat i)
-        | ceStatus row == OhsTransparent = go (i + 2) rest
-        | otherwise = go (i + 1) rest
+-- | The signed arithmetic importer verifies the original observer and its worker.
+checkObserver :: Bool -> CheckedEnv -> IO Unit
+checkObserver hasLifted env = do
+    let entries = checkedEnvEntries env
+        expected = "Indexed.observe12" : ["Indexed.$wvalue" | hasLifted]
+        observed = [(ceName row, ceStatus row) | row <- entries, ceName row `elem` expected]
+        assumed = [(ceName row, ceReason row) | row <- entries, ceStatus row == OhsAssumed]
+    unless (null assumed) (fail ("unexpected outside-subset bindings: " ++ show assumed))
+    unless (all (\name -> any (\(binding, status) -> name == binding && status `elem` [OhsVerified, OhsTransparent]) observed) expected) $
+        fail ("missing checked observer bindings: " ++ show observed)
+    putStrLn ("PASS actual observer bindings: " ++ show observed)
 
 -- | Close the original provider and restrict it to its declaration dependencies.
 closeBinding :: CheckedEnv -> String -> IO (Tuple2 Sig Expr)
