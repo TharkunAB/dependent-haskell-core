@@ -9,7 +9,7 @@ GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeCoerce` a
 ## Highlights
 
 * **Machine-checked type safety, full coercions, erasure, lazy existentials, and call-by-need adequacy:** `DHCore.Dep.*` proves progress, preservation, closed and coercion-free open coercion consistency (`DHCore.Dep.Complete`), heterogeneous kind coercions and binder congruences (`KCo`, `CoAllD`, `RCoAllD`, `CoLam`..`CoAbsurd`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector`), two-way call-by-need soundness and completeness (`DHCore.Dep.EraseThm.CallByNeed.Adequacy`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality and test coverage:** `./scripts/check-totality.hs` certifies all **17,570 / 17,570** standalone values (**10,760** source-named bindings) across **213** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with **0** `unknown`, **0** `partial`, and **0** `assumed` entries. The kernel test suite passes **1,102 / 1,102** tests at `-O0` and `-O2` (`-dcore-lint -dstg-lint`) with `0 TyVarTrap`.
+* **Compiler-checked totality and kernel tests.** At commit `6073297`, the strict audit certified **22,036/22,036** standalone values in **410** kernel and local-library modules, including **13,662** source-named bindings. It found zero unknown, partial or assumed verdicts and counted 405 dictionary entries separately. All **1,251** kernel tests passed at both `-O0` and `-O2` with Core and STG lint. The interface audit found zero TyVarTrap hits.
 * **Standalone logical soundness and graded linearity:** `DHCore.Dep.Logical` (Slice 10a-1) proves normalization and logical consistency for an `EFix`-free predicative fragment. `DHCore.Dep.Linear` (Slice 9f) carries intrinsic multiplicities (`TMultiplicity`, `TMultOne`, `TMultMany`, `TMultMul`), directed non-symmetric `SubMultCo`/`ESubMult`, `CORE.md` §3.1/§3.2 `LetIndexOk`, monomorphic CBN and call-by-need single-use preservation (`Usage`, `Preserve`, `CallByNeed`), and full polymorphic `HasType`-layered usage checking (`TypedUsage`, wired to `--check-linear`).
 * **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` writes hash-consed binary `.ohs` artifacts with named declaration and binding tables and per-item ABI hashes. `dhcore-check` verifies standalone and multi-module closures (`--dep` or `-I` / `-i` discovery, optional `--check-linear`), produces tree-shaken standalone bundles (`--bundle` with `--entry`), builds kernel `CheckedEnv` values, and rejects injected typing and linearity mutations without linking `-package ghc`. `dhcore-surface` adds an in-kernel total `.dhs` parser, lossless `.ohs` to `.dhs` round-trip (`--from-ohs`), and standalone Haskell emission (`--emit-hs`).
 * **GHC-free execution via MicroHs, Tromp BLC, the `ζ / κ / ρ / ι` combinator square, and proof-carrying superoptimization:** `dhcore-comb` compiles verified `.ohs` closures to Lennart Augustsson's MicroHs `.comb` (`v8.4`, compatible with `eval.c`), John Tromp's Binary Lambda Calculus (`--cert=blc`, `--cert=blc-opt`), and four substructural one-point bases (`ζ`, `κ`, Rosser `ρ`, and default Barker `ι`), removing GHC's backend and RTS from the execution trust layer. Passing `--superopt` runs contextual, proof-carrying Dependent Core superoptimization (`DHCore.Dep.Superopt`: `Apart`-refuted GADT branch pruning, phantom-index rebox elimination, retained-match coercion stripping, and kernel-verified CSE hoisting). Compiling the unmodified flat DAG LF checker (`DHCore.Dep.Hilbert.LFDagSyntax.checkLFDag`) through `--verified` produces a `1,992`-byte self-evaluating `checkLFDag.blc` (`1,205` bytes with `--verified --superopt`, `769` bytes host-shared with `--superopt`; `2,188` -> `1,346` bytes with bit decoding in `checkLFDagBits.blc`) that runs live in `evalBLC` and external MicroHs `eval.c` on real exported `.lfdag` certificates (`DepTag.isZero`, `86` nodes, `4,049` bits) and rejects tampered certificates.
@@ -186,13 +186,13 @@ Set `DHCORE_GHC` to the `ghc` binary from [TharkunAB/dependent-ghc](https://gith
 
 ```sh
 # Full verification gate: -O0 and -O2 builds (-dcore-lint -dstg-lint),
-# 1,102/1,102 kernel tests, compile-time checks, negative controls, self-hosting, and .ohs/combinator suites
+# Run the kernel tests, compile-time checks, negative controls, self-hosting, and .ohs/combinator suites
 scripts/check.sh full
 
 # Fast -O0 iteration suite
 scripts/check.sh fast
 
-# Certify 100% totality across all 213 kernel modules (17,570 values)
+# Audit totality across the kernel and dhcore-lib sources
 ./scripts/check-totality.hs
 
 # Check a single Dependent Haskell module with mutation controls
@@ -258,7 +258,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    * *Normalization to consistency:* prove Normalization by Evaluation (or a semantic logical-relations model) for the logical fragment so progress and canonical forms yield uninhabitedness of `Void`, within Gödel's second incompleteness bound on metatheory universe strength.
 
 2. **Trusted Computing Base (TCB) boundaries.**
-   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all **17,570 / 17,570** standalone kernel values across **213** modules as `total`, and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
+   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. The strict totality audit covers the kernel and `dhcore-lib`. Tests force returned derivations (`DHCore.Dep.Force`). The result depends on Dependent GHC's type checker, totality checker and runtime evaluation.
    * *Untrusted importer (`dhcore-export` / `DHCore.DepImport`):* translation from GHC Core to `.ohs` is outside the kernel TCB. A translation bug cannot make `dhcore-check` accept an ill-typed `.ohs` term, but equivalence between GHC Core and the emitted `.ohs` IR is not mechanically proved.
    * *Signature well-formedness:* `HasType` assumes `WfSig sig`; every checker entry point validates `WfSig sig` first (Note `[Well-formed signatures]` in `DHCore.Typing`).
 
