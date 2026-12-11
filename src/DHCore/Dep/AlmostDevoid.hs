@@ -58,6 +58,8 @@ module DHCore.Dep.AlmostDevoid (
     devoidRArgsUnshift,
     replCoShift,
     replRCoShift,
+    DevoidReplacement,
+    devoidShiftedReplacement,
     devoidSubst,
     devoidCosSubst,
     devoidKSubst,
@@ -73,6 +75,24 @@ module DHCore.Dep.AlmostDevoid (
 ) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
+import DHCore.Dep.Desc.Mask (
+    AllFalseMask (..),
+    MaskedRepl,
+    deleteMask (..),
+    eqFalseDec,
+    insertMask (..),
+    insertMaskWith (..),
+    lookupDeleteMaskThick,
+    lookupInsertMask,
+    lookupInsertMaskWith,
+    lookupMask (..),
+    lookupMaskAllFalse,
+    lookupOrMask,
+    maskedReplAllFalse,
+    maskedReplShiftWith,
+    orBool (..),
+    orMask (..),
+ )
 import DHCore.Dep.Syntax (
     Co (..),
     KCo (..),
@@ -97,6 +117,8 @@ import DHCore.Dep.Syntax (
     substRCo (..),
     substRCoVar (..),
  )
+import DHCore.Dep.Syntax.Desc (toDescRepl (..))
+import DHCore.Dep.Syntax.DescLaws (toShiftRepl)
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -131,46 +153,6 @@ Under 'CCoArr', combining @DevoidCo (True : []) b@ with
 definitionally, so completeness enters 'CCoArr' bodies without weakening
 consistency.
 -}
-
--- | Read whether de Bruijn index @x@ is forbidden by the mask @m@.
-lookupMask :: List Bool -> Nat -> Bool
-lookupMask [] _ = False
-lookupMask (b : _) Zero = b
-lookupMask (_ : m) (Succ x) = lookupMask m x
-
--- | Boolean disjunction for combining two masks.
-orBool :: Bool -> Bool -> Bool
-orBool True _ = True
-orBool False b = b
-
--- | Pointwise union of two masks.
-orMask :: List Bool -> List Bool -> List Bool
-orMask [] m = m
-orMask m [] = m
-orMask (b1 : m1) (b2 : m2) = orBool b1 b2 : orMask m1 m2
-
-{- | Insert an allowed (@False@) slot at position @c@ into a non-empty mask.
-An empty mask stays empty, so @insertMask (Succ c) [True] = [True]@
-definitionally.
--}
-insertMask :: Nat -> List Bool -> List Bool
-insertMask _ [] = []
-insertMask Zero m = False : m
-insertMask (Succ c) (b : m) = b : insertMask c m
-
-{- | Insert a chosen flag @b@ at position @c@ into a mask. At @Zero@,
-@insertMaskWith b Zero m = b : m@ even when @m@ is empty.
--}
-insertMaskWith :: Bool -> Nat -> List Bool -> List Bool
-insertMaskWith b Zero m = b : m
-insertMaskWith _ (Succ _) [] = []
-insertMaskWith b (Succ c) (h : m) = h : insertMaskWith b c m
-
--- | Remove position @c@ from a mask.
-deleteMask :: Nat -> List Bool -> List Bool
-deleteMask _ [] = []
-deleteMask Zero (_ : m) = m
-deleteMask (Succ c) (b : m) = b : deleteMask c m
 
 -- | Witness that a nominal coercion uses no coercion variable marked @True@ in @m@.
 type DevoidCo :: List Bool -> Co -> Type
@@ -313,18 +295,6 @@ type AlmostDevoidZero co = DevoidCo (True : []) co
 
 -- | Pico's @c #̃ kco@ at de Bruijn index 0.
 type AlmostDevoidKZero kco = DevoidKCo (True : []) kco
-
--- | A lookup in an all-false mask is 'False'.
-lookupMaskAllFalse :: foreach (m :: List Bool) (x :: Nat) -> AllFalseMask m -> lookupMask m x :~: False
-lookupMaskAllFalse [] _ AFNil = Refl
-lookupMaskAllFalse (False : _) Zero (AFCons _) = Refl
-lookupMaskAllFalse (False : m) (Succ x) (AFCons af) = lookupMaskAllFalse m x af
-
--- | Witness that every entry of a mask is 'False'.
-type AllFalseMask :: List Bool -> Type
-data AllFalseMask m where
-    AFNil :: AllFalseMask []
-    AFCons :: AllFalseMask m -> AllFalseMask (False : m)
 
 -- | Every nominal coercion is devoid of an all-false mask.
 devoidAllFalse :: foreach (m :: List Bool) (co :: Co) -> AllFalseMask m -> DevoidCo m co
@@ -490,19 +460,6 @@ devoidRArgEmpty rarg = devoidRArgAllFalse [] rarg AFNil
 -- | Every role-tagged argument list is devoid of the empty mask.
 devoidRArgsEmpty :: foreach (rargs :: List RArg) -> DevoidRArgs [] rargs
 devoidRArgsEmpty rargs = devoidRArgsAllFalse [] rargs AFNil
-
--- | Lookup in the union of two masks is 'False' when both lookups are 'False'.
-lookupOrMask ::
-    foreach (m1 :: List Bool) (m2 :: List Bool) (x :: Nat) ->
-    lookupMask m1 x :~: False ->
-    lookupMask m2 x :~: False ->
-    lookupMask (orMask m1 m2) x :~: False
-lookupOrMask [] _ _ _ eq2 = eq2
-lookupOrMask (_ : _) [] _ eq1 _ = eq1
-lookupOrMask (False : _) (False : _) Zero _ _ = Refl
-lookupOrMask (False : _) (True : _) Zero _ eq2 = case eq2 of {}
-lookupOrMask (True : _) (_ : _) Zero eq1 _ = case eq1 of {}
-lookupOrMask (_ : m1) (_ : m2) (Succ x) eq1 eq2 = lookupOrMask m1 m2 x eq1 eq2
 
 -- | Combine two almost-devoid proofs on the same nominal coercion.
 devoidUnion ::
@@ -692,24 +649,6 @@ devoidRArgsUnion ::
 devoidRArgsUnion _ _ [] DRAsNil DRAsNil = DRAsNil
 devoidRArgsUnion m1 m2 (rarg : rargs) (DRAsCons d1 ds1) (DRAsCons d2 ds2) =
     DRAsCons (devoidRArgUnion m1 m2 rarg d1 d2) (devoidRArgsUnion m1 m2 rargs ds1 ds2)
-
--- | Lookup in an 'insertMask'-shifted mask agrees with the original lookup.
-lookupInsertMask ::
-    foreach (c :: Nat) (m :: List Bool) (x :: Nat) ->
-    lookupMask (insertMask c m) (shiftVar c x) :~: lookupMask m x
-lookupInsertMask _ [] _ = Refl
-lookupInsertMask Zero (_ : _) _ = Refl
-lookupInsertMask (Succ _) (_ : _) Zero = Refl
-lookupInsertMask (Succ c) (_ : m) (Succ x) = lookupInsertMask c m x
-
--- | Lookup in an 'insertMaskWith'-shifted mask agrees with the original lookup.
-lookupInsertMaskWith ::
-    foreach (b :: Bool) (c :: Nat) (m :: List Bool) (x :: Nat) ->
-    lookupMask (insertMaskWith b c m) (shiftVar c x) :~: lookupMask m x
-lookupInsertMaskWith _ Zero _ _ = Refl
-lookupInsertMaskWith _ (Succ _) [] _ = Refl
-lookupInsertMaskWith _ (Succ _) (_ : _) Zero = Refl
-lookupInsertMaskWith b (Succ c) (_ : m) (Succ x) = lookupInsertMaskWith b c m x
 
 -- | Shifting preserves 'DevoidCo' with 'insertMask'.
 devoidShift ::
@@ -1231,23 +1170,6 @@ replRCoShift _ (Repl _ (RAPhant _ _) _) = Refl
 replRCoShift _ (Repl _ (RASizeOrd _) _) = Refl
 replRCoShift _ (Repl _ (RASizeSub _) _) = Refl
 
--- | Lookup in a 'deleteMask'-shrunk mask agrees with the pre-thickening lookup.
-lookupDeleteMaskThick ::
-    foreach (c :: Nat) (m :: List Bool) (x :: Nat) (y :: Nat) ->
-    thick c x :~: Just y ->
-    lookupMask (deleteMask c m) y :~: lookupMask m x
-lookupDeleteMaskThick Zero _ Zero _ eq = case eq of {}
-lookupDeleteMaskThick Zero [] (Succ _) _ Refl = Refl
-lookupDeleteMaskThick Zero (_ : _) (Succ _) _ Refl = Refl
-lookupDeleteMaskThick (Succ _) [] Zero _ Refl = Refl
-lookupDeleteMaskThick (Succ _) (_ : _) Zero _ Refl = Refl
-lookupDeleteMaskThick (Succ c) m (Succ x) y eq = case thick c x of
-    Nothing -> case eq of {}
-    Just z -> case eq of
-        Refl -> case m of
-            [] -> Refl
-            _ : m' -> lookupDeleteMaskThick c m' x z Refl
-
 -- | Helper for 'devoidSubst' on a nominal coercion variable.
 devoidSubstCoVar ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (x :: Nat) (r :: Maybe Nat) ->
@@ -1270,431 +1192,400 @@ devoidSubstRCoVar _ _ _ _ Nothing _ _ adRCo = adRCo
 devoidSubstRCoVar c m _ x (Just y) eqT eqM _ = case lookupDeleteMaskThick c m x y eqT of
     Refl -> DRCVar eqM
 
--- | Substitution preserves 'DevoidCo' when the replacement coercions satisfy 'deleteMask'.
+-- | The shallow coercion projections and all syntax of a replacement obey the mask.
+data DevoidReplacement (m :: List Bool) (s :: Repl)
+    = DevoidReplacement
+        (DevoidCo m (replCo s))
+        (DevoidRCo m (replRCo s))
+        (MaskedRepl m (toDescRepl s))
+
+-- | Shift the replacement out of the scope of a new binder.
+shiftDevoidReplacement ::
+    foreach (b :: Bool) (m :: List Bool) (s :: Repl) ->
+    DevoidReplacement m s ->
+    DevoidReplacement (b : m) (shiftRepl Zero s)
+shiftDevoidReplacement b m s (DevoidReplacement nominal representational deep) =
+    case replCoShift Zero s of
+        Refl -> case replRCoShift Zero s of
+            Refl -> case toShiftRepl Zero s of
+                Refl ->
+                    DevoidReplacement
+                        (devoidShiftWith b Zero m (replCo s) nominal)
+                        (devoidRShiftWith b Zero m (replRCo s) representational)
+                        (maskedReplShiftWith b Zero m (toDescRepl s) deep)
+
+-- | A shifted replacement cannot mention the new coercion variable at zero.
+devoidShiftedReplacement :: foreach (s :: Repl) -> DevoidReplacement [True] (shiftRepl Zero s)
+devoidShiftedReplacement s =
+    shiftDevoidReplacement
+        True
+        []
+        s
+        (DevoidReplacement (devoidEmpty (replCo s)) (devoidREmpty (replRCo s)) (maskedReplAllFalse [] (toDescRepl s) AFNil))
+
+-- | Substitution preserves 'DevoidCo' when the replacement satisfies 'deleteMask'.
 devoidSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (co :: Co) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidCo m co ->
     DevoidCo (deleteMask c m) (substCo c s co)
-devoidSubst c m s (CoVar x) adCo _ (DCVar eq) = devoidSubstCoVar c m s x (thick c x) Refl eq adCo
-devoidSubst _ _ _ (CoRefl _) _ _ DCRefl = DCRefl
-devoidSubst c m s (CoSym co) adCo adRCo (DCSym d) = DCSym (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoTrans c1 c2) adCo adRCo (DCTrans d1 d2) =
-    DCTrans (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoCon _ cs) adCo adRCo (DCCon d) = DCCon (devoidCosSubst c m s cs adCo adRCo d)
-devoidSubst _ _ _ (CoFamily _ _ _ _) _ _ DCFamily = DCFamily
-devoidSubst c m s (CoFamilyCong _ cs) adCo adRCo (DCFamilyCong d) = DCFamilyCong (devoidCosSubst c m s cs adCo adRCo d)
-devoidSubst c m s (CoApp c1 c2) adCo adRCo (DCApp d1 d2) =
-    DCApp (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoCApp c0 c1 c2) adCo adRCo (DCCApp d0 d1 d2) =
-    DCCApp (devoidSubst c m s c0 adCo adRCo d0) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoAppL co) adCo adRCo (DCAppL d) = DCAppL (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoAppR co) adCo adRCo (DCAppR d) = DCAppR (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoPro _ _ _ cs) adCo adRCo (DCPro d) = DCPro (devoidCosSubst c m s cs adCo adRCo d)
-devoidSubst _ _ _ (CoStep _ _) _ _ DCStep = DCStep
-devoidSubst c m s (CoNth _ co) adCo adRCo (DCNth d) = DCNth (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoCall _ cs) adCo adRCo (DCCall d) = DCCall (devoidCosSubst c m s cs adCo adRCo d)
-devoidSubst c m s (CoCase _ r sw ks) adCo adRCo (DCCase dr dsw dks) =
-    DCCase (devoidSubst c m s r adCo adRCo dr) (devoidSubst c m s sw adCo adRCo dsw) (devoidCosSubst c m s ks adCo adRCo dks)
-devoidSubst c m s (CoCaseR _ i k1 k2 r sw ks) adCo adRCo (DCCaseR di dk1 dk2 dr dsw dks) =
+devoidSubst c m s (CoVar x) (DevoidReplacement adCo _ _) (DCVar eq) = devoidSubstCoVar c m s x (thick c x) Refl eq adCo
+devoidSubst _ _ _ (CoRefl _) _ DCRefl = DCRefl
+devoidSubst c m s (CoSym co) replacement (DCSym d) = DCSym (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoTrans c1 c2) replacement (DCTrans d1 d2) =
+    DCTrans (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoCon _ cs) replacement (DCCon d) = DCCon (devoidCosSubst c m s cs replacement d)
+devoidSubst _ _ _ (CoFamily _ _ _ _) _ DCFamily = DCFamily
+devoidSubst c m s (CoFamilyCong _ cs) replacement (DCFamilyCong d) = DCFamilyCong (devoidCosSubst c m s cs replacement d)
+devoidSubst c m s (CoApp c1 c2) replacement (DCApp d1 d2) =
+    DCApp (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoCApp c0 c1 c2) replacement (DCCApp d0 d1 d2) =
+    DCCApp (devoidSubst c m s c0 replacement d0) (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoAppL co) replacement (DCAppL d) = DCAppL (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoAppR co) replacement (DCAppR d) = DCAppR (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoPro _ _ _ cs) replacement (DCPro d) = DCPro (devoidCosSubst c m s cs replacement d)
+devoidSubst _ _ _ (CoStep _ _) _ DCStep = DCStep
+devoidSubst c m s (CoNth _ co) replacement (DCNth d) = DCNth (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoCall _ cs) replacement (DCCall d) = DCCall (devoidCosSubst c m s cs replacement d)
+devoidSubst c m s (CoCase _ r sw ks) replacement (DCCase dr dsw dks) =
+    DCCase (devoidSubst c m s r replacement dr) (devoidSubst c m s sw replacement dsw) (devoidCosSubst c m s ks replacement dks)
+devoidSubst c m s (CoCaseR _ i k1 k2 r sw ks) replacement (DCCaseR di dk1 dk2 dr dsw dks) =
     DCCaseR
-        (devoidSubst c m s i adCo adRCo di)
-        (devoidSubst c m s k1 adCo adRCo dk1)
-        (devoidSubst c m s k2 adCo adRCo dk2)
-        (devoidSubst c m s r adCo adRCo dr)
-        (devoidSubst c m s sw adCo adRCo dsw)
-        (devoidCosSubst c m s ks adCo adRCo dks)
-devoidSubst c m s (CoFieldR _ _ _ kos _ rco) adCo adRCo (DCFieldR dkos drco) =
-    DCFieldR (devoidRArgsSubst c m s kos adCo adRCo dkos) (devoidRSubst c m s rco adCo adRCo drco)
-devoidSubst c m s (CoCoArrL rco) adCo adRCo (DCCoArrL d) = DCCoArrL (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoCoArrR rco) adCo adRCo (DCCoArrR d) = DCCoArrR (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoKindDom kco) adCo adRCo (DCKindDom d) = DCKindDom (devoidKSubst c m s kco adCo adRCo d)
-devoidSubst c m s (CoMultMul c1 c2) adCo adRCo (DCMultMul d1 d2) =
-    DCMultMul (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSelMult co) adCo adRCo (DCSelMult d) = DCSelMult (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSelMultR rco) adCo adRCo (DCSelMultR d) = DCSelMultR (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoArr _ _ cpi c1 c2) adCo adRCo (DCArr dp d1 d2) =
-    DCArr (devoidSubst c m s cpi adCo adRCo dp) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoAll _ _ _ co) adCo adRCo (DCAll d) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCAll
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    co
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d
-                )
-devoidSubst c m s (CoAllD _ cm kco cb) adCo adRCo (DCAllD dm dk db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCAllD
-                (devoidSubst c m s cm adCo adRCo dm)
-                (devoidKSubst c m s kco adCo adRCo dk)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoExists _ co) adCo adRCo (DCExists d) = DCExists (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoPi _ _ _ _ _ co) adCo adRCo (DCPi d) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCPi
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    co
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d
-                )
-devoidSubst c m s (CoPiD _ _ _ cpi c1 c2) adCo adRCo (DCPiD dp d1 d2) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCPiD
-                (devoidSubst c m s cpi adCo adRCo dp)
-                (devoidSubst c m s c1 adCo adRCo d1)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    c2
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d2
-                )
-devoidSubst c m s (CoCoArr e1 e2 b) adCo adRCo (DCCoArr d1 d2 db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCCoArr
-                (devoidSubst c m s e1 adCo adRCo d1)
-                (devoidSubst c m s e2 adCo adRCo d2)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    b
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoPiDom co) adCo adRCo (DCPiDom d) = DCPiDom (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoDom co) adCo adRCo (DCDom d) = DCDom (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoCod co) adCo adRCo (DCCod d) = DCCod (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoInst co arg) adCo adRCo (DCInst d1 d2) =
-    DCInst (devoidSubst c m s co adCo adRCo d1) (devoidSubst c m s arg adCo adRCo d2)
-devoidSubst c m s (CoInstR co arg) adCo adRCo (DCInstR d1 d2) =
-    DCInstR (devoidSubst c m s co adCo adRCo d1) (devoidSubst c m s arg adCo adRCo d2)
-devoidSubst c m s (CoCoInst co c1 c2) adCo adRCo (DCCoInst d0 d1 d2) =
-    DCCoInst (devoidSubst c m s co adCo adRCo d0) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoGRefl _ co) adCo adRCo (DCGRefl d) = DCGRefl (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoGReflFun _ kco) adCo adRCo (DCGReflFun d) = DCGReflFun (devoidKSubst c m s kco adCo adRCo d)
-devoidSubst c m s (CoLam _ _ ca cb) adCo adRCo (DCLam da db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCLam
-                (devoidSubst c m s ca adCo adRCo da)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoLamR _ _ _ _ ca cb) adCo adRCo (DCLamR da db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCLamR
-                (devoidSubst c m s ca adCo adRCo da)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoTLam _ kco cb) adCo adRCo (DCTLam dk db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCTLam
-                (devoidKSubst c m s kco adCo adRCo dk)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoCoLam e1 e2 cb) adCo adRCo (DCCoLam d1 d2 db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCCoLam
-                (devoidSubst c m s e1 adCo adRCo d1)
-                (devoidSubst c m s e2 adCo adRCo d2)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoFix ca cb) adCo adRCo (DCFix da db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCFix
-                (devoidSubst c m s ca adCo adRCo da)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoLet _ ca ce cb) adCo adRCo (DCLet da de db) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DCLet
-                (devoidSubst c m s ca adCo adRCo da)
-                (devoidSubst c m s ce adCo adRCo de)
-                ( devoidSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    cb
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    db
-                )
-devoidSubst c m s (CoAbsurd r c1 c2) adCo adRCo (DCAbsurd dr d1 d2) =
-    DCAbsurd (devoidSubst c m s r adCo adRCo dr) (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeUp co) adCo adRCo (DCSizeUp d) = DCSizeUp (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeUpDom co) adCo adRCo (DCSizeUpDom d) = DCSizeUpDom (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeMax c1 c2) adCo adRCo (DCSizeMax d1 d2) =
-    DCSizeMax (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeFin co) adCo adRCo (DCSizeFin d) = DCSizeFin (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeFinDom co) adCo adRCo (DCSizeFinDom d) = DCSizeFinDom (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeLt _ c1 c2) adCo adRCo (DCSizeLt d1 d2) =
-    DCSizeLt (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeLe _ c1 c2) adCo adRCo (DCSizeLe d1 d2) =
-    DCSizeLe (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeOrdL co) adCo adRCo (DCSizeOrdL d) = DCSizeOrdL (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeOrdR co) adCo adRCo (DCSizeOrdR d) = DCSizeOrdR (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeSub c1 c2) adCo adRCo (DCSizeSub d1 d2) =
-    DCSizeSub (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeSubL co) adCo adRCo (DCSizeSubL d) = DCSizeSubL (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoSizeSubR co) adCo adRCo (DCSizeSubR d) = DCSizeSubR (devoidSubst c m s co adCo adRCo d)
-devoidSubst c m s (CoDelayed _ c1 c2) adCo adRCo (DCDelayed d1 d2) =
-    DCDelayed (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoDelayedSize rco) adCo adRCo (DCDelayedSize d) = DCDelayedSize (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoDelayedFn rco) adCo adRCo (DCDelayedFn d) = DCDelayedFn (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoSizeArr c1 c2) adCo adRCo (DCSizeArr d1 d2) =
-    DCSizeArr (devoidSubst c m s c1 adCo adRCo d1) (devoidSubst c m s c2 adCo adRCo d2)
-devoidSubst c m s (CoSizeArrDom rco) adCo adRCo (DCSizeArrDom d) = DCSizeArrDom (devoidRSubst c m s rco adCo adRCo d)
-devoidSubst c m s (CoSizeArrCod co) adCo adRCo (DCSizeArrCod d) = DCSizeArrCod (devoidSubst c m s co adCo adRCo d)
+        (devoidSubst c m s i replacement di)
+        (devoidSubst c m s k1 replacement dk1)
+        (devoidSubst c m s k2 replacement dk2)
+        (devoidSubst c m s r replacement dr)
+        (devoidSubst c m s sw replacement dsw)
+        (devoidCosSubst c m s ks replacement dks)
+devoidSubst c m s (CoFieldR _ _ _ kos _ rco) replacement (DCFieldR dkos drco) =
+    DCFieldR (devoidRArgsSubst c m s kos replacement dkos) (devoidRSubst c m s rco replacement drco)
+devoidSubst c m s (CoCoArrL rco) replacement (DCCoArrL d) = DCCoArrL (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoCoArrR rco) replacement (DCCoArrR d) = DCCoArrR (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoKindDom kco) replacement (DCKindDom d) = DCKindDom (devoidKSubst c m s kco replacement d)
+devoidSubst c m s (CoMultMul c1 c2) replacement (DCMultMul d1 d2) =
+    DCMultMul (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSelMult co) replacement (DCSelMult d) = DCSelMult (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSelMultR rco) replacement (DCSelMultR d) = DCSelMultR (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoArr _ _ cpi c1 c2) replacement (DCArr dp d1 d2) =
+    DCArr (devoidSubst c m s cpi replacement dp) (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoAll _ _ _ co) replacement (DCAll d) =
+    DCAll
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            co
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d
+        )
+devoidSubst c m s (CoAllD _ cm kco cb) replacement (DCAllD dm dk db) =
+    DCAllD
+        (devoidSubst c m s cm replacement dm)
+        (devoidKSubst c m s kco replacement dk)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoExists _ co) replacement (DCExists d) = DCExists (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoPi _ _ _ _ _ co) replacement (DCPi d) =
+    DCPi
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            co
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d
+        )
+devoidSubst c m s (CoPiD _ _ _ cpi c1 c2) replacement (DCPiD dp d1 d2) =
+    DCPiD
+        (devoidSubst c m s cpi replacement dp)
+        (devoidSubst c m s c1 replacement d1)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            c2
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d2
+        )
+devoidSubst c m s (CoCoArr e1 e2 b) replacement (DCCoArr d1 d2 db) =
+    DCCoArr
+        (devoidSubst c m s e1 replacement d1)
+        (devoidSubst c m s e2 replacement d2)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            b
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoPiDom co) replacement (DCPiDom d) = DCPiDom (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoDom co) replacement (DCDom d) = DCDom (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoCod co) replacement (DCCod d) = DCCod (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoInst co arg) replacement (DCInst d1 d2) =
+    DCInst (devoidSubst c m s co replacement d1) (devoidSubst c m s arg replacement d2)
+devoidSubst c m s (CoInstR co arg) replacement (DCInstR d1 d2) =
+    DCInstR (devoidSubst c m s co replacement d1) (devoidSubst c m s arg replacement d2)
+devoidSubst c m s (CoCoInst co c1 c2) replacement (DCCoInst d0 d1 d2) =
+    DCCoInst (devoidSubst c m s co replacement d0) (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoGRefl _ co) replacement (DCGRefl d) = DCGRefl (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoGReflFun _ kco) replacement (DCGReflFun d) = DCGReflFun (devoidKSubst c m s kco replacement d)
+devoidSubst c m s (CoLam _ _ ca cb) replacement (DCLam da db) =
+    DCLam
+        (devoidSubst c m s ca replacement da)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoLamR _ _ _ _ ca cb) replacement (DCLamR da db) =
+    DCLamR
+        (devoidSubst c m s ca replacement da)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoTLam _ kco cb) replacement (DCTLam dk db) =
+    DCTLam
+        (devoidKSubst c m s kco replacement dk)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoCoLam e1 e2 cb) replacement (DCCoLam d1 d2 db) =
+    DCCoLam
+        (devoidSubst c m s e1 replacement d1)
+        (devoidSubst c m s e2 replacement d2)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoFix ca cb) replacement (DCFix da db) =
+    DCFix
+        (devoidSubst c m s ca replacement da)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoLet _ ca ce cb) replacement (DCLet da de db) =
+    DCLet
+        (devoidSubst c m s ca replacement da)
+        (devoidSubst c m s ce replacement de)
+        ( devoidSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            cb
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            db
+        )
+devoidSubst c m s (CoAbsurd r c1 c2) replacement (DCAbsurd dr d1 d2) =
+    DCAbsurd (devoidSubst c m s r replacement dr) (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeUp co) replacement (DCSizeUp d) = DCSizeUp (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeUpDom co) replacement (DCSizeUpDom d) = DCSizeUpDom (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeMax c1 c2) replacement (DCSizeMax d1 d2) =
+    DCSizeMax (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeFin co) replacement (DCSizeFin d) = DCSizeFin (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeFinDom co) replacement (DCSizeFinDom d) = DCSizeFinDom (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeLt _ c1 c2) replacement (DCSizeLt d1 d2) =
+    DCSizeLt (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeLe _ c1 c2) replacement (DCSizeLe d1 d2) =
+    DCSizeLe (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeOrdL co) replacement (DCSizeOrdL d) = DCSizeOrdL (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeOrdR co) replacement (DCSizeOrdR d) = DCSizeOrdR (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeSub c1 c2) replacement (DCSizeSub d1 d2) =
+    DCSizeSub (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeSubL co) replacement (DCSizeSubL d) = DCSizeSubL (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoSizeSubR co) replacement (DCSizeSubR d) = DCSizeSubR (devoidSubst c m s co replacement d)
+devoidSubst c m s (CoDelayed _ c1 c2) replacement (DCDelayed d1 d2) =
+    DCDelayed (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoDelayedSize rco) replacement (DCDelayedSize d) = DCDelayedSize (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoDelayedFn rco) replacement (DCDelayedFn d) = DCDelayedFn (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoSizeArr c1 c2) replacement (DCSizeArr d1 d2) =
+    DCSizeArr (devoidSubst c m s c1 replacement d1) (devoidSubst c m s c2 replacement d2)
+devoidSubst c m s (CoSizeArrDom rco) replacement (DCSizeArrDom d) = DCSizeArrDom (devoidRSubst c m s rco replacement d)
+devoidSubst c m s (CoSizeArrCod co) replacement (DCSizeArrCod d) = DCSizeArrCod (devoidSubst c m s co replacement d)
 
 -- | Substitution preserves 'DevoidCos'.
 devoidCosSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (cs :: List Co) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidCos m cs ->
     DevoidCos (deleteMask c m) (substCos c s cs)
-devoidCosSubst _ _ _ [] _ _ DCsNil = DCsNil
-devoidCosSubst c m s (co : cs) adCo adRCo (DCsCons d ds) =
-    DCsCons (devoidSubst c m s co adCo adRCo d) (devoidCosSubst c m s cs adCo adRCo ds)
+devoidCosSubst _ _ _ [] _ DCsNil = DCsNil
+devoidCosSubst c m s (co : cs) replacement (DCsCons d ds) =
+    DCsCons (devoidSubst c m s co replacement d) (devoidCosSubst c m s cs replacement ds)
 
 -- | Substitution preserves 'DevoidKCo'.
 devoidKSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (kco :: KCo) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidKCo m kco ->
     DevoidKCo (deleteMask c m) (substKCo c s kco)
-devoidKSubst _ _ _ (KCoRefl _) _ _ DKCRefl = DKCRefl
-devoidKSubst c m s (KCoSym kc) adCo adRCo (DKCSym d) = DKCSym (devoidKSubst c m s kc adCo adRCo d)
-devoidKSubst c m s (KCoTrans kc1 kc2) adCo adRCo (DKCTrans d1 d2) =
-    DKCTrans (devoidKSubst c m s kc1 adCo adRCo d1) (devoidKSubst c m s kc2 adCo adRCo d2)
-devoidKSubst c m s (KCoTy co) adCo adRCo (DKCTy d) = DKCTy (devoidSubst c m s co adCo adRCo d)
-devoidKSubst c m s (KCoFunK cm kc1 kc2) adCo adRCo (DKCFun dm d1 d2) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DKCFun
-                (devoidSubst c m s cm adCo adRCo dm)
-                (devoidKSubst c m s kc1 adCo adRCo d1)
-                ( devoidKSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    kc2
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d2
-                )
-devoidKSubst c m s (KCoCoFun e1 e2 kc) adCo adRCo (DKCCoFun d1 d2 dk) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DKCCoFun
-                (devoidSubst c m s e1 adCo adRCo d1)
-                (devoidSubst c m s e2 adCo adRCo d2)
-                ( devoidKSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    kc
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    dk
-                )
-devoidKSubst c m s (KCoAllDom rco) adCo adRCo (DKCAllDom d) = DKCAllDom (devoidRSubst c m s rco adCo adRCo d)
+devoidKSubst _ _ _ (KCoRefl _) _ DKCRefl = DKCRefl
+devoidKSubst c m s (KCoSym kc) replacement (DKCSym d) = DKCSym (devoidKSubst c m s kc replacement d)
+devoidKSubst c m s (KCoTrans kc1 kc2) replacement (DKCTrans d1 d2) =
+    DKCTrans (devoidKSubst c m s kc1 replacement d1) (devoidKSubst c m s kc2 replacement d2)
+devoidKSubst c m s (KCoTy co) replacement (DKCTy d) = DKCTy (devoidSubst c m s co replacement d)
+devoidKSubst c m s (KCoFunK cm kc1 kc2) replacement (DKCFun dm d1 d2) =
+    DKCFun
+        (devoidSubst c m s cm replacement dm)
+        (devoidKSubst c m s kc1 replacement d1)
+        ( devoidKSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            kc2
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d2
+        )
+devoidKSubst c m s (KCoCoFun e1 e2 kc) replacement (DKCCoFun d1 d2 dk) =
+    DKCCoFun
+        (devoidSubst c m s e1 replacement d1)
+        (devoidSubst c m s e2 replacement d2)
+        ( devoidKSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            kc
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            dk
+        )
+devoidKSubst c m s (KCoAllDom rco) replacement (DKCAllDom d) = DKCAllDom (devoidRSubst c m s rco replacement d)
 
 -- | Substitution preserves 'DevoidRCo'.
 devoidRSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (rco :: RCo) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidRCo m rco ->
     DevoidRCo (deleteMask c m) (substRCo c s rco)
-devoidRSubst c m s (RCoVar x) _ adRCo (DRCVar eq) = devoidSubstRCoVar c m s x (thick c x) Refl eq adRCo
-devoidRSubst _ _ _ (RCoRefl _) _ _ DRCRefl = DRCRefl
-devoidRSubst c m s (RCoPackPush _ _ _ rco) adCo adRCo (DRCPackPush d) = DRCPackPush (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst _ _ _ (RCoReplay _ _ _ _) _ _ DRCReplay = DRCReplay
-devoidRSubst c m s (RCoSym rco) adCo adRCo (DRCSym d) = DRCSym (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoTrans r1 r2) adCo adRCo (DRCTrans d1 d2) =
-    DRCTrans (devoidRSubst c m s r1 adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
-devoidRSubst c m s (RCoSub co) adCo adRCo (DRCSub d) = DRCSub (devoidSubst c m s co adCo adRCo d)
-devoidRSubst _ _ _ (RCoNew _ _) _ _ DRCNew = DRCNew
-devoidRSubst c m s (RCoArr _ _ cpi r1 r2) adCo adRCo (DRCArr dp d1 d2) =
-    DRCArr (devoidSubst c m s cpi adCo adRCo dp) (devoidRSubst c m s r1 adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
-devoidRSubst c m s (RCoAll _ _ _ r) adCo adRCo (DRCAll d) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DRCAll
-                ( devoidRSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    r
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d
-                )
-devoidRSubst c m s (RCoAllD _ cm kco r) adCo adRCo (DRCAllD dm dk dr) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DRCAllD
-                (devoidSubst c m s cm adCo adRCo dm)
-                (devoidKSubst c m s kco adCo adRCo dk)
-                ( devoidRSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    r
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    dr
-                )
-devoidRSubst c m s (RCoExists _ r) adCo adRCo (DRCExists d) = DRCExists (devoidRSubst c m s r adCo adRCo d)
-devoidRSubst c m s (RCoPi _ _ _ _ _ r) adCo adRCo (DRCPi d) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DRCPi
-                ( devoidRSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    r
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d
-                )
-devoidRSubst c m s (RCoPiD _ _ _ cpi c1 r2) adCo adRCo (DRCPiD dp d1 d2) = case replCoShift Zero s of
-    Refl -> case replRCoShift Zero s of
-        Refl ->
-            DRCPiD
-                (devoidSubst c m s cpi adCo adRCo dp)
-                (devoidSubst c m s c1 adCo adRCo d1)
-                ( devoidRSubst
-                    (Succ c)
-                    (False : m)
-                    (shiftRepl Zero s)
-                    r2
-                    (devoidShiftWith False Zero (deleteMask c m) (replCo s) adCo)
-                    (devoidRShiftWith False Zero (deleteMask c m) (replRCo s) adRCo)
-                    d2
-                )
-devoidRSubst c m s (RCoCon _ rargs) adCo adRCo (DRCCon d) = DRCCon (devoidRArgsSubst c m s rargs adCo adRCo d)
-devoidRSubst c m s (RCoApp rco co) adCo adRCo (DRCApp d1 d2) =
-    DRCApp (devoidRSubst c m s rco adCo adRCo d1) (devoidSubst c m s co adCo adRCo d2)
-devoidRSubst c m s (RCoDom rco) adCo adRCo (DRCDom d) = DRCDom (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoCod rco) adCo adRCo (DRCCod d) = DRCCod (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoInst rco _) adCo adRCo (DRCInst d) = DRCInst (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoInstK rco _) adCo adRCo (DRCInstK d) = DRCInstK (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoInstArr rco _) adCo adRCo (DRCInstArr d) = DRCInstArr (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoPiDom rco) adCo adRCo (DRCPiDom d) = DRCPiDom (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoFunDom rco) adCo adRCo (DRCFunDom d) = DRCFunDom (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoFunInst rco _) adCo adRCo (DRCFunInst d) = DRCFunInst (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoInstR rco _) adCo adRCo (DRCInstR d) = DRCInstR (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoCoInst rco co) adCo adRCo (DRCCoInst d1 d2) =
-    DRCCoInst (devoidRSubst c m s rco adCo adRCo d1) (devoidSubst c m s co adCo adRCo d2)
-devoidRSubst c m s (RCoRCoArrL rco) adCo adRCo (DRCRCoArrL d) = DRCRCoArrL (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoRCoArrR rco) adCo adRCo (DRCRCoArrR d) = DRCRCoArrR (devoidRSubst c m s rco adCo adRCo d)
-devoidRSubst c m s (RCoRCoInst rco r2) adCo adRCo (DRCRCoInst d1 d2) =
-    DRCRCoInst (devoidRSubst c m s rco adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
-devoidRSubst c m s (RCoField _ _ _ kos _ rco) adCo adRCo (DRCField dkos drco) =
-    DRCField (devoidRArgsSubst c m s kos adCo adRCo dkos) (devoidRSubst c m s rco adCo adRCo drco)
-devoidRSubst c m s (RCoSizeArr c1 r2) adCo adRCo (DRCSizeArr d1 d2) =
-    DRCSizeArr (devoidSubst c m s c1 adCo adRCo d1) (devoidRSubst c m s r2 adCo adRCo d2)
-devoidRSubst c m s (RCoSizeArrCod rco) adCo adRCo (DRCSizeArrCod d) =
-    DRCSizeArrCod (devoidRSubst c m s rco adCo adRCo d)
+devoidRSubst c m s (RCoVar x) (DevoidReplacement _ adRCo _) (DRCVar eq) = devoidSubstRCoVar c m s x (thick c x) Refl eq adRCo
+devoidRSubst _ _ _ (RCoRefl _) _ DRCRefl = DRCRefl
+devoidRSubst c m s (RCoPackPush _ _ _ rco) replacement (DRCPackPush d) = DRCPackPush (devoidRSubst c m s rco replacement d)
+devoidRSubst _ _ _ (RCoReplay _ _ _ _) _ DRCReplay = DRCReplay
+devoidRSubst c m s (RCoSym rco) replacement (DRCSym d) = DRCSym (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoTrans r1 r2) replacement (DRCTrans d1 d2) =
+    DRCTrans (devoidRSubst c m s r1 replacement d1) (devoidRSubst c m s r2 replacement d2)
+devoidRSubst c m s (RCoSub co) replacement (DRCSub d) = DRCSub (devoidSubst c m s co replacement d)
+devoidRSubst _ _ _ (RCoNew _ _) _ DRCNew = DRCNew
+devoidRSubst c m s (RCoArr _ _ cpi r1 r2) replacement (DRCArr dp d1 d2) =
+    DRCArr (devoidSubst c m s cpi replacement dp) (devoidRSubst c m s r1 replacement d1) (devoidRSubst c m s r2 replacement d2)
+devoidRSubst c m s (RCoAll _ _ _ r) replacement (DRCAll d) =
+    DRCAll
+        ( devoidRSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            r
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d
+        )
+devoidRSubst c m s (RCoAllD _ cm kco r) replacement (DRCAllD dm dk dr) =
+    DRCAllD
+        (devoidSubst c m s cm replacement dm)
+        (devoidKSubst c m s kco replacement dk)
+        ( devoidRSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            r
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            dr
+        )
+devoidRSubst c m s (RCoExists _ r) replacement (DRCExists d) = DRCExists (devoidRSubst c m s r replacement d)
+devoidRSubst c m s (RCoPi _ _ _ _ _ r) replacement (DRCPi d) =
+    DRCPi
+        ( devoidRSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            r
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d
+        )
+devoidRSubst c m s (RCoPiD _ _ _ cpi c1 r2) replacement (DRCPiD dp d1 d2) =
+    DRCPiD
+        (devoidSubst c m s cpi replacement dp)
+        (devoidSubst c m s c1 replacement d1)
+        ( devoidRSubst
+            (Succ c)
+            (False : m)
+            (shiftRepl Zero s)
+            r2
+            (shiftDevoidReplacement False (deleteMask c m) s replacement)
+            d2
+        )
+devoidRSubst c m s (RCoCon _ rargs) replacement (DRCCon d) = DRCCon (devoidRArgsSubst c m s rargs replacement d)
+devoidRSubst c m s (RCoApp rco co) replacement (DRCApp d1 d2) =
+    DRCApp (devoidRSubst c m s rco replacement d1) (devoidSubst c m s co replacement d2)
+devoidRSubst c m s (RCoDom rco) replacement (DRCDom d) = DRCDom (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoCod rco) replacement (DRCCod d) = DRCCod (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoInst rco _) replacement (DRCInst d) = DRCInst (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoInstK rco _) replacement (DRCInstK d) = DRCInstK (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoInstArr rco _) replacement (DRCInstArr d) = DRCInstArr (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoPiDom rco) replacement (DRCPiDom d) = DRCPiDom (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoFunDom rco) replacement (DRCFunDom d) = DRCFunDom (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoFunInst rco _) replacement (DRCFunInst d) = DRCFunInst (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoInstR rco _) replacement (DRCInstR d) = DRCInstR (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoCoInst rco co) replacement (DRCCoInst d1 d2) =
+    DRCCoInst (devoidRSubst c m s rco replacement d1) (devoidSubst c m s co replacement d2)
+devoidRSubst c m s (RCoRCoArrL rco) replacement (DRCRCoArrL d) = DRCRCoArrL (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoRCoArrR rco) replacement (DRCRCoArrR d) = DRCRCoArrR (devoidRSubst c m s rco replacement d)
+devoidRSubst c m s (RCoRCoInst rco r2) replacement (DRCRCoInst d1 d2) =
+    DRCRCoInst (devoidRSubst c m s rco replacement d1) (devoidRSubst c m s r2 replacement d2)
+devoidRSubst c m s (RCoField _ _ _ kos _ rco) replacement (DRCField dkos drco) =
+    DRCField (devoidRArgsSubst c m s kos replacement dkos) (devoidRSubst c m s rco replacement drco)
+devoidRSubst c m s (RCoSizeArr c1 r2) replacement (DRCSizeArr d1 d2) =
+    DRCSizeArr (devoidSubst c m s c1 replacement d1) (devoidRSubst c m s r2 replacement d2)
+devoidRSubst c m s (RCoSizeArrCod rco) replacement (DRCSizeArrCod d) =
+    DRCSizeArrCod (devoidRSubst c m s rco replacement d)
 
 -- | Substitution preserves 'DevoidRArg'.
 devoidRArgSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (rarg :: RArg) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidRArg m rarg ->
     DevoidRArg (deleteMask c m) (substRArg c s rarg)
-devoidRArgSubst c m s (RANom co) adCo adRCo (DRANom d) = DRANom (devoidSubst c m s co adCo adRCo d)
-devoidRArgSubst c m s (RARep rco) adCo adRCo (DRARep d) = DRARep (devoidRSubst c m s rco adCo adRCo d)
-devoidRArgSubst _ _ _ (RAPhant _ _) _ _ DRAPhant = DRAPhant
-devoidRArgSubst _ _ _ (RASizeOrd _) _ _ DRASizeOrd = DRASizeOrd
-devoidRArgSubst _ _ _ (RASizeSub _) _ _ DRASizeSub = DRASizeSub
+devoidRArgSubst c m s (RANom co) replacement (DRANom d) = DRANom (devoidSubst c m s co replacement d)
+devoidRArgSubst c m s (RARep rco) replacement (DRARep d) = DRARep (devoidRSubst c m s rco replacement d)
+devoidRArgSubst _ _ _ (RAPhant _ _) _ DRAPhant = DRAPhant
+devoidRArgSubst _ _ _ (RASizeOrd _) _ DRASizeOrd = DRASizeOrd
+devoidRArgSubst _ _ _ (RASizeSub _) _ DRASizeSub = DRASizeSub
 
 -- | Substitution preserves 'DevoidRArgs'.
 devoidRArgsSubst ::
     foreach (c :: Nat) (m :: List Bool) (s :: Repl) (rargs :: List RArg) ->
-    DevoidCo (deleteMask c m) (replCo s) ->
-    DevoidRCo (deleteMask c m) (replRCo s) ->
+    DevoidReplacement (deleteMask c m) s ->
     DevoidRArgs m rargs ->
     DevoidRArgs (deleteMask c m) (substRArgs c s rargs)
-devoidRArgsSubst _ _ _ [] _ _ DRAsNil = DRAsNil
-devoidRArgsSubst c m s (rarg : rargs) adCo adRCo (DRAsCons d ds) =
-    DRAsCons (devoidRArgSubst c m s rarg adCo adRCo d) (devoidRArgsSubst c m s rargs adCo adRCo ds)
-
--- | Decide whether a Boolean is 'False'.
-eqFalseDec :: foreach (b :: Bool) -> Maybe (b :~: False)
-eqFalseDec False = Just Refl
-eqFalseDec True = Nothing
+devoidRArgsSubst _ _ _ [] _ DRAsNil = DRAsNil
+devoidRArgsSubst c m s (rarg : rargs) replacement (DRAsCons d ds) =
+    DRAsCons (devoidRArgSubst c m s rarg replacement d) (devoidRArgsSubst c m s rargs replacement ds)
 
 -- | Decide whether a nominal coercion satisfies 'DevoidCo' for mask @m@.
 devoidDec :: foreach (m :: List Bool) (co :: Co) -> Maybe (DevoidCo m co)

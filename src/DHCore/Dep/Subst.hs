@@ -52,16 +52,7 @@ module DHCore.Dep.Subst (
 ) where
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
-import DHCore.Dep.AlmostDevoid (
-    devoidEmpty,
-    devoidKSubst,
-    devoidREmpty,
-    devoidRShiftWith,
-    devoidShiftWith,
-    devoidSubst,
-    replCoShift,
-    replRCoShift,
- )
+import DHCore.Dep.AlmostDevoid (devoidKSubst, devoidShiftedReplacement, devoidSubst)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
@@ -627,30 +618,27 @@ kcoSubst sig c g g' k0 e0 (KCoCoFun e1 e2 kc) sub (KCCoFun kt1 ks1 kt2 ks2 wkb1 
         Is2 s1' s2' -> case kcoEnds sig (ECoer t1' s1' : g) kc dk of
             Is2 kb1 kb2 -> case shiftCohEvidence Zero k0 e0 of
                 Refl -> case substKCoFunRight c (cohEvidence k0 e0) e1 e2 kb2 of
-                    Refl -> case replCoShift Zero (cohEvidence k0 e0) of
-                        Refl -> case replRCoShift Zero (cohEvidence k0 e0) of
-                            Refl ->
-                                KCCoFun
-                                    (kindSubst sig c g g' k0 e0 t1' sub kt1)
-                                    (kindSubst sig c g g' k0 e0 s1' sub ks1)
-                                    (kindSubst sig c g g' k0 e0 t2' sub kt2)
-                                    (kindSubst sig c g g' k0 e0 s2' sub ks2)
-                                    (wfKindSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kb1 (under sig c g' sub) wkb1)
-                                    (wfKindSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kb2 (under sig c g' sub) wkb2)
-                                    (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) t1)
-                                    (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) t2)
-                                    (coSubst sig c g g' k0 e0 e1 sub de1)
-                                    (coSubst sig c g g' k0 e0 e2 sub de2)
-                                    (kcoSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kc (under sig c g' sub) dk)
-                                    ( devoidKSubst
-                                        (Succ c)
-                                        (True : [])
-                                        (shiftRepl Zero (cohEvidence k0 e0))
-                                        kc
-                                        (devoidShiftWith True Zero [] (replCo (cohEvidence k0 e0)) (devoidEmpty (replCo (cohEvidence k0 e0))))
-                                        (devoidRShiftWith True Zero [] (replRCo (cohEvidence k0 e0)) (devoidREmpty (replRCo (cohEvidence k0 e0))))
-                                        ad
-                                    )
+                    Refl ->
+                        KCCoFun
+                            (kindSubst sig c g g' k0 e0 t1' sub kt1)
+                            (kindSubst sig c g g' k0 e0 s1' sub ks1)
+                            (kindSubst sig c g g' k0 e0 t2' sub kt2)
+                            (kindSubst sig c g g' k0 e0 s2' sub ks2)
+                            (wfKindSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kb1 (under sig c g' sub) wkb1)
+                            (wfKindSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kb2 (under sig c g' sub) wkb2)
+                            (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) t1)
+                            (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) t2)
+                            (coSubst sig c g g' k0 e0 e1 sub de1)
+                            (coSubst sig c g g' k0 e0 e2 sub de2)
+                            (kcoSubst sig (Succ c) (ECoer t1' s1' : g) (ECoer (substTy c (cohEvidence k0 e0) t1') (substTy c (cohEvidence k0 e0) s1') : g') (shiftRArg Zero k0) (shiftE Zero e0) kc (under sig c g' sub) dk)
+                            ( devoidKSubst
+                                (Succ c)
+                                (True : [])
+                                (shiftRepl Zero (cohEvidence k0 e0))
+                                kc
+                                (devoidShiftedReplacement (cohEvidence k0 e0))
+                                ad
+                            )
 kcoSubst sig c g g' k0 e0 (KCoAllDom rco) sub (KCAllDom r) = KCAllDom (rcoSubst sig c g g' k0 e0 rco sub r)
 
 -- | Substitution for coercions.
@@ -838,28 +826,25 @@ coSubst sig c g g' k0 e0 (CoCoArr e1 e2 b) sub (CCoArr kt1 ks1 kt2 ks2 kb1 kb2 d
         Is2 s1 s2 -> case coEnds sig (ECoer t1 s1 : g) b db of
             Is2 b1 b2 -> case shiftCohEvidence Zero k0 e0 of
                 Refl -> case substCoArrRight c k0 e0 e1 e2 b2 of
-                    Refl -> case replCoShift Zero (cohEvidence k0 e0) of
-                        Refl -> case replRCoShift Zero (cohEvidence k0 e0) of
-                            Refl ->
-                                CCoArr
-                                    (kindSubst sig c g g' k0 e0 t1 sub kt1)
-                                    (kindSubst sig c g g' k0 e0 s1 sub ks1)
-                                    (kindSubst sig c g g' k0 e0 t2 sub kt2)
-                                    (kindSubst sig c g g' k0 e0 s2 sub ks2)
-                                    (kindSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
-                                    (kindSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
-                                    (coSubst sig c g g' k0 e0 e1 sub d1)
-                                    (coSubst sig c g g' k0 e0 e2 sub d2)
-                                    (coSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b (under sig c g' sub) db)
-                                    ( devoidSubst
-                                        (Succ c)
-                                        (True : [])
-                                        (shiftRepl Zero (cohEvidence k0 e0))
-                                        b
-                                        (devoidShiftWith True Zero [] (replCo (cohEvidence k0 e0)) (devoidEmpty (replCo (cohEvidence k0 e0))))
-                                        (devoidRShiftWith True Zero [] (replRCo (cohEvidence k0 e0)) (devoidREmpty (replRCo (cohEvidence k0 e0))))
-                                        ad
-                                    )
+                    Refl ->
+                        CCoArr
+                            (kindSubst sig c g g' k0 e0 t1 sub kt1)
+                            (kindSubst sig c g g' k0 e0 s1 sub ks1)
+                            (kindSubst sig c g g' k0 e0 t2 sub kt2)
+                            (kindSubst sig c g g' k0 e0 s2 sub ks2)
+                            (kindSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b1 (under sig c g' sub) kb1)
+                            (kindSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b2 (under sig c g' sub) kb2)
+                            (coSubst sig c g g' k0 e0 e1 sub d1)
+                            (coSubst sig c g g' k0 e0 e2 sub d2)
+                            (coSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) s1) : g') (shiftRArg Zero k0) (shiftE Zero e0) b (under sig c g' sub) db)
+                            ( devoidSubst
+                                (Succ c)
+                                (True : [])
+                                (shiftRepl Zero (cohEvidence k0 e0))
+                                b
+                                (devoidShiftedReplacement (cohEvidence k0 e0))
+                                ad
+                            )
 coSubst sig c g g' k0 e0 (CoPiDom co) sub (CPiDom d) = CPiDom (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoDom co) sub (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CDom (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (coSubst sig c g g' k0 e0 co sub d)
@@ -1027,30 +1012,26 @@ coSubst sig c g g' k0 e0 (CoCoLam e1 e2 cb) sub (CCoLam kt1 ks1 kt2 ks2 d1 d2 db
                                     Is r2 ->
                                         let t1' = substTy c (cohEvidence k0 e0) t1
                                             s1' = substTy c (cohEvidence k0 e0) s1
-                                         in case replCoShift Zero (cohEvidence k0 e0) of
-                                                Refl -> case replRCoShift Zero (cohEvidence k0 e0) of
-                                                    Refl ->
-                                                        CCoLam
-                                                            (kindSubst sig c g g' k0 e0 t1 sub kt1)
-                                                            (kindSubst sig c g g' k0 e0 s1 sub ks1)
-                                                            (kindSubst sig c g g' k0 e0 t2 sub kt2)
-                                                            (kindSubst sig c g g' k0 e0 s2 sub ks2)
-                                                            (coSubst sig c g g' k0 e0 e1 sub d1)
-                                                            (coSubst sig c g g' k0 e0 e2 sub d2)
-                                                            (coSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer t1' s1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb (under sig c g' sub) db)
-                                                            ( devoidSubst
-                                                                (Succ c)
-                                                                (True : [])
-                                                                (shiftRepl Zero (cohEvidence k0 e0))
-                                                                cb
-                                                                (devoidShiftWith True Zero [] (replCo (cohEvidence k0 e0)) (devoidEmpty (replCo (cohEvidence k0 e0))))
-                                                                (devoidRShiftWith True Zero [] (replRCo (cohEvidence k0 e0)) (devoidREmpty (replRCo (cohEvidence k0 e0))))
-                                                                ad
-                                                            )
-                                                            (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r1 (under sig c (relCtx g') (relSub g g' sub)) kr1)
-                                                            (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) (under sig c (relCtx g') (relSub g g' sub)) du1)
-                                                            (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r2 (under sig c (relCtx g') (relSub g g' sub)) kr2)
-                                                            (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) (under sig c (relCtx g') (relSub g g' sub)) du2)
+                                         in CCoLam
+                                                (kindSubst sig c g g' k0 e0 t1 sub kt1)
+                                                (kindSubst sig c g g' k0 e0 s1 sub ks1)
+                                                (kindSubst sig c g g' k0 e0 t2 sub kt2)
+                                                (kindSubst sig c g g' k0 e0 s2 sub ks2)
+                                                (coSubst sig c g g' k0 e0 e1 sub d1)
+                                                (coSubst sig c g g' k0 e0 e2 sub d2)
+                                                (coSubst sig (Succ c) (ECoer t1 s1 : g) (ECoer t1' s1' : g') (shiftRArg Zero k0) (shiftE Zero e0) cb (under sig c g' sub) db)
+                                                ( devoidSubst
+                                                    (Succ c)
+                                                    (True : [])
+                                                    (shiftRepl Zero (cohEvidence k0 e0))
+                                                    cb
+                                                    (devoidShiftedReplacement (cohEvidence k0 e0))
+                                                    ad
+                                                )
+                                                (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r1 (under sig c (relCtx g') (relSub g g' sub)) kr1)
+                                                (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u1) (under sig c (relCtx g') (relSub g g' sub)) du1)
+                                                (kindSubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) r2 (under sig c (relCtx g') (relSub g g' sub)) kr2)
+                                                (tySubst sig (Succ c) (ECoer t1 s1 : relCtx g) (ECoer t1' s1' : relCtx g') (shiftRArg Zero k0) (shiftE Zero e0) (unreflect u2) (under sig c (relCtx g') (relSub g g' sub)) du2)
 coSubst sig c g g' k0 e0 (CoFix ca cb) sub (CFix da ka1 ka2 db du1 du2) = case coEnds sig g ca da of
     Is2 a1 a2 -> case coEnds sig (ETerm a1 : g) cb db of
         Is2 u1 u2 -> case shiftCohEvidence Zero k0 e0 of
