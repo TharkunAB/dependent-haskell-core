@@ -36,6 +36,7 @@ import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
+import DHCore.Dep.Prim.IntResult (boxIntResult, unboxIntResult)
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
@@ -9372,6 +9373,7 @@ its Int# in I#. ECon demands a TagPrim field before the constructor
 is ready. The outer case demands that I# and immediately returns the
 observed field. This adds no demand to unselected alternatives and
 preserves the original worker result type and its call sites.
+DHCore.Dep.Prim.IntResult proves the strict adapter reduction.
 -}
 
 -- See Note [Coercion existentials in worker telescopes].
@@ -9455,15 +9457,10 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                             (intDecl, _) <- tyConInfoMasked (dataConTyCon intDataCon) []
                             pure (Just (nat intDecl))
                         else pure Nothing
-                let boxResult = maybe id (\intDecl e -> ECon intDecl Zero [] [TagPrim] [] [] [e]) resultBox
+                let boxResult = maybe id boxIntResult resultBox
                     trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
                     resultType scope = maybe (trTy scope resTy) (pure . TCon) resultBox
-                    unbox e = case resultBox of
-                        Nothing -> e
-                        Just _ ->
-                            let selectorTy = TArr ModeP unmatchableTy TMultMany TMatchability (TPrim PInt)
-                                alt = ELam ModeP TMultMany selectorTy (EApp (EVar Zero) (EMatch Matchable))
-                             in ECase TMultMany e (TPrim PInt) [alt]
+                    unbox = if isJust resultBox then unboxIntResult else id
                     bDead =
                         not (isCoVar b)
                             && not (any ((b `elemVarSet`) . tyCoVarsOfType) (resTy : tyArgs))
