@@ -20,19 +20,25 @@ module FunExtObservation (
     natIdentityObservations,
     constantNatZeroType,
     identityConstantNatApart,
+    closedLogicalNatSettlement,
 ) where
 
+import DHCore.Dep.Context (Is (..))
 import DHCore.Dep.Erase (eraseE (..), eraseReflect, eraseTy (..))
 import DHCore.Dep.Fresh (fTyTCon)
+import DHCore.Dep.FunExt.ClosedNat (logicalNatSettlement)
 import DHCore.Dep.FunExt.GroundArrow (GroundArrowObservations, GroundDatatype (..), GroundDecl (..), GroundRelatedApplications, GroundSettlement (..), GroundValue (..), groundArrowObservations)
 import DHCore.Dep.FunExt.Nat (natValue (..), natValueHasKind, natValueHasType, natValueTree)
 import DHCore.Dep.FunExt.Observation (ConstructorMatch (..), ConstructorObservation (..), observeJoin, observeSym)
 import DHCore.Dep.FunExt.Tree (AllObservations, ConstructorTree, SameTree (..), observationsSameTree, reachesObservedTree, sameTreeObservations)
+import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Logical.FixNatSyntax (NatDecl)
+import DHCore.Dep.Logical.Positivity (DeclBoundTy (..), LogicalParamKinds (..), LogicalSig, StrictPosCon (..), StrictPosCons (..), StrictPosDecl (..), StrictPosDecls (..), StrictPosSlots (..), StrictPosTy (..), UniformSelfArgs (..))
+import DHCore.Dep.Logical.Typing (Level (..), LogicalHasType (..), LogicalKArgs (..), LogicalKind (..), LogicalRuntimeType (..), LogicalSlotsOk (..), mkLogicalWfSig)
 import DHCore.Dep.Par (FromConNom (..), ParNom (..), ParNomStar, ParsNom (..), conJoinNom, confluenceNom, fromConNom, parNomRefl)
 import DHCore.Dep.Sig (Con (..), Decl (..), Lookup (..), Sig, Slot (..), lookupAlgInd)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), SlotTag (..), TermMode (..), Ty (..), reflect (..))
-import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..))
+import DHCore.Dep.Typing (HasKind (..), HasType (..), KArgs (..), LookupEntry (..), SlotsOk (..), WfCon (..), WfCons (..), WfDecls (..), WfKinds (..), WfSig, WfSlots (..))
 import DHCore.Dep.Untyped (U (..))
 import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..))
@@ -231,3 +237,54 @@ identityConstantNatApart observations =
                         (StarStep (PNBeta (parNomRefl (eraseE natZero)) (parNomRefl (eraseE (natValue Zero (Succ Zero))))) StarRefl)
                         right of
                         MkJoin fromZero fromSucc -> case conJoinNom [] fields (MkJoin fromZero fromSucc) of {}
+
+-- | Keep the scoped image of a signature field.
+scopedField :: forall {d :: Nat} {n :: Nat}. foreach (tree :: I.Ty (I.Bounds d n)) -> I.ScopedTy d n (I.forgetTy tree)
+scopedField tree = I.ImageTy (Is tree) Refl
+
+-- | The Nat declaration has a well-formed recursive field.
+wfNatSig :: WfSig natSig
+wfNatSig =
+    WfDeclsCons
+        WfKindsNil
+        ( WfConsCons
+            (WfCon WfSlotsNil)
+            ( WfConsCons
+                (WfCon (WfSlotsField KMultMany (scopedField I.TMultMany) (KCon LHere) (scopedField (I.TCon Zero)) WfSlotsNil))
+                WfConsNil
+            )
+        )
+        WfDeclsNil
+
+-- | The self field is strictly positive in this declaration.
+positiveNatSig :: LogicalSig natSig
+positiveNatSig =
+    SPDeclsCons
+        ( SPDeclData
+            LPKNil
+            (SPConsCons (StrictPosCon SPSNil) (SPConsCons (StrictPosCon (SPSField DBMultMany (SPSelf Refl USANil) SPSNil)) SPConsNil))
+        )
+        SPDeclsNil
+
+-- | Nat is a logical runtime type in each context used by the fixture.
+logicalNatKind :: LogicalKind natSig g L0 (TCon Zero) KType
+logicalNatKind = LKConApp (Is Zero) (Is []) LHere LKArgsNil
+
+-- | S applied to an identity redex is a closed logical Nat term.
+logicalBetaTerm :: LogicalHasType natSig [] L0 betaTerm (TCon Zero)
+logicalBetaTerm =
+    LTyCon
+        LHere
+        (LThere LHere)
+        LKArgsNil
+        ( LSlotsField
+            ( LTyApp
+                (LTyLam KMultMany logicalNatKind (LTyVar EHere (LLiftedResult logicalNatKind)) (fTyTCon Zero))
+                (LTyCon LHere LHere LKArgsNil LSlotsNil)
+            )
+            LSlotsNil
+        )
+
+-- | The closed theorem settles the redex in the field of the constructor.
+closedLogicalNatSettlement :: GroundSettlement natSig NatDatatype Zero (eraseE betaTerm) (eraseE betaTerm)
+closedLogicalNatSettlement = logicalNatSettlement natSig Zero betaTerm (mkLogicalWfSig natSig wfNatSig positiveNatSig) LHere logicalBetaTerm
