@@ -51,7 +51,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -700,7 +700,7 @@ matchNeedBodyType g e (NeedBodyLive u) typing = case checkLambdaUsage True u of
     Just ordinary -> Just (lambdaTypeMatches g e ordinary typing)
     Nothing -> Nothing
 
-{- | A selected variable under applications, case scrutinees, and live lets.
+{- | A selected variable under applications, primitive operands, case scrutinees, and lets.
 A case keeps the tracked slot. A let body increases the tracked slot. A let RHS keeps the tracked slot
 and requires a separate demand on the local cell in the let body.
 -}
@@ -708,6 +708,8 @@ type LetBodySpine :: Nat -> Expr -> NeedCtx -> Type
 data LetBodySpine x e q where
     LetSpineVar :: LetBodySpine x (EVar x) NCHole
     LetSpineApp :: LetBodySpine x f q -> LetBodySpine x (EApp f arg) (NCApp q (eraseTerm arg))
+    LetSpineIntAddLeft :: LetBodySpine x a q -> LetBodySpine x (EIntAdd w a b) (NCIntAddLeft w q (eraseTerm b))
+    LetSpineIntAddRight :: LetBodySpine x b q -> LetBodySpine x (EIntAdd w (ELit (LInt n)) b) (NCIntAddRight w n q)
     LetSpineCase :: LetBodySpine x scrut q -> LetBodySpine x (ECase m scrut r alts) (NCCase q (eraseTerms alts))
     LetSpineCaseR :: LetBodySpine x scrut q -> LetBodySpine x (ECaseR m i scrut co r alts) (NCCaseR q (eraseTerms alts))
     LetSpineCaseMatch :: LetBodySpine x scrut q -> LetBodySpine x (ECaseMatch scrut r yes no) (NCCase q [eraseTerm yes, eraseTerm no])
@@ -726,6 +728,8 @@ letBodySpineErases ::
     eraseTerm e :~: fillNeedCtx q (RVar (plus x (ctxDepth q)))
 letBodySpineErases x (EVar _) NCHole LetSpineVar = case plusZeroR x of Refl -> Refl
 letBodySpineErases x (EApp f _) (NCApp q _) (LetSpineApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
+letBodySpineErases x (EIntAdd _ left _) (NCIntAddLeft _ q _) (LetSpineIntAddLeft inner) = case letBodySpineErases x left q inner of Refl -> Refl
+letBodySpineErases x (EIntAdd _ _ right) (NCIntAddRight _ _ q) (LetSpineIntAddRight inner) = case letBodySpineErases x right q inner of Refl -> Refl
 letBodySpineErases x (ECase _ scrut _ _) (NCCase q _) (LetSpineCase inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
 letBodySpineErases x (ECaseR _ _ scrut _ _ _) (NCCaseR q _) (LetSpineCaseR inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
 letBodySpineErases x (ECaseMatch scrut _ _ _) (NCCase q _) (LetSpineCaseMatch inner) = case letBodySpineErases x scrut q inner of Refl -> Refl
@@ -824,6 +828,10 @@ typedLetSpineNotUnused x (LetSpineApp spine) (TUOApp (Is p) _ fn arg) zero =
     typedLetSpineNotUnused x spine fn (spineUnscaledUsage x p (typedUsageLen fn) (typedUsageLen arg) zero)
 typedLetSpineNotUnused x (LetSpineApp spine) (TUOAppR (Is p) _ fn arg) zero =
     typedLetSpineNotUnused x spine fn (spineUnscaledUsage x p (typedUsageLen fn) (typedUsageLen arg) zero)
+typedLetSpineNotUnused x (LetSpineIntAddLeft spine) (TUOIntAdd left right) zero =
+    typedLetSpineNotUnused x spine left (spineScaledLeftUsage x MMany left (scaleCtxLen MMany (typedUsageLen right)) zero)
+typedLetSpineNotUnused x (LetSpineIntAddRight spine) (TUOIntAdd left right) zero =
+    typedLetSpineNotUnused x spine right (spineScaledRightUsage x MMany (scaleCtxLen MMany (typedUsageLen left)) right zero)
 typedLetSpineNotUnused x (LetSpineCase spine) (TUOCase (Is p) _ _ scrut alts) zero =
     typedLetSpineNotUnused x spine scrut (spineScaledLeftUsage x p scrut (typedAltsUsageLen alts) zero)
 typedLetSpineNotUnused x (LetSpineCaseR spine) (TUOCaseR (Is p) _ _ scrut alts) zero =

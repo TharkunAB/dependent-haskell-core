@@ -1921,6 +1921,58 @@ testIntAddValueWrap =
                 case needStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt (Nonnegative (B1 BZero))))) edge of
                     Is (RLit actual) -> isJust (eqPrimLit actual (LInt expected))
 
+-- | A lifted variable demands one branch that returns an Int#.
+type DemandIntOperand =
+    ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero))))
+
+-- | The erased Int# observation keeps the tracked slot at depth zero.
+type DemandIntOperandCtx =
+    NCCase NCHole [RLit (LInt (Nonnegative BZero)), RLit (LInt (Nonnegative (B1 BZero)))]
+
+-- | Forcing the left operand requires a live cell at this slot.
+refuteSpentIntAddLeft ::
+    SpentOneBody [] [] TMatchability (EMatch Matchable) (EIntAdd Int64Bits DemandIntOperand (ELit (LInt (Nonnegative BZero)))) (TPrim PInt) delta -> Void
+refuteSpentIntAddLeft =
+    spentOneBodyNotDemanded
+        (LetSpineIntAddLeft (LetSpineCaseMatch LetSpineVar))
+        (NCRIntAddLeft (NCRCase NCRHole) :: NeedCtxReady (NCIntAddLeft Int64Bits DemandIntOperandCtx (RLit (LInt (Nonnegative BZero)))))
+
+-- | A literal left operand exposes the right operand's typed demand.
+refuteSpentIntAddRight ::
+    SpentOneBody [] [] TMatchability (EMatch Matchable) (EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) DemandIntOperand) (TPrim PInt) delta -> Void
+refuteSpentIntAddRight =
+    spentOneBodyNotDemanded
+        (LetSpineIntAddRight (LetSpineCaseMatch LetSpineVar))
+        (NCRIntAddRight (NCRCase NCRHole) :: NeedCtxReady (NCIntAddRight Int64Bits (Nonnegative BZero) DemandIntOperandCtx))
+
+-- | Each operand path charges the original lifted variable at Many.
+testIntAddDemandSpines :: Bool
+testIntAddDemandSpines =
+    let operandTyping = TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit
+     in case ( checkTypedUsage
+                []
+                [ETerm TMatchability]
+                ( EIntAdd
+                    Int64Bits
+                    (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero)))))
+                    (ELit (LInt (Nonnegative BZero)))
+                )
+                (TyIntAdd operandTyping TyLit)
+             , checkTypedUsage
+                []
+                [ETerm TMatchability]
+                ( EIntAdd
+                    Int64Bits
+                    (ELit (LInt (Nonnegative BZero)))
+                    (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero)))))
+                )
+                (TyIntAdd TyLit operandTyping)
+             ) of
+            ( Just (CheckedTypedUsage [UMult MMany] (TUOIntAdd (TUOCaseMatch _ (TUOVar _ (Is Zero) EHere) _ _) (TUOLit _)))
+                , Just (CheckedTypedUsage [UMult MMany] (TUOIntAdd (TUOLit _) (TUOCaseMatch _ (TUOVar _ (Is Zero) EHere) _ _)))
+                ) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -2133,6 +2185,7 @@ linearTests =
     , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
+    , ("linear preservation: IntAdd demand paths keep the lifted slot", testIntAddDemandSpines)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

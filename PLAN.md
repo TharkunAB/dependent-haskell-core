@@ -1378,6 +1378,9 @@ outside the supported subset. See the [coverage counts](README.md).
        preserves the right charge. A right step requires a left
        literal. Two literals have zero usage, and their sum wraps at
        the encoded target width.
+       A typed demand path keeps its slot through either operand.
+       The right path requires the actual left literal. Neither path
+       permits a second demand for a spent One cell.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
