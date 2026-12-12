@@ -1,6 +1,6 @@
 {-# LANGUAGE LinearTypes #-}
 {-# LANGUAGE NoImplicitPrelude #-}
-{-# OPTIONS_GHC -fno-worker-wrapper -fno-full-laziness -fno-cse #-}
+{-# OPTIONS_GHC -fno-worker-wrapper -fno-full-laziness -fno-cse -fno-do-eta-reduction #-}
 
 module DepLinearTierBatch (worker, caller, relay, entry) where
 

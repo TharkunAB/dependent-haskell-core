@@ -10,11 +10,12 @@ import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
 import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty (..), unmatchableTy)
 import DHCoreHost.BLC (BLCTerm (..), fromKernelLTerm, readBLCBool, stringToBits)
-import DHCoreHost.TierBatch (TierBatch (..), checkOpaqueTierBatch, verifyOpaqueTierBatch)
+import DHCoreHost.TierBatch (TierBatch (..), TierGroup (..), checkOpaqueTierBatch, verifyOpaqueTierBatch)
 import Data.List (isInfixOf)
 import Data.Logic.Hilbert.Dependent (ptermToLTerm)
 import Data.Logic.Hilbert.OnePoint.Dependent (BasisKind (..), basisLeaf, decodeBetaBits, expandBetaTree)
 import Data.Nat.Dependent (Nat (..))
+import GHC.List (List)
 import GHC.Tuple (Tuple3, Unit)
 
 failOnLeft :: Either String a -> IO a
@@ -33,6 +34,20 @@ partBLC (tier, bits, n) = do
     tree <- maybe (Left "invalid emitted tree") Right (decodeBetaBits payload)
     fromKernelLTerm (ptermToLTerm (expandBetaTree (basisLeaf kind) tree))
 
+-- | Rebuild a reported chain by applying each decoded component to its earlier worker.
+decodeChain :: List TierGroup -> List BLCTerm -> Either String BLCTerm
+decodeChain [] codes = case reverse codes of
+    root : _ -> Right root
+    [] -> Left "empty tier batch"
+decodeChain (group : rest) codes = do
+    code <- partBLC (groupPart group)
+    linked <- case groupConnection group of
+        Nothing -> Right code
+        Just (index, _, _) -> case drop (index - 1) codes of
+            parent : _ -> Right (BLApp code parent)
+            [] -> Left "the emitted group uses an unavailable worker"
+    decodeChain rest (codes ++ [linked])
+
 -- | Reject altered group bits or connections and execute the exact decoded batch.
 testTierBatch :: IO Unit
 testTierBatch = do
@@ -45,24 +60,37 @@ testTierBatch = do
         caller = ELam ModeP TMultOne a (appWorker (Succ Zero) identity (EVar Zero))
         hidden = ELam ModeP TMultOne a (appWorker (Succ (Succ Zero)) identity (EVar Zero))
         extraCaller = ELam ModeP TMultOne a (appWorker (Succ Zero) hidden (EVar Zero))
+        relay = ELam ModeP TMultOne a (EApp (EVar (Succ Zero)) (EVar Zero))
+        orphanRoot = ELam ModeP TMultOne a (appWorker (Succ (Succ Zero)) identity (EVar Zero))
         wrap = ELet TMultMany workerTy worker
+        withCaller = ELet TMultMany t caller
         expected forCaller = substRTerm Zero (eraseTerm worker) (eraseTerm forCaller)
+        expectedRelay forRelay = case expected (withCaller forRelay) of
+            RLet callee root -> substRTerm Zero callee root
+            _ -> RAbsurd
         reject why = either (why `isInfixOf`) (const False)
         checkRole expectedP = verifyOpaqueTierBatch [] (wrap caller) (expected caller) expectedP
     parts <- failOnLeft (checkOpaqueTierBatch [] (wrap caller) (expected caller))
     failOnLeft (checkRole parts)
-    let (wt, wb, wn) = batchWorker parts
+    (workerGroup, callerGroup) <- case batchGroups parts of
+        [w, c] -> pure (w, c)
+        _ -> fail "the two-body input did not yield two groups"
+    let (wt, wb, wn) = groupPart workerGroup
         flipped = case wb of [] -> []; '0' : xs -> '1' : xs; _ : xs -> '0' : xs
         tampered =
-            [ parts{batchWorker = batchCaller parts, batchCaller = batchWorker parts}
-            , parts{batchWorker = (wt, flipped, wn)}
-            , parts{batchConnection = (1, 2)}
+            [ TierBatch [callerGroup, workerGroup]
+            , TierBatch [workerGroup{groupPart = (wt, flipped, wn)}, callerGroup]
+            , TierBatch [workerGroup, callerGroup{groupConnection = Just (1, 1, 2)}]
             ]
-    unless (batchConnection parts == (1, 3) && all (reject "differ" . checkRole) tampered) (fail "a mutated tier batch was accepted")
+    unless (groupConnection callerGroup == Just (1, 1, 3) && all (reject "differ" . checkRole) tampered) (fail "a mutated tier batch was accepted")
     unless (reject "another worker reference" (checkOpaqueTierBatch [] (wrap extraCaller) (expected extraCaller))) (fail "a hidden worker reference was accepted")
     unless (reject "does not match the verified entry" (checkOpaqueTierBatch [] (wrap caller) RAbsurd)) (fail "a different closed root was accepted")
-    workerPart <- failOnLeft (partBLC (batchWorker parts))
-    callerPart <- failOnLeft (partBLC (batchCaller parts))
+    unless (reject "unreachable from its root" (checkOpaqueTierBatch [] (wrap (withCaller orphanRoot)) (expectedRelay orphanRoot))) (fail "a dead group counted towards ownership")
+    chain <- failOnLeft (checkOpaqueTierBatch [] (wrap (withCaller relay)) (expectedRelay relay))
+    unless (map groupConnection (batchGroups chain) == [Nothing, Just (1, 1, 3), Just (2, 1, 1)]) (fail "the three-group chain has the wrong connections")
+    workerPart <- failOnLeft (partBLC (groupPart workerGroup))
+    callerPart <- failOnLeft (partBLC (groupPart callerGroup))
+    linkedChain <- failOnLeft (decodeChain (batchGroups chain) [])
     let falseBLC = BLLam (BLLam (BLVar 1))
         trueBLC = BLLam (BLLam (BLVar 0))
         linked = BLApp callerPart workerPart
@@ -72,6 +100,7 @@ testTierBatch = do
         lazyWorker = BLApp (BLApp workerPart bottom) bottom
         result term value = fst <$> readBLCBool 10000 (BLApp term value)
     unless (result linked falseBLC == Right (Just False) && result linked trueBLC == Right (Just True)) (fail "decoded groups changed the result")
+    unless (result linkedChain falseBLC == Right (Just False) && result linkedChain trueBLC == Right (Just True)) (fail "decoded chain changed the result")
     unless (result lazyWorker trueBLC == Right (Just True)) (fail "the affine group forced an unused parameter")
     unless (result swapped falseBLC /= Right (Just False) || result swapped trueBLC /= Right (Just True)) (fail "the swap control did not distinguish the assembled groups")
     putStrLn "PASS same-entry replay, byte and connection tampering, hidden reference, and mixed-basis invocation"
