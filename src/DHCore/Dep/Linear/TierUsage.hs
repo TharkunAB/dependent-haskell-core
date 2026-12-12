@@ -43,14 +43,17 @@ binderOkToUsage ::
     foreach (n :: Nat) ->
     BinderOk tier n ->
     binderUsageAllowed tier (countUsage n) :~: True
-binderOkToUsage (Succ Zero) BO_BCI = Refl
-binderOkToUsage Zero BO_BCK0 = Refl
-binderOkToUsage (Succ Zero) BO_BCK1 = Refl
-binderOkToUsage (Succ Zero) BO_BCIW = Refl
-binderOkToUsage (Succ (Succ _)) BO_BCIW = Refl
-binderOkToUsage Zero BO_SK = Refl
-binderOkToUsage (Succ Zero) BO_SK = Refl
-binderOkToUsage (Succ (Succ _)) BO_SK = Refl
+binderOkToUsage n witness = case witness of
+    BO_BCI -> Refl
+    BO_BCK0 -> Refl
+    BO_BCK1 -> Refl
+    BO_BCIW -> case n of
+        Succ Zero -> Refl
+        Succ (Succ _) -> Refl
+    BO_SK -> case n of
+        Zero -> Refl
+        Succ Zero -> Refl
+        Succ (Succ _) -> Refl
 
 -- | An allowed saturated grade gives the tier witness for its occurrence count.
 binderUsageToOk ::
