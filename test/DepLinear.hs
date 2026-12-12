@@ -26,7 +26,6 @@ import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (.
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
 import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
-import DHCore.Dep.Prim.IntAdd (IntWidth (Int64Bits))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
@@ -1715,29 +1714,40 @@ testNeedCaseMatchScrut =
                 (NCaseScrut (NCase ReadyEnd LHere)) -> True
             _ -> False
 
--- | Keep the literal key, bound arm and default while adding two Int# values.
+-- | Keep the literal key and both arms while stepping a typed scrutinee.
 testNeedCaseLitScrut :: Bool
 testNeedCaseLitScrut =
-    let scrut =
-            LiveNeedStep TyLit (TUOLit (Is [])) SCNil NIntAddValues ::
-                LiveNeedStep
-                    []
-                    []
-                    (EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative BZero))))
-                    (ELit (LInt (Nonnegative BZero)))
-                    (TPrim PInt)
-                    []
-        armUse = TUOVar (Is [ETerm (TPrim PInt)]) (Is Zero) EHere
-     in case preserveNeedCaseLitScrut
-            MOne
-            PrimitiveResult
-            (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
-            (LBCons (TyVar EHere) LBNil)
-            (TyVar EHere)
-            (TLUCons armUse (SUMult SMRefl) (TLUNil armUse (SUMult SMRefl)))
-            scrut of
-            LiveNeedStep (TyCaseLit TyLit _ Refl (LBCons (TyVar EHere) LBNil) (TyVar EHere)) (TUOCaseLit _ _ _) SCNil (NCaseLitScrut NIntAddValues) -> True
-            _ -> False
+    case checkTypedUsage
+        []
+        []
+        (ECaseMatch (EMatch Matchable) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero)))))
+        (TyCaseMatch TyMatch PrimitiveResult TyLit TyLit) of
+        Just (CheckedTypedUsage [] _) ->
+            let scrut =
+                    LiveNeedStep TyLit (TUOLit (Is [])) SCNil (NCase ReadyEnd LHere) ::
+                        LiveNeedStep
+                            []
+                            []
+                            (ECaseMatch (EMatch Matchable) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative (B1 BZero)))))
+                            (ELit (LInt (Nonnegative BZero)))
+                            (TPrim PInt)
+                            []
+                armUse = TUOVar (Is [ETerm (TPrim PInt)]) (Is Zero) EHere
+             in case preserveNeedCaseLitScrut
+                    MOne
+                    PrimitiveResult
+                    (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
+                    (LBCons (TyVar EHere) LBNil)
+                    (TyVar EHere)
+                    (TLUCons armUse (SUMult SMRefl) (TLUNil armUse (SUMult SMRefl)))
+                    scrut of
+                    LiveNeedStep
+                        (TyCaseLit TyLit _ Refl (LBCons (TyVar EHere) LBNil) (TyVar EHere))
+                        (TUOCaseLit _ _ _)
+                        SCNil
+                        (NCaseLitScrut (NCase ReadyEnd LHere)) -> True
+                    _ -> False
+        _ -> False
 
 -- | A strict Solo case steps the producer in the erased function position.
 testNeedCaseSoloScrut :: Bool
