@@ -61,6 +61,8 @@ We expect these to move upstream:
   * @Data.Algebra.Combinatory.Iota.Dependent@ (14b): the Iota calculus as
     a combinatory algebra, and the compilation of @{S, K}@ to Iota as an
     applicative morphism.
+  * @Data.Automata.ECTA.Dependent@: finite equality-constrained tree
+    automata, membership decisions and certified enumeration.
   * @Data.Category.Slice.Rel.Dependent@ and its submodules (14c): slice
     objects and morphisms with the triangle as a relation, the identity
     and the composite, the identity and associativity laws on the arrows,
