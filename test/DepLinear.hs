@@ -9,10 +9,10 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..))
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..), needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
-import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..))
+import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), letIndexDec)
 import DHCore.Dep.Linear
 import DHCore.Dep.Linear.Bridge (
     CheckedClosedLinear (..),
@@ -21,9 +21,10 @@ import DHCore.Dep.Linear.Bridge (
     tyToMult,
     tyToMultMultToTy,
  )
-import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, preserveLambdaBeta)
+import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda)
+import DHCore.Dep.Linear.TypedNeed (preserveNeedBeta)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -161,6 +162,67 @@ testOpenManyDrop =
             LambdaStepResult (TyVar EHere) (LUVar EHere)
                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons UZero (UMult MMany) (SUZeroMany _) SCNil)) -> True
             LambdaStepResult _ _ _ -> False
+
+-- | Allocate an open One argument and preserve its exact grade.
+testOpenOneNeedAllocation :: Bool
+testOpenOneNeedAllocation =
+    let sourceTyping :: HasType [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability
+        sourceTyping =
+            TyApp (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)) (TyVar EHere)
+        sourceUsage :: TypedUsageOk [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability [UMult MOne]
+        sourceUsage =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl))
+                (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere)
+     in case letIndexDec TMultOne (EVar Zero) of
+            Just index -> case preserveNeedBeta sourceTyping sourceUsage index of
+                (TyLet KMultOne _ (TyVar EHere) (TyVar EHere) _ _, TUOLet (Is MOne) MOOne _ _ _ _, step) ->
+                    case needStepTarget (RApp (RLam (RVar Zero)) (RVar Zero)) step of
+                        Is target -> target == RLet (RVar Zero) (RVar Zero)
+                _ -> False
+            Nothing -> False
+
+{- | Allocate even when a Many lambda ignores its argument. Both free slots
+keep their original grades, and the argument stays in the runtime heap.
+-}
+testOpenManyNeedAllocation :: Bool
+testOpenManyNeedAllocation =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability
+        sourceTyping =
+            TyApp
+                (TyLam KMultMany KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
+                (TyVar (EThere EHere))
+        sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
+        sourceUsage =
+            LUApp
+                MMany
+                LambdaMany
+                (LULam MMany LambdaMany (LUVar (EThere EHere)) (SUZeroMany SMRefl))
+                (LUVar (EThere EHere))
+     in case preserveNeedBeta sourceTyping (lambdaTypedUsage [ETerm TMatchability, ETerm TMatchability] manyDropSource sourceUsage) LetIndexMany of
+            (TyLet KMultMany _ (TyVar (EThere EHere)) (TyVar (EThere EHere)) _ LetIndexMany, TUOLet (Is MMany) MOMany _ _ _ _, step) ->
+                case needStepTarget (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) step of
+                    Is target -> target == RLet (RVar (Succ Zero)) (RVar (Succ Zero))
+            _ -> False
+
+{- | The ordinary One application can use the binder in a type argument.
+The allocation rule requires a let premise that this body fails.
+-}
+testNeedAllocationIndexRefusal :: Bool
+testNeedAllocationIndexRefusal =
+    let polyTy = TAll ModeP unmatchableTy (KTy TMatchability) oneBetaArrow
+        body = EApp linLetTermVarBody (EVar Zero)
+        arg = EMatch Matchable
+        source = ELam ModeP TMultOne polyTy (EApp (ELam ModeP TMultOne TMatchability body) arg)
+        target = ELam ModeP TMultOne polyTy (ELet TMultOne TMatchability arg body)
+     in case checkClosed [] source of
+            Just (Checked _ _ typed) ->
+                isJust (checkTypedUsageClosed [] source typed)
+                    && isNothing (letIndexDec TMultOne body)
+                    && isNothing (checkClosed [] target)
+            Nothing -> False
 
 -- | The function capture uses each of its two arguments once.
 twoOneArrows :: Ty
@@ -530,6 +592,9 @@ linearTests =
     , ("linear preservation: One beta under Many and Many beta copying an open argument", testOpenManyCopy)
     , ("linear preservation: Many let discards only its designated capture", testOpenManyLet)
     , ("linear preservation: two opaque Many lets and the resulting beta trace", testManyLetChain)
+    , ("linear preservation: open One need-beta allocates the same graded argument", testOpenOneNeedAllocation)
+    , ("linear preservation: open Many need-beta keeps an unused argument unevaluated", testOpenManyNeedAllocation)
+    , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
