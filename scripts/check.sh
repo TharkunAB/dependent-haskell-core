@@ -1763,7 +1763,7 @@ EOF_PKG
 }
 
 check_big_magnitude() {
-  local lvl magnitude scoped signed
+  local lvl magnitude scoped signed binding
   for lvl in $(ex_opts 0 2); do
     magnitude=$(run_dep_example "$ROOT/importer/examples/BigMagnitude.hs" "$lvl") || { echo "$magnitude"; exit 1; }
     grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$magnitude"
@@ -1777,11 +1777,16 @@ check_big_magnitude() {
       grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped" || { echo "$scoped"; exit 1; }
       grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
     else
-      # At -O2, GHC CPR splits nullary Proxy returns into workers returning unboxed (##).
-      # Slice 11h skips unlifted datatype results until Slice 11i tracks levity.
-      grep -Fq 'SKIP $wnegative: datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
-      grep -Fq 'datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
-      grep -q '^0 checked, 0 failed, 4 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      # GHC CPR splits the Proxy results into workers returning the wired unboxed unit.
+      for binding in '$windexed' '$wnegative'; do
+        grep -F "OK   $binding :: " <<<"$scoped" | grep -Fq 'Unit#' || { echo "$scoped"; exit 1; }
+      done
+      for binding in '$windexed' indexed '$wnegative' negative; do
+        grep -Fq "OK   $binding :: " <<<"$scoped" || { echo "$scoped"; exit 1; }
+        grep -Fxq "OK   $binding: the kernel rejects the changed binding" <<<"$scoped" || { echo "$scoped"; exit 1; }
+      done
+      grep -Fxq '4 checked, 0 failed, 0 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+      grep -Fxq '4 changed bindings rejected, 0 accepted, 0 not changed' <<<"$scoped" || { echo "$scoped"; exit 1; }
     fi
     signed=$(run_dep_example "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$lvl") || { echo "$signed"; exit 1; }
     grep -q '^OK   scopedNegative ::' <<<"$signed"
