@@ -7,22 +7,45 @@
 -- | Typed usage preservation for call-by-need allocation and head dereference.
 module DHCore.Dep.Linear.TypedNeed (
     SpentOneLet (..),
+    preserveNeedAppHeadDeref,
     preserveNeedBeta,
     preserveNeedHeadDeref,
+    spentOneLetNotAppHeadDemanded,
     spentOneLetNotHeadDemanded,
 ) where
 
-import DHCore.Dep.Context (Insert (InsZ))
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCHole), NeedCtxReady (NCRHole), NeedStep (NBeta, NDeref))
-import DHCore.Dep.EraseThm.Runtime (RTerm (RVar))
+import DHCore.Dep.Context (Insert (InsZ), lookupEntryUnique)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref))
+import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
-import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh), freshShiftedE, freshToTypeUnusedE)
+import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh), TypeUnusedE (TUApp), freshShiftedE, freshToTypeUnusedE)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
-import DHCore.Dep.Linear.Mult (Mult (MOne), SubMult (SMRefl), SubUsage (SUMult), Usage (UZero))
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx)
-import DHCore.Dep.Linear.Tier (LambdaUsage (..))
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageLen)
-import DHCore.Dep.Linear.Usage (SameLen, UsageCtx, addCtx (..), addCtxZeroL, scaleCtx (..), scaleUCtxMultEq, zeroCtx (..))
+import DHCore.Dep.Linear.Mult (
+    BotFree (..),
+    Mult (MOne),
+    SubMult (SMRefl),
+    SubUsage (SUMult),
+    Usage (UMult, UZero),
+    uAdd (..),
+    uScale (..),
+ )
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, uScaleZeroEq)
+import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..))
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.Usage (
+    BotFreeCtx (BFCCons),
+    SameLen (SameLenCons),
+    UsageCtx,
+    addCtx (..),
+    addCtxComm,
+    addCtxZeroL,
+    sameLenSym,
+    sameLenTrans,
+    scaleCtx (..),
+    scaleCtxLen,
+    scaleUCtxMultEq,
+    zeroCtx (..),
+ )
 import DHCore.Dep.Sig (Is (Is), Sig)
 import DHCore.Dep.Syntax (Expr (..), Ty (..), lowerTy (..), shiftE (..))
 import DHCore.Dep.Typing (Entry (..), HasType (..), LookupEntry (EHere))
@@ -72,12 +95,16 @@ data SpentOneLet sig g dom value body a delta where
         LambdaUsage True (ETerm dom : g) body r (UZero : delta) ->
         SpentOneLet sig g dom value body (lowerTy r) delta
 
--- | The live identity body charges the argument's budget once.
-identityLetBudget :: SameLen g d -> addCtx (zeroCtx g) (scaleCtx MOne d) :~: d
-identityLetBudget len = case sameLenR len of
+-- | The usage of a One let RHS is charged once.
+scaleOneBudget :: SameLen g d -> scaleCtx MOne d :~: d
+scaleOneBudget len = case sameLenR len of
     Is d -> case scaleUCtxMultEq MOne d of
-        Refl -> case scaleUOneCtx d of
-            Refl -> addCtxZeroL len
+        Refl -> scaleUOneCtx d
+
+-- | The live identity body has zero free usage of its own.
+identityLetBudget :: SameLen g d -> addCtx (zeroCtx g) (scaleCtx MOne d) :~: d
+identityLetBudget len = case scaleOneBudget len of
+    Refl -> addCtxZeroL len
 
 {- | Dereference the identity body of an open One let in the ordinary
 lambda fragment. The live usage and the spent usage have the same budget.
@@ -121,3 +148,100 @@ spentOneLetNotHeadDemanded body (SpentOneLet _ _ used) same = case used of
         EVar (Succ _) -> case same of {}
     LULam _ _ _ _ -> case same of {}
     LUApp _ _ _ _ -> case same of {}
+
+-- | A linear head call leaves no uses of the same slot in its operand.
+appOperandUnused ::
+    LambdaMultiplicity True mp p ->
+    BotFree u ->
+    uAdd (UMult MOne) (uScale p u) :~: UMult MOne ->
+    u :~: UZero
+appOperandUnused _ BFZero _ = Refl
+appOperandUnused LambdaOne (BFMult _) same = case same of {}
+appOperandUnused LambdaMany (BFMult _) same = case same of {}
+
+{- | Dereference the function of one ordinary application in a One let.
+The original application consumes the slot once. The result keeps the operand
+and accounts for the copied function in the body of the spent let.
+-}
+preserveNeedAppHeadDeref ::
+    forall a r dv db.
+    foreach (sig :: Sig) (g :: List Entry) (arrow :: Ty) (value :: Expr) (operand :: Expr) ->
+    HasType sig g (ELet TMultOne arrow value (EApp (EVar Zero) operand)) a ->
+    LambdaUsage True g value arrow dv ->
+    LambdaUsage True (ETerm arrow : g) (EApp (EVar Zero) operand) r (UMult MOne : db) ->
+    RValue (eraseTerm value) ->
+    Tuple3
+        (TypedUsageOk sig g (ELet TMultOne arrow value (EApp (EVar Zero) operand)) a (addCtx db dv))
+        (SpentOneLet sig g arrow value (EApp (shiftE Zero value) operand) a (addCtx db dv))
+        ( NeedStep
+            (eraseTerm (ELet TMultOne arrow value (EApp (EVar Zero) operand)))
+            (eraseTerm (ELet TMultOne arrow value (EApp (shiftE Zero value) operand)))
+        )
+preserveNeedAppHeadDeref
+    sig
+    g
+    arrow
+    value
+    operand
+    (TyLet kmp kdom typed (TyApp (TyVar EHere) typedOperand) fresh (sourceIndex@(LetIndexFresh (TUApp _ operandIndex))))
+    valueUses
+    bodyUses@(LUApp p grade (LUVar EHere) operandUses)
+    ready =
+        let usedValue :: TypedUsageOk sig g value arrow dv
+            usedValue = lambdaTypedUsage g value valueUses
+            usedBody :: TypedUsageOk sig (ETerm arrow : g) (EApp (EVar Zero) operand) r (UMult MOne : db)
+            usedBody = lambdaTypedUsage (ETerm arrow : g) (EApp (EVar Zero) operand) bodyUses
+            usedOperand = lambdaTypedUsage (ETerm arrow : g) operand operandUses
+            lenV = typedUsageLen usedValue
+         in case (typedUsageLen usedOperand, typedUsageBF usedOperand) of
+                (SameLenCons _ _ lenA, BFCCons _ headA _) -> case appOperandUnused grade headA Refl of
+                    Refl -> case uScaleZeroEq p of
+                        Refl ->
+                            let scaledA = scaleCtxLen p lenA
+                             in case (scaleOneBudget lenV, addCtxZeroL scaledA) of
+                                    (Refl, Refl) -> case addCtxComm (sameLenTrans (sameLenSym scaledA) lenV) of
+                                        Refl -> case eraseShift Zero value of
+                                            Refl ->
+                                                let live = TUOLet (Is MOne) MOOne usedValue usedBody (SUMult SMRefl) (letIndexToTermVarOk MOOne sourceIndex)
+                                                    function = tyWk sig Zero g value InsZ typed
+                                                    index = LetIndexFresh (TUApp (freshToTypeUnusedE (freshShiftedE Zero value)) operandIndex)
+                                                    target = TyLet kmp kdom typed (TyApp function typedOperand) fresh index
+                                                    usage = LUApp p grade (weakenLambda Zero g (ETerm arrow : g) value InsZ valueUses) operandUses
+                                                 in (live, SpentOneLet ready target usage, NDeref (Is (NCApp NCHole (eraseTerm operand))) ready (NCRApp NCRHole))
+preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyApp (TyVarR at) _) _ _) _ _ _ = case at of {}
+preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyApp (TyVarTR at) _) _ _) _ _ _ = case at of {}
+preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVarR at) _) _ _) _ _ _ = case at of {}
+preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVarTR at) _) _ _) _ _ _ = case at of {}
+preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVar at) _) _ _) _ (LUApp _ _ (LUVar other) _) _ =
+    case lookupEntryUnique at other of {}
+
+-- | An ordinary head occurrence contributes usage at either arrow grade.
+appHeadNotZero ::
+    LambdaMultiplicity True mp p ->
+    BotFree u ->
+    uAdd (UMult MOne) (uScale p u) :~: UZero ->
+    Void
+appHeadNotZero LambdaOne BFZero same = case same of {}
+appHeadNotZero LambdaOne (BFMult _) same = case same of {}
+appHeadNotZero LambdaMany BFZero same = case same of {}
+appHeadNotZero LambdaMany (BFMult _) same = case same of {}
+
+-- | A spent body cannot demand its binder through one application frame.
+spentOneLetNotAppHeadDemanded ::
+    foreach (g :: List Entry) (arrow :: Ty) (body :: Expr) ->
+    SpentOneLet sig g arrow value body a delta ->
+    eraseTerm body :~: RApp (RVar Zero) arg ->
+    Void
+spentOneLetNotAppHeadDemanded g arrow body (SpentOneLet _ _ used) same = case used of
+    LUVar _ -> case same of {}
+    LULam _ _ _ _ -> case same of {}
+    LUApp _ grade function operandUses -> case body of
+        EApp f operand -> case function of
+            LUVar _ -> case f of
+                EVar Zero ->
+                    let operandUsage = lambdaTypedUsage (ETerm arrow : g) operand operandUses
+                     in case (typedUsageLen operandUsage, typedUsageBF operandUsage) of
+                            (SameLenCons _ _ _, BFCCons _ headA _) -> appHeadNotZero grade headA Refl
+                EVar (Succ _) -> case same of {}
+            LULam _ _ _ _ -> case same of {}
+            LUApp _ _ _ _ -> case same of {}

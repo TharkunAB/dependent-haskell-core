@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (SpentOneLet (..), preserveNeedBeta, preserveNeedHeadDeref)
+import DHCore.Dep.Linear.TypedNeed (SpentOneLet (..), preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -251,6 +251,63 @@ testOpenOneNeedDeref =
                         Nothing -> False
                 _ -> False
             Nothing -> False
+
+-- | The operand in the let body refers to the other free variable.
+openNeedOperand :: Expr
+openNeedOperand = EVar (Succ (Succ Zero))
+
+-- | Allocate a closure which uses a separate free function.
+type OpenNeedAppSource = EApp (ELam ModeP TMultOne oneBetaArrow (EApp (EVar Zero) openNeedOperand)) oneBetaBody
+
+-- | Both free slots keep One when the body dereferences its function.
+testOpenOneNeedAppDeref :: Bool
+testOpenOneNeedAppDeref =
+    let typedValue :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+        typedValue = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+        usedValue :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
+        usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        usedBody :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) TMatchability [UMult MOne, UZero, UMult MOne]
+        usedBody = LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))
+        typed :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability
+        typed =
+            TyApp
+                (TyLam KMultOne (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (FreshTyFlag Zero TMatchability Refl))
+                typedValue
+        used :: TypedUsageOk [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability [UMult MOne, UMult MOne]
+        used =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) usedBody) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody usedValue)
+     in case letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand) of
+            Just index -> case preserveNeedBeta typed used index of
+                (allocated, TUOLet _ MOOne _ _ _ _, NBeta) ->
+                    case preserveNeedAppHeadDeref [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaArrow oneBetaBody openNeedOperand allocated usedValue usedBody RVLam of
+                        (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyApp (TyLam KMultOne _ _ _) _) _ _) bodyUsage, step) ->
+                            case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (shiftE Zero oneBetaBody) openNeedOperand) bodyUsage of
+                                TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere (EThere EHere))) ->
+                                    case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))) step of
+                                        Is target ->
+                                            target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero))) (RVar (Succ (Succ Zero))))
+                                                && isNothing
+                                                    (checkTypedUsage [] [ETerm oneBetaArrow, ETerm TMatchability] (ELet TMultOne oneBetaArrow oneBetaBody (EApp (shiftE Zero oneBetaBody) openNeedOperand)) targetTyping)
+                                _ -> False
+                        _ -> False
+                _ -> False
+            Nothing -> False
+
+-- | A second reference in the operand violates the live One let's usage.
+testNeedAppDerefOveruse :: Bool
+testNeedAppDerefOveruse =
+    let value = ELam ModeP TMultOne TMatchability (EVar Zero)
+        body = EApp (EVar Zero) (EApp (EVar Zero) (EMatch Matchable))
+        oneLet = ELet TMultOne oneBetaArrow value body
+        manyLet = ELet TMultMany oneBetaArrow value body
+     in case (checkClosed [] oneLet, checkClosed [] manyLet) of
+            (Just (Checked _ _ typedOne), Just (Checked _ _ typedMany)) ->
+                isNothing (checkTypedUsageClosed [] oneLet typedOne) && isJust (checkTypedUsageClosed [] manyLet typedMany)
+            _ -> False
 
 {- | The ordinary One application can use the binder in a type argument.
 The allocation rule requires a let premise that this body fails.
@@ -641,6 +698,8 @@ linearTests =
     , ("linear preservation: open Many need-beta keeps an unused argument unevaluated", testOpenManyNeedAllocation)
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
+    , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
+    , ("linear preservation: One function head dereference refuses reuse in the operand", testNeedAppDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
