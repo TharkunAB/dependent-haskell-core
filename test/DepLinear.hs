@@ -247,7 +247,6 @@ testOpenOneNeedDeref =
                                                     && isNothing
                                                         (checkTypedUsage [] [ETerm oneBetaArrow] (ELet TMultOne oneBetaArrow oneBetaBody (shiftE Zero oneBetaBody)) targetTyping)
                                     _ -> False
-                            _ -> False
                         Nothing -> False
                 _ -> False
             Nothing -> False
@@ -294,7 +293,6 @@ testOpenOneNeedAppDeref =
                                                     (checkTypedUsage [] [ETerm oneBetaArrow, ETerm TMatchability] (ELet TMultOne oneBetaArrow oneBetaBody (EApp (shiftE Zero oneBetaBody) openNeedOperand)) targetTyping)
                                 _ -> False
                         _ -> False
-                _ -> False
             Nothing -> False
 
 -- | A second reference in the operand violates the live One let's usage.

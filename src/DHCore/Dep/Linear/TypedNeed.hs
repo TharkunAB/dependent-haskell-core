@@ -144,7 +144,6 @@ spentOneLetNotHeadDemanded ::
     Void
 spentOneLetNotHeadDemanded body (SpentOneLet _ _ used) same = case used of
     LUVar _ -> case body of
-        EVar Zero -> case used of {}
         EVar (Succ _) -> case same of {}
     LULam _ _ _ _ -> case same of {}
     LUApp _ _ _ _ -> case same of {}
@@ -215,33 +214,15 @@ preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVarTR at) _) _ _) _ _
 preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVar at) _) _ _) _ (LUApp _ _ (LUVar other) _) _ =
     case lookupEntryUnique at other of {}
 
--- | An ordinary head occurrence contributes usage at either arrow grade.
-appHeadNotZero ::
-    LambdaMultiplicity True mp p ->
-    BotFree u ->
-    uAdd (UMult MOne) (uScale p u) :~: UZero ->
-    Void
-appHeadNotZero LambdaOne BFZero same = case same of {}
-appHeadNotZero LambdaOne (BFMult _) same = case same of {}
-appHeadNotZero LambdaMany BFZero same = case same of {}
-appHeadNotZero LambdaMany (BFMult _) same = case same of {}
-
 -- | A spent body cannot demand its binder through one application frame.
 spentOneLetNotAppHeadDemanded ::
-    foreach (g :: List Entry) (arrow :: Ty) (body :: Expr) ->
     SpentOneLet sig g arrow value body a delta ->
     eraseTerm body :~: RApp (RVar Zero) arg ->
     Void
-spentOneLetNotAppHeadDemanded g arrow body (SpentOneLet _ _ used) same = case used of
+spentOneLetNotAppHeadDemanded (SpentOneLet _ _ used) same = case used of
     LUVar _ -> case same of {}
     LULam _ _ _ _ -> case same of {}
-    LUApp _ grade function operandUses -> case body of
-        EApp f operand -> case function of
-            LUVar _ -> case f of
-                EVar Zero ->
-                    let operandUsage = lambdaTypedUsage (ETerm arrow : g) operand operandUses
-                     in case (typedUsageLen operandUsage, typedUsageBF operandUsage) of
-                            (SameLenCons _ _ _, BFCCons _ headA _) -> appHeadNotZero grade headA Refl
-                EVar (Succ _) -> case same of {}
-            LULam _ _ _ _ -> case same of {}
-            LUApp _ _ _ _ -> case same of {}
+    LUApp _ _ function _ -> case function of
+        LUVar _ -> case same of {}
+        LULam _ _ _ _ -> case same of {}
+        LUApp _ _ _ _ -> case same of {}
