@@ -1,5 +1,9 @@
 -- | Decode the exact strict read-and-write shape of the native echo worker.
-module DHCore.DepImport.EchoWorker (nativeEchoWorker) where
+module DHCore.DepImport.EchoWorker (
+    nativeEchoWorker,
+    nativeClosedEchoWorker,
+    stateWorkerType,
+) where
 
 import Control.Monad (unless)
 import DHCore.Dep.Prim.SequentialIO (EchoBody (..))
@@ -30,44 +34,91 @@ nativeEchoWorker binding rhs = do
             , ordinaryArrow realWorldStatePrimTy writeResult afterChar ->
                 Right (reader, writer, input, body)
         _ -> Left "echo worker needs the exact read, write and state arguments"
-    case body of
-        Core.Case
-            (Core.App readCall readArg)
-            whole
-            resultTy
-            [Core.Alt (Core.DataAlt pair) [next, char] (Core.App (Core.App writeCall writeArg) writeState)]
-                | pair == tupleDataCon Unboxed 2
-                , let fields = [whole, next, char]
-                , all localValue fields
-                , all (isManyTy . Var.idMult) fields
-                , length (nub (fields ++ [reader, writer, input])) == 6
-                , eqType (idType whole) readResult
-                , eqType (idType next) realWorldStatePrimTy
-                , eqType (idType char) charTy
-                , eqType resultTy writeResult -> do
-                    let outer = [input, writer, reader]
-                        inner = char : next : whole : outer
-                    readFrom <- slot outer readCall
-                    inputAt <- slot outer readArg
-                    writeTo <- slot inner writeCall
-                    charAt <- slot inner writeArg
-                    nextAt <- slot inner writeState
-                    unless (eqType (exprType rhs) (idType binding)) $
-                        Left "echo worker body disagrees with its signature"
-                    unless (maybe True (all (not . isMarkedCbv)) (idCbvMarks_maybe binding)) $
-                        Left "echo worker has an entry demand annotation"
-                    pure (ReadThenWrite readFrom inputAt writeTo charAt nextAt)
-        _ -> Left "echo worker needs a strict read match and a direct two-argument write"
+    decodeEchoCase binding rhs [input, writer, reader] slot slot body
+
+-- | Treat two authenticated closed callback expressions as the worker's callback slots.
+nativeClosedEchoWorker ::
+    (Core.CoreExpr -> Bool) ->
+    (Core.CoreExpr -> Bool) ->
+    Id ->
+    Core.CoreExpr ->
+    Either String EchoBody
+nativeClosedEchoWorker matchesRead matchesWrite binding rhs = case Core.collectBinders rhs of
+    ([input], body)
+        | localValue input
+        , isManyTy (Var.idMult input)
+        , eqType (idType input) realWorldStatePrimTy ->
+            decodeEchoCase
+                binding
+                rhs
+                [input]
+                (closedSlot "read" matchesRead (Succ (Succ Zero)))
+                (closedSlot "write" matchesWrite (Succ (Succ (Succ (Succ Zero)))))
+                body
+    _ -> Left "closed echo worker needs the exact state argument"
   where
-    readResult = stateTuple charTy
-    writeResult = stateTuple unitTy
-    stateTuple payload =
-        mkTyConApp (tupleTyCon Unboxed 2) [zeroBitRepTy, liftedRepTy, realWorldStatePrimTy, payload]
-    localValue v =
-        Var.isLocalId v
-            && Var.isNonCoVarId v
-            && not (isJoinId v)
-            && Var.varTermMode v == Var.ProgrammaticMode
+    closedSlot label matches index _ actual
+        | matches actual = Right index
+        | otherwise = Left ("closed echo " ++ label ++ " callback does not match its contract")
+
+-- | Decode one strict native match under the given callback resolution.
+decodeEchoCase ::
+    Id ->
+    Core.CoreExpr ->
+    [Var.Var] ->
+    ([Var.Var] -> Core.CoreExpr -> Either String Nat) ->
+    ([Var.Var] -> Core.CoreExpr -> Either String Nat) ->
+    Core.CoreExpr ->
+    Either String EchoBody
+decodeEchoCase binding rhs outer readerSlot writerSlot body = case body of
+    Core.Case
+        (Core.App readCall readArg)
+        whole
+        resultTy
+        [Core.Alt (Core.DataAlt pair) [next, char] (Core.App (Core.App writeCall writeArg) writeState)]
+            | pair == tupleDataCon Unboxed 2
+            , let fields = [whole, next, char]
+            , all localValue fields
+            , all (isManyTy . Var.idMult) fields
+            , let allBinders = fields ++ outer
+            , length (nub allBinders) == length allBinders
+            , eqType (idType whole) readResult
+            , eqType (idType next) realWorldStatePrimTy
+            , eqType (idType char) charTy
+            , eqType resultTy writeResult -> do
+                let inner = char : next : whole : outer
+                readFrom <- readerSlot outer readCall
+                inputAt <- slot outer readArg
+                writeTo <- writerSlot inner writeCall
+                charAt <- slot inner writeArg
+                nextAt <- slot inner writeState
+                unless (eqType (exprType rhs) (idType binding)) $
+                    Left "echo worker body disagrees with its signature"
+                unless (maybe True (all (not . isMarkedCbv)) (idCbvMarks_maybe binding)) $
+                    Left "echo worker has an entry demand annotation"
+                pure (ReadThenWrite readFrom inputAt writeTo charAt nextAt)
+    _ -> Left "echo worker needs a strict read match and a direct two-argument write"
+
+readResult, writeResult :: Ty.Type
+readResult = stateTuple charTy
+writeResult = stateTuple unitTy
+
+-- | A native unboxed pair with the state token and one lifted component.
+stateTuple :: Ty.Type -> Ty.Type
+stateTuple payload =
+    mkTyConApp (tupleTyCon Unboxed 2) [zeroBitRepTy, liftedRepTy, realWorldStatePrimTy, payload]
+
+-- | The concrete worker representation of an IO action.
+stateWorkerType :: Ty.Type -> Ty.Type
+stateWorkerType payload = Ty.mkVisFunTyManyU realWorldStatePrimTy (stateTuple payload)
+
+-- | Identify the ordinary local term binders of the checked worker.
+localValue :: Var.Var -> Bool
+localValue v =
+    Var.isLocalId v
+        && Var.isNonCoVarId v
+        && not (isJoinId v)
+        && Var.varTermMode v == Var.ProgrammaticMode
 
 -- | Return the result of an ordinary programmatic arrow with the stated domain.
 arrowResult :: Ty.Type -> Ty.Type -> Maybe Ty.Type

@@ -36,6 +36,7 @@ main = do
         ("--native-solo-core" : rest) -> RawNativeSolo.run rest
         ("--native-state-return" : rest) -> RawStateReturn.run rest
         ("--native-echo-worker" : rest) -> RawStateReturn.runEcho rest
+        ("--native-concrete-echo" : rest) -> RawStateReturn.runConcreteEcho rest
         "--normalized-index" : rest -> withArgs ("--normalized-index" : rest) RawFamily.main
         ["--data-fix", artifact] -> RawDataFix.run artifact
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->

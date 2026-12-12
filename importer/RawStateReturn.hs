@@ -4,25 +4,30 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Replay the state-return judgment on typed native Core and scope controls.
-module RawStateReturn (run, runEcho) where
+module RawStateReturn (run, runEcho, runConcreteEcho) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import DHCore.Dep.Prim.SequentialIO
 import DHCore.Dep.Prim.StateReturn
 import DHCore.Dep.Syntax (Expr (ESolo, EVar))
 import DHCore.Dep.Typing (Value (VSolo))
+import DHCore.DepImport (ExtEnv (..))
+import DHCore.DepImport.ConcreteEcho
 import DHCore.DepImport.EchoWorker (nativeEchoWorker)
 import DHCore.DepImport.StateReturn (nativeStateReturn)
 import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore)
 import Data.Kind (Type)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import qualified GHC.Core as Core
+import qualified GHC.Core.TyCo.Rep as Ty
 import GHC.List (List)
 import GHC.Tuple (Unit)
 import GHC.Types.Id (Id)
-import GHC.Types.Name (getOccString)
+import GHC.Types.Name (getOccString, nameStableString)
+import GHC.Utils.Outputable (ppr, showSDocUnsafe)
 import System.FilePath (takeDirectory)
 
 -- | Check the actual return and reject different native token and result forms.
@@ -94,6 +99,59 @@ runEcho [libdir, opt, out, actual, controls] = do
         Right _ -> fail "echo decoder accepted a worker without a read"
     putStrLn "PASS native echo threads the read state and character into the write"
 runEcho _ = fail "expected LIBDIR OPT OUTPUT SEQUENTIAL_IO CONTROL_SOURCE"
+
+-- | Check both standard IO contracts against the actual loaded native providers.
+runConcreteEcho :: List String -> IO Unit
+runConcreteEcho [libdir, opt, out, actual, controls] = do
+    real <- compileToDependentCore [] libdir out (read opt) actual
+    when (opt == "0") (auditWrappedWorker real)
+    examples <- compileToDependentCore [takeDirectory actual] libdir out (read opt) controls
+    checked <- either fail pure (readWorker (decode real (ccExtEnv real)) real "echo")
+    checkConcreteTrace checked
+    same <- either fail pure (readWorker (decode examples (ccExtEnv examples)) examples "sameEcho")
+    checkConcreteTrace same
+    let external = ccExtEnv real
+        withoutReader = external{extIds = Map.delete (readIssuer checked) (extIds external)}
+    rejectConcrete "missing standard read issuer" (readWorker (decode real withoutReader) real "echo")
+    let reversed binding (Core.Cast e co) = decode real external binding (Core.Cast e (Ty.SymCo co))
+        reversed _ _ = Left "expected a native IO wrapper"
+    rejectConcrete "reverse IO axiom" (readWorker reversed real "echo")
+    rejectConcrete "different output handle" (readWorker (decode examples (ccExtEnv examples)) examples "echoToStderr")
+    rejectConcrete "extra read" (readWorker (decode examples (ccExtEnv examples)) examples "echoReadsTwice")
+    putStrLn ("READ CONTRACT " ++ nameStableString (readIssuer checked) ++ " " ++ showSDocUnsafe (ppr (readPrefix checked)))
+    putStrLn ("WRITE CONTRACT " ++ nameStableString (writeIssuer checked) ++ " " ++ showSDocUnsafe (ppr (writePrefix checked)))
+    putStrLn "PASS native standard echo and explicit read/write assumptions"
+  where
+    decode compiled external
+        | opt == "0" || opt == "2" = nativeWrappedEcho external (Core.flattenBinds (ccBinds compiled))
+        | otherwise = \_ _ -> Left "concrete echo requires a verified native optimization profile"
+runConcreteEcho _ = fail "expected LIBDIR OPT OUTPUT SEQUENTIAL_IO CONTROL_SOURCE"
+
+-- | Record the actual O0 API wrapper and its worker.
+auditWrappedWorker :: CompiledCore -> IO Unit
+auditWrappedWorker compiled = case readWorker (\_ rhs -> Right rhs) compiled "echo" of
+    Right rhs@(Core.Cast (Core.Var worker) _) -> do
+        putStrLn ("CORE API O0 echo " ++ showSDocUnsafe (ppr rhs))
+        case lookup worker (Core.flattenBinds (ccBinds compiled)) of
+            Just body -> putStrLn ("CORE API O0 worker " ++ showSDocUnsafe (ppr body))
+            Nothing -> putStrLn "CORE API O0 worker binding missing"
+    Right rhs -> putStrLn ("CORE API O0 echo " ++ showSDocUnsafe (ppr rhs))
+    Left err -> putStrLn ("CORE audit: " ++ err)
+
+-- | Check the field at its own retained index.
+checkConcreteTrace :: ConcreteEcho -> IO Unit
+checkConcreteTrace (ConcreteEcho body _ _ _ _) = case checkEchoBody body of
+    Just proof -> checkEchoExecution proof
+    Nothing -> fail "the native echo does not thread the read character and token"
+
+-- | Check that a different native action or issuer cannot use these contracts.
+rejectConcrete :: String -> Either String ConcreteEcho -> IO Unit
+rejectConcrete label outcome = case outcome of
+    Left err
+        | not ("expected one Core binding" `isInfixOf` err) ->
+            putStrLn ("REJECT " ++ label ++ " " ++ err)
+        | otherwise -> fail (label ++ ": " ++ err)
+    Right _ -> fail ("concrete echo checker accepted " ++ label)
 
 -- | A sample read contract for complete and failed requests.
 type ExampleRead :: Nat -> ReadReply -> Type
