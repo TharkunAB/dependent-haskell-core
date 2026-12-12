@@ -3478,7 +3478,7 @@ The mask key keeps the original parameter positions and both nominal
 declaration identities. It never gives a kind to an unreduced index.
 -}
 
--- | Recognize the closed tag and carrier of a one-field algebraic record.
+-- | Recognize the closed tag and carrier of a single-constructor record.
 fixedRecordColumns :: TyCon -> R.Type -> R.Type -> Bool
 fixedRecordColumns tc tag carrier
     | isJust (Fam.monomorphicDatatype tag)
@@ -3493,9 +3493,8 @@ fixedRecordColumns tc tag carrier
     , [dc] <- tyConDataCons tc
     , isVanillaDataCon dc
     , not (retainedTele dc)
-    , [tagBinder, carrierBinder, _] <- dataConUnivTyVars dc
-    , [field] <- dataConOrigArgTys dc =
-        mentionsFamily tagBinder carrierBinder (R.scaledThing field)
+    , [tagBinder, carrierBinder, _] <- dataConUnivTyVars dc =
+        any (mentionsFamily tagBinder carrierBinder . R.scaledThing) (dataConOrigArgTys dc)
     | otherwise = False
   where
     relationKind a k = case coreFullView k of
