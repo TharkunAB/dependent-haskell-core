@@ -12,7 +12,7 @@ import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), check
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
-import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), freshShiftedTy, letIndexDec)
+import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), TypeUnusedE (TUVar), freshShiftedTy, letIndexDec)
 import DHCore.Dep.Linear
 import DHCore.Dep.Linear.Bridge (
     CheckedClosedLinear (..),
@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -850,6 +850,71 @@ testOpenNeedLiftInnerMany =
                                     && originalZ == UMult MOne
                                     && target == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
                     _ -> False
+
+-- | Float two distinct grade variables with one charged use of the open argument.
+testOpenNeedLiftSymbolic :: Bool
+testOpenNeedLiftSymbolic =
+    case checkTypedUsage
+        []
+        [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+        ( ELet
+            (TVar (Succ (Succ Zero)))
+            TMatchability
+            (ELet (TVar (Succ Zero)) TMatchability (EVar Zero) (EVar Zero))
+            (EVar Zero)
+        )
+        typing of
+        Just (CheckedTypedUsage _ usage) ->
+            case preserveNeedLift
+                []
+                [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+                (TVar (Succ (Succ Zero)))
+                (TVar (Succ Zero))
+                TMatchability
+                TMatchability
+                (EVar Zero)
+                (EVar Zero)
+                (EVar Zero)
+                typing
+                usage of
+                Just
+                    ( LiveNeedStep
+                            ( TyLet
+                                    (KMultMul (KVarT (EThere (EThere EHere))) (KVarT (EThere EHere)))
+                                    _
+                                    _
+                                    (TyLet (KVarT (EThere (EThere (EThere EHere)))) _ _ _ _ _)
+                                    _
+                                    (LetIndexFresh _)
+                                )
+                            (TUOLet (Is (MMul (MVar Zero) (MVar (Succ Zero)))) (MOMul MOVar MOVar) _ (TUOLet (Is (MVar Zero)) MOVar _ _ _ _) _ _)
+                            (SCCons (UMult (MMul (MVar Zero) (MVar (Succ Zero)))) (UMult (MMul (MVar Zero) (MVar (Succ Zero)))) _ (SCCons UZero UZero _ (SCCons UZero UZero _ SCNil)))
+                            step
+                        ) ->
+                        case needStepTarget (RLet (RLet (RVar Zero) (RVar Zero)) (RVar Zero)) step of
+                            Is (RLet (RVar Zero) (RLet (RVar Zero) (RVar Zero))) -> True
+                _ -> False
+        Nothing -> False
+  where
+    typing ::
+        HasType
+            []
+            [ETerm TMatchability, EType (KTy TMultiplicity), EType (KTy TMultiplicity)]
+            ( ELet
+                (TVar (Succ (Succ Zero)))
+                TMatchability
+                (ELet (TVar (Succ Zero)) TMatchability (EVar Zero) (EVar Zero))
+                (EVar Zero)
+            )
+            TMatchability
+    typing =
+        TyLet
+            (KVarT (EThere (EThere EHere)))
+            KMatchability
+            (TyLet (KVarT (EThere EHere)) KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (LetIndexFresh TUVar))
+            (TyVar EHere)
+            (FreshTyFlag Zero TMatchability Refl)
+            (LetIndexFresh TUVar)
 
 -- | The extra result arrow keeps the open head k under the final lambda.
 threeOneArrows :: Ty
@@ -1702,6 +1767,7 @@ linearTests =
     , ("linear preservation: a nested ready spine charges the previous binder at depth one", testNestedNeedScope)
     , ("linear preservation: nested demanded RHSs keep the free slot and its scaled charge", testNestedNeedRhsScope)
     , ("linear preservation: an inner Many let floats at Many under either literal grade", testOpenNeedLiftInnerMany)
+    , ("linear preservation: symbolic lets retain the ordered grade product and charge", testOpenNeedLiftSymbolic)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

@@ -1357,11 +1357,12 @@ outside the supported subset. See the [coverage counts](README.md).
 
        The forcing proof requires a typed step on the right-hand side
        within its usage budget. For `let_p f = (let_q x = e in v) in b`,
-       the lifting proof recognizes literal One or Many for both grades
-       and ordinary lambda usage for `v` and `b`. On success, the proof
-       moves `x` out with grade `p · q`, shifts `b` below `f` and
-       bounds the new usage by the old one. Symbolic let lifting,
-       general case contexts and full typed preservation remain open.
+       the lifting proof uses the reflected grades and ordinary lambda
+       usage for `v` and `b`. It moves `x` out with the ordered grade
+       product `p · q`, simplifies literal One and Many, and preserves
+       the lexical levels of the shifted grade. It shifts `b` below `f`
+       and bounds the new usage by the old one. General case contexts
+       and full typed preservation remain open.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of

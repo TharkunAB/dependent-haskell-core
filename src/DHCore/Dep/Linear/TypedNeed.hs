@@ -28,6 +28,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedHeadDeref,
     preserveNeedLetBody,
     preserveNeedLiftApp,
+    preserveNeedLift,
     preserveNeedLiftInnerMany,
     preserveNeedLiftInnerOne,
     preserveNeedSpineDeref,
@@ -103,7 +104,7 @@ import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), Sig)
 import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere, EThere), lenCtx (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), LookupEntry (EHere, EThere), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -884,40 +885,94 @@ preserveNeedSpineForce
                             (subCtxAdd (subCtxRefl db) (subCtxScaleBF p p (typedUsageBF targetUse) SMRefl sub))
                             (NForce (Is q) ready step)
 
--- | Closed multiplication for the two annotations admitted by let lifting.
+{- Note [Grades of floated lets]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The floated binder uses the product of the original grades. MultOfTy
+represents a multiplication node with MMul. Simplify a literal One or
+Many before building the product witness, as mMul does. Both right
+literal tests come first so the two literal-inner entry points keep
+their result types when the outer grade is abstract.
+
+Inserting a binder at zero shifts each free grade variable and increases
+the context length by one. Its level and the usage budget stay fixed.
+The old inner index proof supplies freshness for the floated body. A
+syntactically Many result uses LetIndexMany.
+-}
+
+-- | Compute the syntax that corresponds to the ordered usage product.
 floatedLetGrade :: Ty -> Ty -> Ty
 floatedLetGrade p TMultOne = p
 floatedLetGrade _ TMultMany = TMultMany
+floatedLetGrade TMultOne q = q
+floatedLetGrade TMultMany _ = TMultMany
 floatedLetGrade p q = TMultMul p q
+
+-- | Weaken a grade past a fresh entry at zero and preserve every level.
+weakenLetGrade :: MultOfTy n mp p -> MultOfTy (Succ n) (shiftTy Zero mp) p
+weakenLetGrade MOOne = MOOne
+weakenLetGrade MOMany = MOMany
+weakenLetGrade MOVar = MOVar
+weakenLetGrade (MOMul p q) = MOMul (weakenLetGrade p) (weakenLetGrade q)
+
+-- | Derive the kinding and reflection witnesses for the simplified product.
+liftLetProduct ::
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mq (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) mp p ->
+    MultOfTy (lenCtx g) mq q ->
+    Tuple3
+        (HasKind sig g (floatedLetGrade mp mq) (KTy TMultiplicity))
+        (MultOfTy (lenCtx g) (floatedLetGrade mp mq) (mMul p q))
+        (uScale p (UMult q) :~: UMult (mMul p q))
+liftLetProduct _ _ MOOne MOOne = (KMultOne, MOOne, Refl)
+liftLetProduct _ _ MOOne MOMany = (KMultMany, MOMany, Refl)
+liftLetProduct _ kq MOOne q@MOVar = (kq, q, Refl)
+liftLetProduct _ kq MOOne q@MOMul{} = (kq, q, Refl)
+liftLetProduct _ _ MOMany MOOne = (KMultMany, MOMany, Refl)
+liftLetProduct _ _ MOMany MOMany = (KMultMany, MOMany, Refl)
+liftLetProduct _ _ MOMany MOVar = (KMultMany, MOMany, Refl)
+liftLetProduct _ _ MOMany MOMul{} = (KMultMany, MOMany, Refl)
+liftLetProduct kp _ p@MOVar MOOne = (kp, p, Refl)
+liftLetProduct _ _ MOVar MOMany = (KMultMany, MOMany, Refl)
+liftLetProduct kp kq p@MOVar q@MOVar = (KMultMul kp kq, MOMul p q, Refl)
+liftLetProduct kp kq p@MOVar q@MOMul{} = (KMultMul kp kq, MOMul p q, Refl)
+liftLetProduct kp _ p@MOMul{} MOOne = (kp, p, Refl)
+liftLetProduct _ _ MOMul{} MOMany = (KMultMany, MOMany, Refl)
+liftLetProduct kp kq p@MOMul{} q@MOVar = (KMultMul kp kq, MOMul p q, Refl)
+liftLetProduct kp kq p@MOMul{} q@MOMul{} = (KMultMul kp kq, MOMul p q, Refl)
+
+-- | Transport the inner index witness to the floated binder.
+liftLetIndex ::
+    forall mq rhs n m.
+    foreach (mp :: Ty) (dom :: Ty) (body :: Expr) ->
+    LetIndexOk mq rhs ->
+    MultOfTy n (floatedLetGrade mp mq) m ->
+    LetIndexOk (floatedLetGrade mp mq) (ELet (shiftTy Zero mp) (shiftTy Zero dom) rhs (shiftE (Succ Zero) body))
+liftLetIndex _ _ _ LetIndexMany _ = LetIndexMany
+liftLetIndex _ _ _ _ MOMany = LetIndexMany
+liftLetIndex mp dom body (LetIndexFresh rhsIndex) _ =
+    LetIndexFresh
+        (TULet (freshShiftedTy Zero mp) (freshShiftedTy Zero dom) rhsIndex (freshToTypeUnusedE (freshShiftedE (Succ Zero) body)))
 
 -- | Establish the new grades and the index premise at the floated binder.
 liftLetGrades ::
-    forall sig g mp mq p q rhs.
-    foreach (dom :: Ty) (body :: Expr) ->
+    forall sig g mq p q rhs.
+    foreach (mp :: Ty) (dom :: Ty) (body :: Expr) ->
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g mq (KTy TMultiplicity) ->
     MultOfTy (lenCtx g) mp p ->
     MultOfTy (lenCtx g) mq q ->
     LetIndexOk mq rhs ->
-    Maybe
-        ( Tuple5
-            (HasKind sig g (floatedLetGrade mp mq) (KTy TMultiplicity))
-            (MultOfTy (lenCtx g) (floatedLetGrade mp mq) (mMul p q))
-            (MultOfTy (Succ (lenCtx g)) (shiftTy Zero mp) p)
-            (LetIndexOk (floatedLetGrade mp mq) (ELet (shiftTy Zero mp) (shiftTy Zero dom) rhs (shiftE (Succ Zero) body)))
-            (uScale p (UMult q) :~: UMult (mMul p q))
-        )
-liftLetGrades dom body MOOne MOOne (LetIndexFresh rhsIndex) =
-    Just
-        ( KMultOne
-        , MOOne
-        , MOOne
-        , LetIndexFresh
-            (TULet (freshShiftedTy Zero TMultOne) (freshShiftedTy Zero dom) rhsIndex (freshToTypeUnusedE (freshShiftedE (Succ Zero) body)))
-        , Refl
-        )
-liftLetGrades _ _ MOOne MOMany _ = Just (KMultMany, MOMany, MOOne, LetIndexMany, Refl)
-liftLetGrades _ _ MOMany MOOne _ = Just (KMultMany, MOMany, MOMany, LetIndexMany, Refl)
-liftLetGrades _ _ MOMany MOMany _ = Just (KMultMany, MOMany, MOMany, LetIndexMany, Refl)
-liftLetGrades _ _ _ _ _ = Nothing
+    Tuple5
+        (HasKind sig g (floatedLetGrade mp mq) (KTy TMultiplicity))
+        (MultOfTy (lenCtx g) (floatedLetGrade mp mq) (mMul p q))
+        (MultOfTy (Succ (lenCtx g)) (shiftTy Zero mp) p)
+        (LetIndexOk (floatedLetGrade mp mq) (ELet (shiftTy Zero mp) (shiftTy Zero dom) rhs (shiftE (Succ Zero) body)))
+        (uScale p (UMult q) :~: UMult (mMul p q))
+liftLetGrades mp dom body kmp kmq p q index =
+    case liftLetProduct kmp kmq p q of
+        (kind, grade, productUsage) ->
+            (kind, grade, weakenLetGrade p, liftLetIndex mp dom body index grade, productUsage)
 
 -- | Moving the inner RHS redistributes its original scaled charge.
 liftLetBudget ::
@@ -942,7 +997,7 @@ liftLetBudget p q lenB lenV lenX bfV bfX =
                             (subCtxRefl db)
                             (subCtxTrans (subCtxAdd (subCtxRefl (scaleCtx p dv)) (subCtxScaleUMulAssocBF p q bfX)) dist)
 
--- | Float an inner One let. Its binder inherits the outer literal grade.
+-- | Float an inner One let. Its binder inherits the outer grade.
 preserveNeedLiftInnerOne ::
     forall a delta.
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (argTy :: Ty) (arg :: Expr) (value :: Expr) (body :: Expr) ->
@@ -958,9 +1013,9 @@ preserveNeedLiftInnerOne ::
             delta
         )
 preserveNeedLiftInnerOne sig g mp dom argTy arg value body =
-    preserveNeedLiftClosed sig g mp TMultOne dom argTy arg value body
+    preserveNeedLift sig g mp TMultOne dom argTy arg value body
 
--- | Float an inner Many let. Its binder stays Many for either outer grade.
+-- | Float an inner Many let. Its binder stays Many.
 preserveNeedLiftInnerMany ::
     forall a delta.
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (argTy :: Ty) (arg :: Expr) (value :: Expr) (body :: Expr) ->
@@ -976,12 +1031,12 @@ preserveNeedLiftInnerMany ::
             delta
         )
 preserveNeedLiftInnerMany sig g mp dom argTy arg value body =
-    preserveNeedLiftClosed sig g mp TMultMany dom argTy arg value body
+    preserveNeedLift sig g mp TMultMany dom argTy arg value body
 
-{- | Float a live nested let after checking both literal grades and ordinary
-usage for both bodies. Weakening inserts a zero usage at depth one.
+{- | Float a live nested let with reflected grades and ordinary usage for
+both bodies. Weakening inserts a zero usage at depth one.
 -}
-preserveNeedLiftClosed ::
+preserveNeedLift ::
     forall a delta.
     foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (mq :: Ty) (dom :: Ty) (argTy :: Ty) (arg :: Expr) (value :: Expr) (body :: Expr) ->
     HasType sig g (ELet mp dom (ELet mq argTy arg value) body) a ->
@@ -995,7 +1050,7 @@ preserveNeedLiftClosed ::
             a
             delta
         )
-preserveNeedLiftClosed
+preserveNeedLift
     sig
     g
     mp
@@ -1005,10 +1060,10 @@ preserveNeedLiftClosed
     _
     value
     body
-    (TyLet kmp kdom (TyLet _ karg typedArg typedValue innerFresh innerIndex) typedBody outerFresh outerIndex)
+    (TyLet kmp kdom (TyLet kmq karg typedArg typedValue innerFresh innerIndex) typedBody outerFresh outerIndex)
     (TUOLet (Is p) grade (TUOLet (Is q) innerGrade argUse valueUse innerBound _) bodyUse outerBound _) =
-        case (liftLetGrades @sig @g dom body grade innerGrade innerIndex, checkLambdaUsage True bodyUse, checkLambdaUsage True valueUse) of
-            (Just (floatedKind, floatedGrade, shiftedGrade, floatedIndex, productGrade), Just ordinaryBody, Just ordinaryValue) ->
+        case (liftLetGrades @sig @g mp dom body kmp kmq grade innerGrade innerIndex, checkLambdaUsage True bodyUse, checkLambdaUsage True valueUse) of
+            ((floatedKind, floatedGrade, shiftedGrade, floatedIndex, productGrade), Just ordinaryBody, Just ordinaryValue) ->
                 case (typeOfD sig (ETerm argTy : g) value typedValue, typeOfD sig (ETerm dom : g) body typedBody) of
                     (Is innerType, Is resultType) ->
                         case ( lambdaTypeMatches (ETerm dom : g) body ordinaryBody typedBody
