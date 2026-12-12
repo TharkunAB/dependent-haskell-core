@@ -3482,9 +3482,9 @@ retainedSigmaMask sigma a p = do
     guard (Fam.retainedSigmaHead sigma)
     (tc, args) <- splitTyConApp_maybe (coreFullView p)
     guard (Fam.scopedSumHead tc && length (tyConTyVars tc) == length args + 1)
-    case (tyConTyVars tc, args) of
-        ([obj, hom, i, j, x, w], [_, _, _, _, _]) -> do
-            let prefix = [obj, hom, i, j, x]
+    case reverse (tyConTyVars tc) of
+        w : reversedPrefix | length reversedPrefix `elem` [4, 5] -> do
+            let prefix = reverse reversedPrefix
                 subst = TySubst.zipTvSubst prefix args
             either (const Nothing) pure (Fam.checkArgumentKinds prefix args)
             guard (eqType a (TySubst.substTy subst (tyVarKind w)))
@@ -4450,6 +4450,14 @@ actual witness domain after substituting the actual captures. Translate
 both fields under the formal telescope, including when those actuals
 contain a saturated promoted constructor.
 
+The nested isomorphism shape has one outer witness at @hom a b@ and one
+inner witness at @hom b a@. The inner family keeps exactly the outer
+captures and its witness. Its branch applies the leaf to those variables
+in the leaf declaration's order. Check the root and child equations
+before translating either field. The newtype uses the ordinary checked
+representation axiom on the outer Sigma. Each Sigma retains its own
+constructor and declaration key.
+
 A retained match can change the captured term in the result. Translate
 nominal congruence with the original branch equality in its given
 orientation. Every preceding capture must have reflexive nominal
@@ -4494,23 +4502,35 @@ trRetainedSigma sigma mask domain family captures = do
 retainedSigmaTelescope :: TyCon -> [R.Type] -> R.Type -> M ([Var], R.Type)
 retainedSigmaTelescope family captures domain = do
     (_, binders, _, _) <- checkedSumEquation family
-    (params, witness) <- case binders of
-        [w] -> pure ([], w)
-        [a, w] -> pure ([a], w)
-        [obj, hom, a, b, x, w] -> pure ([obj, hom, a, b, x], w)
-        _ -> failM "retained Sigma codomain has an unsupported capture telescope"
+    (params, witness) <- case reverse binders of
+        w : reversedPrefix -> pure (reverse reversedPrefix, w)
+        [] -> failM "retained Sigma codomain has no witness"
     either failM pure (Fam.checkArgumentKinds params captures)
     let abstractDomain = tyVarKind witness
     unless (eqType domain (TySubst.substTy (TySubst.zipTvSubst params captures) abstractDomain)) $
         failM "retained Sigma witness domain differs from its codomain"
     pure (params, abstractDomain)
 
--- | Restrict the branch to a direct algebraic payload indexed by its witness.
+-- | Check a direct witness payload or the authenticated inner Sigma.
 checkedSumEquation :: TyCon -> M (Name, [Var], TyCon, R.Type)
 checkedSumEquation family = do
     families <- M (\st -> Right (stFamily st, st))
     (ax, binders, rhs) <- maybe (failM "scoped sum codomain has no live single equation") pure (Fam.scopedSumBranch families family)
     case splitTyConApp_maybe (coreFullView rhs) of
+        Just (payload, [domain, codomain])
+            | [obj, b, a, hom, to] <- binders
+            , categoryScope obj a b
+            , homApp hom a b (tyVarKind to)
+            , homApp hom b a domain
+            , Just (inner, captures) <- retainedSigmaMask payload domain codomain
+            , eqTypes captures (map R.TyVarTy binders)
+            , Fam.scopedSumOwner inner == Just (tyConName family) -> do
+                _ <- either failM pure (Fam.retainedSigmaCon families payload)
+                (_, innerBinders, innerRhs) <-
+                    maybe (failM "retained Sigma child does not belong to this root") pure (Fam.scopedSumBranch families inner)
+                case splitTyConApp_maybe (coreFullView innerRhs) of
+                    Just (_, innerArgs) | inversePayload innerBinders innerArgs -> pure (ax, binders, payload, rhs)
+                    _ -> failM "retained Sigma child does not preserve the inverse witness indices"
         Just (payload, args)
             | eligibleArgs binders args
             , isAlgTyCon payload && not (isNewTyCon payload || isClassTyCon payload || isCoinductiveTyCon payload || isTypeDataTyCon payload)
@@ -4526,16 +4546,26 @@ checkedSumEquation family = do
     eligibleArgs [x, w] [carrier, R.TyVarTy original, other] =
         isJust (Fam.monomorphicDatatype carrier) && matchingField x w carrier original other
     eligibleArgs [obj, hom, a, b, x, w] [carrier, R.TyVarTy original, other]
-        | tcIsLiftedTypeKind (tyVarKind obj)
-        , eqType (tyVarKind a) (R.TyVarTy obj)
-        , eqType (tyVarKind b) (R.TyVarTy obj)
-        , let (headTy, indices) = splitAppTys (coreFullView (tyVarKind w))
-        , eqType headTy (R.TyVarTy hom)
-        , eqTypes indices (map R.TyVarTy [b, a])
+        | Fam.scopedSumOwner family == Just (tyConName family)
+        , categoryScope obj a b
+        , homApp hom b a (tyVarKind w)
         , Just (_, prefix) <- splitTyConApp_maybe (coreFullView carrier)
         , eqTypes prefix (map R.TyVarTy [obj, hom, a, b]) =
             matchingField x w carrier original other
-    eligibleArgs _ _ = False
+    eligibleArgs binders args = Fam.scopedSumOwner family /= Just (tyConName family) && inversePayload binders args
+    categoryScope obj a b =
+        tcIsLiftedTypeKind (tyVarKind obj)
+            && eqType (tyVarKind a) (R.TyVarTy obj)
+            && eqType (tyVarKind b) (R.TyVarTy obj)
+    homApp hom a b t =
+        let (h, ix) = splitAppTys (coreFullView t)
+         in eqType h (R.TyVarTy hom) && eqTypes ix (map R.TyVarTy [a, b])
+    inversePayload [obj, b, a, hom, to, from] args =
+        categoryScope obj a b
+            && homApp hom a b (tyVarKind to)
+            && homApp hom b a (tyVarKind from)
+            && eqTypes args (map R.TyVarTy [obj, hom, a, b, to, from])
+    inversePayload _ _ = False
     matchingField x w carrier original other =
         x == original
             && carrier `eqType` tyVarKind x
@@ -4550,6 +4580,8 @@ trScopedSum env family args = withSeen (tyConName family) $ do
     either failM pure (Fam.checkArgumentKinds binders args)
     let actual = TySubst.substTy (TySubst.zipTvSubst binders args) rhs
     case splitTyConApp_maybe (coreFullView actual) of
+        -- trTy checks the nested declaration using trRetainedSigma.
+        Just (_, [a, p]) | Just _ <- retainedSigmaMask tc a p -> pure ()
         Just (_, payloadArgs) -> do
             let mask = maskOf tc payloadArgs
             (d, slots) <- tyConInfoMasked tc mask
@@ -6431,6 +6463,7 @@ trCo' env co = case co of
     R.TyConAppCo R.Nominal sigma [domainCo, R.TyConAppCo R.Nominal family captureCos]
         | Fam.retainedSigmaHead sigma
         , Fam.scopedSumHead family
+        , Fam.scopedSumOwner family == Just (tyConName family)
         , isStrictReflNomCo domainCo
         , captureCo : reversedPrefix <- reverse captureCos
         , length reversedPrefix `elem` [0, 4]

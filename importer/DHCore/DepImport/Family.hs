@@ -26,6 +26,7 @@ module DHCore.DepImport.Family (
     retainedSigmaHead,
     retainedSigmaCon,
     scopedSumHead,
+    scopedSumOwner,
     scopedSumBranch,
 ) where
 
@@ -578,17 +579,29 @@ retainedSigmaCon (FamilyEnv types _ _ sigmaModule) claimed = do
 
 -- | Recognize the scoped sum arities handled by the importer.
 scopedSumHead :: TyCon -> Bool
-scopedSumHead tc = case famTyConFlav_maybe tc of
-    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) ->
-        owner == tyConName tc && tyConArity tc `elem` [1, 2, 6]
+scopedSumHead tc = case scopedSumOwner tc of
+    Just owner ->
+        if owner == tyConName tc
+            then tyConArity tc `elem` [1, 2, 5, 6]
+            else tyConArity tc == 6
     _ -> False
 
--- | Read the exact single nominal equation from the live declaration.
+-- | Find the root named by a compiler-generated scoped sum.
+scopedSumOwner :: TyCon -> Maybe Name
+scopedSumOwner tc = case famTyConFlav_maybe tc of
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) -> Just owner
+    _ -> Nothing
+
+{- | Read the exact single nominal equation from the live declaration.
+For a nested sum, require the root equation to reference this child at
+its ordered variables. See Note [Retained Sigma specialization] in
+"DHCore.DepImport".
+-}
 scopedSumBranch :: FamilyEnv -> TyCon -> Maybe (Name, [TyVar], Type)
-scopedSumBranch (FamilyEnv types _ _ _) claimed = do
+scopedSumBranch env@(FamilyEnv types _ _ _) claimed = do
     tc <- Map.lookup (tyConName claimed) types
     guard (scopedSumHead tc && isLiftedTypeKind (tyConResKind tc))
-    Just (ClosedTypeFamilyTyCon (CTF_Scoped _ True ax)) <- pure (famTyConFlav_maybe tc)
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True ax)) <- pure (famTyConFlav_maybe tc)
     [b] <- pure (fromBranches (coAxiomBranches ax))
     let binders = coAxBranchTyVars b
         params = tyConTyVars tc
@@ -605,10 +618,21 @@ scopedSumBranch (FamilyEnv types _ _ _) claimed = do
             && kindsAgree params binders
             && isEmptyVarSet (tyCoVarsOfType rhs `minusVarSet` mkVarSet binders)
         )
+    unless (owner == tyConName tc) $ do
+        root <- Map.lookup owner types
+        guard (scopedSumOwner root == Just owner && tyConArity root == 5 && nameModule_maybe owner == nameModule_maybe (tyConName tc))
+        (_, parentBinders, parentRhs) <- scopedSumBranch env root
+        (sigma, [domain, codomain]) <- splitTyConApp_maybe (coreFullView parentRhs)
+        _ <- either (const Nothing) Just (retainedSigmaCon env sigma)
+        (child, args) <- splitTyConApp_maybe (coreFullView codomain)
+        (prefix, [from]) <- pure (splitAt 5 binders)
+        guard (child == tc && eqTypes args (map mkTyVarTy parentBinders))
+        either (const Nothing) pure (checkArgumentKinds prefix args)
+        guard (eqType domain (Subst.substTy (Subst.zipTvSubst prefix args) (tyVarKind from)))
     pure (coAxiomName ax, binders, rhs)
   where
     kindsAgree ps vs
-        | length vs == 6 = case checkArgumentKinds ps (map mkTyVarTy vs) of
+        | length vs `elem` [5, 6] = case checkArgumentKinds ps (map mkTyVarTy vs) of
             Right () -> kindsInScope [] vs
             Left _ -> False
         | otherwise =
