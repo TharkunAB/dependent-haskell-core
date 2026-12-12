@@ -34,7 +34,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -43,7 +43,7 @@ import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
     BotFree (..),
-    Mult (MMany, MOne),
+    Mult (MMany, MMul, MOne, MVar),
     SubMult (SMRefl),
     SubUsage (SUMult),
     Usage (UBot, UMult, UZero),
@@ -54,10 +54,11 @@ import DHCore.Dep.Linear.Mult (
     subUsageTrans,
     uAdd (..),
     uAddAssoc,
+    uAddComm,
     uAddZeroL,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, usageAtAddCtx)
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -85,6 +86,7 @@ import DHCore.Dep.Linear.Usage (
     subCtxScaleUMulAssocBF,
     subCtxTrans,
     usageAt (..),
+    usageAtBF,
     zeroCtx (..),
  )
 import DHCore.Dep.Logical.WkInst (shiftTyLower)
@@ -338,14 +340,19 @@ data NeedBodyUse sig g e a d where
         LetTermVarOk p body ->
         NeedBodyUse sig g (ELet mp dom rhs body) (lowerTy r) (addCtx db (scaleCtx p dr))
 
-{- | A selected variable under function applications and ordinary let bodies.
-The tracked slot increases when a let binds a new local variable.
+{- | A selected variable under function applications and ordinary lets.
+A let body increases the tracked slot. A let RHS keeps the tracked slot
+and requires a separate demand on the local cell in the let body.
 -}
 type LetBodySpine :: Nat -> Expr -> NeedCtx -> Type
 data LetBodySpine x e q where
     LetSpineVar :: LetBodySpine x (EVar x) NCHole
     LetSpineApp :: LetBodySpine x f q -> LetBodySpine x (EApp f arg) (NCApp q (eraseTerm arg))
     LetSpineLet :: LetBodySpine (Succ x) body q -> LetBodySpine x (ELet mp dom rhs body) (NCLet (eraseTerm rhs) q)
+    LetSpineRhs ::
+        LetBodySpine x rhs qr ->
+        LetBodySpine Zero body qb ->
+        LetBodySpine x (ELet mp dom rhs body) (NCLetRhs qr qb)
 
 -- | The erased hole selects the original slot, shifted by the context depth.
 letBodySpineErases ::
@@ -357,6 +364,9 @@ letBodySpineErases x (EApp f _) (NCApp q _) (LetSpineApp inner) = case letBodySp
 letBodySpineErases x (ELet _ _ _ body) (NCLet _ q) (LetSpineLet inner) =
     case plusSuccR x (ctxDepth q) of
         Refl -> case letBodySpineErases (Succ x) body q inner of Refl -> Refl
+letBodySpineErases x (ELet _ _ rhs body) (NCLetRhs qr qb) (LetSpineRhs rhsSpine bodySpine) =
+    case letBodySpineErases x rhs qr rhsSpine of
+        Refl -> case letBodySpineErases Zero body qb bodySpine of Refl -> Refl
 
 -- | A checked variable charges its own lexical slot once.
 lookupUsageOne ::
@@ -389,7 +399,35 @@ spineUnscaledUsage x p fn arg zero =
             case usageAtAddCtx x (sameLenTrans (sameLenSym fn) (scaleCtxLen p arg)) of
                 Refl -> addUsageLeftZero (usageAt x lhs) (usageAt x rhs) zero
 
--- | Invert actual usage along a demanded function or let body.
+-- | Scaling preserves nonzero use in a bot-free row.
+scaleUsageZero :: foreach (p :: Mult) -> BotFree u -> uScale p u :~: UZero -> u :~: UZero
+scaleUsageZero _ BFZero _ = Refl
+scaleUsageZero MOne (BFMult _) zero = case zero of {}
+scaleUsageZero MMany (BFMult _) zero = case zero of {}
+scaleUsageZero (MVar _) (BFMult _) zero = case zero of {}
+scaleUsageZero (MMul _ _) (BFMult _) zero = case zero of {}
+
+-- | Invert the scaled RHS part of a live let at the original lexical slot.
+letRhsUsageZero ::
+    foreach (x :: Nat) (p :: Mult) ->
+    SameLen g db ->
+    TypedUsageOk sig g rhs a dr ->
+    usageAt x (addCtx db (scaleCtx p dr)) :~: UZero ->
+    usageAt x dr :~: UZero
+letRhsUsageZero x p lenB rhs zero =
+    let lenR = typedUsageLen rhs
+     in case (sameLenR lenB, sameLenR lenR) of
+            (Is db, Is dr) ->
+                case usageAtAddCtx x (sameLenTrans (sameLenSym lenB) (scaleCtxLen p lenR)) of
+                    Refl -> case uAddComm (usageAt x db) (usageAt x (scaleCtx p dr)) of
+                        Refl -> case usageAtScaleCtx x p dr of
+                            Refl ->
+                                scaleUsageZero
+                                    p
+                                    (usageAtBF x (typedUsageBF rhs))
+                                    (addUsageLeftZero (uScale p (usageAt x dr)) (usageAt x db) zero)
+
+-- | Invert actual usage along a demanded function, let body, or live RHS.
 typedLetSpineNotUnused ::
     foreach (x :: Nat) ->
     LetBodySpine x e q ->
@@ -410,6 +448,10 @@ typedLetSpineNotUnused x (LetSpineLet spine) (TUOLet (Is p) _ rhs body _ _) zero
     case typedUsageLen body of
         SameLenCons _ _ tailUsage ->
             typedLetSpineNotUnused (Succ x) spine body (spineUnscaledUsage x p tailUsage (typedUsageLen rhs) zero)
+typedLetSpineNotUnused x (LetSpineRhs spine _) (TUOLet (Is p) _ rhs body _ _) zero =
+    case typedUsageLen body of
+        SameLenCons _ _ tailUsage ->
+            typedLetSpineNotUnused x spine rhs (letRhsUsageZero x p tailUsage rhs zero)
 
 -- | Runtime body evidence keeps usage rows aligned with the lexical scope.
 needBodyUseLen :: NeedBodyUse sig g e a d -> SameLen g d
@@ -432,10 +474,17 @@ needBodySpineNotUnused x (LetSpineLet spine) (NeedBodyLet (Is p) _ rhs body _ _)
     case needBodyUseLen body of
         SameLenCons _ _ tailUsage ->
             needBodySpineNotUnused (Succ x) spine body (spineUnscaledUsage x p tailUsage (typedUsageLen rhs) zero)
+needBodySpineNotUnused _ (LetSpineRhs _ bodySpine) (NeedBodySpent (SpentOneBody _ _ u)) _ =
+    -- The spent RHS has no charge. The body must demand its zero slot.
+    typedLetSpineNotUnused Zero bodySpine u Refl
+needBodySpineNotUnused x (LetSpineRhs spine _) (NeedBodyLet (Is p) _ rhs body _ _) zero =
+    case needBodyUseLen body of
+        SameLenCons _ _ tailUsage ->
+            typedLetSpineNotUnused x spine rhs (letRhsUsageZero x p tailUsage rhs zero)
 
 {- | The body of a spent One cell cannot demand it again through this ready
-spine, even after beta allocates an inner let. Erased contexts with other
-frames or other source forms fall outside the typed spine witness.
+spine, even after beta allocates an inner let. A demanded RHS in this
+witness needs a live cell. Other erased contexts need their own typed witness.
 -}
 spentOneBodyNotDemanded ::
     LetBodySpine Zero body q ->

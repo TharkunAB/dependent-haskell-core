@@ -946,6 +946,32 @@ testNestedNeedScope =
                     Just (CheckedTypedUsage [UMult MOne, UMult MOne] _) -> True
                     _ -> False
 
+-- | The demanded value crosses two RHS frames at the same lexical depth.
+testNestedNeedRhsScope :: Bool
+testNestedNeedRhsScope =
+    case letBodySpineErases
+        Zero
+        (ELet TMultMany TMatchability (EVar Zero) (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)))
+        (NCLetRhs NCHole (NCLetRhs NCHole NCHole))
+        (LetSpineRhs LetSpineVar (LetSpineRhs LetSpineVar LetSpineVar)) of
+        Refl -> case letIndexDec TMultOne (EVar Zero) of
+            Nothing -> False
+            Just index ->
+                case checkTypedUsage
+                    []
+                    [ETerm TMatchability]
+                    (ELet TMultMany TMatchability (EVar Zero) (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)))
+                    ( TyLet
+                        KMultMany
+                        KMatchability
+                        (TyVar EHere)
+                        (TyLet KMultOne KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) index)
+                        (FreshTyFlag Zero TMatchability Refl)
+                        LetIndexMany
+                    ) of
+                    Just (CheckedTypedUsage [UMult MMany] _) -> True
+                    _ -> False
+
 -- | A second reference in the operand violates the live One let's usage.
 testNeedAppDerefOveruse :: Bool
 testNeedAppDerefOveruse =
@@ -1481,6 +1507,7 @@ linearTests =
     , ("linear preservation: a forced One RHS floats with the original budget and shifted argument", testOpenNeedLiftLet)
     , ("linear preservation: force, lift, dereference and beta reach a lambda with live and spent cells", testOpenNeedFullAnswer)
     , ("linear preservation: a nested ready spine charges the previous binder at depth one", testNestedNeedScope)
+    , ("linear preservation: nested demanded RHSs keep the free slot and its scaled charge", testNestedNeedRhsScope)
     , ("linear preservation: an inner Many let floats at Many under either literal grade", testOpenNeedLiftInnerMany)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
