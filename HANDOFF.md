@@ -1,6 +1,12 @@
-# Handoff (2026-12-09)
+# Handoff (2026-12-12)
 
-## Right now
+## Current priorities
+
+Finish the Core extensions in Slice 9 and the substructural
+certificates in Slice 12. Report self-import coverage and totality
+separately. Compare coverage on the same set of modules and profiles.
+
+## Earlier state on 2026-12-09
 
 - **Status (2026-12-09, evening) — paused:** Matti paused the project to save usage. Batch 6 is merged into `main` and pushed. Every team agent is parked with a final handoff note (local). Funext stays the priority when work resumes; PLAN.md, Slice 15, "What funext depends on", gives the order. Slice 13 gives the logical fragment the structure of a category with families and a realizability model over our combinators. Slice 14 goes from our combinators to a realizability topos and holds the local library `dhcore-lib`.
 - **Integration head:** `main` = batch 6 plus this update. CHECKPOINT batch 6 (gated as `0e9dc3e`; the later commits change only PLAN.md and HANDOFF.md), compiler `40e2eb9827`: totality 357 kernel modules, 21,313/21,313 total, 0 unknown, 0 partial, 0 assumed (405 dictionary entries not counted); full gate 1,251/1,251 kernel tests at -O0 and -O2, all phases PASS, 0 FAIL; self-host 2,565 checked, 0 failed, 2,081 mutated rejected. Batch 6 holds: D1 steps 1 to 3 (the recursion rule `LTyFixNat` for recursor-shaped fixed points over `Nat`, with its closed, open and erasure cases; the shape check `natFixParts`); 13b-5 complete (erasure soundness at Level 1, `eraseProofCasesL`); 11c premises for `Co_Coherence`, `Co_Con`, `KCRefl` and `Co_Refl`, and an importer fix that wraps shared-group calculations in `Proxy`; 14c done (slice categories, both adjunctions and the LCCC record at `NatLECat`); the importer for type lambdas with dependent binders; libmove's slice 9 follow-ups; three compiler repros.
@@ -23,7 +29,13 @@
 
 ## In flight (update this section at each integration)
 
-`main` is at the integration head (local, not pushed; `origin/main` is at `c413edf`). Landed before Slices 13 to 15:
+The normalized family controls now check the result kind and the
+registered endpoint separately. The echo check covers the worker under
+explicit callback contracts. The linear checker replays the typed
+Many-let prefix and verifies the group bytes and One links. See
+`PLAN.md` for the scope of the proofs.
+
+### Earlier work before Slices 13 to 15
 
 - **Core & Slices landed on `main`:**
   - **Slice `9b` complete (`2ef0779`, `924bcfa`):** `KCo`, unified `CoAllD`/`RCoAllD`, `CoLam`/`CoCLam`/`CoFix`/`CoLet`/`CoAbsurd`, and `.ohs` v8 (`Surface/*` lossless `.ohs v8 <-> .dhs`).
@@ -329,10 +341,12 @@ effective Safe Haskell mode.
 
 Slice 9e has two acceptance fixtures. `importer/examples/SequentialIO.hs`
 contains real state-token workers and a source-level echo.
-`test/DepIOTrace.hs` proves that every completed echo in a sequential
-character model writes its input. Both functions in that specification
-have totality certificates. A proof relating the native worker to the
-model remains open. `importer/examples/OpaqueDependency.hs` demonstrates
+`DHCore.Dep.Prim.SequentialIO` proves that a completed echo writes its
+input after reading it. The native check for `echoWorker` verifies the
+argument slots and the strict pair match. The proof assumes relations for
+both callbacks. The concrete `getChar >>= putChar` action still needs a
+separate check of its imported dependencies.
+`importer/examples/OpaqueDependency.hs` demonstrates
 a checked caller whose local callee has only an assumed signature.
 The IO and trust boundaries, including the reference semantics, are
 recorded in `PLAN.md`.

@@ -1226,12 +1226,22 @@ self-import before closing 8f.
   results. See Simon Peyton Jones, sections 2.5–2.7 and Figure 3 of
   [*Tackling the Awkward Squad*](https://simon.peytonjones.org/assets/pdfs/tackling-awkward-squad.pdf).
 
-The standalone model in `test/DepIOTrace.hs` stores the most recently
-read character and permits writing that character or a literal. It
-certifies `echoRun` for each input and `echoTrace` for every completed
-run of the two commands. The negative control rejects a write of a
-different character. A native worker-to-model correspondence theorem
-remains open. For importer coverage, retain the origin of each external
+The model in `src/DHCore/Dep/Prim/SequentialIO.hs` stores the most
+recently read character. `echoRun` gives a trace for every input.
+`echoTrace` shows that every completed echo writes its input.
+The native decoder checks the read, the strict match on the unboxed
+pair and the use of both fields in the write. It rejects a write that
+uses the original state or a different character.
+
+For the accepted worker, `completedEchoTrace` proves that a completed
+execution has an input event followed by an output of the same
+character. The callback relations are explicit premises. A stopped
+read has no completed events. A stopped write has one completed input.
+The model makes no claim about physical effects of failed writes.
+The separate source-level action still needs evidence for the
+concrete callbacks and the implementation of IO bind.
+
+For importer coverage, retain the origin of each external
 or skipped dependency. `importer/examples/OpaqueDependency.hs` gives
 a caller whose callee has a translated signature and an opaque unsafe
 body. Record GHC's effective Safe Haskell mode and package trust as
@@ -2092,14 +2102,23 @@ Implemented in two clean layers (`DHCore.Dep.Hilbert.{LFDagSyntax,LFDag,LFReflec
 * **Design note (Core-to-Hilbert export dropped):** Propositional `Cert.hs` stays intact for Hilbert/Condensed Detachment proofs; full Dependent Core proofs use flat DAG LF (`--cert=lf`) rather than MM0/Hilbert export (see `Note [Flat DAG LF vs MM0]` in `DHCore.Dep.Hilbert.LFDagSyntax`).
 * **Strict follow-up extension:** Extending `coreSig` and `LFDagExport` with `CoStep` and full expression-level `shiftE`/`freshFlagE` (for `EFix` inside type-level terms, such as `DepLinkUp.appendV` and `plusZeroR`).
 
-### Slice 12c (Priority #4): the substructural tiers and `DHCore.Dep.Linear`
+### Slice 12c: the substructural tiers and `DHCore.Dep.Linear`
 
-**Status: planned.** Certify the `Substructural` classification against
-`DHCore.Dep.Linear`, and decompose supercombinator batches by tier
-(`ζ`, `κ`, `ρ`, `ι`) with `Linear` boundary-ownership certificates
-(`Mult = One`). Reference: the modality morphisms of graded-type-theory
-(for example `linear-or-affine⇨linearity`), which map one usage structure
-to another.
+**Status: active.** The classified binder has an allowed saturated
+grade exactly when its occurrence count satisfies `BinderOk`. The table
+covers zero, one and repeated uses. It excludes bottom and symbolic
+multiplicities. `DHCore.Dep.Linear.LambdaStep` proves preservation of
+typing and a usage bound through open beta steps and Many lets in
+the ordinary One and Many lambda fragment.
+
+The checker closes a chain of workers, verifies the typed let steps,
+and checks the erased entry against the verified program. Each caller
+can refer to one earlier worker. Its saturated calls must use distinct
+original One arguments for the worker's One parameters. The checker
+recomputes the group bytes and links. The four-tier example exercises
+`ζ`, `κ`, `ρ` and `ι`, including repeated calls. This certificate
+covers the emitted groups before optimization. Connect their decoded
+applications to the checked source by a weak-head simulation.
 
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 
