@@ -17,6 +17,10 @@ module DHCore.Dep.Linear.Mult (
     BotFree (..),
     uOne,
     uMany,
+    countUsage (..),
+    countUsageBotFree,
+    countUsageAdd,
+    countUsageOne,
     eqNat,
     eqMult,
     eqUsage,
@@ -135,8 +139,8 @@ import Data.Lattice.Order.Dependent (
     IsOrderedMonoid (..),
     IsPreorderedSemiring (..),
  )
-import Data.Nat.Dependent (Nat (..))
-import Data.Nat.Dependent.Properties (eqNatMaybe)
+import Data.Nat.Dependent (Nat (..), plus (..))
+import Data.Nat.Dependent.Properties (eqNatMaybe, plusZero)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 
@@ -222,6 +226,34 @@ uOne = UMult MOne
 -- | Usage grade @ω@.
 uMany :: Usage
 uMany = UMult MMany
+
+-- | Saturate an occurrence count to zero, one, or unrestricted usage.
+countUsage :: Nat -> Usage
+countUsage Zero = UZero
+countUsage (Succ Zero) = UMult MOne
+countUsage (Succ (Succ _)) = UMult MMany
+
+-- | Occurrence counts cannot generate the bottom usage grade.
+countUsageBotFree :: foreach (n :: Nat) -> BotFree (countUsage n)
+countUsageBotFree Zero = BFZero
+countUsageBotFree (Succ Zero) = BFMult MOne
+countUsageBotFree (Succ (Succ _)) = BFMult MMany
+
+-- | Saturating a sum of occurrences agrees with usage addition.
+countUsageAdd :: foreach (n :: Nat) (m :: Nat) -> countUsage (plus n m) :~: uAdd (countUsage n) (countUsage m)
+countUsageAdd Zero m = case uAddZeroL (countUsage m) of Refl -> Refl
+countUsageAdd (Succ n) Zero = case plusZero n of
+    Refl -> case uAddZeroR (countUsage (Succ n)) of Refl -> Refl
+countUsageAdd (Succ Zero) (Succ Zero) = Refl
+countUsageAdd (Succ Zero) (Succ (Succ _)) = Refl
+countUsageAdd (Succ (Succ _)) (Succ Zero) = Refl
+countUsageAdd (Succ (Succ _)) (Succ (Succ _)) = Refl
+
+-- | A count whose saturated usage fits a One premise is exactly one.
+countUsageOne :: foreach (n :: Nat) -> SubUsage (countUsage n) (UMult MOne) -> n :~: Succ Zero
+countUsageOne Zero p = case notZeroLeOne p of {}
+countUsageOne (Succ Zero) _ = Refl
+countUsageOne (Succ (Succ _)) (SUMult p) = case notManyLeOne p of {}
 
 -- | Propositional equality on natural numbers, re-exported from @dependent-base@.
 eqNat :: foreach (a :: Nat) (b :: Nat) -> Maybe (a :~: b)
