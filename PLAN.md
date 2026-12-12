@@ -1398,9 +1398,15 @@ The model makes no claim about physical effects of failed writes.
 At `-O0` and `-O2`, the GHC API check verifies the actual `IO ()`
 wrapper and checks the worker against the pinned `System.IO.getChar`
 and `System.IO.putChar` callback expansions. The trace theorem still
-requires the callback relations. Standalone `-O0` Core calls `(>>=)`
-with the IO dictionary. That form still needs a check of the selected
-bind method.
+requires the callback relations.
+
+The standalone `-O0` check reads typed Core from the interface written
+with `-fwrite-if-simplified-core`. It selects the actual `(>>=)` field of
+the loaded `Monad IO` dictionary. It checks the field's wrapper and the
+method's directed `IO` coercions. It applies the same worker check to
+the native strict match and the use of its character and next token.
+The client's package usages must match the loaded declarations. An
+interface without saved Core supplies no standalone body evidence.
 
 For importer coverage, retain the origin of each external
 or skipped dependency. `importer/examples/OpaqueDependency.hs` gives

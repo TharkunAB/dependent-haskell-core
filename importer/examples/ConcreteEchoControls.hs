@@ -1,5 +1,5 @@
 -- | Companion native actions that use different requests from the positive echo.
-module ConcreteEchoControls (sameEcho, echoToStderr, echoReadsTwice) where
+module ConcreteEchoControls (sameEcho, echoToStderr, echoReadsTwice, differentBindEcho) where
 
 import System.IO (getChar, hPutChar, putChar, stderr)
 
@@ -14,3 +14,12 @@ echoToStderr = getChar >>= hPutChar stderr
 -- | Perform a second input request before entering the write.
 echoReadsTwice :: IO ()
 echoReadsTwice = (getChar >> getChar) >>= putChar
+
+-- | Use an ordinary function with the selector's type and behavior.
+differentBindEcho :: IO ()
+differentBindEcho = bindAlias getChar putChar
+
+-- | Keep a distinct ordinary function in the one-shot Core.
+bindAlias :: (Monad m) => m a -> (a -> m b) -> m b
+bindAlias = (>>=)
+{-# NOINLINE bindAlias #-}

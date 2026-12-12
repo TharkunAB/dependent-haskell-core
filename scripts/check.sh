@@ -1881,6 +1881,18 @@ check_native_echo_worker() {
       "$examples/SequentialIO.hs" "$examples/EchoWorkerControls.hs"
     timeout 40 "$build_dir/raw-checks" --native-concrete-echo "$ohs_libdir" "$opt" "$cell/concrete" \
       "$examples/SequentialIO.hs" "$examples/ConcreteEchoControls.hs"
+    if [[ $opt == 0 ]]; then
+      mkdir -p "$cell/standalone" "$cell/no-stored-core"
+      "$GHC" -O0 -c -fforce-recomp -v0 -package-env - -dcore-lint -dstg-lint \
+        -fwrite-if-simplified-core -outputdir "$cell/standalone" "$examples/SequentialIO.hs"
+      "$GHC" -O0 -c -fforce-recomp -v0 -package-env - -dcore-lint -dstg-lint \
+        -fwrite-if-simplified-core -outputdir "$cell/standalone" "$examples/ConcreteEchoControls.hs"
+      "$GHC" -O0 -c -fforce-recomp -v0 -package-env - -dcore-lint -dstg-lint \
+        -outputdir "$cell/no-stored-core" "$examples/SequentialIO.hs"
+      timeout 40 "$build_dir/raw-checks" --native-standalone-echo "$ohs_libdir" \
+        "$cell/standalone/SequentialIO.hi" "$cell/no-stored-core/SequentialIO.hi" \
+        "$cell/standalone/ConcreteEchoControls.hi"
+    fi
     "$GHC" --make -O"$opt" -j1 -v0 -package-env - -i"$examples" -dcore-lint -dstg-lint -rtsopts \
       -outputdir "$cell/native" -main-is EchoWorkerControls "$examples/EchoWorkerControls.hs" -o "$cell/check"
     timeout 30 "$cell/check" +RTS -M128m -RTS

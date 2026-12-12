@@ -34,22 +34,24 @@ nativeEchoWorker binding rhs = do
             , ordinaryArrow realWorldStatePrimTy writeResult afterChar ->
                 Right (reader, writer, input, body)
         _ -> Left "echo worker needs the exact read, write and state arguments"
-    decodeEchoCase binding rhs [input, writer, reader] slot slot body
+    decodeEchoCase binding (idType binding) rhs [input, writer, reader] slot slot body
 
 -- | Treat two authenticated closed callback expressions as the worker's callback slots.
 nativeClosedEchoWorker ::
     (Core.CoreExpr -> Bool) ->
     (Core.CoreExpr -> Bool) ->
     Id ->
+    Ty.Type ->
     Core.CoreExpr ->
     Either String EchoBody
-nativeClosedEchoWorker matchesRead matchesWrite binding rhs = case Core.collectBinders rhs of
+nativeClosedEchoWorker matchesRead matchesWrite binding expectedType rhs = case Core.collectBinders rhs of
     ([input], body)
         | localValue input
         , isManyTy (Var.idMult input)
         , eqType (idType input) realWorldStatePrimTy ->
             decodeEchoCase
                 binding
+                expectedType
                 rhs
                 [input]
                 (closedSlot "read" matchesRead (Succ (Succ Zero)))
@@ -64,13 +66,14 @@ nativeClosedEchoWorker matchesRead matchesWrite binding rhs = case Core.collectB
 -- | Decode one strict native match under the given callback resolution.
 decodeEchoCase ::
     Id ->
+    Ty.Type ->
     Core.CoreExpr ->
     [Var.Var] ->
     ([Var.Var] -> Core.CoreExpr -> Either String Nat) ->
     ([Var.Var] -> Core.CoreExpr -> Either String Nat) ->
     Core.CoreExpr ->
     Either String EchoBody
-decodeEchoCase binding rhs outer readerSlot writerSlot body = case body of
+decodeEchoCase binding expectedType rhs outer readerSlot writerSlot body = case body of
     Core.Case
         (Core.App readCall readArg)
         whole
@@ -92,7 +95,7 @@ decodeEchoCase binding rhs outer readerSlot writerSlot body = case body of
                 writeTo <- writerSlot inner writeCall
                 charAt <- slot inner writeArg
                 nextAt <- slot inner writeState
-                unless (eqType (exprType rhs) (idType binding)) $
+                unless (eqType (exprType rhs) expectedType) $
                     Left "echo worker body disagrees with its signature"
                 unless (maybe True (all (not . isMarkedCbv)) (idCbvMarks_maybe binding)) $
                     Left "echo worker has an entry demand annotation"
