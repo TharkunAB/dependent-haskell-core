@@ -3462,10 +3462,14 @@ maskOf tc = go TySubst.emptySubst (tyConTyVars tc)
         Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
 
+-- | A mask can contain an ordinary closed kind or a datatype classifier.
+hasDatatypeClassifier :: [Maybe R.Type] -> Bool
+hasDatatypeClassifier = any (isJust . Fam.monomorphicDatatype) . catMaybes
+
 -- | Validate an eligible datatype classifier against the canonical family telescope.
 checkFamilyClassifierMask :: TyCon -> [R.Type] -> [Maybe R.Type] -> M ()
 checkFamilyClassifierMask tc args mask =
-    when (any (isJust . Fam.monomorphicDatatype) (catMaybes mask)) $ do
+    when (hasDatatypeClassifier mask) $ do
         families <- M (\st -> Right (stFamily st, st))
         decl <- either failM pure (Fam.lookupFamily families tc)
         let registered = Fam.familyTyCon decl
@@ -6569,8 +6573,11 @@ trFamilyRule declSlots slotKs mask branch = do
         p = length declSlots
     unless (length mask == length lhs && null (cab_eta_tvs branch) && null (coAxBranchCoVars branch) && coAxBranchRoles branch == replicate (length tvs) R.Nominal) (failM "unsupported family branch telescope")
     fixed <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
-    let ksub = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
+    let fixedSubst = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
         free = filter (\v -> isNothing (lookup v fixed)) tvs
+        ksub
+            | hasDatatypeClassifier mask = foldl refreshKind fixedSubst free
+            | otherwise = fixedSubst
         patternEnv = map BVar free
     pairs <- forM (unmasked mask lhs) $ \field -> do
         let pat = TySubst.substTy ksub field
@@ -6589,6 +6596,11 @@ trFamilyRule declSlots slotKs mask branch = do
     rhs <- trLiftedTy rhsEnv (TySubst.substTy ksub (coAxBranchRHS branch))
     pure (captures, MkFamilyRule allBinds allPats rhs)
   where
+    -- Substitute classifier arguments in each surviving variable's kind in
+    -- declaration order. Preserve identity for the native axiom's captures.
+    refreshKind subst v =
+        let kind = TySubst.substTy subst (tyVarKind v)
+         in TySubst.extendTvSubstAndInScope subst v (R.TyVarTy (Var.setVarType v kind))
     fixKind acc (p, k) = case coreFullView p of
         R.TyVarTy v | v `elem` coAxBranchTyVars branch -> case lookup v acc of
             Nothing -> pure ((v, k) : acc)
