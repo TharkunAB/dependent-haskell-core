@@ -1199,9 +1199,18 @@ self-import before closing 8f.
     that pattern's scope. Both original branches and both instantiated
     endpoints are checked. The importer checks any linked table against
     the current declaration before reuse. General overlap remains open.
-  * Align `DHCore.Dep.Family.Equation.patternArgs` left-to-right capture numbering with `paramCtx` right-to-left binder order so Form A type families (`Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`) accept dependent slot kinds and LHS parameter kinds mentioning earlier slots without failing closed.
-  * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
+  * The importer checks family captures in pattern order and puts the
+    rightmost capture at index zero. Leading declaration slots still
+    need the corresponding kind and scope checks.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
+  * The importer can specialize an ordinary open family at a closed
+    datatype such as `Nat`. It substitutes the classifier into the
+    kinds of later binders in declaration order. It retains the identity
+    of each surviving binder. This checks `CatObj` for the concrete
+    preorder example. A linked table must agree with the live equations
+    at that specialization, even when the family occurs only in a type.
+    An abstract classifier and a `Constraint` classifier remain outside
+    this rule.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
@@ -1219,8 +1228,13 @@ self-import before closing 8f.
        that variable, `preserveNeedHeadDeref` checks the value in the
        ordinary lambda fragment. The shifted copy receives the original
        budget. The spent binder has zero remaining uses. This excludes
-       a second demand at the same head position. General demand contexts,
-       forcing and lifting still need typed preservation.
+       a second demand at the same head position.
+       `preserveNeedAppHeadDeref` checks the same step for
+       `let₁ f = v in f a`. The operand must have zero usage of `f`.
+       The result keeps the operand and charges the copied closure once.
+       The proof excludes another demand through this application frame.
+       General demand contexts, forcing, lifting and dereference of a
+       Many binding still need typed preservation.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
@@ -2124,7 +2138,9 @@ Implemented in two clean layers (`DHCore.Dep.Hilbert.{LFDagSyntax,LFDag,LFReflec
 
 ### Slice 12c: the substructural tiers and `DHCore.Dep.Linear`
 
-**Status: active.** The classified binder has an allowed saturated
+**Complete for opaque chains with one immediate predecessor per caller.**
+
+The classified binder has an allowed saturated
 grade exactly when its occurrence count satisfies `BinderOk`. The table
 covers zero, one and repeated uses. It excludes bottom and symbolic
 multiplicities. `DHCore.Dep.Linear.LambdaStep` proves preservation of
@@ -2142,6 +2158,10 @@ of the decoded groups. The checker verifies that the substituted source
 agrees with the entry from typed let replay. The weak-head simulation
 covers these checked applications before optimization. The four-tier
 example exercises `ζ`, `κ`, `ρ` and `ι`, including repeated calls.
+
+The proof starts with a finite source reduction. It preserves arrival
+at a lambda or selection of the same variable. Reverse simulation,
+multiple predecessors per caller and dynamic links remain open.
 
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 

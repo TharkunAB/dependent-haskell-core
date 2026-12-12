@@ -2,9 +2,19 @@
 
 ## Current priorities
 
-Finish the Core extensions in Slice 9 and the substructural
-certificates in Slice 12. Report self-import coverage and totality
-separately. Compare coverage on the same set of modules and profiles.
+Continue the Core extensions in Slice 9. Slice 12c covers the four
+tiers for opaque chains with one immediate predecessor per caller.
+The simulation starts from a finite source reduction.
+
+For open families, keep the exact live declaration check when using
+linked artifacts. The closed datatype specialization checks the
+concrete preorder example. The abstract classifier case still needs
+a representation for kind arguments and repeated classifier variables.
+For typed call-by-need, extend direct One dereference and the single
+application frame to longer demand contexts.
+
+Report self-import coverage and totality separately. Compare the same
+modules and optimization levels.
 
 ## Earlier state on 2026-12-09
 
