@@ -9,7 +9,7 @@
 module DHCore.Dep.Linear.TypedNeed (
     LetBodySpine (..),
     stepNeedLetBody,
-    stepNeedOneDeref,
+    stepNeedDeref,
     stepNeedBeta,
     LiveNeedStep (..),
     NeedAppSpine (..),
@@ -814,17 +814,17 @@ stepNeedBeta typing (NeedBodyLive used) index = case preserveNeedBeta typing use
     (typing', usage', edge) -> case sameLenR (typedUsageLen usage') of
         Is usage -> NeedBodyStep typing' (NeedBodyLive usage') (subCtxRefl usage) edge
 
--- | Dereference a live One cell from the actual checked source state.
-stepNeedOneDeref ::
-    forall a d.
+-- | Dereference a live let with literal One or Many grade.
+stepNeedDeref ::
+    forall a d mp.
     foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (value :: Expr) (body :: Expr) (q :: NeedCtx) ->
     NeedAppSpine body q ->
     NeedCtxReady q ->
     RValue (eraseTerm value) ->
-    HasType sig g (ELet TMultOne dom value body) a ->
-    NeedBodyUse sig g (ELet TMultOne dom value body) a d ->
-    Maybe (NeedBodyStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceNeedHead body (shiftE Zero value))) a d)
-stepNeedOneDeref sig g dom value body q spine ready evaluated typing (NeedBodyLive (TUOLet _ MOOne valueUse bodyUse _ _)) =
+    HasType sig g (ELet mp dom value body) a ->
+    NeedBodyUse sig g (ELet mp dom value body) a d ->
+    Maybe (NeedBodyStep sig g (ELet mp dom value body) (ELet mp dom value (replaceNeedHead body (shiftE Zero value))) a d)
+stepNeedDeref sig g dom value body q spine ready evaluated typing (NeedBodyLive (TUOLet _ MOOne valueUse bodyUse _ _)) =
     case (checkLambdaUsage True valueUse, checkLambdaUsage True bodyUse, typedUsageLen bodyUse, scaleOneBudget (typedUsageLen valueUse)) of
         (Just ordinaryValue, Just ordinaryBody, SameLenCons _ (UMult MOne) _, Refl) ->
             case preserveNeedSpineDeref sig g dom value body q spine ready typing ordinaryValue ordinaryBody evaluated of
@@ -839,7 +839,13 @@ stepNeedOneDeref sig g dom value body q spine ready evaluated typing (NeedBodyLi
                                     edge
                                 )
         _ -> Nothing
-stepNeedOneDeref _ _ _ _ _ _ _ _ _ _ _ = Nothing
+stepNeedDeref sig g dom value body q spine ready evaluated typing (NeedBodyLive (TUOLet _ MOMany valueUse bodyUse _ _)) =
+    case (checkLambdaUsage True valueUse, checkLambdaUsage True bodyUse) of
+        (Just ordinaryValue, Just ordinaryBody) ->
+            case preserveManyNeedSpineDeref sig g dom value body q spine ready typing ordinaryValue ordinaryBody evaluated of
+                (_, (target, used, bound), edge) -> Just (NeedBodyStep target (NeedBodyLive used) bound edge)
+        _ -> Nothing
+stepNeedDeref _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 {- | Force the actual RHS of a live let at a ready ordinary demand spine.
 The supplied RHS step checks its target against the budget of the existing

@@ -9,7 +9,6 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
-import DHCore.Dep.Context (Insert (InsS, InsZ))
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
@@ -23,15 +22,14 @@ import DHCore.Dep.Linear.Bridge (
     tyToMultMultToTy,
  )
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
-import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
+import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLetBody, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedLetBody, stepNeedOneDeref)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
 import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..), WfDecls (WfDeclsNil))
-import DHCore.Dep.Weaken (tyWk)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -880,20 +878,19 @@ needFullArgument = EVar (Succ (Succ (Succ (Succ Zero))))
 
 type NeedFullEnv = [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
 type NeedFullBound = ETerm TMatchability : NeedFullEnv
-type NeedFullInner = ETerm twoOneArrows : NeedFullBound
 
 -- | The copied f takes its original domain under the same live parent scope.
 type NeedFullApplication = EApp (shiftE Zero needFullFunction) needFullArgument
 
-type NeedFullBeforeDeref = ELet TMultOne twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument)
+type NeedFullBeforeDeref (mp :: Ty) = ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument)
 
 type NeedFullAfterBeta = ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult)
 
 -- | Complete the forced and lifted example with an additional result lambda.
 testOpenNeedFullAnswer :: Bool
 testOpenNeedFullAnswer =
-    run TMultOne MOne KMultOne MOOne (SUMult SMRefl)
-        && run TMultMany MMany KMultMany MOMany (SUMult SMMany)
+    run TMultOne MOne KMultOne MOOne (SUMult SMRefl) Refl
+        && run TMultMany MMany KMultMany MOMany (SUMult SMMany) Refl
   where
     functionTyping :: HasType [] NeedFullBound needFullFunction twoOneArrows
     functionTyping =
@@ -939,25 +936,14 @@ testOpenNeedFullAnswer =
             (TUOLam (Is MOne) MOOne (lambdaTypedUsage (ETerm TMatchability : [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]) needFullFunction functionUsage) (SUMult SMRefl))
             argumentUse
 
-    liftedFunctionUse :: TypedUsageOk [] NeedFullBound needFullFunction twoOneArrows [UMult MOne, UMult MOne, UZero, UZero]
-    liftedFunctionUse = lambdaTypedUsage [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability] needFullFunction functionUsage
-
-    liftedBodyTyping :: HasType [] NeedFullInner (EApp (EVar Zero) needFullArgument) oneBetaArrow
-    liftedBodyTyping = TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere (EThere EHere)))))
-
-    liftedBodyUsage :: LambdaUsage True NeedFullInner (EApp (EVar Zero) needFullArgument) oneBetaArrow [UMult MOne, UZero, UZero, UZero, UMult MOne]
-    liftedBodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere (EThere EHere)))))
-
-    liftedFunctionKind :: HasKind [] NeedFullBound twoOneArrows KType
-    liftedFunctionKind = KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
-
     run ::
         foreach (mp :: Ty) (p :: Mult) ->
         HasKind [] NeedFullEnv mp (KTy TMultiplicity) ->
         MultOfTy (Succ (Succ (Succ Zero))) mp p ->
         SubUsage (UMult MOne) (UMult p) ->
+        shiftTy Zero mp :~: mp ->
         Bool
-    run mp p kmp grade headBound =
+    run mp p kmp grade headBound Refl =
         case (letIndexDec mp needForceBody, letIndexDec TMultOne needFullFunction) of
             (Just initialIndex, Just rhsIndex) ->
                 let bodyUse :: TypedUsageOk [] (ETerm twoOneArrows : NeedFullEnv) needForceBody oneBetaArrow [UMult MOne, UZero, UZero, UMult MOne]
@@ -1008,52 +994,34 @@ testOpenNeedFullAnswer =
                                 forcedUse of
                                 Nothing -> False
                                 Just (LiveNeedStep liftedTyping liftedUse liftBound liftStep) ->
-                                    case (grade, subCtxTrans liftBound forceBound, letIndexDec mp (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument)), letIndexDec mp (ELet mp twoOneArrows needFullFunction (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult)))) of
-                                        (MOOne, prefix@(SCCons (UMult MOne) _ _ (SCCons (UMult MOne) _ _ (SCCons (UMult MOne) _ _ SCNil))), Just derefIndex, Just finalIndex) ->
-                                            oneTrace forceStep liftStep prefix derefIndex finalIndex liftedTyping liftedUse
-                                        (MOMany, prefix@(SCCons (UMult MMany) _ _ (SCCons (UMult MMany) _ _ (SCCons (UMult MOne) _ _ SCNil))), Just derefIndex, Just finalIndex) ->
-                                            manyTrace forceStep liftStep prefix derefIndex finalIndex
+                                    case (subCtxTrans liftBound forceBound, letIndexDec mp (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument)), letIndexDec mp (ELet mp twoOneArrows needFullFunction (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult)))) of
+                                        (prefix@(SCCons (UMult k) _ _ (SCCons (UMult x) _ _ (SCCons (UMult MOne) _ _ SCNil))), Just derefIndex, Just finalIndex) ->
+                                            k == p && x == p && replay mp p forceStep liftStep prefix derefIndex finalIndex liftedTyping liftedUse
                                         _ -> False
             _ -> False
 
-    wrapU ::
-        forall body body' db.
+    replay ::
+        forall forced dLift dStart.
         foreach (mp :: Ty) (p :: Mult) ->
-        HasKind [] NeedFullEnv mp (KTy TMultiplicity) ->
-        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
-        SubUsage (UMult p) (UMult p) ->
-        LetIndexOk mp body' ->
-        NeedBodyStep [] NeedFullBound body body' oneBetaArrow (UMult p : db) ->
-        NeedBodyStep
-            []
-            NeedFullEnv
-            (ELet mp TMatchability (EVar (Succ Zero)) body)
-            (ELet mp TMatchability (EVar (Succ Zero)) body')
-            oneBetaArrow
-            (addCtx db (scaleCtx p [UZero, UMult MOne, UZero]))
-    wrapU _ p kmp grade ownBound =
-        preserveNeedLetBody p kmp KMatchability argumentTyping (FreshTyFlag Zero oneBetaArrow Refl) grade argumentUse ownBound
-
-    oneTrace ::
         NeedStep (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody)) forced ->
         NeedStep forced (RLet (RVar (Succ Zero)) (RLet (eraseTerm needFullFunction) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))) ->
-        SubCtx [UMult MOne, UMult MOne, UMult MOne] dStart ->
-        LetIndexOk TMultOne (ELet TMultOne twoOneArrows needFullFunction NeedFullApplication) ->
-        LetIndexOk TMultOne (ELet TMultOne twoOneArrows needFullFunction NeedFullAfterBeta) ->
-        HasType [] NeedFullEnv (ELet TMultOne TMatchability (EVar (Succ Zero)) NeedFullBeforeDeref) oneBetaArrow ->
-        TypedUsageOk [] NeedFullEnv (ELet TMultOne TMatchability (EVar (Succ Zero)) NeedFullBeforeDeref) oneBetaArrow [UMult MOne, UMult MOne, UMult MOne] ->
+        SubCtx dLift dStart ->
+        LetIndexOk mp (ELet mp twoOneArrows needFullFunction NeedFullApplication) ->
+        LetIndexOk mp (ELet mp twoOneArrows needFullFunction NeedFullAfterBeta) ->
+        HasType [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (NeedFullBeforeDeref mp)) oneBetaArrow ->
+        TypedUsageOk [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (NeedFullBeforeDeref mp)) oneBetaArrow dLift ->
         Bool
-    oneTrace forceStep liftStep prefixBudget derefIndex finalIndex liftedTyping liftedUse =
-        case (letIndexDec TMultOne (shiftE (Succ Zero) needFullResult), letIndexDec TMultOne (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult))) of
-            (Just betaIndex, Just spentIndex) ->
+    replay mp p forceStep liftStep prefixBudget derefIndex finalIndex liftedTyping liftedUse =
+        case (letIndexDec TMultOne (shiftE (Succ Zero) needFullResult), letIndexDec mp (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult))) of
+            (Just betaIndex, Just childIndex) ->
                 case stepNeedLetBody
                     [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                     TMatchability
-                    (ELet TMultOne twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
+                    (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
                     liftedTyping
                     (NeedBodyLive liftedUse)
                     derefIndex
-                    ( stepNeedOneDeref
+                    ( stepNeedDeref
                         []
                         [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                         twoOneArrows
@@ -1064,11 +1032,11 @@ testOpenNeedFullAnswer =
                         (NCRApp NCRHole)
                         RVLam
                     ) of
-                    Just (NeedBodyStep derefTyping derefUse derefBudget derefStep) ->
+                    Just (NeedBodyStep derefTyping derefUse derefBudget@(SCCons (UMult k) _ _ (SCCons (UMult x) _ _ (SCCons (UMult MOne) _ _ SCNil))) derefStep) ->
                         case stepNeedLetBody
                             [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
                             TMatchability
-                            (ELet TMultOne twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument))
+                            (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument))
                             derefTyping
                             derefUse
                             finalIndex
@@ -1079,79 +1047,35 @@ testOpenNeedFullAnswer =
                                     (EApp (shiftE Zero needFullFunction) needFullArgument)
                                     typing
                                     used
-                                    spentIndex
+                                    childIndex
                                     (\typedBeta usedBeta -> Just (stepNeedBeta typedBeta usedBeta betaIndex))
                             ) of
-                            Just (NeedBodyStep _ (NeedBodyLet _ MOOne _ (NeedBodySpent _) _ _) finalBudget betaStep) ->
-                                isNothing
-                                    ( stepNeedLetBody
-                                        [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
-                                        TMatchability
-                                        (ELet TMultOne twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
-                                        liftedTyping
-                                        (NeedBodyLive liftedUse)
-                                        derefIndex
-                                        (\_ _ -> Nothing)
-                                    )
-                                    && completeNeedAnswer MOne prefixBudget derefBudget finalBudget forceStep liftStep derefStep betaStep
+                            Just (NeedBodyStep _ finalUse finalBudget betaStep) ->
+                                k == p
+                                    && x == p
+                                    && expectedFinal p finalUse
+                                    && isNothing
+                                        ( stepNeedLetBody
+                                            [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                            TMatchability
+                                            (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
+                                            liftedTyping
+                                            (NeedBodyLive liftedUse)
+                                            derefIndex
+                                            (\_ _ -> Nothing)
+                                        )
+                                    && completeNeedAnswer p prefixBudget derefBudget finalBudget forceStep liftStep derefStep betaStep
                             _ -> False
-                    Nothing -> False
+                    _ -> False
             _ -> False
 
-    manyTrace ::
-        NeedStep (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody)) forced ->
-        NeedStep forced (RLet (RVar (Succ Zero)) (RLet (eraseTerm needFullFunction) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))) ->
-        SubCtx [UMult MMany, UMult MMany, UMult MOne] dStart ->
-        LetIndexOk TMultMany (ELet TMultMany twoOneArrows needFullFunction NeedFullApplication) ->
-        LetIndexOk TMultMany (ELet TMultMany twoOneArrows needFullFunction NeedFullAfterBeta) ->
+    expectedFinal ::
+        Mult ->
+        NeedBodyUse [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (ELet mp twoOneArrows needFullFunction NeedFullAfterBeta)) oneBetaArrow d ->
         Bool
-    manyTrace forceStep liftStep prefixBudget derefIndex finalIndex =
-        case (letIndexDec TMultOne (shiftE (Succ Zero) needFullResult), letIndexDec TMultMany (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult))) of
-            (Just innerIndex, Just liveIndex) ->
-                case preserveManyNeedSpineDeref
-                    []
-                    [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
-                    twoOneArrows
-                    needFullFunction
-                    (EApp (EVar Zero) needFullArgument)
-                    (NCApp NCHole (RVar (Succ (Succ (Succ (Succ Zero))))))
-                    (NeedSpineApp NeedSpineHole)
-                    (NCRApp NCRHole)
-                    (TyLet KMultMany liftedFunctionKind functionTyping liftedBodyTyping (FreshTyFlag Zero oneBetaArrow Refl) LetIndexMany)
-                    functionUsage
-                    liftedBodyUsage
-                    RVLam of
-                    (_, (typedDeref, liveDeref@(TUOLet _ MOMany _ bodyUse _ _), derefBound), derefStep) ->
-                        let applicationTyping :: HasType [] NeedFullInner NeedFullApplication oneBetaArrow
-                            applicationTyping =
-                                TyApp
-                                    (tyWk @(ETerm twoOneArrows) [] Zero [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability] needFullFunction InsZ functionTyping)
-                                    (TyVar (EThere (EThere (EThere (EThere EHere)))))
-                         in case (checkLambdaUsage True bodyUse, typedUsageLen bodyUse) of
-                                (Just ordinary, SameLenCons _ UZero (SameLenCons _ (UMult MOne) (SameLenCons _ (UMult MOne) (SameLenCons _ UZero (SameLenCons _ (UMult MOne) SameLenNil))))) ->
-                                    case lambdaTypeMatches [ETerm twoOneArrows, ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability] (EApp (shiftE Zero needFullFunction) needFullArgument) ordinary applicationTyping of
-                                        Refl -> case preserveNeedBeta applicationTyping bodyUse innerIndex of
-                                            (typedBody, usedBody, betaStep) ->
-                                                case sameLenR (typedUsageLen usedBody) of
-                                                    Is bodyBudget ->
-                                                        case preserveNeedLetBody @_ @_ @_ @_ @_ @NeedFullApplication
-                                                            MMany
-                                                            KMultMany
-                                                            liftedFunctionKind
-                                                            functionTyping
-                                                            (FreshTyFlag Zero oneBetaArrow Refl)
-                                                            MOMany
-                                                            liftedFunctionUse
-                                                            (subUsageMany UZero)
-                                                            liveIndex
-                                                            (NeedBodyStep typedBody (NeedBodyLive usedBody) (subCtxRefl bodyBudget) betaStep) of
-                                                            liveFinal ->
-                                                                case (wrapU TMultMany MMany KMultMany MOMany (SUMult SMRefl) derefIndex (NeedBodyStep typedDeref (NeedBodyLive liveDeref) derefBound derefStep), wrapU TMultMany MMany KMultMany MOMany (SUMult SMRefl) finalIndex liveFinal) of
-                                                                    (NeedBodyStep _ _ derefBudget@(SCCons (UMult MMany) _ _ (SCCons (UMult MMany) _ _ (SCCons (UMult MOne) _ _ SCNil))) insideDeref, NeedBodyStep _ (NeedBodyLet _ MOMany _ (NeedBodyLet _ MOMany _ (NeedBodyLive (TUOLet _ MOOne _ _ _ _)) _ _) _ _) finalBudget insideBeta) ->
-                                                                        completeNeedAnswer MMany prefixBudget derefBudget finalBudget forceStep liftStep insideDeref insideBeta
-                                                                    _ -> False
-                                _ -> False
-            _ -> False
+    expectedFinal MOne (NeedBodyLet _ MOOne _ (NeedBodySpent _) _ _) = True
+    expectedFinal MMany (NeedBodyLet _ MOMany _ (NeedBodyLet _ MOMany _ (NeedBodyLive (TUOLet _ MOOne _ _ _ _)) _ _) _ _) = True
+    expectedFinal _ _ = False
 
 -- | The four erased edges agree on their endpoints and reach a lambda answer.
 completeNeedAnswer ::
