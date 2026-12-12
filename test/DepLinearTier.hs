@@ -9,13 +9,15 @@ module DepLinearTier (linearTierTests) where
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb.Lambda (rtermToLam)
 import DHCore.Dep.EraseThm.Step (eraseTerm)
-import DHCore.Dep.Hilbert.Substructural (TierLe (..), classifyPTierMinimal)
-import DHCore.Dep.Hilbert.SubstructuralSyntax (classifyPTier, ltermToPTerm)
+import DHCore.Dep.Hilbert.Substructural (TierLe (..), classifyPTierMinimal, classifyPTierSound)
+import DHCore.Dep.Hilbert.SubstructuralSyntax (classifyPTier, countFreeP, ltermToPTerm)
+import DHCore.Dep.Linear.Mult (Mult (..), Usage (..))
 import DHCore.Dep.Linear.Tier (checkLambdaPort, checkLambdaPortOne, checkOneLambda, oneLambdaInBCI, oneLambdaUsage)
+import DHCore.Dep.Linear.TierUsage (binderUsageAllowed, binderUsageToOk, classifiedBinderUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), checkTypedUsageClosed)
 import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty (..), unmatchableTy)
 import DHCore.Dep.Typing (Entry (..))
-import Data.Logic.Hilbert.Dependent (Tier (..))
+import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -55,6 +57,34 @@ rejectScaledPort (ELam mode TMultMany a b) = case checkClosed [] (ELam mode TMul
     Nothing -> False
 rejectScaledPort _ = False
 
+-- | Check every tier against the saturated grades and three excluded grades.
+testBinderUsageMatrix :: Bool
+testBinderUsageMatrix =
+    let grades = [UZero, UMult MOne, UMult MMany, UBot, UMult (MVar Zero), UMult (MMul MOne MOne)]
+        allowed tier = map (binderUsageAllowed tier) grades
+     in map allowed [TierBCI, TierBCK, TierBCIW, TierSK]
+            == [ [False, True, False, False, False, False]
+               , [True, True, False, False, False, False]
+               , [False, True, True, False, False, False]
+               , [True, True, True, False, False, False]
+               ]
+
+-- | Reconstruct the binder witness at the computed tier of a classified lambda.
+testClassifiedBinderUsage :: Bool
+testClassifiedBinderUsage =
+    let v = PVar Zero
+        dropped = PVar (Succ Zero)
+        copied = PApp v (PApp v v)
+        mixed = PApp (PLam dropped) (PApp v v)
+        check :: foreach (body :: PTerm) (tier :: Tier) -> Bool
+        check body tier =
+            classifyPTier (PLam body) == tier
+                && ( binderUsageToOk (classifyPTier (PLam body)) (countFreeP Zero body)
+                        (classifiedBinderUsage body (classifyPTierSound (PLam body)))
+                        `seq` True
+                   )
+     in check v TierBCI && check dropped TierBCK && check copied TierBCIW && check mixed TierSK
+
 -- | Scope-sensitive controls for the ordinary lambda fragment and all four tiers.
 linearTierTests :: List (Tuple2 String Bool)
 linearTierTests =
@@ -83,4 +113,6 @@ linearTierTests =
         , ("tier proof: One port in a relevant worker", ownedFirstPort relevant && tier relevant == TierBCIW)
         , ("tier proof: One port in an unrestricted worker", ownedFirstPort unrestricted && tier unrestricted == TierSK)
         , ("tier proof: reject a port used in an operand scaled by Many", rejectScaledPort scaled)
+        , ("tier proof: allowed saturated grades and excluded bottom/symbolic grades", testBinderUsageMatrix)
+        , ("tier proof: recover the binder witness from its classified saturated grade", testClassifiedBinderUsage)
         ]
