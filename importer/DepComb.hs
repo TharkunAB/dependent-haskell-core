@@ -89,6 +89,7 @@ import DHCoreHost.CheckedEnv (
     CheckedEnv,
     checkedEnvEntries,
     checkedEnvSig,
+    closeOpaqueCheckedEntry,
  )
 import DHCoreHost.Combinators (
     CombEvalResult (..),
@@ -130,6 +131,7 @@ import DHCoreHost.OHS (
     OhsStatus (..),
     readOhsFile,
  )
+import DHCoreHost.TierBatch (checkOpaqueTierBatch, formatTierBatch)
 import qualified Data.ByteString as BS
 import Data.Kind (Type)
 import Data.List (stripPrefix)
@@ -324,6 +326,7 @@ data CompiledArtifacts = CompiledArtifacts
     , caIotaTotal :: Either String Iota
     , caClosedRTerm :: !RTerm
     , caSuperoptBLC :: !(Maybe (BLCTerm, Int, Int, Int))
+    , caTierBatch :: Maybe (Either String String)
     }
 
 compileHostArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
@@ -339,6 +342,7 @@ compileHostArtifacts env entryName = do
             , caIotaTotal = wrapIotaTotal <$> rawTree
             , caClosedRTerm = closedRTerm
             , caSuperoptBLC = Nothing
+            , caTierBatch = Nothing
             }
 
 compileSuperoptArtifacts :: Bool -> CheckedEnv -> String -> Either String CompiledArtifacts
@@ -366,6 +370,7 @@ compileSuperoptArtifacts isVerified env entryName = do
                     , caIotaHalt = wrapIotaHalt <$> optRawTree
                     , caIotaTotal = wrapIotaTotal <$> optRawTree
                     , caClosedRTerm = optRT
+                    , caTierBatch = Just (Left "superoptimization does not preserve this checked group boundary")
                     , caSuperoptBLC =
                         Just
                             ( serSuperoptBLC ser
@@ -400,6 +405,7 @@ compileSuperoptArtifacts isVerified env entryName = do
                     , caIotaTotal = wrapIotaTotal <$> chosenRaw
                     , caClosedRTerm = optRT
                     , caSuperoptBLC = Just (chosenBLC, baseB, coreB, hoists)
+                    , caTierBatch = Just (Left "superoptimization does not preserve this checked group boundary")
                     }
 
 compileVerifiedArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
@@ -502,6 +508,9 @@ finishVerifiedEntry targetName sig g defs body ty de =
                             , caIotaTotal = iotaTotal
                             , caClosedRTerm = eraseTerm closedE
                             , caSuperoptBLC = Nothing
+                            , caTierBatch = Just $ do
+                                wrapped <- closeOpaqueCheckedEntry defs body
+                                formatTierBatch <$> checkOpaqueTierBatch sig wrapped (eraseTerm closedE)
                             }
 
 selectIotaTree :: IotaWrap -> CompiledArtifacts -> Either String Iota
@@ -959,4 +968,8 @@ runAutoMode mode sig env entryName arts fmt outPath = do
         Nothing -> rtermToBLC sig (caClosedRTerm arts)
     either die pure (checkClosedBLC bt)
     let mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
-    writeOutput outPath (formatAutoModeReport mode env entryName mIotaBits bt)
+    batch <- case (mode, caTierBatch arts) of
+        (CertAutoTier, Just (Right report)) -> pure report
+        (CertAutoTier, Just (Left why)) -> hPutStrLn stderr ("checked tier batch unavailable: " ++ why) >> pure ""
+        _ -> pure ""
+    writeOutput outPath (formatAutoModeReport mode env entryName mIotaBits bt ++ batch)

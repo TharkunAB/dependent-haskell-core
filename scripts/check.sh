@@ -2889,6 +2889,16 @@ check_comb() {
   "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/comb-check/deptag-out" 0 \
     "$ROOT/importer/examples/DepTag.hs" "$build_dir/comb-check/DepTag.ohs"
   "$build_dir/test-comb" --ohs "$build_dir/comb-check/DepTag.ohs" deepTwo
+  local tier_batch_ohs="$build_dir/comb-check/DepLinearTierBatch.ohs"
+  local tier_batch_report="$build_dir/comb-check/tier-batch.txt"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/comb-check/linear-tier-batch-out" 0 \
+    "$ROOT/importer/examples/DepLinearTierBatch.hs" "$tier_batch_ohs"
+  "$build_dir/dhcore-comb" --verified --cert=auto-tier --entry caller "$tier_batch_ohs" >"$tier_batch_report"
+  grep -Fxq 'checked tier batch: apply caller to worker' "$tier_batch_report"
+  grep -Eq '^  worker: CTierBCK, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  grep -Eq '^  caller: CTierBCI, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  grep -Fxq '  One port: caller parameter 1 -> worker parameter 3' "$tier_batch_report"
+  echo "PASS checked mixed tier batch through DepLinearTierBatch.caller"
   comb_tag_eval=$("$build_dir/dhcore-comb" --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_tag_eval"; exit 1; }
   grep -q 'status:    AGREE' <<<"$comb_tag_eval" || {
     echo "$comb_tag_eval"; echo "FAIL dhcore-comb eval DepTag.deepTwo"; exit 1;

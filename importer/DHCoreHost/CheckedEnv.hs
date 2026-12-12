@@ -25,6 +25,7 @@ module DHCoreHost.CheckedEnv (
     checkLinearInCheckedEnv,
     checkLogicalInCheckedEnv,
     closeInCheckedEnv,
+    closeOpaqueCheckedEntry,
     evalInCheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
@@ -35,7 +36,15 @@ module DHCoreHost.CheckedEnv (
 
 import Control.Monad (foldM)
 import DHCore.Dep.Check (CheckRoles, InferredIn (..), checkedRolesOf, synthIn, synthInContext, wfSig)
-import DHCore.Dep.Env (CheckedExt (..), TransparentExt (..), extendAssumedIn, extendCheckedIn, extendTransparentIn)
+import DHCore.Dep.Env (
+    CheckedDefs (..),
+    CheckedExt (..),
+    EnvMode (Complete),
+    TransparentExt (..),
+    extendAssumedIn,
+    extendCheckedIn,
+    extendTransparentIn,
+ )
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagTy)
 import DHCore.Dep.Hilbert.SystemTCompile (recognizeLogicalBinding)
@@ -351,6 +360,21 @@ closeInCheckedEnv env e = do
     wrapStep body (CloseOpaque ty rhs) = Just (opaqueClosure ty rhs body)
     wrapStep body (CloseTransparent ty rhs) = Just (transparentClosure ty rhs body)
     wrapStep _ CloseUnavailable = Nothing
+
+-- | Prune a verified entry's telescope and keep the reachable opaque bindings as lets.
+closeOpaqueCheckedEntry :: CheckedDefs Complete sig g -> Expr -> Either String Expr
+closeOpaqueCheckedEntry defs e =
+    let (steps, entry) = pruneCloseChain (closeSteps defs) e
+     in foldM wrapOpaque entry steps
+  where
+    closeSteps :: CheckedDefs Complete sig g -> [CloseStep]
+    closeSteps DefsEmpty = []
+    closeSteps (DefChecked (Is a) (Is rhs) _ _ rest) = CloseOpaque a rhs : closeSteps rest
+    closeSteps (DefTransparent (Is a) (Is rhs) _ _ rest) = CloseTransparent a rhs : closeSteps rest
+
+    wrapOpaque body (CloseOpaque a rhs) = Right (opaqueClosure a rhs body)
+    wrapOpaque _ (CloseTransparent _ _) = Left "a reachable transparent definition has a retained equation slot"
+    wrapOpaque _ CloseUnavailable = Left "a reachable definition has no checked body"
 
 -- | Evaluate a closed datatype expression by closing it over the stored bodies in 'CheckedEnv'.
 evalInCheckedEnv :: CheckedEnv -> Ty -> Expr -> Maybe String

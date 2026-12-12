@@ -160,6 +160,7 @@ import Data.Nat.Dependent (Nat (..))
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import TestTierBatch (testTierBatch)
 
 nat :: Int -> Nat
 nat = go Zero
@@ -1367,6 +1368,7 @@ main = do
         -- Bonus proof-to-Iota and proof-to-BLC smoke test + selectable certificates
         testProofToIota
         testBLCAndCertificates
+        testTierBatch
 
     -- Optional .ohs artifact checks
     when (not (null ohsCases)) $
