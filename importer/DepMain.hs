@@ -274,6 +274,8 @@ main = do
     res <- case imported of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right result -> pure result
+    when (moExplain opts) $
+        mapM_ (putStrLn . ("NATIVE FAMILY NORMALIZATION " ++)) (Set.toAscList (cirFamilyNormalizations res))
     let sig = cirSig res
         rows = cirBindings res
         trackAssump = mode /= Mutate

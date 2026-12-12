@@ -100,7 +100,7 @@ import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, i
 import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
-import GHC.Unit.Module (Module, moduleName, moduleNameString)
+import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
 {- Note [The dependent Core subset of the importer]
@@ -285,6 +285,7 @@ data St = St
     , stExtProofReach :: Map.Map Name [Id]
     , stProxyDecl :: Maybe Int
     , stFamily :: Fam.FamilyEnv
+    , stFamilyNormalizations :: !(Set.Set String)
     , stExt :: ExtEnv
     , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
     , stLocalSourceTcs :: Map.Map Name Id
@@ -2560,6 +2561,9 @@ trTyBridge envC envO eqs t
                         Nothing
                             | isJust (lookupUpSlotTc envO tc) -> bridgeTerm envC envO eqs t
                             | isJust (lambdaFamily tc) -> bridgeTerm envC envO eqs t
+                            | Fam.promotedResultFamily tc args -> do
+                                (use, _, _) <- trPromotedFamilyUse tc args
+                                trTyBridge envC envO eqs (Fam.useRhs use)
                             | isTypeFamilyTyCon tc -> do
                                 let mask = maskOf tc args
                                 (f, declSlots) <- tyConInfoMasked tc mask
@@ -4475,6 +4479,9 @@ trTy' env t = case t of
             Nothing
                 | isJust (lookupUpSlotTc env tc) -> callTy env t
                 | Just getB <- lambdaFamily tc -> getB >>= \b -> reflect <$> lambdaApp env tc b args
+                | Fam.promotedResultFamily tc args -> do
+                    (use, _, _) <- trPromotedFamilyUse tc args
+                    trTy env (Fam.useRhs use)
                 | isTypeFamilyTyCon tc -> do
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
@@ -4923,6 +4930,9 @@ tyExpr' env t = case t of
                 | Just (i, upTy) <- lookupUpSlotTc env tc ->
                     applyCallArgsKernelTy env upTy (EVar (nat i)) args
                 | Just getB <- lambdaFamily tc -> getB >>= \b -> lambdaApp env tc b args
+                | Fam.promotedResultFamily tc args -> do
+                    (use, _, _) <- trPromotedFamilyUse tc args
+                    tyExpr env (Fam.useRhs use)
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -6298,14 +6308,132 @@ joinCall sig = go fuel True
     append (CoRefl _) d = d
     append c d = CoTrans c d
 
+{- Note [Promoted open family normalization]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A stuck ordinary family at a promoted kind has no term inhabitant in the
+kernel. Normalize an application only when the loaded open equation has
+a fixed datatype carrier, a closed nominal discriminator, and a promoted
+constructor RHS. The branch variables occur once in the application and
+once in the RHS. Expansion therefore visits only the existing captures
+and a finite constructor tree. An ordinary family with result Type still
+uses its kernel equation table.
+
+When GHC supplies an axiom use, authenticate the native endpoints before
+checking that both normalize to the same kernel type. For congruence, each
+fixed column needs reflexive nominal evidence. Use the translated capture
+coercions in the corresponding leaves of the constructor tree. The kernel
+checks this normalized syntax. The separately reported native equations
+identify the source correspondence to replay against the pinned interfaces.
+-}
+
+-- | Authenticate a promoted equation and check the constructor declarations it uses.
+trPromotedFamilyUse :: TyCon -> [R.Type] -> M (Fam.FamilyUse, CoAxBranch, [(Var, Int)])
+trPromotedFamilyUse tc args = do
+    families <- M (\st -> Right (stFamily st, st))
+    result@(use, branch, captures) <- either failM pure (Fam.promotedFamilyUse families tc args)
+    case splitTyConApp_maybe (coreFullView (typeKind (Fam.useRhs use))) of
+        Just (carrier, []) -> do
+            supportedAlgTyCon carrier
+            (_, slots) <- tyConInfoMasked carrier []
+            unless (null slots) $ failM "promoted family result carrier has declaration slots"
+        _ -> failM "promoted family result carrier is not a fixed datatype"
+    let template = coAxBranchRHS branch
+    _ <- trPromotedRhs (map (fmap (const ())) captures) (\_ _ _ -> ()) template
+    let identity name = case nameModule_maybe name of
+            Just m -> pp (moduleUnit m) ++ ":" ++ moduleNameString (moduleName m) ++ "." ++ getOccString name
+            Nothing -> getOccString name
+        equation =
+            "family "
+                ++ identity (tyConName tc)
+                ++ " axiom "
+                ++ identity (Fam.useAxiom use)
+                ++ " "
+                ++ pp (Fam.useLhs use)
+                ++ " => "
+                ++ pp (Fam.useRhs use)
+    M $ \st ->
+        let line = stCurrentOwner st ++ " " ++ unwords (words equation)
+         in length line `seq` Right ((), st{stFamilyNormalizations = Set.insert line (stFamilyNormalizations st)})
+    pure result
+
+-- | Translate the validated constructor template over its supplied capture leaves.
+trPromotedRhs :: [(Var, a)] -> (Nat -> Nat -> [a] -> a) -> R.Type -> M a
+trPromotedRhs captures constructor t = case coreFullView t of
+    R.TyVarTy v -> maybe (failM "unbound promoted family capture in RHS") pure (lookup v captures)
+    R.TyConApp tc fields
+        | Just dc <- isPromotedDataCon_maybe tc -> do
+            let owner = dataConTyCon dc
+            supportedAlgTyCon owner
+            unless
+                ( null (tyConTyVars owner)
+                    && isVanillaDataCon dc
+                    && not (retainedTele dc)
+                    && length fields == length (dataConOrigArgTys dc)
+                )
+                (failM "unsupported promoted family RHS constructor")
+            (d, declSlots) <- tyConInfoMasked owner []
+            slots <- trSlotsMasked declSlots [] dc
+            unless (null declSlots && all (not . isPrimSlot) slots) $
+                failM "promoted family RHS constructor has declaration or primitive slots"
+            constructor (nat d) (nat (dataConTag dc - 1)) <$> mapM (trPromotedRhs captures constructor) fields
+    _ -> failM "promoted family RHS is not a constructor template"
+
+-- | Prove equality of the normalized endpoints of an authenticated native axiom.
+trPromotedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
+trPromotedFamilyAxiom env native = do
+    let tc = Fam.familyTyCon (Fam.useDecl native)
+        args = Fam.useLhs native
+    (use, _, _) <- trPromotedFamilyUse tc args
+    unless (Fam.useAxiom use == Fam.useAxiom native && eqType (Fam.useRhs use) (Fam.useRhs native)) $
+        failM "native promoted family axiom does not match the selected equation"
+    l <- trTy env (mkTyConApp tc args)
+    r <- trTy env (Fam.useRhs native)
+    unless (l == r) $ failM "normalized promoted family axiom has unequal endpoints"
+    pure (CoRefl l)
+
+-- | Translate the congruence through the same authenticated promoted constructor RHS.
+trPromotedFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> [R.Type] -> [R.Type] -> M Co
+trPromotedFamilyCong env tc cos lhs rhs = do
+    (lUse, branch, captures) <- trPromotedFamilyUse tc lhs
+    (rUse, _, _) <- trPromotedFamilyUse tc rhs
+    let capPositions = map snd captures
+        columns = zip3 [0 ..] cos (zip lhs rhs)
+    unless
+        ( Fam.useAxiom lUse == Fam.useAxiom rUse
+            && all (\(i, c, (l, r)) -> elem i capPositions || (isStrictReflNomCo c && eqType l r)) columns
+        )
+        (failM "promoted family congruence changes its selected equation or fixed columns")
+    capCos <- forM captures $ \(v, i) -> case drop i columns of
+        (_, c, (l, r)) : _ -> do
+            c' <- trCo env c
+            l' <- trTy env l
+            r' <- trTy env r
+            pure (v, (c', l', r'))
+        [] -> failM "promoted family congruence omits a capture"
+    (proof, l, r) <- trPromotedRhs capCos promotedCong (coAxBranchRHS branch)
+    l' <- trTy env (Fam.useRhs lUse)
+    r' <- trTy env (Fam.useRhs rUse)
+    unless (l == l' && r == r') $
+        failM "translated promoted family congruence has different endpoints"
+    pure proof
+  where
+    promotedCong d j fields =
+        let (cos', ls, rs) = unzip3 fields
+         in (CoPro d j [] cos', TPro d j [] ls, TPro d j [] rs)
+
 -- | A family application accepts only nominal congruence, including under SubCo.
 trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
 trFamilyCong env tc cos = do
     unless (length cos == length (tyConTyVars tc) && all ((== R.Nominal) . coercionRole) cos) (failM "family congruence arity or role mismatch")
-    mask <- maskOfCos tc cos
-    (f, declSlots) <- tyConInfoMasked tc mask
-    slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
-    CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
+    let lhs = [l | c <- cos, let Pair l _ = coercionKind c]
+        rhs = [r | c <- cos, let Pair _ r = coercionKind c]
+    if Fam.promotedResultFamily tc lhs || Fam.promotedResultFamily tc rhs
+        then trPromotedFamilyCong env tc cos lhs rhs
+        else do
+            mask <- maskOfCos tc cos
+            (f, declSlots) <- tyConInfoMasked tc mask
+            slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
+            CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
 
 {- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
 See Note [Form A family slot ordering].
@@ -6314,6 +6442,14 @@ trRegisteredAxiom :: [Bnd] -> CoAxiomRule -> [R.Coercion] -> M Co
 trRegisteredAxiom env rule cos = do
     families <- M (\st -> Right (stFamily st, st))
     use <- either failM pure (Fam.decodeFamily families rule cos)
+    let tc = Fam.familyTyCon (Fam.useDecl use)
+    if Fam.promotedResultFamily tc (Fam.useLhs use)
+        then trPromotedFamilyAxiom env use
+        else trLiftedFamilyAxiom env use
+
+-- | Translate an authenticated axiom for an ordinary family with result Type.
+trLiftedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
+trLiftedFamilyAxiom env use = do
     let decl = Fam.useDecl use
         tc = Fam.familyTyCon decl
         mask = maskOf tc (Fam.useLhs use)
@@ -7148,6 +7284,16 @@ trRCo' env co = case co of
     R.TyConAppCo R.Representational tc cos | isJust (lambdaFamily tc) -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
     R.TyConAppCo R.Representational tc cos | isTypeFamilyTyCon tc -> RCoSub <$> trFamilyCong env tc cos
     R.TyConAppCo R.Representational tc cos
+        | Nothing <- isPromotedDataCon_maybe tc
+        , isAlgTyCon tc
+        , not (isNewTyCon tc || isCoinductiveTyCon tc)
+        , not (null cos)
+        , length cos == length (tyConTyVars tc)
+        , tyConRoles tc == replicate (length cos) R.Nominal
+        , all ((== R.Nominal) . coercionRole) cos ->
+            -- See Note [Lifting declared nominal constructor roles].
+            RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
+    R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
             supportedTyCon tc
             unless (length cos <= length (tyConTyVars tc)) $
@@ -7206,6 +7352,19 @@ trRCo' env co = case co of
         | isSizeArrTy (let Pair l _ = coercionKind c in l) -> RCoSizeArrCod <$> trRCo env c
         | otherwise -> RCoCod <$> trRCo env c
     _ -> failM ("unsupported representational coercion: " ++ pp co)
+
+{- Note [Lifting declared nominal constructor roles]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC role annotations can require more evidence than the kernel's least
+sound roles. For example, an unused nominal index of a datatype has the
+least role 'RPhant'. 'RCoCon' requires its arguments at those least roles.
+
+For a saturated datatype application with declared nominal roles and
+actual nominal proofs, use nominal constructor congruence and lift the
+result. The ordinary nominal path checks the kind mask and leading
+slots. Every native argument proof keeps its nominal role. Applications
+with mixed roles continue through representational congruence.
+-}
 
 -- | Translate one argument coercion of a representational 'TyConAppCo' or newtype axiom at its GHC role.
 trRArg :: [Bnd] -> R.Role -> R.Coercion -> M RArg
@@ -10274,6 +10433,7 @@ data Imported = Imported
 data CheckImportResult = CheckImportResult
     { cirSig :: !Sig
     , cirDeclKeys :: !(IntMap.IntMap DeclKey)
+    , cirFamilyNormalizations :: Set.Set String
     , cirBindings :: ![Either String (GlobalKey, Binding)]
     }
 
@@ -10456,6 +10616,7 @@ importBindsForFamiliesNamed mMod platform families ext binds = do
             bs <- go [] groups
             sig <- currentSig
             dks <- M (\s -> Right (stDeclKeys s, s))
+            norms <- M (\s -> Right (stFamilyNormalizations s, s))
             let missing = [i | i <- [0 .. length sig - 1], not (IntMap.member i dks)]
             unless (null missing) $
                 failM ("importer bug: missing DeclKey for declarations " ++ show missing)
@@ -10463,6 +10624,7 @@ importBindsForFamiliesNamed mMod platform families ext binds = do
                 CheckImportResult
                     { cirSig = sig
                     , cirDeclKeys = dks
+                    , cirFamilyNormalizations = norms
                     , cirBindings = map Right bs
                     }
     fst <$> run initial
@@ -10537,6 +10699,7 @@ collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M CheckImportRes
 collectForCheck plans _ [] = do
     sig <- currentSig
     dks <- M (\s -> Right (stDeclKeys s, s))
+    norms <- M (\s -> Right (stFamilyNormalizations s, s))
     let missing = [i | i <- [0 .. length sig - 1], not (IntMap.member i dks)]
     unless (null missing) $
         failM ("importer bug: missing DeclKey for declarations " ++ show missing)
@@ -10544,6 +10707,7 @@ collectForCheck plans _ [] = do
         CheckImportResult
             { cirSig = sig
             , cirDeclKeys = dks
+            , cirFamilyNormalizations = norms
             , cirBindings = concatMap replay (reverse plans)
             }
   where
@@ -10715,6 +10879,7 @@ prepareImport mMod bounds families ext binds =
         Map.empty
         Nothing
         families
+        Set.empty
         ext
         localDefs
         localSourceTcs

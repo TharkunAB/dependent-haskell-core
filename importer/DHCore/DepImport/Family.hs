@@ -12,6 +12,8 @@ module DHCore.DepImport.Family (
     lookupFamily,
     specializedBranches,
     decodeFamily,
+    promotedResultFamily,
+    promotedFamilyUse,
     LambdaFamily (..),
     isLambdaFamily,
     lambdaBranches,
@@ -22,18 +24,18 @@ import Control.Monad (unless, zipWithM_)
 import Data.Function (on)
 import Data.List (findIndex, isPrefixOf, nub, sortBy, tails)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (catMaybes, isJust, isNothing)
 import qualified Data.Set as Set
 import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
 import GHC.Core.Coercion.Axiom
-import GHC.Core.DataCon (DataCon, dataConOrigArgTys, dataConUnivTyVars, isVanillaDataCon)
+import GHC.Core.DataCon (DataCon, dataConOrigArgTys, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, splitTyConApp_maybe, typeKind)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName, tyConResKind, tyConTyVars)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, stableNameCmp)
@@ -95,6 +97,7 @@ data FamilyDecl = FamilyDecl
 data FamilyUse = FamilyUse
     { useDecl :: FamilyDecl
     , useBranch :: Int
+    , useAxiom :: Name
     , useArguments :: [Type]
     , useLhs :: [Type]
     , useRhs :: Type
@@ -181,9 +184,107 @@ decodeFamily env rule args = do
     unless (eqTypes lhs rawLhs && eqType rhs rawRhs) (Left "family endpoints disagree with the registered declaration")
     let apart a z = or (zipWith rigidMismatch a z)
     case flavour of
-        OpenFamily -> unless (and [apart (coAxBranchLHS x) (coAxBranchLHS y) | x : rest <- tails (map snd branches), y <- rest]) (Left "open family equations have no rigid mismatch")
+        OpenFamily -> checkOpenApartness branches
         ClosedFamily -> unless (all (apart lhs . coAxBranchLHS . snd) (take index branches)) (Left "earlier closed family branch has no rigid mismatch")
-    pure (FamilyUse decl index ts lhs rhs)
+    pure (FamilyUse decl index name ts lhs rhs)
+
+-- | Check apartness of the loaded ordinary open equations.
+checkOpenApartness :: [(Name, CoAxBranch)] -> Either String ()
+checkOpenApartness branches =
+    unless
+        (and [or (zipWith rigidMismatch (coAxBranchLHS x) (coAxBranchLHS y)) | x : rest <- tails (map snd branches), y <- rest])
+        (Left "open family equations have no rigid mismatch")
+
+-- | Recognize the non-Type applications of an ordinary result-polymorphic open family.
+promotedResultFamily :: TyCon -> [Type] -> Bool
+promotedResultFamily tc args
+    | Just OpenTypeFamilyTyCon <- famTyConFlav_maybe tc
+    , Just _ <- getTyVar_maybe (tyConResKind tc) =
+        length args == tyConArity tc && not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
+    | otherwise = False
+
+-- | An exact lifted inductive datatype with no parameters.
+monomorphicDatatype :: Type -> Maybe TyCon
+monomorphicDatatype t
+    | Just (tc, []) <- splitTyConApp_maybe (coreFullView t)
+    , null (tyConTyVars tc)
+    , isAlgTyCon tc
+    , not (isNewTyCon tc || isCoinductiveTyCon tc)
+    , tcIsLiftedTypeKind (typeKind t) =
+        Just tc
+    | otherwise = Nothing
+
+{- | Authenticate a saturated promoted-result open equation and record where
+its branch variables occur in the application. See Note [Promoted open family
+normalization] in "DHCore.DepImport".
+-}
+promotedFamilyUse :: FamilyEnv -> TyCon -> [Type] -> Either String (FamilyUse, CoAxBranch, [(TyVar, Int)])
+promotedFamilyUse env tc args = do
+    let app = mkTyConApp tc args
+        carrier = typeKind app
+    unless (promotedResultFamily tc args && isJust (monomorphicDatatype carrier)) $
+        Left "fixed family requires a closed monomorphic result carrier"
+    decl <- lookupFamily env tc
+    unless (promotedResultFamily (familyTyCon decl) args) $
+        Left "normalized family declaration disagrees with the application"
+    let branches = familyBranches decl
+    checkOpenApartness branches
+    checkArgumentKinds (tyConTyVars (familyTyCon decl)) args
+    case [(i, name, b, vars) | (i, (name, b)) <- zip [0 ..] branches, Just vars <- [match b]] of
+        [(index, name, branch, vars)] -> do
+            let ts = map (snd . snd) vars
+            (lhs, rhs) <- instantiate (familyTyCon decl) branch ts
+            unless (eqTypes lhs args && eqType (typeKind rhs) carrier) $
+                Left "normalized family endpoints disagree with the registered declaration"
+            fields <- case splitTyConApp_maybe (coreFullView (coAxBranchRHS branch)) of
+                Just (p, _)
+                    | isPromotedDataCon p ->
+                        rhsCaptures (map fst vars) (coAxBranchRHS branch)
+                _ -> Left "promoted family must have a linear constructor RHS"
+            unless (length fields == length vars && all (\v -> length (filter (== v) fields) == 1) (map fst vars)) $
+                Left "promoted family must have a linear constructor RHS"
+            pure (FamilyUse decl index name ts lhs rhs, branch, map (fmap fst) vars)
+        _ -> Left "no canonical promoted family equation at a closed discriminator"
+  where
+    resultSlot = getTyVar_maybe (tyConResKind tc) >>= (\v -> findIndex (== v) (tyConTyVars tc))
+    match b = do
+        let lhs = coAxBranchLHS b
+            vs = coAxBranchTyVars b
+        unless (length lhs == length args) Nothing
+        matched <- traverse (matchColumn vs) (zip3 [0 ..] lhs args)
+        slot <- resultSlot
+        case drop slot matched of
+            Nothing : _ -> pure ()
+            _ -> Nothing
+        let captures = catMaybes matched
+        unless
+            ( length captures == length vs
+                && length (nub (map fst captures)) == length captures
+                && any (\(i, m) -> i /= slot && isNothing m) (zip [0 ..] matched)
+            )
+            Nothing
+        traverse (\v -> (,) v <$> lookup v captures) vs
+    matchColumn vs (i, pat, actual)
+        | Just v <- getTyVar_maybe (coreFullView pat)
+        , v `elem` vs =
+            Just (Just (v, (i, actual)))
+        | Just p <- monomorphicDatatype pat
+        , Just a <- monomorphicDatatype actual
+        , p == a
+        , eqType pat actual =
+            Just Nothing
+        | otherwise = Nothing
+    rhsCaptures vars t
+        | Just v <- getTyVar_maybe (coreFullView t)
+        , v `elem` vars =
+            Right [v]
+        | Just (p, fields) <- splitTyConApp_maybe (coreFullView t)
+        , Just dc <- isPromotedDataCon_maybe p
+        , null (tyConTyVars (dataConTyCon dc))
+        , isVanillaDataCon dc
+        , length fields == length (dataConOrigArgTys dc) =
+            concat <$> traverse (rhsCaptures vars) fields
+        | otherwise = Left "promoted family must have a linear constructor RHS"
 
 -- | Instantiate a homogeneous type-only telescope in binder order.
 instantiate :: TyCon -> CoAxBranch -> [Type] -> Either String ([Type], Type)
@@ -192,13 +293,26 @@ instantiate tc b ts = do
         ps = coAxBranchLHS b
     unless (null (coAxBranchCoVars b) && null (cab_eta_tvs b) && length ps == tyConArity tc) (Left "unsupported family telescope")
     unless (length vs == length ts && coAxBranchRoles b == replicate (length vs) Nominal) (Left "family instantiation arity or role mismatch")
-    zipWithM_ check [0 ..] (zip vs ts)
+    checkArgumentKinds vs ts
     let subst = Subst.zipTvSubst vs ts
+        lhs = Subst.substTys subst ps
         rhs = Subst.substTy subst (coAxBranchRHS b)
-    unless (isLiftedTypeKind (typeKind rhs)) (Left "family result requires a lifted representation")
-    pure (Subst.substTys subst ps, rhs)
+        result = typeKind rhs
+    unless (eqType (typeKind (mkTyConApp tc lhs)) result) (Left "family equation result kinds differ")
+    unless
+        (isLiftedTypeKind result || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result)))
+        (Left "family result requires a lifted representation")
+    pure (lhs, rhs)
+
+-- | Check a native application against its telescope in binder order.
+checkArgumentKinds :: [TyVar] -> [Type] -> Either String ()
+checkArgumentKinds vs ts = do
+    unless (length vs == length ts) (Left "family argument kind arity mismatch")
+    zipWithM_ check [0 ..] (zip vs ts)
   where
-    check i (v, t) = unless (eqType (typeKind t) (Subst.substTy (Subst.zipTvSubst (take i (coAxBranchTyVars b)) (take i ts)) (tyVarKind v))) (Left "family argument kind mismatch")
+    check i (v, t) =
+        let earlier = Subst.zipTvSubst (take i vs) (take i ts)
+         in unless (eqType (typeKind t) (Subst.substTy earlier (tyVarKind v))) (Left "family argument kind mismatch")
 
 {- | A scoped family that the compiler made from a type lambda or a
 type-level case. See Note [Type-level lambdas] in "DHCore.DepImport".
