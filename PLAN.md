@@ -1378,7 +1378,10 @@ outside the supported subset. See the [coverage counts](README.md).
        the selected arm to that field. The arm product is bounded by
        the case grade times the declared field grade. The proof
        keeps the original join and constructor charge.
-       General constructor selection and full typed preservation
+       A retained constructor with lifted fields applies its selected
+       arm in field order before applying the original coercion. Each
+       application stays inside the same scaled field budget and arm
+       join. Ordinary telescope selection and full typed preservation
        remain open in this layer.
 
        The typed machine-integer addition rule charges each operand
