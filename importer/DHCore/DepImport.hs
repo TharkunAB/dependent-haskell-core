@@ -81,7 +81,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (FamTyConFlav (OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
@@ -4268,7 +4268,7 @@ tyConInfoMasked tc mask = do
                     if extra == 0
                         then do
                             M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
-                            checkCachedClosedFamily tc mask [] decl
+                            checkCachedFamily tc mask [] decl
                             pure (i, [])
                         else do
                             slots <- computeDeclSlots tc mask
@@ -4278,7 +4278,7 @@ tyConInfoMasked tc mask = do
                             (slotKs, _) <- trDeclSlotKinds slots
                             unless (take extra declKs == slotKs) $
                                 failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc)
-                            checkCachedClosedFamily tc mask slots decl
+                            checkCachedFamily tc mask slots decl
                             pure (i, slots)
         Nothing -> do
             slots <- if isBoxedEqTyCon tc then pure [] else computeDeclSlots tc mask
@@ -5143,21 +5143,32 @@ table before using a seeded family key. A cached one-rule catch-all also
 needs this comparison when the current native table has ceased to qualify.
 -}
 
--- | Compare a potentially projected closed family to the live declaration.
-checkCachedClosedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
-checkCachedClosedFamily tc mask slots cached
-    | isTypeFamilyTyCon tc && all isNothing mask = do
-        families <- M (\st -> Right (stFamily st, st))
-        let covers = either (const Nothing) Fam.closedCoveringBranch (Fam.lookupFamily families tc)
-            cachedCover = case cached of
-                MkFamilyDecl ks ClosedEquations [MkFamilyRule _ ps _] ->
-                    not (null ks) && all (== KType) ks && all (== Capture) ps
-                _ -> False
-        when (isJust covers || cachedCover) $ do
-            live <- trDeclMasked tc mask slots
-            unless (live == cached) $
-                failM ("upstream .ohs closed family table disagrees with live GHC: " ++ pp tc)
-checkCachedClosedFamily _ _ _ _ = pure ()
+{- Note [Seeded family tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The family key records the classifier. Check the rules in the live
+declaration before using a seeded family table under this key.
+
+Install the slot memo before the comparison. A recursive family RHS
+can then refer to the current declaration while building the live table.
+A failed comparison discards changes to the importer state.
+-}
+
+-- | Compare a seeded family to its live declaration. See Note [Seeded family tables].
+checkCachedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
+checkCachedFamily tc mask slots cached =
+    when (isTypeFamilyTyCon tc || cachedIsFamily) $ do
+        live <- trDeclMasked tc mask slots
+        unless (live == cached) $
+            failM ("upstream .ohs " ++ familyClass ++ " family table disagrees with live GHC: " ++ pp tc)
+  where
+    cachedIsFamily = case cached of
+        MkFamilyDecl{} -> True
+        _ -> False
+    familyClass = case (famTyConFlav_maybe tc, cached) of
+        (Just (ClosedTypeFamilyTyCon _), _) -> "closed"
+        (_, MkFamilyDecl _ ClosedEquations _) -> "closed"
+        (Just OpenTypeFamilyTyCon, _) | hasDatatypeClassifier mask -> "specialized open"
+        _ -> "open"
 
 {- | Translate the declaration of a datatype, newtype, boxed equality, or type
 family with the given @Type@-instantiation mask and leading Form A value slots.
