@@ -1223,6 +1223,16 @@ self-import before closing 8f.
     uses `CoCall` with a constant function to check the nominal operand
     proof. Two beta steps fix its endpoints. Reversing the operand proof
     alone invalidates the composition.
+  * A single-constructor record can fix two nominal parameters at a
+    closed tag and carrier. Its third parameter remains a relation
+    over that carrier. A field must use a supported open family with
+    those two parameters. The importer translates every field and
+    compares the entire declaration on reuse. A change to a different
+    field makes the earlier declaration unusable.
+    This checks all twelve fields of `boolHeytingAlgebra`. Swapping
+    the two meet projections fails. The generic mutation leaves this
+    record unchanged, so count the swap separately. The abstract laws
+    and `propHeytingAlgebra` remain outside this check.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
@@ -1246,18 +1256,28 @@ self-import before closing 8f.
        excludes a second demand through an ordinary application spine.
        A Many binder remains live. The source budget bounds the new one.
 
-       The open example composes allocation, dereference and beta
-       reduction inside a spent let. The endpoint is a nested lambda
-       answer. Its `SpentOneBody` records zero binder usage. Extending
-       the no-demand theorem to this larger fragment remains open.
-       For a live let with a ready demand spine, the forcing rule
-       requires a typed step on the right-hand side within its usage
-       budget. It preserves the body, type and usage bound. For
-       `let_p f = (let₁ x = e in v) in b`, the lift checker recognizes
-       literal One or Many for `p` and ordinary lambda usage for `v`
-       and `b`. On success, it moves `x` out with grade `p`, shifts
-       `b` below `f`, and returns a typed step with a usage bound.
-       General let lifting and nested demand contexts remain open.
+       A live parent may contain a spent child. The proof of a step
+       under the parent requires the new body's let-index premise.
+       It charges the parent's right-hand side once at its original
+       grade. A four-step example forces a binding, moves a nested let,
+       dereferences the function and allocates its argument. Both
+       grade profiles reach a lambda under three lets.
+
+       A typed path can select a variable through the function of an
+       application, a let body or a demanded right-hand side. Entering
+       the body increases the slot by one. Entering the right-hand side
+       keeps the slot and requires a separate path from the body to
+       its binder. This rules out a second demand for a spent One cell
+       even after beta introduces a nested let. The proof requires the
+       typed path. Erasure alone does not provide it.
+
+       The forcing proof requires a typed step on the right-hand side
+       within its usage budget. For `let_p f = (let_q x = e in v) in b`,
+       the lifting proof recognizes literal One or Many for both grades
+       and ordinary lambda usage for `v` and `b`. On success, the proof
+       moves `x` out with grade `p · q`, shifts `b` below `f` and
+       bounds the new usage by the old one. Symbolic let lifting,
+       general case contexts and full typed preservation remain open.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of

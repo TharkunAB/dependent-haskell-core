@@ -10,6 +10,8 @@ For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the
 concrete preorder example. The terminal category's composition proof
 checks the operand equality even though the result ignores the operand.
+The Boolean Heyting algebra checks with both nominal parameters fixed
+and the relation parameter still open. Compare every field on reuse.
 The abstract classifier case still needs a representation for kind
 arguments and repeated classifier variables.
 
@@ -18,11 +20,14 @@ evaluated right-hand side and ordinary lambda usage evidence for
 both the right-hand side and the complete body. Forcing preserves
 typing and a usage bound when the caller supplies the corresponding
 step for the right-hand side. The open example supplies each step
-and reaches a nested lambda answer.
-A separate check can move an inner One let out of a live One or
-Many binding. It must recognize ordinary lambda usage for the inner
-and outer bodies. A general preservation proof for nested demand
-contexts remains open.
+and reaches a lambda under three lets. A live parent may contain a
+spent child. Both literal let grades are supported in either position
+when floating a nested binding with ordinary lambda bodies.
+
+A typed demand path can traverse applications, let bodies and demanded
+right-hand sides. The proof excludes a second use of a spent One cell
+along these paths. It does not derive such a path from arbitrary
+erased syntax. Keep case contexts and symbolic let grades separate.
 
 Report self-import coverage and totality separately. Compare the same
 modules and optimization levels.
