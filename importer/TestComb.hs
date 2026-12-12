@@ -813,6 +813,26 @@ testBLCAndCertificates = do
     (rhoWBits, nRhoW) <- assertRight "lower W to Rosser rho" (lowerToOnePointBits CertRho wTerm)
     (rhoYBits, nRhoY) <- assertRight "lower Y_Tromp to Rosser rho" (lowerToOnePointBits CertRho yTrompBLC)
     assert "one-point basis bit lengths > 0" (nZeta > 0 && nKappa > 0 && nRhoW > 0 && nRhoY > 0)
+    parsedFree <- assertRight "open syntax is parsed" (parseBLCString "10")
+    let badScopes =
+            [ ("index -1 at depth 1", BLLam (BLVar (-1)))
+            , ("index 0 at depth 0", parsedFree)
+            , ("index 1 at depth 1", BLLam (BLVar 1))
+            ]
+        rejectsScope why = either (why `isInfixOf`) (const False)
+        testBadScope (why, term) =
+            assert
+                ("all one-point emitters reject " ++ why)
+                ( all (\mode -> rejectsScope why (lowerToOnePointBits mode term)) [CertZeta, CertKappa, CertRho]
+                    && rejectsScope why (lowerAutoBLCBits term)
+                )
+        openWorker = BLApp (BLVar 0) idTerm
+        closedWorker = BLLam openWorker
+    mapM_ testBadScope badScopes
+    openWorkerH <- assertRight "abstract the open worker" (abstractToHTerm CTierBCI openWorker)
+    assert "abstraction retains the open worker dependency" (openWorkerH == HApp (HVar Zero) HI)
+    (workerBits, workerLen) <- assertRight "emit the worker after abstracting its dependency" (lowerToOnePointBits CertZeta closedWorker)
+    assert "auto emits the same closed worker" (lowerAutoBLCBits closedWorker == Right (CTierBCI, workerBits, workerLen))
     -- Identity-framed self-evaluating binary bitstream round-trips (.iota, .rho, .kappa, .zeta, .blc)
     let checkBinRoundTrip label mode expectedMode expectedPrefix asciiBits = do
             assert (label ++ " identity prefix matches") (certModeIdentityPrefix mode == Just expectedPrefix)
@@ -857,11 +877,11 @@ testBLCAndCertificates = do
     assert "classify Omega == CTierBCIW" (classifyBLCTier omegaBLC == CTierBCIW)
     assert "Omega rejected by zeta" (either (const True) (const False) (lowerToOnePointBits CertZeta omegaBLC))
     assert "Omega rejected by kappa" (either (const True) (const False) (lowerToOnePointBits CertKappa omegaBLC))
-    -- Verified kernel lowerAutoOnePointBits agrees with classifyBLCTier + lowerToOnePointBits on all 3 substructural corners
-    assert "lowerAutoBLCBits id matches zeta" (lowerAutoBLCBits idTerm == (CTierBCI, zetaBits, nZeta))
-    assert "lowerAutoBLCBits K matches kappa" (lowerAutoBLCBits kTerm == (CTierBCK, kappaBits, nKappa))
-    assert "lowerAutoBLCBits W matches rho" (lowerAutoBLCBits wTerm == (CTierBCIW, rhoWBits, nRhoW))
-    assert "lowerAutoBLCBits Y_Tromp matches rho" (lowerAutoBLCBits yTrompBLC == (CTierBCIW, rhoYBits, nRhoY))
+    -- Auto and explicit emission agree on each of the specialized bases.
+    assert "lowerAutoBLCBits id matches zeta" (lowerAutoBLCBits idTerm == Right (CTierBCI, zetaBits, nZeta))
+    assert "lowerAutoBLCBits K matches kappa" (lowerAutoBLCBits kTerm == Right (CTierBCK, kappaBits, nKappa))
+    assert "lowerAutoBLCBits W matches rho" (lowerAutoBLCBits wTerm == Right (CTierBCIW, rhoWBits, nRhoW))
+    assert "lowerAutoBLCBits Y_Tromp matches rho" (lowerAutoBLCBits yTrompBLC == Right (CTierBCIW, rhoYBits, nRhoY))
     let hilbReport = formatHilbertCertReport "id" idTerm
     assert "Hilbert cert report verifies all 3 certs" ("Just" `isInfixOf` hilbReport)
     assert "Hilbert cert report points Dependent Core proofs to --cert=lf" ("--cert=lf" `isInfixOf` hilbReport)

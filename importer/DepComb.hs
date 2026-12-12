@@ -66,6 +66,7 @@ import DHCoreHost.BLC (
     SuperoptEntryResult (..),
     blcStats,
     certModeName,
+    checkClosedBLC,
     compileAndVerifySystemTEntry,
     encodeBLCString,
     evalBLC,
@@ -956,5 +957,6 @@ runAutoMode mode sig env entryName arts fmt outPath = do
     bt <- either die pure $ case caSuperoptBLC arts of
         Just (soT, _, _, _) -> Right soT
         Nothing -> rtermToBLC sig (caClosedRTerm arts)
+    either die pure (checkClosedBLC bt)
     let mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
     writeOutput outPath (formatAutoModeReport mode env entryName mIotaBits bt)

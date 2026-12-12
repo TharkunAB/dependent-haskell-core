@@ -48,6 +48,7 @@ module DHCoreHost.BLC (
     blcToPTerm,
     classifyBLCTier,
     abstractToHTerm,
+    checkClosedBLC,
     lowerToOnePointBits,
     lowerAutoBLCBits,
     SystemTReport (..),
@@ -687,7 +688,7 @@ explainSubstructuralReject want got = case (want, got) of
         "term weakens an unused binder; outside relevant BCIW / Rosser rho (use --cert=kappa or --cert=iota)"
     _ -> "term is outside requested substructural tier " ++ show want
 
--- | Bracket-abstract a closed 'BLCTerm' into an 'HTerm' via verified 'KSub.abstractPTerm'.
+-- | Bracket-abstract a 'BLCTerm' into an 'HTerm', preserving free variables.
 abstractToHTerm :: CertTier -> BLCTerm -> Either String HTerm
 abstractToHTerm ctier term =
     let pt = blcToPTerm term
@@ -695,6 +696,16 @@ abstractToHTerm ctier term =
      in case KSub.abstractPTerm tier pt of
             Just ht -> Right ht
             Nothing -> Left (explainSubstructuralReject tier (KSub.classifyPTier pt))
+
+-- | Check de Bruijn indices before converting a closed term to a basis tree.
+checkClosedBLC :: BLCTerm -> Either String ()
+checkClosedBLC = checkAt 0
+  where
+    checkAt depth (BLVar x)
+        | 0 <= x && x < depth = Right ()
+        | otherwise = Left ("one-point encoding requires a closed BLC term: index " ++ show x ++ " at depth " ++ show depth)
+    checkAt depth (BLLam b) = checkAt (depth + 1) b
+    checkAt depth (BLApp f a) = checkAt depth f >> checkAt depth a
 
 {- | Compile a closed 'BLCTerm' into one-point prefix bit-code for @zeta@ (@BCI@),
 @kappa@ (@BCK@), or Rosser @rho@ (@BCIW@ / @{I, J}@) via verified
@@ -712,19 +723,25 @@ lowerToOnePointBits mode term = case mode of
     CertRho -> lowerForTier TierBCIW
     _ -> Left ("lowerToOnePointBits called with non-one-point mode: " ++ certModeName mode)
   where
-    pt = blcToPTerm term
-    lowerForTier tier = case KSub.lowerPTermToOnePointBits tier pt of
-        Just bs ->
-            let s = bitsToString bs
-             in Right (s, length s)
-        Nothing -> Left (explainSubstructuralReject tier (KSub.classifyPTier pt))
+    lowerForTier tier = do
+        checkClosedBLC term
+        lowerBLCAtTier tier (blcToPTerm term)
 
--- | Classify and lower a 'BLCTerm' to its strongest one-point basis via verified 'KSub.lowerAutoOnePointBits'.
-lowerAutoBLCBits :: BLCTerm -> (CertTier, String, Int)
-lowerAutoBLCBits term =
-    let (tier, bs) = KSub.lowerAutoOnePointBits (blcToPTerm term)
-        s = bitsToString bs
-     in (tierToCertTier tier, s, length s)
+lowerBLCAtTier :: Tier -> PTerm -> Either String (String, Int)
+lowerBLCAtTier tier pt = case KSub.lowerPTermToOnePointBits tier pt of
+    Just bs ->
+        let s = bitsToString bs
+         in Right (s, length s)
+    Nothing -> Left (explainSubstructuralReject tier (KSub.classifyPTier pt))
+
+-- | Check and lower a closed 'BLCTerm' to its strongest one-point basis.
+lowerAutoBLCBits :: BLCTerm -> Either String (CertTier, String, Int)
+lowerAutoBLCBits term = do
+    checkClosedBLC term
+    let pt = blcToPTerm term
+        tier = KSub.classifyPTier pt
+    (bits, size) <- lowerBLCAtTier tier pt
+    Right (tierToCertTier tier, bits, size)
 
 -- ---------------------------------------------------------------------------
 -- Verified Gödel System T fragment compiler (DHCore.Dep.Hilbert.SystemTCompile)
