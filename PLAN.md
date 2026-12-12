@@ -1200,8 +1200,9 @@ self-import before closing 8f.
     endpoints are checked. The importer checks any linked table against
     the current declaration before reuse. General overlap remains open.
   * The importer checks family captures in pattern order and puts the
-    rightmost capture at index zero. Leading declaration slots still
-    need the corresponding kind and scope checks.
+    rightmost capture at index zero. A parameter or capture kind can
+    refer to the leading declaration slots. The slots themselves must
+    have closed kinds.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
   * The importer can specialize an ordinary open family at a closed
     datatype such as `Nat`. It substitutes the classifier into the
@@ -1270,6 +1271,18 @@ self-import before closing 8f.
        its binder. This rules out a second demand for a spent One cell
        even after beta introduces a nested let. The proof requires the
        typed path. Erasure alone does not provide it.
+
+       An ordinary or retained application can take a checked step on
+       the function side. The argument and its usage stay fixed.
+       The retained result remains `instTm b arg` at that argument.
+       A live let can also move outside either form of application.
+       Only the argument moves under the binder. This step requires
+       a literal application grade and ordinary lambda usage for the
+       function body and the argument. Its proof derives the new
+       let-index constraint from the original one and the freshness
+       of the shifted argument. In the retained case,
+       `shiftTyInstTm` relates the shifted inner result to the original
+       result. Lowering the result restores the original indices.
 
        The forcing proof requires a typed step on the right-hand side
        within its usage budget. For `let_p f = (let_q x = e in v) in b`,
@@ -1418,12 +1431,15 @@ arguments in that order. Reversing the environment for de Bruijn
 lookup does not reverse the telescope. The current artifact format
 keeps this order for promoted patterns too.
 
-The importer still requires closed slot kinds and excludes references
-to slots in parameter and capture kinds. Check these three restrictions
-separately. Preserve the correspondence between a live declaration,
-its equations and the arguments used to instantiate them. A change to
-the scope of an earlier slot must never change which variable a later
-occurrence denotes.
+The leading declaration slots need closed kinds. A parameter or
+capture kind may use those slots. In `DepFormAFamBad`, both the
+family and the equation quantify over `plus`, `n` and a witness of
+`Tag (plus n Z)`, in that order. The equation result ignores the
+witness. The kernel still checks the witness kind when it reconstructs
+the left-hand side and when it checks the actual arguments.
+Both the open and concrete uses check without a local assumption.
+Replacing only the branch witness kind with `Tag (plus (S n) Z)`
+makes the signature ill formed.
 
 **A separate classifier limit.** The `PropInImage` constructor brings
 the `GenCat` superclass into the declaration closure of `PropElem`.
@@ -2001,7 +2017,10 @@ of the upstream modules again. The increments, in the order of the work:
   `Syntax`, and `Ends` show no blowup.
 - **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
   - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
-  - **Open Point 1 (type families over slots):** Supported without pins when all slot kinds are closed and all family parameter and capture kinds are independent of the leading slots (`PlusFam`, `PlusFamN`, `DownFam`). Dependent family parameter or slot kinds fail closed without pinning (`DepFormAFamBad.hs`) until Slice `9c` aligns `Family.Equation.patternArgs` with `paramCtx` binder order.
+  - **Open Point 1 (type families over slots).** The importer can leave
+    the leading slots unpinned when their kinds are closed. Parameter
+    and capture kinds can use those slots. See "Resume Slice 9" for
+    the open and concrete tests in `DepFormAFamBad.hs`.
   - **Open Point 2 (knots and declarations needing reduction):** Compiler probes confirmed that GHC rejects all 9 function-declaration knot variants (`[GHC-70566]`), so no knot fallback is needed. General `declRoots` are removed from `pinnedSourceDefs` (unpinning all 10 source-table functions of `DHCore.Dep.Typing` with zero lost self-host cases). Only `declCoRoots` (local functions reduced via `D:T:f` casts inside a declaration, `0` across all 81 self-host modules; control `DepFormAPin.hs`) stay pinned as the fast path.
   - **Acceptance:** `DepFormAUp`, `DepFormAValOnly`, `DepFormADown`, `DepFormAPin`, and `DepFormAFamBad` pass at `-O0` and `-O2` in `scripts/check.sh`, together with Named `.ohs` v4 `SlotVal` vs `SlotEq` ABI-stability checks across body edits and `foo`/`bar` reordering, plus zero self-host regressions and `+RTS -s` measurements on `DHCore.Dep.{Roles,Context,Syntax,Ends,Typing}`.
 - **Coercion-parameterized declarations (`ECoer` in `MkDecl`, open follow-up to Form A Open Point 2a).** Extend kernel declaration parameter telescopes (`MkDecl`, `MkNewDecl`, `MkFamilyDecl`) with nominal coercion parameters (`ECoer`) so a declaration whose constructors or equations embed a `D:T:f` axiom reduction (such as `NeedsRedOpen` in `DepFormAPin.hs`) can take the transparent row's equation slot as a parameter instead of relying on the `declCoRoots` fast-path pin (which currently has `0` hits across self-host).

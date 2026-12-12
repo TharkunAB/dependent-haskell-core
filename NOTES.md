@@ -1818,9 +1818,10 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     declarations abstracting it, preserving original order when unconstrained.
   - **Open Point 1 (type families):** `trFamilyRule` puts the Form A slots
     before the rule's captures in both the binder telescope and the
-    patterns. Each capture can use earlier captures in its kind. The
-    importer still requires closed Form A slot kinds and rejects family
-    parameter or capture kinds that mention those slots.
+    patterns. Slot kinds must be closed. The parameter and capture
+    kinds can use the earlier slots. The kernel checks the reconstructed
+    left-hand side against the declaration and checks the actual
+    arguments at their instantiated kinds.
   - **Open Point 2 (knots and declarations needing reduction):** GHC rejects
     function-declaration knots (`[GHC-70566]`), so no fallback is needed.
     Only local functions reduced via `D:T:f` inside a declaration

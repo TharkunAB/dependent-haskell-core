@@ -24,6 +24,11 @@ and reaches a lambda under three lets. A live parent may contain a
 spent child. Both literal let grades are supported in either position
 when floating a nested binding with ordinary lambda bodies.
 
+A function step preserves the argument of an ordinary or retained
+application. The retained result instantiates the codomain with that
+same argument. A distinct let-floating step moves the argument one
+slot deeper inside the let.
+
 A typed demand path can traverse applications, let bodies and demanded
 right-hand sides. The proof excludes a second use of a spent One cell
 along these paths. It does not derive such a path from arbitrary
