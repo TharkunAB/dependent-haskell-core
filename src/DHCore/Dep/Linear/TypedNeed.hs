@@ -9,12 +9,15 @@
 module DHCore.Dep.Linear.TypedNeed (
     LiveNeedStep (..),
     NeedAppSpine (..),
+    NeedBodyUse (..),
+    NeedBodyStep (..),
     preserveManyNeedSpineDeref,
     SpentOneBody (..),
     SpentOneLet (..),
     preserveNeedAppHeadDeref,
     preserveNeedBeta,
     preserveNeedHeadDeref,
+    preserveNeedLetBody,
     preserveNeedLiftInnerOne,
     preserveNeedSpineDeref,
     preserveNeedSpineForce,
@@ -29,7 +32,7 @@ import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
-import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
+import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
@@ -42,6 +45,7 @@ import DHCore.Dep.Linear.Mult (
     botFreeScale,
     subUsageMany,
     subUsageScaleBF,
+    subUsageTrans,
     uAdd (..),
     uAddAssoc,
     uAddZeroL,
@@ -52,8 +56,9 @@ import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
+    LetTermVarOk,
     SameLen (SameLenCons),
-    SubCtx,
+    SubCtx (SCCons),
     UsageCtx,
     addCtx (..),
     addCtxAssoc,
@@ -73,8 +78,8 @@ import DHCore.Dep.Linear.Usage (
 import DHCore.Dep.Logical.WkInst (shiftTyLower)
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), Sig)
-import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere))
+import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), lowerTy (..), shiftE (..), shiftTy (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -302,6 +307,70 @@ data LiveNeedStep sig g e e' a bound where
         SubCtx delta bound ->
         NeedStep (eraseTerm e) (eraseTerm e') ->
         LiveNeedStep sig g e e' a bound
+
+{- | A body may use ordinary typing, a spent One cell, or a live let
+whose body already contains spent cells.
+-}
+type NeedBodyUse :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
+data NeedBodyUse sig g e a d where
+    NeedBodyLive :: TypedUsageOk sig g e a d -> NeedBodyUse sig g e a d
+    NeedBodySpent ::
+        SpentOneBody sig g dom rhs body a d ->
+        NeedBodyUse sig g (ELet TMultOne dom rhs body) a d
+    NeedBodyLet ::
+        Is p ->
+        MultOfTy (lenCtx g) mp p ->
+        TypedUsageOk sig g rhs dom dr ->
+        NeedBodyUse sig (ETerm dom : g) body r (u : db) ->
+        SubUsage u (UMult p) ->
+        LetTermVarOk p body ->
+        NeedBodyUse sig g (ELet mp dom rhs body) (lowerTy r) (addCtx db (scaleCtx p dr))
+
+-- | A step under a let body can preserve a mixture of live and spent cells.
+type NeedBodyStep :: Sig -> List Entry -> Expr -> Expr -> Ty -> UsageCtx -> Type
+data NeedBodyStep sig g e e' a bound where
+    NeedBodyStep ::
+        HasType sig g e' a ->
+        NeedBodyUse sig g e' a d ->
+        SubCtx d bound ->
+        NeedStep (eraseTerm e) (eraseTerm e') ->
+        NeedBodyStep sig g e e' a bound
+
+{- | Lift a typed body step under a live let. Its original typing and usage
+premises supply an unchanged RHS and a bound for the head of the old body
+budget. The target body must satisfy the let's index constraint.
+-}
+preserveNeedLetBody ::
+    forall sig g mp dom rhs body body' r u db dr.
+    foreach (pm :: Mult) ->
+    HasKind sig g mp (KTy TMultiplicity) ->
+    HasKind sig g dom KType ->
+    HasType sig g rhs dom ->
+    FreshTy Zero r ->
+    MultOfTy (lenCtx g) mp pm ->
+    TypedUsageOk sig g rhs dom dr ->
+    SubUsage u (UMult pm) ->
+    LetIndexOk mp body' ->
+    NeedBodyStep sig (ETerm dom : g) body body' r (u : db) ->
+    NeedBodyStep sig g (ELet mp dom rhs body) (ELet mp dom rhs body') (lowerTy r) (addCtx db (scaleCtx pm dr))
+preserveNeedLetBody
+    pm
+    kmp
+    kdom
+    typedRhs
+    fresh
+    grade
+    rhsUse
+    oldBound
+    index
+    (NeedBodyStep typedBody bodyUse (SCCons _ old headBound tailBound) step) =
+        case sameLenR (typedUsageLen rhsUse) of
+            Is dr ->
+                NeedBodyStep
+                    (TyLet kmp kdom typedRhs typedBody fresh index)
+                    (NeedBodyLet (Is pm) grade rhsUse bodyUse (subUsageTrans old headBound oldBound) (letIndexToTermVarOk grade index))
+                    (subCtxAdd tailBound (subCtxRefl (scaleCtx pm dr)))
+                    (NLetBody step)
 
 {- | Force the actual RHS of a live let at a ready ordinary demand spine.
 The supplied RHS step checks its target against the budget of the existing
