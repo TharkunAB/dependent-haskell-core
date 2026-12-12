@@ -17,6 +17,7 @@ import qualified RawPrimitiveIndex
 import qualified RawRetainedFix
 import qualified RawScopedMethod
 import qualified RawScopedSelector
+import qualified RawStateReturn
 import qualified RawStrictFields
 import qualified RawUnitJoin
 import qualified RawVisibility
@@ -33,6 +34,7 @@ main = do
     case args of
         ("--native-solo" : rest) -> TestNativeSolo.run rest
         ("--native-solo-core" : rest) -> RawNativeSolo.run rest
+        ("--native-state-return" : rest) -> RawStateReturn.run rest
         ["--data-fix", artifact] -> RawDataFix.run artifact
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->
             RawDeclaredPremises.run libdir unit providerIface consumerIface staleIface provider consumer

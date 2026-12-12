@@ -168,6 +168,7 @@ run_kernel_level() {
     "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" \
     "$ROOT/src/DHCore/Dep/Logical/MobileEnum.hs" "$ROOT/src/DHCore/Dep/Logical/MapNullObservation.hs" \
     "$ROOT/src/DHCore/Dep/Logical/UnitWorker.hs" "$ROOT/src/DHCore/Dep/Logical/ValidateMap.hs" \
+    "$ROOT/src/DHCore/Dep/Prim/StateReturn.hs" \
     "$ROOT/src/DHCore/Dep/Logical/ValidateRows.hs" "$ROOT/src/DHCore/Dep/Logical/SequenceOrder.hs" -o "$build_dir/main-$lvl"
   "$build_dir/main-$lvl"
 }
@@ -1796,6 +1797,20 @@ check_solo_worker() {
     fi
   done
   echo "PASS singleton result preserves worker and field demand"
+}
+
+check_native_state_return() {
+  local opt cell
+  local examples="$ROOT/importer/examples"
+  for opt in $(ex_opts 0 2); do
+    cell="$build_dir/native-state-return-O$opt"
+    mkdir -p "$cell/api" "$cell/native"
+    timeout 40 "$build_dir/raw-checks" --native-state-return "$ohs_libdir" "$opt" "$cell/api" \
+      "$examples/SequentialIO.hs" "$examples/StateReturnControls.hs"
+    "$GHC" --make -O"$opt" -j1 -v0 -package-env - -i"$examples" -dcore-lint -dstg-lint -rtsopts \
+      -outputdir "$cell/native" -main-is StateReturnControls "$examples/StateReturnControls.hs" -o "$cell/demand"
+    timeout 30 "$cell/demand" +RTS -M128m -RTS
+  done
 }
 
 # Check the singleton and unit workers through hidden interfaces and their original value slots.
@@ -3631,6 +3646,7 @@ batch_add "DepIndexedInt" check_indexed_int_worker
 batch_add "DepUnitWorker" check_unit_worker
 batch_add "DepSoloWorker" check_solo_worker
 batch_add "NativeSoloWire" check_native_solo_wire
+batch_add "NativeStateReturn" check_native_state_return
 batch_add "BigMagnitude" check_big_magnitude
 batch_add "FamilyWitnesses" check_family_witnesses
 batch_add "IndexBoxWitnesses" check_normalized_index_boxes
