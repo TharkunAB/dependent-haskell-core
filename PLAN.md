@@ -1116,11 +1116,15 @@ The checker shares a validated prefix between each binding and its
 mutation. At `008ece5`, using the actual finite coercion operands
 restored 29 rejected bindings across nine library modules. Keep the
 named arithmetic proofs and `Data.Sequence.Dependent.splitFin` as
-self-import controls. The repaired aggregate run passed 104/107 rows. The
-`DHCore.Dep.Roles` row exhausted its 10,500 MiB heap. The run was
-canceled before either `DHCore.Dep.Context` row had a verdict. Compare
-the generated Core at the next promotion and require a complete passing
-self-import before closing 8f.
+self-import controls. The first run passed 104 of 107 rows before
+`DHCore.Dep.Roles` exhausted its heap. After the changes through
+`1203f81`, all 107 runs across 81 modules passed on 2026-12-04.
+
+On 2026-12-06, `29229fb` updated the suite after the library merged
+modules. At `fdfc175`, all 90 runs across 65 modules passed, including
+`Roles` and both `Context` profiles. The self-import requirement for
+8f is complete. A passing run can still leave individual bindings
+outside the supported subset. See the [coverage counts](README.md).
 
 ## Slice 9: Full GHC dependent Core extensions
 
