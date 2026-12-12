@@ -81,7 +81,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
@@ -3448,7 +3448,10 @@ rigid mismatch. Masked coercion arguments must still be reflexive.
 
 -- | Substitute the eligible closed arguments into a specialized declaration.
 maskOf :: TyCon -> [R.Type] -> [Maybe R.Type]
-maskOf tc = go TySubst.emptySubst (tyConTyVars tc)
+maskOf tc args
+    | [tag, carrier, _] <- args
+    , fixedRecordColumns tc tag carrier = [Just tag, Just carrier, Nothing]
+    | otherwise = go TySubst.emptySubst (tyConTyVars tc) args
   where
     go _ [] _ = []
     go s (_ : vs) [] = Nothing : go s vs []
@@ -3464,6 +3467,65 @@ maskOf tc = go TySubst.emptySubst (tyConTyVars tc)
     kindColumn v vs = case famTyConFlav_maybe tc of
         Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
+
+{- Note [Fixed carrier records]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A field may use an ordinary open family that returns an index of the
+record's carrier. For a saturated record at a closed tag and carrier,
+substitute both into its field before checking the family equation.
+Keep the relation parameter at its instantiated kind in the telescope.
+The mask key keeps the original parameter positions and both nominal
+declaration identities. It never gives a kind to an unreduced index.
+-}
+
+-- | Recognize the closed tag and carrier of a one-field algebraic record.
+fixedRecordColumns :: TyCon -> R.Type -> R.Type -> Bool
+fixedRecordColumns tc tag carrier
+    | isJust (Fam.monomorphicDatatype tag)
+    , isJust (Fam.monomorphicDatatype carrier)
+    , isAlgTyCon tc
+    , not (isClassTyCon tc || isNewTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
+    , tyConRoles tc == [R.Nominal, R.Nominal, R.Representational]
+    , [tagVar, carrierVar, relation] <- tyConTyVars tc
+    , tcIsLiftedTypeKind (tyVarKind tagVar)
+    , tcIsLiftedTypeKind (tyVarKind carrierVar)
+    , relationKind carrierVar (tyVarKind relation)
+    , [dc] <- tyConDataCons tc
+    , isVanillaDataCon dc
+    , not (retainedTele dc)
+    , [tagBinder, carrierBinder, _] <- dataConUnivTyVars dc
+    , [field] <- dataConOrigArgTys dc =
+        mentionsFamily tagBinder carrierBinder (R.scaledThing field)
+    | otherwise = False
+  where
+    relationKind a k = case coreFullView k of
+        R.FunTy R.FTF_T_T _ _ x (R.FunTy R.FTF_T_T _ _ y result) ->
+            eqType x (R.TyVarTy a) && eqType y (R.TyVarTy a) && tcIsLiftedTypeKind result
+        _ -> False
+
+    mentionsFamily tagBinder carrierBinder = visit
+      where
+        visit t = case coreFullView t of
+            R.TyConApp f args -> hasColumns f args || any visit args
+            R.AppTy f arg -> visit f || visit arg
+            R.FunTy _ _ _ dom cod -> visit dom || visit cod
+            R.ForAllTy _ _ body -> visit body
+            _ -> False
+        hasColumns f args
+            | Fam.promotedResultFamily f args
+            , R.TyVarTy result <- coreFullView (tyConResKind f)
+            , let columns = zip (tyConTyVars f) args
+            , Just actual <- lookup result columns
+            , eqType actual (R.TyVarTy carrierBinder) =
+                any (isTagColumn result) columns
+            | otherwise = False
+        isTagColumn result (v, actual) =
+            v /= result && tcIsLiftedTypeKind (tyVarKind v) && eqType actual (R.TyVarTy tagBinder)
+
+-- | Identify this record specialization when only the mask is available.
+isFixedRecordMask :: TyCon -> [Maybe R.Type] -> Bool
+isFixedRecordMask tc [Just tag, Just carrier, Nothing] = fixedRecordColumns tc tag carrier
+isFixedRecordMask _ _ = False
 
 -- | A mask can contain an ordinary closed kind or a datatype classifier.
 hasDatatypeClassifier :: [Maybe R.Type] -> Bool
@@ -3510,7 +3572,11 @@ maskOfCos tc cos = do
         maskR = maskOf tc rhsArgs
     unless (length cos <= length tvs && maskEq maskL maskR) $
         failM ("mismatched Type instantiation in coercion for " ++ pp tc)
-    unless (all isReflCo [c | (Just _, c) <- zip maskL cos]) $
+    let masked = [c | (Just _, c) <- zip maskL cos]
+        reflexive
+            | isFixedRecordMask tc maskL = isStrictReflNomCo
+            | otherwise = isReflCo
+    unless (all reflexive masked) $
         failM ("non-reflexive Type argument in coercion for " ++ pp tc)
     pure maskL
 
@@ -4271,7 +4337,7 @@ tyConInfoMasked tc mask = do
                     if extra == 0
                         then do
                             M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
-                            checkCachedFamily tc mask [] decl
+                            checkCachedDeclaration tc mask [] decl
                             pure (i, [])
                         else do
                             slots <- computeDeclSlots tc mask
@@ -4281,7 +4347,7 @@ tyConInfoMasked tc mask = do
                             (slotKs, _) <- trDeclSlotKinds slots
                             unless (take extra declKs == slotKs) $
                                 failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc)
-                            checkCachedFamily tc mask slots decl
+                            checkCachedDeclaration tc mask slots decl
                             pure (i, slots)
         Nothing -> do
             slots <- if isBoxedEqTyCon tc then pure [] else computeDeclSlots tc mask
@@ -5161,6 +5227,15 @@ Install the slot memo before the comparison. A recursive family RHS
 can then refer to the current declaration while building the live table.
 A failed comparison discards changes to the importer state.
 -}
+
+-- | Check a seeded declaration against the live specialized telescope.
+checkCachedDeclaration :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
+checkCachedDeclaration tc mask slots cached
+    | isFixedRecordMask tc mask = do
+        live <- trDeclMasked tc mask slots
+        unless (live == cached) $
+            failM ("upstream .ohs fixed record telescope disagrees with live GHC: " ++ pp tc)
+    | otherwise = checkCachedFamily tc mask slots cached
 
 -- | Compare a seeded family to its live declaration. See Note [Seeded family tables].
 checkCachedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
