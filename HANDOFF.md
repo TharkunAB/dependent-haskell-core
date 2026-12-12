@@ -63,7 +63,8 @@ step for the right-hand side. The open example supplies each step
 and reaches a lambda under three lets. A live parent may contain a
 spent child. A spent parent can lift a checked child step when
 the spent binder keeps zero usage. The same four-step example now
-uses each previous typed result at One and at Many. For nested lets with ordinary lambda bodies,
+uses each previous typed result at One and at Many. For nested lets
+with ordinary lambda bodies,
 `preserveNeedLift` moves the inner binding out with grade `p · q`.
 It preserves the level of each variable when shifting the outer
 grade under the new binder. The open test uses two distinct
@@ -72,13 +73,27 @@ after the step.
 
 A function step preserves the argument of an ordinary or retained
 application. The retained result instantiates the codomain with that
-same argument. A distinct let-floating step moves the argument one
-slot deeper inside the let.
+same argument. Moving a let outside the application shifts the
+argument one slot deeper. The proof preserves the lexical level of
+each variable in the argument grade.
 
-A typed demand path can traverse applications, let bodies and demanded
-right-hand sides. The proof excludes a second use of a spent One cell
-along these paths. It does not derive such a path from arbitrary
-erased syntax. Keep case contexts and symbolic let grades separate.
+For a case, a step on the scrutinee leaves the arms unchanged. A
+retained case also requires a checked equality between the old and
+new scrutinees. Compose that equality with the original index proof.
+A runtime step alone gives no such equality. For matchability,
+the selected arm stays within the join of the two usage vectors.
+
+A typed demand path can traverse applications, let bodies, demanded
+right-hand sides, both integer operands and five kinds of case
+scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
+excludes a second demand for a spent One cell along these paths.
+It requires a typed path. Arbitrary erased syntax does not supply one.
+
+For machine integer addition, check both operands at `Many`.
+The right operand can step once the left operand is a literal.
+Two literals add at the recorded target width. The importer can
+check this operation under two `I#` matches. A function with an
+unboxed `Int#` argument still needs a rule for its domain.
 
 The library module `Data.Automata.ECTA.Dependent` checks finite
 tree languages with path equalities. Use `decideAccepts` to decide
