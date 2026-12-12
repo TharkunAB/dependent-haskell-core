@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLetBody, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLetBody, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -515,7 +515,7 @@ testOpenNeedAnswer =
                         case preserveNeedAppHeadDeref [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue openNeedOperand allocated valueUsage bodyUsage RVLam of
                             (_, spent, step2) ->
                                 case preserveSpentNeedBodyBeta [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue ModeP TMultOne TMatchability (shiftE (Succ Zero) needAnswerLambda) openNeedOperand spent innerIndex of
-                                    (SpentOneBody RVLam typedTarget finalUse, step3) ->
+                                    (SpentOneBody RVLam typedTarget (NeedBodyLive finalUse), step3) ->
                                         case ( typedUsageLen finalUse
                                              , needSound
                                                 (eraseTerm needAnswerSource)
@@ -528,7 +528,99 @@ testOpenNeedAnswer =
                                                     && captured == UMult MOne
                                                     && argument == UMult MOne
                                                     && isNothing (checkTypedUsage [] [ETerm twoOneArrows, ETerm TMatchability] (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))) typedTarget)
+                                    _ -> False
             _ -> False
+
+-- | The saved outer closure captures the first free function.
+spentParentValue :: Expr
+spentParentValue = ELam ModeP TMultOne TMatchability (EApp (EVar (Succ Zero)) (EVar Zero))
+
+-- | The inner value contains the first capture and applies a second one.
+spentChildValue :: Expr
+spentChildValue =
+    ELam
+        ModeP
+        TMultOne
+        TMatchability
+        (EApp (EVar (Succ (Succ Zero))) (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)))
+
+-- | A further dereference under a spent parent leaves both captures at One.
+testNestedSpentNeedBody :: Bool
+testNestedSpentNeedBody =
+    case (letIndexDec TMultOne (EVar Zero), letIndexDec TMultOne (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue))) of
+        (Just childIndex, Just targetIndex) ->
+            case preserveNeedHeadDeref
+                []
+                [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                oneBetaArrow
+                spentChildValue
+                (TyLet KMultOne arrowKind childTyping (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl) childIndex)
+                childUse
+                RVLam of
+                (_, SpentOneLet evaluated typedDeref usedDeref, childStep) ->
+                    let childBody =
+                            NeedBodyLive
+                                ( lambdaTypedUsage
+                                    [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                    (shiftE Zero spentChildValue)
+                                    usedDeref
+                                )
+                        child ::
+                            NeedBodyStep
+                                []
+                                [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                (ELet TMultOne oneBetaArrow spentChildValue (EVar Zero))
+                                (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue))
+                                oneBetaArrow
+                                [UZero, UMult MOne, UMult MOne]
+                        child =
+                            NeedBodyStep
+                                typedDeref
+                                (NeedBodySpent (SpentOneBody evaluated typedDeref childBody))
+                                (subCtxRefl [UZero, UMult MOne, UMult MOne])
+                                childStep
+                     in case preserveNeedSpentLetBody arrowKind parentTyping RVLam (FreshTyFlag Zero oneBetaArrow Refl) targetIndex child of
+                            NeedBodyStep
+                                typedTarget
+                                (NeedBodySpent (SpentOneBody _ _ (NeedBodySpent (SpentOneBody _ _ (NeedBodyLive _)))))
+                                (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                step ->
+                                    case needStepTarget (RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (RVar Zero))) step of
+                                        Is target ->
+                                            target == RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (eraseTerm (shiftE Zero spentChildValue)))
+                                                && isNothing
+                                                    ( checkTypedUsage
+                                                        []
+                                                        [ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                                        (ELet TMultOne oneBetaArrow spentParentValue (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue)))
+                                                        typedTarget
+                                                    )
+                            _ -> False
+        _ -> False
+  where
+    arrowKind :: HasKind sig g oneBetaArrow KType
+    arrowKind = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+    parentTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow] spentParentValue oneBetaArrow
+    parentTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+    childTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow
+    childTyping =
+        TyLam
+            KMultOne
+            KMatchability
+            (TyApp (TyVar (EThere (EThere EHere))) (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar EHere)))
+            (FreshTyFlag Zero TMatchability Refl)
+    childUse :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow [UZero, UMult MOne, UMult MOne]
+    childUse =
+        LULam
+            MOne
+            LambdaOne
+            ( LUApp
+                MOne
+                LambdaOne
+                (LUVar (EThere (EThere EHere)))
+                (LUApp MOne LambdaOne (LUVar (EThere (EThere (EThere EHere)))) (LUVar EHere))
+            )
+            (SUMult SMRefl)
 
 -- | The RHS captures a free function and allocates its free argument x.
 needForceRhs :: Expr
@@ -957,7 +1049,7 @@ testOpenNeedFullAnswer =
                                 SpentOneBody
                                     valueProof
                                     typedDeref
-                                    (lambdaTypedUsage [ETerm twoOneArrows, ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability] (EApp (shiftE Zero needFullFunction) needFullArgument) usedDeref)
+                                    (NeedBodyLive (lambdaTypedUsage [ETerm twoOneArrows, ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability] (EApp (shiftE Zero needFullFunction) needFullArgument) usedDeref))
                          in case preserveSpentNeedBodyBeta
                                 []
                                 [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
@@ -1656,6 +1748,7 @@ linearTests =
     , ("linear preservation: live One and Many force the same typed RHS without moving the demand", testOpenNeedForce)
     , ("linear preservation: a forced One RHS floats with the original budget and shifted argument", testOpenNeedLiftLet)
     , ("linear preservation: force, lift, dereference and beta reach a lambda with live and spent cells", testOpenNeedFullAnswer)
+    , ("linear preservation: stepping under a spent One parent keeps both captures at One", testNestedSpentNeedBody)
     , ("linear preservation: a nested ready spine charges the previous binder at depth one", testNestedNeedScope)
     , ("linear preservation: nested demanded RHSs keep the free slot and its scaled charge", testNestedNeedRhsScope)
     , ("linear preservation: an inner Many let floats at Many under either literal grade", testOpenNeedLiftInnerMany)

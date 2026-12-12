@@ -29,6 +29,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedSpineDeref,
     preserveNeedSpineForce,
     preserveSpentNeedBodyBeta,
+    preserveNeedSpentLetBody,
     replaceNeedHead (..),
     spentOneBodyNotDemanded,
     spentOneLetNotAppHeadDemanded,
@@ -48,7 +49,7 @@ import DHCore.Dep.Linear.Mult (
     BotFree (..),
     Mult (MMany, MMul, MOne, MVar),
     SubMult (SMRefl),
-    SubUsage (SUMult),
+    SubUsage (SUBot, SUMult, SUZero),
     Usage (UBot, UMult, UZero),
     botFreeScale,
     mMul (..),
@@ -73,6 +74,7 @@ import DHCore.Dep.Linear.Usage (
     UsageCtx,
     addCtx (..),
     addCtxAssoc,
+    addCtxBF,
     addCtxComm,
     addCtxLen,
     addCtxZeroL,
@@ -144,13 +146,13 @@ data SpentOneLet sig g dom value body a delta where
         LambdaUsage True (ETerm dom : g) body r (UZero : delta) ->
         SpentOneLet sig g dom value body (lowerTy r) delta
 
--- | A typed spent One let whose body has ordinary usage with a zero head.
+-- | A typed spent One let whose body may contain other spent cells.
 type SpentOneBody :: Sig -> List Entry -> Ty -> Expr -> Expr -> Ty -> UsageCtx -> Type
 data SpentOneBody sig g dom value body a delta where
     SpentOneBody ::
         RValue (eraseTerm value) ->
         HasType sig g (ELet TMultOne dom value body) (lowerTy r) ->
-        TypedUsageOk sig (ETerm dom : g) body r (UZero : delta) ->
+        NeedBodyUse sig (ETerm dom : g) body r (UZero : delta) ->
         SpentOneBody sig g dom value body (lowerTy r) delta
 
 {- | Allocate an ordinary beta argument inside a spent One let.
@@ -195,7 +197,7 @@ preserveSpentNeedBodyBeta
                         ( SpentOneBody
                             evaluated
                             (TyLet KMultOne kdom typedValue typed fresh (LetIndexFresh (TULet mpFresh argTyFresh argFresh bodyFresh)))
-                            used
+                            (NeedBodyLive used)
                         , NLetBody step
                         )
 
@@ -629,9 +631,21 @@ typedLetSpineNotUnused x (LetSpineRhs spine _) (TUOLet (Is p) _ rhs body _ _) ze
 -- | Runtime body evidence keeps usage rows aligned with the lexical scope.
 needBodyUseLen :: NeedBodyUse sig g e a d -> SameLen g d
 needBodyUseLen (NeedBodyLive u) = typedUsageLen u
-needBodyUseLen (NeedBodySpent (SpentOneBody _ _ u)) = case typedUsageLen u of SameLenCons _ _ l -> l
+needBodyUseLen (NeedBodySpent (SpentOneBody _ _ body)) = case needBodyUseLen body of SameLenCons _ _ l -> l
 needBodyUseLen (NeedBodyLet (Is p) _ rhs body _ _) =
     case needBodyUseLen body of SameLenCons _ _ l -> addCtxLen l (scaleCtxLen p (typedUsageLen rhs))
+
+-- | Every row in mixed live and spent usage is bot-free.
+needBodyUseBF :: NeedBodyUse sig g e a d -> BotFreeCtx d
+needBodyUseBF (NeedBodyLive u) = typedUsageBF u
+needBodyUseBF (NeedBodySpent (SpentOneBody _ _ body)) = case needBodyUseBF body of BFCCons _ _ bf -> bf
+needBodyUseBF (NeedBodyLet (Is p) _ rhs body _ _) =
+    case (needBodyUseLen body, needBodyUseBF body) of
+        (SameLenCons _ _ lenB, BFCCons _ _ bfB) ->
+            addCtxBF
+                (sameLenTrans (sameLenSym lenB) (scaleCtxLen p (typedUsageLen rhs)))
+                bfB
+                (scaleCtxBF p (typedUsageBF rhs))
 
 -- | The same restriction applies to nested runtime usage with live or spent lets.
 needBodySpineNotUnused ::
@@ -642,14 +656,14 @@ needBodySpineNotUnused ::
     Void
 needBodySpineNotUnused x spine (NeedBodyLive u) zero = typedLetSpineNotUnused x spine u zero
 needBodySpineNotUnused x (LetSpineLet spine) (NeedBodySpent (SpentOneBody _ _ u)) zero =
-    typedLetSpineNotUnused (Succ x) spine u zero
+    needBodySpineNotUnused (Succ x) spine u zero
 needBodySpineNotUnused x (LetSpineLet spine) (NeedBodyLet (Is p) _ rhs body _ _) zero =
     case needBodyUseLen body of
         SameLenCons _ _ tailUsage ->
             needBodySpineNotUnused (Succ x) spine body (spineUnscaledUsage x p tailUsage (typedUsageLen rhs) zero)
 needBodySpineNotUnused _ (LetSpineRhs _ bodySpine) (NeedBodySpent (SpentOneBody _ _ u)) _ =
     -- The spent RHS has no charge. The body must demand its zero slot.
-    typedLetSpineNotUnused Zero bodySpine u Refl
+    needBodySpineNotUnused Zero bodySpine u Refl
 needBodySpineNotUnused x (LetSpineRhs spine _) (NeedBodyLet (Is p) _ rhs body _ _) zero =
     case needBodyUseLen body of
         SameLenCons _ _ tailUsage ->
@@ -664,7 +678,7 @@ spentOneBodyNotDemanded ::
     NeedCtxReady q ->
     SpentOneBody sig g dom rhs body a d ->
     Void
-spentOneBodyNotDemanded spine _ (SpentOneBody _ _ u) = typedLetSpineNotUnused Zero spine u Refl
+spentOneBodyNotDemanded spine _ (SpentOneBody _ _ u) = needBodySpineNotUnused Zero spine u Refl
 
 -- | A step under a let body can preserve a mixture of live and spent cells.
 type NeedBodyStep :: Sig -> List Entry -> Expr -> Expr -> Ty -> UsageCtx -> Type
@@ -711,6 +725,25 @@ preserveNeedLetBody
                     (NeedBodyLet (Is pm) grade rhsUse bodyUse (subUsageTrans old headBound oldBound) (letIndexToTermVarOk grade index))
                     (subCtxAdd tailBound (subCtxRefl (scaleCtx pm dr)))
                     (NLetBody step)
+
+{- | Lift a checked body step under a spent One cell. Its saved RHS
+stays uncharged. A bot-free use bounded by zero must itself be zero.
+-}
+preserveNeedSpentLetBody ::
+    HasKind sig g dom KType ->
+    HasType sig g rhs dom ->
+    RValue (eraseTerm rhs) ->
+    FreshTy Zero r ->
+    LetIndexOk TMultOne body' ->
+    NeedBodyStep sig (ETerm dom : g) body body' r (UZero : db) ->
+    NeedBodyStep sig g (ELet TMultOne dom rhs body) (ELet TMultOne dom rhs body') (lowerTy r) db
+preserveNeedSpentLetBody kdom typedRhs value fresh index (NeedBodyStep typedBody bodyUse (SCCons _ _ bound tailBound) step) =
+    case bound of
+        SUZero ->
+            let target = TyLet KMultOne kdom typedRhs typedBody fresh index
+             in NeedBodyStep target (NeedBodySpent (SpentOneBody value target bodyUse)) tailBound (NLetBody step)
+        SUBot -> case needBodyUseBF bodyUse of
+            BFCCons _ impossible _ -> case impossible of {}
 
 {- | Force the actual RHS of a live let at a ready ordinary demand spine.
 The supplied RHS step checks its target against the budget of the existing
