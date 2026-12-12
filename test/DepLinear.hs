@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LiveNeedStep (..), NeedAppSpine (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LiveNeedStep (..), NeedAppSpine (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerOne, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -392,7 +392,15 @@ type NeedForceEnv = [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchabilit
 
 -- | The same force preserves a live One or Many let and leaves z at One.
 testOpenNeedForce :: Bool
-testOpenNeedForce =
+testOpenNeedForce = testOpenNeedForceTrace False
+
+-- | Floating the forced RHS keeps f at zero and moves z past the new binder.
+testOpenNeedLiftLet :: Bool
+testOpenNeedLiftLet = testOpenNeedForceTrace True
+
+-- | Run both grade profiles, with the lift check enabled for the two-step trace.
+testOpenNeedForceTrace :: Bool -> Bool
+testOpenNeedForceTrace checkLift =
     force TMultOne MOne KMultOne MOOne (SUMult SMRefl)
         && force TMultMany MMany KMultMany MOMany (SUMult SMMany)
   where
@@ -477,7 +485,7 @@ testOpenNeedForce =
                         )
                         (TUOLet (Is p) grade rhsUsage bodyUse headUse (letIndexToTermVarOk grade letIndex))
                         rhsStep of
-                        LiveNeedStep _ _ (SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step ->
+                        LiveNeedStep forcedTyping forcedUsage originalBudget@(SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step ->
                             case needStepTarget (RLet (eraseTerm needForceRhs) (eraseTerm needForceBody)) step of
                                 Is target ->
                                     k == UMult p
@@ -487,6 +495,30 @@ testOpenNeedForce =
                                         && z == UMult MOne
                                         && originalZ == UMult MOne
                                         && target == RLet (RLet (RVar (Succ Zero)) (eraseTerm needAnswerLambda)) (RApp (RVar Zero) (RVar (Succ (Succ (Succ Zero)))))
+                                        && ( not checkLift
+                                                || case preserveNeedLiftInnerOne
+                                                    []
+                                                    [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                                    mp
+                                                    oneBetaArrow
+                                                    TMatchability
+                                                    (EVar (Succ Zero))
+                                                    needAnswerLambda
+                                                    needForceBody
+                                                    forcedTyping
+                                                    forcedUsage of
+                                                    Nothing -> False
+                                                    Just (LiveNeedStep _ _ liftedBudget stepLift) ->
+                                                        case (subCtxTrans liftedBudget originalBudget, needStepTarget target stepLift) of
+                                                            (SCCons newK oldK _ (SCCons newX oldX _ (SCCons newZ oldZ _ SCNil)), Is lifted) ->
+                                                                newK == UMult p
+                                                                    && oldK == UMult p
+                                                                    && newX == UMult p
+                                                                    && oldX == UMult p
+                                                                    && newZ == UMult MOne
+                                                                    && oldZ == UMult MOne
+                                                                    && lifted == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
+                                           )
             _ -> False
 
 -- | A second reference in the operand violates the live One let's usage.
@@ -1021,6 +1053,7 @@ linearTests =
     , ("linear preservation: One dereference keeps three graded operands in order", testNeedSpineDeref)
     , ("linear preservation: Many dereference leaves a live operand use under the original free budget", testManyNeedSpineDeref)
     , ("linear preservation: live One and Many force the same typed RHS without moving the demand", testOpenNeedForce)
+    , ("linear preservation: a forced One RHS floats with the original budget and shifted argument", testOpenNeedLiftLet)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

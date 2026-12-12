@@ -15,6 +15,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedAppHeadDeref,
     preserveNeedBeta,
     preserveNeedHeadDeref,
+    preserveNeedLiftInnerOne,
     preserveNeedSpineDeref,
     preserveNeedSpineForce,
     preserveSpentNeedBodyBeta,
@@ -24,11 +25,12 @@ module DHCore.Dep.Linear.TypedNeed (
     spentOneLetNotSpineDemanded,
 ) where
 
-import DHCore.Dep.Context (Insert (InsZ))
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody), ctxDepth (..), fillNeedCtx (..))
+import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
-import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftedE, freshToTypeUnusedE)
+import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
+import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -39,12 +41,14 @@ import DHCore.Dep.Linear.Mult (
     Usage (UMult, UZero),
     botFreeScale,
     subUsageMany,
+    subUsageScaleBF,
     uAdd (..),
     uAddAssoc,
+    uAddZeroL,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx)
-import DHCore.Dep.Linear.Tier (LambdaUsage (..))
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev)
+import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
@@ -66,10 +70,12 @@ import DHCore.Dep.Linear.Usage (
     subCtxScaleBF,
     zeroCtx (..),
  )
+import DHCore.Dep.Logical.WkInst (shiftTyLower)
+import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), Sig)
-import DHCore.Dep.Syntax (Expr (..), TermMode, Ty (..), lowerTy (..), shiftE (..), shiftTy (..))
+import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), lowerTy (..), shiftE (..), shiftTy (..))
 import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere))
-import DHCore.Dep.Weaken (tyWk)
+import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -333,6 +339,128 @@ preserveNeedSpineForce
                             (TUOLet (Is p) grade targetUse bodyUse binderUse checkedIndex)
                             (subCtxAdd (subCtxRefl db) (subCtxScaleBF p p (typedUsageBF targetUse) SMRefl sub))
                             (NForce (Is q) ready step)
+
+-- | A floated One RHS inherits the old literal outer grade.
+liftInnerOneGrade ::
+    forall depth mp p rhs.
+    foreach (dom :: Ty) (body :: Expr) ->
+    MultOfTy depth mp p ->
+    LetIndexOk TMultOne rhs ->
+    Maybe
+        ( Tuple3
+            (MultOfTy (Succ depth) (shiftTy Zero mp) p)
+            (LetIndexOk mp (ELet (shiftTy Zero mp) (shiftTy Zero dom) rhs (shiftE (Succ Zero) body)))
+            (uScale p (UMult MOne) :~: UMult p)
+        )
+liftInnerOneGrade dom body MOOne (LetIndexFresh rhsIndex) =
+    Just
+        ( MOOne
+        , LetIndexFresh
+            (TULet (freshShiftedTy Zero TMultOne) (freshShiftedTy Zero dom) rhsIndex (freshToTypeUnusedE (freshShiftedE (Succ Zero) body)))
+        , Refl
+        )
+liftInnerOneGrade _ _ MOMany _ = Just (MOMany, LetIndexMany, Refl)
+liftInnerOneGrade _ _ MOVar _ = Nothing
+liftInnerOneGrade _ _ (MOMul _ _) _ = Nothing
+
+-- | Moving the One RHS redistributes its original charge.
+liftInnerOneBudget ::
+    foreach (p :: Mult) ->
+    SameLen g db ->
+    SameLen g dv ->
+    SameLen g dx ->
+    BotFreeCtx dv ->
+    BotFreeCtx dx ->
+    SubCtx
+        (addCtx (addCtx db (scaleCtx p dv)) (scaleCtx p dx))
+        (addCtx db (scaleCtx p (addCtx dv (scaleCtx MOne dx))))
+liftInnerOneBudget p lenB lenV lenX bfV bfX =
+    case (sameLenR lenB, scaleOneBudget lenX) of
+        (Is db, Refl) ->
+            let scaledV = scaleCtxLen p lenV
+                scaledX = scaleCtxLen p lenX
+             in case addCtxAssoc (sameLenTrans (sameLenSym lenB) scaledV) (sameLenTrans (sameLenSym scaledV) scaledX) of
+                    Refl -> subCtxAdd (subCtxRefl db) (subCtxScaleAddDistRev p (sameLenTrans (sameLenSym lenV) lenX) bfV bfX)
+
+{- | Float a live One RHS out of a live One or Many let.
+The new outer grade is @p * One = p@. Recognize ordinary usage for the
+old body and the inner value. Weakening the old body inserts a zero usage
+at depth one.
+-}
+preserveNeedLiftInnerOne ::
+    forall a delta.
+    foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (argTy :: Ty) (arg :: Expr) (value :: Expr) (body :: Expr) ->
+    HasType sig g (ELet mp dom (ELet TMultOne argTy arg value) body) a ->
+    TypedUsageOk sig g (ELet mp dom (ELet TMultOne argTy arg value) body) a delta ->
+    Maybe
+        ( LiveNeedStep
+            sig
+            g
+            (ELet mp dom (ELet TMultOne argTy arg value) body)
+            (ELet mp argTy arg (ELet (shiftTy Zero mp) (shiftTy Zero dom) value (shiftE (Succ Zero) body)))
+            a
+            delta
+        )
+preserveNeedLiftInnerOne
+    sig
+    g
+    mp
+    dom
+    argTy
+    _
+    value
+    body
+    (TyLet kmp kdom (TyLet KMultOne karg typedArg typedValue innerFresh innerIndex) typedBody outerFresh outerIndex)
+    (TUOLet (Is p) grade (TUOLet _ MOOne argUse valueUse innerBound _) bodyUse outerBound _) =
+        case (liftInnerOneGrade dom body grade innerIndex, checkLambdaUsage True bodyUse, checkLambdaUsage True valueUse) of
+            (Just (shiftedGrade, floatedIndex, productGrade), Just ordinaryBody, Just ordinaryValue) ->
+                case (typeOfD sig (ETerm argTy : g) value typedValue, typeOfD sig (ETerm dom : g) body typedBody) of
+                    (Is innerType, Is resultType) ->
+                        case ( lambdaTypeMatches (ETerm dom : g) body ordinaryBody typedBody
+                             , lambdaTypeMatches (ETerm argTy : g) value ordinaryValue typedValue
+                             , lowerFresh innerType innerFresh
+                             , shiftTyLower Zero resultType
+                             , substShiftTy Zero (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) (lowerTy resultType)
+                             , eraseShift (Succ Zero) body
+                             , productGrade
+                             ) of
+                            (Refl, Refl, Refl, Refl, Refl, Refl, Refl) ->
+                                let shifted = tyWk @(ETerm argTy) sig (Succ Zero) (ETerm dom : g) body (InsS InsZ) typedBody
+                                    shiftedUse = weakenLambda (Succ Zero) (ETerm dom : g) (ETerm (shiftTy Zero dom) : ETerm argTy : g) body (InsS InsZ) ordinaryBody
+                                    shiftedIndex = letIndexShift Zero mp body outerIndex
+                                 in case (typedUsageLen bodyUse, typedUsageLen valueUse, typedUsageBF valueUse) of
+                                        (SameLenCons _ _ lenB, SameLenCons _ headV lenV, BFCCons _ bfHead bfV) ->
+                                            case uAddZeroL (uScale p headV) of
+                                                Refl ->
+                                                    Just
+                                                        ( LiveNeedStep
+                                                            ( TyLet
+                                                                kmp
+                                                                karg
+                                                                typedArg
+                                                                ( TyLet
+                                                                    (kindWk @(ETerm argTy) sig Zero g mp InsZ kmp)
+                                                                    (kindWk @(ETerm argTy) sig Zero g dom InsZ kdom)
+                                                                    typedValue
+                                                                    shifted
+                                                                    (freshShiftTy (Succ Zero) outerFresh)
+                                                                    shiftedIndex
+                                                                )
+                                                                (freshShiftedTy Zero (lowerTy resultType))
+                                                                floatedIndex
+                                                            )
+                                                            ( TUOLet
+                                                                (Is p)
+                                                                grade
+                                                                argUse
+                                                                (TUOLet (Is p) shiftedGrade valueUse (lambdaTypedUsage (ETerm (shiftTy Zero dom) : ETerm argTy : g) (shiftE (Succ Zero) body) shiftedUse) outerBound (letIndexToTermVarOk shiftedGrade shiftedIndex))
+                                                                (subUsageScaleBF p p headV (UMult MOne) bfHead SMRefl innerBound)
+                                                                (letIndexToTermVarOk grade floatedIndex)
+                                                            )
+                                                            (liftInnerOneBudget p lenB lenV (typedUsageLen argUse) bfV (typedUsageBF argUse))
+                                                            NLiftLet
+                                                        )
+            _ -> Nothing
 
 -- | A demanded variable at the head of an ordinary spine has nonzero usage.
 needSpineUsesHead ::
