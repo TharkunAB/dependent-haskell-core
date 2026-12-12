@@ -16,7 +16,9 @@ module DHCore.DepImport.Family (
     checkArgumentKinds,
     monomorphicDatatype,
     promotedResultFamily,
+    appliedPromotedResultFamily,
     promotedFamilyUse,
+    appliedPromotedFamilyUse,
     LambdaFamily (..),
     isLambdaFamily,
     lambdaBranches,
@@ -39,7 +41,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
 import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName, tyConResKind, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, mkTyVarTy, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, stableNameCmp)
@@ -241,6 +243,47 @@ promotedResultFamily tc args
         length args == tyConArity tc && not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
     | otherwise = False
 
+-- | Recognize the supported applied-carrier shape of an ordinary open family.
+appliedPromotedResultFamily :: TyCon -> [Type] -> Bool
+appliedPromotedResultFamily tc = isJust . appliedPromotedCarrier tc
+
+{- | Identify the fixed carrier column and the exact carrier parameters.
+The declared result must apply one telescope variable to distinct variables
+from that telescope. The application supplies a closed algebraic head for it.
+-}
+appliedPromotedCarrier :: TyCon -> [Type] -> Maybe (Int, TyCon, [Type])
+appliedPromotedCarrier tc args = do
+    guard (length args == tyConArity tc)
+    Just OpenTypeFamilyTyCon <- pure (famTyConFlav_maybe tc)
+    let binders = tyConTyVars tc
+        (headTy, indices) = splitAppTys (tyConResKind tc)
+    headVar <- getTyVar_maybe headTy
+    indexVars <- traverse getTyVar_maybe indices
+    guard (not (null indexVars) && length (nub (headVar : indexVars)) == 1 + length indexVars)
+    headSlot <- findIndex (== headVar) binders
+    let inputs = zip binders args
+    headArg <- lookup headVar inputs
+    indexArgs <- traverse (`lookup` inputs) indexVars
+    (parent, []) <- splitTyConApp_maybe (coreFullView headArg)
+    guard (isAlgTyCon parent && not (isNewTyCon parent || isCoinductiveTyCon parent))
+    guard (length indexArgs == tyConArity parent)
+    let carrier = mkTyConApp parent indexArgs
+    guard (tcIsLiftedTypeKind (typeKind carrier))
+    guard (eqType carrier (typeKind (mkTyConApp tc args)))
+    pure (headSlot, parent, indexArgs)
+
+-- | Verify a saturated vanilla nullary constructor at the exact carrier indices.
+nullaryAtCarrier :: TyCon -> [Type] -> Type -> Bool
+nullaryAtCarrier parent params rhs
+    | Just (p, args) <- splitTyConApp_maybe (coreFullView rhs)
+    , Just dc <- isPromotedDataCon_maybe p =
+        dataConTyCon dc == parent
+            && isVanillaDataCon dc
+            && null (dataConOrigArgTys dc)
+            && length (dataConUnivTyVars dc) == length params
+            && eqTypes args params
+    | otherwise = False
+
 {- | An exact lifted inductive datatype with no parameters.
 See Note [Closed family kind classifiers] in "DHCore.DepImport".
 -}
@@ -326,6 +369,47 @@ promotedFamilyUse env tc args = do
             concat <$> traverse (rhsCaptures vars) fields
         | otherwise = Left "promoted family must have a linear constructor RHS"
 
+{- | Normalize at a declared fixed carrier head, using a single authentic
+nominal rule. Each remaining column is either a distinct branch variable or
+an exact monomorphic datatype. The RHS has no fields and its complete
+parameter list agrees with the instantiated result carrier.
+-}
+appliedPromotedFamilyUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
+appliedPromotedFamilyUse env tc args = do
+    decl <- lookupFamily env tc
+    let actualTyCon = familyTyCon decl
+    (headSlot, parent, params) <-
+        maybe (Left "applied promoted family requires a closed algebraic result head") Right (appliedPromotedCarrier actualTyCon args)
+    checkArgumentKinds (tyConTyVars actualTyCon) args
+    let branches = familyBranches decl
+    checkOpenApartness branches
+    case [(i, name, b, ts) | (i, (name, b)) <- zip [0 ..] branches, Just ts <- [match actualTyCon headSlot b]] of
+        [(index, name, branch, ts)] -> do
+            (lhs, rhs) <- instantiate actualTyCon branch ts
+            unless (eqTypes lhs args && nullaryAtCarrier parent params rhs) $
+                Left "applied promoted family RHS is not an exact nullary constructor"
+            pure (FamilyUse decl index name ts lhs rhs)
+        _ -> Left "no canonical promoted family equation at the applied carrier head"
+  where
+    match actualTyCon headSlot branch = do
+        let patterns = coAxBranchLHS branch
+            vars = coAxBranchTyVars branch
+        guard (length patterns == length args)
+        (_, parent, params) <- appliedPromotedCarrier actualTyCon patterns
+        guard (nullaryAtCarrier parent params (coAxBranchRHS branch))
+        columns <- traverse (matchColumn headSlot vars) (zip3 [0 ..] patterns args)
+        let captures = catMaybes columns
+        guard (length captures == length vars && length (nub (map fst captures)) == length vars)
+        traverse (`lookup` captures) vars
+    matchColumn headSlot vars (i, pat, actual)
+        | i == headSlot = do
+            (_, []) <- splitTyConApp_maybe (coreFullView pat)
+            guard (eqType pat actual)
+            pure Nothing
+        | Just v <- getTyVar_maybe (coreFullView pat), v `elem` vars = pure (Just (v, actual))
+        | Just _ <- monomorphicDatatype pat, eqType pat actual = pure Nothing
+        | otherwise = Nothing
+
 -- | Instantiate a homogeneous type-only telescope in binder order.
 instantiate :: TyCon -> CoAxBranch -> [Type] -> Either String ([Type], Type)
 instantiate tc b ts = do
@@ -339,8 +423,11 @@ instantiate tc b ts = do
         rhs = Subst.substTy subst (coAxBranchRHS b)
         result = typeKind rhs
     unless (eqType (typeKind (mkTyConApp tc lhs)) result) (Left "family equation result kinds differ")
+    let appliedNullary = case appliedPromotedCarrier tc lhs of
+            Just (_, parent, params) -> nullaryAtCarrier parent params rhs
+            Nothing -> False
     unless
-        (isLiftedTypeKind result || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result)))
+        (isLiftedTypeKind result || (promotedResultFamily tc lhs && isJust (monomorphicDatatype result)) || appliedNullary)
         (Left "family result requires a lifted representation")
     pure (lhs, rhs)
 

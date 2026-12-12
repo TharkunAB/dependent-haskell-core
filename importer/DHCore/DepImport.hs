@@ -2564,6 +2564,9 @@ trTyBridge envC envO eqs t
                             | Fam.promotedResultFamily tc args -> do
                                 (use, _, _) <- trPromotedFamilyUse tc args
                                 trTyBridge envC envO eqs (Fam.useRhs use)
+                            | Fam.appliedPromotedResultFamily tc args -> do
+                                use <- trAppliedPromotedFamilyUse tc args
+                                trTyBridge envC envO eqs (Fam.useRhs use)
                             | isTypeFamilyTyCon tc -> do
                                 let mask = maskOf tc args
                                 checkFamilyClassifierMask tc args mask
@@ -4522,6 +4525,9 @@ trTy' env t = case t of
                 | Fam.promotedResultFamily tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
                     trTy env (Fam.useRhs use)
+                | Fam.appliedPromotedResultFamily tc args -> do
+                    use <- trAppliedPromotedFamilyUse tc args
+                    trTy env (Fam.useRhs use)
                 | isTypeFamilyTyCon tc -> do
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
@@ -4973,6 +4979,9 @@ tyExpr' env t = case t of
                 | Just getB <- lambdaFamily tc -> getB >>= \b -> lambdaApp env tc b args
                 | Fam.promotedResultFamily tc args -> do
                     (use, _, _) <- trPromotedFamilyUse tc args
+                    tyExpr env (Fam.useRhs use)
+                | Fam.appliedPromotedResultFamily tc args -> do
+                    use <- trAppliedPromotedFamilyUse tc args
                     tyExpr env (Fam.useRhs use)
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
@@ -6428,6 +6437,20 @@ trPromotedFamilyUse tc args = do
         _ -> failM "promoted family result carrier is not a fixed datatype"
     let template = coAxBranchRHS branch
     _ <- trPromotedRhs (map (fmap (const ())) captures) (\_ _ _ -> ()) template
+    recordFamilyNormalization tc use
+    pure result
+
+-- | Check a closed-head equation before translating its saturated constructor.
+trAppliedPromotedFamilyUse :: TyCon -> [R.Type] -> M Fam.FamilyUse
+trAppliedPromotedFamilyUse tc args = do
+    families <- M (\st -> Right (stFamily st, st))
+    use <- either failM pure (Fam.appliedPromotedFamilyUse families tc args)
+    recordFamilyNormalization tc use
+    pure use
+
+-- | Record the exact native equation used in the normalized kernel binding.
+recordFamilyNormalization :: TyCon -> Fam.FamilyUse -> M ()
+recordFamilyNormalization tc use = do
     let identity name = case nameModule_maybe name of
             Just m -> pp (moduleUnit m) ++ ":" ++ moduleNameString (moduleName m) ++ "." ++ getOccString name
             Nothing -> getOccString name
@@ -6443,7 +6466,6 @@ trPromotedFamilyUse tc args = do
     M $ \st ->
         let line = stCurrentOwner st ++ " " ++ unwords (words equation)
          in length line `seq` Right ((), st{stFamilyNormalizations = Set.insert line (stFamilyNormalizations st)})
-    pure result
 
 -- | Translate the validated constructor template over its supplied capture leaves.
 trPromotedRhs :: [(Var, a)] -> (Nat -> Nat -> [a] -> a) -> R.Type -> M a
@@ -6468,11 +6490,10 @@ trPromotedRhs captures constructor t = case coreFullView t of
     _ -> failM "promoted family RHS is not a constructor template"
 
 -- | Prove equality of the normalized endpoints of an authenticated native axiom.
-trPromotedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
-trPromotedFamilyAxiom env native = do
+trPromotedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> Fam.FamilyUse -> M Co
+trPromotedFamilyAxiom env native use = do
     let tc = Fam.familyTyCon (Fam.useDecl native)
         args = Fam.useLhs native
-    (use, _, _) <- trPromotedFamilyUse tc args
     unless (Fam.useAxiom use == Fam.useAxiom native && eqType (Fam.useRhs use) (Fam.useRhs native)) $
         failM "native promoted family axiom does not match the selected equation"
     l <- trTy env (mkTyConApp tc args)
@@ -6534,9 +6555,17 @@ trRegisteredAxiom env rule cos = do
     families <- M (\st -> Right (stFamily st, st))
     use <- either failM pure (Fam.decodeFamily families rule cos)
     let tc = Fam.familyTyCon (Fam.useDecl use)
-    if Fam.promotedResultFamily tc (Fam.useLhs use)
-        then trPromotedFamilyAxiom env use
-        else trLiftedFamilyAxiom env use
+    let args = Fam.useLhs use
+    if Fam.promotedResultFamily tc args
+        then do
+            (selected, _, _) <- trPromotedFamilyUse tc args
+            trPromotedFamilyAxiom env use selected
+        else
+            if Fam.appliedPromotedResultFamily tc args
+                then do
+                    selected <- trAppliedPromotedFamilyUse tc args
+                    trPromotedFamilyAxiom env use selected
+                else trLiftedFamilyAxiom env use
 
 -- | Translate an authenticated axiom for an ordinary family with result Type.
 trLiftedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
