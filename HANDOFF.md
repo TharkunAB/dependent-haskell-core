@@ -49,6 +49,9 @@ For `CatObj HaskCat Bool` and `CatObj HaskCat (Maybe Bool)`,
 compare the native equation and both endpoints before checking the
 normalized proof. A change to the selected dictionary must invalidate
 a linked use. Compare a changed complete table separately.
+For `CatObj HaskCat a`, look up the exact binder of `a` before
+applying the same equation. The actual Functor module uses this
+constraint in dictionary methods and their generated helpers.
 The abstract classifier case still needs a representation for kind
 arguments and repeated classifier variables.
 

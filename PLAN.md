@@ -1282,14 +1282,19 @@ outside the supported subset. See the [coverage counts](README.md).
     evidence. The reduced example stores a Boolean in the final field.
     The actual two inverse laws of `GenCatIso` still require the
     abstract `MorEq` family.
-  * For a closed object constraint, try the full family table first.
+  * For an object constraint, try the full family table first.
     A linked table must still agree with the live declaration. If a
     fresh table is outside the subset, the importer can select a unique
     nominal equation with a fixed classifier and morphism constructor.
     Check the argument kinds and exclude the other equations by rigid
     mismatches. The result must be a closed dictionary type with
     family-free arguments. For example, `CatObj HaskCat Bool` gives the
-    unit constraint. Record the native rule and check the normalized
+    unit constraint. The last argument can also be one type variable
+    in the current scope. Check its binder at `Type`. The selected
+    equation must give the same closed result for every such object.
+    `CatObj HaskCat a` meets these conditions. `CatObj hom a` and
+    `CatObj HaskCat (Maybe a)` remain outside this rule.
+    Record the native rule and check the normalized
     endpoints in the kernel. Do not infer the original family table
     from the resulting dictionary type.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
