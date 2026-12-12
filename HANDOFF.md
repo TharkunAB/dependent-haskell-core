@@ -30,10 +30,19 @@ separately. Compare coverage on the same set of modules and profiles.
 ## In flight (update this section at each integration)
 
 The normalized family controls now check the result kind and the
-registered endpoint separately. The echo check covers the worker under
-explicit callback contracts. The linear checker replays the typed
-Many-let prefix and verifies the group bytes and One links. See
-`PLAN.md` for the scope of the proofs.
+registered endpoint separately.
+
+Slice 9e checks the wrapped echo worker from the GHC API at `-O0` and
+`-O2` against the pinned `System.IO` read and write callbacks. The trace
+proof assumes their callback relations. Standalone `-O0` Core retains
+the dictionary call to `(>>=)`. That form still needs a bind-method check.
+
+Slice 12c verifies the typed Many-let prefix, canonical group bytes and
+One links. `MixedLet` relates the recomputed source to the decoded
+application at each verified predecessor slot. The checker compares the
+source endpoint with typed let replay. The weak-head simulation covers
+these decoded applications before optimization. See `PLAN.md` for the
+scope of both checks.
 
 ### Earlier work before Slices 13 to 15
 

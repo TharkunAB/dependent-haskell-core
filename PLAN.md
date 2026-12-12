@@ -1238,8 +1238,12 @@ execution has an input event followed by an output of the same
 character. The callback relations are explicit premises. A stopped
 read has no completed events. A stopped write has one completed input.
 The model makes no claim about physical effects of failed writes.
-The separate source-level action still needs evidence for the
-concrete callbacks and the implementation of IO bind.
+At `-O0` and `-O2`, the GHC API check verifies the actual `IO ()`
+wrapper and checks the worker against the pinned `System.IO.getChar`
+and `System.IO.putChar` callback expansions. The trace theorem still
+requires the callback relations. Standalone `-O0` Core calls `(>>=)`
+with the IO dictionary. That form still needs a check of the selected
+bind method.
 
 For importer coverage, retain the origin of each external
 or skipped dependency. `importer/examples/OpaqueDependency.hs` gives
@@ -2115,10 +2119,13 @@ The checker closes a chain of workers, verifies the typed let steps,
 and checks the erased entry against the verified program. Each caller
 can refer to one earlier worker. Its saturated calls must use distinct
 original One arguments for the worker's One parameters. The checker
-recomputes the group bytes and links. The four-tier example exercises
-`ζ`, `κ`, `ρ` and `ι`, including repeated calls. This certificate
-covers the emitted groups before optimization. Connect their decoded
-applications to the checked source by a weak-head simulation.
+recomputes the canonical group bytes and links. For each caller it
+checks that the abstracted slot is the original slot for the immediate
+predecessor. `MixedLet` relates source substitution to lazy application
+of the decoded groups. The checker verifies that the substituted source
+agrees with the entry from typed let replay. The weak-head simulation
+covers these checked applications before optimization. The four-tier
+example exercises `ζ`, `κ`, `ρ` and `ι`, including repeated calls.
 
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 
