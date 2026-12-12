@@ -68,6 +68,7 @@ promotedHeadOf (UNom _) = UnknownPromotion
 promotedHeadOf (UCase _ _) = UnknownPromotion
 promotedHeadOf (UCaseLit _ _ _ _) = UnknownPromotion
 promotedHeadOf (UCaseR _ _) = UnknownPromotion
+promotedHeadOf (UIntAdd _ _ _) = UnknownPromotion
 promotedHeadOf (UFam _ _) = UnknownPromotion
 promotedHeadOf (UFix _) = UnknownPromotion
 
