@@ -19,21 +19,26 @@ module DHCoreHost.GhcExport (
     omitFailing,
 ) where
 
+import Control.Exception (evaluate, mask, onException)
+import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
 import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..))
 import Data.Data (Data, gmapT)
+import Data.List (find)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
-import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, moduleNameString, runGhc, setSessionDynFlags)
+import GHC (CoreModule (..), Ghc, LoadHowMuch (..), ModSummary (..), SuccessFlag (..), compileToCoreSimplified, depanal, getModSummary, getSession, getSessionDynFlags, guessTarget, load, mgModSummaries, moduleNameString, runGhc, setSessionDynFlags, setTargets)
 import GHC.Core (noUnfolding)
 import qualified GHC.Core as Core
+import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.TyCon (tyConName)
 import qualified GHC.Data.OsPath as OsPath
+import GHC.Driver.Backend (backendGeneratesCode)
 import GHC.Driver.DynFlags (
     DynFlags (..),
     GeneralFlag (..),
@@ -43,23 +48,41 @@ import GHC.Driver.DynFlags (
     PackageDBFlag (PackageDB),
     PackageFlag (..),
     PkgDbRef (PkgDbPath),
+    gopt,
     gopt_set,
     gopt_unset,
+    xopt,
  )
-import GHC.Driver.Env (hscEPS, hsc_HPT)
+import GHC.Driver.Env (hscEPS, hscSetActiveUnitId, hscSetFlags, hsc_HPT, hsc_hooks)
+import GHC.Driver.Main (initModDetails)
+import GHC.Driver.Pipeline (MonadUse (use), TPhase (T_Hsc, T_HscPostTc), runPipeline)
 import GHC.Driver.Session (updOptLevel)
+import GHC.Iface.Make (mkFullIface)
+import GHC.Iface.Syntax (IfaceClosedTyFamTyCon (..), IfaceDecl (..), IfaceFamTyConFlav (..), IfaceIdDetails (..))
+import qualified GHC.LanguageExtensions as LangExt
 import GHC.Platform (Platform)
+import GHC.Runtime.Loader (initializePlugins)
+import GHC.Tc.Types (FrontendResult (..), TcGblEnv (tcg_plugins, tcg_type_env))
+import GHC.Tc.Utils.Monad (shutdownTcMPluginsIO)
 import GHC.Types.Avail (availNames)
-import GHC.Types.Id (idName, isId, isImplicitId, setIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Basic (SourceTableOrigin (NominalSourceTable))
+import GHC.Types.Id (idDetails, idName, idType, isId, isImplicitId, setIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Id.Info (IdDetails (..))
 import GHC.Types.Name (getOccString, nameModule_maybe)
+import GHC.Types.SafeHaskell (getSafeMode)
+import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TyThing (TyThing (..))
-import GHC.Types.TypeEnv (lookupTypeEnv, typeEnvIds)
-import GHC.Types.Var (Var, setVarType, varType)
+import GHC.Types.TypeEnv (lookupTypeEnv, plusTypeEnv, typeEnvFromEntities, typeEnvIds)
+import GHC.Types.Var (Var, setIdDetails, setVarType, varType)
 import GHC.Unit.External (eps_PTE)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
-import GHC.Unit.Module (moduleName)
-import GHC.Unit.Module.ModDetails (md_exports, md_types)
+import GHC.Unit.Module (GenModule (Module), moduleName)
+import GHC.Unit.Module.ModDetails (ModDetails, md_exports, md_types)
+import GHC.Unit.Module.ModGuts (CgGuts (..))
+import GHC.Unit.Module.ModIface (PartialModIface, mi_decls, mi_module, mi_trust)
+import GHC.Unit.Module.ModSummary (msHsFilePath, ms_unitid)
+import GHC.Unit.Module.Status (HscBackendAction (..))
 import System.FilePath (takeDirectory)
 
 -- | Core module and external environment produced by one GHC API session.
@@ -123,7 +146,7 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
                     -- rejects all UnivCo coercions, including erase-total-proof coercions.
                     [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
-        cm <- compileToCoreSimplified file
+        cm <- compileWithPublishedTables file
         hscEnv <- getSession
         hptIds <- liftIO (concatHpt (typeEnvIds . md_types . hm_details) (hsc_HPT hscEnv))
         exported <- liftIO (concatHpt (exportedIds . hm_details) (hsc_HPT hscEnv))
@@ -152,6 +175,102 @@ compileToDependentCoreWithOpts copts incDirs libdir out opt file = do
         , not (isImplicitId v)
         , Just m <- [nameModule_maybe (idName v)]
         ]
+
+{- Note [Source tables published after Tidy]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can publish an ordinary source table after taking the Tidy copy of
+its Core program. The Core binder then lacks the table details. Use the
+Core and the partial interface returned by the same post-typecheck phase.
+
+Load only the other modules in the target's home graph. This keeps the
+target out of the compile manager's upsweep. In this GHC version,
+LoadDependenciesOf can include the target.
+
+Copy only the ordinary table details to the exact Core binder. Preserve
+its type, IdInfo and RHS. The importer translates and checks the actual
+RHS before it can emit an equation. A withheld or empty table supplies
+no details. The normal family and upstream checks still apply.
+-}
+
+-- | Compile one target and recover the ordinary source tables it publishes.
+compileWithPublishedTables :: FilePath -> Ghc CoreModule
+compileWithPublishedTables file = do
+    target <- guessTarget file Nothing Nothing
+    setTargets [target]
+    graph <- depanal [] False
+    let summaries = mgModSummaries graph
+    case find ((== file) . msHsFilePath) summaries of
+        Just summary
+            | all ((== HsSrcFile) . ms_hsc_src) summaries
+            , backendGeneratesCode (backend (ms_hspp_opts summary))
+            , xopt LangExt.DependentTypes (ms_hspp_opts summary) || gopt Opt_WriteSourceEquations (ms_hspp_opts summary)
+            , not (gopt Opt_CheckedNativeNatTransport (ms_hspp_opts summary)) -> do
+                let m = ms_mod summary
+                    -- See Note [Source tables published after Tidy].
+                    dependencies =
+                        [ Module (ms_unitid dep) (moduleName (ms_mod dep))
+                        | dep <- summaries
+                        , ms_mod dep /= m
+                        ]
+                loaded <- load (LoadUpTo dependencies)
+                case loaded of
+                    Failed -> fail "cannot load source dependencies"
+                    Succeeded -> do
+                        summary' <- getModSummary m
+                        hsc <- getSession
+                        liftIO $ do
+                            local <- initializePlugins $ hscSetFlags (ms_hspp_opts summary') (hscSetActiveUnitId (ms_unitid summary') hsc)
+                            -- Match the paired-phase plugin lifetime in GHC's hscPipeline.
+                            (tcg, action) <- mask $ \restore -> do
+                                (result@(FrontendTypecheck tcg), warnings) <-
+                                    restore $
+                                        runPipeline (hsc_hooks local) (use (T_Hsc local summary'))
+                                plugins <- evaluate (tcg_plugins tcg)
+                                action <-
+                                    restore (runPipeline (hsc_hooks local) (use (T_HscPostTc local summary' result warnings Nothing)))
+                                        `onException` shutdownTcMPluginsIO plugins
+                                pure (tcg, action)
+                            case action of
+                                HscRecomp{hscs_guts = cg, hscs_partial_iface = partial} -> do
+                                    unless (cg_module cg == m && mi_module partial == m) $
+                                        fail "the Core module differs from the module in its publication"
+                                    full <- mkFullIface local partial Nothing Nothing (cg_foreign cg) (cg_foreign_files cg)
+                                    details <- initModDetails local full
+                                    let binds = attachPublishedTables partial details (cg_binds cg)
+                                        localTypes = typeEnvFromEntities (Core.bindersOfBinds binds) [] [] []
+                                    pure
+                                        CoreModule
+                                            { cm_module = m
+                                            , cm_types = tcg_type_env tcg `plusTypeEnv` md_types details `plusTypeEnv` localTypes
+                                            , cm_binds = binds
+                                            , cm_safe = getSafeMode (mi_trust partial)
+                                            }
+                                HscUpdate{} -> fail "the target did not produce native Core"
+        _ -> do
+            setTargets []
+            compileToCoreSimplified file
+
+-- | Use details from this Core program. See Note [Source tables published after Tidy].
+attachPublishedTables :: PartialModIface -> ModDetails -> [Core.CoreBind] -> [Core.CoreBind]
+attachPublishedTables partial details binds = map attach binds
+  where
+    this = mi_module partial
+    declarations = Map.fromListWith (++) [(ifName decl, [decl]) | decl <- mi_decls partial]
+    occurrences = Map.fromListWith (+) [(idName v, 1 :: Int) | v <- Core.bindersOfBinds binds]
+    attach (Core.NonRec v rhs)
+        | VanillaId <- idDetails v
+        , let name = idName v
+        , Map.lookup name occurrences == Just 1
+        , nameModule_maybe name == Just this
+        , Just [IfaceId{ifIdDetails = IfSourceTableId table NominalSourceTable}] <- Map.lookup name declarations
+        , Just [IfaceFamily{ifFamFlav = IfaceClosedTypeFamilyTyCon (IfaceClosedTyFamTyCon (Just _))}] <- Map.lookup table declarations
+        , Just (AnId published) <- lookupTypeEnv (md_types details) name
+        , idName published == name
+        , Just tc <- sourceTableId_maybe published
+        , tyConName tc == table
+        , idType published `eqType` idType v =
+            Core.NonRec (setIdDetails v (idDetails published)) rhs
+    attach bind = bind
 
 {- | Compile a file against @--dep@ artifacts: remove the unfoldings of their
 modules, and fail with one line for each stale artifact. With no artifacts,
