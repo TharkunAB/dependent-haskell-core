@@ -317,6 +317,7 @@ decEqPrimTy PWord PWord = Just Refl
 decEqPrimTy PFloat PFloat = Just Refl
 decEqPrimTy PDouble PDouble = Just Refl
 decEqPrimTy PByteArray PByteArray = Just Refl
+decEqPrimTy PUnit PUnit = Just Refl
 decEqPrimTy _ _ = Nothing
 
 decEqSkel :: foreach (s1 :: SkelTy) (s2 :: SkelTy) -> Maybe (s1 :~: s2)

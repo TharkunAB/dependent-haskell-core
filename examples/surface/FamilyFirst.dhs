@@ -1,0 +1,11 @@
+data Bool where { False :: Bool; True :: Bool; };
+data Nat where { Z :: Nat; S :: Nat -> Nat; };
+data EqT (a :: Type) (b :: Type) where { ReflT :: (a ~ b) => EqT a b; };
+
+family closed First (a :: Type) (b :: Type) where {
+    forall (left :: Type) (right :: Type). First _ _ = left;
+};
+
+def firstBool :: EqT (fam First Bool Nat) Bool =
+    cast (ReflT @Bool @Bool {~ refl Bool})
+      (con EqT (sym (family First 0 { Bool; Nat } { Bool; Nat })) (refl Bool));

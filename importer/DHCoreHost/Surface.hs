@@ -162,6 +162,7 @@ formatToken = \case
     TokPrimTy PFloat -> "Float#"
     TokPrimTy PDouble -> "Double#"
     TokPrimTy PByteArray -> "ByteArray#"
+    TokPrimTy PUnit -> "Unit#"
     TokKwData -> "data"
     TokKwNewtype -> "newtype"
     TokKwFamily -> "family"
@@ -244,7 +245,7 @@ formatSurfaceError = \case
     ErrDuplicateAlt nm -> "duplicate case alternative for constructor: " ++ unpackName nm
     ErrMissingAlt nm -> "missing case alternative for constructor: " ++ unpackName nm
     ErrBadCaseScrutTy -> "invalid scrutinee type annotation in case expression"
-    ErrNotVanillaCon nm -> "retained case requires vanilla constructors: " ++ unpackName nm
+    ErrNotVanillaCon nm -> "constructor must have only ordinary fields: " ++ unpackName nm
     ErrAssumedNotAllowed nm -> "assumed binding not permitted in complete elaboration: " ++ unpackName nm
     ErrIllFormedSig -> "kernel rejected signature well-formedness (WfSig)"
     ErrDefScopeFailed nm -> "definition failed finite scope check: " ++ unpackName nm

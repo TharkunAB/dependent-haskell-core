@@ -1668,7 +1668,7 @@ check_solo_worker() {
   echo "PASS singleton result preserves worker and field demand"
 }
 
-# Check the actual singleton producer through a hidden interface and a v13 value slot.
+# Check the singleton and unit workers through hidden interfaces and their original value slots.
 check_native_solo_wire() {
   local lvl out_dir pkg_db pkg_dir unit ghc_pkg base_id wrong checked
   local package=dhcore-native-solo
@@ -1709,6 +1709,8 @@ EOF_PKG
     echo "$checked"
     grep -Fxq 'LOCAL ASSUMPTIONS readField: none' <<<"$checked"
     grep -Fxq 'LOCAL ASSUMPTIONS keepFlag: none' <<<"$checked"
+    grep -Fxq 'LOCAL ASSUMPTIONS discardCall: none' <<<"$checked"
+    grep -Fxq 'LOCAL ASSUMPTIONS ignoreField: none' <<<"$checked"
     timeout 30 "$build_dir/raw-checks" --native-solo hidden "$lvl" \
       "$out_dir/ExportedSolo.ohs" "$out_dir/SoloConsumer.ohs"
     timeout 30 "$build_dir/raw-checks" --native-solo-core "$ohs_libdir" "$lvl" "$pkg_db" "$package" "$out_dir/raw" \
@@ -1721,7 +1723,43 @@ EOF_PKG
     grep -Eq '^SKIP pairWorker' <<<"$wrong"
     grep -Eq '^SKIP primitiveWorker' <<<"$wrong"
     grep -Eq '^OK   boxedControl' <<<"$wrong"
+    if [[ "$lvl" -eq 2 ]]; then
+      check_hidden_unit_client "$out_dir" "$pkg_db" "$package" "$unit" "$base_id" "$examples" "$ghc_pkg"
+    fi
   done
+}
+
+# Compile the ordinary client against interfaces for both hidden providers.
+check_hidden_unit_client() {
+  local out_dir=$1 pkg_db=$2 package=$3 initial_unit=$4 base_id=$5 examples=$6 ghc_pkg=$7
+  local name="$package-consumer" unit="$initial_unit-consumer" pkg="$out_dir/consumer-package" client="$out_dir/client"
+  mkdir -p "$pkg" "$client"
+  "$GHC" -v0 -package-env - -fforce-recomp -O2 -c -dcore-lint -dstg-lint \
+    -package-db "$pkg_db" -package "$package" -this-unit-id "$unit" \
+    -hidir "$pkg" -odir "$pkg" "$out_dir/consumer/SoloConsumer.hs"
+  ar rcs "$pkg/libHS$unit.a" "$pkg/SoloConsumer.o"
+  cat > "$pkg/package.conf" <<EOF_PKG
+name: $name
+version: 0
+id: $unit
+key: $unit
+exposed: True
+exposed-modules: SoloConsumer
+import-dirs: $pkg
+library-dirs: $pkg
+hs-libraries: HS$unit
+depends: $base_id $initial_unit
+EOF_PKG
+  "$ghc_pkg" --package-db "$pkg_db" update "$pkg/package.conf"
+  cp "$examples/UnitHiddenClient.hs" "$client/"
+  "$build_dir/dhcore-import-dep" --no-eval --package-db "$pkg_db" --package "$package" --package "$name" \
+    --dep "$out_dir/ExportedSolo.ohs" --dep "$out_dir/SoloConsumer.ohs" --emit-ohs "$client/UnitHiddenClient.ohs" \
+    "$ohs_libdir" "$client" 2 "$client/UnitHiddenClient.hs"
+  "$build_dir/dhcore-check" --no-eval --show-assumptions --dep "$out_dir/ExportedSolo.ohs" \
+    --dep "$out_dir/SoloConsumer.ohs" "$client/UnitHiddenClient.ohs" > "$client/recheck.log"
+  grep -Fx 'LOCAL ASSUMPTIONS use: none' "$client/recheck.log"
+  timeout 30 "$build_dir/raw-checks" --native-solo unit-client "$out_dir/ExportedSolo.ohs" \
+    "$out_dir/SoloConsumer.ohs" "$client/UnitHiddenClient.ohs"
 }
 
 check_big_magnitude() {
@@ -3421,7 +3459,9 @@ for spec in \
   "RetainedCmp:bool:true:A" \
   "NewtypeAge:nat:SZ:" \
   "SysFId:fun::" \
-  "Solo:solo::"; do
+  "Solo:solo::" \
+  "FamilyFirst:fun::" \
+  "FamilyPromoted:fun::"; do
   IFS=':' read -r dhs_name _ _ _ <<<"$spec"
   batch_add "surface-dhs-$dhs_name" check_surface_dhs_one "$spec"
 done

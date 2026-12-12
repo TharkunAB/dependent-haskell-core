@@ -156,6 +156,7 @@ intSource (ULit (LWord _)) = SourceOther Refl
 intSource (ULit (LFloat _)) = SourceOther Refl
 intSource (ULit (LDouble _)) = SourceOther Refl
 intSource (ULit (LBigNat _)) = SourceOther Refl
+intSource (ULit LUnit) = SourceOther Refl
 intSource (ULam _) = SourceOther Refl
 intSource (UPack _ _) = SourceOther Refl
 intSource (UOpen _ _) = SourceOther Refl

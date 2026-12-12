@@ -503,6 +503,7 @@ litPrimTy = \case
     LFloat _ -> PFloat
     LDouble _ -> PDouble
     LBigNat _ -> PByteArray
+    LUnit -> PUnit
 
 shiftTyMinus1 :: Ty -> Ty
 shiftTyMinus1 = substTy Zero (typeRepl TMatchability)
@@ -603,6 +604,7 @@ renderPrimTy = \case
     PFloat -> "Float#"
     PDouble -> "Double#"
     PByteArray -> "ByteArray#"
+    PUnit -> "Unit#"
 
 renderPrimLit :: PrimLit -> String
 renderPrimLit = \case
@@ -613,6 +615,7 @@ renderPrimLit = \case
     LFloat (Bits32 b) -> "lit float " ++ show (binaryToInteger b)
     LDouble (Bits64 b) -> "lit double " ++ show (binaryToInteger b)
     LBigNat b -> "lit bignat " ++ show (binaryToInteger b)
+    LUnit -> "lit unit"
 
 renderRetVis :: RetVis -> String
 renderRetVis = \case
@@ -1947,6 +1950,11 @@ renderFamilyPat env (Constructor d ps) = do
     dnm <- diName <$> lookupDeclInfo env d
     sps <- traverse (renderFamilyPat env) ps
     Right ("(" ++ unwords (dnm : sps) ++ ")")
+renderFamilyPat env (Promoted d j []) = ("'" ++) <$> lookupConName env d j
+renderFamilyPat env (Promoted d j ps) = do
+    cnm <- lookupConName env d j
+    sps <- traverse (renderFamilyPat env) ps
+    Right ("(" ++ unwords (("'" ++ cnm) : sps) ++ ")")
 
 renderFamilyRule :: RenderEnv -> String -> FamilyRule -> Either String String
 renderFamilyRule env fname (MkFamilyRule bks pats rhs) = do

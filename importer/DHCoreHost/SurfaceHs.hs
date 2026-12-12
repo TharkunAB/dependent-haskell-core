@@ -196,7 +196,7 @@ data UsageFlags = UsageFlags
     , ufMatchability :: !Bool
     , ufLinear :: !Bool
     , ufIntWidths :: ![IntWidth]
-    , ufSolo :: !Bool
+    , ufUnboxedTuples :: !Bool
     }
 
 instance Semigroup UsageFlags where
@@ -206,13 +206,13 @@ instance Semigroup UsageFlags where
 instance Monoid UsageFlags where
     mempty = UsageFlags False False False False False [] False
 
-usePrims, useFamily, useMatchability, useAssumed, useLinear, useSolo :: UsageFlags
+usePrims, useFamily, useMatchability, useAssumed, useLinear, useUnboxedTuples :: UsageFlags
 usePrims = mempty{ufPrims = True}
 useFamily = mempty{ufFamily = True}
 useMatchability = mempty{ufMatchability = True}
 useAssumed = mempty{ufAssumed = True}
 useLinear = mempty{ufLinear = True}
-useSolo = mempty{ufSolo = True}
+useUnboxedTuples = mempty{ufUnboxedTuples = True}
 
 scanMult :: STy -> UsageFlags
 scanMult STMultMany = mempty
@@ -257,8 +257,9 @@ scanTy = \case
     STMultMany -> useLinear
     STMultMul p q -> useLinear <> scanTy p <> scanTy q
     STCon _ -> mempty
+    STPrim PUnit -> useUnboxedTuples
     STPrim _ -> usePrims
-    STSolo field -> useSolo <> scanTy field
+    STSolo field -> useUnboxedTuples <> scanTy field
     STApp f a -> scanTy f <> scanTy a
     STArr a b -> scanTy a <> scanTy b
     STArrM a b -> scanTy a <> scanTy b
@@ -293,11 +294,12 @@ scanExpr = \case
     SEMultOne -> useLinear
     SEMultMany -> useLinear
     SEMultMul e1 e2 -> useLinear <> scanExpr e1 <> scanExpr e2
+    SELit LUnit -> useUnboxedTuples
     SELit _ -> usePrims
     SELam mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
     SELamR _ mp _ a b -> scanMult mp <> scanTy a <> scanExpr b
-    SESolo field -> useSolo <> scanExpr field
-    SECaseSolo producer arm -> useSolo <> scanExpr producer <> scanExpr arm
+    SESolo field -> useUnboxedTuples <> scanExpr field
+    SECaseSolo producer arm -> useUnboxedTuples <> scanExpr producer <> scanExpr arm
     SEIntAdd w left right -> usePrims{ufIntWidths = [w]} <> scanExpr left <> scanExpr right
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
@@ -358,6 +360,7 @@ emitPrimTy = \case
     PFloat -> "Float#"
     PDouble -> "Double#"
     PByteArray -> "ByteArray#"
+    PUnit -> "(# #)"
 
 emitPrimLit :: PrimLit -> String
 emitPrimLit = \case
@@ -368,6 +371,7 @@ emitPrimLit = \case
     LFloat (Bits32 b) -> show (castWord32ToFloat (fromIntegral (binaryToInteger b))) ++ "#"
     LDouble (Bits64 b) -> show (castWord64ToDouble (fromIntegral (binaryToInteger b))) ++ "##"
     LBigNat b -> "error \"BigNat# literal " ++ show (binaryToInteger b) ++ "\""
+    LUnit -> "(# #)"
 
 emitKind :: HsPrintEnv -> SKind -> String
 emitKind _ SKType = "Type"
@@ -499,7 +503,7 @@ emitConSlots env retTy (slot : rest) = case slot of
     SSRField _ nm f -> "foreach (" ++ emitName nm ++ " :: " ++ emitTy env f ++ ") -> " ++ emitConSlots env retTy rest
     SSPrimField p -> emitPrimTy p ++ " -> " ++ emitConSlots env retTy rest
 
--- | Fill 'SFCapture' placeholders left-to-right from reversed 'SFamilyRule' binder names.
+-- | Fill capture placeholders in pattern order with the rule's binder names.
 emitFamilyPats :: [String] -> [SFamilyPat] -> ([String], [String])
 emitFamilyPats names [] = ([], names)
 emitFamilyPats names (p : ps) =
@@ -509,10 +513,12 @@ emitFamilyPats names (p : ps) =
   where
     emitOnePat (n : ns) SFCapture = (n, ns)
     emitOnePat [] SFCapture = ("_", [])
-    emitOnePat ns (SFCon cname []) = (emitName cname, ns)
-    emitOnePat ns (SFCon cname subpats) =
+    emitOnePat ns (SFCon cname subpats) = emitHead ns (emitName cname) subpats
+    emitOnePat ns (SFPromoted cname subpats) = emitHead ns ("'" ++ emitName cname) subpats
+    emitHead ns name [] = (name, ns)
+    emitHead ns name subpats =
         let (subStrs, ns') = emitFamilyPats ns subpats
-         in ("(" ++ unwords (emitName cname : subStrs) ++ ")", ns')
+         in ("(" ++ unwords (name : subStrs) ++ ")", ns')
 
 emitDecl :: HsPrintEnv -> SDecl -> String
 emitDecl env (SDataDecl dnm params cons) =
@@ -550,7 +556,7 @@ emitDecl env (SFamilyDecl fname params mode rules) =
                     ++ map (emitParam env) params
                     ++ ["::", "Type"]
         emitRule prefix (SFamilyRule binds pats rhs) =
-            let capNames = reverse [emitName nm | SParam nm _ <- binds]
+            let capNames = [emitName nm | SParam nm _ <- binds]
                 (patStrs, _) = emitFamilyPats capNames pats
              in prefix ++ unwords (emitName fname : patStrs) ++ " = " ++ emitTy env rhs
      in case mode of
@@ -1222,7 +1228,7 @@ emitHaskellCore declaredWidth modName decls defs mEntry =
                 ++ (if ufPrims flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE MagicHash #-}", "{-# LANGUAGE PolyKinds #-}"] else [])
                 ++ (if ufLinear flags then ["{-# LANGUAGE DataKinds #-}", "{-# LANGUAGE LinearTypes #-}"] else [])
                 ++ ["{-# LANGUAGE CPP #-}" | not (null widths)]
-                ++ ["{-# LANGUAGE UnboxedTuples #-}" | ufSolo flags]
+                ++ ["{-# LANGUAGE UnboxedTuples #-}" | ufUnboxedTuples flags]
         pragmas = Set.toAscList (Set.fromList (basePragmas ++ extraPragmas))
         imports =
             [ "import Data.Kind (Type)"

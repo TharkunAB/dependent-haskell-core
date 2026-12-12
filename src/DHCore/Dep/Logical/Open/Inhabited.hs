@@ -61,7 +61,7 @@ the fields of each constructor in the same way.
 The answer. In the universe, the answer is the least fixed point over the
 constructors and the fields:
 
-  * Int#, Word# and ByteArray# are Yes. Char#, Float# and Double# are in
+  * Int#, Word#, ByteArray# and Unit# are Yes. Char#, Float# and Double# are in
     the universe but not Yes: the kernel builds no literal of these types.
   * @T ts@ is Yes if a constructor of @T@ has no recursive field and each
     field type is Yes.
@@ -168,6 +168,7 @@ primAns :: PrimTy -> Ans
 primAns PInt = AIn (Just SkLeaf)
 primAns PWord = AIn (Just SkLeaf)
 primAns PByteArray = AIn (Just SkLeaf)
+primAns PUnit = AIn (Just SkLeaf)
 primAns PChar = AIn Nothing
 primAns PFloat = AIn Nothing
 primAns PDouble = AIn Nothing
@@ -294,11 +295,12 @@ type ConSpine0 :: Sig -> Ty -> Type
 data ConSpine0 sig t where
     ConSpine0 :: foreach (d :: Nat) (ts :: List Ty) -> KindsOf sig ts -> ConSpine0 sig (tConApp d ts)
 
--- | A zero literal of a primitive type, for Int#, Word# and ByteArray#. See Note [Closed inhabitation].
+-- | A closed primitive literal, when admitted by the index universe. See Note [Closed inhabitation].
 primWitness :: foreach (p :: PrimTy) -> Maybe (Witness sig (TPrim p))
 primWitness PInt = Just (Witness (ELit (LInt (Nonnegative BZero))) LTyLit)
 primWitness PWord = Just (Witness (ELit (LWord BZero)) LTyLit)
 primWitness PByteArray = Just (Witness (ELit (LBigNat BZero)) LTyLit)
+primWitness PUnit = Just (Witness (ELit LUnit) LTyLit)
 primWitness PChar = Nothing
 primWitness PFloat = Nothing
 primWitness PDouble = Nothing

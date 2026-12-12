@@ -23,7 +23,7 @@ import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoin
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | The unboxed primitive types that have literal syntax in this fragment.
-data PrimTy = PInt | PChar | PWord | PFloat | PDouble | PByteArray
+data PrimTy = PInt | PChar | PWord | PFloat | PDouble | PByteArray | PUnit
     deriving (Eq, Show)
 
 -- | Fixed runtime representations of unboxed values and zero-bit evidence.
@@ -38,6 +38,7 @@ primRep PWord = WordRep
 primRep PFloat = FloatRep
 primRep PDouble = DoubleRep
 primRep PByteArray = BoxedUnliftedRep
+primRep PUnit = ZeroBitRep
 
 {- Note [Canonical binary literals]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -63,7 +64,7 @@ codePointBits :: CodePoint -> Binary
 codePointBits (CodePoint n) = n
 
 -- | A primitive literal in its native representation.
-data PrimLit = LInt Signed | LChar CodePoint | LWord Binary | LFloat Bits32 | LDouble Bits64 | LBigNat Binary
+data PrimLit = LInt Signed | LChar CodePoint | LWord Binary | LFloat Bits32 | LDouble Bits64 | LBigNat Binary | LUnit
     deriving (Eq, Show)
 
 -- | The exact primitive type of a literal.
@@ -74,6 +75,7 @@ litType (LWord _) = PWord
 litType (LFloat _) = PFloat
 litType (LDouble _) = PDouble
 litType (LBigNat _) = PByteArray
+litType LUnit = PUnit
 
 -- | Decide equality of primitive types.
 eqPrimTy :: foreach (a :: PrimTy) (b :: PrimTy) -> Maybe (a :~: b)
@@ -83,6 +85,7 @@ eqPrimTy PWord PWord = Just Refl
 eqPrimTy PFloat PFloat = Just Refl
 eqPrimTy PDouble PDouble = Just Refl
 eqPrimTy PByteArray PByteArray = Just Refl
+eqPrimTy PUnit PUnit = Just Refl
 eqPrimTy _ _ = Nothing
 
 -- | Decide equality of unlifted representations.
@@ -137,6 +140,7 @@ eqPrimLit (LDouble (Bits64 a)) (LDouble (Bits64 b)) = case eqBinary a b of
 eqPrimLit (LBigNat a) (LBigNat b) = case eqBinary a b of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqPrimLit LUnit LUnit = Just Refl
 eqPrimLit _ _ = Nothing
 
 -- | Strict numeric order of two magnitudes.
@@ -178,3 +182,4 @@ litLTIrrefl (LWord a) = binaryLTIrrefl a
 litLTIrrefl (LFloat (Bits32 a)) = binaryLTIrrefl a
 litLTIrrefl (LDouble (Bits64 a)) = binaryLTIrrefl a
 litLTIrrefl (LBigNat a) = binaryLTIrrefl a
+litLTIrrefl LUnit = Refl

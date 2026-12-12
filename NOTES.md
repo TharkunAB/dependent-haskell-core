@@ -1816,11 +1816,11 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   - `orderBindsForSlots` topologically orders top-level binding groups so
     every unpinned local slot function precedes bindings that mention Form A
     declarations abstracting it, preserving original order when unconstrained.
-  - **Open Point 1 (type families):** `trFamilyRule` prepends `replicate p
-    Capture` and appends `reverse slotKs` so independent-slot families check
-    in the unchanged kernel. Families with dependent slot or LHS parameter
-    kinds fail closed without pinning until Slice `9c` aligns
-    `Family.Equation.patternArgs` with `paramCtx` right-to-left binder order.
+  - **Open Point 1 (type families):** `trFamilyRule` puts the Form A slots
+    before the rule's captures in both the binder telescope and the
+    patterns. Each capture can use earlier captures in its kind. The
+    importer still requires closed Form A slot kinds and rejects family
+    parameter or capture kinds that mention those slots.
   - **Open Point 2 (knots and declarations needing reduction):** GHC rejects
     function-declaration knots (`[GHC-70566]`), so no fallback is needed.
     Only local functions reduced via `D:T:f` inside a declaration

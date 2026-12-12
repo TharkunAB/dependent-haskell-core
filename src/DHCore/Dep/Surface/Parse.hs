@@ -523,6 +523,7 @@ classifyUpper chars
     | sameBinList chars (bF : bl : bo : ba : bt : bHash : []) = TokPrimTy PFloat
     | sameBinList chars (bD : bo : bu : bb : bl : be : bHash : []) = TokPrimTy PDouble
     | sameBinList chars (bB : by : bt : be : bA : br : br : ba : by : bHash : []) = TokPrimTy PByteArray
+    | sameBinList chars (bU : bn : bi : bt : bHash : []) = TokPrimTy PUnit
     | otherwise = TokUpper (MkName chars)
 
 lexStep :: Nat -> List Binary -> ParseResult (List Token)
@@ -757,7 +758,7 @@ kwLiftedSoloRep = bL : bi : bf : bt : be : bd : bS : bo : bl : bo : bR : be : bp
 kwTarget = bt : ba : br : bg : be : bt : []
 kwIntAdd = bi : bn : bt : bA : bd : bd : []
 
-kwLitInt, kwLitNeg, kwLitChar, kwLitWord, kwLitFloat, kwLitDouble, kwLitBigNat :: List Binary
+kwLitInt, kwLitNeg, kwLitChar, kwLitWord, kwLitFloat, kwLitDouble, kwLitBigNat, kwLitUnit :: List Binary
 kwLitInt = bi : bn : bt : []
 kwLitNeg = bn : be : bg : []
 kwLitChar = bc : bh : ba : br : []
@@ -765,6 +766,7 @@ kwLitWord = bw : bo : br : bd : []
 kwLitFloat = bf : bl : bo : ba : bt : []
 kwLitDouble = bd : bo : bu : bb : bl : be : []
 kwLitBigNat = bb : bi : bg : bn : ba : bt : []
+kwLitUnit = bu : bn : bi : bt : []
 
 kwIntRep, kwWordRep, kwFloatRep, kwDoubleRep, kwBoxedUnliftedRep :: List Binary
 kwIntRep = bI : bn : bt : bR : be : bp : []
@@ -893,6 +895,7 @@ samePrimTy PWord PWord = True
 samePrimTy PFloat PFloat = True
 samePrimTy PDouble PDouble = True
 samePrimTy PByteArray PByteArray = True
+samePrimTy PUnit PUnit = True
 samePrimTy _ _ = False
 
 eatOptionalSemi :: List Token -> List Token
@@ -970,6 +973,8 @@ parseIntWidth (t : _) = ParseErr (ErrUnexpectedTok t)
 parseIntWidth [] = ParseErr ErrUnexpectedEof
 
 parsePrimLit :: List Token -> ParseResult (Step PrimLit)
+parsePrimLit (TokKwLit : TokLower nm : ts)
+    | isKw kwLitUnit nm = ParseOk (MkStep LUnit ts)
 parsePrimLit (TokKwLit : TokLower nm : TokNum n : ts)
     | isKw kwLitInt nm = ParseOk (MkStep (LInt (Nonnegative n)) ts)
     | isKw kwLitNeg nm = case n of
@@ -3497,19 +3502,25 @@ parseFamilyPatAtom :: Nat -> List Token -> ParseResult (Step SFamilyPat)
 parseFamilyPatAtom Zero _ = ParseErr ErrParseFuel
 parseFamilyPatAtom _ (TokUnder : ts) = ParseOk (MkStep SFCapture ts)
 parseFamilyPatAtom _ (TokUpper cname : ts) = ParseOk (MkStep (SFCon cname []) ts)
-parseFamilyPatAtom (Succ f) (TokLParen : ts) = case parseUpperName ts of
-    ParseErr err -> ParseErr err
-    ParseOk (MkStep cname ts1) -> case parseFamilyPatAtoms f ts1 of
+parseFamilyPatAtom _ (TokQuote : TokUpper cname : ts) = ParseOk (MkStep (SFPromoted cname []) ts)
+parseFamilyPatAtom (Succ f) (TokLParen : ts) = case ts of
+    TokQuote : rest -> group SFPromoted rest
+    _ -> group SFCon ts
+  where
+    group mk rest = case parseUpperName rest of
         ParseErr err -> ParseErr err
-        ParseOk (MkStep subpats ts2) -> case expectTok TokRParen ts2 of
+        ParseOk (MkStep cname ts1) -> case parseFamilyPatAtoms f ts1 of
             ParseErr err -> ParseErr err
-            ParseOk ts3 -> ParseOk (MkStep (SFCon cname subpats) ts3)
+            ParseOk (MkStep subpats ts2) -> case expectTok TokRParen ts2 of
+                ParseErr err -> ParseErr err
+                ParseOk ts3 -> ParseOk (MkStep (mk cname subpats) ts3)
 parseFamilyPatAtom _ (t : _) = ParseErr (ErrUnexpectedTok t)
 parseFamilyPatAtom _ [] = ParseErr ErrUnexpectedEof
 
 startsFamilyPatAtom :: List Token -> Bool
 startsFamilyPatAtom (TokUnder : _) = True
 startsFamilyPatAtom (TokUpper _ : _) = True
+startsFamilyPatAtom (TokQuote : TokUpper _ : _) = True
 startsFamilyPatAtom (TokLParen : _) = True
 startsFamilyPatAtom _ = False
 

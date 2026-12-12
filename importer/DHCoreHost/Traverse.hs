@@ -169,6 +169,7 @@ traverseDeclsRule f (MkFamilyRule ks pats rhs) =
 traverseDeclsPat :: (Applicative f) => (Nat -> f Nat) -> FamilyPat -> f FamilyPat
 traverseDeclsPat _ Capture = pure Capture
 traverseDeclsPat f (Constructor d ps) = Constructor <$> f d <*> traverse (traverseDeclsPat f) ps
+traverseDeclsPat f (Promoted d j ps) = Promoted <$> f d <*> pure j <*> traverse (traverseDeclsPat f) ps
 
 -- | Traverse all declaration indices inside a kind.
 traverseDeclsKind :: (Applicative f) => (Nat -> f Nat) -> Kind -> f Kind

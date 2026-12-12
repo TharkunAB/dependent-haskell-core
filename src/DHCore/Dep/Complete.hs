@@ -4052,6 +4052,7 @@ primitiveAt (Succ Zero) = PChar
 primitiveAt (Succ (Succ Zero)) = PWord
 primitiveAt (Succ (Succ (Succ Zero))) = PFloat
 primitiveAt (Succ (Succ (Succ (Succ Zero)))) = PDouble
+primitiveAt (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) = PUnit
 primitiveAt _ = PByteArray
 
 -- | The erasure tag identifies its source.
@@ -4062,6 +4063,7 @@ primitiveAtTag PWord = Refl
 primitiveAtTag PFloat = Refl
 primitiveAtTag PDouble = Refl
 primitiveAtTag PByteArray = Refl
+primitiveAtTag PUnit = Refl
 
 -- | Equal erasure tags give equal primitive metadata.
 primitiveTagInj :: foreach (p :: PrimTy) (q :: PrimTy) -> primTypeTag p :~: primTypeTag q -> p :~: q

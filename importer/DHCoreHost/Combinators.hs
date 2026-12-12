@@ -323,10 +323,11 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
             scrut' <- go env scrut
             alts' <- mapM (go env) alts
             pure (LApp (foldl' LApp scrut' alts') (LComb CI))
-        RLit l -> pure (lowerPrimLit l)
+        RLit l -> lowerPrimLit l
         RIntAdd{} -> failGen "combinator lowering does not support target-width RIntAdd"
         RCaseLit scrut keys arms def -> do
             scrut' <- go env scrut
+            keys' <- mapM lowerPrimLit keys
             x <- freshVar
             let env' = LVar x : env
             arms' <- mapM (go env') arms
@@ -334,7 +335,7 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
             let body =
                     if null keys
                         then LApp (LApp (LPrim "seq") (LVar x)) def'
-                        else buildLitChain (LVar x) keys arms' def'
+                        else buildLitChain (LVar x) keys' arms' def'
             pure (LApp (LLam x body) scrut')
         RAbsurd -> pure (LComb CI)
 
@@ -371,11 +372,11 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
     wrapPrim (p, e') body =
         LApp (LLam p (LApp (LApp (LPrim "seq") (LVar p)) body)) e'
 
-    buildLitChain :: LamExpr -> [Prim.PrimLit] -> [LamExpr] -> LamExpr -> LamExpr
+    buildLitChain :: LamExpr -> [LamExpr] -> [LamExpr] -> LamExpr -> LamExpr
     buildLitChain _ [] _ def' = def'
     buildLitChain _ _ [] def' = def'
     buildLitChain x (k : ks) (a : as) def' =
-        let cond = LApp (LApp (LPrim "==") (lowerPrimLit k)) x
+        let cond = LApp (LApp (LPrim "==") k) x
             rest = buildLitChain x ks as def'
          in LApp (LApp cond rest) a
 
@@ -391,19 +392,20 @@ lookupConCount sig (Succ d) =
             (MkFamilyDecl _ _ _ : _) -> failGen ("runtime constructor on family declaration #" ++ show idx)
             [] -> failGen ("datatype declaration #" ++ show idx ++ " out of range")
 
--- | Lower a 'Prim.PrimLit' into a 'LamExpr' leaf.
-lowerPrimLit :: Prim.PrimLit -> LamExpr
+-- | Lower a numeric primitive literal to its combinator representation.
+lowerPrimLit :: Prim.PrimLit -> Gen LamExpr
 lowerPrimLit lit = case lit of
-    Prim.LInt _ -> LInt (litInteger lit)
-    Prim.LWord _ -> LInt (litInteger lit)
-    Prim.LChar (CodePoint _) ->
-        let cp = litInteger lit
-         in if cp >= 0 && cp <= 0x10ffff
-                then LChar (toEnum (fromInteger cp))
-                else LInt cp
-    Prim.LFloat (Bits32 _) -> LFloat (fromInteger (litInteger lit))
-    Prim.LDouble (Bits64 _) -> LDouble (fromInteger (litInteger lit))
-    Prim.LBigNat _ -> LBigNat (litInteger lit)
+    Prim.LInt _ -> LInt <$> number
+    Prim.LWord _ -> LInt <$> number
+    Prim.LChar (CodePoint _) -> do
+        cp <- number
+        pure (if cp >= 0 && cp <= 0x10ffff then LChar (toEnum (fromInteger cp)) else LInt cp)
+    Prim.LFloat (Bits32 _) -> LFloat . fromInteger <$> number
+    Prim.LDouble (Bits64 _) -> LDouble . fromInteger <$> number
+    Prim.LBigNat _ -> LBigNat <$> number
+    Prim.LUnit -> failGen "combinator lowering does not support a native unit literal"
+  where
+    number = maybe (failGen "combinator lowering requires a numeric literal") pure (litInteger lit)
 
 -- | Build a Scott constructor application matching MicroHs constructor combinators.
 buildScottCon :: Int -> Int -> [LamExpr] -> Gen LamExpr
@@ -1238,13 +1240,13 @@ matchCombRTerm fuel sig cm expected = runST $ do
     matchSlots _ !steps _ _ _ = pure (Right (False, steps))
 
     matchLitNode :: CNode s -> Prim.PrimLit -> Bool
-    matchLitNode (CNInt n) lit@(Prim.LInt _) = n == litInteger lit
-    matchLitNode (CNInt n) lit@(Prim.LWord _) = n == litInteger lit
-    matchLitNode (CNChar c) lit@(Prim.LChar _) = toInteger (ord c) == litInteger lit
-    matchLitNode (CNInt n) lit@(Prim.LChar _) = n == litInteger lit
-    matchLitNode (CNFloat w) lit@(Prim.LFloat _) = toInteger w == litInteger lit
-    matchLitNode (CNDouble w) lit@(Prim.LDouble _) = toInteger w == litInteger lit
-    matchLitNode (CNBigNat n) lit@(Prim.LBigNat _) = n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LInt _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LWord _) = Just n == litInteger lit
+    matchLitNode (CNChar c) lit@(Prim.LChar _) = Just (toInteger (ord c)) == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LChar _) = Just n == litInteger lit
+    matchLitNode (CNFloat w) lit@(Prim.LFloat _) = Just (toInteger w) == litInteger lit
+    matchLitNode (CNDouble w) lit@(Prim.LDouble _) = Just (toInteger w) == litInteger lit
+    matchLitNode (CNBigNat n) lit@(Prim.LBigNat _) = Just n == litInteger lit
     matchLitNode _ _ = False
 
 conCountOf :: Sig -> Nat -> Either String Int

@@ -642,15 +642,15 @@ matchIotaRTerm fuel sig tree expected = runST $ do
         Prim.LFloat _ -> pure (Left "cannot match Float literal in pure Iota")
         Prim.LDouble _ -> pure (Left "cannot match Double literal in pure Iota")
         Prim.LBigNat _ -> pure (Left "cannot match BigNat literal in pure Iota")
-        _ ->
-            let expectedVal = litInteger lit
-             in if expectedVal < 0
-                    then pure (Left ("cannot match negative integer literal in pure Iota: " ++ show expectedVal))
-                    else
-                        probeIotaNat consts remFuel node >>= \case
-                            Left err -> pure (Left err)
-                            Right (Just k, used) -> pure (Right (toInteger k == expectedVal, steps + used))
-                            Right (Nothing, used) -> pure (Right (False, steps + used))
+        _ -> case litInteger lit of
+            Nothing -> pure (Left "cannot match a native unit literal in pure Iota")
+            Just expectedVal
+                | expectedVal < 0 -> pure (Left ("cannot match negative integer literal in pure Iota: " ++ show expectedVal))
+                | otherwise ->
+                    probeIotaNat consts remFuel node >>= \case
+                        Left err -> pure (Left err)
+                        Right (Just k, used) -> pure (Right (toInteger k == expectedVal, steps + used))
+                        Right (Nothing, used) -> pure (Right (False, steps + used))
 
 conCountOf :: Sig -> Nat -> Either String Int
 conCountOf _ Zero = Right 2

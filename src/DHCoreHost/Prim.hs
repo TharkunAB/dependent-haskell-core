@@ -41,15 +41,16 @@ binaryInteger BZero = 0
 binaryInteger (B1 n) = 2 * binaryInteger n + 1
 binaryInteger (B2 n) = 2 * binaryInteger n + 2
 
--- | Read the integer, code point or IEEE bit pattern carried by a literal.
-litInteger :: PrimLit -> Integer
-litInteger (LInt (Nonnegative n)) = binaryInteger n
-litInteger (LInt (Negative n)) = negate (binaryInteger n + 1)
-litInteger (LChar (CodePoint n)) = binaryInteger n
-litInteger (LWord n) = binaryInteger n
-litInteger (LBigNat n) = binaryInteger n
-litInteger (LFloat (Bits32 a)) = binaryInteger a
-litInteger (LDouble (Bits64 a)) = binaryInteger a
+-- | Read the integer, code point or IEEE bit pattern of a numeric literal.
+litInteger :: PrimLit -> Maybe Integer
+litInteger (LInt (Nonnegative n)) = Just (binaryInteger n)
+litInteger (LInt (Negative n)) = Just (negate (binaryInteger n + 1))
+litInteger (LChar (CodePoint n)) = Just (binaryInteger n)
+litInteger (LWord n) = Just (binaryInteger n)
+litInteger (LBigNat n) = Just (binaryInteger n)
+litInteger (LFloat (Bits32 a)) = Just (binaryInteger a)
+litInteger (LDouble (Bits64 a)) = Just (binaryInteger a)
+litInteger LUnit = Nothing
 
 -- | Preserve the complete IEEE binary32 encoding of a literal.
 floatBits :: Word32 -> PrimLit

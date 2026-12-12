@@ -235,9 +235,12 @@ data SCon = SCon Name (List SSlot)
 data SFamilyPat
     = SFCapture
     | SFCon Name (List SFamilyPat)
+    | SFPromoted Name (List SFamilyPat)
     deriving (Eq, Show)
 
--- | One equation of a surface type-family declaration.
+{- | One equation of a surface type-family declaration.
+The binder list names the capture placeholders from left to right.
+-}
 data SFamilyRule = SFamilyRule (List SParam) (List SFamilyPat) STy
     deriving (Eq, Show)
 

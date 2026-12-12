@@ -65,6 +65,7 @@ intSourceR (RLit (LWord _)) = RSourceOther Refl
 intSourceR (RLit (LFloat _)) = RSourceOther Refl
 intSourceR (RLit (LDouble _)) = RSourceOther Refl
 intSourceR (RLit (LBigNat _)) = RSourceOther Refl
+intSourceR (RLit LUnit) = RSourceOther Refl
 intSourceR (RLam _) = RSourceOther Refl
 intSourceR (RApp _ _) = RSourceOther Refl
 intSourceR (RBox _) = RSourceOther Refl

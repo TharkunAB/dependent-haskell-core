@@ -6,8 +6,9 @@ module TestNativeSolo (main, run) where
 
 import Control.Monad (unless, when)
 import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (PUnit))
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (Matchable), TermMode (..), Ty (..))
 import DHCoreHost.CheckedEnv
 import DHCoreHost.Link
 import DHCoreHost.OHS
@@ -31,7 +32,12 @@ run = \case
         target <- loadAt opt targetPath
         testSequence provider target
     ["linear", opt, path] -> loadAt opt path >>= testLinear
-    _ -> fail "expected hidden OPT PRODUCER CONSUMER, seq OPT DEP MODULE, or linear OPT MODULE"
+    ["unit-client", producerPath, consumerPath, clientPath] -> do
+        producer <- loadAt "2" producerPath
+        consumer <- loadAt "2" consumerPath
+        client <- loadAt "2" clientPath
+        testUnitClient producer consumer client
+    _ -> fail "expected hidden OPT PRODUCER CONSUMER, seq OPT DEP MODULE, linear OPT MODULE, or unit-client PRODUCER CONSUMER CLIENT"
 
 -- | Decode the current wire version and check the recorded optimization profile.
 loadAt :: String -> FilePath -> IO OhsModule
@@ -96,6 +102,8 @@ testHidden provider consumer = do
         value = "ExportedSolo.produce"
         readField = "SoloConsumer.readField"
         keepFlag = "SoloConsumer.keepFlag"
+        ignored = "SoloConsumer.ignoreField"
+        worker = "SoloConsumer.$wignoreField"
         imports = [(ogiKey row, ogiSlot row) | row <- ohsGlobalImports consumer]
     unless ((GKBinding "ExportedSolo" "produce", SlotVal) `elem` imports) $
         fail "the source-hidden Core has no typed producer import"
@@ -106,25 +114,40 @@ testHidden provider consumer = do
     let good = ECon boolDecl (Succ Zero) [] [] [] [] []
         false = ECon boolDecl Zero [] [] [] [] []
         bottom = EFix (TCon boolDecl) (EVar Zero)
-        observe name expr expected = do
-            let sig = checkedEnvSig env
-            closed <- maybe (fail ("cannot close actual " ++ name)) pure (closeInCheckedEnv env expr)
-            case checkClosed sig closed of
-                Just (Checked ws _ checked) -> case (eval sig ws (iterate Succ Zero !! 200) closed checked, expected) of
-                    (Evaluated v _ _ _, Just want) | v == want -> pure ()
-                    (OutOfFuel _ _ _, Nothing) -> pure ()
-                    _ -> fail ("unexpected typed evaluation of " ++ name)
-                Nothing -> fail ("closed call is ill typed: " ++ name)
         call slot choose payload = EApp (EApp (EVar slot) choose) payload
     readSlot <- entrySlot env readField
     keepSlot <- entrySlot env keepFlag
     let keepCall choose payload flag = EApp (call keepSlot choose payload) flag
-    observe readField (call readSlot good good) (Just good)
-    observe keepFlag (keepCall good bottom false) (Just false)
-    observe keepFlag (keepCall bottom good good) Nothing
-    observe readField (call readSlot good bottom) Nothing
+    observe env readField (call readSlot good good) (Just good)
+    observe env keepFlag (keepCall good bottom false) (Just false)
+    observe env keepFlag (keepCall bottom good good) Nothing
+    observe env readField (call readSlot good bottom) Nothing
+    _ <- checkedRow rows ignored
+    ignoreSlot <- entrySlot env ignored
+    observe env ignored (call ignoreSlot good bottom) (Just good)
+    observe env ignored (call ignoreSlot bottom good) Nothing
+    when (ohsOptLevel consumer == 2) $ do
+        checkMarkedWorker rows value worker
+        checkMarkedWrapper rows worker ignored boolDecl
+        quiet <- either fail pure (stampOhsAbiHashes provider{ohsBindings = map (replaceBody "produce" (ESolo (EVar Zero))) (ohsBindings provider)})
+        (quietLinked, quietEnv) <- either fail pure (checkLinkedOhs True False True [quiet] consumer)
+        quietBool <- declSlot quietLinked "GHC.Internal.Types" "Bool"
+        unless (quietBool == boolDecl) (fail "the quieter provider unexpectedly changed the Bool declaration slot")
+        quietRead <- entrySlot quietEnv readField
+        quietIgnore <- entrySlot quietEnv ignored
+        quietWorker <- entrySlot quietEnv worker
+        observe quietEnv "readField with an argument-ignoring producer" (call quietRead bottom good) (Just good)
+        observe quietEnv "ignoreField with an argument-ignoring producer" (call quietIgnore bottom good) Nothing
+        observe quietEnv "ignoreField with a lazy payload" (call quietIgnore good bottom) (Just good)
+        observe quietEnv "unit worker entry with an argument-ignoring producer" (call quietWorker bottom good) Nothing
+        observe quietEnv "unit worker entry with a lazy payload" (call quietWorker good bottom) (Just (ELit LUnit))
+        putStrLn "PASS the original marked worker demand survives linking an argument-ignoring producer"
+    let discard = "SoloConsumer.discardCall"
+    _ <- checkedRow rows discard
+    discardSlot <- entrySlot env discard
+    observe env discard (call discardSlot bottom bottom) (Just good)
     let ignore = ELam ModeP TMultMany (TCon boolDecl) good
-    observe "discarded case" (EApp ignore (keepCall bottom good good)) (Just good)
+    observe env "discarded case" (EApp ignore (keepCall bottom good good)) (Just good)
     broken <- either fail pure (stampOhsAbiHashes provider{ohsBindings = map changeResult (ohsBindings provider)})
     case checkLinkedOhs True False True [broken] consumer of
         Left err | "ABI hash mismatch for imported global" `isInfixOf` err -> pure ()
@@ -142,6 +165,80 @@ testHidden provider consumer = do
     withoutSolo (TArr k flag mult domain result) = TArr k flag mult domain (withoutSolo result)
     withoutSolo (TSolo field) = field
     withoutSolo t = t
+
+-- | Require the selected Bool branches to enter the original linked Solo producer.
+checkMarkedWorker :: [CheckedEntry] -> String -> String -> IO ()
+checkMarkedWorker rows producer worker = do
+    slot <- dependencySlot rows producer worker
+    row <- checkedRow rows worker
+    case (ceType row, ceBody row) of
+        ( TArr ModeP _ TMultMany _ (TArr ModeP _ TMultMany _ (TPrim PUnit))
+            , Just (ELam ModeP TMultMany _ (ELam ModeP TMultMany _ (ECase TMultMany (EVar (Succ Zero)) (TPrim PUnit) arms)))
+            )
+                | length arms == 2 && all (callsProducer (slot + 2)) arms -> pure ()
+        _ -> fail "the original fixed-unit worker lost its entry demand or producer slot"
+  where
+    callsProducer slot (EApp (ECaseSolo (EApp (EApp (EVar i) _) (EVar Zero)) _) (EMatch Matchable)) = natToInt i == slot
+    callsProducer _ _ = False
+
+-- | Verify both marked call arms use the worker slot and their evaluated Bool constructor.
+checkMarkedWrapper :: [CheckedEntry] -> String -> String -> Nat -> IO ()
+checkMarkedWrapper rows worker wrapper boolDecl = do
+    slot <- dependencySlot rows worker wrapper
+    row <- checkedRow rows wrapper
+    case ceBody row of
+        Just (ELam ModeP TMultMany _ (ELam ModeP TMultMany _ (ECaseLit (ECase TMultMany (EVar (Succ Zero)) (TPrim PUnit) [left, right]) _ [] [] _)))
+            | callsWorker (slot + 2) Zero left && callsWorker (slot + 2) (Succ Zero) right -> pure ()
+        _ -> fail "the marked wrapper lost the original unit slot or selected Bool"
+  where
+    callsWorker slot branch (EApp (EApp (EVar i) (ECon d j [] [] [] [] [])) (EVar Zero)) =
+        natToInt i == slot && d == boolDecl && j == branch
+    callsWorker _ _ _ = False
+
+-- | Keep the function type and global identity while replacing its two-Bool body.
+replaceBody :: String -> Expr -> OhsBinding -> OhsBinding
+replaceBody name result row
+    | ohbName row == name
+    , Just (TArr ModeP _ TMultMany t@(TCon _) (TArr ModeP _ TMultMany a _)) <- ohbType row
+    , t == a =
+        row{ohbBody = Just (ELam ModeP TMultMany t (ELam ModeP TMultMany a result))}
+replaceBody _ _ row = row
+
+-- | Check exact demand with the independently linked and typed body.
+observe :: CheckedEnv -> String -> Expr -> Maybe Expr -> IO ()
+observe env name expr expected = do
+    let sig = checkedEnvSig env
+    closed <- maybe (fail ("cannot close actual " ++ name)) pure (closeInCheckedEnv env expr)
+    case checkClosed sig closed of
+        Just (Checked ws _ checked) -> case (eval sig ws (iterate Succ Zero !! 200) closed checked, expected) of
+            (Evaluated v _ _ _, Just want) | v == want -> pure ()
+            (OutOfFuel _ _ _, Nothing) -> pure ()
+            _ -> fail ("unexpected typed evaluation of " ++ name)
+        Nothing -> fail ("closed call is ill typed: " ++ name)
+
+-- | Replay the optimized ordinary client's direct reference to the hidden worker.
+testUnitClient :: OhsModule -> OhsModule -> OhsModule -> IO ()
+testUnitClient producer consumer client = do
+    let key = GKBinding "SoloConsumer" "$wignoreField"
+        imports = [(ogiKey row, ogiSlot row) | row <- ohsGlobalImports client]
+        clientEntry = "UnitHiddenClient.use"
+    unless ((key, SlotVal) `elem` imports) $
+        fail "the real O2 hidden client has no original fixed-unit SlotVal import"
+    (_, original) <- either fail pure (checkLinkedOhs True False True [producer, consumer] client)
+    _ <- checkedRow (checkedEnvEntries original) clientEntry
+    quiet <- either fail pure (stampOhsAbiHashes consumer{ohsBindings = map (replaceBody "$wignoreField" (ELit LUnit)) (ohsBindings consumer)})
+    (linked, env) <- either fail pure (checkLinkedOhs True False True [producer, quiet] client)
+    b <- declSlot linked "GHC.Internal.Types" "Bool"
+    slot <- entrySlot env clientEntry
+    let good = ECon b (Succ Zero) [] [] [] [] []
+        bad = ECon b Zero [] [] [] [] []
+        bottom = EFix (TCon b) (EVar Zero)
+        call x y flag = EApp (EApp (EApp (EVar slot) x) y) flag
+    observe env "hidden unit worker call with a lazy payload" (call good bottom bad) (Just bad)
+    observe env "hidden unit worker call with an argument-ignoring worker" (call bottom good good) Nothing
+    let ignore = ELam ModeP TMultMany (TCon b) good
+    observe env "discarded hidden unit worker call" (EApp ignore (call bottom good bad)) (Just good)
+    putStrLn "PASS the optimized source-hidden client uses the original unit slot and preserves entry demand"
 
 -- | Recognize the original recursive worker and its actual rebuilding caller.
 testSequence :: OhsModule -> OhsModule -> IO ()

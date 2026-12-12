@@ -545,15 +545,18 @@ stepFamilyMatch Capture u suffix MatchCapture uv tailStep = case parNomTarget u 
 stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv tailStep = case nominalSpine u eq uv of
     NominalSpine bs target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
         MatchedStep env match step -> MatchedStep env (MatchCon (Is bs) target match) step
+stepFamilyMatch (Promoted _ _ ps) (UCon (Succ _) _ args) suffix (MatchPromoted matches) (PNCon psStep) tailStep =
+    case stepFamilyMatches ps args suffix matches psStep tailStep of
+        MatchedStep env match step -> MatchedStep env (MatchPromoted match) step
 
 stepFamilyMatches ::
     foreach (ps :: List FamilyPat) (us :: List U) (suffix :: List U) ->
     MatchesU ps us suf env -> ParsNom sig us vs -> ParsNom sig suf suffix -> MatchedStep sig env (MatchesU ps vs suffix)
 stepFamilyMatches [] [] suffix MatchNil PNNil tailStep = MatchedStep suffix MatchNil tailStep
 stepFamilyMatches (p : ps) (u : us) suffix (MatchCons _ headMatch tailMatch) (PNCons uv rest) tailStep =
-    case stepFamilyMatches ps us suffix tailMatch rest tailStep of
-        MatchedStep mid nextTail midStep -> case stepFamilyMatch p u mid headMatch uv midStep of
-            MatchedStep env nextHead envStep -> MatchedStep env (MatchCons (Is mid) nextHead nextTail) envStep
+    case stepFamilyMatch p u suffix headMatch uv tailStep of
+        MatchedStep mid nextHead midStep -> case stepFamilyMatches ps us mid tailMatch rest midStep of
+            MatchedStep env nextTail envStep -> MatchedStep env (MatchCons (Is mid) nextHead nextTail) envStep
 
 -- | A verified constructor mismatch persists under nominal reduction.
 stepFamilyMiss :: foreach (p :: FamilyPat) (u :: U) -> MissU p u -> ParNom sig u v -> MissU p v
@@ -561,6 +564,10 @@ stepFamilyMiss (Constructor _ _) u (MissHead _ eq neq) uv = case nominalSpine u 
     NominalSpine args next _ -> MissHead (Is args) next neq
 stepFamilyMiss (Constructor _ ps) u (MissBelow (Is args) eq miss) uv = case nominalSpine u eq uv of
     NominalSpine nextArgs next rest -> MissBelow (Is nextArgs) next (stepFamilyMisses ps args miss rest)
+stepFamilyMiss (Promoted _ _ _) _ (MissPromotedDecl neq) (PNCon _) = MissPromotedDecl neq
+stepFamilyMiss (Promoted _ _ _) _ (MissPromotedTag neq) (PNCon _) = MissPromotedTag neq
+stepFamilyMiss (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) (PNCon psStep) =
+    MissPromotedBelow (stepFamilyMisses ps args miss psStep)
 
 stepFamilyMisses :: foreach (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> ParsNom sig us vs -> MissesU ps vs
 stepFamilyMisses (p : _) (u : _) (MissHere miss) (PNCons step _) = MissHere (stepFamilyMiss p u miss step)
@@ -571,6 +578,8 @@ shiftFamilyMatch :: foreach (c :: Nat) (p :: FamilyPat) (u :: U) -> MatchU p u s
 shiftFamilyMatch c Capture _ MatchCapture = MatchCapture
 shiftFamilyMatch c (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMatches c ps as mp)
+shiftFamilyMatch c (Promoted _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
+    MatchPromoted (shiftFamilyMatches c ps args matches)
 
 shiftFamilyMatches :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (shiftUs c us) (shiftUs c suf) (shiftUs c env)
 shiftFamilyMatches c [] [] MatchNil = MatchNil
@@ -582,6 +591,10 @@ shiftFamilyMiss c (Constructor _ _) u (MissHead (Is as) eq neq) =
     MissHead (Is (shiftUs c as)) (shiftUConSpine c u eq) neq
 shiftFamilyMiss c (Constructor _ ps) u (MissBelow (Is as) eq miss) =
     MissBelow (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMisses c ps as miss)
+shiftFamilyMiss _ (Promoted _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
+shiftFamilyMiss _ (Promoted _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
+shiftFamilyMiss c (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
+    MissPromotedBelow (shiftFamilyMisses c ps args miss)
 
 shiftFamilyMisses :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (shiftUs c us)
 shiftFamilyMisses c (p : _) (u : _) (MissHere m) = MissHere (shiftFamilyMiss c p u m)
@@ -592,6 +605,8 @@ substFamilyMatch :: foreach (c :: Nat) (s :: U) (p :: FamilyPat) (u :: U) -> Mat
 substFamilyMatch c s Capture _ MatchCapture = MatchCapture
 substFamilyMatch c s (Constructor _ ps) u (MatchCon (Is as) eq mp) =
     MatchCon (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMatches c s ps as mp)
+substFamilyMatch c s (Promoted _ _ ps) (UCon (Succ _) _ args) (MatchPromoted matches) =
+    MatchPromoted (substFamilyMatches c s ps args matches)
 
 substFamilyMatches :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (substUs c s us) (substUs c s suf) (substUs c s env)
 substFamilyMatches c s [] [] MatchNil = MatchNil
@@ -603,6 +618,10 @@ substFamilyMiss c s (Constructor _ _) u (MissHead (Is as) eq neq) =
     MissHead (Is (substUs c s as)) (substUConSpine c s u eq) neq
 substFamilyMiss c s (Constructor _ ps) u (MissBelow (Is as) eq miss) =
     MissBelow (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMisses c s ps as miss)
+substFamilyMiss _ _ (Promoted _ _ _) _ (MissPromotedDecl neq) = MissPromotedDecl neq
+substFamilyMiss _ _ (Promoted _ _ _) _ (MissPromotedTag neq) = MissPromotedTag neq
+substFamilyMiss c s (Promoted _ _ ps) (UCon (Succ _) _ args) (MissPromotedBelow miss) =
+    MissPromotedBelow (substFamilyMisses c s ps args miss)
 
 substFamilyMisses :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (substUs c s us)
 substFamilyMisses c s (p : _) (u : _) (MissHere m) = MissHere (substFamilyMiss c s p u m)

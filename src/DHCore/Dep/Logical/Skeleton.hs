@@ -427,6 +427,7 @@ primFromTag (Succ Zero) = PChar
 primFromTag (Succ (Succ Zero)) = PWord
 primFromTag (Succ (Succ (Succ Zero))) = PFloat
 primFromTag (Succ (Succ (Succ (Succ Zero)))) = PDouble
+primFromTag (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) = PUnit
 primFromTag _ = PByteArray
 
 -- | 'primFromTag' recovers every 'PrimTy' from 'primTypeTag'.
@@ -437,6 +438,7 @@ primFromTagTag PWord = Refl
 primFromTagTag PFloat = Refl
 primFromTagTag PDouble = Refl
 primFromTagTag PByteArray = Refl
+primFromTagTag PUnit = Refl
 
 -- | Number of declarations in a signature.
 lenSig :: Sig -> Nat

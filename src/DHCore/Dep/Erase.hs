@@ -169,6 +169,7 @@ primTypeTag PWord = Succ (Succ Zero)
 primTypeTag PFloat = Succ (Succ (Succ Zero))
 primTypeTag PDouble = Succ (Succ (Succ (Succ Zero)))
 primTypeTag PByteArray = Succ (Succ (Succ (Succ (Succ Zero))))
+primTypeTag PUnit = Succ (Succ (Succ (Succ (Succ (Succ Zero)))))
 
 -- | Distinguish the concrete unlifted representations.
 repTag :: UnliftedRep -> Nat

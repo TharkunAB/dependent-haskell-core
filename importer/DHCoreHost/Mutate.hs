@@ -370,6 +370,7 @@ prettyTy t = case t of
     TPrim PFloat -> "Float#"
     TPrim PDouble -> "Double#"
     TPrim PByteArray -> "ByteArray#"
+    TPrim PUnit -> "Unit#"
     TArr tm m mp a b -> "(" ++ prettyTy a ++ modeSuffix tm ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
     TAll tm m k b -> "(forall " ++ modePrefix tm ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"

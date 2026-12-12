@@ -183,6 +183,13 @@ Version history:
   zero for portable artifacts, or 32 or 64 for native machine integers.
 - v13: added the lifted-component singleton representation and its type,
   construction, case and coercion projection nodes.
+- v14: added zero-bit unit primitive type and literal tags.
+- v15: private capture-order experiment based on the v11 layout.
+- v16: retains the v14 header and nodes and binds family captures in pattern
+  order. The rightmost capture has de Bruijn index zero.
+- v17: promoted patterns on the earlier v15 layout.
+- v18: adds promoted patterns to v16. A pattern records the declaration
+  index, the constructor tag and the field patterns.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -236,7 +243,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 13
+ohsVersion = 18
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -427,7 +434,7 @@ fromFIntWidth :: FIntWidth -> IntWidth
 fromFIntWidth FInt32Bits = Int32Bits
 fromFIntWidth FInt64Bits = Int64Bits
 
-data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray
+data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray | FPUnit
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FPrimTy
@@ -454,6 +461,7 @@ data FPrimLit
     | FLFloat !FBinary
     | FLDouble !FBinary
     | FLBigNat !FBinary
+    | FLUnit
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FPrimLit
@@ -523,7 +531,10 @@ data FFamilyMode = FOpenEquations | FClosedEquations
 
 instance Data.Binary.Binary FFamilyMode
 
-data FFamilyPat = FCapture | FConstructor !Word32 ![FFamilyPat]
+data FFamilyPat
+    = FCapture
+    | FConstructor !Word32 ![FFamilyPat]
+    | FPromoted !Word32 !Word32 ![FFamilyPat]
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FFamilyPat
@@ -859,6 +870,7 @@ toFPrimTy PWord = FPWord
 toFPrimTy PFloat = FPFloat
 toFPrimTy PDouble = FPDouble
 toFPrimTy PByteArray = FPByteArray
+toFPrimTy PUnit = FPUnit
 
 fromFPrimTy :: FPrimTy -> PrimTy
 fromFPrimTy FPInt = PInt
@@ -867,6 +879,7 @@ fromFPrimTy FPWord = PWord
 fromFPrimTy FPFloat = PFloat
 fromFPrimTy FPDouble = PDouble
 fromFPrimTy FPByteArray = PByteArray
+fromFPrimTy FPUnit = PUnit
 
 toFRep :: UnliftedRep -> FUnliftedRep
 toFRep IntRep = FIntRep
@@ -911,6 +924,7 @@ toFPrimLit (LWord b) = FLWord (toFBinary b)
 toFPrimLit (LFloat (Bits32 b)) = FLFloat (toFBinary b)
 toFPrimLit (LDouble (Bits64 b)) = FLDouble (toFBinary b)
 toFPrimLit (LBigNat b) = FLBigNat (toFBinary b)
+toFPrimLit LUnit = FLUnit
 
 fromFPrimLit :: FPrimLit -> PrimLit
 fromFPrimLit (FLInt s) = LInt (fromFSigned s)
@@ -919,6 +933,7 @@ fromFPrimLit (FLWord b) = LWord (fromFBinary b)
 fromFPrimLit (FLFloat b) = LFloat (Bits32 (fromFBinary b))
 fromFPrimLit (FLDouble b) = LDouble (Bits64 (fromFBinary b))
 fromFPrimLit (FLBigNat b) = LBigNat (fromFBinary b)
+fromFPrimLit FLUnit = LUnit
 
 toFMatchFlag :: MatchFlag -> FMatchFlag
 toFMatchFlag Matchable = FMatchable
@@ -975,10 +990,12 @@ fromFFamilyMode FClosedEquations = ClosedEquations
 toFFamilyPat :: FamilyPat -> FFamilyPat
 toFFamilyPat Capture = FCapture
 toFFamilyPat (Constructor d ps) = FConstructor (encodeNat d) (map toFFamilyPat ps)
+toFFamilyPat (Promoted d j ps) = FPromoted (encodeNat d) (encodeNat j) (map toFFamilyPat ps)
 
 fromFFamilyPat :: FFamilyPat -> FamilyPat
 fromFFamilyPat FCapture = Capture
 fromFFamilyPat (FConstructor d ps) = Constructor (decodeNat d) (map fromFFamilyPat ps)
+fromFFamilyPat (FPromoted d j ps) = Promoted (decodeNat d) (decodeNat j) (map fromFFamilyPat ps)
 
 -- ---------------------------------------------------------------------------
 -- Bottom-up DAG interning (encoder)

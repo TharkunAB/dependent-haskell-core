@@ -34,6 +34,7 @@ import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Prim (PrimLit (LUnit))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
@@ -304,6 +305,28 @@ testStructuralTwins = do
     (linked, _) <- expectRight (checkLinkedOhs True False False [upMod] downMod) "structural twins check"
     expect (length (loSig linked) == 3) "Bool, Switch, and open family F must remain 3 distinct declarations"
     putStrLn "PASS TestOhsLink: structural twin datatypes remain distinct"
+
+-- | A linked promoted pattern follows the datatype index and keeps the constructor tag.
+testPromotedFamilyRemap :: IO ()
+testPromotedFamilyRemap = do
+    let prefixKey = DKTyCon "PromotedUp" "Prefix" []
+        boolKey = DKTyCon "PromotedUp" "Bool" []
+        familyKey = DKTyCon "PromotedDown" "Pick" []
+        enumDecl = MkDecl [] [MkCon [], MkCon []]
+        pickDecl d =
+            MkFamilyDecl
+                [KTy (TCon d)]
+                ClosedEquations
+                [ MkFamilyRule [] [Promoted d n1 []] (TCon d)
+                , MkFamilyRule [] [Promoted d n0 []] (TCon d)
+                ]
+    up <- mkMod "PromotedUp" [] [mkDef prefixKey enumDecl, mkDef boolKey enumDecl] [] []
+    impBool <- declImportFrom up boolKey
+    down <- mkMod "PromotedDown" ["PromotedUp"] [impBool, mkDef familyKey (pickDecl n0)] [] []
+    decoded <- expectRight (decodeOhs (encodeOhs down)) "promoted pattern round trip"
+    (linked, _) <- expectRight (checkLinkedOhs True False False [up] decoded) "linked promoted family"
+    expect (loSig linked == [enumDecl, enumDecl, pickDecl n1]) "promoted pattern must remap the datatype and keep both tags"
+    putStrLn "PASS TestOhsLink: promoted family patterns preserve declaration and constructor identity"
 
 -- | Test 3: Transparent upstream binding unfolds across a module boundary via SlotEq.
 testTransparentCrossModule :: IO ()
@@ -709,6 +732,21 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 9)) "format-9 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 10)) "format-10 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 11)) "format-11 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 12)) "format-12 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 13)) "format-13 artifact must be rejected with a re-export hint"
+    let unitModName = "FixedUnit"
+        unitTy = TArr ModeP uFlag TMultMany TMatchability (TPrim PUnit)
+        unitExpr = ELam ModeP TMultMany TMatchability (ELit LUnit)
+        unitRow = mkBind unitModName "unit" OhsVerified (Just unitTy) (Just unitExpr)
+    unitMod <- mkMod unitModName [] [] [] [unitRow]
+    let unitBytes = encodeOhs unitMod
+        staleUnit = LBS.take 4 unitBytes <> LBS.pack [0, 0, 0, 13] <> LBS.drop 8 unitBytes
+    expectLeftWith "unsupported .ohs version 13" (decodeOhs staleUnit) "reject the actual unit payload under a stale header"
+    unitRt <- expectRight (decodeOhs unitBytes) "decode the fixed-unit primitive tags"
+    _ <- expectRight (checkLinkedOhs True False True [] unitRt) "check the decoded fixed-unit binding"
+    unitDhs <- expectRight (renderOhsToDhs Nothing unitRt) "render a fixed-unit binding"
+    unitParsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) unitDhs))) "parse the fixed-unit binding"
+    _ <- expectRight (surfaceFileToOhs unitModName "" unitParsed) "elaborate the printed fixed-unit binding"
     -- Roundtrip test for v9 nodes (TMultiplicity/TMultOne/TMultMany/TMultMul,
     -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
@@ -1802,6 +1840,7 @@ main = do
     args <- getArgs
     testNonPrefixRemap
     testStructuralTwins
+    testPromotedFamilyRemap
     testTransparentCrossModule
     testDiamondAndBundledDecls
     testAbiStability

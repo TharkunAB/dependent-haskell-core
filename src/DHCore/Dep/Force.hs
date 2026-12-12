@@ -1006,12 +1006,16 @@ matchesSize (MatchCons (Is _) m ms) = 1 + matchSize m + matchesSize ms
 matchSize :: MatchU p u suf env -> Int
 matchSize MatchCapture = 1
 matchSize (MatchCon (Is _) Refl ms) = 1 + matchesSize ms
+matchSize (MatchPromoted ms) = 1 + matchesSize ms
 missesSize :: MissesU ps args -> Int
 missesSize (MissHere m) = 1 + missSize m
 missesSize (MissThere ms) = 1 + missesSize ms
 missSize :: MissU p u -> Int
 missSize (MissHead (Is _) Refl neq) = 1 + neqSize neq
 missSize (MissBelow (Is _) Refl m) = 1 + missesSize m
+missSize (MissPromotedDecl neq) = 1 + neqSize neq
+missSize (MissPromotedTag neq) = 1 + neqSize neq
+missSize (MissPromotedBelow m) = 1 + missesSize m
 
 -- | Force each step of the recorded package computation.
 traceSize :: StepsTo sig g p q -> Int

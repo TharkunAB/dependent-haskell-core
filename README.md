@@ -70,6 +70,27 @@ _build/dhcore-check DepLinkTop.rt.ohs plain
 _build/dhcore-surface --emit-hs DepLinkTop.dhs --module DepLinkTop -o DepLinkTop.hs
 ```
 
+### Family captures in `.dhs`
+
+The binders in a family equation name the `_` captures from left to right,
+including captures inside constructor patterns. For example, the
+[FamilyFirst example](examples/surface/FamilyFirst.dhs) checks that
+`First Bool Nat` reduces to `Bool` with this equation.
+
+```text
+forall (left :: Type) (right :: Type). First _ _ = left;
+```
+
+In earlier releases, the last binder named the first capture. To migrate
+an older `.dhs` rule, list its binders in capture order and keep the RHS
+names. Also list the capture arguments of each `family F i { captures }
+{ lhs }` coercion in that order. Keep the LHS arguments in source order.
+Re-export old binary `.ohs` artifacts with the tools for the current reader.
+
+A promoted data constructor in a pattern uses a quote, for example
+`('BLit 'True)` or `('BAnd _ _)`. Its datatype must have no parameters.
+The constructor must have only ordinary promotable fields.
+
 ## Substructural combinator and certificate square
 
 `DHCore.Dep.Hilbert.*` and `DHCore.Dep.Comb.*` organize combinator lowering along the four substructural corners defined by weakening (`K`) and contraction (`W`). Each corner has a single-combinator (one-point) basis whose derived combinators reduce in pure $\beta$-reduction without $\eta$ (`DHCore.Dep.Hilbert.LinearBasis`):

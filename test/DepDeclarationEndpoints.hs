@@ -113,7 +113,7 @@ specialized arity padding =
     rhs [] = TMatchability
     rhs fs@(first : _) =
         let args = next fs
-            use = ECast (fixAt (TFam Zero (reverse args))) (CoFamily Zero Zero args (reverse args))
+            use = ECast (fixAt (TFam Zero args)) (CoFamily Zero Zero args args)
             arg = con box (fs ++ [TTm use])
             sel = CoAppR (CoRefl (TApp (TApp first arg) TMatchability))
          in con tag [TTm (ECast (EMatch Matchable) sel)]

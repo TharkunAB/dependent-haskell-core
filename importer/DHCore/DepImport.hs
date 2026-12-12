@@ -35,9 +35,10 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
-import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
+import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.Prim.IntResult (boxIntResult, unboxIntResult)
 import DHCore.Dep.Prim.SoloResult (delaySoloResult, forceSoloResult, soloResultThunkTy)
+import DHCore.Dep.Prim.UnitResult (consumeUnitResult, unitSoloCase)
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
@@ -63,7 +64,7 @@ import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import qualified GHC.Builtin.WiredIn.Size as Size
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordDataCon, wordRepDataConTy, wordTy)
 import qualified GHC.Core as Core
 import GHC.Builtin.PrimOps (PrimOp (IntAddOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
@@ -87,8 +88,8 @@ import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, PlatformWordSize (..), platformMaxInt, platformMaxWord, platformMinInt, platformWordSize)
-import GHC.Types.Basic (Boxity (..), LeftOrRight (..), isDeadOcc, isMarkedCbv)
-import GHC.Types.Id (Id, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
+import GHC.Types.Basic (Boxity (..), CbvMark (MarkedCbv), LeftOrRight (..), isDeadOcc, isMarkedCbv)
+import GHC.Types.Id (Id, idArity, idCbvMarks_maybe, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, mkSysLocal, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
@@ -3518,29 +3519,14 @@ importer abstracts those slots as leading 'KTy' parameters of the declaration
 
 {- Note [Form A family slot ordering]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'DHCore.Dep.Family.Equation.patternArgs' numbers pattern captures left-to-right
-starting at de Bruijn index 0, whereas 'paramCtx' indexes its binder kind list
-from the right (most recent binder at index 0).
+Family pattern captures bind from left to right. The rightmost capture
+has de Bruijn index zero, as in 'paramCtx'. Check each capture kind
+with the preceding captures in scope.
 
-For a Form A type family with @p@ leading slots, 'trFamilyRule' prepends
-@replicate p Capture@ before the original patterns, places @reverse slotKs@
-after the original capture kinds (@allBinds = origKs ++ reverse slotKs@), and
-translates the RHS in @map declSlotBnd declSlots ++ origEnv@. At each reduction
-site, 'trRegisteredAxiom' supplies @origArgs ++ reverse slotArgs@ as the
-capture arguments and @slotArgs ++ origLhs@ as the LHS arguments.
-
-Because 'origKs' precedes 'reverse slotKs' in 'allBinds', and 'reverse slotKs'
-reverses the slot telescope:
-
-  * every slot kind in 'slotKs' must be closed (no slot kind mentions an
-    earlier slot);
-  * every family parameter kind and branch capture kind must be independent of
-    the leading slots.
-
-When either condition fails, 'trDeclMasked' and 'trFamilyRule' fail closed
-without pinning the slot. Supporting dependent family parameter or slot kinds
-requires aligning 'DHCore.Dep.Family.Equation.patternArgs' with 'paramCtx'
-right-to-left binder order in the kernel (see PLAN.md, Slice 9c).
+The leading Form A slots come first in the capture patterns, binder
+telescope, and arguments supplied to 'CoFamily'. Extend the RHS scope
+with the captures after the slots. The importer requires closed slot
+kinds and rejects family parameter or capture kinds that mention slots.
 -}
 
 {- | Collect 'R.AxiomCo' rule type constructors occurring inside 'R.CastTy' or
@@ -4416,6 +4402,7 @@ trTy env t = inTypeContext (trTy' env t)
 trTy' :: [Bnd] -> R.Type -> M Ty
 trTy' env t
     | Just l <- literalIndex t = TTm . ELit <$> l
+    | t `eqType` unboxedUnitTy = pure (TPrim PUnit)
     | Just field <- liftedSoloField t = TSolo <$> trLiftedTy env field
     | Just t' <- coreView t = trTy' env t'
 trTy' env t = case t of
@@ -6341,7 +6328,7 @@ trRegisteredAxiom env rule cos = do
     let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
     args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
     lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
-    pure (CoFamily (nat f) (nat i) (args ++ reverse slotArgs) (slotArgs ++ lhs))
+    pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
 
 {- | Represent every branch using a fresh variable at each first-order pattern leaf.
 See Note [Form A family slot ordering].
@@ -6356,23 +6343,22 @@ trFamilyRule declSlots slotKs mask branch = do
     let ksub = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
         free = filter (\v -> isNothing (lookup v fixed)) tvs
         patternEnv = map BVar free
-    fields <- mapM (trTy patternEnv . TySubst.substTy ksub) (unmasked mask lhs)
-    pairs <- mapM (patternOf free) fields
+    pairs <- forM (unmasked mask lhs) $ \field -> do
+        let pat = TySubst.substTy ksub field
+        checkPromotedPattern pat
+        trTy patternEnv pat >>= patternOf free
     let captures = concatMap snd pairs
-        binders = reverse captures
     unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
     let slotEnv = reverse (map declSlotBnd declSlots)
-    (ksWithSlots, _) <- trParamKindsIn slotEnv ksub binders
+    (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub captures
     when (p > 0) $
-        forM_ (zip [0 ..] ksWithSlots) $ \(j, k) ->
+        forM_ (zip [0 ..] captureKinds) $ \(j, k) ->
             unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
                 failM "type family branch capture kind depends on a declaration slot (see PLAN.md Slice 9c)"
-    let origEnv = map BVar captures
-        rhsEnv = map declSlotBnd declSlots ++ origEnv
-        allBinds = ksWithSlots ++ reverse slotKs
+    let allBinds = slotKs ++ captureKinds
         allPats = replicate p Capture ++ map fst pairs
     rhs <- trLiftedTy rhsEnv (TySubst.substTy ksub (coAxBranchRHS branch))
-    pure (binders, MkFamilyRule allBinds allPats rhs)
+    pure (captures, MkFamilyRule allBinds allPats rhs)
   where
     fixKind acc (p, k) = case coreFullView p of
         R.TyVarTy v | v `elem` coAxBranchTyVars branch -> case lookup v acc of
@@ -6381,9 +6367,28 @@ trFamilyRule declSlots slotKs mask branch = do
             _ -> failM "inconsistent family kind specialization"
         actual | eqType actual k -> pure acc
         _ -> failM "unsupported family specialization at a fixed kind pattern"
+    -- Check the native telescope before trTy can mask parameters or add declaration slots.
+    checkPromotedPattern t = case splitTyConApp_maybe (coreFullView t) of
+        Nothing -> pure ()
+        Just (tc, args) -> do
+            forM_ (isPromotedDataCon_maybe tc) $ \dc -> do
+                let owner = dataConTyCon dc
+                supportedAlgTyCon owner
+                unless
+                    ( null declSlots
+                        && null (tyConTyVars owner)
+                        && isVanillaDataCon dc
+                        && not (retainedTele dc)
+                        && length args == length (dataConOrigArgTys dc)
+                    )
+                    (failM ("unsupported promoted constructor in a family pattern: " ++ pp t))
+            mapM_ checkPromotedPattern args
     patternOf free (TVar n) = case drop (natToInt n) free of
         v : _ -> pure (Capture, [v])
         [] -> failM "unbound family pattern variable"
+    patternOf free (TPro d j [] fields) = do
+        sub <- mapM (patternOf free) fields
+        pure (Promoted d j (map fst sub), concatMap snd sub)
     patternOf free t = case tConSpine t of
         IsConSpine d ts -> do
             sub <- mapM (patternOf free) ts
@@ -7379,6 +7384,7 @@ trCaseLit env scrut binder result alts p = do
                         PWord -> covers (maxUnsigned bounds + 1)
                         PChar -> covers (toInteger (fromEnum (maxBound :: Char)) + 1)
                         PByteArray -> False
+                        PUnit -> False
             case rhss of
                 rhs : _ | covered -> pure rhs
                 _ -> failM "literal case has no default or proof of coverage"
@@ -7392,7 +7398,10 @@ trBinderRhs :: [Bnd] -> Id -> Core.CoreExpr -> M Expr
 trBinderRhs env binder rhs = do
     when (markedSoloWorker binder && isNothing (soloWorkerParams binder rhs)) $
         failM "marked Solo# worker entry does not demand its marked parameter"
-    trExprAt env (idType binder) rhs
+    translated <- trExprAt env (idType binder) rhs
+    if markedUnitWorker binder
+        then forceMarkedUnitEntry env binder translated
+        else pure translated
 
 -- | Elaborate the implicit nominal conversion at an argument or binding.
 trExprAt :: [Bnd] -> R.Type -> Core.CoreExpr -> M Expr
@@ -7594,6 +7603,8 @@ trSizeSubEv env expr = case expr of
 trExpr :: [Bnd] -> Core.CoreExpr -> M Expr
 trExpr env expr = case expr of
     Core.Var v
+        | isUnitToken expr -> pure (ELit LUnit)
+        | markedUnitWorker v -> failM "unsaturated marked unit worker"
         | Size.isCloseCoId v -> failM "outside the subset: Phase-2 closeCo# (tracked as Merge #25b)"
         | v == Size.sizeSubCovId -> failM "outside the subset: Phase-2 sizeSubCov# (tracked as Merge #25b)"
         | v == Size.sizeSubContraId -> failM "outside the subset: Phase-2 sizeSubContra# (tracked as Merge #25b)"
@@ -7667,10 +7678,11 @@ trExpr env expr = case expr of
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
         | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
-        | [Core.Alt (Core.DataAlt dc) [] _] <- alts
-        , dc == unboxedUnitDataCon -> do
+        | idType b `eqType` unboxedUnitTy
+        , [Core.Alt tag [] arm] <- alts
+        , isUnitAlternative tag -> do
             selected <- M $ \s -> Right (if stInType s then Nothing else literalUnitCase (stLocalDefs s) expr, s)
-            maybe (trCase env scrut b resTy alts) (trExprAt env resTy) selected
+            maybe (trUnitCase env scrut b resTy arm) (trExprAt env resTy) selected
         | any defaultWithBndrs alts -> trCaseAlias env scrut b resTy alts
         | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
@@ -8227,6 +8239,10 @@ trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
         | markedSoloWorker v -> trMarkedSoloCall env v args
+        | markedUnitWorker v -> trMarkedUnitCall env v args
+        | returnsUnit (idType v)
+        , any (\arg -> not (Core.isTyCoArg arg) && not (isLiftedTypeKind (typeKind (exprType arg)))) args ->
+            failM "native unit worker calls require lifted arguments"
     (Core.Var v, args)
         | v == primOpId IntAddOp -> case args of
             [a, b]
@@ -8388,16 +8404,19 @@ trSoloCase env payload scrut binder result [Core.Alt (Core.DataAlt dc) [field] a
     , exprType scrut `eqType` idType binder
     , idType field `eqType` payload
     , exprType arm `eqType` result
-    , isLiftedTypeKind (typeKind result)
+    , isLiftedTypeKind (typeKind result) || result `eqType` unboxedUnitTy
     , not (binder `elemVarSet` exprsFreeVars [Core.Type result, Core.Type (idType field), arm]) = do
         a <- trLiftedTy env payload
         producer <- trExpr env scrut
         alternative <- trExprAt (BVar field : env) result arm
-        pure (ECaseSolo producer (ELam ModeP (if isOneTy mult then TMultOne else TMultMany) a alternative))
+        let branch = ELam ModeP (if isOneTy mult then TMultOne else TMultMany) a
+        if result `eqType` unboxedUnitTy
+            then pure (unitSoloCase producer (branch (delaySoloResult alternative)))
+            else pure (ECaseSolo producer (branch alternative))
   where
     localValue v = isLocalId v && Var.isNonCoVarId v && not (isJoinId v)
 trSoloCase _ _ _ _ _ _ =
-    failM "Solo# case requires one wired alternative with matching programmatic One or Many binders, a lifted field, and a dead whole binder"
+    failM "Solo# case requires one wired alternative with matching programmatic One or Many binders, a lifted field, a lifted or wired unit result, and a dead whole binder"
 
 -- | Identify marked workers whose result uses the native singleton rule.
 markedSoloWorker :: Id -> Bool
@@ -8437,6 +8456,89 @@ trMarkedSoloCall env worker args = do
                 applyCoreArgs env (idType worker) f args
         _ -> failM "marked Solo# worker requires a saturated local call with checked entry demand"
 
+-- | The wired nullary unit case and its default-only form.
+isUnitAlternative :: Core.AltCon -> Bool
+isUnitAlternative (Core.DataAlt dc) = dc == unboxedUnitDataCon
+isUnitAlternative Core.DEFAULT = True
+isUnitAlternative _ = False
+
+-- | Force exact wired unit with a dead whole-case binder.
+trUnitCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> Core.CoreExpr -> M Expr
+trUnitCase env scrut binder result arm
+    | isLocalId binder && Var.isNonCoVarId binder && not (isJoinId binder)
+    , trTermMode (Var.varTermMode binder) == ModeP
+    , exprType scrut `eqType` unboxedUnitTy
+    , exprType arm `eqType` result
+    , not (binder `elemVarSet` exprsFreeVars [Core.Type result, arm]) =
+        consumeUnitResult <$> trExpr env scrut <*> trTy env result <*> trExprAt env result arm
+trUnitCase _ _ _ _ _ = failM "unit case requires the exact wired scrutinee and a dead whole binder"
+
+{- Note [Marked fixed-unit workers]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A saturated call to the two-Bool unit worker can mark its first operand
+for evaluation before entry. Represent that demand with an exhaustive
+Bool case. Pass the selected constructor to the original worker value
+slot. The source expression is evaluated once, and the second operand
+stays lazy. The checked worker itself uses the same case at entry, with
+the selected constructor substituted for its first parameter. A partial
+or differently marked call lacks this entry rule.
+-}
+
+-- | Find the wired unit result under the native function binders.
+returnsUnit :: R.Type -> Bool
+returnsUnit t = case coreFullView t of
+    R.FunTy _ _ _ _ r -> returnsUnit r
+    R.ForAllTy _ _ r -> returnsUnit r
+    R.DepFunTy _ _ r -> returnsUnit r
+    r -> r `eqType` unboxedUnitTy
+
+-- | Identify unit workers whose calls must preserve entry demand.
+markedUnitWorker :: Id -> Bool
+markedUnitWorker v = any isMarkedCbv (fromMaybe [] (idCbvMarks_maybe v)) && returnsUnit (idType v)
+
+-- | The supported marked ABI has two ordinary Bool parameters and one mark.
+fixedUnitWorker :: Id -> Bool
+fixedUnitWorker v
+    | Just [MarkedCbv] <- idCbvMarks_maybe v
+    , idArity v == 2 && not (isJoinId v)
+    , R.FunTy f _ p a rest <- coreFullView (idType v)
+    , R.FunTy g _ q b result <- coreFullView rest =
+        all (\flag -> trTermMode (Var.funTyTermMode flag) == ModeP) [f, g]
+            && isManyTy p && isManyTy q
+            && a `eqType` boolTy && b `eqType` boolTy && result `eqType` unboxedUnitTy
+fixedUnitWorker _ = False
+
+-- | Force the Bool before evaluating the unit branch at its selected constructor.
+forceBoolUnit :: [Bnd] -> Expr -> (Expr -> Expr) -> M Expr
+forceBoolUnit env scrut branch = do
+    arms <- mapM (fmap branch . trExpr env . Core.Var . dataConWorkId) [falseDataCon, trueDataCon]
+    pure (ECase TMultMany scrut (TPrim PUnit) arms)
+
+-- | Preserve the entry demand in the standalone checked function body.
+forceMarkedUnitEntry :: [Bnd] -> Id -> Expr -> M Expr
+forceMarkedUnitEntry env v (ELam ModeP TMultMany a (ELam ModeP TMultMany b body))
+    | fixedUnitWorker v = do
+        let index = Succ Zero
+            evaluated choice = shiftE index (substE index (termRepl choice) body)
+        guarded <- forceBoolUnit env (EVar index) evaluated
+        pure (ELam ModeP TMultMany a (ELam ModeP TMultMany b guarded))
+forceMarkedUnitEntry _ _ _ = failM "marked unit worker requires the ordinary two-Bool ABI and a first-argument CBV mark"
+
+-- | Translate the exact saturated marked call through its original value slot.
+trMarkedUnitCall :: [Bnd] -> Id -> [Core.CoreExpr] -> M Expr
+trMarkedUnitCall env worker [x, y]
+    | fixedUnitWorker worker
+    , all (not . Core.isTyCoArg) [x, y]
+    , all (\arg -> exprType arg `eqType` boolTy) [x, y] = do
+        f <- varRef env worker
+        case f of
+            EVar _ -> do
+                chosen <- trExprAt env boolTy x
+                payload <- trExprAt env boolTy y
+                forceBoolUnit env chosen (\value -> EApp (EApp f value) payload)
+            _ -> failM "marked unit call requires the original worker value slot"
+trMarkedUnitCall _ _ _ = failM "marked unit worker requires a saturated call at its ordinary two-Bool ABI"
+
 -- | Find the literal token, dead case binder and local nonrecursive worker.
 localUnitCase :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Maybe (Core.CoreExpr, [Core.CoreExpr], Core.CoreExpr)
 localUnitCase defs (Core.Case scrut b r [Core.Alt (Core.DataAlt dc) [] alt])
@@ -8464,6 +8566,15 @@ literalUnitCase defs e
     , idType token `eqType` unboxedUnitTy
     , isUnitToken result =
         Just alt
+literalUnitCase defs e@(Core.Case scrut _ _ _)
+    | Just (Core.Lam token result, [_], alt) <- localUnitCase defs e
+    , (Core.Var worker, _) <- Core.collectArgs scrut
+    , Just (owner, _, _) <- Map.lookup (idName worker) defs
+    , isNothing (idCbvMarks_maybe worker) && isNothing (idCbvMarks_maybe owner)
+    , isLocalId token && Var.isNonCoVarId token
+    , idType token `eqType` unboxedUnitTy
+    , isUnitToken result =
+        Just alt
 literalUnitCase _ _ = Nothing
 
 {- Note [Literal unit workers]
@@ -8473,10 +8584,13 @@ with a constant result to a call of a worker on unboxed unit. The lifted
 wrapper still matches its input before the worker call.
 
 For an ordinary unit case, check the actual local nonrecursive worker.
-It must bind one type argument and one wired unit argument and return
-wired unit directly. The call must supply both arguments, with wired unit
-as its value argument. Neither beta substitution changes the result.
-Select the unique unit alternative only if its binder is dead. Translate
+It must bind one wired unit argument and return wired unit directly. The
+polymorphic form also binds one type argument. The call must supply the
+full argument list with wired unit as its value argument. The monomorphic
+form has no call-by-value marks. Substituting these arguments leaves the
+literal result unchanged.
+
+Select the unique unit alternative only when its binder is dead. Translate
 the arm in place so every enclosing match still demands its scrutinee.
 The erased reduction for this shape is in DHCore.Dep.Logical.UnitWorker.
 -}

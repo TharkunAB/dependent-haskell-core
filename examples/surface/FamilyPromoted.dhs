@@ -1,0 +1,26 @@
+data Bool where { False :: Bool; True :: Bool; };
+data Nat where { Z :: Nat; S :: Nat -> Nat; };
+data Formula where { Lit :: Bool -> Formula; And :: Formula -> Formula -> Formula; };
+data EqT (a :: Type) (b :: Type) where { ReflT :: (a ~ b) => EqT a b; };
+
+family closed Denote (p :: Formula) where {
+    Denote ('Lit 'True) = Bool;
+    Denote ('Lit 'False) = Nat;
+    forall (left :: Formula) (right :: Formula). Denote ('And _ _) = fam Denote right;
+};
+
+def trueIsBool :: EqT (fam Denote ('Lit 'True)) Bool =
+    cast (ReflT @Bool @Bool {~ refl Bool})
+      (con EqT (sym (family Denote 0 {} { ('Lit 'True) })) (refl Bool));
+
+def falseIsNat :: EqT (fam Denote ('Lit 'False)) Nat =
+    cast (ReflT @Nat @Nat {~ refl Nat})
+      (con EqT (sym (family Denote 1 {} { ('Lit 'False) })) (refl Nat));
+
+def rightIsNat :: EqT (fam Denote ('And ('Lit 'True) ('Lit 'False))) Nat =
+    cast (ReflT @Nat @Nat {~ refl Nat})
+      (con EqT
+        (sym (trans
+          (family Denote 2 { ('Lit 'True); ('Lit 'False) } { ('And ('Lit 'True) ('Lit 'False)) })
+          (family Denote 1 {} { ('Lit 'False) })))
+        (refl Nat));
