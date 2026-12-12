@@ -6248,8 +6248,9 @@ trCo' env co = case co of
                             ts' <- (slotArgs ++) <$> mapM (trTy env) tyGhcArgs
                             CoPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trCo env) fieldCos
                         else case (mask, declSlots, paramCos) of
-                            ([Nothing], [], [paramCo]) | all isStrictReflNomCo fieldCos ->
-                                trPromotedParamCong env dc co paramCo
+                            ([Nothing], [], [paramCo])
+                                | all isStrictReflNomCo fieldCos ->
+                                    trPromotedParamCong env dc co paramCo
                             _ -> failM ("unsupported non-reflexive promoted constructor parameter: " ++ pp co)
                 Nothing -> do
                     supportedTyCon tc
@@ -6260,7 +6261,6 @@ trCo' env co = case co of
                     slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
                     CoCon (nat d) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
-
 
 {- Note [Promoted constructor parameter congruence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6276,8 +6276,9 @@ at both ends. The constructor function shifts each closed-over field into
 its binder scope. The reflexive-parameter path still uses 'CoPro'.
 -}
 
--- | Rebuild a promoted constructor at each end of a nominal value coercion.
--- See Note [Promoted constructor parameter congruence].
+{- | Rebuild a promoted constructor at each end of a nominal value coercion.
+See Note [Promoted constructor parameter congruence].
+-}
 trPromotedParamCong :: [Bnd] -> DataCon -> R.Coercion -> R.Coercion -> M Co
 trPromotedParamCong env dc co paramCo = do
     let Pair leftParam rightParam = coercionKind paramCo
@@ -6290,9 +6291,10 @@ trPromotedParamCong env dc co paramCo = do
     slots <- trSlotsMasked [] [Nothing] dc
     unless (all closedField slots) $
         failM "promoted constructor fields depend on the changing parameter"
-    domain <- trKind env paramKind >>= \case
-        KTy ty -> pure ty
-        _ -> failM "promoted constructor parameter is not a value"
+    domain <-
+        trKind env paramKind >>= \case
+            KTy ty -> pure ty
+            _ -> failM "promoted constructor parameter is not a value"
     left <- tyExpr env leftTy
     right <- tyExpr env rightTy
     l <- trTy env leftParam
