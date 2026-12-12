@@ -45,6 +45,10 @@ concrete preorder example. The terminal category's composition proof
 checks the operand equality even though the result ignores the operand.
 The Boolean Heyting algebra checks with both nominal parameters fixed
 and the relation parameter still open. Compare every field on reuse.
+For `CatObj HaskCat Bool` and `CatObj HaskCat (Maybe Bool)`,
+compare the native equation and both endpoints before checking the
+normalized proof. A change to the selected dictionary must invalidate
+a linked use. Compare a changed complete table separately.
 The abstract classifier case still needs a representation for kind
 arguments and repeated classifier variables.
 

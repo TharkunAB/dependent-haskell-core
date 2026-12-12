@@ -1282,6 +1282,16 @@ outside the supported subset. See the [coverage counts](README.md).
     evidence. The reduced example stores a Boolean in the final field.
     The actual two inverse laws of `GenCatIso` still require the
     abstract `MorEq` family.
+  * For a closed object constraint, try the full family table first.
+    A linked table must still agree with the live declaration. If a
+    fresh table is outside the subset, the importer can select a unique
+    nominal equation with a fixed classifier and morphism constructor.
+    Check the argument kinds and exclude the other equations by rigid
+    mismatches. The result must be a closed dictionary type with
+    family-free arguments. For example, `CatObj HaskCat Bool` gives the
+    unit constraint. Record the native rule and check the normalized
+    endpoints in the kernel. Do not infer the original family table
+    from the resulting dictionary type.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
