@@ -22,6 +22,7 @@ module CompileTime (
 import DHCore.Check (accepts (..))
 import qualified DHCore.Dep.Force as Dep
 import DHCore.Dep.Prim (Binary (..))
+import DHCore.Dep.Prim.SequentialIO ()
 import qualified DHCore.Dep.Surface as Surface
 import DHCore.Dep.Surface.AST (
     Name (..),
@@ -42,7 +43,6 @@ import DHCore.Type (Ty (..))
 import DHCore.Typing (Decl (..))
 import DepCallByNeed ()
 import DepComb ()
-import DepIOTrace ()
 import DepLexicalFocus ()
 import DepLexicalNesting ()
 import DepLexicalNominal ()
