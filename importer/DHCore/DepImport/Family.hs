@@ -576,32 +576,34 @@ retainedSigmaCon (FamilyEnv types _ _ sigmaModule) claimed = do
         Left "Pair does not return the same Sigma parameters"
     pure dc
 
--- | A scoped sum's own family with no arguments before its witness.
+-- | Recognize a scoped sum with at most one capture before the witness.
 scopedSumHead :: TyCon -> Bool
 scopedSumHead tc = case famTyConFlav_maybe tc of
     Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) ->
-        owner == tyConName tc && tyConArity tc == 1
+        owner == tyConName tc && tyConArity tc `elem` [1, 2]
     _ -> False
 
 -- | Read the exact single nominal equation from the live declaration.
-scopedSumBranch :: FamilyEnv -> TyCon -> Maybe (Name, TyVar, Type)
+scopedSumBranch :: FamilyEnv -> TyCon -> Maybe (Name, [TyVar], Type)
 scopedSumBranch (FamilyEnv types _ _ _) claimed = do
     tc <- Map.lookup (tyConName claimed) types
     guard (scopedSumHead tc && isLiftedTypeKind (tyConResKind tc))
     Just (ClosedTypeFamilyTyCon (CTF_Scoped _ True ax)) <- pure (famTyConFlav_maybe tc)
     [b] <- pure (fromBranches (coAxiomBranches ax))
-    [v] <- pure (coAxBranchTyVars b)
-    [param] <- pure (tyConTyVars tc)
-    let rhs = coAxBranchRHS b
+    let binders = coAxBranchTyVars b
+        params = tyConTyVars tc
+        rhs = coAxBranchRHS b
     guard
         ( coAxiomTyCon ax == tc
             && coAxiomRole ax == Nominal
-            && coAxBranchRoles b == [Nominal]
+            && coAxBranchRoles b == replicate (length params) Nominal
             && null (coAxBranchCoVars b)
             && null (cab_eta_tvs b)
-            && eqTypes (coAxBranchLHS b) [mkTyVarTy v]
-            && tyVarKind param `eqType` tyVarKind v
-            && isEmptyVarSet (tyCoVarsOfType (tyVarKind v))
-            && isEmptyVarSet (tyCoVarsOfType rhs `minusVarSet` mkVarSet [v])
+            && length params == length binders
+            && length (nub binders) == length binders
+            && eqTypes (coAxBranchLHS b) (map mkTyVarTy binders)
+            && and (zipWith (\p v -> tyVarKind p `eqType` tyVarKind v) params binders)
+            && all (isEmptyVarSet . tyCoVarsOfType . tyVarKind) binders
+            && isEmptyVarSet (tyCoVarsOfType rhs `minusVarSet` mkVarSet binders)
         )
-    pure (coAxiomName ax, v, rhs)
+    pure (coAxiomName ax, binders, rhs)

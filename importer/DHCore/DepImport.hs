@@ -250,22 +250,26 @@ data UpstreamEnv = UpstreamEnv
 emptyUpstreamEnv :: UpstreamEnv
 emptyUpstreamEnv = UpstreamEnv [] IntMap.empty []
 
-{- | A top-level value slot abstracted as a leading 'KTy' parameter of a declaration.
-See Note [Form A declarations over slots].
+{- | The leading parameter of a specialized declaration.
+See Note [Form A declarations over slots] for top-level values and
+Note [Retained Sigma specialization] for lexical type arguments.
 -}
 data DeclSlot
     = DeclSlotId !Id !ModuleName !String
     | DeclSlotUp !ModuleName !String !Ty
+    | DeclSlotType !Var
 
--- | Canonical key of a declaration slot, used for deduplication and topological tie-breaking.
-declSlotKey :: DeclSlot -> (ModuleName, String)
-declSlotKey (DeclSlotId _ m occ) = (m, occ)
-declSlotKey (DeclSlotUp m occ _) = (m, occ)
+-- | The canonical key of a top-level value slot.
+declSlotKey :: DeclSlot -> Maybe (ModuleName, String)
+declSlotKey (DeclSlotId _ m occ) = Just (m, occ)
+declSlotKey (DeclSlotUp m occ _) = Just (m, occ)
+declSlotKey DeclSlotType{} = Nothing
 
 -- | Binder representing a declaration slot inside a declaration telescope.
 declSlotBnd :: DeclSlot -> Bnd
 declSlotBnd (DeclSlotId v _ _) = BVar v
 declSlotBnd (DeclSlotUp m occ ty) = BUpSlot m occ ty
+declSlotBnd (DeclSlotType v) = BVar v
 
 -- | The state of the importer, as in "DHCore.Import", keyed by canonical 'DeclKey'.
 data St = St
@@ -3472,13 +3476,16 @@ maskOf tc args
         Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
 
--- | Recognize the closed Bool slice before resolving its live declarations.
-retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe TyCon
+-- | Recognize a closed witness domain and at most one lifted type capture.
+retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, [Var])
 retainedSigmaMask sigma a p = do
-    guard (Fam.retainedSigmaHead sigma && eqType a boolTy)
-    (tc, []) <- splitTyConApp_maybe (coreFullView p)
-    guard (Fam.scopedSumHead tc)
-    pure tc
+    guard (Fam.retainedSigmaHead sigma && isJust (Fam.monomorphicDatatype a))
+    (tc, args) <- splitTyConApp_maybe (coreFullView p)
+    guard (Fam.scopedSumHead tc && length (tyConTyVars tc) == length args + 1)
+    captures <- forM args $ \case
+        R.TyVarTy v | tcIsLiftedTypeKind (tyVarKind v) -> Just v
+        _ -> Nothing
+    pure (tc, captures)
 
 {- Note [Fixed carrier records]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3767,6 +3774,9 @@ slotArgIn env (DeclSlotUp m occ _) =
     case findIndex (\case BUpSlot m' occ' _ -> m' == m && occ' == occ; _ -> False) env of
         Just i -> pure (TVar (nat i))
         Nothing -> failM ("upstream declaration slot not in scope: " ++ m ++ "." ++ occ)
+slotArgIn env (DeclSlotType v) = case bndOf v env of
+    Just (i, BVar w) | isTyVar w -> pure (TVar (nat i))
+    _ -> failM ("retained Sigma type parameter not in scope: " ++ pp v)
 
 -- | Nominal bridge coercion for a Form A declaration slot across a sharing wrapper.
 slotBridgeCo :: [Bnd] -> [Bnd] -> DeclSlot -> M Co
@@ -4101,6 +4111,7 @@ computeDeclSlots rootTc rootMask = do
         slotWork (DeclSlotUp m occ ty) = case lookupUpIdx m occ of
             Just idx -> [DSWUpTy (idx + 1) ty]
             Nothing -> []
+        slotWork (DeclSlotType v) = [DSWType (tyVarKind v)]
         keyOfTcMask tc mask
             | all isNothing mask =
                 pure (Just (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) (replicate (length mask) Nothing)))
@@ -4120,13 +4131,13 @@ computeDeclSlots rootTc rootMask = do
         sameSlot (DeclSlotId v1 _ _) (DeclSlotId v2 _ _) = idName v1 == idName v2
         sameSlot (DeclSlotUp m1 o1 _) (DeclSlotUp m2 o2 _) = m1 == m2 && o1 == o2
         sameSlot _ _ = False
-        insertSlot found slot =
-            let k = declSlotKey slot
-             in case Map.lookup k found of
-                    Nothing -> pure (Map.insert k slot found, True)
-                    Just prev
-                        | sameSlot prev slot -> pure (found, False)
-                        | otherwise -> failM ("ambiguous declaration slot key: " ++ fst k ++ "." ++ snd k)
+        insertSlot found slot = do
+            k <- maybe (failM "lexical type parameter in top-level slot discovery") pure (declSlotKey slot)
+            case Map.lookup k found of
+                Nothing -> pure (Map.insert k slot found, True)
+                Just prev
+                    | sameSlot prev slot -> pure (found, False)
+                    | otherwise -> failM ("ambiguous declaration slot key: " ++ fst k ++ "." ++ snd k)
         runDfs followSlotTypes initialWork =
             go Set.empty Set.empty Set.empty Map.empty initialWork
           where
@@ -4304,23 +4315,27 @@ trDeclSlotKinds slots = do
             go i (BUpSlot m' occ' _ : _) | m' == m && occ' == occ = Just i
             go i (_ : rest) = go (i + 1) rest
         step (ksRev, envAcc, keyPos, j) slot = do
-            ty <- case slot of
-                DeclSlotId v _ _ -> trLiftedTy envAcc (idType v)
-                DeclSlotUp m occ tyInBase
-                    | isClosedTy tyInBase -> pure tyInBase
-                    | otherwise -> case lookupUpIdx m occ of
-                        Nothing -> failM ("upstream declaration slot missing from top-level environment: " ++ m ++ "." ++ occ)
-                        Just idx -> do
-                            let baseEnv = drop (idx + 1) topEnv
-                                slotMap =
-                                    IntMap.fromList
-                                        [ (oldIdx, j - 1 - pos)
-                                        | (oldIdx, bnd) <- zip [0 ..] baseEnv
-                                        , Just k <- [topKeyOf bnd]
-                                        , Just pos <- [Map.lookup k keyPos]
-                                        ]
-                            remapTy (length baseEnv) j slotMap tyInBase
-            pure (KTy ty : ksRev, declSlotBnd slot : envAcc, Map.insert (declSlotKey slot) j keyPos, j + 1)
+            (k, ty) <- case slot of
+                DeclSlotType{} -> failM "lexical type parameter in top-level slot telescope"
+                DeclSlotId v m occ -> (,) (m, occ) <$> trLiftedTy envAcc (idType v)
+                DeclSlotUp m occ tyInBase -> do
+                    t <-
+                        if isClosedTy tyInBase
+                            then pure tyInBase
+                            else case lookupUpIdx m occ of
+                                Nothing -> failM ("upstream declaration slot missing from top-level environment: " ++ m ++ "." ++ occ)
+                                Just idx -> do
+                                    let baseEnv = drop (idx + 1) topEnv
+                                        slotMap =
+                                            IntMap.fromList
+                                                [ (oldIdx, j - 1 - pos)
+                                                | (oldIdx, bnd) <- zip [0 ..] baseEnv
+                                                , Just k' <- [topKeyOf bnd]
+                                                , Just pos <- [Map.lookup k' keyPos]
+                                                ]
+                                    remapTy (length baseEnv) j slotMap tyInBase
+                    pure ((m, occ), t)
+            pure (KTy ty : ksRev, declSlotBnd slot : envAcc, Map.insert k j keyPos, j + 1)
     (ksRev, slotEnv, _, _) <- foldM step ([], [], Map.empty, 0) slots
     pure (reverse ksRev, slotEnv)
 
@@ -4332,8 +4347,8 @@ tyConInfoMasked :: TyCon -> [Maybe R.Type] -> M (Int, [DeclSlot])
 tyConInfoMasked tc _ | tc == matchabilityTyCon = failM "generic datatype operation on Matchability"
 tyConInfoMasked tc mask
     | [Just a, Just p] <- mask
-    , Just family <- retainedSigmaMask tc a p =
-        trRetainedSigma tc mask family
+    , Just (family, captures) <- retainedSigmaMask tc a p =
+        trRetainedSigma tc mask a family captures
 tyConInfoMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
@@ -4397,10 +4412,11 @@ tyConInfoMasked tc mask = do
 {- Note [Retained Sigma specialization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 This slice uses the real Sigma declaration and its lazy Pair worker. Fix
-its two parameters to a closed Bool domain and one checked, capture-free
-sum codomain. Translate both runtime fields using the existing telescope.
-The payload mentions the witness under that telescope. The kernel checks
-the resulting constructor and the case branches by the ordinary rules.
+the closed witness domain and the checked codomain family. A lexical Type
+capture becomes one parameter at KType. Translate both runtime fields
+using the existing telescope. The payload refers to that witness and any
+captured type. The kernel checks applications and branches by the
+ordinary constructor rules.
 
 The declaration key uses the full module identity and name of the
 codomain. On a linked import, compare both the specialized declaration
@@ -4409,21 +4425,30 @@ Distinct scoped sum owners have distinct keys.
 -}
 
 -- | Lower one checked codomain to an ordinary dependent field telescope.
-trRetainedSigma :: TyCon -> [Maybe R.Type] -> TyCon -> M (Int, [DeclSlot])
-trRetainedSigma sigma mask family = do
+trRetainedSigma :: TyCon -> [Maybe R.Type] -> R.Type -> TyCon -> [Var] -> M (Int, [DeclSlot])
+trRetainedSigma sigma mask domain family captures = do
     families <- M (\st -> Right (stFamily st, st))
     dc <- either failM pure (Fam.retainedSigmaCon families sigma)
-    _ <- checkedSumEquation family
-    fields <- trSlotsMasked [] mask dc
-    dom <- trLiftedTy [] boolTy
+    (_, binders, _, _) <- checkedSumEquation family
+    (params, witness) <- case binders of
+        [w] -> pure ([], w)
+        [a, w] -> pure ([a], w)
+        _ -> failM "retained Sigma codomain needs a witness and at most one type capture"
+    unless (eqType domain (tyVarKind witness)) $
+        failM "retained Sigma witness domain differs from its codomain"
+    either failM pure (Fam.checkArgumentKinds params (map R.TyVarTy captures))
+    md <- maybe (failM "scoped sum codomain has no defining module") pure (nameModule_maybe (tyConName family))
+    sigMod <- maybe (failM "Sigma has no defining module") pure (nameModule_maybe (tyConName sigma))
+    let modName = moduleNameString (moduleName md)
+        slots = map DeclSlotType captures
+        tag = "retained-sigma:" ++ moduleStableString sigMod ++ ":" ++ moduleStableString md ++ ":" ++ getOccString (tyConName family)
+        key = DKSynth modName tag
+    fields <- trSlotsMasked slots mask dc
+    dom <- trLiftedTy [] domain
     case fields of
         [SField TMultMany w, SField TMultOne _] | w == dom -> pure ()
         _ -> failM "retained Sigma does not have the lifted Many witness and One payload"
-    md <- maybe (failM "scoped sum codomain has no defining module") pure (nameModule_maybe (tyConName family))
-    sigMod <- maybe (failM "Sigma has no defining module") pure (nameModule_maybe (tyConName sigma))
-    let tag = "retained-sigma:" ++ moduleStableString sigMod ++ ":" ++ moduleStableString md ++ ":" ++ getOccString (tyConName family)
-        key = DKSynth (moduleNameString (moduleName md)) tag
-        decl = MkDecl [] [MkCon fields]
+    let decl = MkDecl (map (const KType) captures) [MkCon fields]
     known <- M (\st -> Right (Map.lookup key (stIndex st), st))
     i <- case known of
         Just j -> do
@@ -4431,33 +4456,44 @@ trRetainedSigma sigma mask family = do
             unless (cached == Just decl) $ failM "upstream .ohs retained Sigma declaration disagrees with live GHC"
             pure j
         Nothing -> allocDeclWithKey key decl
-    pure (i, [])
+    pure (i, slots)
 
--- | Restrict the branch to a direct algebraic payload at the exact witness.
-checkedSumEquation :: TyCon -> M (Name, Var, TyCon, R.Type)
+-- | Restrict the branch to a direct algebraic payload indexed by its witness.
+checkedSumEquation :: TyCon -> M (Name, [Var], TyCon, R.Type)
 checkedSumEquation family = do
     families <- M (\st -> Right (stFamily st, st))
-    (ax, v, rhs) <- maybe (failM "scoped sum codomain has no live single equation") pure (Fam.scopedSumBranch families family)
-    unless (eqType (tyVarKind v) boolTy) $ failM "retained sum witness domain is not Bool"
+    (ax, binders, rhs) <- maybe (failM "scoped sum codomain has no live single equation") pure (Fam.scopedSumBranch families family)
     case splitTyConApp_maybe (coreFullView rhs) of
-        Just (payload, [R.TyVarTy a])
-            | a == v && isAlgTyCon payload && not (isNewTyCon payload || isClassTyCon payload || isCoinductiveTyCon payload || isTypeDataTyCon payload)
-            , length (tyConTyVars payload) == 1 ->
-                pure (ax, v, payload, rhs)
+        Just (payload, args)
+            | eligibleArgs binders args
+            , isAlgTyCon payload && not (isNewTyCon payload || isClassTyCon payload || isCoinductiveTyCon payload || isTypeDataTyCon payload)
+            , length (tyConTyVars payload) == length args -> do
+                either failM pure (Fam.checkArgumentKinds (tyConTyVars payload) args)
+                pure (ax, binders, payload, rhs)
         _ -> failM "retained sum equation needs an algebraic payload indexed by its witness"
+  where
+    eligibleArgs [w] [R.TyVarTy v] = v == w
+    eligibleArgs [w] [fixed, R.TyVarTy v] = v == w && isJust (Fam.monomorphicDatatype fixed)
+    eligibleArgs [a, w] [R.TyVarTy first, R.TyVarTy second] =
+        a == first && w == second && tcIsLiftedTypeKind (tyVarKind a)
+    eligibleArgs _ _ = False
 
--- | Apply the exact nominal sum equation at a well-kinded witness.
-trScopedSum :: [Bnd] -> TyCon -> R.Type -> M Ty
-trScopedSum env family arg = withSeen (tyConName family) $ do
-    (_, v, tc, rhs) <- checkedSumEquation family
-    unless (eqType (typeKind arg) (tyVarKind v)) $
-        failM ("retained sum applied at the wrong witness kind: " ++ pp (typeKind arg) ++ " instead of " ++ pp (tyVarKind v))
-    (d, slots) <- tyConInfoMasked tc [Nothing]
-    unless (null slots) $ failM "retained sum payload has captured declaration slots"
-    cached <- M (\st -> Right (Map.lookup d (stDecls st), st))
-    live <- trDeclMasked tc [Nothing] slots
-    unless (cached == Just live) $ failM "upstream .ohs retained Sigma payload declaration disagrees with live GHC"
-    trTy env (TySubst.substTy (TySubst.zipTvSubst [v] [arg]) rhs)
+-- | Apply the exact nominal sum equation at its well-kinded arguments.
+trScopedSum :: [Bnd] -> TyCon -> [R.Type] -> M Ty
+trScopedSum env family args = withSeen (tyConName family) $ do
+    (_, binders, tc, rhs) <- checkedSumEquation family
+    either failM pure (Fam.checkArgumentKinds binders args)
+    let actual = TySubst.substTy (TySubst.zipTvSubst binders args) rhs
+    case splitTyConApp_maybe (coreFullView actual) of
+        Just (_, payloadArgs) -> do
+            let mask = maskOf tc payloadArgs
+            (d, slots) <- tyConInfoMasked tc mask
+            unless (null slots) $ failM "retained sum payload has captured declaration slots"
+            cached <- M (\st -> Right (Map.lookup d (stDecls st), st))
+            live <- trDeclMasked tc mask slots
+            unless (cached == Just live) $ failM "upstream .ohs retained Sigma payload declaration disagrees with live GHC"
+        Nothing -> failM "retained sum payload changed its algebraic head"
+    trTy env actual
 
 -- | Check that a datatype, newtype, type-class dictionary, or boxed equality is in the subset.
 supportedTyCon :: TyCon -> M ()
@@ -4674,7 +4710,8 @@ trTy' env t = case t of
         k <- trKind env (tyVarKind v)
         TAll (trTermMode (Var.forAllTermMode fl)) flag k <$> trTy (BVar v : env) body
     R.TyConApp tc [] | Just p <- primitiveType tc -> pure (TPrim p)
-    R.TyConApp tc [arg] | Fam.scopedSumHead tc -> trScopedSum env tc arg
+    R.TyConApp tc args
+        | Fam.scopedSumHead tc, length args == length (tyConTyVars tc) -> trScopedSum env tc args
     R.TyConApp tc args -> do
         mf <- sourceFun env tc
         case mf of
@@ -5602,7 +5639,7 @@ trSlotsFromFields declSlots mask dc args = do
                 case dataConRepArgBinders dc of
                     [Just witness, Nothing]
                         | dc == canon ->
-                            -- Resolve the occurrence in p x to the same binder at Bool.
+                            -- Resolve the occurrence in p x to the same binder at the fixed domain.
                             let witness' = setIdType witness (TySubst.substTy subst (idType witness))
                              in pure (TySubst.extendSubstInScope subst witness')
                     _ -> failM "retained Sigma slots do not refer to Pair's witness"
@@ -6846,23 +6883,24 @@ trFamilyCong env tc cos = do
                     slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
                     CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
 
--- | Translate reduction of the checked sum equation at an unchanged witness.
+-- | Translate reduction of the checked sum equation at unchanged arguments.
 trScopedSumAxiom :: [Bnd] -> TyCon -> R.Coercion -> CoAxiomRule -> [R.Coercion] -> M Co
-trScopedSumAxiom env family co (BranchedAxiom ax 0) [argCo]
+trScopedSumAxiom env family co (BranchedAxiom ax 0) argCos
     | coAxiomRole ax == R.Nominal
-    , isStrictReflNomCo argCo = do
-        (name, v, _, rhs) <- checkedSumEquation family
-        let Pair arg _ = coercionKind argCo
+    , all isStrictReflNomCo argCos = do
+        (name, binders, _, rhs) <- checkedSumEquation family
+        let args = [arg | c <- argCos, let Pair arg _ = coercionKind c]
             Pair l r = coercionKind co
-            expected = TySubst.substTy (TySubst.zipTvSubst [v] [arg]) rhs
+        either failM pure (Fam.checkArgumentKinds binders args)
+        let expected = TySubst.substTy (TySubst.zipTvSubst binders args) rhs
         unless
-            (coAxiomName ax == name && eqType l (mkTyConApp family [arg]) && eqType r expected)
+            (coAxiomName ax == name && eqType l (mkTyConApp family args) && eqType r expected)
             $ failM "retained sum axiom does not match the live equation"
         l' <- trTy env l
         r' <- trTy env r
         unless (l' == r') $ failM "retained sum equation has different translated endpoints"
         pure (CoRefl l')
-trScopedSumAxiom _ _ _ _ _ = failM "retained sum axiom needs one reflexive nominal witness"
+trScopedSumAxiom _ _ _ _ _ = failM "retained sum axiom needs reflexive nominal arguments"
 
 {- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
 See Note [Form A family slot ordering].
