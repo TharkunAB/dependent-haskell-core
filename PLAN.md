@@ -1374,9 +1374,10 @@ outside the supported subset. See the [coverage counts](README.md).
        arm within the joined branch budget. A nullary constructor
        selects its corresponding ordinary or retained arm within that
        join. The retained target applies the original coercion.
-       Ordinary selection of a constructor with one lifted One field
-       applies the selected arm to that field. Its usage bound uses
-       the arm join and the original scaled constructor charge.
+       Ordinary selection of a constructor with one lifted field applies
+       the selected arm to that field. The arm product is bounded by
+       the case grade times the declared field grade. The proof
+       keeps the original join and constructor charge.
        General constructor selection and full typed preservation
        remain open in this layer.
 

@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseFieldOne, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseField, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -32,7 +32,7 @@ import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOf
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..), LazySlot (LazyTm))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsField, SlotMultsNil), SlotsOk (SlotsField, SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsCons, KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsField, SlotMultsNil), SlotsOk (SlotsField, SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -2095,7 +2095,7 @@ testNeedCaseFieldOne =
             [ETerm TMatchability, ETerm TMatchability]
             (ECase TMultOne (ECon Zero (Succ Zero) [] [TagTm] [] [] [EVar Zero]) TMatchability [EMatch Unmatchable, second]) of
             Just (Stepped (EApp (ELam ModeP TMultOne TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))) (EVar Zero)) (SCase (ReadyLazy LazyTm ReadyEnd) (LThere LHere))) ->
-                case preserveNeedCaseFieldOne
+                case preserveNeedCaseField
                     MOne
                     TMatchability
                     [EMatch Unmatchable, ELam ModeP TMultOne TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))]
@@ -2112,6 +2112,57 @@ testNeedCaseFieldOne =
                         (TyApp (TyLam _ _ _ _) (TyVar EHere))
                         (TUOApp _ MOOne (TUOLam _ MOOne _ _) (TUOVar _ (Is Zero) EHere))
                         (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MMany) _ SCNil))
+                        (NCase (ReadyLazy LazyTm ReadyEnd) (LThere LHere)) -> True
+                    _ -> False
+            _ -> False
+
+-- | A Many field keeps its type parameter and its charge under a One case.
+testNeedCaseFieldMany :: Bool
+testNeedCaseFieldMany =
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]] Zero [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]
+        slots = SlotMultsField MPOneL SlotMultsNil
+        args = KArgsCons KMatchability KArgsNil
+        conSlots = SlotsField (TyVar EHere) SlotsNil
+        fieldUse = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere
+        capture = TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere))
+        secondUse =
+            TUOLam
+                (Is MMany)
+                MOMany
+                (TUOCaseMatch (Is MOne) (TUOVar (Is [ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) capture capture)
+                (SUMult SMOne)
+        armUse = TAUCons SlotMultsNil (TUOMatch (Is [ETerm TMatchability, ETerm TMatchability])) (TAUOne slots secondUse)
+        captured = TyVar (EThere (EThere EHere))
+        secondType = TyLam KMultMany KMatchability (TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) captured captured) (FreshTyFlag Zero TMatchability Refl)
+        armTypes = AltsCons SlotMultsNil TyMatch (AltsCons slots secondType AltsNil)
+     in case checkTypedUsage
+            [MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar Zero)]]]
+            [ETerm TMatchability, ETerm TMatchability]
+            ( ECase
+                TMultOne
+                (ECon Zero (Succ Zero) [TMatchability] [TagTm] [] [] [EVar Zero])
+                TMatchability
+                [EMatch Unmatchable, ELam ModeP TMultMany TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))]
+            )
+            (TyCase KMultOne (TyCon declaration (LThere LHere) args conSlots) declaration args (LiftedResult KMatchability) armTypes) of
+            Just (CheckedTypedUsage [UMult MMany, UMult MMany] (TUOCase (Is MOne) MOOne _ (TUOCon _ (LThere LHere) (TSUField (Is MMany) MOMany _ (TSUNil _))) _)) ->
+                case preserveNeedCaseField
+                    MOne
+                    TMatchability
+                    [EMatch Unmatchable, ELam ModeP TMultMany TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ (Succ Zero))) (EVar (Succ (Succ Zero))))]
+                    MOOne
+                    declaration
+                    args
+                    (LThere LHere)
+                    (LThere LHere)
+                    conSlots
+                    (TSUField (Is MMany) MOMany fieldUse (TSUNil (Is [ETerm TMatchability, ETerm TMatchability])))
+                    armTypes
+                    armUse of
+                    LiveNeedStep
+                        (TyApp (TyLam _ _ _ _) (TyVar EHere))
+                        (TUOApp _ MOMany (TUOLam _ MOMany _ _) (TUOVar _ (Is Zero) EHere))
+                        (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MMany) _ SCNil))
                         (NCase (ReadyLazy LazyTm ReadyEnd) (LThere LHere)) -> True
                     _ -> False
             _ -> False
@@ -2333,6 +2384,7 @@ linearTests =
     , ("linear preservation: the second nullary constructor selects its arm within the join", testNeedCaseNullary)
     , ("linear preservation: the second retained arm keeps the original coercion application", testNeedCaseRNullary)
     , ("linear preservation: the selected One field and arm capture keep separate charges", testNeedCaseFieldOne)
+    , ("linear preservation: a selected Many field keeps its instantiated type and charge", testNeedCaseFieldMany)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

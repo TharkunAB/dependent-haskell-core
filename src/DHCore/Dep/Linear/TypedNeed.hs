@@ -30,7 +30,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedIntAddValues,
     preserveNeedCaseScrut,
     preserveNeedCaseNullary,
-    preserveNeedCaseFieldOne,
+    preserveNeedCaseField,
     preserveNeedCaseRNullary,
     preserveNeedCaseRScrut,
     preserveNeedCaseMatchScrut,
@@ -66,11 +66,14 @@ import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
     BotFree (..),
     Mult (MMany, MMul, MOne, MVar),
-    SubMult (SMMulL, SMOne, SMRefl),
+    SubMult (SMRefl),
     SubUsage (SUBot, SUMult, SUZero),
     Usage (UBot, UMult, UZero),
     botFreeScale,
     mMul (..),
+    subMultMulL,
+    subMultMulR,
+    subMultToMMul,
     subUsageMany,
     subUsageScaleBF,
     subUsageTrans,
@@ -509,49 +512,63 @@ preserveNeedCaseNullary g m alts _ _ _ con arm armTypes armUse =
             Refl -> case lookupTypedOrdinaryArm con arm armTypes armUse of
                 TypedOrdinaryArm SlotMultsNil typing SlotMultsNil use bound -> LiveNeedStep typing use bound (NCase ReadyEnd (eraseLookup alts arm))
 
--- | A One field's arm grade is bounded by the surrounding case grade.
-type OneFieldGrade :: Nat -> Ty -> Mult -> Type
-data OneFieldGrade depth annotation m where
-    OneFieldGrade :: foreach (p :: Mult) -> MultOfTy depth annotation p -> SubMult p m -> OneFieldGrade depth annotation m
+-- | The actual slot product is bounded by the ordered usage product.
+type FieldGrade :: Nat -> Ty -> Mult -> Type
+data FieldGrade depth annotation m where
+    FieldGrade :: foreach (p :: Mult) -> MultOfTy depth annotation p -> SubMult p m -> FieldGrade depth annotation m
 
--- | Interpret the actual slot product, including an explicit product by One.
-oneFieldGrade :: foreach (m :: Mult) -> MultOfTy depth q m -> MultProd q TMultOne annotation -> OneFieldGrade depth annotation m
-oneFieldGrade _ MOOne MPOneL = OneFieldGrade MOne MOOne SMRefl
-oneFieldGrade m grade MPOneR = OneFieldGrade m grade SMRefl
-oneFieldGrade _ MOMany MPManyL = OneFieldGrade MMany MOMany SMRefl
-oneFieldGrade m grade MPMul = OneFieldGrade (MMul m MOne) (MOMul grade MOOne) (SMMulL SMRefl SMOne)
+-- | Reflect the original arm annotation and its usage bound.
+fieldGrade ::
+    foreach (m :: Mult) (p :: Mult) ->
+    MultOfTy depth q m ->
+    MultOfTy depth fieldPi p ->
+    MultProd q fieldPi annotation ->
+    FieldGrade depth annotation (mMul m p)
+fieldGrade m p _ field MPOneL = FieldGrade p field (subMultMulR m p)
+fieldGrade m p grade _ MPOneR = FieldGrade m grade (subMultMulL m p)
+fieldGrade m p grade _ MPManyL = FieldGrade m grade (subMultMulL m p)
+fieldGrade m p _ field MPManyR = FieldGrade p field (subMultMulR m p)
+fieldGrade m p grade field MPMul = FieldGrade (MMul m p) (MOMul grade field) (subMultToMMul m p)
 
 -- | Select one lifted field and apply the arm under the original case bound.
-preserveNeedCaseFieldOne ::
+preserveNeedCaseField ::
     foreach (m :: Mult) (r :: Ty) (alts :: List Expr) ->
     MultOfTy (lenCtx g) q m ->
     LookupAlg sig d ks cs ->
     KArgs sig g ts ks [] ->
-    Lookup cs i (MkCon [SField TMultOne f]) ->
+    Lookup cs i (MkCon [SField fpi f]) ->
     Lookup alts i arm ->
-    SlotsOk sig g [SField TMultOne f] [] [] [field] (tyArgs (revTys ts)) ->
-    TypedSlotsUsageOk sig g [SField TMultOne f] [] [] [field] (tyArgs (revTys ts)) ds ->
+    SlotsOk sig g [SField fpi f] [] [] [field] (tyArgs (revTys ts)) ->
+    TypedSlotsUsageOk sig g [SField fpi f] [] [] [field] (tyArgs (revTys ts)) ds ->
     AltsOk sig g q alts cs ts r ->
     TypedAltsUsageOk sig g q alts cs ts r da ->
     LiveNeedStep sig g (ECase q (ECon d i ts [TagTm] [] [] [field]) r alts) (EApp arm field) r (addCtx (scaleCtx m ds) da)
-preserveNeedCaseFieldOne m r alts grade _ _ con arm (SlotsField fieldTyping SlotsNil) (TSUField _ MOOne fieldUse (TSUNil _)) armTypes armUse =
+preserveNeedCaseField m r alts grade _ _ con arm (SlotsField fieldTyping SlotsNil) (TSUField (Is p) fieldMult fieldUse (TSUNil _)) armTypes armUse =
     case freshDecisionTy Zero (shiftTy Zero r) of
         Mentioned refute -> case refute (freshShiftedTy Zero r) of {}
         ProvenFresh _ -> case liftAppLowerShift r of
             Refl -> case lookupTypedOrdinaryArm con arm armTypes armUse of
                 TypedOrdinaryArm (SlotMultsField _ SlotMultsNil) typing (SlotMultsField productGrade SlotMultsNil) use armBound ->
-                    case oneFieldGrade m grade productGrade of
-                        OneFieldGrade p fieldGrade subGrade ->
+                    case fieldGrade m p grade fieldMult productGrade of
+                        FieldGrade mp armMult subGrade ->
                             let lenF = typedUsageLen fieldUse
+                                lenScaled = scaleCtxLen p lenF
                                 lenA = typedAltsUsageLen armUse
-                             in case (scaleOneBudget lenF, addCtxZeroR lenF, sameLenR lenF) of
-                                    (Refl, Refl, Is df) ->
-                                        case addCtxComm (sameLenTrans (sameLenSym (scaleCtxLen m lenF)) lenA) of
+                                payloadBF = typedUsageBF fieldUse
+                             in case (addCtxZeroR lenScaled, sameLenR lenF) of
+                                    (Refl, Is df) ->
+                                        case addCtxComm (sameLenTrans (sameLenSym (scaleCtxLen m lenScaled)) lenA) of
                                             Refl ->
                                                 LiveNeedStep
                                                     (TyApp typing fieldTyping)
-                                                    (TUOApp (Is p) fieldGrade use fieldUse)
-                                                    (subCtxAdd armBound (subCtxScaleBF p m (typedUsageBF fieldUse) subGrade (subCtxRefl df)))
+                                                    (TUOApp (Is mp) armMult use fieldUse)
+                                                    ( subCtxAdd
+                                                        armBound
+                                                        ( subCtxTrans
+                                                            (subCtxScaleBF mp (mMul m p) payloadBF subGrade (subCtxRefl df))
+                                                            (subCtxScaleUMulAssocBF m p payloadBF)
+                                                        )
+                                                    )
                                                     (NCase (ReadyLazy LazyTm ReadyEnd) (eraseLookup alts arm))
 
 -- | Find the retained arm with the coercion type for its absolute tag.
