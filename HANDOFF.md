@@ -83,6 +83,14 @@ new scrutinees. Compose that equality with the original index proof.
 A runtime step alone gives no such equality. For matchability,
 the selected arm stays within the join of the two usage vectors.
 
+For an ordinary or retained match on a nullary constructor, the
+constructor and the arm must have the same tag. The retained target
+applies the original coercion to the selected arm. An ordinary match
+can also select an arm for one lifted field. The arm receives that
+field with its original multiplicity product. The proof bounds the
+field charge by the case grade times the instantiated field grade.
+The captured variables stay within the join of the arm usages.
+
 A typed demand path can traverse applications, let bodies, demanded
 right-hand sides, both integer operands and five kinds of case
 scrutinee. Each case keeps the tracked slot. Entering a let body increments the slot. The proof
