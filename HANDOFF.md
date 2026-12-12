@@ -63,9 +63,12 @@ step for the right-hand side. The open example supplies each step
 and reaches a lambda under three lets. A live parent may contain a
 spent child. A spent parent can lift a checked child step when
 the spent binder keeps zero usage. The same four-step example now
-uses each previous typed result at One and at Many. The proof supports
-both literal let grades in either position
-when floating a nested binding with ordinary lambda bodies.
+uses each previous typed result at One and at Many. For nested lets with ordinary lambda bodies,
+`preserveNeedLift` moves the inner binding out with grade `p · q`.
+It preserves the level of each variable when shifting the outer
+grade under the new binder. The open test uses two distinct
+multiplicity variables and checks the exact charge before and
+after the step.
 
 A function step preserves the argument of an ordinary or retained
 application. The retained result instantiates the codomain with that
@@ -112,9 +115,13 @@ The normalized family controls now check the result kind and the
 registered endpoint separately.
 
 Slice 9e checks the wrapped echo worker from the GHC API at `-O0` and
-`-O2` against the pinned `System.IO` read and write callbacks. The trace
-proof assumes their callback relations. Standalone `-O0` Core retains
-the dictionary call to `(>>=)`. That form still needs a bind-method check.
+`-O2`. The standalone `-O0` driver retains a call to `(>>=)`. Compile
+with `-fwrite-if-simplified-core` to inspect the actual selector,
+dictionary and worker. The check compares package usages with the
+loaded interfaces. A plain interface supplies no stored body.
+Both paths check that the write uses the character and the state
+token from the read. The trace proof assumes separate relations for
+the two `System.IO` callbacks.
 
 Slice 12c verifies the typed Many-let prefix, canonical group bytes and
 One links. `MixedLet` relates the recomputed source to the decoded
@@ -387,8 +394,8 @@ scripts/import-dep.sh importer/examples/DepExistsBoolCallback.hs 0 2
 Set `DHCORE_GHC` to the promoted compiler and use a build directory
 compatible with its interfaces. For Slice 9, use **Resume Slice 9** in
 `PLAN.md`. It maps each remaining feature to native fixtures and rejection
-controls. The sequential IO model is checked. Its correspondence to
-the state-token worker remains open. System DE follows Slice 9.
+controls. The sequential IO checks cover the state-token worker and
+the concrete echo action. See Slice 10 for System DE.
 
 ## Earlier finite checker and native coverage
 
@@ -432,8 +439,8 @@ contains real state-token workers and a source-level echo.
 `DHCore.Dep.Prim.SequentialIO` proves that a completed echo writes its
 input after reading it. The native check for `echoWorker` verifies the
 argument slots and the strict pair match. The proof assumes relations for
-both callbacks. The concrete `getChar >>= putChar` action still needs a
-separate check of its imported dependencies.
+both callbacks. For `getChar >>= putChar`, the native check verifies
+the loaded providers and the selected bind method when present.
 `importer/examples/OpaqueDependency.hs` demonstrates
 a checked caller whose local callee has only an assumed signature.
 The IO and trust boundaries, including the reference semantics, are
