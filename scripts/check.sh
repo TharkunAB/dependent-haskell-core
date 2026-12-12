@@ -1818,9 +1818,11 @@ check_native_echo_worker() {
   local examples="$ROOT/importer/examples"
   for opt in $(ex_opts 0 2); do
     cell="$build_dir/native-echo-worker-O$opt"
-    mkdir -p "$cell/api" "$cell/native"
+    mkdir -p "$cell/api" "$cell/concrete" "$cell/native"
     timeout 40 "$build_dir/raw-checks" --native-echo-worker "$ohs_libdir" "$opt" "$cell/api" \
       "$examples/SequentialIO.hs" "$examples/EchoWorkerControls.hs"
+    timeout 40 "$build_dir/raw-checks" --native-concrete-echo "$ohs_libdir" "$opt" "$cell/concrete" \
+      "$examples/SequentialIO.hs" "$examples/ConcreteEchoControls.hs"
     "$GHC" --make -O"$opt" -j1 -v0 -package-env - -i"$examples" -dcore-lint -dstg-lint -rtsopts \
       -outputdir "$cell/native" -main-is EchoWorkerControls "$examples/EchoWorkerControls.hs" -o "$cell/check"
     timeout 30 "$cell/check" +RTS -M128m -RTS
