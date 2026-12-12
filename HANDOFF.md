@@ -6,6 +6,12 @@ Continue the Core extensions in Slice 9. Slice 12c covers the four
 tiers for opaque chains with one immediate predecessor per caller.
 The simulation starts from a finite source reduction.
 
+Check each leading family slot kind under the preceding slots.
+For example, a second function can return `Tag (step b)` when the
+first slot supplies `step`. A concrete reduction under a promoted
+constructor can require a separate coercion between its parameters.
+The current `CoPro` rule requires identical parameters.
+
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the
 concrete preorder example. The terminal category's composition proof

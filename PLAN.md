@@ -1205,8 +1205,8 @@ outside the supported subset. See the [coverage counts](README.md).
     the current declaration before reuse. General overlap remains open.
   * The importer checks family captures in pattern order and puts the
     rightmost capture at index zero. A parameter or capture kind can
-    refer to the leading declaration slots. The slots themselves must
-    have closed kinds.
+    refer to the leading declaration slots. Each slot kind can use
+    the preceding slots.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
   * The importer can specialize an ordinary open family at a closed
     datatype such as `Nat`. It substitutes the classifier into the
@@ -1444,9 +1444,15 @@ arguments in that order. Reversing the environment for de Bruijn
 lookup does not reverse the telescope. The current artifact format
 keeps this order for promoted patterns too.
 
-The leading declaration slots need closed kinds. A parameter or
-capture kind may use those slots. In `DepFormAFamBad`, both the
-family and the equation quantify over `plus`, `n` and a witness of
+The importer checks each slot kind in the scope of its predecessors.
+For example, the first slot can supply `step :: Bool -> Bool`.
+A second slot can then supply a function that returns `Tag (step b)`
+for a retained argument `b`. Neither slot can refer to itself or to
+a later slot. The kernel checks the kinds again in `wfKinds`.
+
+A parameter or capture kind can use the whole slot prefix.
+In `DepFormAFamBad`, both the family and the equation quantify
+over `plus`, `n` and a witness of
 `Tag (plus n Z)`, in that order. The equation result ignores the
 witness. The kernel still checks the witness kind when it reconstructs
 the left-hand side and when it checks the actual arguments.
@@ -2030,10 +2036,10 @@ of the upstream modules again. The increments, in the order of the work:
   `Syntax`, and `Ends` show no blowup.
 - **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
   - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
-  - **Open Point 1 (type families over slots).** The importer can leave
-    the leading slots unpinned when their kinds are closed. Parameter
-    and capture kinds can use those slots. See "Resume Slice 9" for
-    the open and concrete tests in `DepFormAFamBad.hs`.
+  - **Type families over slots.** An unpinned slot kind can depend on
+    earlier slots. Parameter and capture kinds can use the whole
+    prefix. See "Resume Slice 9" for the order of the checks and the
+    open and concrete tests in `DepFormAFamBad.hs`.
   - **Open Point 2 (knots and declarations needing reduction):** Compiler probes confirmed that GHC rejects all 9 function-declaration knot variants (`[GHC-70566]`), so no knot fallback is needed. General `declRoots` are removed from `pinnedSourceDefs` (unpinning all 10 source-table functions of `DHCore.Dep.Typing` with zero lost self-host cases). Only `declCoRoots` (local functions reduced via `D:T:f` casts inside a declaration, `0` across all 81 self-host modules; control `DepFormAPin.hs`) stay pinned as the fast path.
   - **Acceptance:** `DepFormAUp`, `DepFormAValOnly`, `DepFormADown`, `DepFormAPin`, and `DepFormAFamBad` pass at `-O0` and `-O2` in `scripts/check.sh`, together with Named `.ohs` v4 `SlotVal` vs `SlotEq` ABI-stability checks across body edits and `foo`/`bar` reordering, plus zero self-host regressions and `+RTS -s` measurements on `DHCore.Dep.{Roles,Context,Syntax,Ends,Typing}`.
 - **Coercion-parameterized declarations (`ECoer` in `MkDecl`, open follow-up to Form A Open Point 2a).** Extend kernel declaration parameter telescopes (`MkDecl`, `MkNewDecl`, `MkFamilyDecl`) with nominal coercion parameters (`ECoer`) so a declaration whose constructors or equations embed a `D:T:f` axiom reduction (such as `NeedsRedOpen` in `DepFormAPin.hs`) can take the transparent row's equation slot as a parameter instead of relying on the `declCoRoots` fast-path pin (which currently has `0` hits across self-host).
@@ -2311,8 +2317,8 @@ Rules for the whole slice:
    `foreach` type, and a `foreach` inside the argument kind of a family is
    not supported yet (GHC-43582, `repros/RetainedQuantInFamilyArg.hs`).
    Add the instance when the fork supports that position.
-5. **Binder order for Slice 9c.** The capture-order correction is
-   complete. See "Resume Slice 9" for the remaining slot restrictions.
+5. **Binder order for Slice 9c.** See "Resume Slice 9" for the
+   scope of each leading slot and each capture.
 6. **Stale instructions**: remove the references to the retired
    generator from `HANDOFF.md`, record that `--cert=system-t` is wired
    (Slice 12a), and add Priority #4 to this plan.

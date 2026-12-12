@@ -1816,10 +1816,10 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   - `orderBindsForSlots` topologically orders top-level binding groups so
     every unpinned local slot function precedes bindings that mention Form A
     declarations abstracting it, preserving original order when unconstrained.
-  - **Open Point 1 (type families):** `trFamilyRule` puts the Form A slots
-    before the rule's captures in both the binder telescope and the
-    patterns. Slot kinds must be closed. The parameter and capture
-    kinds can use the earlier slots. The kernel checks the reconstructed
+  - **Type families:** `trFamilyRule` puts the Form A slots before the
+    rule's captures in both the binder telescope and the patterns.
+    Each slot kind can use only preceding slots. The parameter and
+    capture kinds can use all the slots. The kernel checks the reconstructed
     left-hand side against the declaration and checks the actual
     arguments at their instantiated kinds.
   - **Open Point 2 (knots and declarations needing reduction):** GHC rejects
