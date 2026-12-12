@@ -6236,15 +6236,21 @@ trCo' env co = case co of
                     supportedAlgTyCon dtc
                     unless (isVanillaDataCon dc && not (retainedTele dc)) $
                         failM ("coercion over promoted non-vanilla constructor: " ++ pp co)
-                    unless (length paramCos == ntvs && all isReflCo paramCos && length fieldCos == length (dataConOrigArgTys dc)) $
-                        failM ("non-reflexive or unsaturated promoted constructor coercion: " ++ pp co)
+                    unless (length paramCos == ntvs && length fieldCos == length (dataConOrigArgTys dc)) $
+                        failM ("unsaturated promoted constructor coercion: " ++ pp co)
                     mask <- maskOfCos dtc paramCos
                     requireSourceFields mask dc
                     let tyGhcArgs = [l | c <- unmasked mask paramCos, let Pair l _ = coercionKind c]
                     (d, declSlots) <- tyConInfoMasked dtc mask
-                    slotArgs <- mapM (slotArgIn env) declSlots
-                    ts' <- (slotArgs ++) <$> mapM (trTy env) tyGhcArgs
-                    CoPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trCo env) fieldCos
+                    if all isReflCo paramCos
+                        then do
+                            slotArgs <- mapM (slotArgIn env) declSlots
+                            ts' <- (slotArgs ++) <$> mapM (trTy env) tyGhcArgs
+                            CoPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trCo env) fieldCos
+                        else case (mask, declSlots, paramCos) of
+                            ([Nothing], [], [paramCo]) | all isStrictReflNomCo fieldCos ->
+                                trPromotedParamCong env dc co paramCo
+                            _ -> failM ("unsupported non-reflexive promoted constructor parameter: " ++ pp co)
                 Nothing -> do
                     supportedTyCon tc
                     unless (length cos <= length (tyConTyVars tc)) $
@@ -6254,6 +6260,52 @@ trCo' env co = case co of
                     slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
                     CoCon (nat d) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
+
+
+{- Note [Promoted constructor parameter congruence]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'CoPro' checks field coercions at fixed constructor parameters. If a
+single retained parameter changes, use a retained constructor function
+with the original fields. 'CoCall' checks its application at each end of
+the actual nominal parameter proof. A beta step at each end connects the
+call to its promoted constructor. The kernel checks the retained domain
+at 'KType' and checks both beta steps and their composition.
+
+This path requires ordinary closed field types and the same field values
+at both ends. The constructor function shifts each closed-over field into
+its binder scope. The reflexive-parameter path still uses 'CoPro'.
+-}
+
+-- | Rebuild a promoted constructor at each end of a nominal value coercion.
+-- See Note [Promoted constructor parameter congruence].
+trPromotedParamCong :: [Bnd] -> DataCon -> R.Coercion -> R.Coercion -> M Co
+trPromotedParamCong env dc co paramCo = do
+    let Pair leftParam rightParam = coercionKind paramCo
+        Pair leftTy rightTy = coercionKind co
+        paramKind = typeKind leftParam
+        closedField (SField m ty) = isJust (I.elaborateTy Zero Zero m) && isJust (I.elaborateTy Zero Zero ty)
+        closedField _ = False
+    unless (coercionRole paramCo == R.Nominal && paramKind `eqType` typeKind rightParam) $
+        failM "promoted constructor parameter endpoints have different kinds"
+    slots <- trSlotsMasked [] [Nothing] dc
+    unless (all closedField slots) $
+        failM "promoted constructor fields depend on the changing parameter"
+    domain <- trKind env paramKind >>= \case
+        KTy ty -> pure ty
+        _ -> failM "promoted constructor parameter is not a value"
+    left <- tyExpr env leftTy
+    right <- tyExpr env rightTy
+    l <- trTy env leftParam
+    r <- trTy env rightParam
+    case (left, right) of
+        (ECon d i [l'] order [] [] fields, ECon d' i' [r'] order' [] [] fields')
+            | d == d' && i == i' && l == l' && r == r' && order == order' && fields == fields' -> do
+                proof <- trCo env paramCo
+                let body = ECon d i [TVar Zero] order [] [] (map (shiftE Zero) fields)
+                    wrapper = ELamR ModeP Specified TMultMany domain body
+                    beta arg = CoStep (EApp wrapper (unreflect arg))
+                pure (chainTrans [CoSym (beta l left), CoCall wrapper [proof], beta r right])
+        _ -> failM "promoted constructor parameter coercion changes the constructor or its fields"
 
 -- | The source-table and built-in cases retain their existing reduction proof.
 trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
