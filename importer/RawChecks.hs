@@ -35,6 +35,7 @@ main = do
         ("--native-solo" : rest) -> TestNativeSolo.run rest
         ("--native-solo-core" : rest) -> RawNativeSolo.run rest
         ("--native-state-return" : rest) -> RawStateReturn.run rest
+        "--normalized-index" : rest -> withArgs ("--normalized-index" : rest) RawFamily.main
         ["--data-fix", artifact] -> RawDataFix.run artifact
         ["--declared-premises", libdir, unit, providerIface, consumerIface, staleIface, provider, consumer] ->
             RawDeclaredPremises.run libdir unit providerIface consumerIface staleIface provider consumer
@@ -64,7 +65,6 @@ main = do
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut] -> do
             withArgs [libdir, out, file, dictOut, dictFile] main
             withArgs [libdir, familyFile, familyOut] RawFamily.main
-        "--normalized-index" : rest -> withArgs ("--normalized-index" : rest) RawFamily.main
         [libdir, out, file, dictOut, dictFile] -> do
             withArgs [libdir] $ do
                 RawFunCoherence.main
