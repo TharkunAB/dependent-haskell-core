@@ -8,10 +8,15 @@ The simulation starts from a finite source reduction.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the
-concrete preorder example. The abstract classifier case still needs
+concrete preorder example. The terminal category's composition proof
+checks the operand equality even though the result ignores the operand.
+The abstract classifier case still needs
 a representation for kind arguments and repeated classifier variables.
-For typed call-by-need, extend direct One dereference and the single
-application frame to longer demand contexts.
+For typed call-by-need, One and Many dereference now cover finite
+ordinary application spines. An inner beta step can run under a spent
+One let. A live let can take a typed step in its right-hand side.
+The next step is to lift the resulting inner let and preserve its
+scope and usage budget.
 
 Report self-import coverage and totality separately. Compare the same
 modules and optimization levels.

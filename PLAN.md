@@ -1211,6 +1211,18 @@ self-import before closing 8f.
     at that specialization, even when the family occurs only in a type.
     An abstract classifier and a `Constraint` classifier remain outside
     this rule.
+  * For a saturated open family returning an indexed datatype, a
+    direct reduction can select a nullary constructor at the exact
+    result indices. The selected equation must fix the datatype
+    constructor at the head of the result. Check the loaded equations
+    for pairwise apartness and require a unique match.
+    `CompMor UnitCat a b c g f` reduces to `UnitMor` at `UnitCat a c`.
+    Swapping those two result indices fails.
+    If one ignored operand changes, both applications must select the
+    same equation and constructor at the same indices. The importer
+    uses `CoCall` with a constant function to check the nominal operand
+    proof. Two beta steps fix its endpoints. Reversing the operand proof
+    alone invalidates the composition.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
@@ -1222,19 +1234,23 @@ self-import before closing 8f.
     2. **Phase 2a — Graded usage checking and preservation (`DHCore.Dep.Linear.*`, done 2026-12-06):** Kept the graded usage context `Δ` and usage-preservation proofs in a dedicated side-judgment (`UsageOk`) layered over `DHCore.Dep.Syntax`, proving graded substitution, call-by-name usage preservation (`DHCore.Dep.Linear.Preserve`), call-by-need `RLet` single-use preservation (`DHCore.Dep.Linear.CallByNeed`), and scoped selector usage preservation (`DHCore.Dep.Linear.ScopedSelector`).
     3. **Phase 2b — Full polymorphic `HasType`-layered graded usage checking and real-Core linear gate (done 2026-12-07):** Added `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` and single-pass `checkTypedUsage` over `HasType` derivations, handling polymorphic datatypes, multiplicity polymorphism, `ESubMult`, `LetIndexOk`, and absurd GADT branches via `IsAbsurdBranch`), path-free `-package-db` / `-package` and `--check-linear` CLI support, type-preserving `mutateLinear` controls (which preserve `HasType` while failing `TypedUsageOk`), self-contained `importer/examples/DepLinear.hs` gated at `-O0`/`-O1`/`-O2` and via GHC-free `.ohs` v9 in `scripts/check.sh`, and verification against real Core from `dependent-linear` (`Data.Linear.Dependent`, `Data.Vec.Linear.Dependent`, `Control.Linear.Region.Dependent`, `Control.Linear.Protocol.Dependent`) and `dependent-array`'s linear modules at `-O0` and `-O2`.
     4. **Phase 2c — Operational preservation for `TypedUsageOk` (strict extension):** Lift `DHCore.Dep.Linear.Preserve` and `DHCore.Dep.Linear.CallByNeed` from the monomorphic `LTy` skeleton onto full `Ty`/`HasType` derivations.
-       For ordinary applications, `preserveNeedBeta` verifies allocation of a
-       lazy let with the original type and usage vector. It requires the
-       let-index premise. For a One let whose body immediately demands
-       that variable, `preserveNeedHeadDeref` checks the value in the
-       ordinary lambda fragment. The shifted copy receives the original
-       budget. The spent binder has zero remaining uses. This excludes
-       a second demand at the same head position.
-       `preserveNeedAppHeadDeref` checks the same step for
-       `let₁ f = v in f a`. The operand must have zero usage of `f`.
-       The result keeps the operand and charges the copied closure once.
-       The proof excludes another demand through this application frame.
-       General demand contexts, forcing, lifting and dereference of a
-       Many binding still need typed preservation.
+       For ordinary applications, `preserveNeedBeta` allocates a lazy
+       let with the original type and usage vector. It requires the
+       let-index premise. `NeedAppSpine` relates ordinary application
+       frames to their erased demand context. Dereference requires a
+       ready context and an evaluated right-hand side.
+       The One and Many proofs replace only the head and keep each
+       operand in place. A One binder has zero uses left. A Many
+       binder remains live. The original Many budget covers the copy.
+       The spent-binder proof rules out a second demand through any
+       ordinary application spine.
+
+       The open trace composes allocation, dereference and beta
+       reduction inside a spent let. The endpoint is a nested lambda
+       answer. A separate forcing rule lifts a typed step on the
+       right-hand side of a live let into the original demand context.
+       It preserves the body, type and usage bound. Let lifting and
+       more general demand contexts still need typed preservation.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
