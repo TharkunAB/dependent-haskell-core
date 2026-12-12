@@ -56,6 +56,9 @@ type family Agree a where
 compatible :: Proxy a -> Agree a :~: a
 compatible _ = Refl
 
+compatibleBool :: Agree Bool :~: Bool
+compatibleBool = Refl
+
 type family Open a
 type instance Open [a] = a
 type instance Open [Whole] = Whole

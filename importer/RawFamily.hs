@@ -6,10 +6,17 @@ module RawFamily (main) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
+import DHCore.Dep.Family.Equation (FamilyRule (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Syntax (Ty (..))
+import DHCore.Dep.Typing (Decl (..))
+import DHCore.DepImport (Binding (..), CheckImportResult (..), importBindsForCheckWithUpstreamNamed)
 import DHCore.DepImport.Family
-import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileToDependentCoreWithOpts)
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), readOhsFile, stampOhsAbiHashes, writeOhsFile)
-import Data.List (elemIndex, find)
+import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileToDependentCoreWithOpts, toUpstreamEnv)
+import DHCoreHost.Link (linkUpstreamOhs)
+import DHCoreHost.OHS (DeclKey (..), OhsBinding (..), OhsDeclEntry (..), OhsModule (..), readOhsFile, stampOhsAbiHashes, writeOhsFile)
+import Data.List (elemIndex, find, isInfixOf)
+import Data.Nat.Dependent (Nat (Zero))
 import FamilyConformance (checkFamilyKernel)
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, maybeTyCon)
@@ -26,6 +33,7 @@ import GHC.Types.Name (getOccString)
 import GHC.Types.TypeEnv (typeEnvTyCons)
 import GHC.Utils.Outputable (ppr, showSDocUnsafe)
 import System.Environment (getArgs)
+import System.FilePath ((</>))
 import Text.Read (readMaybe)
 
 main :: IO ()
@@ -36,7 +44,9 @@ main =
             | Just opt <- readMaybe optText -> do
                 normalizedIndexControls libdir opt db package out source
                 writeWrongIndex artifact wrongIndex
-        _ -> fail "expected an ordinary or source-hidden promoted family fixture"
+        ["--closed-cover", libdir, optText, db, package, out, source, upstream]
+            | Just opt <- readMaybe optText -> closedCoverControls libdir opt db package out source upstream
+        _ -> fail "expected an ordinary or source-hidden family fixture"
 
 -- | Check ordinary lifted-result family controls.
 ordinaryFamilyControls :: FilePath -> FilePath -> FilePath -> IO ()
@@ -68,10 +78,19 @@ ordinaryFamilyControls libdir source out = do
     good "oppAtType" (\u -> familyFlavour (useDecl u) == OpenFamily && length (useArguments u) == 3)
     good "first" (\u -> useBranch u == 0 && null (useArguments u))
     good "later" (\u -> useBranch u == 1 && length (familyBranches (useDecl u)) == 2)
-    outside "compatible" "earlier closed family branch has no rigid mismatch"
+    good "compatible" (\u -> useBranch u == 1)
+    good "compatibleBool" (\u -> useBranch u == 0)
     outside "openCompatible" "open family equations have no rigid mismatch"
     pick <- named "Pick"
     whole <- mkTyConTy <$> named "Whole"
+    case uses "compatible" of
+        [(BranchedAxiom ax 1, args)] -> case fromBranches (coAxiomBranches ax) of
+            [specific, fallback] -> do
+                let forged = ax{co_ax_branches = manyBranches [specific, fallback{cab_rhs = whole}]}
+                reject "forged covering family RHS" "family endpoints disagree with the registered declaration" $
+                    red (BranchedAxiom forged 1) args
+            _ -> fail "expected two authentic closed equations for Agree"
+        _ -> fail "expected the abstract Agree use to identify its fallback"
     otherConstraint <- (\tc -> mkTyConApp tc [boolTy]) <$> named "DifferentObject"
     case uses "haskObject" of
         [(UnbranchedAxiom ax, args)] -> do
@@ -114,7 +133,7 @@ ordinaryFamilyControls libdir source out = do
             reject "missing earlier equation" "family instantiation arity or role mismatch" (red (BranchedAxiom truncated 0) args)
         _ -> fail "expected a closed family declaration for Pick"
     checkFamilyKernel
-    putStrLn "PASS 5 native family applications, 2 conservative boundaries, 10 forged applications rejected, open kind mask and authentic branch remap"
+    putStrLn "PASS 7 native family applications, 1 conservative boundary, 11 forged applications rejected, open kind mask and authentic branch remap"
 
 -- | Check explicit nominal axioms from the real source-hidden client.
 normalizedIndexControls :: FilePath -> Int -> FilePath -> String -> FilePath -> FilePath -> IO ()
@@ -159,6 +178,51 @@ normalizedIndexControls libdir opt db package out source = do
             reject "family instantiation needs reflexive nominal arguments" (decode meet [mkReflCo Representational (coercionLKind x), y])
         _ -> fail "Meet should have two nominal open captures"
     putStrLn "PASS native indexed selection, exact capture order, altered RHS and role rejections"
+
+-- | A source-hidden client also uses the exact declaration from the producer.
+closedCoverControls :: FilePath -> Int -> FilePath -> String -> FilePath -> FilePath -> FilePath -> IO ()
+closedCoverControls libdir opt db pkg out source upstream = do
+    cc <- compileToDependentCoreWithOpts (GhcCompileOpts [db] [pkg]) [] libdir out opt source
+    artifact <- readOhsFile upstream >>= either fail pure
+    linked <- either fail pure (linkUpstreamOhs [artifact])
+    let entries = ohsDecls artifact
+        names tc (DeclDef (DKTyCon "FamilyWitnesses" name _) _ _) = name == tc
+        names _ _ = False
+    boolDecl <- case find (names "Pick") entries of
+        Just (DeclDef _ (MkFamilyDecl _ ClosedEquations (MkFamilyRule [] [Constructor d []] _ : _)) _) -> pure d
+        _ -> fail "the producer does not record Pick's rigid Bool pattern"
+    let (prefix, suffix) = break (names "Agree") entries
+    old <- case suffix of
+        DeclDef key (MkFamilyDecl ks ClosedEquations [rule@(MkFamilyRule _ [Capture] (TVar Zero))]) hash : rest ->
+            let specific = MkFamilyRule [] [Constructor boolDecl []] (TCon boolDecl)
+                replaced = DeclDef key (MkFamilyDecl ks ClosedEquations [specific, rule]) hash
+             in pure (prefix ++ (replaced : rest))
+        _ -> fail "the producer does not record the single covering equation for Agree"
+    staleProvider <- either fail pure (stampOhsAbiHashes artifact{ohsDecls = old})
+    writeOhsFile (out </> "stale.ohs") staleProvider
+    staleLinked <- either fail pure (linkUpstreamOhs [staleProvider])
+    let replay upstreamEnv =
+            either fail pure $
+                importBindsForCheckWithUpstreamNamed
+                    (Just (ccModuleName cc))
+                    (ccPlatform cc)
+                    (ccFamilies cc)
+                    (ccExtEnv cc)
+                    (toUpstreamEnv upstreamEnv)
+                    (ccBinds cc)
+        outcome binding report = [x | Right (_, x) <- cirBindings report, bindingName x == binding]
+        refusal (Left reason) = "upstream .ohs closed family table disagrees with live GHC" `isInfixOf` reason
+        refusal (Right _) = False
+    exact <- replay linked
+    stale <- replay staleLinked
+    mapM_
+        ( \binding -> case (outcome binding exact, outcome binding stale) of
+            ([Binding _ (Right _) (Right _) _], [bad])
+                | refusal (bindingType bad) || refusal (bindingExpr bad) -> pure ()
+            _ -> fail (binding ++ ": the exact table must translate and the pre-projection table must refuse")
+        )
+        ["hiddenAbstract", "hiddenBool"]
+    putStrLn "PASS native closed family remapping and stale seeded table rejection"
 
 -- | Keep the checked Bot body and assign it the different normalized Top type.
 writeWrongIndex :: FilePath -> FilePath -> IO ()

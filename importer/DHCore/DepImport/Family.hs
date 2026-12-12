@@ -11,6 +11,7 @@ module DHCore.DepImport.Family (
     FamilyUse (..),
     lookupFamily,
     specializedBranches,
+    closedCoveringBranch,
     decodeFamily,
     promotedResultFamily,
     promotedFamilyUse,
@@ -20,12 +21,13 @@ module DHCore.DepImport.Family (
     lambdaFamily,
 ) where
 
-import Control.Monad (unless, zipWithM_)
+import Control.Monad (guard, unless, zipWithM_)
 import Data.Function (on)
 import Data.List (findIndex, isPrefixOf, nub, sortBy, tails)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (catMaybes, isJust, isNothing)
 import qualified Data.Set as Set
+import GHC.Builtin.WiredIn.Types (liftedTypeKind)
 import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
 import GHC.Core.Coercion.Axiom
 import GHC.Core.DataCon (DataCon, dataConOrigArgTys, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
@@ -35,7 +37,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
 import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName, tyConResKind, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, mkTyVarTy, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, stableNameCmp)
@@ -159,6 +161,37 @@ specializedBranches mask decl =
     apart Nothing _ = False
     rigid tc = isAlgTyCon tc || isPromotedDataCon tc || isPrimTyCon tc
 
+{- | A total fallback that covers the other equation of a closed family.
+The declared telescope and both native equations must have the ordinary
+first-order Type shape. Compare the instantiated results in the first
+branch's scope before translating either equation.
+-}
+closedCoveringBranch :: FamilyDecl -> Maybe CoAxBranch
+closedCoveringBranch (FamilyDecl tc ClosedFamily [(_, first), (_, fallback)]) = do
+    let inputs = tyConTyVars tc
+        captures = coAxBranchTyVars fallback
+        patterns = coAxBranchLHS first
+        inScope = coAxBranchTyVars first
+    guard (not (null inputs) && all ((`eqType` liftedTypeKind) . tyVarKind) inputs)
+    guard (tyConResKind tc `eqType` liftedTypeKind)
+    guard (all ((`eqType` liftedTypeKind) . tyVarKind) (inScope ++ captures))
+    columns <- traverse getTyVar_maybe (coAxBranchLHS fallback)
+    guard (length columns == length captures && Set.fromList columns == Set.fromList captures)
+    guard (all (constructorType inScope) (coAxBranchRHS first : patterns))
+    guard (constructorType captures (coAxBranchRHS fallback))
+    intoFirst <- traverse (\v -> lookup v (zip columns patterns)) captures
+    (lhs, rhs) <- either (const Nothing) Just (instantiate tc first (map mkTyVarTy inScope))
+    (covered, result) <- either (const Nothing) Just (instantiate tc fallback intoFirst)
+    guard (eqTypes lhs covered && eqType rhs result)
+    pure fallback
+  where
+    constructorType vars t
+        | Just v <- getTyVar_maybe (coreFullView t) = v `elem` vars
+        | Just (headTc, args) <- splitTyConApp_maybe (coreFullView t) =
+            isAlgTyCon headTc && length args == tyConArity headTc && all (constructorType vars) args
+        | otherwise = False
+closedCoveringBranch _ = Nothing
+
 -- | Decode a branch without using the axiom application's cached incompatibility list.
 decodeFamily :: FamilyEnv -> CoAxiomRule -> [Coercion] -> Either String FamilyUse
 decodeFamily env rule args = do
@@ -185,7 +218,10 @@ decodeFamily env rule args = do
     let apart a z = or (zipWith rigidMismatch a z)
     case flavour of
         OpenFamily -> checkOpenApartness branches
-        ClosedFamily -> unless (all (apart lhs . coAxBranchLHS . snd) (take index branches)) (Left "earlier closed family branch has no rigid mismatch")
+        ClosedFamily ->
+            unless
+                (all (apart lhs . coAxBranchLHS . snd) (take index branches) || isJust (closedCoveringBranch decl))
+                (Left "earlier closed family branch has no rigid mismatch")
     pure (FamilyUse decl index name ts lhs rhs)
 
 -- | Check apartness of the loaded ordinary open equations.

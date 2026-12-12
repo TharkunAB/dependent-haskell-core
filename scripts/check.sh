@@ -1557,21 +1557,24 @@ check_dep_rep_binders() {
 }
 
 check_family_witnesses() {
-  local opt family binding check extra negdir
+  local opt family binding check extra negdir cell
   for opt in $(ex_opts 0 2); do
-    family=$("$build_dir/dhcore-import-dep" --no-eval "$ohs_libdir" "$build_dir/family-import-$opt" "$opt" "$ROOT/importer/examples/FamilyWitnesses.hs" both) || { echo "$family"; exit 1; }
+    mkdir -p "$build_dir/family-import-$opt"
+    cell=$(cd "$build_dir/family-import-$opt" && pwd)
+    family=$("$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$cell/FamilyWitnesses.ohs" \
+      "$ohs_libdir" "$cell" "$opt" "$ROOT/importer/examples/FamilyWitnesses.hs" both) || { echo "$family"; exit 1; }
     echo "$family"
-    for binding in haskObject oppAtType1 oppAtType first later; do
+    for binding in haskObject oppAtType1 oppAtType first later compatible compatibleBool; do
       grep -q "^OK   $binding ::" <<<"$family"
     done
-    grep -q '^SKIP compatible.*earlier closed family branch has no rigid mismatch' <<<"$family"
     grep -q '^SKIP openCompatible.*overlap' <<<"$family"
-    grep -q '^8 changed bindings rejected, 0 accepted,' <<<"$family"
+    grep -q '^10 changed bindings rejected, 0 accepted,' <<<"$family"
     if [[ $opt == 0 ]]; then
-      grep -q '^8 checked, 0 failed, 4 outside the subset' <<<"$family"
+      grep -q '^10 checked, 0 failed, 3 outside the subset' <<<"$family"
     else
-      grep -q '^9 checked, 0 failed, 4 outside the subset' <<<"$family"
+      grep -q '^11 checked, 0 failed, 3 outside the subset' <<<"$family"
     fi
+    check_closed_family_cover "$opt" "$cell"
     check_normalized_index_family "$opt"
   done
   for check in stuck conflict; do
@@ -1592,6 +1595,47 @@ check_family_witnesses() {
     fi
   done
   echo "PASS saturated open and closed family equations"
+}
+
+# Compile the client with the provider interface and the checked artifact.
+check_closed_family_cover() {
+  local opt=$1 cell=$2 unit=dhcore-closed-family-0 ghc_pkg base_id binding
+  local examples="$ROOT/importer/examples" native="$cell/native"
+  local src="$cell/client/FamilyWitnessClient.hs" up="$cell/FamilyWitnesses.ohs"
+  ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
+  base_id=$("$ghc_pkg" --global field base id --simple-output)
+  mkdir -p "$native" "$cell/client" "$cell/raw"
+  [[ -d "$cell/db" ]] || "$ghc_pkg" init "$cell/db"
+  "$GHC" -v0 -package-env - -fforce-recomp -O"$opt" -c -dcore-lint -dstg-lint \
+    -fno-zap-coercions -fno-erase-total-proofs -this-unit-id "$unit" -hidir "$native" -odir "$native" \
+    "$examples/FamilyWitnesses.hs"
+  ar rcs "$native/libHS$unit.a" "$native/FamilyWitnesses.o"
+  cat > "$native/package.conf" <<EOF_PKG
+name: ${unit%-0}
+version: 0
+id: $unit
+key: $unit
+exposed: True
+exposed-modules: FamilyWitnesses
+import-dirs: $native
+library-dirs: $native
+hs-libraries: HS$unit
+depends: $base_id
+EOF_PKG
+  "$ghc_pkg" --package-db "$cell/db" update "$native/package.conf"
+  cp "$examples/FamilyWitnessClient.hs" "$src"
+  "$build_dir/dhcore-import-dep" --no-eval --package-db "$cell/db" --package "$unit" --dep "$up" \
+    --emit-ohs "$cell/FamilyWitnessClient.ohs" "$ohs_libdir" "$cell/client" "$opt" "$src" > "$cell/client.log"
+  "$build_dir/dhcore-check" --no-eval --show-assumptions --dep "$up" "$cell/FamilyWitnessClient.ohs" > "$cell/independent.log"
+  for binding in hiddenAbstract hiddenBool; do
+    grep -F "OK   $binding :: " "$cell/client.log"
+    grep -Fq "OK   $binding :: " "$cell/independent.log"
+    grep -Fxq "LOCAL ASSUMPTIONS $binding: none" "$cell/independent.log"
+  done
+  timeout 30 "$build_dir/raw-checks" --closed-cover "$ohs_libdir" "$opt" "$cell/db" "$unit" \
+    "$cell/raw" "$src" "$up"
+  expect_ohs_reject "$cell/stale-reader.log" '^linking failed: ABI hash mismatch' \
+    "$build_dir/dhcore-check" --no-eval --dep "$cell/raw/stale.ohs" "$cell/FamilyWitnessClient.ohs"
 }
 
 # Register the provider as a package and keep its source out of the client path.

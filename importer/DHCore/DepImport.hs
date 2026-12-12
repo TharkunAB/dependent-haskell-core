@@ -31,7 +31,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWithM_)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import qualified DHCore.Dep.Check as Kernel
-import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
+import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules, patternArgs)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
@@ -44,7 +44,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), adjustAllBody, adjustFunBody, castKindVar, instCo, instKind, instRCo, instTm, instTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -4230,6 +4230,7 @@ tyConInfoMasked tc mask = do
                     if extra == 0
                         then do
                             M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
+                            checkCachedClosedFamily tc mask [] decl
                             pure (i, [])
                         else do
                             slots <- computeDeclSlots tc mask
@@ -4239,6 +4240,7 @@ tyConInfoMasked tc mask = do
                             (slotKs, _) <- trDeclSlotKinds slots
                             unless (take extra declKs == slotKs) $
                                 failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc)
+                            checkCachedClosedFamily tc mask slots decl
                             pure (i, slots)
         Nothing -> do
             slots <- if isBoxedEqTyCon tc then pure [] else computeDeclSlots tc mask
@@ -5089,6 +5091,35 @@ trExSlots dc kSubst = go
             (ss, env') <- go (BVar x : env) xs
             pure (SEx k : ss, env')
 
+{- Note [Covering closed family equation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The last equation captures every input. Apply it to the first equation's
+patterns and compare the typed RHS in that equation's scope. Both native
+branches then translate to the single covering equation. The kernel uses
+its usual ordered selection and reconstructs the RHS from that equation.
+
+A linked signature can contain the pre-projection table or a table from
+another version of the native declaration. Check the complete canonical
+table before using a seeded family key. A cached one-rule catch-all also
+needs this comparison when the current native table has ceased to qualify.
+-}
+
+-- | Compare a potentially projected closed family to the live declaration.
+checkCachedClosedFamily :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> Decl -> M ()
+checkCachedClosedFamily tc mask slots cached
+    | isTypeFamilyTyCon tc && all isNothing mask = do
+        families <- M (\st -> Right (stFamily st, st))
+        let covers = either (const Nothing) Fam.closedCoveringBranch (Fam.lookupFamily families tc)
+            cachedCover = case cached of
+                MkFamilyDecl ks ClosedEquations [MkFamilyRule _ ps _] ->
+                    not (null ks) && all (== KType) ks && all (== Capture) ps
+                _ -> False
+        when (isJust covers || cachedCover) $ do
+            live <- trDeclMasked tc mask slots
+            unless (live == cached) $
+                failM ("upstream .ohs closed family table disagrees with live GHC: " ++ pp tc)
+checkCachedClosedFamily _ _ _ _ = pure ()
+
 {- | Translate the declaration of a datatype, newtype, boxed equality, or type
 family with the given @Type@-instantiation mask and leading Form A value slots.
 Parameters are in standard de Bruijn telescope order (later parameters at
@@ -5113,7 +5144,15 @@ trDeclMasked tc mask declSlots
             forM_ (zip [0 ..] valKs) $ \(j, k) ->
                 unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
                     failM ("type family parameter kind depends on a declaration slot (see PLAN.md Slice 9c): " ++ pp tc)
-        rules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
+        allRules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
+        rules <- case Fam.closedCoveringBranch decl of
+            Nothing -> pure allRules
+            Just _ -> case allRules of
+                [MkFamilyRule _ ps first, fallback@(MkFamilyRule _ covers rhs)]
+                    | null declSlots && all isNothing mask && all (== Capture) covers
+                    , substParams (revTys (patternArgs Zero ps)) rhs == first ->
+                        pure [fallback]
+                _ -> failM "closed family covering equation disagrees with the translated declaration"
         unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
         pure (MkFamilyDecl (slotKs ++ valKs) mode rules)
     | isBoxedEqTyCon tc = case mask of
@@ -6453,18 +6492,34 @@ trLiftedFamilyAxiom env use = do
     let decl = Fam.useDecl use
         tc = Fam.familyTyCon decl
         mask = maskOf tc (Fam.useLhs use)
-        branches = Fam.specializedBranches mask decl
-    (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
-        [(j, branch)] -> pure (j, branch)
-        _ -> failM "canonical family branch is absent at this kind specialization"
-    (f, declSlots) <- tyConInfoMasked tc mask
-    (slotKs, _) <- trDeclSlotKinds declSlots
-    (vars, _) <- trFamilyRule declSlots slotKs mask b
-    slotArgs <- mapM (slotArgIn env) declSlots
-    let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
-    args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
-    lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
-    pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
+    case Fam.closedCoveringBranch decl of
+        Just b -> do
+            (f, declSlots) <- tyConInfoMasked tc mask
+            (_, cover) <- trFamilyRule [] [] mask b
+            let MkFamilyRule _ candidates rhs = cover
+            lhs <- mapM (trTy env) (Fam.useLhs use)
+            result <- trTy env (Fam.useRhs use)
+            unless
+                ( null declSlots
+                    && all isNothing mask
+                    && substParamsList (revTys lhs) (patternArgs Zero candidates) == lhs
+                    && substParams (revTys lhs) rhs == result
+                )
+                $ failM "closed family covering equation has different instantiated endpoints"
+            pure (CoFamily (nat f) Zero lhs lhs)
+        Nothing -> do
+            let branches = Fam.specializedBranches mask decl
+            (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
+                [(j, branch)] -> pure (j, branch)
+                _ -> failM "canonical family branch is absent at this kind specialization"
+            (f, declSlots) <- tyConInfoMasked tc mask
+            (slotKs, _) <- trDeclSlotKinds declSlots
+            (vars, _) <- trFamilyRule declSlots slotKs mask b
+            slotArgs <- mapM (slotArgIn env) declSlots
+            let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
+            args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
+            lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
+            pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
 
 {- | Represent every branch using a fresh variable at each first-order pattern leaf.
 See Note [Form A family slot ordering].
