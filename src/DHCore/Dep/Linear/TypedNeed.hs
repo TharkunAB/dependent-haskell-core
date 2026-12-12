@@ -8,11 +8,13 @@
 module DHCore.Dep.Linear.TypedNeed (
     NeedAppSpine (..),
     preserveManyNeedSpineDeref,
+    SpentOneBody (..),
     SpentOneLet (..),
     preserveNeedAppHeadDeref,
     preserveNeedBeta,
     preserveNeedHeadDeref,
     preserveNeedSpineDeref,
+    preserveSpentNeedBodyBeta,
     replaceNeedHead (..),
     spentOneLetNotAppHeadDemanded,
     spentOneLetNotHeadDemanded,
@@ -20,10 +22,10 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsZ))
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref), ctxDepth (..), fillNeedCtx (..))
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NLetBody), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
-import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp), freshShiftedE, freshToTypeUnusedE)
+import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftedE, freshToTypeUnusedE)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -61,15 +63,15 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
  )
 import DHCore.Dep.Sig (Is (Is), Sig)
-import DHCore.Dep.Syntax (Expr (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany), HasType (..), LookupEntry (EHere))
+import DHCore.Dep.Syntax (Expr (..), TermMode, Ty (..), lowerTy (..), shiftE (..), shiftTy (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere))
 import DHCore.Dep.Weaken (tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
-import GHC.Tuple (Tuple3)
+import GHC.Tuple (Tuple2, Tuple3)
 
 -- | The same annotation and binder depth determine the same grade.
 multOfTyUnique :: MultOfTy depth mp p -> MultOfTy depth mp q -> p :~: q
@@ -108,6 +110,61 @@ data SpentOneLet sig g dom value body a delta where
         HasType sig g (ELet TMultOne dom value body) (lowerTy r) ->
         LambdaUsage True (ETerm dom : g) body r (UZero : delta) ->
         SpentOneLet sig g dom value body (lowerTy r) delta
+
+-- | A typed spent One let whose body has ordinary usage with a zero head.
+type SpentOneBody :: Sig -> List Entry -> Ty -> Expr -> Expr -> Ty -> UsageCtx -> Type
+data SpentOneBody sig g dom value body a delta where
+    SpentOneBody ::
+        RValue (eraseTerm value) ->
+        HasType sig g (ELet TMultOne dom value body) (lowerTy r) ->
+        TypedUsageOk sig (ETerm dom : g) body r (UZero : delta) ->
+        SpentOneBody sig g dom value body (lowerTy r) delta
+
+{- | Allocate an ordinary beta argument inside a spent One let.
+The inner let needs its own index premise. The outer RHS stays spent.
+-}
+preserveSpentNeedBodyBeta ::
+    forall a delta.
+    foreach
+        (sig :: Sig)
+        (g :: List Entry)
+        (dom :: Ty)
+        (value :: Expr)
+        (mode :: TermMode)
+        (mp :: Ty)
+        (argTy :: Ty)
+        (body :: Expr)
+        (arg :: Expr) ->
+    SpentOneLet sig g dom value (EApp (ELam mode mp argTy body) arg) a delta ->
+    LetIndexOk mp body ->
+    Tuple2
+        (SpentOneBody sig g dom value (ELet mp argTy arg body) a delta)
+        ( NeedStep
+            (eraseTerm (ELet TMultOne dom value (EApp (ELam mode mp argTy body) arg)))
+            (eraseTerm (ELet TMultOne dom value (ELet mp argTy arg body)))
+        )
+preserveSpentNeedBodyBeta
+    _
+    g
+    dom
+    _
+    mode
+    mp
+    argTy
+    body
+    arg
+    (SpentOneLet evaluated (TyLet KMultOne kdom typedValue typedBody fresh (LetIndexFresh (TUApp (TULam mpFresh argTyFresh bodyFresh) argFresh))) bodyUses)
+    index =
+        case lambdaTypeMatches (ETerm dom : g) (EApp (ELam mode mp argTy body) arg) bodyUses typedBody of
+            Refl ->
+                case preserveNeedBeta typedBody (lambdaTypedUsage (ETerm dom : g) (EApp (ELam mode mp argTy body) arg) bodyUses) index of
+                    (typed, used, step) ->
+                        ( SpentOneBody
+                            evaluated
+                            (TyLet KMultOne kdom typedValue typed fresh (LetIndexFresh (TULet mpFresh argTyFresh argFresh bodyFresh)))
+                            used
+                        , NLetBody step
+                        )
 
 -- | The usage of a One let RHS is charged once.
 scaleOneBudget :: SameLen g d -> scaleCtx MOne d :~: d

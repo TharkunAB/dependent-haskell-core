@@ -9,7 +9,7 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..), fillNeedCtx, needStepTarget)
+import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
 import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), letIndexDec)
@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -294,6 +294,91 @@ testOpenOneNeedAppDeref =
                                 _ -> False
                         _ -> False
             Nothing -> False
+
+-- | The inner value returned after the captured function receives its argument.
+needAnswerLambda :: Expr
+needAnswerLambda =
+    ELam
+        ModeP
+        TMultOne
+        TMatchability
+        (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))
+
+-- | The suspended value captures the free function k.
+needAnswerValue :: Expr
+needAnswerValue = ELam ModeP TMultOne TMatchability needAnswerLambda
+
+-- | Allocate f and demand it as the function of f x.
+needAnswerSource :: Expr
+needAnswerSource = EApp (ELam ModeP TMultOne twoOneArrows (EApp (EVar Zero) openNeedOperand)) needAnswerValue
+
+-- | The three actual lazy steps reach a nested answer with both free slots One.
+testOpenNeedAnswer :: Bool
+testOpenNeedAnswer =
+    let valueUsage :: LambdaUsage True [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue twoOneArrows [UMult MOne, UZero]
+        valueUsage =
+            LULam
+                MOne
+                LambdaOne
+                ( LULam
+                    MOne
+                    LambdaOne
+                    (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere))
+                    (SUMult SMRefl)
+                )
+                (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) oneBetaArrow [UMult MOne, UZero, UMult MOne]
+        bodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))
+        valueTyping :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue twoOneArrows
+        valueTyping =
+            TyLam
+                KMultOne
+                KMatchability
+                ( TyLam
+                    KMultOne
+                    KMatchability
+                    (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                    (FreshTyFlag Zero TMatchability Refl)
+                )
+                (FreshTyFlag Zero oneBetaArrow Refl)
+        sourceTyping :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow
+        sourceTyping =
+            TyApp
+                ( TyLam
+                    KMultOne
+                    (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+                    (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+                    (FreshTyFlag Zero oneBetaArrow Refl)
+                )
+                valueTyping
+        sourceUsage :: TypedUsageOk [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow [UMult MOne, UMult MOne]
+        sourceUsage =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (lambdaTypedUsage [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) bodyUsage) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue valueUsage)
+     in case (letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand), letIndexDec TMultOne (shiftE (Succ Zero) needAnswerLambda)) of
+            (Just outerIndex, Just innerIndex) ->
+                case preserveNeedBeta sourceTyping sourceUsage outerIndex of
+                    (allocated, TUOLet _ MOOne _ _ _ _, step1) ->
+                        case preserveNeedAppHeadDeref [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue openNeedOperand allocated valueUsage bodyUsage RVLam of
+                            (_, spent, step2) ->
+                                case preserveSpentNeedBodyBeta [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue ModeP TMultOne TMatchability (shiftE (Succ Zero) needAnswerLambda) openNeedOperand spent innerIndex of
+                                    (SpentOneBody RVLam typedTarget finalUse, step3) ->
+                                        case ( typedUsageLen finalUse
+                                             , needSound
+                                                (eraseTerm needAnswerSource)
+                                                (eraseTerm (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))))
+                                                (StarStep step1 (StarStep step2 (StarStep step3 StarRefl)))
+                                                (AnsLet (AnsLet (AnsVal RVLam)))
+                                             ) of
+                                            (SameLenCons _ spentSlot (SameLenCons _ captured (SameLenCons _ argument SameLenNil)), NeedSoundResult _ RVLam _) ->
+                                                spentSlot == UZero
+                                                    && captured == UMult MOne
+                                                    && argument == UMult MOne
+                                                    && isNothing (checkTypedUsage [] [ETerm twoOneArrows, ETerm TMatchability] (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))) typedTarget)
+            _ -> False
 
 -- | A second reference in the operand violates the live One let's usage.
 testNeedAppDerefOveruse :: Bool
@@ -822,6 +907,7 @@ linearTests =
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
+    , ("linear preservation: open lazy trace reaches a nested answer with a spent outer cell", testOpenNeedAnswer)
     , ("linear preservation: One function head dereference refuses reuse in the operand", testNeedAppDerefOveruse)
     , ("linear preservation: One dereference keeps three graded operands in order", testNeedSpineDeref)
     , ("linear preservation: Many dereference leaves a live operand use under the original free budget", testManyNeedSpineDeref)
