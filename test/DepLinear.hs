@@ -12,6 +12,7 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
+import DHCore.Dep.Fresh (FreshTy (..))
 import DHCore.Dep.Linear
 import DHCore.Dep.Linear.Bridge (
     CheckedClosedLinear (..),
@@ -20,10 +21,13 @@ import DHCore.Dep.Linear.Bridge (
     tyToMult,
     tyToMultMultToTy,
  )
+import DHCore.Dep.Linear.OneBeta (OneBetaResult (..), preserveOneBeta)
+import DHCore.Dep.Linear.Tier (OneLambda (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), unmatchableTy)
+import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -68,6 +72,32 @@ testCbnUsageStep =
         srcOk = UApp (Is MOne) linIdOk (UCon (LThere (LThere LHere)) LHere (FUsNil (Is [])))
      in case usageStep [] linAppIdExpr SBeta srcOk of
             UsageStepResult _ (UCon _ LHere (FUsNil (Is []))) SCNil -> True
+
+-- | The closed type of the function captured by the beta argument.
+oneBetaArrow :: Ty
+oneBetaArrow = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability
+
+-- | Introduce one binder and pass it to the outer function.
+oneBetaBody :: Expr
+oneBetaBody = ELam ModeP TMultOne TMatchability (EApp (EVar (Succ Zero)) (EVar Zero))
+
+-- | The argument captures the outer function. Substitution crosses another lambda.
+testOpenOneBeta :: Bool
+testOpenOneBeta =
+    let typedArg :: HasType [] [ETerm oneBetaArrow] oneBetaBody oneBetaArrow
+        typedArg =
+            TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                (FreshTyFlag Zero TMatchability Refl)
+        bodyUsage :: OneLambda [ETerm oneBetaArrow, ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne, UZero]
+        bodyUsage = OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)
+        argUsage :: OneLambda [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
+        argUsage = OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)
+     in case preserveOneBeta [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody oneBetaBody
+            (FreshTyFlag Zero oneBetaArrow Refl) typedArg bodyUsage (SUMult SMRefl) argUsage of
+            OneBetaResult
+                (TUOLam _ MOOne (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
+                (SCCons (UMult MOne) (UMult MOne) _ SCNil) -> True
+            OneBetaResult _ _ -> False
 
 -- | Force call-by-need single-use theorem: @NBeta@ then @NDeref@ lands in 'NULetSpent'.
 testCallByNeedSingleUse :: Bool
@@ -322,6 +352,7 @@ linearTests =
     , ("linear Phase 1: kernel Bridge, ESubMult, CoSelMult/CoSelMultR, and LetIndexOk controls", testPhase1KernelAndBridge)
     , ("linear Phase 2b: TypedUsageOk polymorphic LPair, ESubMult, and rejecting dup/drop", testTypedUsage)
     , ("linear preservation: CBN usageStep on linear beta", testCbnUsageStep)
+    , ("linear preservation: typed One beta preserves a capture under two binders", testOpenOneBeta)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
