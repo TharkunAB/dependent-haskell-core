@@ -32,7 +32,12 @@ importer uses the actual branch equality in the direction required
 by the cast. In `unOpCatSpec`, the pair returns a morphism of type
 `hom b a`. Keep the four earlier arguments fixed while changing
 the index from the reconstructed constructor to the original input.
-The nested sums of `GenCatIso` remain a separate case.
+The importer also handles a newtype over two nested pairs in a
+reduced isomorphism example. Each pair has its own declaration.
+The inner family must belong to the outer family. When replaying
+`GenCatIso`, check the two inverse laws separately. The current
+import of `MorEq` under abstract binders stops at the `Type`
+pattern of its `Hask` equation.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the

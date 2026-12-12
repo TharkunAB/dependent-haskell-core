@@ -1273,6 +1273,15 @@ outside the supported subset. See the [coverage counts](README.md).
     prefix before checking the witness domain. In the transport,
     the first four arguments must be reflexive. The last uses the
     branch equality. Interchanging `a` and `b` in the proof must fail.
+  * A newtype can wrap two retained sums with opposite witness domains.
+    For `to :: hom a b` and `from :: hom b a`, check that the inner
+    family names the outer family as its owner. The outer equation must
+    apply that exact child to `obj`, `b`, `a`, `hom` and `to` in order.
+    Keep the two pair declarations distinct. A reconstruction can reuse
+    the two witnesses. It cannot change the inner constructor without
+    evidence. The reduced example stores a Boolean in the final field.
+    The actual two inverse laws of `GenCatIso` still require the
+    abstract `MorEq` family.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
