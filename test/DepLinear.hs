@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -522,6 +522,88 @@ testOpenNeedForceTrace checkLift =
                                                                     && lifted == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
                                            )
             _ -> False
+
+-- | The inner Many charge survives even when the outer let is One.
+testOpenNeedLiftInnerMany :: Bool
+testOpenNeedLiftInnerMany =
+    lift TMultOne MOne KMultOne MOOne (SUMult SMRefl)
+        && lift TMultMany MMany KMultMany MOMany (SUMult SMMany)
+  where
+    argUse :: TypedUsageOk [] NeedForceEnv (EVar (Succ Zero)) TMatchability [UZero, UMult MOne, UZero]
+    argUse = TUOVar (Is [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
+
+    valueUse :: TypedUsageOk [] (ETerm TMatchability : NeedForceEnv) needAnswerLambda oneBetaArrow [UMult MOne, UMult MOne, UZero, UZero]
+    valueUse =
+        lambdaTypedUsage
+            [ETerm TMatchability, ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needAnswerLambda
+            (LULam MOne LambdaOne (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere)) (SUMult SMRefl))
+
+    bodyUse :: TypedUsageOk [] (ETerm oneBetaArrow : NeedForceEnv) needForceBody TMatchability [UMult MOne, UZero, UZero, UMult MOne]
+    bodyUse =
+        lambdaTypedUsage
+            [ETerm oneBetaArrow, ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needForceBody
+            (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere EHere)))))
+
+    lift ::
+        foreach (mp :: Ty) (p :: Mult) ->
+        HasKind [] NeedForceEnv mp (KTy TMultiplicity) ->
+        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
+        SubUsage (UMult MOne) (UMult p) ->
+        Bool
+    lift mp p kmp grade headBound =
+        case letIndexDec mp needForceBody of
+            Nothing -> False
+            Just index ->
+                case preserveNeedLiftInnerMany
+                    []
+                    [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                    mp
+                    oneBetaArrow
+                    TMatchability
+                    (EVar (Succ Zero))
+                    needAnswerLambda
+                    needForceBody
+                    ( TyLet
+                        kmp
+                        (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                        ( TyLet
+                            KMultMany
+                            KMatchability
+                            (TyVar (EThere EHere))
+                            ( TyLam
+                                KMultOne
+                                KMatchability
+                                (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                                (FreshTyFlag Zero TMatchability Refl)
+                            )
+                            (FreshTyFlag Zero oneBetaArrow Refl)
+                            LetIndexMany
+                        )
+                        (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
+                        (FreshTyFlag Zero TMatchability Refl)
+                        index
+                    )
+                    ( TUOLet
+                        (Is p)
+                        grade
+                        (TUOLet (Is MMany) MOMany argUse valueUse (SUMult SMMany) (letIndexToTermVarOk MOMany LetIndexMany))
+                        bodyUse
+                        headBound
+                        (letIndexToTermVarOk grade index)
+                    ) of
+                    Just (LiveNeedStep (TyLet KMultMany _ _ _ _ LetIndexMany) (TUOLet _ MOMany _ _ _ _) (SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step) ->
+                        case needStepTarget (RLet (RLet (RVar (Succ Zero)) (eraseTerm needAnswerLambda)) (eraseTerm needForceBody)) step of
+                            Is target ->
+                                k == UMult p
+                                    && originalK == UMult p
+                                    && x == UMult MMany
+                                    && originalX == UMult MMany
+                                    && z == UMult MOne
+                                    && originalZ == UMult MOne
+                                    && target == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
+                    _ -> False
 
 -- | The extra result arrow keeps the open head k under the final lambda.
 threeOneArrows :: Ty
@@ -1399,6 +1481,7 @@ linearTests =
     , ("linear preservation: a forced One RHS floats with the original budget and shifted argument", testOpenNeedLiftLet)
     , ("linear preservation: force, lift, dereference and beta reach a lambda with live and spent cells", testOpenNeedFullAnswer)
     , ("linear preservation: a nested ready spine charges the previous binder at depth one", testNestedNeedScope)
+    , ("linear preservation: an inner Many let floats at Many under either literal grade", testOpenNeedLiftInnerMany)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
