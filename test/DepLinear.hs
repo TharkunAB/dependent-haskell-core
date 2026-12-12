@@ -24,8 +24,9 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
-import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
+import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
@@ -1821,6 +1822,105 @@ testNeedNestedMatchSpine =
                     ) -> True
             _ -> False
 
+-- | The translated saturated worker call charges both raw Int# slots at Many.
+testIntAddUsage :: Bool
+testIntAddUsage =
+    case checkTypedUsage
+        []
+        [ETerm (TPrim PInt), ETerm (TPrim PInt)]
+        (EIntAdd Int64Bits (EVar (Succ Zero)) (EVar Zero))
+        (TyIntAdd (TyVar (EThere EHere)) (TyVar EHere)) of
+        Just (CheckedTypedUsage [UMult MMany, UMult MMany] (TUOIntAdd (TUOVar _ _ (EThere EHere)) (TUOVar _ _ EHere))) -> True
+        _ -> False
+
+-- | A linear input cannot feed either Many operand of the primitive.
+testIntAddRejectOne :: Bool
+testIntAddRejectOne =
+    isNothing
+        ( checkTypedUsage
+            []
+            []
+            ( ELam
+                ModeP
+                TMultOne
+                TMatchability
+                ( EIntAdd
+                    Int64Bits
+                    (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative BZero))))
+                    (ELit (LInt (Nonnegative BZero)))
+                )
+            )
+            (TyLam KMultOne KMatchability (TyIntAdd (TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit) TyLit) (FreshTyFlag Zero (TPrim PInt) Refl))
+        )
+        && isNothing
+            ( checkTypedUsage
+                []
+                []
+                ( ELam
+                    ModeP
+                    TMultOne
+                    TMatchability
+                    ( EIntAdd
+                        Int64Bits
+                        (ELit (LInt (Nonnegative BZero)))
+                        (ECaseMatch (EVar Zero) (TPrim PInt) (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative BZero))))
+                    )
+                )
+                (TyLam KMultOne KMatchability (TyIntAdd TyLit (TyCaseMatch (TyVar EHere) PrimitiveResult TyLit TyLit)) (FreshTyFlag Zero (TPrim PInt) Refl))
+            )
+
+-- | The same live operand step keeps its charge in either valid position.
+testIntAddOperandSteps :: Bool
+testIntAddOperandSteps =
+    let scrut =
+            LiveNeedStep
+                (TyVar (EThere EHere))
+                (TUOVar (Is [ETerm (TPrim PInt), ETerm (TPrim PInt)]) (Is (Succ Zero)) (EThere EHere))
+                (subCtxRefl [UZero, UMult MOne])
+                (NCase ReadyEnd LHere) ::
+                LiveNeedStep
+                    []
+                    [ETerm (TPrim PInt), ETerm (TPrim PInt)]
+                    (ECaseMatch (EMatch Matchable) (TPrim PInt) (EVar (Succ Zero)) (EVar (Succ Zero)))
+                    (EVar (Succ Zero))
+                    (TPrim PInt)
+                    [UZero, UMult MOne]
+     in case ( preserveNeedIntAddLeft
+                (TyVar EHere)
+                (TUOVar (Is [ETerm (TPrim PInt), ETerm (TPrim PInt)]) (Is Zero) EHere)
+                scrut
+             , preserveNeedIntAddRight [ETerm (TPrim PInt), ETerm (TPrim PInt)] scrut
+             ) of
+            ( LiveNeedStep
+                    (TyIntAdd (TyVar (EThere EHere)) (TyVar EHere))
+                    (TUOIntAdd _ _)
+                    (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))
+                    (NIntAddLeft (NCase ReadyEnd LHere))
+                , LiveNeedStep
+                    (TyIntAdd TyLit (TyVar (EThere EHere)))
+                    (TUOIntAdd _ _)
+                    (SCCons UZero UZero _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))
+                    (NIntAddRight (NCase ReadyEnd LHere))
+                ) -> True
+            _ -> False
+
+-- | The same inputs wrap at 32 bits and stay positive at 64 bits.
+testIntAddValueWrap :: Bool
+testIntAddValueWrap =
+    let ones5 n = B1 (B1 (B1 (B1 (B1 n))))
+        ones15 n = ones5 (ones5 (ones5 n))
+        n30 = ones15 (ones15 BZero)
+        n31 = B1 n30
+     in check Int32Bits (Nonnegative n31) (Negative n31)
+            && check Int64Bits (Nonnegative n31) (Nonnegative (B2 n30))
+  where
+    check :: foreach (w :: IntWidth) (a :: Signed) (expected :: Signed) -> Bool
+    check w a expected =
+        case preserveNeedIntAddValues [ETerm TMatchability] w a (Nonnegative (B1 BZero)) of
+            LiveNeedStep TyLit (TUOLit _) (SCCons UZero UZero _ SCNil) edge ->
+                case needStepTarget (RIntAdd w (RLit (LInt a)) (RLit (LInt (Nonnegative (B1 BZero))))) edge of
+                    Is (RLit actual) -> isJust (eqPrimLit actual (LInt expected))
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -2029,6 +2129,10 @@ linearTests =
     , ("linear preservation: literal case preserves its keys and arms after a scrutinee step", testNeedCaseLitScrut)
     , ("linear preservation: the Solo producer steps in function position", testNeedCaseSoloScrut)
     , ("linear preservation: the nested case keeps the demanded outer slot", testNeedNestedMatchSpine)
+    , ("linear preservation: native IntAdd operands charge Many independently", testIntAddUsage)
+    , ("linear preservation: either IntAdd operand rejects a One input", testIntAddRejectOne)
+    , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
+    , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

@@ -1372,6 +1372,12 @@ outside the supported subset. See the [coverage counts](README.md).
        equality between the old and new scrutinee. A runtime step alone
        supplies no such equality. Case selection and full typed
        preservation remain open in this layer.
+
+       The typed machine-integer addition rule charges each operand
+       at Many, matching GHC's wired primitive type. A left step
+       preserves the right charge. A right step requires a left
+       literal. Two literals have zero usage, and their sum wraps at
+       the encoded target width.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of

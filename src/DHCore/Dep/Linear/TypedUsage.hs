@@ -90,7 +90,7 @@ import DHCore.Dep.Linear.Usage (
     zeroCtxBF,
     zeroCtxLen,
  )
-import DHCore.Dep.Prim (PrimLit, PrimTy, litType)
+import DHCore.Dep.Prim (PrimLit, PrimTy (PInt), litType)
 import DHCore.Dep.Retained (mkRetFun)
 import DHCore.Dep.Sig (AlgDecl (..), Con (..), Decl (..), Eqn (..), Lookup (..), LookupAlg (..), Sig, Slot (..), galtTy, slotOrder)
 import DHCore.Dep.Syntax (
@@ -128,8 +128,8 @@ import DHCore.Dep.Typing (
     PackedWitness,
     RCoHas,
     SlotMultsOk,
-    SoloArmMult (..),
     SlotsOk (..),
+    SoloArmMult (..),
     SubMultHas,
     lenCtx,
  )
@@ -321,6 +321,11 @@ data TypedUsageOk sig g e a delta where
         TypedUsageOk sig g p TMultiplicity dp ->
         TypedUsageOk sig g q TMultiplicity dq ->
         TypedUsageOk sig g (EMultMul p q) TMultiplicity (addCtx dp dq)
+    -- See Note [Machine integer addition usage].
+    TUOIntAdd ::
+        TypedUsageOk sig g a (TPrim PInt) da ->
+        TypedUsageOk sig g b (TPrim PInt) db ->
+        TypedUsageOk sig g (EIntAdd w a b) (TPrim PInt) (addCtx (scaleCtx MMany da) (scaleCtx MMany db))
     TUOLit ::
         Is g ->
         TypedUsageOk sig g (ELit l) (TPrim (litType l)) (zeroCtx g)
@@ -563,6 +568,14 @@ typedLitAltsUsageBF (TLUCons d _ dr) = case (typedUsageLen d, typedUsageBF d) of
     (SameLenCons _ _ sl, BFCCons _ _ bf) ->
         supCtxBF (sameLenTrans (sameLenSym sl) (typedLitAltsUsageLen dr)) bf (typedLitAltsUsageBF dr)
 
+{- Note [Machine integer addition usage]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC gives the wired IntAddOp two Many arrows. The usage judgment scales
+both operand rows independently, then adds them. Strict operand demand
+controls when the step can run. The two Many grades control which linear
+contexts can use the addition.
+-}
+
 -- | Length invariant of 'TypedUsageOk'.
 typedUsageLen :: TypedUsageOk sig g e a delta -> SameLen g delta
 typedUsageLen (TUOVar (Is g) (Is x) _) = singleCtxLen g x
@@ -573,6 +586,8 @@ typedUsageLen (TUOMultOne (Is g)) = zeroCtxLen g
 typedUsageLen (TUOMultMany (Is g)) = zeroCtxLen g
 typedUsageLen (TUOMultMul dp dq) = addCtxLen (typedUsageLen dp) (typedUsageLen dq)
 typedUsageLen (TUOLit (Is g)) = zeroCtxLen g
+typedUsageLen (TUOIntAdd left right) =
+    addCtxLen (scaleCtxLen MMany (typedUsageLen left)) (scaleCtxLen MMany (typedUsageLen right))
 typedUsageLen (TUOLam _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOLamR _ _ d _) = case typedUsageLen d of SameLenCons _ _ sl -> sl
 typedUsageLen (TUOApp (Is pm) _ df de) = addCtxLen (typedUsageLen df) (scaleCtxLen pm (typedUsageLen de))
@@ -628,6 +643,11 @@ typedUsageBF (TUOMultMany (Is g)) = zeroCtxBF g
 typedUsageBF (TUOMultMul dp dq) =
     addCtxBF (sameLenTrans (sameLenSym (typedUsageLen dp)) (typedUsageLen dq)) (typedUsageBF dp) (typedUsageBF dq)
 typedUsageBF (TUOLit (Is g)) = zeroCtxBF g
+typedUsageBF (TUOIntAdd left right) =
+    addCtxBF
+        (sameLenTrans (sameLenSym (scaleCtxLen MMany (typedUsageLen left))) (scaleCtxLen MMany (typedUsageLen right)))
+        (scaleCtxBF MMany (typedUsageBF left))
+        (scaleCtxBF MMany (typedUsageBF right))
 typedUsageBF (TUOLam _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOLamR _ _ d _) = case typedUsageBF d of BFCCons _ _ bf -> bf
 typedUsageBF (TUOApp (Is pm) _ df de) =
@@ -1282,7 +1302,13 @@ checkTypedUsageRes sig g e d = case e of
                         Just (URConcrete (Is r) (addCtx (scaleCtx MOne ds) (supCtx dm du)) (TUOCaseMatch (Is MOne) uS uM uU))
                     _ -> Nothing
             Nothing -> Nothing
-    EIntAdd _ _ _ -> Nothing
+    EIntAdd _ a b -> case d of
+        TyIntAdd dA dB -> case (checkTypedUsageRes sig g a dA, checkTypedUsageRes sig g b dB) of
+            (Just resultA, Just resultB) ->
+                case (toConcreteUsage g a resultA, toConcreteUsage g b resultB) of
+                    (ConcreteUsage _ da useA, ConcreteUsage _ db useB) ->
+                        Just (URConcrete (Is (TPrim PInt)) (addCtx (scaleCtx MMany da) (scaleCtx MMany db)) (TUOIntAdd useA useB))
+            _ -> Nothing
     ECaseLit scrut r _ arms def -> case d of
         TyCaseLit dS _ _ lbs dDef -> case checkTypedUsageRes sig g scrut dS of
             Just rs -> case toConcreteUsage g scrut rs of

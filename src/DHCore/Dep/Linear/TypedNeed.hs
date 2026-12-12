@@ -25,6 +25,9 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedAppLeft,
     preserveNeedRetainedAppLeft,
     preserveNeedBeta,
+    preserveNeedIntAddLeft,
+    preserveNeedIntAddRight,
+    preserveNeedIntAddValues,
     preserveNeedCaseScrut,
     preserveNeedCaseRScrut,
     preserveNeedCaseMatchScrut,
@@ -48,7 +51,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -73,7 +76,7 @@ import DHCore.Dep.Linear.Mult (
     uAddZeroR,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk, TypedAltsUsageOk, TypedLitAltsUsageOk, TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -106,8 +109,11 @@ import DHCore.Dep.Linear.Usage (
     usageAt (..),
     usageAtBF,
     zeroCtx (..),
+    zeroCtxLen,
  )
 import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
+import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
+import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), LookupAlg, Sig)
@@ -374,6 +380,54 @@ preserveNeedRetainedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse 
                 (TUOAppR (Is p) grade fnUse argUse)
                 (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
                 (NAppL step)
+
+-- | Step the left operand and keep the original right operand charge.
+preserveNeedIntAddLeft ::
+    HasType sig g b (TPrim PInt) ->
+    TypedUsageOk sig g b (TPrim PInt) db ->
+    LiveNeedStep sig g a a' (TPrim PInt) da ->
+    LiveNeedStep sig g (EIntAdd w a b) (EIntAdd w a' b) (TPrim PInt) (addCtx (scaleCtx MMany da) (scaleCtx MMany db))
+preserveNeedIntAddLeft other otherUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (scaleCtxLen MMany (typedUsageLen otherUse)) of
+        Is right ->
+            LiveNeedStep
+                (TyIntAdd typing other)
+                (TUOIntAdd use otherUse)
+                (subCtxAdd (subCtxScaleBF MMany MMany (typedUsageBF use) SMRefl bound) (subCtxRefl right))
+                (NIntAddLeft edge)
+
+-- | A literal left operand permits a step on the right operand.
+preserveNeedIntAddRight ::
+    foreach (g :: List Entry) ->
+    LiveNeedStep sig g b b' (TPrim PInt) db ->
+    LiveNeedStep
+        sig
+        g
+        (EIntAdd w (ELit (LInt a)) b)
+        (EIntAdd w (ELit (LInt a)) b')
+        (TPrim PInt)
+        (addCtx (scaleCtx MMany (zeroCtx g)) (scaleCtx MMany db))
+preserveNeedIntAddRight g (LiveNeedStep typing use bound edge) =
+    LiveNeedStep
+        (TyIntAdd TyLit typing)
+        (TUOIntAdd (TUOLit (Is g)) use)
+        (subCtxAdd (subCtxRefl (scaleCtx MMany (zeroCtx g))) (subCtxScaleBF MMany MMany (typedUsageBF use) SMRefl bound))
+        (NIntAddRight edge)
+
+-- | Add two Int# literals at the encoded width with zero usage.
+preserveNeedIntAddValues ::
+    foreach (g :: List Entry) (w :: IntWidth) (a :: Signed) (b :: Signed) ->
+    LiveNeedStep
+        sig
+        g
+        (EIntAdd w (ELit (LInt a)) (ELit (LInt b)))
+        (ELit (LInt (addMachineInt w a b)))
+        (TPrim PInt)
+        (addCtx (scaleCtx MMany (zeroCtx g)) (scaleCtx MMany (zeroCtx g)))
+preserveNeedIntAddValues g _ _ _ =
+    case scaleZeroCtx MMany g of
+        Refl -> case addCtxZeroL (zeroCtxLen g) of
+            Refl -> LiveNeedStep TyLit (TUOLit (Is g)) (subCtxRefl (zeroCtx g)) NIntAddValues
 
 -- | Step the scrutinee of an ordinary constructor case.
 preserveNeedCaseScrut ::
