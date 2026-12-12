@@ -373,7 +373,6 @@ testNeedSpineDeref =
                                             (ELet TMultOne needSpineArrow oneBetaBody (replaceNeedHead needSpineBody (shiftE Zero oneBetaBody)))
                                             targetTyping
                                         )
-                    _ -> False
 
 -- | Reusing the demanded closure in the third operand violates One usage.
 testNeedSpineDerefOveruse :: Bool

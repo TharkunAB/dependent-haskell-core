@@ -18,7 +18,7 @@ module DHCore.Dep.Linear.TypedNeed (
     spentOneLetNotSpineDemanded,
 ) where
 
-import DHCore.Dep.Context (Insert (InsZ), lookupEntryUnique)
+import DHCore.Dep.Context (Insert (InsZ))
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
@@ -108,11 +108,6 @@ scaleOneBudget len = case sameLenR len of
     Is d -> case scaleUCtxMultEq MOne d of
         Refl -> scaleUOneCtx d
 
--- | The live identity body has zero free usage of its own.
-identityLetBudget :: SameLen g d -> addCtx (zeroCtx g) (scaleCtx MOne d) :~: d
-identityLetBudget len = case scaleOneBudget len of
-    Refl -> addCtxZeroL len
-
 {- | Dereference the identity body of an open One let in the ordinary
 lambda fragment. The live usage and the spent usage have the same budget.
 -}
@@ -126,20 +121,9 @@ preserveNeedHeadDeref ::
         (TypedUsageOk sig g (ELet TMultOne dom value (EVar Zero)) a delta)
         (SpentOneLet sig g dom value (shiftE Zero value) a delta)
         (NeedStep (eraseTerm (ELet TMultOne dom value (EVar Zero))) (eraseTerm (ELet TMultOne dom value (shiftE Zero value))))
-preserveNeedHeadDeref sig g dom value (TyLet kmp kdom typed (TyVar EHere) fresh sourceIndex) fragment ready =
-    let used :: TypedUsageOk sig g value dom delta
-        used = lambdaTypedUsage g value fragment
-     in case identityLetBudget (typedUsageLen used) of
-            Refl -> case eraseShift Zero value of
-                Refl ->
-                    let live = TUOLet (Is MOne) MOOne used (TUOVar (Is (ETerm dom : g)) (Is Zero) EHere) (SUMult SMRefl) (letIndexToTermVarOk MOOne sourceIndex)
-                        body = tyWk sig Zero g value InsZ typed
-                        index = LetIndexFresh (freshToTypeUnusedE (freshShiftedE Zero value))
-                        target = TyLet kmp kdom typed body fresh index
-                        usage = weakenLambda Zero g (ETerm dom : g) value InsZ fragment
-                     in (live, SpentOneLet ready target usage, NDeref (Is NCHole) ready NCRHole)
-preserveNeedHeadDeref _ _ _ _ (TyLet _ _ _ (TyVarR at) _ _) _ _ = case at of {}
-preserveNeedHeadDeref _ _ _ _ (TyLet _ _ _ (TyVarTR at) _ _) _ _ = case at of {}
+preserveNeedHeadDeref sig g dom value typed usage evaluated =
+    case addCtxZeroL (typedUsageLen (lambdaTypedUsage g value usage)) of
+        Refl -> preserveNeedSpineDeref sig g dom value (EVar Zero) NCHole NeedSpineHole NCRHole typed usage (LUVar EHere) evaluated
 
 {- | The body of a spent let cannot demand its binder at the head hole.
 An occurrence at index zero requires One in that slot.
@@ -154,16 +138,6 @@ spentOneLetNotHeadDemanded body (SpentOneLet _ _ used) same = case used of
         EVar (Succ _) -> case same of {}
     LULam _ _ _ _ -> case same of {}
     LUApp _ _ _ _ -> case same of {}
-
--- | A linear head call leaves no uses of the same slot in its operand.
-appOperandUnused ::
-    LambdaMultiplicity True mp p ->
-    BotFree u ->
-    uAdd (UMult MOne) (uScale p u) :~: UMult MOne ->
-    u :~: UZero
-appOperandUnused _ BFZero _ = Refl
-appOperandUnused LambdaOne (BFMult _) same = case same of {}
-appOperandUnused LambdaMany (BFMult _) same = case same of {}
 
 {- | Dereference the function of one ordinary application in a One let.
 The original application consumes the slot once. The result keeps the operand
@@ -183,43 +157,20 @@ preserveNeedAppHeadDeref ::
             (eraseTerm (ELet TMultOne arrow value (EApp (EVar Zero) operand)))
             (eraseTerm (ELet TMultOne arrow value (EApp (shiftE Zero value) operand)))
         )
-preserveNeedAppHeadDeref
-    sig
-    g
-    arrow
-    value
-    operand
-    (TyLet kmp kdom typed (TyApp (TyVar EHere) typedOperand) fresh (sourceIndex@(LetIndexFresh (TUApp _ operandIndex))))
-    valueUses
-    bodyUses@(LUApp p grade (LUVar EHere) operandUses)
-    ready =
-        let usedValue :: TypedUsageOk sig g value arrow dv
-            usedValue = lambdaTypedUsage g value valueUses
-            usedBody :: TypedUsageOk sig (ETerm arrow : g) (EApp (EVar Zero) operand) r (UMult MOne : db)
-            usedBody = lambdaTypedUsage (ETerm arrow : g) (EApp (EVar Zero) operand) bodyUses
-            usedOperand = lambdaTypedUsage (ETerm arrow : g) operand operandUses
-            lenV = typedUsageLen usedValue
-         in case (typedUsageLen usedOperand, typedUsageBF usedOperand) of
-                (SameLenCons _ _ lenA, BFCCons _ headA _) -> case appOperandUnused grade headA Refl of
-                    Refl -> case uScaleZeroEq p of
-                        Refl ->
-                            let scaledA = scaleCtxLen p lenA
-                             in case (scaleOneBudget lenV, addCtxZeroL scaledA) of
-                                    (Refl, Refl) -> case addCtxComm (sameLenTrans (sameLenSym scaledA) lenV) of
-                                        Refl -> case eraseShift Zero value of
-                                            Refl ->
-                                                let live = TUOLet (Is MOne) MOOne usedValue usedBody (SUMult SMRefl) (letIndexToTermVarOk MOOne sourceIndex)
-                                                    function = tyWk sig Zero g value InsZ typed
-                                                    index = LetIndexFresh (TUApp (freshToTypeUnusedE (freshShiftedE Zero value)) operandIndex)
-                                                    target = TyLet kmp kdom typed (TyApp function typedOperand) fresh index
-                                                    usage = LUApp p grade (weakenLambda Zero g (ETerm arrow : g) value InsZ valueUses) operandUses
-                                                 in (live, SpentOneLet ready target usage, NDeref (Is (NCApp NCHole (eraseTerm operand))) ready (NCRApp NCRHole))
-preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyApp (TyVarR at) _) _ _) _ _ _ = case at of {}
-preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyApp (TyVarTR at) _) _ _) _ _ _ = case at of {}
-preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVarR at) _) _ _) _ _ _ = case at of {}
-preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVarTR at) _) _ _) _ _ _ = case at of {}
-preserveNeedAppHeadDeref _ _ _ _ _ (TyLet _ _ _ (TyAppR (TyVar at) _) _ _) _ (LUApp _ _ (LUVar other) _) _ =
-    case lookupEntryUnique at other of {}
+preserveNeedAppHeadDeref sig g arrow value operand typed valueUses bodyUses evaluated =
+    preserveNeedSpineDeref
+        sig
+        g
+        arrow
+        value
+        (EApp (EVar Zero) operand)
+        (NCApp NCHole (eraseTerm operand))
+        (NeedSpineApp NeedSpineHole)
+        (NCRApp NCRHole)
+        typed
+        valueUses
+        bodyUses
+        evaluated
 
 -- | A spent body cannot demand its binder through one application frame.
 spentOneLetNotAppHeadDemanded ::
@@ -244,6 +195,11 @@ data NeedAppSpine body q where
 replaceNeedHead :: Expr -> Expr -> Expr
 replaceNeedHead (EApp f a) value = EApp (replaceNeedHead f value) a
 replaceNeedHead _ value = value
+
+-- | Ordinary application frames leave the focus at depth zero.
+needSpineDepth :: NeedAppSpine body q -> ctxDepth q :~: Zero
+needSpineDepth NeedSpineHole = Refl
+needSpineDepth (NeedSpineApp inner) = needSpineDepth inner
 
 -- | A spine has no binders and its two plugs erase at the same context.
 needSpineErases ::
@@ -378,7 +334,7 @@ spentOneLetNotSpineDemanded ::
     NeedAppSpine source q ->
     NeedCtxReady q ->
     SpentOneLet sig g arrow value body a delta ->
-    eraseTerm body :~: fillNeedCtx q (RVar Zero) ->
+    eraseTerm body :~: fillNeedCtx q (RVar (ctxDepth q)) ->
     Void
 spentOneLetNotSpineDemanded g arrow body spine _ (SpentOneLet _ _ used) same =
-    needSpineUsesHead g arrow body spine used same Refl
+    case needSpineDepth spine of Refl -> needSpineUsesHead g arrow body spine used same Refl
