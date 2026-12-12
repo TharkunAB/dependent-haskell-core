@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LiveNeedStep (..), NeedAppSpine (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -378,6 +378,115 @@ testOpenNeedAnswer =
                                                     && captured == UMult MOne
                                                     && argument == UMult MOne
                                                     && isNothing (checkTypedUsage [] [ETerm twoOneArrows, ETerm TMatchability] (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))) typedTarget)
+            _ -> False
+
+-- | The RHS captures a free function and allocates its free argument x.
+needForceRhs :: Expr
+needForceRhs = EApp needAnswerValue (EVar (Succ Zero))
+
+-- | The demand selects f, leaving the last free argument z in slot three.
+needForceBody :: Expr
+needForceBody = EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero))))
+
+type NeedForceEnv = [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+
+-- | The same force preserves a live One or Many let and leaves z at One.
+testOpenNeedForce :: Bool
+testOpenNeedForce =
+    force TMultOne MOne KMultOne MOOne (SUMult SMRefl)
+        && force TMultMany MMany KMultMany MOMany (SUMult SMMany)
+  where
+    rhsTyping :: HasType [] NeedForceEnv needForceRhs oneBetaArrow
+    rhsTyping =
+        TyApp
+            ( TyLam
+                KMultOne
+                KMatchability
+                ( TyLam
+                    KMultOne
+                    KMatchability
+                    (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                    (FreshTyFlag Zero TMatchability Refl)
+                )
+                (FreshTyFlag Zero oneBetaArrow Refl)
+            )
+            (TyVar (EThere EHere))
+
+    rhsUsage :: TypedUsageOk [] NeedForceEnv needForceRhs oneBetaArrow [UMult MOne, UMult MOne, UZero]
+    rhsUsage =
+        lambdaTypedUsage
+            [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needForceRhs
+            ( LUApp
+                MOne
+                LambdaOne
+                ( LULam
+                    MOne
+                    LambdaOne
+                    ( LULam
+                        MOne
+                        LambdaOne
+                        (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere))
+                        (SUMult SMRefl)
+                    )
+                    (SUMult SMRefl)
+                )
+                (LUVar (EThere EHere))
+            )
+
+    force ::
+        foreach (mp :: Ty) (p :: Mult) ->
+        HasKind [] NeedForceEnv mp (KTy TMultiplicity) ->
+        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
+        SubUsage (UMult MOne) (UMult p) ->
+        Bool
+    force mp p kmp grade headUse =
+        case (letIndexDec mp needForceBody, letIndexDec TMultOne needAnswerLambda) of
+            (Just letIndex, Just rhsIndex) ->
+                let bodyUse :: TypedUsageOk [] (ETerm oneBetaArrow : NeedForceEnv) needForceBody TMatchability [UMult MOne, UZero, UZero, UMult MOne]
+                    bodyUse =
+                        lambdaTypedUsage
+                            (ETerm oneBetaArrow : [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability])
+                            needForceBody
+                            (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere EHere)))))
+                    rhsStep ::
+                        TypedUsageOk [] NeedForceEnv needForceRhs oneBetaArrow d ->
+                        LiveNeedStep [] NeedForceEnv needForceRhs (ELet TMultOne TMatchability (EVar (Succ Zero)) needAnswerLambda) oneBetaArrow d
+                    rhsStep sourceUse =
+                        case preserveNeedBeta rhsTyping sourceUse rhsIndex of
+                            (targetTyping, targetUse, step) -> case sameLenR (typedUsageLen targetUse) of
+                                Is ds -> LiveNeedStep targetTyping targetUse (subCtxRefl ds) step
+                 in case preserveNeedSpineForce
+                        []
+                        [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                        mp
+                        oneBetaArrow
+                        needForceRhs
+                        (ELet TMultOne TMatchability (EVar (Succ Zero)) needAnswerLambda)
+                        needForceBody
+                        (NCApp NCHole (RVar (Succ (Succ (Succ Zero)))))
+                        (NeedSpineApp NeedSpineHole)
+                        (NCRApp NCRHole)
+                        ( TyLet
+                            kmp
+                            (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                            rhsTyping
+                            (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
+                            (FreshTyFlag Zero TMatchability Refl)
+                            letIndex
+                        )
+                        (TUOLet (Is p) grade rhsUsage bodyUse headUse (letIndexToTermVarOk grade letIndex))
+                        rhsStep of
+                        LiveNeedStep _ _ (SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step ->
+                            case needStepTarget (RLet (eraseTerm needForceRhs) (eraseTerm needForceBody)) step of
+                                Is target ->
+                                    k == UMult p
+                                        && originalK == UMult p
+                                        && x == UMult p
+                                        && originalX == UMult p
+                                        && z == UMult MOne
+                                        && originalZ == UMult MOne
+                                        && target == RLet (RLet (RVar (Succ Zero)) (eraseTerm needAnswerLambda)) (RApp (RVar Zero) (RVar (Succ (Succ (Succ Zero)))))
             _ -> False
 
 -- | A second reference in the operand violates the live One let's usage.
@@ -911,6 +1020,7 @@ linearTests =
     , ("linear preservation: One function head dereference refuses reuse in the operand", testNeedAppDerefOveruse)
     , ("linear preservation: One dereference keeps three graded operands in order", testNeedSpineDeref)
     , ("linear preservation: Many dereference leaves a live operand use under the original free budget", testManyNeedSpineDeref)
+    , ("linear preservation: live One and Many force the same typed RHS without moving the demand", testOpenNeedForce)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

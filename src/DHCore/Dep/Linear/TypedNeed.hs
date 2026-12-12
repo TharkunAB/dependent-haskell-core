@@ -1,11 +1,13 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Typed usage preservation for call-by-need allocation and head dereference.
 module DHCore.Dep.Linear.TypedNeed (
+    LiveNeedStep (..),
     NeedAppSpine (..),
     preserveManyNeedSpineDeref,
     SpentOneBody (..),
@@ -14,6 +16,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedBeta,
     preserveNeedHeadDeref,
     preserveNeedSpineDeref,
+    preserveNeedSpineForce,
     preserveSpentNeedBodyBeta,
     replaceNeedHead (..),
     spentOneLetNotAppHeadDemanded,
@@ -22,7 +25,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsZ))
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NLetBody), ctxDepth (..), fillNeedCtx (..))
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftedE, freshToTypeUnusedE)
@@ -60,6 +63,7 @@ import DHCore.Dep.Linear.Usage (
     subCtxAdd,
     subCtxAddManyAbsorb,
     subCtxRefl,
+    subCtxScaleBF,
     zeroCtx (..),
  )
 import DHCore.Dep.Sig (Is (Is), Sig)
@@ -282,6 +286,53 @@ zeroAppHead :: BotFree f -> BotFree a -> uAdd f a :~: UZero -> f :~: UZero
 zeroAppHead BFZero _ _ = Refl
 zeroAppHead (BFMult _) BFZero same = case same of {}
 zeroAppHead (BFMult _) (BFMult _) same = case same of {}
+
+-- | A runtime step with a live typed target within the source usage budget.
+type LiveNeedStep :: Sig -> List Entry -> Expr -> Expr -> Ty -> UsageCtx -> Type
+data LiveNeedStep sig g e e' a bound where
+    LiveNeedStep ::
+        HasType sig g e' a ->
+        TypedUsageOk sig g e' a delta ->
+        SubCtx delta bound ->
+        NeedStep (eraseTerm e) (eraseTerm e') ->
+        LiveNeedStep sig g e e' a bound
+
+{- | Force the actual RHS of a live let at a ready ordinary demand spine.
+The supplied RHS step checks its target against the budget of the existing
+RHS usage derivation. The body and its demand remain unchanged.
+-}
+preserveNeedSpineForce ::
+    forall a delta.
+    foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (rhs :: Expr) (rhs' :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    NeedAppSpine body q ->
+    NeedCtxReady q ->
+    HasType sig g (ELet mp dom rhs body) a ->
+    TypedUsageOk sig g (ELet mp dom rhs body) a delta ->
+    (forall d. TypedUsageOk sig g rhs dom d -> LiveNeedStep sig g rhs rhs' dom d) ->
+    LiveNeedStep sig g (ELet mp dom rhs body) (ELet mp dom rhs' body) a delta
+preserveNeedSpineForce
+    _
+    _
+    _
+    _
+    _
+    _
+    body
+    q
+    spine
+    ready
+    (TyLet kmp kdom _ typedBody fresh index)
+    (TUOLet (Is p) grade rhsUse bodyUse binderUse checkedIndex)
+    rhsStep =
+        case (needSpineErases body (EVar Zero) spine, typedUsageLen bodyUse, rhsStep rhsUse) of
+            ((Refl, Refl, _), SameLenCons _ _ lenB, LiveNeedStep targetTyping targetUse sub step) ->
+                case sameLenR lenB of
+                    Is db ->
+                        LiveNeedStep
+                            (TyLet kmp kdom targetTyping typedBody fresh index)
+                            (TUOLet (Is p) grade targetUse bodyUse binderUse checkedIndex)
+                            (subCtxAdd (subCtxRefl db) (subCtxScaleBF p p (typedUsageBF targetUse) SMRefl sub))
+                            (NForce (Is q) ready step)
 
 -- | A demanded variable at the head of an ordinary spine has nonzero usage.
 needSpineUsesHead ::
