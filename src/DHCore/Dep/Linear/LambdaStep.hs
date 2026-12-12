@@ -7,12 +7,23 @@
 -- | Open reduction preserves typed usage in the ordinary lambda fragment.
 module DHCore.Dep.Linear.LambdaStep (
     LambdaStepResult (..),
+    LambdaChainResult (..),
+    preserveLambdaChainStep,
+    preserveLambdaChainSteps,
     preserveLambdaStep,
     preserveLambdaSteps,
 ) where
 
 import DHCore.Dep.Context (lookupEntryUnique)
-import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), lambdaTypedUsage, preserveLambdaBeta)
+import DHCore.Dep.Linear.LambdaBeta (
+    LambdaBetaResult (..),
+    LambdaChain (..),
+    LambdaChainCut (..),
+    cutLambdaChain,
+    lambdaChainTyped,
+    lambdaTypedUsage,
+    preserveLambdaBeta,
+ )
 import DHCore.Dep.Linear.Preserve (sameLenR)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..))
 import DHCore.Dep.Linear.TypedUsage (typedUsageLen)
@@ -20,7 +31,7 @@ import DHCore.Dep.Linear.Usage (SubCtx, UsageCtx, scaleCtx, subCtxAdd, subCtxRef
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (Step (..), StepsTo, stepTarget)
-import DHCore.Dep.Syntax (Expr (..), Ty)
+import DHCore.Dep.Syntax (Expr (..), Ty (..))
 import DHCore.Dep.Typing (Entry (..), HasType (..), WfSig)
 import Data.Kind (Type)
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -123,3 +134,59 @@ preserveLambdaSteps sig g e wf typed certificate (StarStep step rest) =
             Is mid -> case preserveLambdaSteps sig g mid wf typed' certificate' rest of
                 LambdaStepResult typed'' certificate'' remaining ->
                     LambdaStepResult typed'' certificate'' (subCtxTrans remaining first)
+
+-- | The usage and ordinary typing derivations agree on a batch's result type.
+lambdaChainTypeMatches ::
+    foreach (g :: List Entry) (e :: Expr) ->
+    LambdaChain g e a d ->
+    HasType sig g e b ->
+    a :~: b
+lambdaChainTypeMatches g e (LambdaEntry entry) typed = lambdaTypeMatches g e entry typed
+lambdaChainTypeMatches g (ELet TMultMany a _ body) (LambdaLet _ db _) (TyLet _ _ _ tb _ _) =
+    case lambdaChainTypeMatches (ETerm a : g) body db tb of Refl -> Refl
+
+-- | The typed reduct of a batch, within the original typed usage budget.
+type LambdaChainResult :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
+data LambdaChainResult sig g e a bound where
+    LambdaChainResult ::
+        HasType sig g e a ->
+        LambdaChain g e a d ->
+        SubCtx d bound ->
+        LambdaChainResult sig g e a bound
+
+-- | Preserve the actual let typing and usage derivations across a batch step.
+preserveLambdaChainStep ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    WfSig sig ->
+    HasType sig g e a ->
+    LambdaChain g e a d ->
+    Step sig g e e' ->
+    LambdaChainResult sig g e' a d
+preserveLambdaChainStep sig g e wf typed (LambdaEntry entry) step =
+    case preserveLambdaStep sig g e wf typed entry step of
+        LambdaStepResult typed' entry' below -> LambdaChainResult typed' (LambdaEntry entry') below
+preserveLambdaChainStep sig g (ELet TMultMany a rhs body) wf typed (LambdaLet dr db use) SLet =
+    case typed of
+        TyLet _ _ tr tb fresh _ -> case lambdaTypeMatches g rhs dr tr of
+            Refl -> case lambdaChainTypeMatches (ETerm a : g) body db tb of
+                Refl -> case cutLambdaChain sig g a body rhs fresh tr db use dr of
+                    LambdaChainCut _ reduct below ->
+                        LambdaChainResult (preserveOpen sig g wf (ELet TMultMany a rhs body) typed SLet) reduct below
+
+-- | Preserve the batch budget through the outer lets and the resulting lambda trace.
+preserveLambdaChainSteps ::
+    foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
+    WfSig sig ->
+    HasType sig g e a ->
+    LambdaChain g e a d ->
+    StepsTo sig g e e' ->
+    LambdaChainResult sig g e' a d
+preserveLambdaChainSteps _ g e _ typed certificate StarRefl =
+    case sameLenR (typedUsageLen (lambdaChainTyped g e certificate)) of
+        Is grade -> LambdaChainResult typed certificate (subCtxRefl grade)
+preserveLambdaChainSteps sig g e wf typed certificate (StarStep step rest) =
+    case preserveLambdaChainStep sig g e wf typed certificate step of
+        LambdaChainResult typed' certificate' first -> case stepTarget sig g e step of
+            Is mid -> case preserveLambdaChainSteps sig g mid wf typed' certificate' rest of
+                LambdaChainResult typed'' certificate'' remaining ->
+                    LambdaChainResult typed'' certificate'' (subCtxTrans remaining first)

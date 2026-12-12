@@ -8,11 +8,11 @@
 -}
 module DepLinear (linearTests) where
 
-import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..))
 import DHCore.Dep.Linear
 import DHCore.Dep.Linear.Bridge (
     CheckedClosedLinear (..),
@@ -21,8 +21,8 @@ import DHCore.Dep.Linear.Bridge (
     tyToMult,
     tyToMultMultToTy,
  )
-import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), preserveLambdaBeta)
-import DHCore.Dep.Linear.LambdaStep (LambdaStepResult (..), preserveLambdaStep, preserveLambdaSteps)
+import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, preserveLambdaBeta)
+import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
@@ -222,6 +222,54 @@ testOpenManyCopy =
                 (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (LUVar EHere))
                 (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) -> True
             LambdaStepResult _ _ _ -> False
+
+-- | An unused worker must not spend any usage on its own capture.
+testOpenManyLet :: Bool
+testOpenManyLet =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyLetSource TMatchability
+        sourceTyping = TyLet KMultMany KMatchability (TyVar (EThere EHere)) (TyVar (EThere EHere))
+            (FreshTyFlag Zero TMatchability Refl) LetIndexMany
+        sourceUsage :: LambdaChain [ETerm TMatchability, ETerm TMatchability] manyLetSource TMatchability [UMult MOne, UMult MMany]
+        sourceUsage = LambdaLet (LUVar (EThere EHere)) (LambdaEntry (LUVar (EThere EHere))) (SUZeroMany SMRefl)
+     in case preserveLambdaChainStep [] [ETerm TMatchability, ETerm TMatchability] manyLetSource WfDeclsNil sourceTyping sourceUsage SLet of
+            LambdaChainResult (TyVar EHere) (LambdaEntry (LUVar EHere))
+                (SCCons (UMult MOne) (UMult MOne) _ (SCCons UZero (UMult MMany) (SUZeroMany _) SCNil)) -> True
+            LambdaChainResult _ _ _ -> False
+
+-- | The RHS and the entry use different variables from the outer context.
+manyLetSource :: Expr
+manyLetSource = ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))
+
+-- | The second worker captures the first. Its Many argument is unused.
+manyLetChain :: Expr
+manyLetChain =
+    ELet TMultMany oneBetaArrow (ELam ModeP TMultOne TMatchability (EVar Zero))
+        ( ELet TMultMany
+            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany oneBetaArrow oneBetaArrow)
+            (ELam ModeP TMultMany oneBetaArrow (EVar (Succ Zero)))
+            (EApp (EVar Zero) (EVar (Succ Zero)))
+        )
+
+-- | Verify both opaque lets, then the ordinary Many beta step in the entry.
+testManyLetChain :: Bool
+testManyLetChain = case checkClosed [] manyLetChain of
+    Just (Checked wf _ typed) -> case checkTypedUsageClosed [] manyLetChain typed of
+        Just usage -> case checkLambdaChain usage of
+            Just batch -> case stepOf [] NoRoles manyLetChain of
+                Just (Stepped first s1) -> case stepOf [] NoRoles first of
+                    Just (Stepped second s2) -> case stepOf [] NoRoles second of
+                        Just (Stepped _ s3) -> case (s1, s2, s3) of
+                            (SLet, SLet, SBeta) ->
+                                case preserveLambdaChainSteps [] [] manyLetChain wf typed batch (StarStep s1 (StarStep s2 (StarStep s3 StarRefl))) of
+                                    LambdaChainResult (TyLam _ _ (TyVar EHere) _) (LambdaEntry (LULam MOne LambdaOne (LUVar EHere) _)) SCNil -> True
+                                    LambdaChainResult _ _ _ -> False
+                            _ -> False
+                        Nothing -> False
+                    Nothing -> False
+                Nothing -> False
+            Nothing -> False
+        Nothing -> False
+    Nothing -> False
 
 -- | Force call-by-need single-use theorem: @NBeta@ then @NDeref@ lands in 'NULetSpent'.
 testCallByNeedSingleUse :: Bool
@@ -480,6 +528,8 @@ linearTests =
     , ("linear preservation: open One trace preserves both captures", testOpenOneTrace)
     , ("linear preservation: Many beta discards only its designated capture", testOpenManyDrop)
     , ("linear preservation: One beta under Many and Many beta copying an open argument", testOpenManyCopy)
+    , ("linear preservation: Many let discards only its designated capture", testOpenManyLet)
+    , ("linear preservation: two opaque Many lets and the resulting beta trace", testManyLetChain)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
