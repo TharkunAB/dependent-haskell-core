@@ -267,7 +267,7 @@ run_pool() {
   spawn_job run_check_module 34 "Data.Category.Limits.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs"
   spawn_job run_check_module 35 "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
   # dependent-libraries@606589f (f5f56c9) dropped sndSpec from Topos (5 -> 4).
-  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 4 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs"
+  spawn_job run_check_module 36 "Data.Category.Topos.Dependent" 0 4 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs" '$fGenCatUnitUnitCat_$ccompSpec'
   spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
   spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs"
   spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs"
