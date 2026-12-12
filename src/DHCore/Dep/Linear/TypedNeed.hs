@@ -8,6 +8,9 @@
 -- | Typed usage preservation for call-by-need allocation and head dereference.
 module DHCore.Dep.Linear.TypedNeed (
     LetBodySpine (..),
+    stepNeedLetBody,
+    stepNeedOneDeref,
+    stepNeedBeta,
     LiveNeedStep (..),
     NeedAppSpine (..),
     NeedBodyUse (..),
@@ -769,6 +772,74 @@ preserveNeedSpentLetBody kdom typedRhs value fresh index (NeedBodyStep typedBody
              in NeedBodyStep target (NeedBodySpent (SpentOneBody value target bodyUse)) tailBound (NLetBody step)
         SUBot -> case needBodyUseBF bodyUse of
             BFCCons _ impossible _ -> case impossible of {}
+
+{- | Open a checked let, run a child step at its actual body type and usage,
+and rebuild the original live or spent frame around that step.
+-}
+stepNeedLetBody ::
+    forall sig mp rhs body' a d.
+    foreach (g :: List Entry) (dom :: Ty) (body :: Expr) ->
+    HasType sig g (ELet mp dom rhs body) a ->
+    NeedBodyUse sig g (ELet mp dom rhs body) a d ->
+    LetIndexOk mp body' ->
+    (forall r db. HasType sig (ETerm dom : g) body r -> NeedBodyUse sig (ETerm dom : g) body r db -> Maybe (NeedBodyStep sig (ETerm dom : g) body body' r db)) ->
+    Maybe (NeedBodyStep sig g (ELet mp dom rhs body) (ELet mp dom rhs body') a d)
+stepNeedLetBody g dom body (TyLet kmp kdom typedRhs typedBody fresh _) used index child = case used of
+    NeedBodyLive (TUOLet (Is p) grade rhsUse bodyUse bound _) ->
+        case matchNeedBodyType (ETerm dom : g) body (NeedBodyLive bodyUse) typedBody of
+            Just Refl -> case child typedBody (NeedBodyLive bodyUse) of
+                Just step -> Just (preserveNeedLetBody p kmp kdom typedRhs fresh grade rhsUse bound index step)
+                Nothing -> Nothing
+            Nothing -> Nothing
+    NeedBodyLet (Is p) grade rhsUse bodyUse bound _ ->
+        case matchNeedBodyType (ETerm dom : g) body bodyUse typedBody of
+            Just Refl -> case child typedBody bodyUse of
+                Just step -> Just (preserveNeedLetBody p kmp kdom typedRhs fresh grade rhsUse bound index step)
+                Nothing -> Nothing
+            Nothing -> Nothing
+    NeedBodySpent (SpentOneBody value _ bodyUse) ->
+        case matchNeedBodyType (ETerm dom : g) body bodyUse typedBody of
+            Just Refl -> case child typedBody bodyUse of
+                Just step -> Just (preserveNeedSpentLetBody kdom typedRhs value fresh index step)
+                Nothing -> Nothing
+            Nothing -> Nothing
+
+-- | Allocate an ordinary beta argument from the current typed body state.
+stepNeedBeta ::
+    HasType sig g (EApp (ELam mode mp dom b) arg) a ->
+    NeedBodyUse sig g (EApp (ELam mode mp dom b) arg) a d ->
+    LetIndexOk mp b ->
+    NeedBodyStep sig g (EApp (ELam mode mp dom b) arg) (ELet mp dom arg b) a d
+stepNeedBeta typing (NeedBodyLive used) index = case preserveNeedBeta typing used index of
+    (typing', usage', edge) -> case sameLenR (typedUsageLen usage') of
+        Is usage -> NeedBodyStep typing' (NeedBodyLive usage') (subCtxRefl usage) edge
+
+-- | Dereference a live One cell from the actual checked source state.
+stepNeedOneDeref ::
+    forall a d.
+    foreach (sig :: Sig) (g :: List Entry) (dom :: Ty) (value :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    NeedAppSpine body q ->
+    NeedCtxReady q ->
+    RValue (eraseTerm value) ->
+    HasType sig g (ELet TMultOne dom value body) a ->
+    NeedBodyUse sig g (ELet TMultOne dom value body) a d ->
+    Maybe (NeedBodyStep sig g (ELet TMultOne dom value body) (ELet TMultOne dom value (replaceNeedHead body (shiftE Zero value))) a d)
+stepNeedOneDeref sig g dom value body q spine ready evaluated typing (NeedBodyLive (TUOLet _ MOOne valueUse bodyUse _ _)) =
+    case (checkLambdaUsage True valueUse, checkLambdaUsage True bodyUse, typedUsageLen bodyUse, scaleOneBudget (typedUsageLen valueUse)) of
+        (Just ordinaryValue, Just ordinaryBody, SameLenCons _ (UMult MOne) _, Refl) ->
+            case preserveNeedSpineDeref sig g dom value body q spine ready typing ordinaryValue ordinaryBody evaluated of
+                (original, SpentOneLet saved target used, edge) ->
+                    case sameLenR (typedUsageLen original) of
+                        Is usage ->
+                            Just
+                                ( NeedBodyStep
+                                    target
+                                    (NeedBodySpent (SpentOneBody saved target (NeedBodyLive (lambdaTypedUsage (ETerm dom : g) (replaceNeedHead body (shiftE Zero value)) used))))
+                                    (subCtxRefl usage)
+                                    edge
+                                )
+        _ -> Nothing
+stepNeedOneDeref _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 {- | Force the actual RHS of a live let at a ready ordinary demand spine.
 The supplied RHS step checks its target against the budget of the existing
