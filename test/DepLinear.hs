@@ -22,12 +22,13 @@ import DHCore.Dep.Linear.Bridge (
     tyToMultMultToTy,
  )
 import DHCore.Dep.Linear.OneBeta (OneBetaResult (..), preserveOneBeta)
+import DHCore.Dep.Linear.OneStep (OneStepResult (..), preserveOneSteps)
 import DHCore.Dep.Linear.Tier (OneLambda (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
-import DHCore.Dep.Step (Step (..))
+import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), unmatchableTy)
-import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -95,9 +96,49 @@ testOpenOneBeta =
      in case preserveOneBeta [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody oneBetaBody
             (FreshTyFlag Zero oneBetaArrow Refl) typedArg bodyUsage (SUMult SMRefl) argUsage of
             OneBetaResult
+                _
                 (TUOLam _ MOOne (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
                 (SCCons (UMult MOne) (UMult MOne) _ SCNil) -> True
-            OneBetaResult _ _ -> False
+            OneBetaResult _ _ _ -> False
+
+-- | A beta redex in function position, applied to another free variable.
+oneTraceSource :: Expr
+oneTraceSource =
+    EApp
+        (EApp (ELam ModeP TMultOne oneBetaArrow oneBetaBody) (EVar (Succ Zero)))
+        (EVar Zero)
+
+-- | Use an actual left application step and beta step in an open context.
+testOpenOneTrace :: Bool
+testOpenOneTrace =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource TMatchability
+        sourceTyping =
+            TyApp
+                ( TyApp
+                    ( TyLam KMultOne
+                        (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability)
+                        ( TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                            (FreshTyFlag Zero TMatchability Refl)
+                        )
+                        (FreshTyFlag Zero oneBetaArrow Refl)
+                    )
+                    (TyVar (EThere EHere))
+                )
+                (TyVar EHere)
+        sourceUsage :: OneLambda [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource TMatchability [UMult MOne, UMult MOne]
+        sourceUsage =
+            OLApp
+                ( OLApp
+                    (OLLam (OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)) (SUMult SMRefl))
+                    (OLVar (EThere EHere))
+                )
+                (OLVar EHere)
+     in case preserveOneSteps [] [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource
+            WfDeclsNil sourceTyping sourceUsage (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
+            OneStepResult (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                (OLApp (OLVar (EThere EHere)) (OLVar EHere))
+                (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) -> True
+            OneStepResult _ _ _ -> False
 
 -- | Force call-by-need single-use theorem: @NBeta@ then @NDeref@ lands in 'NULetSpent'.
 testCallByNeedSingleUse :: Bool
@@ -353,6 +394,7 @@ linearTests =
     , ("linear Phase 2b: TypedUsageOk polymorphic LPair, ESubMult, and rejecting dup/drop", testTypedUsage)
     , ("linear preservation: CBN usageStep on linear beta", testCbnUsageStep)
     , ("linear preservation: typed One beta preserves a capture under two binders", testOpenOneBeta)
+    , ("linear preservation: open One trace preserves both captures", testOpenOneTrace)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)

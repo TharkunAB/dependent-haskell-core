@@ -7,6 +7,7 @@
 -- | Graded preservation of the ordinary One beta rule.
 module DHCore.Dep.Linear.OneBeta (
     OneBetaResult (..),
+    oneTyped,
     preserveOneBeta,
 ) where
 
@@ -208,6 +209,7 @@ substituteOne sig c g g' k0 arg (EApp f a) sub dv (OLApp df da) =
 type OneBetaResult :: Sig -> List Entry -> Expr -> Ty -> UsageCtx -> Type
 data OneBetaResult sig g e a bound where
     OneBetaResult ::
+        OneLambda g e a d ->
         TypedUsageOk sig g e a d ->
         SubCtx d bound ->
         OneBetaResult sig g e a bound
@@ -235,5 +237,6 @@ preserveOneBeta sig g dom body arg fresh typed db use da =
                                 Refl ->
                                     let scale = subCtxScaleUBF u (UMult MOne) bf (typedUsageBF argTyped) use (subCtxRefl ua)
                                      in OneBetaResult
+                                            reduct
                                             (oneTyped g (substE Zero (termRepl arg) body) reduct)
                                             (subCtxTrans below (subCtxAdd (subCtxRefl ub) scale))
