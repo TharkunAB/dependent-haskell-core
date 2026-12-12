@@ -1244,6 +1244,14 @@ outside the supported subset. See the [coverage counts](README.md).
     record unchanged, so count the swap separately. The abstract laws
     and `propHeytingAlgebra` remain outside this check.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
+  * For a retained sum `some (w :: Bool) | Payload w`, check the
+    installed `GHC.Sigma.Pair` and the single equation of its scoped
+    family. The family must have no captures. Both lazy fields stay
+    in the constructor. The first field has multiplicity `Many`.
+    The second has multiplicity `One` and depends on the first.
+    The importer checks both declarations again when linking. Two
+    different family owners cannot share a specialization. A result
+    indexed by the external `first` projection still needs its body.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.

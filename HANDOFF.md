@@ -17,6 +17,11 @@ and two beta steps to change one index while keeping the fields fixed.
 The field types must be closed. Leave the fixed-parameter `CoPro`
 rule in place.
 
+The retained sum case checks a shared `Bool` witness type and a
+payload indexed by that witness. Reading the witness can leave the
+payload unevaluated. Keep both fields in the kernel telescope.
+The next cases are a dependent result and a captured parameter.
+
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the
 concrete preorder example. The terminal category's composition proof
