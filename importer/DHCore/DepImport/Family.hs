@@ -12,8 +12,8 @@ module DHCore.DepImport.Family (
     lookupFamily,
     specializedBranches,
     closedCoveringBranch,
-    closedConstraintApplication,
-    closedConstraintUse,
+    constraintNormalizationApplication,
+    constraintNormalizationUse,
     decodeFamily,
     checkArgumentKinds,
     monomorphicDatatype,
@@ -251,18 +251,22 @@ checkOpenApartness branches =
         (and [or (zipWith rigidMismatch (coAxBranchLHS x) (coAxBranchLHS y)) | x : rest <- tails (map snd branches), y <- rest])
         (Left "open family equations have no rigid mismatch")
 
--- | Check the native domain of the closed constraint normalization.
-closedConstraintApplication :: TyCon -> [Type] -> Bool
-closedConstraintApplication tc args
+-- | Check the native domain of the constraint normalization.
+constraintNormalizationApplication :: TyCon -> [Type] -> Bool
+constraintNormalizationApplication tc args
     | Just OpenTypeFamilyTyCon <- famTyConFlav_maybe tc
     , tyConArity tc == 3
     , [classifier, headTy, obj] <- args
     , tcIsLiftedTypeKind classifier
     , Just (carrier, []) <- splitTyConApp_maybe (coreFullView headTy)
     , isAlgTyCon carrier && not (isNewTyCon carrier || isCoinductiveTyCon carrier)
-    , closedFirstOrderDatatype obj =
+    , closedFirstOrderDatatype obj || liftedTypeVariable obj =
         isConstraintKind (typeKind (mkTyConApp tc args))
     | otherwise = False
+  where
+    liftedTypeVariable obj = case getTyVar_maybe (coreFullView obj) of
+        Just v -> tcIsLiftedTypeKind (tyVarKind v)
+        Nothing -> False
 
 -- | Require a saturated lifted datatype with first-order arguments.
 closedFirstOrderDatatype :: Type -> Bool
@@ -274,20 +278,20 @@ closedFirstOrderDatatype t
         all closedFirstOrderDatatype fields
     | otherwise = False
 
-{- | Select one live nominal equation at a closed constraint application.
+{- | Select one live nominal equation at an eligible constraint application.
 The candidate fixes the native classifier and carrier. Its one parameter
 is absent from the dictionary result. Check all competing branches.
 -}
-closedConstraintUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
-closedConstraintUse env tc args = do
+constraintNormalizationUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
+constraintNormalizationUse env tc args = do
     decl <- lookupFamily env tc
     let live = familyTyCon decl
     unless
         ( familyFlavour decl == OpenFamily
             && eqType (tyConKind live) (tyConKind tc)
-            && closedConstraintApplication live args
+            && constraintNormalizationApplication live args
         )
-        (Left "outside closed constraint normalization")
+        (Left "outside constraint normalization")
     checkArgumentKinds (tyConTyVars live) args
     let branches = familyBranches decl
     checkOpenApartness branches

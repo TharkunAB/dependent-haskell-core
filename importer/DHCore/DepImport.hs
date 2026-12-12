@@ -4440,26 +4440,28 @@ kindMaskedDeclKey tc mask = do
     curMod <- M (\s -> Right (stModuleName s, s))
     pure (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey)
 
-{- Note [Closed constraint normalization]
+{- Note [Constraint family normalization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Keep the ordinary family table when it translates. If a linked artifact
 already supplies the table, check it against the live declaration and
-propagate any mismatch. When a fresh table fails to translate, a closed
+propagate any mismatch. When a fresh table fails to translate, a
 constraint application can still use one equation from the live registry.
 
-The accepted equation fixes the classifier and carrier. Its result has
-no free variables or nested family applications in the constraint's
-type arguments. Check argument kinds and apartness before translating
-the result. The importer records the exact native axiom and endpoints.
+The accepted equation fixes the classifier and carrier. The object is a
+closed first-order type or a variable bound at Type in the current
+translation environment. The result has no free variables or nested
+family applications in its type arguments. Check kinds and apartness
+before translating the result. The importer records the exact native axiom
+ and endpoints.
 The kernel checks the translated type and its reflexive coercion.
 -}
 
-{- | Import the table or select a closed equation from the live registry.
-See Note [Closed constraint normalization].
+{- | Import the table or select an equation from the live registry.
+See Note [Constraint family normalization].
 -}
-trFamilyApplication :: TyCon -> [R.Type] -> [Maybe R.Type] -> M (Either Fam.FamilyUse (Int, [DeclSlot]))
-trFamilyApplication tc args mask
-    | not (Fam.closedConstraintApplication tc args) = Right <$> tyConInfoMasked tc mask
+trFamilyApplication :: [Bnd] -> TyCon -> [R.Type] -> [Maybe R.Type] -> M (Either Fam.FamilyUse (Int, [DeclSlot]))
+trFamilyApplication env tc args mask
+    | not (Fam.constraintNormalizationApplication tc args) = Right <$> tyConInfoMasked tc mask
     | otherwise = do
         key <- kindMaskedDeclKey tc mask
         seeded <- M (\st -> Right (Map.member key (stIndex st), st))
@@ -4471,13 +4473,25 @@ trFamilyApplication tc args mask
                     Right decl -> pure (Right decl)
                     Left err -> do
                         families <- M (\st -> Right (stFamily st, st))
-                        case Fam.closedConstraintUse families tc args of
-                            Right use -> recordFamilyNormalization tc use >> pure (Left use)
+                        case Fam.constraintNormalizationUse families tc args of
+                            Right use -> do
+                                case args of
+                                    [_, _, obj]
+                                        | R.TyVarTy v <- coreFullView obj
+                                        , not (inScopeAtType v) ->
+                                            failM ("constraint object variable is outside its Type scope: " ++ pp v)
+                                    _ -> pure ()
+                                recordFamilyNormalization tc use
+                                pure (Left use)
                             Left _ -> failM err
+  where
+    inScopeAtType v = case bndOf v env of
+        Just (_, BVar binder) -> Var.isTyVar binder && tcIsLiftedTypeKind (tyVarKind binder)
+        _ -> False
 
 -- | Prevent reentry into a selected family while translating its dictionary.
-trClosedConstraintRhs :: [Bnd] -> Fam.FamilyUse -> M Ty
-trClosedConstraintRhs env use =
+trConstraintRhs :: [Bnd] -> Fam.FamilyUse -> M Ty
+trConstraintRhs env use =
     withSeen (tyConName (Fam.familyTyCon (Fam.useDecl use))) $
         trLiftedTy env (Fam.useRhs use)
 
@@ -4872,9 +4886,9 @@ trTy' env t = case t of
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
                     checkFamilyClassifierMask tc args mask
-                    resolved <- trFamilyApplication tc args mask
+                    resolved <- trFamilyApplication env tc args mask
                     case resolved of
-                        Left use -> trClosedConstraintRhs env use
+                        Left use -> trConstraintRhs env use
                         Right (f, declSlots) -> do
                             slotArgs <- mapM (slotArgIn env) declSlots
                             TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
@@ -6953,8 +6967,8 @@ trNormalizedFamilyAxiom env native use = do
         failM "native family axiom does not match the selected normalization equation"
     l <- trTy env (mkTyConApp tc args)
     r <-
-        if Fam.closedConstraintApplication tc args
-            then trClosedConstraintRhs env native
+        if Fam.constraintNormalizationApplication tc args
+            then trConstraintRhs env native
             else trTy env (Fam.useRhs native)
     unless (l == r) $ failM "normalized family axiom has unequal endpoints"
     pure (CoRefl l)
@@ -7067,11 +7081,11 @@ trFamilyCong env tc cos = do
                     mask <- maskOfCos tc cos
                     checkFamilyClassifierMask tc lhs mask
                     checkFamilyClassifierMask tc rhs mask
-                    resolved <- trFamilyApplication tc lhs mask
+                    resolved <- trFamilyApplication env tc lhs mask
                     case resolved of
                         Left use
                             | all isStrictReflNomCo cos && eqTypes lhs rhs ->
-                                CoRefl <$> trClosedConstraintRhs env use
+                                CoRefl <$> trConstraintRhs env use
                             | otherwise -> failM "normalized constraint congruence requires reflexive nominal arguments"
                         Right (f, declSlots) -> do
                             slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
@@ -7143,7 +7157,7 @@ trLiftedFamilyAxiom env use = do
             (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
                 [(j, branch)] -> pure (j, branch)
                 _ -> failM "canonical family branch is absent at this kind specialization"
-            resolved <- trFamilyApplication tc (Fam.useLhs use) mask
+            resolved <- trFamilyApplication env tc (Fam.useLhs use) mask
             case resolved of
                 Left selected -> trNormalizedFamilyAxiom env use selected
                 Right (f, declSlots) -> do
