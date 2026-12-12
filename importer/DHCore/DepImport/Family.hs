@@ -13,6 +13,8 @@ module DHCore.DepImport.Family (
     specializedBranches,
     closedCoveringBranch,
     decodeFamily,
+    checkArgumentKinds,
+    monomorphicDatatype,
     promotedResultFamily,
     promotedFamilyUse,
     LambdaFamily (..),
@@ -239,7 +241,9 @@ promotedResultFamily tc args
         length args == tyConArity tc && not (isLiftedTypeKind (typeKind (mkTyConApp tc args)))
     | otherwise = False
 
--- | An exact lifted inductive datatype with no parameters.
+{- | An exact lifted inductive datatype with no parameters.
+See Note [Closed family kind classifiers] in "DHCore.DepImport".
+-}
 monomorphicDatatype :: Type -> Maybe TyCon
 monomorphicDatatype t
     | Just (tc, []) <- splitTyConApp_maybe (coreFullView t)

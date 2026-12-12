@@ -81,8 +81,8 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (TyCon, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
+import GHC.Core.TyCon (FamTyConFlav (OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
@@ -2566,6 +2566,7 @@ trTyBridge envC envO eqs t
                                 trTyBridge envC envO eqs (Fam.useRhs use)
                             | isTypeFamilyTyCon tc -> do
                                 let mask = maskOf tc args
+                                checkFamilyClassifierMask tc args mask
                                 (f, declSlots) <- tyConInfoMasked tc mask
                                 slotCos <- mapM (slotBridgeCo envC envO) declSlots
                                 CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
@@ -3424,24 +3425,57 @@ isTypeRetGhcKind k
     | R.DepFunTy _ _ k2 <- k = isTypeRetGhcKind k2
     | otherwise = False
 
-{- | Compute which type parameters of @tc@ are instantiated to closed
-@Type@-returning kinds (such as @Type@ or @Type -> Type@, which are 'Kind's
-rather than 'Ty's in the kernel) so that they are substituted away into a
-specialized declaration. Omitted trailing parameters (partial applications)
-are padded with 'Nothing'.
+{- Note [Closed family kind classifiers]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An ordinary open family can receive a closed datatype as a kind argument.
+Specialize that column if a later parameter has exactly that variable as
+its native kind. Ordinary type parameters such as a in F a do not qualify.
+
+Use the existing named kind in the declaration key. A datatype classifier
+such as Nat decodes to KTy (TCon nat). Type decodes to KType. Constraint
+cannot take the Type path. Abstract classifiers and arbitrary type-family
+results give no evidence for the new specialization.
+
+The type, axiom and congruence paths use the same mask. Before accepting a
+new datatype mask, check it and all argument kinds against the registered
+family telescope. Axiom selection uses the authentic branch index.
+The existing branch specialization preserves every equation without a
+rigid mismatch. Masked coercion arguments must still be reflexive.
 -}
+
+-- | Substitute the eligible closed arguments into a specialized declaration.
 maskOf :: TyCon -> [R.Type] -> [Maybe R.Type]
 maskOf tc = go TySubst.emptySubst (tyConTyVars tc)
   where
     go _ [] _ = []
     go s (_ : vs) [] = Nothing : go s vs []
     go s (v : vs) (a : as)
-        | isLiftedTypeKind (TySubst.substTy s (tyVarKind v))
-            && isTypeRetGhcKind a
-            && isEmptyVarSet (tyCoVarsOfType a) =
+        | kindColumn v vs, isConstraintLikeKind a = Nothing : go s vs as
+        | canMask (TySubst.substTy s (tyVarKind v)) v vs a
+        , isEmptyVarSet (tyCoVarsOfType a) =
             Just a : go (TySubst.extendTvSubst s v a) vs as
-        | otherwise =
-            Nothing : go s vs as
+        | otherwise = Nothing : go s vs as
+    canMask k v vs a =
+        (isLiftedTypeKind k && isTypeRetGhcKind a)
+            || (kindColumn v vs && tcIsLiftedTypeKind k && isJust (Fam.monomorphicDatatype a))
+    kindColumn v vs = case famTyConFlav_maybe tc of
+        Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
+        _ -> False
+
+-- | Validate an eligible datatype classifier against the canonical family telescope.
+checkFamilyClassifierMask :: TyCon -> [R.Type] -> [Maybe R.Type] -> M ()
+checkFamilyClassifierMask tc args mask =
+    when (any (isJust . Fam.monomorphicDatatype) (catMaybes mask)) $ do
+        families <- M (\st -> Right (stFamily st, st))
+        decl <- either failM pure (Fam.lookupFamily families tc)
+        let registered = Fam.familyTyCon decl
+        unless
+            ( Fam.familyFlavour decl == Fam.OpenFamily
+                && eqType (tyConKind registered) (tyConKind tc)
+                && maskEq mask (maskOf registered args)
+            )
+            (failM "closed family classifier disagrees with the registered kind telescope")
+        either failM pure (Fam.checkArgumentKinds (tyConTyVars registered) args)
 
 -- | Keep the elements at positions where the mask is 'Nothing'.
 unmasked :: [Maybe R.Type] -> [a] -> [a]
@@ -4487,6 +4521,7 @@ trTy' env t = case t of
                 | isTypeFamilyTyCon tc -> do
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
+                    checkFamilyClassifierMask tc args mask
                     (f, declSlots) <- tyConInfoMasked tc mask
                     slotArgs <- mapM (slotArgIn env) declSlots
                     TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
@@ -6470,6 +6505,8 @@ trFamilyCong env tc cos = do
         then trPromotedFamilyCong env tc cos lhs rhs
         else do
             mask <- maskOfCos tc cos
+            checkFamilyClassifierMask tc lhs mask
+            checkFamilyClassifierMask tc rhs mask
             (f, declSlots) <- tyConInfoMasked tc mask
             slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
             CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
@@ -6508,6 +6545,7 @@ trLiftedFamilyAxiom env use = do
                 $ failM "closed family covering equation has different instantiated endpoints"
             pure (CoFamily (nat f) Zero lhs lhs)
         Nothing -> do
+            checkFamilyClassifierMask tc (Fam.useLhs use) mask
             let branches = Fam.specializedBranches mask decl
             (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
                 [(j, branch)] -> pure (j, branch)
