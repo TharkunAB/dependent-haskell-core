@@ -4378,16 +4378,7 @@ tyConInfoMasked tc mask
 tyConInfoMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
-    mkey <-
-        mapM
-            ( traverse $ \rk -> do
-                k <- trKind [] rk
-                dks <- M (\s -> Right (stDeclKeys s, s))
-                either failM pure (encodeNamedKind dks k)
-            )
-            mask
-    curMod <- M (\s -> Right (stModuleName s, s))
-    let key = DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey
+    key <- kindMaskedDeclKey tc mask
     known <- M (\s -> Right (Map.lookup key (stIndex s), s))
     case known of
         Just i -> do
@@ -4434,6 +4425,61 @@ tyConInfoMasked tc mask = do
             decl <- trDeclMasked tc mask slots
             M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
             pure (i, slots)
+
+-- | The key for an ordinary declaration with its native kind mask.
+kindMaskedDeclKey :: TyCon -> [Maybe R.Type] -> M DeclKey
+kindMaskedDeclKey tc mask = do
+    mkey <-
+        mapM
+            ( traverse $ \rk -> do
+                k <- trKind [] rk
+                dks <- M (\s -> Right (stDeclKeys s, s))
+                either failM pure (encodeNamedKind dks k)
+            )
+            mask
+    curMod <- M (\s -> Right (stModuleName s, s))
+    pure (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey)
+
+{- Note [Closed constraint normalization]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Keep the ordinary family table when it translates. If a linked artifact
+already supplies the table, check it against the live declaration and
+propagate any mismatch. When a fresh table fails to translate, a closed
+constraint application can still use one equation from the live registry.
+
+The accepted equation fixes the classifier and carrier. Its result has
+no free variables or nested family applications in the constraint's
+type arguments. Check argument kinds and apartness before translating
+the result. The importer records the exact native axiom and endpoints.
+The kernel checks the translated type and its reflexive coercion.
+-}
+
+{- | Import the table or select a closed equation from the live registry.
+See Note [Closed constraint normalization].
+-}
+trFamilyApplication :: TyCon -> [R.Type] -> [Maybe R.Type] -> M (Either Fam.FamilyUse (Int, [DeclSlot]))
+trFamilyApplication tc args mask
+    | not (Fam.closedConstraintApplication tc args) = Right <$> tyConInfoMasked tc mask
+    | otherwise = do
+        key <- kindMaskedDeclKey tc mask
+        seeded <- M (\st -> Right (Map.member key (stIndex st), st))
+        if seeded
+            then Right <$> tyConInfoMasked tc mask
+            else do
+                ordinary <- tryM (tyConInfoMasked tc mask)
+                case ordinary of
+                    Right decl -> pure (Right decl)
+                    Left err -> do
+                        families <- M (\st -> Right (stFamily st, st))
+                        case Fam.closedConstraintUse families tc args of
+                            Right use -> recordFamilyNormalization tc use >> pure (Left use)
+                            Left _ -> failM err
+
+-- | Prevent reentry into a selected family while translating its dictionary.
+trClosedConstraintRhs :: [Bnd] -> Fam.FamilyUse -> M Ty
+trClosedConstraintRhs env use =
+    withSeen (tyConName (Fam.familyTyCon (Fam.useDecl use))) $
+        trLiftedTy env (Fam.useRhs use)
 
 {- Note [Retained Sigma specialization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4826,9 +4872,12 @@ trTy' env t = case t of
                     let mask = maskOf tc args
                     unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
                     checkFamilyClassifierMask tc args mask
-                    (f, declSlots) <- tyConInfoMasked tc mask
-                    slotArgs <- mapM (slotArgIn env) declSlots
-                    TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
+                    resolved <- trFamilyApplication tc args mask
+                    case resolved of
+                        Left use -> trClosedConstraintRhs env use
+                        Right (f, declSlots) -> do
+                            slotArgs <- mapM (slotArgIn env) declSlots
+                            TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
@@ -6896,15 +6945,18 @@ trPromotedRhs captures constructor t = case coreFullView t of
     _ -> failM "promoted family RHS is not a constructor template"
 
 -- | Prove equality of the normalized endpoints of an authenticated native axiom.
-trPromotedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> Fam.FamilyUse -> M Co
-trPromotedFamilyAxiom env native use = do
+trNormalizedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> Fam.FamilyUse -> M Co
+trNormalizedFamilyAxiom env native use = do
     let tc = Fam.familyTyCon (Fam.useDecl native)
         args = Fam.useLhs native
     unless (Fam.useAxiom use == Fam.useAxiom native && eqType (Fam.useRhs use) (Fam.useRhs native)) $
-        failM "native promoted family axiom does not match the selected equation"
+        failM "native family axiom does not match the selected normalization equation"
     l <- trTy env (mkTyConApp tc args)
-    r <- trTy env (Fam.useRhs native)
-    unless (l == r) $ failM "normalized promoted family axiom has unequal endpoints"
+    r <-
+        if Fam.closedConstraintApplication tc args
+            then trClosedConstraintRhs env native
+            else trTy env (Fam.useRhs native)
+    unless (l == r) $ failM "normalized family axiom has unequal endpoints"
     pure (CoRefl l)
 
 -- | Translate the congruence through the same authenticated promoted constructor RHS.
@@ -7015,9 +7067,15 @@ trFamilyCong env tc cos = do
                     mask <- maskOfCos tc cos
                     checkFamilyClassifierMask tc lhs mask
                     checkFamilyClassifierMask tc rhs mask
-                    (f, declSlots) <- tyConInfoMasked tc mask
-                    slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
-                    CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
+                    resolved <- trFamilyApplication tc lhs mask
+                    case resolved of
+                        Left use
+                            | all isStrictReflNomCo cos && eqTypes lhs rhs ->
+                                CoRefl <$> trClosedConstraintRhs env use
+                            | otherwise -> failM "normalized constraint congruence requires reflexive nominal arguments"
+                        Right (f, declSlots) -> do
+                            slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
+                            CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
 
 -- | Translate reduction of the checked sum equation at unchanged arguments.
 trScopedSumAxiom :: [Bnd] -> TyCon -> R.Coercion -> CoAxiomRule -> [R.Coercion] -> M Co
@@ -7050,15 +7108,15 @@ trRegisteredAxiom env rule cos = do
     if Fam.promotedResultFamily tc args
         then do
             (selected, _, _) <- trPromotedFamilyUse tc args
-            trPromotedFamilyAxiom env use selected
+            trNormalizedFamilyAxiom env use selected
         else
             if Fam.appliedPromotedResultFamily tc args
                 then do
                     selected <- trAppliedPromotedFamilyUse tc args
-                    trPromotedFamilyAxiom env use selected
+                    trNormalizedFamilyAxiom env use selected
                 else trLiftedFamilyAxiom env use
 
--- | Translate an authenticated axiom for an ordinary family with result Type.
+-- | Translate an authenticated axiom for a family with a lifted result.
 trLiftedFamilyAxiom :: [Bnd] -> Fam.FamilyUse -> M Co
 trLiftedFamilyAxiom env use = do
     let decl = Fam.useDecl use
@@ -7085,14 +7143,17 @@ trLiftedFamilyAxiom env use = do
             (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
                 [(j, branch)] -> pure (j, branch)
                 _ -> failM "canonical family branch is absent at this kind specialization"
-            (f, declSlots) <- tyConInfoMasked tc mask
-            (slotKs, _) <- trDeclSlotKinds declSlots
-            (vars, _) <- trFamilyRule declSlots slotKs mask b
-            slotArgs <- mapM (slotArgIn env) declSlots
-            let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
-            args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
-            lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
-            pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
+            resolved <- trFamilyApplication tc (Fam.useLhs use) mask
+            case resolved of
+                Left selected -> trNormalizedFamilyAxiom env use selected
+                Right (f, declSlots) -> do
+                    (slotKs, _) <- trDeclSlotKinds declSlots
+                    (vars, _) <- trFamilyRule declSlots slotKs mask b
+                    slotArgs <- mapM (slotArgIn env) declSlots
+                    let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
+                    args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
+                    lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
+                    pure (CoFamily (nat f) (nat i) (slotArgs ++ args) (slotArgs ++ lhs))
 
 {- | Represent every branch using a fresh variable at each first-order pattern leaf.
 See Note [Form A family slot ordering].

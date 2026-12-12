@@ -12,6 +12,8 @@ module DHCore.DepImport.Family (
     lookupFamily,
     specializedBranches,
     closedCoveringBranch,
+    closedConstraintApplication,
+    closedConstraintUse,
     decodeFamily,
     checkArgumentKinds,
     monomorphicDatatype,
@@ -45,8 +47,8 @@ import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type (TermVarTy), scaledMult, scaledThing)
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isConstraintKind, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT, hsc_units)
 import GHC.Types.Id (sourceTableId_maybe)
@@ -248,6 +250,70 @@ checkOpenApartness branches =
     unless
         (and [or (zipWith rigidMismatch (coAxBranchLHS x) (coAxBranchLHS y)) | x : rest <- tails (map snd branches), y <- rest])
         (Left "open family equations have no rigid mismatch")
+
+-- | Check the native domain of the closed constraint normalization.
+closedConstraintApplication :: TyCon -> [Type] -> Bool
+closedConstraintApplication tc args
+    | Just OpenTypeFamilyTyCon <- famTyConFlav_maybe tc
+    , tyConArity tc == 3
+    , [classifier, headTy, obj] <- args
+    , tcIsLiftedTypeKind classifier
+    , Just (carrier, []) <- splitTyConApp_maybe (coreFullView headTy)
+    , isAlgTyCon carrier && not (isNewTyCon carrier || isCoinductiveTyCon carrier)
+    , closedFirstOrderDatatype obj =
+        isConstraintKind (typeKind (mkTyConApp tc args))
+    | otherwise = False
+
+-- | Require a saturated lifted datatype with first-order arguments.
+closedFirstOrderDatatype :: Type -> Bool
+closedFirstOrderDatatype t
+    | Just (h, fields) <- splitTyConApp_maybe (coreFullView t)
+    , isAlgTyCon h
+    , length fields == tyConArity h
+    , tcIsLiftedTypeKind (typeKind t) =
+        all closedFirstOrderDatatype fields
+    | otherwise = False
+
+{- | Select one live nominal equation at a closed constraint application.
+The candidate fixes the native classifier and carrier. Its one parameter
+is absent from the dictionary result. Check all competing branches.
+-}
+closedConstraintUse :: FamilyEnv -> TyCon -> [Type] -> Either String FamilyUse
+closedConstraintUse env tc args = do
+    decl <- lookupFamily env tc
+    let live = familyTyCon decl
+    unless
+        ( familyFlavour decl == OpenFamily
+            && eqType (tyConKind live) (tyConKind tc)
+            && closedConstraintApplication live args
+        )
+        (Left "outside closed constraint normalization")
+    checkArgumentKinds (tyConTyVars live) args
+    let branches = familyBranches decl
+    checkOpenApartness branches
+    case [(index, axiom, branch, captures) | (index, (axiom, branch)) <- zip [0 ..] branches, Just captures <- [match branch]] of
+        [(index, axiom, branch, captures)] -> do
+            (lhs, rhs) <- instantiate live branch captures
+            unless
+                ( eqTypes lhs args
+                    && isConstraintKind (typeKind rhs)
+                    && and [or (zipWith rigidMismatch lhs (coAxBranchLHS other)) | (i, (_, other)) <- zip [0 ..] branches, i /= index]
+                )
+                (Left "closed constraint equation has a mismatched endpoint or an applicable competitor")
+            pure (FamilyUse decl index axiom captures lhs rhs)
+        _ -> Left "no unique closed constraint equation in the live registry"
+  where
+    match branch = do
+        [k, h, a] <- pure args
+        [pKind, pHead, pObj] <- pure (coAxBranchLHS branch)
+        [v] <- pure (coAxBranchTyVars branch)
+        let rhs = coAxBranchRHS branch
+        guard (eqType pKind k && eqType pHead h && getTyVar_maybe pObj == Just v)
+        guard (isEmptyVarSet (tyCoVarsOfType rhs))
+        (payload, rhsArgs) <- splitTyConApp_maybe (coreFullView rhs)
+        guard (isAlgTyCon payload && length rhsArgs == tyConArity payload)
+        guard (all closedFirstOrderDatatype rhsArgs)
+        pure [a]
 
 -- | Recognize the non-Type applications of an ordinary result-polymorphic open family.
 promotedResultFamily :: TyCon -> [Type] -> Bool
