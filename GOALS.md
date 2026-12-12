@@ -73,7 +73,7 @@ Bridging type safety to logical soundness requires four additions, tracked as
 **Slice 10** and **System DE integration** in `PLAN.md`:
 
 1. **Termination modality and mode separation (`system-de`):** Separate
-   **logical** (`%L`) and **programmatic** (`%P`) bindings. Exclude `EFix`,
+   **logical** (`%L`) and **programmatic** (`%P`) bindings. Exclude unrestricted `EFix`,
    incomplete matches, exceptions, `IO`, and unsafe casts from the logical
    fragment. Allow only structural or well-founded recursion in logical
    definitions, and prove that programmatic terms cannot enter logical
@@ -82,17 +82,19 @@ Bridging type safety to logical soundness requires four additions, tracked as
    positivity on logical datatypes in `WfSig` and forbid unguarded recursive
    newtypes in the logical fragment, preventing non-terminating terms built
    from negative recursion without `EFix`.
-3. **Universe stratification in the logical fragment:** Both Dependent GHC and
-   `DHCore.Dep` currently collapse universes (`Type :: Type`), which admits
-   Hurkens' paradox even without `EFix` or negative datatypes. Logical
-   consistency requires stratified universes (`Type 0 : Type 1 : ...`) or a
-   predicative level discipline for logical quantification.
+3. **Universe stratification in the logical fragment:** In `DHCore.Dep.Syntax`,
+   `KType` is a kind. The kernel has no `Type :: Type` rule.
+   `DHCore.Dep.Logical` uses two predicative levels for quantification.
+   Preserve that restriction when extending the universe rules.
 4. **Slice 10 — Normalization by Evaluation (NbE) and logical consistency:**
    - **Slice 10a-1 (satisfied — standalone over `DHCore.Dep.Syntax`):**
      `DHCore.Dep.Logical` (`Positivity`, `Typing`, `Skeleton`, `NbE`,
-     `Consistency`) defines the `EFix`-free, strictly positive, acyclic-newtype,
-     two-level predicative (`L0`/`L1`) logical sub-judgment with embedding into
-     `HasType` (`logicalToHasType`), proves AVW17-aligned weak-head
+     `Consistency`) requires strict positivity and acyclic newtypes.
+     The logical judgment uses two predicative levels (`L0` and `L1`).
+     Its fixed-point rules cover structural recursion on natural numbers
+     and data (`LTyFixNat`, `LTyFixNatR`, `LTyFixData`).
+     The proofs establish an embedding into `HasType`
+     (`logicalToHasType`), AVW17-aligned weak-head
      normalization (`logicalNormalize`, `logicalNormalizeRuntime`,
      `logicalNormalizeNeed`), canonical forms (`logicalCanonicalData`,
      `logicalCanonicalMatch`, `logicalCanonicalPrim`), reification
@@ -117,9 +119,11 @@ Bridging type safety to logical soundness requires four additions, tracked as
      `-XLogicalTypes` signature checker (certified by cross-module `Refl`),
      flagship proofs (`mirrorSizeProof`, `reflectEqMirrorSize`,
      `addCommProof`), and five necessity counterexamples at 100% totality and
-     0 non-positive datatypes. Importer integration with the fork's Core
-     `%L`/`%P` modality and `GHC.Size` follows once `system-de` and
-     `sized-types` merge into GHC.
+     0 non-positive datatypes.
+   - **Slice 10c (first phase implemented):** The kernel tracks `%L` and
+     `%P` modes. The importer accepts the first set of size operations.
+     It still rejects `sizeSubCov#`, `sizeSubContra#` and `closeCo#`.
+     See [Slice 10 in the plan](PLAN.md#slice-10-normalization-by-evaluation-and-logical-soundness).
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a

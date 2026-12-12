@@ -271,12 +271,13 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 
 ## Scope and current limitations
 
-1. **Full `HasType` proves type safety; standalone logical soundness lives in `DHCore.Dep.Logical`.**
-   The full kernel (`HasType`) proves type safety (progress, preservation, coercion consistency) and erasure simulation, not logical consistency (`Void` is inhabited via `EFix`, negative datatypes, and negative recursive newtypes). The standalone `EFix`-free fragment in `DHCore.Dep.Logical` (Slice 10a-1, below) proves normalization and logical consistency over unchanged `DHCore.Dep.Syntax`. Full logical soundness for GHC Core requires the remaining Slice 10 stages tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md):
-   * *Termination modality and mode separation* (connecting to [System DE](https://doi.org/10.1145/3607852)): exclude `EFix`, partial matches, exceptions, `IO`, and unsafe casts from the logical fragment (`%L`), and prevent programmatic (`%P`) terms from entering logical positions.
-   * *Strict positivity and guarded recursive newtypes:* forbid negative datatypes and unguarded recursive newtypes in the logical fragment.
-   * *Universe stratification:* replace `Type :: Type` in the logical fragment with stratified universes (`Type 0 : Type 1 : ...`), because an impredicative self-typed universe admits Hurkens' paradox even without `EFix` or negative datatypes.
-   * *Normalization to consistency:* prove Normalization by Evaluation (or a semantic logical-relations model) for the logical fragment so progress and canonical forms yield uninhabitedness of `Void`, within Gödel's second incompleteness bound on metatheory universe strength.
+1. **Type safety and logical consistency have different premises.**
+   The full kernel proves progress, preservation, coercion consistency and erasure simulation.
+   Unrestricted `EFix` can inhabit `Void` in that kernel.
+   For a closed term, `DHCore.Dep.Logical` proves normalization and consistency given a `LogicalWfSig` and a `LogicalHasType` derivation.
+   These proofs require strict positivity, acyclic newtypes and two predicative levels.
+   An imported binding still needs those premises before the logical theorems apply.
+   See [the logical fragment](#logical-soundness-dhcoredeplogical-slice-10a-1) and [the plan](PLAN.md#slice-10-normalization-by-evaluation-and-logical-soundness).
 
 2. **Trusted Computing Base (TCB) boundaries.**
    * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. The strict totality audit covers the kernel and `dhcore-lib`. Tests force returned derivations (`DHCore.Dep.Force`). The result depends on Dependent GHC's type checker, totality checker and runtime evaluation.
@@ -301,22 +302,21 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 
 ### Logical soundness (`DHCore.Dep.Logical`, Slice 10a-1)
 
-`DHCore.Dep.Logical` proves normalization, canonical forms, and logical consistency for a standalone `EFix`-free fragment of `DHCore.Dep.Syntax`, with zero edits to the core kernel or importer. It is an original mechanization over this Pico and System DR kernel using the AVW17 type-shape and logical-relations NbE method.
+`DHCore.Dep.Logical` proves normalization, canonical forms and logical consistency for a fragment of `DHCore.Dep.Syntax`. The proof uses the type shapes and logical relations of AVW17.
 
-Slice 10 is split into three stages:
-
-* **Slice 10a-1 (`DHCore.Dep.Logical`):** the non-recursive core of current `DHCore.Dep.Syntax`, with strict positivity, acyclic newtypes, `EFix`-freedom, and invisible two-level predicative stratification (`L0`/`L1`).
-* **Slice 10a-2 (planned `DHCore.Dep.Sized`):** standalone Agda/AVW17 sized inductive and coinductive types with guarded recursion and corecursion.
-* **Slice 10b (future integration):** wiring GHC Core's `%L`/`%P` termination modality and `GHC.Size` primitives once GHC's `logical-types` / `system-de` and `sized-types` branches land.
+* **Slice 10a-1** implements the logical judgment. Its fixed-point rules check structural recursion on natural numbers and data. See `LTyFixNat`, `LTyFixNatR` and `LTyFixData` in [Logical.Typing](src/DHCore/Dep/Logical/Typing.hs).
+* **Slice 10a-2** implements sized inductive recursion and guarded corecursion in [DHCore.Dep.Sized](src/DHCore/Dep/Sized). The productivity theorem covers finite observations of streams.
+* **Slice 10b** implements [System DE](src/DHCore/Dep/SystemDE) with mode separation, scoped equality reflection and tree induction.
+* **Slice 10c** connects modes and selected size operations to Dependent Core. The importer still rejects `sizeSubCov#`, `sizeSubContra#` and `closeCo#`.
 
 **Key definitions in `DHCore.Dep.Logical`:**
 
 * **`LogicalSig` / `LogicalWfSig`:** proves that every algebraic datatype is strictly positive, every newtype is acyclic, and no type families or impredicative existential slots appear, bundled with `WfSig` and inferred least sound roles (`LeastRoles`).
 * **`Level` (`L0` / `L1`):** stratifies logical types into small types (`L0`) and predicative Rank-1 polymorphism over small types (`L1`) to avoid `Type :: Type`.
-* **`LogicalHasType` / `logicalToHasType`:** types terms in the `EFix`-free stratified logical fragment and embeds every derivation directly into full `HasType`.
+* **`LogicalHasType` / `logicalToHasType`:** types terms in the stratified logical fragment and embeds every derivation directly into full `HasType`.
 * **`logicalNormalize`, `logicalNormalizeRuntime`, `logicalNormalizeNeed`:** prove termination of closed logical terms under typed small-step, erased call-by-name, and erased call-by-need evaluation.
 * **`logicalConsistent`, `logicalConsistentApp`:** prove that no closed logical term inhabits an empty algebraic datatype (`MkDecl ks []`).
-* **`efixInhabitsVoid`, `negNewtypeInhabitsVoid`, `negDataInhabitsVoid`:** construct closed `HasType` terms of type `Void` in the unconstrained kernel to show that `EFix`-freedom, acyclic newtypes, and strict positivity are each necessary.
+* **`efixInhabitsVoid`, `negNewtypeInhabitsVoid`, `negDataInhabitsVoid`:** construct closed `HasType` terms of type `Void` in the unconstrained kernel to show why the logical rules restrict recursion and require acyclic newtypes and strict positivity.
 
 ### Graded linearity (`DHCore.Dep.Linear`, Slice 9f)
 

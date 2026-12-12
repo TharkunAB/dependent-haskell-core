@@ -1562,7 +1562,7 @@ Type safety and erasure allow `EFix` to inhabit `Void`. Bridging to logical
 soundness (consistency: `Void` is uninhabited in the logical fragment) needs
 four ingredients, also tracked in `GOALS.md`:
 
-1. **Termination modality (`system-de`):** Ban `EFix`, partial matches, and
+1. **Termination modality (`system-de`):** Ban unrestricted `EFix`, partial matches, and
    effects from the logical fragment, keeping only structural or well-founded
    recursion, and prove mode separation.
 2. **Strict positivity:** Require strictly positive logical datatypes and
@@ -1577,7 +1577,7 @@ four ingredients, also tracked in `GOALS.md`:
      (`Positivity`, `Typing`, `Skeleton`, `NbE`, `Consistency`, and facade
      `DHCore.Dep.Logical`), with 100% totality and strict positivity checked by
      GHC. Formalizes strict positivity and acyclic newtype checking
-     (`LogicalSig`, `checkLogicalSig`), the `EFix`-free two-level predicative
+     (`LogicalSig`, `checkLogicalSig`), the two-level predicative
      logical sub-judgment (`LogicalHasType`, `Level` `L0`/`L1`, and embedding
      `logicalToHasType`), AVW17-aligned type shapes and coercion invariance
      (`SkelTy`, `coPreservesSkel`, `rcoPreservesSkel`), weak-head normalization
@@ -1587,7 +1587,8 @@ four ingredients, also tracked in `GOALS.md`:
      reification (`reifyClosed`), logical consistency (`logicalConsistent`,
      `logicalConsistentApp`), and all three necessity counterexamples in
      unconstrained `HasType` (`efixInhabitsVoid`, `negNewtypeInhabitsVoid`,
-     `negDataInhabitsVoid`).
+     `negDataInhabitsVoid`). Later work added the structural fixed-point
+     rules `LTyFixNat`, `LTyFixNatR` and `LTyFixData` to `LogicalHasType`.
    - **Slice 10a-2 (implemented, standalone sized types, `DHCore.Dep.Sized.*`):**
      Formalizes Agda/AVW17 sized inductive and guarded coinductive types as an
      orthogonal top-level hierarchy alongside `DHCore.Dep.Logical.*` and
@@ -1625,9 +1626,8 @@ four ingredients, also tracked in `GOALS.md`:
      Includes flagship proofs (`natAdd`, `addZeroRProof`, `addSuccRProof`,
      `addCommProof`, `treeSize`, `treeMirror`, `mirrorSizeProof`,
      `reflectEqMirrorSize`, `progReflLogic`, `idL0`, `constL0`,
-     `copyTreeNeedNorm`) and five necessity counterexamples. Connecting the
-     fork's `%L`/`%P` Core modality and wired-in `GHC.Size` importer follows
-     once `system-de` and `sized-types` merge into GHC.
+     `copyTreeNeedNorm`) and five necessity counterexamples.
+     Slice 10c records the separate work on the Core importer.
    - **Slice 10c Phase 1 (implemented, Merge #25 — elevated `-XLogicalTypes` &
      `-XSizedTypes` in Dependent Core):** Elevates static `TermMode` (`%L`/`%P`)
      with strict coercion invariance (`ApartArrMode`/`ApartAllMode`/`ApartPiMode`)
