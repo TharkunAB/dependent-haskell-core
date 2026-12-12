@@ -6531,6 +6531,69 @@ trPromotedFamilyCong env tc cos lhs rhs = do
         let (cos', ls, rs) = unzip3 fields
          in (CoPro d j [] cos', TPro d j [] ls, TPro d j [] rs)
 
+{- Note [Congruence for an ignored family capture]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The arm of a retained constructor match can supply a nominal proof between
+its input and that constructor. An open family can ignore that input and
+reduce at both ends to the same constructor with the same indices. Retain the
+supplied proof even though the result does not depend on it. Use CoCall at a
+constant lambda with the operand's carrier as its domain. The two CoStep
+proofs check the beta steps. CoTrans checks the actual CoCall endpoints
+against those applications. This works at a value kind.
+-}
+
+-- | Translate congruence in one ignored operand of an applied-carrier equation.
+trAppliedPromotedFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> [R.Type] -> [R.Type] -> M Co
+trAppliedPromotedFamilyCong env tc cos lhs rhs = do
+    lUse <- trAppliedPromotedFamilyUse tc lhs
+    rUse <- trAppliedPromotedFamilyUse tc rhs
+    let lResult = Fam.useRhs lUse
+        rResult = Fam.useRhs rUse
+    unless
+        ( Fam.useAxiom lUse == Fam.useAxiom rUse
+            && Fam.useBranch lUse == Fam.useBranch rUse
+            && eqType lResult rResult
+        )
+        (failM "applied promoted family congruence changes its equation or result indices")
+    result <- trTy env lResult
+    result' <- trTy env rResult
+    unless (result == result') $
+        failM "translated applied promoted family congruence has different results"
+    let nonReflexive =
+            [ (i, c, l, r)
+            | (i, c, (l, r)) <- zip3 [0 ..] cos (zip lhs rhs)
+            , not (isStrictReflNomCo c && eqType l r)
+            ]
+    case nonReflexive of
+        [] -> pure (CoRefl result)
+        [(i, c, l, r)] -> do
+            branch <- case drop (Fam.useBranch lUse) (Fam.familyBranches (Fam.useDecl lUse)) of
+                (_, branch) : _ -> pure branch
+                [] -> failM "applied promoted family congruence has no selected branch"
+            case drop i (coAxBranchLHS branch) of
+                pat : _
+                    | R.TyVarTy v <- coreFullView pat
+                    , v `elem` coAxBranchTyVars branch
+                    , not (v `elemVarSet` tyCoVarsOfType (coAxBranchRHS branch)) -> pure ()
+                _ -> failM "applied promoted family congruence requires a single ignored operand"
+            let domain = typeKind l
+            case (splitTyConApp_maybe (coreFullView domain), splitTyConApp_maybe (coreFullView (typeKind lResult))) of
+                (Just (operandHead, operandArgs), Just (carrierHead, carrierArgs))
+                    | operandHead == carrierHead
+                    , length operandArgs == length carrierArgs
+                    , eqType domain (typeKind r)
+                    , not (eqType l r) -> pure ()
+                _ -> failM "applied promoted family congruence has mismatched operand endpoints"
+            domain' <- trLiftedTy env domain
+            l' <- trTy env l
+            r' <- trTy env r
+            proof <- trCo env c
+            let ctor = unreflect result
+                constant = ELam ModeP TMultMany domain' (shiftE Zero ctor)
+                beta arg = CoStep (EApp constant (unreflect arg)) ctor
+            pure (chainTrans [CoSym (beta l'), CoCall constant [proof], beta r'])
+        _ -> failM "applied promoted family congruence requires a single ignored operand"
+
 -- | A family application accepts only nominal congruence, including under SubCo.
 trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
 trFamilyCong env tc cos = do
@@ -6539,13 +6602,16 @@ trFamilyCong env tc cos = do
         rhs = [r | c <- cos, let Pair _ r = coercionKind c]
     if Fam.promotedResultFamily tc lhs || Fam.promotedResultFamily tc rhs
         then trPromotedFamilyCong env tc cos lhs rhs
-        else do
-            mask <- maskOfCos tc cos
-            checkFamilyClassifierMask tc lhs mask
-            checkFamilyClassifierMask tc rhs mask
-            (f, declSlots) <- tyConInfoMasked tc mask
-            slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
-            CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
+        else
+            if Fam.appliedPromotedResultFamily tc lhs || Fam.appliedPromotedResultFamily tc rhs
+                then trAppliedPromotedFamilyCong env tc cos lhs rhs
+                else do
+                    mask <- maskOfCos tc cos
+                    checkFamilyClassifierMask tc lhs mask
+                    checkFamilyClassifierMask tc rhs mask
+                    (f, declSlots) <- tyConInfoMasked tc mask
+                    slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
+                    CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
 
 {- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
 See Note [Form A family slot ordering].
