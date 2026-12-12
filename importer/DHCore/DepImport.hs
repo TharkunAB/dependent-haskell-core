@@ -3635,8 +3635,12 @@ with the preceding captures in scope.
 
 The leading Form A slots come first in the capture patterns, binder
 telescope, and arguments supplied to 'CoFamily'. Extend the RHS scope
-with the captures after the slots. The importer requires closed slot
-kinds and rejects family parameter or capture kinds that mention slots.
+with the captures after the slots. A parameter or capture kind can refer
+to the slots in that prefix. 'WfFamilyRules' checks the reconstructed LHS
+against the declaration telescope. 'CoFamily' checks the actual slot and
+capture arguments at the instantiated kinds in the same order.
+
+The importer still requires closed slot kinds for families.
 -}
 
 {- | Collect 'R.AxiomCo' rule type constructors occurring inside 'R.CastTy' or
@@ -5266,17 +5270,12 @@ trDeclMasked tc mask declSlots
         decl <- either failM pure (Fam.lookupFamily families tc)
         let tvs = tyConTyVars tc
             mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
-            p = length declSlots
         unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
         (slotKs, slotEnv) <- trDeclSlotKinds declSlots
         -- See Note [Form A family slot ordering].
         unless (all isClosedKind slotKs) $
             failM ("type family slot kind depends on an earlier slot (see PLAN.md Slice 9c): " ++ pp tc)
         (valKs, _) <- trParamKindsIn slotEnv (maskSubst mask tvs) (unmasked mask tvs)
-        when (p > 0) $
-            forM_ (zip [0 ..] valKs) $ \(j, k) ->
-                unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
-                    failM ("type family parameter kind depends on a declaration slot (see PLAN.md Slice 9c): " ++ pp tc)
         allRules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         rules <- case Fam.closedCoveringBranch decl of
             Nothing -> pure allRules
@@ -6767,10 +6766,6 @@ trFamilyRule declSlots slotKs mask branch = do
     unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
     let slotEnv = reverse (map declSlotBnd declSlots)
     (captureKinds, rhsEnv) <- trParamKindsIn slotEnv ksub captures
-    when (p > 0) $
-        forM_ (zip [0 ..] captureKinds) $ \(j, k) ->
-            unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
-                failM "type family branch capture kind depends on a declaration slot (see PLAN.md Slice 9c)"
     let allBinds = slotKs ++ captureKinds
         allPats = replicate p Capture ++ map fst pairs
     rhs <- trLiftedTy rhsEnv (TySubst.substTy ksub (coAxBranchRHS branch))

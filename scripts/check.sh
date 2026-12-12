@@ -2361,13 +2361,25 @@ check_ohs_forma_opt() {
   }
   "$build_dir/dhcore-export" -I "$ROOT/importer/examples" "$ohs_libdir" "$fa_dir/fambad" "$opt" \
     "$ROOT/importer/examples/DepFormAFamBad.hs" "$fa_dir/DepFormAFamBad.ohs"
-  fa_bad=$("$build_dir/dhcore-check" --no-eval "$fa_dir/DepFormAFamBad.ohs" both) || { echo "$fa_bad"; exit 1; }
+  fa_bad=$("$build_dir/dhcore-check" --no-eval --show-assumptions "$fa_dir/DepFormAFamBad.ohs" both) || { echo "$fa_bad"; exit 1; }
   fa_bad_info=$("$build_dir/dhcore-check" --inspect "$fa_dir/DepFormAFamBad.ohs")
-  grep -q '^1 checked, 0 failed, 2 outside the subset' <<<"$fa_bad" &&
-    grep -q '^SKIP useBadDepFam: type family parameter kind depends on a declaration slot (see PLAN.md Slice 9c): BadDepFam$' <<<"$fa_bad" &&
-    grep -q '^bindings: 0 verified, 1 transparent, 0 assumed, 2 skipped' <<<"$fa_bad_info" || {
-    echo "$fa_bad"; echo "$fa_bad_info"; echo "FAIL DepFormAFamBad.ohs (-O$opt): must fail closed without pinning plus"; exit 1;
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$fa_bad" &&
+    grep -q '^5 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_bad" &&
+    grep -q '^OK   useBadDepFam ' <<<"$fa_bad" &&
+    grep -q '^OK   useOpenDepFam ' <<<"$fa_bad" &&
+    grep -q '^LOCAL ASSUMPTIONS useBadDepFam: none$' <<<"$fa_bad" &&
+    grep -q '^LOCAL ASSUMPTIONS useOpenDepFam: none$' <<<"$fa_bad" &&
+    grep -q '^bindings: 4 verified, 1 transparent, 0 assumed, 0 skipped$' <<<"$fa_bad_info" || {
+    echo "$fa_bad"; echo "$fa_bad_info"; echo "FAIL DepFormAFamBad.ohs (-O$opt): expected the open and concrete witnesses and an unpinned plus slot"; exit 1;
   }
+  mkdir -p "$fa_dir/fambad/wrong"
+  sed 's/(t :: Tag (plus n Z))\./(t :: Tag (plus (S n) Z))./' \
+    "$ROOT/importer/examples/DepFormAFamBad.hs" > "$fa_dir/fambad/wrong/DepFormAFamBad.hs"
+  if "$GHC" -package-env=- -v0 -fforce-recomp -O"$opt" -fno-code -outputdir "$fa_dir/fambad/wrong" \
+      "$fa_dir/fambad/wrong/DepFormAFamBad.hs" > "$fa_dir/fambad/wrong.log" 2>&1 ||
+    ! grep -q 'GHC-83865' "$fa_dir/fambad/wrong.log"; then
+    cat "$fa_dir/fambad/wrong.log"; echo "FAIL DepFormAFamBad.hs (-O$opt): expected the changed witness kind to be rejected"; exit 1;
+  fi
   if [[ "$opt" -eq 0 ]]; then
     # Form A Named .ohs ABI stability:
     mkdir -p "$fa_dir/src-body" "$fa_dir/src-swap"
