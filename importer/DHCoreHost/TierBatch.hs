@@ -16,23 +16,34 @@ import DHCore.Dep.Check (Checked (..), Stepped (..), checkClosed, stepPure)
 import DHCore.Dep.Comb.Lambda (rtermToLam)
 import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (eraseTerm)
-import DHCore.Dep.Hilbert.BetaSyntax (CertTier)
-import DHCore.Dep.Hilbert.SubstructuralSyntax (countFreeP, ltermToPTerm)
+import DHCore.Dep.Hilbert.BetaSyntax (BetaTree, Bit, CertTier, decodeBetaBits (..), encodeBetaBits (..))
+import DHCore.Dep.Hilbert.Substructural (ClosedP, MixedBatch (..), VarsBelowP (..), lowerOnePointBitsRoundTrip)
+import DHCore.Dep.Hilbert.SubstructuralSyntax (
+    classifyPTier,
+    countFreeP,
+    lowerPTermToOnePoint (..),
+    lowerPTermToOnePointBits (..),
+    ltermToPTerm,
+ )
 import DHCore.Dep.Linear.LambdaBeta (LambdaChain (..), checkLambdaChain)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), preserveLambdaChainStep)
-import DHCore.Dep.Linear.Tier (LambdaUsage, checkLambdaPortOne)
+import DHCore.Dep.Linear.Tier (LambdaProjection, LambdaUsage, checkLambdaPortOne)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), checkTypedUsageClosed)
 import DHCore.Dep.Linear.Usage (SubCtx (SCNil))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Step (Star (..), StepsTo)
 import DHCore.Dep.Syntax (Expr (..), Ty (..))
 import DHCore.Dep.Typing (Entry (..), HasType, WfSig)
-import DHCoreHost.BLC (BLCTerm (..), lowerAutoBLCBits, rtermToBLC)
+import DHCoreHost.BLC (BLCTerm (..), bitsToString, blcToPTerm, checkClosedBLC, rtermToBLC, tierToCertTier)
+import Data.Decision (Dec (..))
 import Data.Kind (Type)
 import Data.List (nub)
-import Data.Logic.Hilbert.Dependent (PTerm (..))
+import Data.Logic.Hilbert.Dependent (PTerm (..), Tier, substP (..))
 import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Nat.Dependent.Properties (eqNatMaybe)
+import Data.Nat.Order.Dependent (decLT)
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..), inspect)
 import GHC.List (List)
 import GHC.Tuple (Tuple2, Tuple3, Unit)
 
@@ -59,22 +70,24 @@ checkOpaqueTierBatch sig e expected = case checkClosed sig e of
     Just (Checked wf _ ht) -> case checkTypedUsageClosed sig e ht of
         Nothing -> Left "the closed entry does not satisfy graded usage"
         Just usage -> do
-            (groups, reconstructed) <- checkOpaqueChain sig [] e usage []
+            (checked, reconstructed) <- checkOpaqueChain sig [] e usage []
+            let groups = map checkedTierGroup checked
             batch <- case checkLambdaChain usage of
                 Just batch -> Right batch
                 Nothing -> Left "typed opaque replay requires ordinary One/Many lambda bodies and Many lets"
             case replayOpaquePrefix sig e wf ht batch groups of
-                Right (OpaquePrefix entry _ _ _) ->
+                Right (OpaquePrefix entry _ _ _) -> do
                     unless (eraseTerm entry == expected) $
                         Left "the opaque wrapper does not match the verified entry"
+                    original <- rtermToBLC sig (eraseTerm e)
+                    unless (original == reconstructed) $
+                        Left "the groups do not reconstruct the closed entry"
+                    unless (reachableGroupCount groups (length groups) == length groups) $
+                        Left "the emitted chain contains a group unreachable from its root"
+                    case checkMixedEndpoint sig entry checked of
+                        Right (MixedEndpoint _) -> Right (TierBatch groups)
+                        Left reason -> Left reason
                 Left reason -> Left reason
-            let wrapped = eraseTerm e
-            original <- rtermToBLC sig wrapped
-            unless (original == reconstructed) $
-                Left "the groups do not reconstruct the closed entry"
-            unless (reachableGroupCount groups (length groups) == length groups) $
-                Left "the emitted chain contains a group unreachable from its root"
-            Right (TierBatch groups)
 
 -- | Recheck emitted bytes and connections against the exact verified entry.
 verifyOpaqueTierBatch :: foreach (sig :: Sig) (e :: Expr) -> RTerm -> TierBatch -> Either String Unit
@@ -114,19 +127,155 @@ replayOpaquePrefix sig e wf typed (LambdaLet rhs body use) (_ : group : groups) 
         Nothing -> Left "typed opaque replay expected a Many let step"
 replayOpaquePrefix _ _ _ _ _ _ = Left "typed opaque replay differs from the checked group count"
 
+-- | One closed part with the exact tree read from its emitted bit list.
+type DecodedPart :: PTerm -> Type
+data DecodedPart source where
+    DecodedPart ::
+        foreach (tier :: Tier) (tree :: BetaTree) (bits :: List Bit) ->
+        ClosedP source ->
+        lowerPTermToOnePoint tier source :~: Just tree ->
+        lowerPTermToOnePointBits tier source :~: Just bits ->
+        DecodedPart source
+
+-- | Scope evidence for the pure term passed to one-point lowering.
+checkVarsBelow :: foreach (depth :: Nat) (source :: PTerm) -> Maybe (VarsBelowP depth source)
+checkVarsBelow depth (PVar x) = case decLT x depth of
+    Yes lt -> Just (VBPVar lt)
+    No _ -> Nothing
+checkVarsBelow depth (PLam body) = VBPLam <$> checkVarsBelow (Succ depth) body
+checkVarsBelow depth (PApp f a) = VBPApp <$> checkVarsBelow depth f <*> checkVarsBelow depth a
+
+-- | Lower once, then check the actual emitted bits with the kernel decoder.
+lowerDecodedPart :: foreach (source :: PTerm) (tier :: Tier) -> ClosedP source -> Either String (DecodedPart source)
+lowerDecodedPart source tier closed =
+    case inspect (lowerPTermToOnePoint tier) source of
+        Reveal Nothing _ -> Left "a checked opaque group cannot be lowered in its classified tier"
+        Reveal (Just tree) Refl -> case inspect encodeBetaBits tree of
+            Reveal bits Refl -> case inspect decodeBetaBits bits of
+                Reveal Nothing _ -> Left "the emitted group does not decode as a one-point tree"
+                Reveal (Just decoded) decodedAs ->
+                    case lowerOnePointBitsRoundTrip tier source tree bits Refl Refl of
+                        Refl -> case decodedAs of
+                            Refl -> Right (DecodedPart tier decoded bits closed Refl Refl)
+
+-- | A group keeps its source term and scoped body until assembly is checked.
+data CheckedGroup where
+    CheckedGroup ::
+        foreach (source :: PTerm) ->
+        DecodedPart source ->
+        TierGroup ->
+        BLCTerm ->
+        CheckedGroup
+
+-- | Recover the externally reported metadata from a checked group.
+checkedTierGroup :: CheckedGroup -> TierGroup
+checkedTierGroup (CheckedGroup _ _ group _) = group
+
+-- | Emit the ASCII data from the same bit list used by the typed decoder.
+emitGroup ::
+    foreach (source :: BLCTerm) ->
+    BLCTerm ->
+    Int ->
+    List Int ->
+    Maybe (Tuple2 Int (List (List (Tuple2 Int Int)))) ->
+    Either String (Tuple2 CheckedGroup BLCTerm)
+emitGroup source open arity ports connection = do
+    checkClosedBLC source
+    case inspect blcToPTerm source of
+        Reveal term _ -> case checkVarsBelow Zero term of
+            Nothing -> Left "the emitted group has a free variable"
+            Just closed -> case lowerDecodedPart term (classifyPTier term) closed of
+                Left reason -> Left reason
+                Right (DecodedPart tier tree bits scope lower lowers) ->
+                    let text = bitsToString bits
+                        group = TierGroup (tierToCertTier tier, text, length text) arity ports connection
+                     in Right (CheckedGroup term (DecodedPart tier tree bits scope lower lowers) group open, open)
+
+-- | Check exact equality of pure source terms, including their variable indices.
+samePTerm :: foreach (a :: PTerm) (b :: PTerm) -> Maybe (a :~: b)
+samePTerm (PVar a) (PVar b) = case eqNatMaybe a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+samePTerm (PLam a) (PLam b) = case samePTerm a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+samePTerm (PApp f a) (PApp g b) = case (samePTerm f g, samePTerm a b) of
+    (Just Refl, Just Refl) -> Just Refl
+    _ -> Nothing
+samePTerm _ _ = Nothing
+
+-- | The assembled decoded application and its substituted source.
+data BuiltMixedBatch where
+    BuiltMixedBatch :: foreach (source :: PTerm) -> MixedBatch source decoded -> BuiltMixedBatch
+
+{- Note [Linking checked opaque groups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The verified source runs a sequence of nested Many lets. A decoded
+caller instead receives its decoded predecessor as a lazy argument.
+Do not identify the two application terms. MixedLet relates the
+substituted source to a decoded application.
+
+Each accepted group after the first reaches the immediately previous
+group. Check that edge explicitly. Require its abstracted worker slot
+to be the original slot at index zero. These checks avoid a substitution
+claim about arbitrary compaction. Finally compare the substituted source
+with the actual entry obtained from the typed let replay.
+-}
+
+-- | Build canonical pairs in group order and check each actual predecessor.
+linkMixedGroups :: Int -> BuiltMixedBatch -> List CheckedGroup -> Either String BuiltMixedBatch
+linkMixedGroups _ batch [] = Right batch
+linkMixedGroups previousIndex (BuiltMixedBatch previous predecessor)
+    (CheckedGroup (PLam body) (DecodedPart tier tree bits closed lower lowers) group open : groups) =
+        case groupConnection group of
+            Just (owner, _) | owner == previousIndex ->
+                case samePTerm body (blcToPTerm open) of
+                    Just Refl ->
+                        linkMixedGroups
+                            (previousIndex + 1)
+                            ( BuiltMixedBatch
+                                (substP Zero previous body)
+                                (MixedLet tier body tree bits previous closed lower lowers predecessor)
+                            )
+                            groups
+                    Nothing -> Left "the emitted caller does not abstract the original predecessor slot"
+            _ -> Left "the emitted caller does not link to its immediate predecessor"
+linkMixedGroups _ _ _ = Left "the emitted caller has no predecessor binder"
+
+-- | The checked mixed application has the exact typed entry as its source.
+type MixedEndpoint :: PTerm -> Type
+data MixedEndpoint source where
+    MixedEndpoint :: MixedBatch source decoded -> MixedEndpoint source
+
+-- | Check the mixed application at the exact projection of the typed let endpoint.
+checkMixedEndpoint ::
+    foreach (sig :: Sig) (entry :: Expr) ->
+    List CheckedGroup ->
+    Either String (MixedEndpoint (LambdaProjection sig entry))
+checkMixedEndpoint sig entry (CheckedGroup worker (DecodedPart tier tree bits closed lower lowers) group _ : groups) =
+    case groupConnection group of
+        Nothing -> case linkMixedGroups 1 (BuiltMixedBatch worker (MixedPart tier worker tree bits closed lower lowers)) groups of
+            Left reason -> Left reason
+            Right (BuiltMixedBatch source pair) ->
+                case samePTerm source (ltermToPTerm (rtermToLam sig (eraseTerm entry))) of
+                    Just Refl -> Right (MixedEndpoint pair)
+                    Nothing -> Left "the assembled groups do not produce the typed let endpoint"
+        Just _ -> Left "the first group links to another worker"
+checkMixedEndpoint _ _ [] = Left "no groups to link"
+
 -- | Replay the ordinary BLC let structure from the original scoped parts.
 checkOpaqueChain ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     TypedUsageOk sig g e t d ->
-    List TierGroup ->
-    Either String (Tuple2 (List TierGroup) BLCTerm)
+    List CheckedGroup ->
+    Either String (Tuple2 (List CheckedGroup) BLCTerm)
 checkOpaqueChain sig g (ELet TMultMany a rhs rest) (TUOLet _ MOMany du db _ _) groups = do
-    (part, rhsCode) <- checkGroup sig g rhs du groups
+    (part, rhsCode) <- checkGroup sig g rhs du (map checkedTierGroup groups)
     (checked, restCode) <- checkOpaqueChain sig (ETerm a : g) rest db (part : groups)
     Right (checked, BLApp (BLLam restCode) rhsCode)
 checkOpaqueChain _ _ _ _ [] = Left "expected an opaque worker and an ordinary One caller"
 checkOpaqueChain sig g e d groups = do
-    (root, rootCode) <- checkGroup sig g e d groups
+    (root, rootCode) <- checkGroup sig g e d (map checkedTierGroup groups)
     Right (reverse (root : groups), rootCode)
 
 -- | Check a closed leaf or a caller that transfers distinct One ports to a single captured worker.
@@ -134,16 +283,14 @@ checkGroup ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     TypedUsageOk sig g e t d ->
     List TierGroup ->
-    Either String (Tuple2 TierGroup BLCTerm)
+    Either String (Tuple2 CheckedGroup BLCTerm)
 checkGroup sig g e d groups = do
     (arity, oneParams, body) <- checkParameters sig g e d 1
     when (null oneParams) $
         Left "expected an ordinary One caller of a previous opaque worker"
     open <- rtermToBLC sig (eraseTerm e)
     case groups of
-        [] -> do
-            emitted <- lowerAutoBLCBits open
-            Right (TierGroup emitted arity oneParams Nothing, open)
+        [] -> emitGroup open open arity oneParams Nothing
         _ -> do
             let bodyP = ltermToPTerm (rtermToLam sig (eraseTerm body))
             calls <- collectInvocations arity oneParams groups bodyP
@@ -162,9 +309,8 @@ checkGroup sig g e d groups = do
                     restored <- renameSingleSlot 0 workerIndex compact
                     unless (restored == open) $
                         Left "closing the worker slot changes the scoped body"
-                    emitted <- lowerAutoBLCBits (BLLam compact)
                     let invocations = [links | (_, _, links) <- calls]
-                    Right (TierGroup emitted arity oneParams (Just (owner, invocations)), restored)
+                    emitGroup (BLLam compact) restored arity oneParams (Just (owner, invocations))
 
 {- | Check each leading ordinary lambda and count its runtime parameter.
 Erasure and the lambda projection introduce one binder per 'ELam'. Check each

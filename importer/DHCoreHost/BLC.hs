@@ -47,6 +47,7 @@ module DHCoreHost.BLC (
     certModeName,
     blcToPTerm,
     classifyBLCTier,
+    tierToCertTier,
     abstractToHTerm,
     checkClosedBLC,
     lowerToOnePointBits,
