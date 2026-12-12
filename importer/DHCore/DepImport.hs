@@ -82,7 +82,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.FastString (fsLit)
 import GHC.Data.Pair (Pair (..))
@@ -3476,30 +3476,42 @@ maskOf tc args
         Just OpenTypeFamilyTyCon -> any (eqType (R.TyVarTy v) . tyVarKind) vs
         _ -> False
 
--- | Recognize a closed witness domain and at most one lifted type capture.
+-- | Recognize the supported closed and dependent witness telescopes.
 retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, [R.Type])
 retainedSigmaMask sigma a p = do
-    guard (Fam.retainedSigmaHead sigma && isJust (Fam.monomorphicDatatype a))
+    guard (Fam.retainedSigmaHead sigma)
     (tc, args) <- splitTyConApp_maybe (coreFullView p)
     guard (Fam.scopedSumHead tc && length (tyConTyVars tc) == length args + 1)
-    guard (all captureType args)
+    case (tyConTyVars tc, args) of
+        ([obj, hom, i, j, x, w], [_, _, _, _, _]) -> do
+            let prefix = [obj, hom, i, j, x]
+                subst = TySubst.zipTvSubst prefix args
+            either (const Nothing) pure (Fam.checkArgumentKinds prefix args)
+            guard (eqType a (TySubst.substTy subst (tyVarKind w)))
+        _ -> guard (isJust (Fam.monomorphicDatatype a) && all captureType args)
     pure (tc, args)
   where
     captureType (R.TyVarTy v)
         | tcIsLiftedTypeKind (tyVarKind v) = True
         | otherwise = isJust (Fam.monomorphicDatatype (tyVarKind v))
     captureType (R.TermVarTy v) = isJust (Fam.monomorphicDatatype (idType v))
-    captureType t = isJust (Fam.monomorphicDatatype t) || isJust (capturedSumConstructor (typeKind t) t)
+    captureType t =
+        isJust (Fam.monomorphicDatatype t)
+            || (isJust (Fam.monomorphicDatatype (typeKind t)) && isJust (capturedSumConstructor (typeKind t) t))
 
--- | Check a promoted constructor of the captured term's closed carrier.
+-- | Check the exact promoted constructor and witness of a captured carrier.
 capturedSumConstructor :: R.Type -> R.Type -> Maybe R.Type
 capturedSumConstructor carrier t = do
-    parent <- Fam.monomorphicDatatype carrier
-    (tc, [field]) <- splitTyConApp_maybe (coreFullView t)
+    (parent, params) <- splitTyConApp_maybe (coreFullView carrier)
+    guard (isAlgTyCon parent && not (isNewTyCon parent || isClassTyCon parent || isCoinductiveTyCon parent || isTypeDataTyCon parent))
+    (tc, args) <- splitTyConApp_maybe (coreFullView t)
     dc <- isPromotedDataCon_maybe tc
     [scaled] <- pure (dataConOrigArgTys dc)
     guard (dataConTyCon dc == parent && isVanillaDataCon dc && not (retainedTele dc))
-    guard (typeKind field `eqType` R.scaledThing scaled)
+    let univ = dataConUnivTyVars dc
+    (actual, [field]) <- pure (splitAt (length univ) args)
+    guard (eqTypes params actual && length params == length univ)
+    guard (typeKind field `eqType` TySubst.substTy (TySubst.zipTvSubst univ actual) (R.scaledThing scaled))
     pure field
 
 {- Note [Fixed carrier records]
@@ -4431,11 +4443,17 @@ Type argument becomes one parameter at KType. The declaration uses the
 formal binder from that family. Each application translates its actual
 argument in scope. A captured term of a closed algebraic datatype can
 also index an equality between that term and the constructor applied to
-the returned witness. Translate both fields under the formal capture.
+the returned witness. The open form admits the ordered parameters
+@obj, hom, a, b, x@ with @x :: OpCat hom a b@ and witness @hom b a@.
+Translate each formal capture kind under its earlier captures. Check the
+actual witness domain after substituting the actual captures. Translate
+both fields under the formal telescope, including when those actuals
+contain a saturated promoted constructor.
 
 A retained match can change the captured term in the result. Translate
 nominal congruence with the original branch equality in its given
-orientation. The kernel checks both applications of the same declaration.
+orientation. Every preceding capture must have reflexive nominal
+evidence. The kernel checks both applications of the same declaration.
 The outer representational cast still uses 'RCoSub'.
 
 The declaration key uses the full module identity and name of the
@@ -4449,14 +4467,8 @@ trRetainedSigma :: TyCon -> [Maybe R.Type] -> R.Type -> TyCon -> [R.Type] -> M (
 trRetainedSigma sigma mask domain family captures = do
     families <- M (\st -> Right (stFamily st, st))
     dc <- either failM pure (Fam.retainedSigmaCon families sigma)
-    (_, binders, _, _) <- checkedSumEquation family
-    (params, witness) <- case binders of
-        [w] -> pure ([], w)
-        [a, w] -> pure ([a], w)
-        _ -> failM "retained Sigma codomain needs a witness and at most one capture"
-    unless (eqType domain (tyVarKind witness)) $
-        failM "retained Sigma witness domain differs from its codomain"
-    either failM pure (Fam.checkArgumentKinds params captures)
+    (params, witnessDomain) <- retainedSigmaTelescope family captures domain
+    (kinds, scope) <- trParamKinds TySubst.emptySubst params
     md <- maybe (failM "scoped sum codomain has no defining module") pure (nameModule_maybe (tyConName family))
     sigMod <- maybe (failM "Sigma has no defining module") pure (nameModule_maybe (tyConName sigma))
     let modName = moduleNameString (moduleName md)
@@ -4464,11 +4476,10 @@ trRetainedSigma sigma mask domain family captures = do
         tag = "retained-sigma:" ++ moduleStableString sigMod ++ ":" ++ moduleStableString md ++ ":" ++ getOccString (tyConName family)
         key = DKSynth modName tag
     fields <- trSlotsMasked slots mask dc
-    dom <- trLiftedTy [] domain
+    dom <- trLiftedTy scope witnessDomain
     case fields of
         [SField TMultMany w, SField TMultOne _] | w == dom -> pure ()
         _ -> failM "retained Sigma does not have the lifted Many witness and One payload"
-    kinds <- mapM (trKind [] . tyVarKind) params
     let decl = MkDecl kinds [MkCon fields]
     known <- M (\st -> Right (Map.lookup key (stIndex st), st))
     i <- case known of
@@ -4478,6 +4489,21 @@ trRetainedSigma sigma mask domain family captures = do
             pure j
         Nothing -> allocDeclWithKey key decl
     pure (i, slots)
+
+-- | Check each capture and the witness domain at the actual instantiation.
+retainedSigmaTelescope :: TyCon -> [R.Type] -> R.Type -> M ([Var], R.Type)
+retainedSigmaTelescope family captures domain = do
+    (_, binders, _, _) <- checkedSumEquation family
+    (params, witness) <- case binders of
+        [w] -> pure ([], w)
+        [a, w] -> pure ([a], w)
+        [obj, hom, a, b, x, w] -> pure ([obj, hom, a, b, x], w)
+        _ -> failM "retained Sigma codomain has an unsupported capture telescope"
+    either failM pure (Fam.checkArgumentKinds params captures)
+    let abstractDomain = tyVarKind witness
+    unless (eqType domain (TySubst.substTy (TySubst.zipTvSubst params captures) abstractDomain)) $
+        failM "retained Sigma witness domain differs from its codomain"
+    pure (params, abstractDomain)
 
 -- | Restrict the branch to a direct algebraic payload indexed by its witness.
 checkedSumEquation :: TyCon -> M (Name, [Var], TyCon, R.Type)
@@ -4497,13 +4523,25 @@ checkedSumEquation family = do
     eligibleArgs [w] [fixed, R.TyVarTy v] = v == w && isJust (Fam.monomorphicDatatype fixed)
     eligibleArgs [a, w] [R.TyVarTy first, R.TyVarTy second] =
         a == first && w == second && tcIsLiftedTypeKind (tyVarKind a)
-    eligibleArgs [a, w] [carrier, R.TyVarTy original, other] =
-        a == original
-            && carrier `eqType` tyVarKind a
+    eligibleArgs [x, w] [carrier, R.TyVarTy original, other] =
+        isJust (Fam.monomorphicDatatype carrier) && matchingField x w carrier original other
+    eligibleArgs [obj, hom, a, b, x, w] [carrier, R.TyVarTy original, other]
+        | tcIsLiftedTypeKind (tyVarKind obj)
+        , eqType (tyVarKind a) (R.TyVarTy obj)
+        , eqType (tyVarKind b) (R.TyVarTy obj)
+        , let (headTy, indices) = splitAppTys (coreFullView (tyVarKind w))
+        , eqType headTy (R.TyVarTy hom)
+        , eqTypes indices (map R.TyVarTy [b, a])
+        , Just (_, prefix) <- splitTyConApp_maybe (coreFullView carrier)
+        , eqTypes prefix (map R.TyVarTy [obj, hom, a, b]) =
+            matchingField x w carrier original other
+    eligibleArgs _ _ = False
+    matchingField x w carrier original other =
+        x == original
+            && carrier `eqType` tyVarKind x
             && case capturedSumConstructor carrier other of
                 Just (R.TyVarTy field) -> field == w
                 _ -> False
-    eligibleArgs _ _ = False
 
 -- | Apply the exact nominal sum equation at its well-kinded arguments.
 trScopedSum :: [Bnd] -> TyCon -> [R.Type] -> M Ty
@@ -5668,8 +5706,11 @@ trSlotsFromFields declSlots mask dc args = do
                     _ -> failM "retained Sigma needs lexical parameters"
                 unless (eqTypes actuals slotArgs) $
                     failM "retained Sigma parameters differ from its codomain application"
+                (params, domain) <- retainedSigmaTelescope family actuals a
+                unless (eqTypes formals (map R.TyVarTy params)) $
+                    failM "retained Sigma slots disagree with the canonical codomain binders"
                 let schematic = mkTyConApp family formals
-                    sigmaSubst = maskSubst [Just a, Just schematic] univ
+                    sigmaSubst = maskSubst [Just domain, Just schematic] univ
                 case dataConRepArgBinders dc of
                     [Just witness, Nothing]
                         | dc == canon ->
@@ -6387,32 +6428,34 @@ trCo' env co = case co of
         unless (isStrictReflNomCo ck) $ failM ("non-reflexive size kind in Delayed coercion: " ++ pp co)
         s <- trSizeSort (let Pair k _ = coercionKind ck in k)
         CoDelayed s <$> trCo env c1 <*> trCo env c2
-    R.TyConAppCo R.Nominal sigma [domainCo, R.TyConAppCo R.Nominal family [captureCo]]
+    R.TyConAppCo R.Nominal sigma [domainCo, R.TyConAppCo R.Nominal family captureCos]
         | Fam.retainedSigmaHead sigma
         , Fam.scopedSumHead family
         , isStrictReflNomCo domainCo
+        , captureCo : reversedPrefix <- reverse captureCos
+        , length reversedPrefix `elem` [0, 4]
+        , all isStrictReflNomCo reversedPrefix
         , case captureCo of
             R.CoVarCo{} -> True
             R.SymCo (R.CoVarCo _) -> True
             _ -> False
-        , coercionRole captureCo == R.Nominal
-        , let Pair l r = coercionKind captureCo
-        , isJust (Fam.monomorphicDatatype (typeKind l)) -> do
-            let Pair domain _ = coercionKind domainCo
-                leftFamily = mkTyConApp family [l]
-                rightFamily = mkTyConApp family [r]
-                lhs = mkTyConApp sigma [domain, leftFamily]
-                rhs = mkTyConApp sigma [domain, rightFamily]
-                Pair actualL actualR = coercionKind co
-            unless (eqType lhs actualL && eqType rhs actualR) $
-                failM "retained Sigma transport has different native endpoints"
-            unless (isJust (retainedSigmaMask sigma domain leftFamily) && isJust (retainedSigmaMask sigma domain rightFamily)) $
-                failM "retained Sigma transport does not apply the live codomain"
-            (dl, _) <- tyConInfoMasked sigma [Just domain, Just leftFamily]
-            (dr, _) <- tyConInfoMasked sigma [Just domain, Just rightFamily]
-            unless (dl == dr) $ failM "retained Sigma transport changes its declaration"
-            capture <- trCo env captureCo
-            pure (CoCon (nat dl) [capture])
+        , coercionRole captureCo == R.Nominal ->
+            do
+                let Pair domain _ = coercionKind domainCo
+                    endpoints = map coercionKind captureCos
+                    leftFamily = mkTyConApp family [l | Pair l _ <- endpoints]
+                    rightFamily = mkTyConApp family [r | Pair _ r <- endpoints]
+                    lhs = mkTyConApp sigma [domain, leftFamily]
+                    rhs = mkTyConApp sigma [domain, rightFamily]
+                    Pair actualL actualR = coercionKind co
+                unless (eqType lhs actualL && eqType rhs actualR) $
+                    failM "retained Sigma transport has different native endpoints"
+                unless (isJust (retainedSigmaMask sigma domain leftFamily) && isJust (retainedSigmaMask sigma domain rightFamily)) $
+                    failM "retained Sigma transport does not apply the live codomain"
+                (dl, _) <- tyConInfoMasked sigma [Just domain, Just leftFamily]
+                (dr, _) <- tyConInfoMasked sigma [Just domain, Just rightFamily]
+                unless (dl == dr) $ failM "retained Sigma transport changes its declaration"
+                CoCon (nat dl) <$> mapM (trCo env) captureCos
     R.TyConAppCo R.Nominal tc cos -> do
         mf <- sourceFun env tc
         case mf of

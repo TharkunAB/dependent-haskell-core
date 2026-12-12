@@ -576,11 +576,11 @@ retainedSigmaCon (FamilyEnv types _ _ sigmaModule) claimed = do
         Left "Pair does not return the same Sigma parameters"
     pure dc
 
--- | Recognize a scoped sum with at most one capture before the witness.
+-- | Recognize the scoped sum arities handled by the importer.
 scopedSumHead :: TyCon -> Bool
 scopedSumHead tc = case famTyConFlav_maybe tc of
     Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) ->
-        owner == tyConName tc && tyConArity tc `elem` [1, 2]
+        owner == tyConName tc && tyConArity tc `elem` [1, 2, 6]
     _ -> False
 
 -- | Read the exact single nominal equation from the live declaration.
@@ -602,8 +602,19 @@ scopedSumBranch (FamilyEnv types _ _ _) claimed = do
             && length params == length binders
             && length (nub binders) == length binders
             && eqTypes (coAxBranchLHS b) (map mkTyVarTy binders)
-            && and (zipWith (\p v -> tyVarKind p `eqType` tyVarKind v) params binders)
-            && all (isEmptyVarSet . tyCoVarsOfType . tyVarKind) binders
+            && kindsAgree params binders
             && isEmptyVarSet (tyCoVarsOfType rhs `minusVarSet` mkVarSet binders)
         )
     pure (coAxiomName ax, binders, rhs)
+  where
+    kindsAgree ps vs
+        | length vs == 6 = case checkArgumentKinds ps (map mkTyVarTy vs) of
+            Right () -> kindsInScope [] vs
+            Left _ -> False
+        | otherwise =
+            and (zipWith (\p v -> tyVarKind p `eqType` tyVarKind v) ps vs)
+                && all (isEmptyVarSet . tyCoVarsOfType . tyVarKind) vs
+    kindsInScope _ [] = True
+    kindsInScope prefix (v : vs) =
+        isEmptyVarSet (tyCoVarsOfType (tyVarKind v) `minusVarSet` mkVarSet prefix)
+            && kindsInScope (v : prefix) vs
