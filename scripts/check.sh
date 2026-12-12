@@ -1576,6 +1576,8 @@ check_family_witnesses() {
     fi
     check_closed_family_cover "$opt" "$cell"
     check_normalized_index_family "$opt"
+    bash "$ROOT/scripts/check-specialized-family-cache.sh" "$GHC" \
+      "$build_dir/dhcore-import-dep" "$build_dir/dhcore-check" "$ohs_libdir" "$opt" "$cell/cache"
   done
   for check in stuck conflict; do
     extra=()
