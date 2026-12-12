@@ -238,10 +238,11 @@ needAllocateOpenFunction arrow Refl Refl =
         LetIndexMany of
         (typed, used, step) -> LiveNeedStep typed used (subCtxRefl [UMult MOne, UMult MMany, UZero]) step
 
--- | Both application rules keep the third free slot and its One use.
+-- | Both application rules keep the original argument and float it once.
 testOpenNeedAppLeft :: Bool
 testOpenNeedAppLeft =
-    checkOrdinary
+    checkLift @TMatchability
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
         ( preserveNeedAppLeft
             MOne
             MOOne
@@ -249,7 +250,8 @@ testOpenNeedAppLeft =
             (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
             (needAllocateOpenFunction (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability) Refl Refl)
         )
-        && check @(TCoArr (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero))) TMatchability)
+        && checkLift @(TCoArr (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero))) TMatchability)
+            [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]
             ( preserveNeedRetainedAppLeft
                 MOne
                 MOOne
@@ -258,20 +260,22 @@ testOpenNeedAppLeft =
                 (needAllocateOpenFunction (TPi ModeP Required TMultOne TMatchability (TCoArr (TVar Zero) (TVar Zero) TMatchability)) Refl Refl)
             )
   where
-    checkOrdinary ::
+    checkLift ::
+        forall result.
+        foreach (g :: List Entry) ->
         LiveNeedStep
             []
-            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+            g
             (EApp (EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
             (EApp (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
-            TMatchability
+            result
             [UMult MOne, UMult MMany, UMult MOne] ->
         Bool
-    checkOrdinary original@(LiveNeedStep typing usage oldBudget _) =
-        check @TMatchability original
+    checkLift g original@(LiveNeedStep typing usage oldBudget _) =
+        check original
             && case preserveNeedLiftApp
                 []
-                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+                g
                 TMultMany
                 TMatchability
                 (EVar (Succ Zero))
@@ -1641,7 +1645,7 @@ linearTests =
     , ("linear preservation: open One need-beta allocates the same graded argument", testOpenOneNeedAllocation)
     , ("linear preservation: open Many need-beta keeps an unused argument unevaluated", testOpenManyNeedAllocation)
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
-    , ("linear preservation: application keeps the open operand and let floating shifts it once", testOpenNeedAppLeft)
+    , ("linear preservation: ordinary and retained application float the let and shift the open operand once", testOpenNeedAppLeft)
     , ("linear preservation: a floated One let keeps a fresh index under a Many application", testNeedLiftManyApplication)
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
