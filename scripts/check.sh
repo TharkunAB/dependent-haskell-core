@@ -2918,6 +2918,28 @@ check_comb() {
   grep -Fxq '  One port: group 2 parameter 1 -> group 1 parameter 3' "$tier_batch_report"
   grep -Fxq '  One port: group 3 parameter 1 -> group 2 parameter 1' "$tier_batch_report"
   grep -Fxq '  One port: group 4 parameter 1 -> group 3 parameter 1' "$tier_batch_report"
+  "$build_dir/dhcore-comb" --verified --cert=auto-tier --entry allTiers "$tier_batch_ohs" >"$tier_batch_report"
+  grep -Fxq 'checked tier batch: root group 4' "$tier_batch_report"
+  grep -Eq '^  group 1: CTierBCK, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  grep -Eq '^  group 2: CTierBCI, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  grep -Eq '^  group 3: CTierBCIW, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  grep -Eq '^  group 4: CTierSK, [1-9][0-9]* bits, [01]+$' "$tier_batch_report"
+  diff -u <(cat <<'EOF'
+  One port: group 2 parameter 1 -> group 1 parameter 3
+  Invocation 1:
+  One port: group 3 parameter 1 -> group 2 parameter 1
+  Invocation 2:
+  One port: group 3 parameter 2 -> group 2 parameter 1
+  Invocation 1:
+  One port: group 4 parameter 2 -> group 3 parameter 1
+  One port: group 4 parameter 3 -> group 3 parameter 2
+  One port: group 4 parameter 4 -> group 3 parameter 3
+  Invocation 2:
+  One port: group 4 parameter 5 -> group 3 parameter 1
+  One port: group 4 parameter 6 -> group 3 parameter 2
+  One port: group 4 parameter 7 -> group 3 parameter 3
+EOF
+  ) <(grep -E '^  (Invocation|One port):? ' "$tier_batch_report")
   local tier_eta_dir="$build_dir/comb-check/tier-batch-default-eta"
   mkdir -p "$tier_eta_dir"
   sed 's/ -fno-do-eta-reduction//' "$ROOT/importer/examples/DepLinearTierBatch.hs" >"$tier_eta_dir/DepLinearTierBatch.hs"
@@ -2926,7 +2948,7 @@ check_comb() {
   "$build_dir/dhcore-comb" --verified --cert=auto-tier --entry entry "$tier_eta_dir/DepLinearTierBatch.ohs" \
     >"$tier_eta_dir/entry.txt" 2>"$tier_eta_dir/entry.err"
   grep -Fxq 'checked tier batch unavailable: expected an ordinary One caller of a previous opaque worker' "$tier_eta_dir/entry.err"
-  echo "PASS checked mixed tier batch through DepLinearTierBatch.caller and DepLinearTierBatch.entry"
+  echo "PASS checked mixed tier batch through DepLinearTierBatch.caller, .entry, and .allTiers"
   comb_tag_eval=$("$build_dir/dhcore-comb" --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_tag_eval"; exit 1; }
   grep -q 'status:    AGREE' <<<"$comb_tag_eval" || {
     echo "$comb_tag_eval"; echo "FAIL dhcore-comb eval DepTag.deepTwo"; exit 1;
