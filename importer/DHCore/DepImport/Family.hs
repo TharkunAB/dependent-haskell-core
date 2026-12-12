@@ -23,6 +23,10 @@ module DHCore.DepImport.Family (
     isLambdaFamily,
     lambdaBranches,
     lambdaFamily,
+    retainedSigmaHead,
+    retainedSigmaCon,
+    scopedSumHead,
+    scopedSumBranch,
 ) where
 
 import Control.Monad (guard, unless, zipWithM_)
@@ -34,24 +38,29 @@ import qualified Data.Set as Set
 import GHC.Builtin.WiredIn.Types (liftedTypeKind)
 import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
 import GHC.Core.Coercion.Axiom
-import GHC.Core.DataCon (DataCon, dataConOrigArgTys, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
+import GHC.Core.DataCon (DataCon, dataConExTyCoVars, dataConFullSig, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArity, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, isLazyDataConRep, isVanillaDataCon)
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
-import GHC.Core.TyCo.Rep (Coercion, Type)
+import GHC.Core.TyCo.Rep (Coercion, Type (TermVarTy), scaledMult, scaledThing)
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConName, tyConResKind, tyConTyVars)
-import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
-import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isCoinductiveTyCon, isNewTyCon, isPrimTyCon, isPromotedDataCon, isPromotedDataCon_maybe, tyConArity, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.Type (coreFullView, getTyVar_maybe, isLiftedTypeKind, isManyTy, isOneTy, mkAppTy, mkTyConApp, mkTyVarTy, splitAppTys, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
+import GHC.Data.FastString (fsLit)
+import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT, hsc_units)
 import GHC.Types.Id (sourceTableId_maybe)
-import GHC.Types.Name (Name, getOccString, stableNameCmp)
+import GHC.Types.Name (Name, getOccString, nameModule_maybe, stableNameCmp)
 import GHC.Types.TypeEnv (TypeEnv, typeEnvCoAxioms, typeEnvIds, typeEnvTyCons)
-import GHC.Types.Var (TyVar, tyVarKind)
-import GHC.Types.Var.Set (isEmptyVarSet, mkVarSet, sizeVarSet)
+import GHC.Types.Var (TyVar, isId, tyVarKind, varType)
+import GHC.Types.Var.Set (isEmptyVarSet, minusVarSet, mkVarSet, sizeVarSet)
 import GHC.Unit.External (eps_PTE, eps_fam_inst_env)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
+import GHC.Unit.Info (PackageName (PackageName))
+import GHC.Unit.Module (GenUnit (RealUnit), Module, mkModule, mkModuleName, moduleName, moduleNameString)
 import GHC.Unit.Module.ModDetails (md_fam_insts, md_types)
+import GHC.Unit.State (lookupPackageName)
+import GHC.Unit.Types (Definite (Definite))
 
 -- | Canonical family declarations and source-table exceptions in the loaded modules.
 data FamilyEnv
@@ -59,10 +68,11 @@ data FamilyEnv
         (Map.Map Name TyCon)
         (Map.Map Name (Map.Map Name (CoAxiom Branched)))
         (Set.Set Name)
+        (Maybe Module)
 
 -- | Direct Core callers must supply the declaration environment to use a family axiom.
 emptyFamilyEnv :: FamilyEnv
-emptyFamilyEnv = FamilyEnv Map.empty Map.empty Set.empty
+emptyFamilyEnv = FamilyEnv Map.empty Map.empty Set.empty Nothing
 
 ordinaryRuleTyCon :: CoAxiomRule -> Maybe TyCon
 ordinaryRuleTyCon (UnbranchedAxiom ax) = Just (coAxiomTyCon ax)
@@ -87,7 +97,10 @@ getFamilyEnv hsc current = do
                 , Just OpenTypeFamilyTyCon <- [famTyConFlav_maybe tc]
                 ]
         source = Set.fromList [tyConName tc | env <- envs, v <- typeEnvIds env, Just tc <- [sourceTableId_maybe v]]
-    pure (FamilyEnv (Map.fromList tycons) open source)
+        sigmaModule = do
+            uid <- lookupPackageName (hsc_units hsc) (PackageName (fsLit "ghc-experimental"))
+            pure (mkModule (RealUnit (Definite uid)) (mkModuleName "GHC.Sigma"))
+    pure (FamilyEnv (Map.fromList tycons) open source sigmaModule)
 
 -- | Open equations are disjoint. Closed equations retain their source order.
 data FamilyFlavour = OpenFamily | ClosedFamily deriving (Eq, Show)
@@ -111,7 +124,7 @@ data FamilyUse = FamilyUse
 
 -- | Source-table functions have an existing translation through kernel reduction.
 lookupFamily :: FamilyEnv -> TyCon -> Either String FamilyDecl
-lookupFamily (FamilyEnv types open source) claimed = do
+lookupFamily (FamilyEnv types open source _) claimed = do
     let name = tyConName claimed
     unless (Set.notMember name source) (Left "source-table family")
     tc <- maybe (Left "family declaration absent from the compiler environment") Right (Map.lookup name types)
@@ -480,7 +493,7 @@ lambdaBranches families = scopedBranches . declaredTyCon families
 
 -- | The declaration with the name of @tc@, or @tc@ if the environment does not have one.
 declaredTyCon :: FamilyEnv -> TyCon -> TyCon
-declaredTyCon (FamilyEnv types _ _) tc = Map.findWithDefault tc (tyConName tc) types
+declaredTyCon (FamilyEnv types _ _ _) tc = Map.findWithDefault tc (tyConName tc) types
 
 {- | The shape of a family from 'lambdaBranches', or the reason why the
 importer cannot translate it.
@@ -519,3 +532,76 @@ lambdaFamily families claimed = shape <$> scopedBranches tc
     distinctVars ts = do
         vs <- mapM getTyVar_maybe ts
         if sizeVarSet (mkVarSet vs) == length vs then Just vs else Nothing
+
+-- | Recognize the nominal spelling before looking up its package identity.
+retainedSigmaHead :: TyCon -> Bool
+retainedSigmaHead tc =
+    getOccString name == "Sigma"
+        && maybe False ((== "GHC.Sigma") . moduleNameString . moduleName) (nameModule_maybe name)
+  where
+    name = tyConName tc
+
+-- | Require the installed Sigma constructor and its two lazy runtime fields.
+retainedSigmaCon :: FamilyEnv -> TyCon -> Either String DataCon
+retainedSigmaCon (FamilyEnv types _ _ sigmaModule) claimed = do
+    md <- maybe (Left "the live unit database does not contain ghc-experimental") Right sigmaModule
+    let name = tyConName claimed
+    unless (retainedSigmaHead claimed && nameModule_maybe name == Just md) $
+        Left "retained sum does not use the installed Sigma"
+    tc <- maybe (Left "installed Sigma declaration absent from the live type environment") Right (Map.lookup name types)
+    unless
+        ( isAlgTyCon tc
+            && not (isNewTyCon tc || isCoinductiveTyCon tc)
+            && tyConRoles tc == [Nominal, Representational]
+        )
+        $ Left "unexpected Sigma declaration kind or parameter roles"
+    dc <- case tyConDataCons tc of
+        [c] | getOccString (dataConName c) == "Pair", nameModule_maybe (dataConName c) == Just md, dataConTyCon c == tc -> Right c
+        _ -> Left "Sigma lacks its installed Pair constructor"
+    (a, p, w, payload, result) <- case dataConFullSig dc of
+        ([a, p], [], [], [], [w, payload], result) -> Right (a, p, w, payload, result)
+        _ -> Left "Pair has additional arguments or constraints"
+    witness <- case dataConRepArgBinders dc of
+        [Just w, Nothing] -> Right w
+        bs -> Left ("Pair does not retain exactly its first field: " ++ show (map isJust bs))
+    unless (null (dataConExTyCoVars dc) && null (dataConTeleBndrs dc) && dataConRepArity dc == 2 && isLazyDataConRep dc) $
+        Left "Pair does not have exactly two lazy runtime fields"
+    unless (isId witness && isManyTy (scaledMult w) && isOneTy (scaledMult payload)) $
+        Left "Pair witness or payload multiplicity disagrees with the worker"
+    unless (varType witness `eqType` mkTyVarTy a && scaledThing w `eqType` mkTyVarTy a) $
+        Left "Pair witness does not have the declared domain"
+    unless (scaledThing payload `eqType` mkAppTy (mkTyVarTy p) (TermVarTy witness)) $
+        Left "Pair payload does not depend on its actual witness"
+    unless (result `eqType` mkTyConApp tc [mkTyVarTy a, mkTyVarTy p]) $
+        Left "Pair does not return the same Sigma parameters"
+    pure dc
+
+-- | A scoped sum's own family with no arguments before its witness.
+scopedSumHead :: TyCon -> Bool
+scopedSumHead tc = case famTyConFlav_maybe tc of
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped owner True _)) ->
+        owner == tyConName tc && tyConArity tc == 1
+    _ -> False
+
+-- | Read the exact single nominal equation from the live declaration.
+scopedSumBranch :: FamilyEnv -> TyCon -> Maybe (Name, TyVar, Type)
+scopedSumBranch (FamilyEnv types _ _ _) claimed = do
+    tc <- Map.lookup (tyConName claimed) types
+    guard (scopedSumHead tc && isLiftedTypeKind (tyConResKind tc))
+    Just (ClosedTypeFamilyTyCon (CTF_Scoped _ True ax)) <- pure (famTyConFlav_maybe tc)
+    [b] <- pure (fromBranches (coAxiomBranches ax))
+    [v] <- pure (coAxBranchTyVars b)
+    [param] <- pure (tyConTyVars tc)
+    let rhs = coAxBranchRHS b
+    guard
+        ( coAxiomTyCon ax == tc
+            && coAxiomRole ax == Nominal
+            && coAxBranchRoles b == [Nominal]
+            && null (coAxBranchCoVars b)
+            && null (cab_eta_tvs b)
+            && eqTypes (coAxBranchLHS b) [mkTyVarTy v]
+            && tyVarKind param `eqType` tyVarKind v
+            && isEmptyVarSet (tyCoVarsOfType (tyVarKind v))
+            && isEmptyVarSet (tyCoVarsOfType rhs `minusVarSet` mkVarSet [v])
+        )
+    pure (coAxiomName ax, v, rhs)
