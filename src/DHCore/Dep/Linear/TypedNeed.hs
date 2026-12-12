@@ -30,6 +30,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedIntAddValues,
     preserveNeedCaseScrut,
     preserveNeedCaseNullary,
+    preserveNeedCaseFieldOne,
     preserveNeedCaseRNullary,
     preserveNeedCaseRScrut,
     preserveNeedCaseMatchScrut,
@@ -58,14 +59,14 @@ import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseTerm (..), eraseTerms (..))
-import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
+import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshDecisionTy, freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
 import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
     BotFree (..),
     Mult (MMany, MMul, MOne, MVar),
-    SubMult (SMRefl),
+    SubMult (SMMulL, SMOne, SMRefl),
     SubUsage (SUBot, SUMult, SUZero),
     Usage (UBot, UMult, UZero),
     botFreeScale,
@@ -82,7 +83,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk, TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk, TypedSlotsUsageOk (..), TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
     LetTermVarOk,
@@ -95,6 +96,7 @@ import DHCore.Dep.Linear.Usage (
     addCtxComm,
     addCtxLen,
     addCtxZeroL,
+    addCtxZeroR,
     sameLenSym,
     sameLenTrans,
     scaleCtx (..),
@@ -122,10 +124,10 @@ import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (Con (MkCon), FieldsOf (FieldsOfNil), Is (Is), Lookup (LHere, LThere), LookupAlg, Sig)
-import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
-import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Matchable, Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), shiftE (..), shiftTy (..), tConApp (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsNil), SoloArmMult, lenCtx (..))
+import DHCore.Dep.Sig (Con (MkCon), FieldsOf (FieldsOfNil), Is (Is), Lookup (LHere, LThere), LookupAlg, MultProd (..), Sig, Slot (SField), galtTy (..))
+import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd, ReadyLazy), LazySlot (LazyTm))
+import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Matchable, Unmatchable), SlotTag (TagTm), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), revTys (..), shiftE (..), shiftTy (..), tConApp (..), tyArgs (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsField, SlotMultsNil), SlotsOk (SlotsField, SlotsNil), SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -461,24 +463,34 @@ preserveNeedCaseScrut m kq grade l ka kr arms armUse (LiveNeedStep typing use bo
 data TypedNullaryArm sig g arm r bound where
     TypedNullaryArm :: HasType sig g arm r -> TypedUsageOk sig g arm r d -> SubCtx d bound -> TypedNullaryArm sig g arm r bound
 
--- | Follow the shared constructor and arm position through the two derivations.
-lookupTypedNullaryArm ::
-    Lookup cs i (MkCon []) ->
+-- | A selected ordinary arm with both slot derivations and its join bound.
+data TypedOrdinaryArm sig g q ts slots arm r bound where
+    TypedOrdinaryArm ::
+        SlotMultsOk q slots (tyArgs (revTys ts)) pis ->
+        HasType sig g arm (galtTy slots pis (tyArgs (revTys ts)) r) ->
+        SlotMultsOk q slots (tyArgs (revTys ts)) qs ->
+        TypedUsageOk sig g arm (galtTy slots qs (tyArgs (revTys ts)) r) d ->
+        SubCtx d bound ->
+        TypedOrdinaryArm sig g q ts slots arm r bound
+
+-- | Follow the shared constructor and arm position through the derivations.
+lookupTypedOrdinaryArm ::
+    Lookup cs i (MkCon slots) ->
     Lookup alts i arm ->
     AltsOk sig g q alts cs ts r ->
     TypedAltsUsageOk sig g q alts cs ts r bound ->
-    TypedNullaryArm sig g arm r bound
-lookupTypedNullaryArm con _ _ (TAUEmpty _ _) = case con of {}
-lookupTypedNullaryArm (LThere con) _ _ (TAUOne _ _) = case con of {}
-lookupTypedNullaryArm LHere LHere (AltsCons SlotMultsNil typing AltsNil) (TAUOne SlotMultsNil use) =
+    TypedOrdinaryArm sig g q ts slots arm r bound
+lookupTypedOrdinaryArm con _ _ (TAUEmpty _ _) = case con of {}
+lookupTypedOrdinaryArm (LThere con) _ _ (TAUOne _ _) = case con of {}
+lookupTypedOrdinaryArm LHere LHere (AltsCons typeSlots typing AltsNil) (TAUOne useSlots use) =
     case sameLenR (typedUsageLen use) of
-        Is usage -> TypedNullaryArm typing use (subCtxRefl usage)
-lookupTypedNullaryArm LHere LHere (AltsCons SlotMultsNil typing _) (TAUCons SlotMultsNil use rest) =
-    TypedNullaryArm typing use (subCtxSupL (sameLenTrans (sameLenSym (typedUsageLen use)) (typedAltsUsageLen rest)))
-lookupTypedNullaryArm (LThere con) (LThere arm) (AltsCons _ _ tailTypes) (TAUCons _ headUse tailUse) =
-    case lookupTypedNullaryArm con arm tailTypes tailUse of
-        TypedNullaryArm typing use bound ->
-            TypedNullaryArm typing use (subCtxTrans bound (subCtxSupR (sameLenTrans (sameLenSym (typedUsageLen headUse)) (typedAltsUsageLen tailUse))))
+        Is usage -> TypedOrdinaryArm typeSlots typing useSlots use (subCtxRefl usage)
+lookupTypedOrdinaryArm LHere LHere (AltsCons typeSlots typing _) (TAUCons useSlots use rest) =
+    TypedOrdinaryArm typeSlots typing useSlots use (subCtxSupL (sameLenTrans (sameLenSym (typedUsageLen use)) (typedAltsUsageLen rest)))
+lookupTypedOrdinaryArm (LThere con) (LThere arm) (AltsCons _ _ tailTypes) (TAUCons _ headUse tailUse) =
+    case lookupTypedOrdinaryArm con arm tailTypes tailUse of
+        TypedOrdinaryArm typeSlots typing useSlots use bound ->
+            TypedOrdinaryArm typeSlots typing useSlots use (subCtxTrans bound (subCtxSupR (sameLenTrans (sameLenSym (typedUsageLen headUse)) (typedAltsUsageLen tailUse))))
 
 -- | Select a nullary constructor's arm without a field application.
 preserveNeedCaseNullary ::
@@ -494,8 +506,53 @@ preserveNeedCaseNullary ::
 preserveNeedCaseNullary g m alts _ _ _ con arm armTypes armUse =
     case scaleZeroCtx m g of
         Refl -> case addCtxZeroL (typedAltsUsageLen armUse) of
-            Refl -> case lookupTypedNullaryArm con arm armTypes armUse of
-                TypedNullaryArm typing use bound -> LiveNeedStep typing use bound (NCase ReadyEnd (eraseLookup alts arm))
+            Refl -> case lookupTypedOrdinaryArm con arm armTypes armUse of
+                TypedOrdinaryArm SlotMultsNil typing SlotMultsNil use bound -> LiveNeedStep typing use bound (NCase ReadyEnd (eraseLookup alts arm))
+
+-- | A One field's arm grade is bounded by the surrounding case grade.
+type OneFieldGrade :: Nat -> Ty -> Mult -> Type
+data OneFieldGrade depth annotation m where
+    OneFieldGrade :: foreach (p :: Mult) -> MultOfTy depth annotation p -> SubMult p m -> OneFieldGrade depth annotation m
+
+-- | Interpret the actual slot product, including an explicit product by One.
+oneFieldGrade :: foreach (m :: Mult) -> MultOfTy depth q m -> MultProd q TMultOne annotation -> OneFieldGrade depth annotation m
+oneFieldGrade _ MOOne MPOneL = OneFieldGrade MOne MOOne SMRefl
+oneFieldGrade m grade MPOneR = OneFieldGrade m grade SMRefl
+oneFieldGrade _ MOMany MPManyL = OneFieldGrade MMany MOMany SMRefl
+oneFieldGrade m grade MPMul = OneFieldGrade (MMul m MOne) (MOMul grade MOOne) (SMMulL SMRefl SMOne)
+
+-- | Select one lifted field and apply the arm under the original case bound.
+preserveNeedCaseFieldOne ::
+    foreach (m :: Mult) (r :: Ty) (alts :: List Expr) ->
+    MultOfTy (lenCtx g) q m ->
+    LookupAlg sig d ks cs ->
+    KArgs sig g ts ks [] ->
+    Lookup cs i (MkCon [SField TMultOne f]) ->
+    Lookup alts i arm ->
+    SlotsOk sig g [SField TMultOne f] [] [] [field] (tyArgs (revTys ts)) ->
+    TypedSlotsUsageOk sig g [SField TMultOne f] [] [] [field] (tyArgs (revTys ts)) ds ->
+    AltsOk sig g q alts cs ts r ->
+    TypedAltsUsageOk sig g q alts cs ts r da ->
+    LiveNeedStep sig g (ECase q (ECon d i ts [TagTm] [] [] [field]) r alts) (EApp arm field) r (addCtx (scaleCtx m ds) da)
+preserveNeedCaseFieldOne m r alts grade _ _ con arm (SlotsField fieldTyping SlotsNil) (TSUField _ MOOne fieldUse (TSUNil _)) armTypes armUse =
+    case freshDecisionTy Zero (shiftTy Zero r) of
+        Mentioned refute -> case refute (freshShiftedTy Zero r) of {}
+        ProvenFresh _ -> case liftAppLowerShift r of
+            Refl -> case lookupTypedOrdinaryArm con arm armTypes armUse of
+                TypedOrdinaryArm (SlotMultsField _ SlotMultsNil) typing (SlotMultsField productGrade SlotMultsNil) use armBound ->
+                    case oneFieldGrade m grade productGrade of
+                        OneFieldGrade p fieldGrade subGrade ->
+                            let lenF = typedUsageLen fieldUse
+                                lenA = typedAltsUsageLen armUse
+                             in case (scaleOneBudget lenF, addCtxZeroR lenF, sameLenR lenF) of
+                                    (Refl, Refl, Is df) ->
+                                        case addCtxComm (sameLenTrans (sameLenSym (scaleCtxLen m lenF)) lenA) of
+                                            Refl ->
+                                                LiveNeedStep
+                                                    (TyApp typing fieldTyping)
+                                                    (TUOApp (Is p) fieldGrade use fieldUse)
+                                                    (subCtxAdd armBound (subCtxScaleBF p m (typedUsageBF fieldUse) subGrade (subCtxRefl df)))
+                                                    (NCase (ReadyLazy LazyTm ReadyEnd) (eraseLookup alts arm))
 
 -- | Find the retained arm with the coercion type for its absolute tag.
 lookupTypedNullaryRArm ::

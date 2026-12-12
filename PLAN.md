@@ -1374,8 +1374,11 @@ outside the supported subset. See the [coverage counts](README.md).
        arm within the joined branch budget. A nullary constructor
        selects its corresponding ordinary or retained arm within that
        join. The retained target applies the original coercion.
-       Selection with fields and full typed preservation remain open
-       in this layer.
+       Ordinary selection of a constructor with one lifted One field
+       applies the selected arm to that field. Its usage bound uses
+       the arm join and the original scaled constructor charge.
+       General constructor selection and full typed preservation
+       remain open in this layer.
 
        The typed machine-integer addition rule charges each operand
        at Many, matching GHC's wired primitive type. A left step
