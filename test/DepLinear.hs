@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -1973,6 +1973,27 @@ testIntAddDemandSpines =
                 ) -> True
             _ -> False
 
+-- | The two flags select different variables under the same joined budget.
+testNeedCaseMatchSelection :: Bool
+testNeedCaseMatchSelection =
+    let yes = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere
+        no = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
+     in case ( preserveNeedCaseMatchM [ETerm TMatchability, ETerm TMatchability] MOne (TyVar EHere) yes no
+             , preserveNeedCaseMatchU [ETerm TMatchability, ETerm TMatchability] MOne (TyVar (EThere EHere)) yes no
+             ) of
+            ( LiveNeedStep
+                    (TyVar EHere)
+                    (TUOVar _ (Is Zero) EHere)
+                    (SCCons (UMult MOne) (UMult MMany) _ (SCCons UZero (UMult MMany) _ SCNil))
+                    (NCase ReadyEnd LHere)
+                , LiveNeedStep
+                    (TyVar (EThere EHere))
+                    (TUOVar _ (Is (Succ Zero)) (EThere EHere))
+                    (SCCons UZero (UMult MMany) _ (SCCons (UMult MOne) (UMult MMany) _ SCNil))
+                    (NCase ReadyEnd (LThere LHere))
+                ) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -2186,6 +2207,7 @@ linearTests =
     , ("linear preservation: IntAdd operand steps keep their scaled charges", testIntAddOperandSteps)
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
     , ("linear preservation: IntAdd demand paths keep the lifted slot", testIntAddDemandSpines)
+    , ("linear preservation: both matchability flags select their branch and charge", testNeedCaseMatchSelection)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

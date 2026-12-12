@@ -31,6 +31,8 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedCaseScrut,
     preserveNeedCaseRScrut,
     preserveNeedCaseMatchScrut,
+    preserveNeedCaseMatchM,
+    preserveNeedCaseMatchU,
     preserveNeedCaseLitScrut,
     preserveNeedCaseSoloScrut,
     preserveNeedHeadDeref,
@@ -51,7 +53,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -103,6 +105,8 @@ import DHCore.Dep.Linear.Usage (
     subCtxRefl,
     subCtxScaleBF,
     subCtxScaleUMulAssocBF,
+    subCtxSupL,
+    subCtxSupR,
     subCtxTrans,
     supCtx (..),
     supCtxLen,
@@ -116,8 +120,9 @@ import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (Is (Is), LookupAlg, Sig)
-import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), shiftE (..), shiftTy (..), tConApp (..))
+import DHCore.Dep.Sig (Is (Is), Lookup (LHere, LThere), LookupAlg, Sig)
+import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
+import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Matchable, Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), shiftE (..), shiftTy (..), tConApp (..))
 import DHCore.Dep.Typing (AltsOk, AltsROk, CoHas (CTrans), Entry (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
@@ -492,6 +497,34 @@ preserveNeedCaseMatchScrut m kr yes no yesUse noUse (LiveNeedStep typing use bou
                 (TUOCaseMatch (Is m) use yesUse noUse)
                 (subCtxAdd (subCtxScaleBF m m (typedUsageBF use) SMRefl bound) (subCtxRefl da))
                 (NCaseScrut edge)
+
+-- | A Matchable scrutinee selects the first arm within the joined budget.
+preserveNeedCaseMatchM ::
+    foreach (g :: List Entry) (m :: Mult) ->
+    HasType sig g yes r ->
+    TypedUsageOk sig g yes r dy ->
+    TypedUsageOk sig g no r dn ->
+    LiveNeedStep sig g (ECaseMatch (EMatch Matchable) r yes no) yes r (addCtx (scaleCtx m (zeroCtx g)) (supCtx dy dn))
+preserveNeedCaseMatchM g m typing yes no =
+    let lenY = typedUsageLen yes
+        lenN = typedUsageLen no
+     in case scaleZeroCtx m g of
+            Refl -> case addCtxZeroL (supCtxLen lenY lenN) of
+                Refl -> LiveNeedStep typing yes (subCtxSupL (sameLenTrans (sameLenSym lenY) lenN)) (NCase ReadyEnd LHere)
+
+-- | An Unmatchable scrutinee selects the second arm within the joined budget.
+preserveNeedCaseMatchU ::
+    foreach (g :: List Entry) (m :: Mult) ->
+    HasType sig g no r ->
+    TypedUsageOk sig g yes r dy ->
+    TypedUsageOk sig g no r dn ->
+    LiveNeedStep sig g (ECaseMatch (EMatch Unmatchable) r yes no) no r (addCtx (scaleCtx m (zeroCtx g)) (supCtx dy dn))
+preserveNeedCaseMatchU g m typing yes no =
+    let lenY = typedUsageLen yes
+        lenN = typedUsageLen no
+     in case scaleZeroCtx m g of
+            Refl -> case addCtxZeroL (supCtxLen lenY lenN) of
+                Refl -> LiveNeedStep typing no (subCtxSupR (sameLenTrans (sameLenSym lenY) lenN)) (NCase ReadyEnd (LThere LHere))
 
 -- | Step a literal scrutinee without changing the keys, arms, or default.
 preserveNeedCaseLitScrut ::
