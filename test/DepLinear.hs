@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneLet (..), preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -373,6 +373,52 @@ testNeedSpineDeref =
                                             (ELet TMultOne needSpineArrow oneBetaBody (replaceNeedHead needSpineBody (shiftE Zero oneBetaBody)))
                                             targetTyping
                                         )
+
+-- | The second use remains in the lazy operand of the copied function.
+manyNeedSpineBody :: Expr
+manyNeedSpineBody = EApp (EVar Zero) (EApp (EVar Zero) openNeedOperand)
+
+-- | A Many dereference keeps the RHS live and leaves its second use intact.
+testManyNeedSpineDeref :: Bool
+testManyNeedSpineDeref =
+    let valueTyping :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+        valueTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl)
+        bodyTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability
+        bodyTyping = TyApp (TyVar EHere) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+        valueUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
+        valueUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability [UMult MMany, UZero, UMult MOne]
+        bodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere))))
+        kind = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
+     in case preserveManyNeedSpineDeref
+            []
+            [ETerm oneBetaArrow, ETerm TMatchability]
+            oneBetaArrow
+            oneBetaBody
+            manyNeedSpineBody
+            (NCApp NCHole (RApp (RVar Zero) (RVar (Succ (Succ Zero)))))
+            (NeedSpineApp NeedSpineHole)
+            (NCRApp NCRHole)
+            (TyLet KMultMany kind valueTyping bodyTyping (FreshTyFlag Zero TMatchability Refl) LetIndexMany)
+            valueUsage
+            bodyUsage
+            RVLam of
+            (TUOLet _ MOMany _ _ _ _, (targetTyping, TUOLet _ MOMany _ rest _ _, SCCons captured sourceCaptured _ (SCCons argument sourceArgument _ SCNil)), step) ->
+                case (typedUsageLen rest, needStepTarget (RLet (eraseTerm oneBetaBody) (eraseTerm manyNeedSpineBody)) step) of
+                    (SameLenCons _ remaining _, Is target) ->
+                        remaining == UMult MOne
+                            && captured == UMult MMany
+                            && sourceCaptured == UMult MMany
+                            && argument == UMult MOne
+                            && sourceArgument == UMult MOne
+                            && target == RLet (eraseTerm oneBetaBody) (RApp (eraseTerm (shiftE Zero oneBetaBody)) (RApp (RVar Zero) (RVar (Succ (Succ Zero)))))
+                            && isJust
+                                ( checkTypedUsage
+                                    []
+                                    [ETerm oneBetaArrow, ETerm TMatchability]
+                                    (ELet TMultMany oneBetaArrow oneBetaBody (replaceNeedHead manyNeedSpineBody (shiftE Zero oneBetaBody)))
+                                    targetTyping
+                                )
 
 -- | Reusing the demanded closure in the third operand violates One usage.
 testNeedSpineDerefOveruse :: Bool
@@ -778,6 +824,7 @@ linearTests =
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
     , ("linear preservation: One function head dereference refuses reuse in the operand", testNeedAppDerefOveruse)
     , ("linear preservation: One dereference keeps three graded operands in order", testNeedSpineDeref)
+    , ("linear preservation: Many dereference leaves a live operand use under the original free budget", testManyNeedSpineDeref)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

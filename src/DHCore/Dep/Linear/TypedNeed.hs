@@ -7,6 +7,7 @@
 -- | Typed usage preservation for call-by-need allocation and head dereference.
 module DHCore.Dep.Linear.TypedNeed (
     NeedAppSpine (..),
+    preserveManyNeedSpineDeref,
     SpentOneLet (..),
     preserveNeedAppHeadDeref,
     preserveNeedBeta,
@@ -22,7 +23,7 @@ import DHCore.Dep.Context (Insert (InsZ))
 import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref), ctxDepth (..), fillNeedCtx (..))
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
-import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh), TypeUnusedE (TUApp), freshShiftedE, freshToTypeUnusedE)
+import DHCore.Dep.Fresh (LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp), freshShiftedE, freshToTypeUnusedE)
 import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage, weakenLambda)
 import DHCore.Dep.Linear.LambdaStep (lambdaTypeMatches)
 import DHCore.Dep.Linear.Mult (
@@ -32,15 +33,18 @@ import DHCore.Dep.Linear.Mult (
     SubUsage (SUMult),
     Usage (UMult, UZero),
     botFreeScale,
+    subUsageMany,
     uAdd (..),
+    uAddAssoc,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, uScaleZeroEq)
-import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..))
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx)
+import DHCore.Dep.Linear.Tier (LambdaUsage (..))
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
     SameLen (SameLenCons),
+    SubCtx,
     UsageCtx,
     addCtx (..),
     addCtxAssoc,
@@ -51,18 +55,21 @@ import DHCore.Dep.Linear.Usage (
     scaleCtx (..),
     scaleCtxLen,
     scaleUCtxMultEq,
+    subCtxAdd,
+    subCtxAddManyAbsorb,
+    subCtxRefl,
     zeroCtx (..),
  )
 import DHCore.Dep.Sig (Is (Is), Sig)
 import DHCore.Dep.Syntax (Expr (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasType (..), LookupEntry (EHere))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany), HasType (..), LookupEntry (EHere))
 import DHCore.Dep.Weaken (tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
-import GHC.Tuple (Tuple2, Tuple3)
+import GHC.Tuple (Tuple3)
 
 -- | The same annotation and binder depth determine the same grade.
 multOfTyUnique :: MultOfTy depth mp p -> MultOfTy depth mp q -> p :~: q
@@ -241,18 +248,6 @@ needSpineUsesHead g arrow (EApp f operand) (NeedSpineApp inner) (LUApp p _ fn ar
                 (SameLenCons _ _ _, BFCCons _ bfF _, SameLenCons _ _ _, BFCCons _ bfA _) ->
                     needSpineUsesHead g arrow f inner fn Refl (zeroAppHead bfF (botFreeScale p bfA) zero)
 
--- | A demanded head uses the binder once and the operand leaves it unused.
-oneAppSpinePorts ::
-    forall f mp a p.
-    LambdaMultiplicity True mp p ->
-    BotFree a ->
-    uAdd (UMult f) (uScale p a) :~: UMult MOne ->
-    Tuple2 (f :~: MOne) (a :~: UZero)
-oneAppSpinePorts LambdaOne BFZero same = case same of Refl -> (Refl, Refl)
-oneAppSpinePorts LambdaMany BFZero same = case same of Refl -> (Refl, Refl)
-oneAppSpinePorts LambdaOne (BFMult _) same = case same of {}
-oneAppSpinePorts LambdaMany (BFMult _) same = case same of {}
-
 -- | Move the RHS charge from the copied function to the end of the spine budget.
 moveSpineCharge ::
     SameLen f d ->
@@ -262,39 +257,58 @@ moveSpineCharge fd da = case addCtxAssoc fd da of
     Refl -> case addCtxAssoc (sameLenTrans fd da) (sameLenSym da) of
         Refl -> case addCtxComm da of Refl -> Refl
 
--- | Rebuild typing, usage and index freshness after replacing a demanded head.
+-- | Replacing a demanded head removes one binder use and charges its value once.
+type SpineReplacement :: Sig -> List Entry -> Expr -> Ty -> Usage -> UsageCtx -> Type
+data SpineReplacement sig g body r old d where
+    SpineReplacement ::
+        foreach (new :: Usage) ->
+        HasType sig g body r ->
+        LambdaUsage True g body r (new : d) ->
+        old :~: uAdd (UMult MOne) new ->
+        SpineReplacement sig g body r old d
+
+-- | Rebuild the application without changing any operand or its usage.
 replaceTypedSpineHead ::
-    forall r db dv q.
+    forall r u db dv q.
     foreach (sig :: Sig) (g :: List Entry) (arrow :: Ty) (body :: Expr) (value :: Expr) ->
     NeedAppSpine body q ->
     HasType sig (ETerm arrow : g) body r ->
-    LambdaUsage True (ETerm arrow : g) body r (UMult MOne : db) ->
-    TypeUnusedE Zero body ->
+    LambdaUsage True (ETerm arrow : g) body r (u : db) ->
     HasType sig (ETerm arrow : g) value (shiftTy Zero arrow) ->
     LambdaUsage True (ETerm arrow : g) value (shiftTy Zero arrow) (UZero : dv) ->
-    TypeUnusedE Zero value ->
     SameLen g dv ->
-    Tuple3
-        (HasType sig (ETerm arrow : g) (replaceNeedHead body value) r)
-        (LambdaUsage True (ETerm arrow : g) (replaceNeedHead body value) r (UZero : addCtx db dv))
-        (TypeUnusedE Zero (replaceNeedHead body value))
-replaceTypedSpineHead _ _ _ (EVar Zero) _ NeedSpineHole _ (LUVar EHere) _ valueType valueUses valueIndex lenV =
-    case addCtxZeroL lenV of Refl -> (valueType, valueUses, valueIndex)
-replaceTypedSpineHead sig g arrow (EApp f operand) value (NeedSpineApp inner) (TyApp typedF typedA) (LUApp p grade usesF usesA) (TUApp indexF indexA) valueType valueUses valueIndex lenV =
+    SpineReplacement sig (ETerm arrow : g) (replaceNeedHead body value) r u (addCtx db dv)
+replaceTypedSpineHead _ _ _ (EVar Zero) _ NeedSpineHole _ (LUVar EHere) valueType valueUses lenV =
+    case addCtxZeroL lenV of Refl -> SpineReplacement UZero valueType valueUses Refl
+replaceTypedSpineHead sig g arrow (EApp f operand) value (NeedSpineApp inner) (TyApp typedF typedA) (LUApp p grade usesF usesA) valueType valueUses lenV =
     case lambdaTypeMatches (ETerm arrow : g) f usesF typedF of
         Refl ->
             let usedF = lambdaTypedUsage (ETerm arrow : g) f usesF
                 usedA = lambdaTypedUsage (ETerm arrow : g) operand usesA
-             in case (typedUsageLen usedF, typedUsageBF usedF, typedUsageLen usedA, typedUsageBF usedA) of
-                    (SameLenCons _ _ lenF, BFCCons _ bfF _, SameLenCons _ _ lenA, BFCCons _ bfA _) -> case bfF of
-                        BFZero -> case needSpineErases f value inner of
-                            (_, Refl, _) -> case needSpineUsesHead g arrow f inner usesF Refl Refl of {}
-                        BFMult headF -> case oneAppSpinePorts @headF grade bfA Refl of
-                            (Refl, Refl) -> case (uScaleZeroEq p, moveSpineCharge (sameLenTrans (sameLenSym lenF) lenV) (sameLenTrans (sameLenSym lenV) (scaleCtxLen p lenA))) of
-                                (Refl, Refl) -> case replaceTypedSpineHead sig g arrow f value inner typedF usesF indexF valueType valueUses valueIndex lenV of
-                                    (typedF', usesF', indexF') -> (TyApp typedF' typedA, LUApp p grade usesF' usesA, TUApp indexF' indexA)
-replaceTypedSpineHead _ g arrow (EApp f _) _ (NeedSpineApp _) (TyAppR typedF _) (LUApp _ _ usesF _) _ _ _ _ _ =
+             in case (typedUsageLen usedF, typedUsageLen usedA) of
+                    (SameLenCons _ _ lenF, SameLenCons _ headA lenA) ->
+                        case replaceTypedSpineHead sig g arrow f value inner typedF usesF valueType valueUses lenV of
+                            SpineReplacement new newType newUses Refl ->
+                                case (uAddAssoc (UMult MOne) new (uScale p headA), moveSpineCharge (sameLenTrans (sameLenSym lenF) lenV) (sameLenTrans (sameLenSym lenV) (scaleCtxLen p lenA))) of
+                                    (Refl, Refl) -> SpineReplacement (uAdd new (uScale p headA)) (TyApp newType typedA) (LUApp p grade newUses usesA) Refl
+replaceTypedSpineHead _ g arrow (EApp f _) _ (NeedSpineApp _) (TyAppR typedF _) (LUApp _ _ usesF _) _ _ _ =
     case lambdaTypeMatches (ETerm arrow : g) f usesF typedF of {}
+
+-- | An index-fresh spine stays index-fresh after copying a shifted value.
+replaceSpineHeadIndex ::
+    foreach (body :: Expr) (value :: Expr) ->
+    NeedAppSpine body q ->
+    TypeUnusedE Zero body ->
+    TypeUnusedE Zero value ->
+    TypeUnusedE Zero (replaceNeedHead body value)
+replaceSpineHeadIndex (EVar Zero) _ NeedSpineHole _ valueIndex = valueIndex
+replaceSpineHeadIndex (EApp f _) value (NeedSpineApp inner) (TUApp indexF indexA) valueIndex =
+    TUApp (replaceSpineHeadIndex f value inner indexF valueIndex) indexA
+
+-- | The One budget leaves zero after paying for the replaced occurrence.
+oneSpineLeavesZero :: BotFree u -> UMult MOne :~: uAdd (UMult MOne) u -> u :~: UZero
+oneSpineLeavesZero BFZero _ = Refl
+oneSpineLeavesZero (BFMult _) same = case same of {}
 
 -- | Dereference the function through an ordinary application spine.
 preserveNeedSpineDeref ::
@@ -322,11 +336,73 @@ preserveNeedSpineDeref sig g arrow value body q spine ready (TyLet kmp kdom type
                 copyIndex = freshToTypeUnusedE (freshShiftedE Zero value)
              in case (scaleOneBudget lenV, needSpineErases body (shiftE Zero value) spine, eraseShift Zero value) of
                     (Refl, (Refl, Refl, Refl), Refl) ->
-                        case replaceTypedSpineHead sig g arrow body (shiftE Zero value) spine typedBody bodyUses bodyIndex typedCopy usedCopy copyIndex lenV of
-                            (typedBody', usesBody', bodyIndex') ->
-                                let live = TUOLet (Is MOne) MOOne usedValue (lambdaTypedUsage (ETerm arrow : g) body bodyUses) (SUMult SMRefl) (letIndexToTermVarOk MOOne sourceIndex)
-                                    target = TyLet kmp kdom typedValue typedBody' fresh (LetIndexFresh bodyIndex')
-                                 in (live, SpentOneLet evaluated target usesBody', NDeref (Is q) evaluated ready)
+                        case replaceTypedSpineHead sig g arrow body (shiftE Zero value) spine typedBody bodyUses typedCopy usedCopy lenV of
+                            SpineReplacement _ typedBody' usesBody' binderUse ->
+                                case typedUsageBF (lambdaTypedUsage (ETerm arrow : g) (replaceNeedHead body (shiftE Zero value)) usesBody') of
+                                    BFCCons _ remaining _ -> case oneSpineLeavesZero remaining binderUse of
+                                        Refl ->
+                                            let live = TUOLet (Is MOne) MOOne usedValue (lambdaTypedUsage (ETerm arrow : g) body bodyUses) (SUMult SMRefl) (letIndexToTermVarOk MOOne sourceIndex)
+                                                bodyIndex' = replaceSpineHeadIndex body (shiftE Zero value) spine bodyIndex copyIndex
+                                                target = TyLet kmp kdom typedValue typedBody' fresh (LetIndexFresh bodyIndex')
+                                             in (live, SpentOneLet evaluated target usesBody', NDeref (Is q) evaluated ready)
+
+-- | The extra copy fits under the Many charge already allotted to the value.
+manySpineBudget ::
+    SameLen g db ->
+    SameLen g dv ->
+    SubCtx (addCtx (addCtx db dv) (scaleCtx MMany dv)) (addCtx db (scaleCtx MMany dv))
+manySpineBudget lenB lenV =
+    case (sameLenR lenB, sameLenR lenV) of
+        (Is db, Is dv) ->
+            let bv = sameLenTrans (sameLenSym lenB) lenV
+                vs = sameLenTrans (sameLenSym lenV) (scaleCtxLen MMany lenV)
+             in case moveSpineCharge bv vs of
+                    Refl -> case addCtxAssoc (sameLenTrans bv vs) (sameLenSym vs) of
+                        Refl -> subCtxAdd (subCtxRefl db) (subCtxAddManyAbsorb MMany dv SMRefl)
+
+{- | Copy the evaluated head of a Many let. Keep the let live and bound the
+target's free usage by the source budget.
+-}
+preserveManyNeedSpineDeref ::
+    forall a r u dv db.
+    foreach (sig :: Sig) (g :: List Entry) (arrow :: Ty) (value :: Expr) (body :: Expr) (q :: NeedCtx) ->
+    NeedAppSpine body q ->
+    NeedCtxReady q ->
+    HasType sig g (ELet TMultMany arrow value body) a ->
+    LambdaUsage True g value arrow dv ->
+    LambdaUsage True (ETerm arrow : g) body r (u : db) ->
+    RValue (eraseTerm value) ->
+    Tuple3
+        (TypedUsageOk sig g (ELet TMultMany arrow value body) a (addCtx db (scaleCtx MMany dv)))
+        ( Tuple3
+            (HasType sig g (ELet TMultMany arrow value (replaceNeedHead body (shiftE Zero value))) a)
+            (TypedUsageOk sig g (ELet TMultMany arrow value (replaceNeedHead body (shiftE Zero value))) a (addCtx (addCtx db dv) (scaleCtx MMany dv)))
+            (SubCtx (addCtx (addCtx db dv) (scaleCtx MMany dv)) (addCtx db (scaleCtx MMany dv)))
+        )
+        (NeedStep (eraseTerm (ELet TMultMany arrow value body)) (eraseTerm (ELet TMultMany arrow value (replaceNeedHead body (shiftE Zero value)))))
+preserveManyNeedSpineDeref sig g arrow value body q spine ready (TyLet KMultMany kdom typedValue typedBody fresh sourceIndex) valueUses bodyUses evaluated =
+    case lambdaTypeMatches (ETerm arrow : g) body bodyUses typedBody of
+        Refl ->
+            let usedValue :: TypedUsageOk sig g value arrow dv
+                usedValue = lambdaTypedUsage g value valueUses
+                lenV = typedUsageLen usedValue
+                usedBody :: TypedUsageOk sig (ETerm arrow : g) body r (u : db)
+                usedBody = lambdaTypedUsage (ETerm arrow : g) body bodyUses
+                typedCopy :: HasType sig (ETerm arrow : g) (shiftE Zero value) (shiftTy Zero arrow)
+                typedCopy = tyWk sig Zero g value InsZ typedValue
+                usedCopy = weakenLambda Zero g (ETerm arrow : g) value InsZ valueUses
+             in case (typedUsageLen usedBody, needSpineErases body (shiftE Zero value) spine, eraseShift Zero value) of
+                    (SameLenCons _ old lenB, (Refl, Refl, Refl), Refl) ->
+                        case replaceTypedSpineHead sig g arrow body (shiftE Zero value) spine typedBody bodyUses typedCopy usedCopy lenV of
+                            SpineReplacement new typedBody' usesBody' _ ->
+                                ( TUOLet (Is MMany) MOMany usedValue usedBody (subUsageMany old) (letIndexToTermVarOk MOMany sourceIndex)
+                                ,
+                                    ( TyLet KMultMany kdom typedValue typedBody' fresh LetIndexMany
+                                    , TUOLet (Is MMany) MOMany usedValue (lambdaTypedUsage (ETerm arrow : g) (replaceNeedHead body (shiftE Zero value)) usesBody') (subUsageMany new) (letIndexToTermVarOk MOMany LetIndexMany)
+                                    , manySpineBudget lenB lenV
+                                    )
+                                , NDeref (Is q) evaluated ready
+                                )
 
 -- | At a ready application spine the zero-use spent binder cannot be demanded.
 spentOneLetNotSpineDemanded ::
