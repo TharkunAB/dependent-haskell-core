@@ -21,7 +21,10 @@ both the right-hand side and the complete body. Forcing preserves
 typing and a usage bound when the caller supplies the corresponding
 step for the right-hand side. The open example supplies each step
 and reaches a lambda under three lets. A live parent may contain a
-spent child. Both literal let grades are supported in either position
+spent child. A spent parent can lift a checked child step when
+the spent binder keeps zero usage. The same four-step example now
+uses each previous typed result at One and at Many. The proof supports
+both literal let grades in either position
 when floating a nested binding with ordinary lambda bodies.
 
 A function step preserves the argument of an ordinary or retained
@@ -33,6 +36,11 @@ A typed demand path can traverse applications, let bodies and demanded
 right-hand sides. The proof excludes a second use of a spent One cell
 along these paths. It does not derive such a path from arbitrary
 erased syntax. Keep case contexts and symbolic let grades separate.
+
+The library module `Data.Automata.ECTA.Dependent` checks finite
+tree languages with path equalities. Use `decideAccepts` to decide
+membership and `enumerate` for the list with its proofs. The model
+does not include recursion, weights or solver guards.
 
 Report self-import coverage and totality separately. Compare the same
 modules and optimization levels.

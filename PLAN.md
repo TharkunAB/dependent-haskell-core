@@ -1264,6 +1264,15 @@ self-import before closing 8f.
        dereferences the function and allocates its argument. Both
        grade profiles reach a lambda under three lets.
 
+       The example uses each typed result as the source for the next
+       step. `stepNeedDeref` checks the actual let and its ready demand
+       spine. The One proof leaves a spent cell. The Many proof keeps a
+       live cell and the bound on its usage. `stepNeedLetBody` can lift
+       a supplied step through a spent parent. In that case the child
+       must preserve the zero usage of the spent binder. The saved
+       right-hand side incurs no new charge. This example still needs
+       a typed child step at each selected position.
+
        A typed path can select a variable through the function of an
        application, a let body or a demanded right-hand side. Entering
        the body increases the slot by one. Entering the right-hand side
@@ -2621,6 +2630,24 @@ for speed: a change to it goes into the same commit as the kernel change
 that needs it, with no release of dependent-libraries. Later it can be
 released to the dependent Hackage overlay, or its modules can move into
 dependent-math.
+
+**Finite equality-constrained tree automata.**
+`Data.Automata.ECTA.Dependent` builds empty languages, transitions,
+unions and intersections. Each transition checks its label and the
+ordered child languages. A path starts at the transition root and
+uses zero-based child indices. An equality requires both paths to
+reach the same tree. Two absent paths do not satisfy the equality.
+Use `equalClass` to compare each path in a class with the first path.
+A class with fewer than two distinct paths adds no obligation.
+An explicit `EqualPaths p p` still requires that `p` exist.
+
+`Accepts` describes runs independently of enumeration. For a union
+a run chooses a side. For an intersection it carries both runs on
+the same input tree. `enumerate` constructs a finite list together
+with a run for each entry, a position for each accepted tree and
+evidence that the list contains no duplicates. `terms` returns the
+list. This proof covers finite acyclic expressions with natural
+number labels. It does not specify output order or cost.
 
 * Layout: `dhcore-lib/dhcore-lib.cabal`, `dhcore-lib/src/`, and a
   `cabal.project` at the root that lists `dhcore-lib` and the sibling
