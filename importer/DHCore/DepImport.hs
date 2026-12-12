@@ -12238,6 +12238,11 @@ its types. The translator does not translate the Core definition again.
 'pushUpstream' binds a transparent row of a @--dep@ module in the same way, so
 the types of the two modules agree.
 
+A nonrecursive row with a translatable type and an unsupported body
+introduces only its value slot. Terms and types refer to the same opaque
+slot. A reduction still needs a checked equation. Recursive definitions and
+successfully translated pinned rows continue to copy the Core body.
+
 Reductions. 'unfoldSharedAxiom' proves a source-table reduction with the
 equation ('findTransparent'). It replaces the value by the body. If the body
 is an 'EFix', it unrolls the body once, and each recursive call refers to the
@@ -12286,6 +12291,7 @@ push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Either String Expr -
 push v rhs isRec (Right ty) exprRes transparent env
     | Just _ <- sourceTableId_maybe v = case exprRes of
         Right e | transparent -> BTransparent (Just (idName v)) ty e : BVar v : env
+        Left _ | not isRec -> BVar v : env
         _ -> BDef v rhs isRec : env
     | otherwise = BVar v : env
 push _ _ _ (Left _) _ _ env = env
