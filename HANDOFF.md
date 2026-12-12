@@ -24,7 +24,13 @@ length can leave the vector unevaluated. At `-O2`,
 supply the checked `Data.List.Dependent` artifact for `size`.
 The same family can serve both `Bool` and `Nat` element types.
 A dependent result that uses `GHC.Sigma.first` still needs the
-projection body. A captured term needs a separate check.
+projection body.
+
+A sum can also capture one value of a closed datatype. When a
+retained branch returns a pair indexed by its scrutinee, the
+importer uses the actual branch equality in the direction required
+by the cast. Keep the concrete wrapper and the general
+`unOpCatSpec` example separate.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the

@@ -1259,6 +1259,14 @@ outside the supported subset. See the [coverage counts](README.md).
     The optimized `packListVec` needs the checked `size` definition
     from `Data.List.Dependent`. A result indexed by the external
     `first` projection still needs its body.
+  * A sum can instead capture one term of a closed datatype. For
+    `data OpBool = Wrap Bool`, matching `original` with `Wrap w`
+    gives evidence of `original ~ Wrap w`. The branch constructs the
+    pair at `Wrap w` with payload `Refl`. To return it at `original`,
+    the importer lifts the inverse branch equality through the pair
+    declaration with `CoCon`. The outer cast uses `RCoSub`. Reversing
+    that equality alone must fail. The general `unOpCatSpec` also
+    needs an ordered prefix of four parameters and an open witness type.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
