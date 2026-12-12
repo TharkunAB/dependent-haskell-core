@@ -42,6 +42,7 @@ import DepLexicalFocus (lexicalFocusTests)
 import DepLinear (linearTests)
 import DepLinearTier (linearTierTests)
 import DepLogical (logicalTests)
+import DepMixedTier (mixedTierTests)
 import DepModeOkFix ()
 import DepNewPackage (newPackageTest)
 import DepPrivate (privateTests)
@@ -3867,7 +3868,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ combMorphismTests ++ sliceRelTests ++ kripkeTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ combMorphismTests ++ sliceRelTests ++ kripkeTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

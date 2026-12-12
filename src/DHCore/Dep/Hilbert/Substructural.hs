@@ -116,6 +116,11 @@ module DHCore.Dep.Hilbert.Substructural (
     lowerOnePointProbeSim,
     lowerOnePointBitsRoundTrip,
 
+    -- * Mixed-basis closed applications
+    MixedBatch (..),
+    mixedBatchWhnf,
+    mixedBatchProbe,
+
     -- * Lossless bridge with DHCore.Dep.Comb.BLC (PureLam <-> PTerm)
     ltermToPTermRoundTrip,
     pWhnfStepToLamStep,

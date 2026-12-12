@@ -149,6 +149,11 @@ module Data.Logic.Hilbert.Substructural.Properties.Dependent (
     lowerOnePointProbeSim,
     lowerOnePointBitsRoundTrip,
 
+    -- * Mixed-basis closed applications
+    MixedBatch (..),
+    mixedBatchWhnf,
+    mixedBatchProbe,
+
     -- * Lossless bridge with Data.Lambda.Binary.Properties.Dependent (PureLam <-> PTerm)
     ltermToPTermRoundTrip,
     pWhnfStepToLamStep,
@@ -4054,6 +4059,265 @@ lowerOnePointBitsRoundTrip tier e _ _ eqT eqB = case reveal (abstractPTerm tier 
         Refl -> case eqT of
             Refl -> case eqB of
                 Refl -> betaBitsRoundTrip (compileOnePoint tier ht)
+
+--------------------------------------------------------------------------------
+-- Mixed-basis application simulation
+--------------------------------------------------------------------------------
+
+-- | Layer 2 with the basis retained at each primitive.
+type MixedPSim :: HTerm -> PTerm -> Type
+data MixedPSim h p where
+    MPVar :: MixedPSim (HVar x) (PVar x)
+    MPComb :: foreach (tier :: Tier) -> CombInTier tier h -> MixedPSim h (expandOnePointOpen tier h)
+    MPApp :: MixedPSim f pf -> MixedPSim a pa -> MixedPSim (HApp f a) (PApp pf pa)
+    MPWhnf :: foreach (q :: PTerm) -> PWhnfStepsTo p q -> MixedPSim h q -> MixedPSim h p
+
+-- | A homogeneous group keeps its own primitive representations when linked.
+liftPSim :: foreach (tier :: Tier) -> PSim tier h p -> MixedPSim h p
+liftPSim _ PSVar = MPVar
+liftPSim tier (PSComb c) = MPComb tier c
+liftPSim tier (PSApp f a) = MPApp (liftPSim tier f) (liftPSim tier a)
+liftPSim tier (PSWhnf (Is q) st s) = MPWhnf q st (liftPSim tier s)
+
+-- | Locate a known primitive through its left application spine.
+type PrimitiveHead :: Nat -> HTerm -> Type
+data PrimitiveHead n h where
+    AtPrim :: CombInTier tier h -> PrimitiveHead Zero h
+    AtApp :: PrimitiveHead n f -> PrimitiveHead (Succ n) (HApp f a)
+
+-- | The head's expansion and its still-lazy arguments.
+type MixedSpine :: Nat -> HTerm -> PTerm -> Type
+data MixedSpine n h p where
+    MSPrim :: foreach (tier :: Tier) -> CombInTier tier h -> MixedSpine Zero h (expandOnePointOpen tier h)
+    MSArg :: foreach (a :: PTerm) -> MixedSpine n f pf -> MixedPSim ha a -> MixedSpine (Succ n) (HApp f ha) (PApp pf a)
+
+-- | The weak-head prefix needed to expose the primitive spine.
+type ExposedSpine :: Nat -> HTerm -> PTerm -> Type
+data ExposedSpine n h p where
+    ExposedSpine :: foreach (q :: PTerm) -> PWhnfStepsTo p q -> MixedSpine n h q -> ExposedSpine n h p
+
+-- | An application cannot be an atomic combinator.
+impossibleAppComb :: CombInTier tier (HApp f a) -> value
+impossibleAppComb c = case c of {}
+
+-- | A variable cannot be an atomic combinator.
+impossibleVarComb :: CombInTier tier (HVar x) -> value
+impossibleVarComb c = case c of {}
+
+exposeMixedSpine :: foreach (p :: PTerm) -> PrimitiveHead n h -> MixedPSim h p -> ExposedSpine n h p
+exposeMixedSpine p (AtPrim _) (MPComb tier c) = ExposedSpine p StarRefl (MSPrim tier c)
+exposeMixedSpine _ (AtPrim c) (MPApp _ _) = impossibleAppComb c
+exposeMixedSpine _ (AtPrim c) MPVar = impossibleVarComb c
+exposeMixedSpine _ (AtApp _) (MPComb _ c) = impossibleAppComb c
+exposeMixedSpine (PApp f a) (AtApp headF) (MPApp sf sa) =
+    case exposeMixedSpine f headF sf of
+        ExposedSpine q steps spine -> ExposedSpine (PApp q a) (pWhnfStepsAppL steps) (MSArg a spine sa)
+exposeMixedSpine _ headH (MPWhnf q steps related) =
+    case exposeMixedSpine q headH related of
+        ExposedSpine end rest spine -> ExposedSpine end (starTrans steps rest) spine
+
+-- | Lift one head step through primitive encodings drawn from different bases.
+mixedPSimStep ::
+    foreach (h :: HTerm) (p :: PTerm) ->
+    HHeadStep h h' ->
+    MixedPSim h p ->
+    MixedPSim h' p
+mixedPSimStep (HApp HI _) p HHeadI s =
+    case exposeMixedSpine p (AtApp (AtPrim (CIT_I :: CombInTier TierBCI HI))) s of
+        ExposedSpine _ prefix (MSArg x (MSPrim tier _) sx) ->
+            MPWhnf x (starTrans prefix (tierIStep tier x)) sx
+mixedPSimStep (HApp (HApp HK _) _) p HHeadK s =
+    case exposeMixedSpine p (AtApp (AtApp (AtPrim CIT_K_BCK))) s of
+        ExposedSpine _ prefix (MSArg y (MSArg x (MSPrim _ c) sx) _) -> case c of
+            CIT_K_BCK -> MPWhnf x (starTrans prefix (kK_step x y)) sx
+            CIT_K_SK -> MPWhnf x (starTrans prefix (iK_step x y)) sx
+mixedPSimStep (HApp (HApp (HApp HB _) _) _) p HHeadB s =
+    case exposeMixedSpine p (AtApp (AtApp (AtApp (AtPrim (CIT_B :: CombInTier TierBCI HB))))) s of
+        ExposedSpine _ prefix (MSArg x (MSArg g (MSArg f (MSPrim tier _) sf) sg) sx) ->
+            case tier of
+                TierBCI -> MPWhnf (PApp f (PApp g x)) (starTrans prefix (zB_step f g x)) (MPApp sf (MPApp sg sx))
+                TierBCK -> MPWhnf (PApp f (PApp g x)) (starTrans prefix (kB_step f g x)) (MPApp sf (MPApp sg sx))
+                TierBCIW ->
+                    MPWhnf
+                        (PApp f (PApp (PApp (PLam (PVar Zero)) g) x))
+                        (starTrans prefix (rB_step f g x))
+                        (MPApp sf (MPWhnf (PApp g x) (starSingle (PWhnfAppL PWhnfBeta)) (MPApp sg sx)))
+                TierSK -> MPWhnf (PApp f (PApp g x)) (starTrans prefix (iB_step f g x)) (MPApp sf (MPApp sg sx))
+mixedPSimStep (HApp (HApp (HApp HC _) _) _) p HHeadC s =
+    case exposeMixedSpine p (AtApp (AtApp (AtApp (AtPrim (CIT_C :: CombInTier TierBCI HC))))) s of
+        ExposedSpine _ prefix (MSArg y (MSArg x (MSArg f (MSPrim tier _) sf) sx) sy) ->
+            case tier of
+                TierBCI -> MPWhnf (PApp (PApp f y) x) (starTrans prefix (zC_step f x y)) (MPApp (MPApp sf sy) sx)
+                TierBCK -> MPWhnf (PApp (PApp f y) x) (starTrans prefix (kC_step f x y)) (MPApp (MPApp sf sy) sx)
+                TierBCIW -> MPWhnf (PApp (PApp f y) x) (starTrans prefix (rC_step f x y)) (MPApp (MPApp sf sy) sx)
+                TierSK ->
+                    let k = expandOnePointOpen TierSK HK
+                        delayed = PApp (PApp (PApp (PApp k k) f) x) y
+                     in MPWhnf
+                            (PApp (PApp f y) delayed)
+                            (starTrans prefix (iC_step f x y))
+                            (MPApp (MPApp sf sy) (MPWhnf x (iCArgToX f x y) sx))
+mixedPSimStep (HApp (HApp HW _) _) p HHeadW s =
+    case exposeMixedSpine p (AtApp (AtApp (AtPrim CIT_W_BCIW))) s of
+        ExposedSpine _ prefix (MSArg x (MSArg f (MSPrim _ c) sf) sx) -> case c of
+            CIT_W_BCIW ->
+                let t = expandBetaTree (basisLeaf BasisRho) (rhoPrimTree RP_T)
+                    i = expandOnePointOpen TierBCIW HI
+                    delayed = PApp (PApp (PApp (PApp (PLam (PVar Zero)) t) x) t) i
+                 in MPWhnf
+                        (PApp (PApp f x) delayed)
+                        (starTrans prefix (rW_step f x))
+                        (MPApp (MPApp sf sx) (MPWhnf x (rWArgToX x) sx))
+            CIT_W_SK ->
+                let k = expandOnePointOpen TierSK HK
+                    i = expandOnePointOpen TierSK HI
+                    delayed = PApp (PApp (PApp k i) f) x
+                 in MPWhnf
+                        (PApp (PApp f x) delayed)
+                        (starTrans prefix (iW_step f x))
+                        (MPApp (MPApp sf sx) (MPWhnf x (iWArgToX f x) sx))
+mixedPSimStep (HApp (HApp (HApp HS _) _) _) p HHeadS s =
+    case exposeMixedSpine p (AtApp (AtApp (AtApp (AtPrim CIT_S_SK)))) s of
+        ExposedSpine _ prefix (MSArg x (MSArg g (MSArg f (MSPrim _ CIT_S_SK) sf) sg) sx) ->
+            MPWhnf (PApp (PApp f x) (PApp g x)) (starTrans prefix (iS_step f g x)) (MPApp (MPApp sf sx) (MPApp sg sx))
+mixedPSimStep (HApp f a) p (HHeadAppL step) s = mixedPSimAppStep f a p step s
+
+-- | Simulate a function step without evaluating its argument.
+mixedPSimAppStep ::
+    foreach (f :: HTerm) (a :: HTerm) (p :: PTerm) ->
+    HHeadStep f f' ->
+    MixedPSim (HApp f a) p ->
+    MixedPSim (HApp f' a) p
+mixedPSimAppStep _ _ _ _ (MPComb _ c) = case c of {}
+mixedPSimAppStep f _ (PApp pf _) step (MPApp sf sa) = MPApp (mixedPSimStep f pf step sf) sa
+mixedPSimAppStep f a _ step (MPWhnf q steps s) = MPWhnf q steps (mixedPSimAppStep f a q step s)
+
+-- | Lift a head trace while preserving the original decoded term.
+mixedPSimSteps ::
+    foreach (h :: HTerm) (p :: PTerm) ->
+    HHeadStepsTo h h' ->
+    MixedPSim h p ->
+    MixedPSim h' p
+mixedPSimSteps _ _ StarRefl s = s
+mixedPSimSteps h p (StarStep step rest) s = case hHeadStepTarget h step of
+    Reveal mid Refl -> mixedPSimSteps mid p rest (mixedPSimStep h p step s)
+
+-- | A mixed simulation of a variable reaches that same variable.
+mixedPSimVar :: MixedPSim (HVar x) p -> PWhnfStepsTo p (PVar x)
+mixedPSimVar MPVar = StarRefl
+mixedPSimVar (MPComb _ c) = case c of {}
+mixedPSimVar (MPWhnf _ steps s) = starTrans steps (mixedPSimVar s)
+
+-- | A mixed simulation of a combinator value reaches a lambda WHNF.
+mixedPSimWhnf :: foreach (h :: HTerm) (p :: PTerm) -> MixedPSim h p -> HWhnf h -> PWhnfToLam p
+mixedPSimWhnf HI p s HW_I0 = case exposeMixedSpine p (AtPrim (CIT_I :: CombInTier TierBCI HI)) s of
+    ExposedSpine _ steps (MSPrim tier _) -> pWhnfToLamPre steps (tierILam0 tier)
+mixedPSimWhnf HK p s HW_K0 = case exposeMixedSpine p (AtPrim CIT_K_BCK) s of
+    ExposedSpine _ steps (MSPrim _ c) -> case c of
+        CIT_K_BCK -> pWhnfToLamPre steps kK_lam0
+        CIT_K_SK -> pWhnfToLamPre steps iK_lam0
+mixedPSimWhnf (HApp HK _) p s HW_K1 = case exposeMixedSpine p (AtApp (AtPrim CIT_K_BCK)) s of
+    ExposedSpine _ steps (MSArg x (MSPrim _ c) _) -> case c of
+        CIT_K_BCK -> pWhnfToLamPre steps (kK_lam1 x)
+        CIT_K_SK -> pWhnfToLamPre steps (iK_lam1 x)
+mixedPSimWhnf HB p s HW_B0 = case exposeMixedSpine p (AtPrim (CIT_B :: CombInTier TierBCI HB)) s of
+    ExposedSpine _ steps (MSPrim tier _) -> pWhnfToLamPre steps (tierBLam0 tier)
+mixedPSimWhnf (HApp HB _) p s HW_B1 = case exposeMixedSpine p (AtApp (AtPrim (CIT_B :: CombInTier TierBCI HB))) s of
+    ExposedSpine _ steps (MSArg f (MSPrim tier _) _) -> pWhnfToLamPre steps (tierBLam1 tier f)
+mixedPSimWhnf (HApp (HApp HB _) _) p s HW_B2 = case exposeMixedSpine p (AtApp (AtApp (AtPrim (CIT_B :: CombInTier TierBCI HB)))) s of
+    ExposedSpine _ steps (MSArg g (MSArg f (MSPrim tier _) _) _) -> pWhnfToLamPre steps (tierBLam2 tier f g)
+mixedPSimWhnf HC p s HW_C0 = case exposeMixedSpine p (AtPrim (CIT_C :: CombInTier TierBCI HC)) s of
+    ExposedSpine _ steps (MSPrim tier _) -> pWhnfToLamPre steps (tierCLam0 tier)
+mixedPSimWhnf (HApp HC _) p s HW_C1 = case exposeMixedSpine p (AtApp (AtPrim (CIT_C :: CombInTier TierBCI HC))) s of
+    ExposedSpine _ steps (MSArg f (MSPrim tier _) _) -> pWhnfToLamPre steps (tierCLam1 tier f)
+mixedPSimWhnf (HApp (HApp HC _) _) p s HW_C2 = case exposeMixedSpine p (AtApp (AtApp (AtPrim (CIT_C :: CombInTier TierBCI HC)))) s of
+    ExposedSpine _ steps (MSArg x (MSArg f (MSPrim tier _) _) _) -> pWhnfToLamPre steps (tierCLam2 tier f x)
+mixedPSimWhnf HW p s HW_W0 = case exposeMixedSpine p (AtPrim CIT_W_BCIW) s of
+    ExposedSpine _ steps (MSPrim _ c) -> case c of
+        CIT_W_BCIW -> pWhnfToLamPre steps rW_lam0
+        CIT_W_SK -> pWhnfToLamPre steps iW_lam0
+mixedPSimWhnf (HApp HW _) p s HW_W1 = case exposeMixedSpine p (AtApp (AtPrim CIT_W_BCIW)) s of
+    ExposedSpine _ steps (MSArg f (MSPrim _ c) _) -> case c of
+        CIT_W_BCIW -> pWhnfToLamPre steps (rW_lam1 f)
+        CIT_W_SK -> pWhnfToLamPre steps (iW_lam1 f)
+mixedPSimWhnf HS p s HW_S0 = case exposeMixedSpine p (AtPrim CIT_S_SK) s of
+    ExposedSpine _ steps (MSPrim _ CIT_S_SK) -> pWhnfToLamPre steps iS_lam0
+mixedPSimWhnf (HApp HS _) p s HW_S1 = case exposeMixedSpine p (AtApp (AtPrim CIT_S_SK)) s of
+    ExposedSpine _ steps (MSArg f (MSPrim _ CIT_S_SK) _) -> pWhnfToLamPre steps (iS_lam1 f)
+mixedPSimWhnf (HApp (HApp HS _) _) p s HW_S2 = case exposeMixedSpine p (AtApp (AtApp (AtPrim CIT_S_SK))) s of
+    ExposedSpine _ steps (MSArg g (MSArg f (MSPrim _ CIT_S_SK) _) _) -> pWhnfToLamPre steps (iS_lam2 f g)
+
+mixedPSimAppVarsAcc ::
+    forall h p.
+    foreach (k :: Nat) (n :: Nat) ->
+    MixedPSim h p ->
+    MixedPSim (appSpineH h (varListH k n)) (appSpineP p (varListP k n))
+mixedPSimAppVarsAcc _ Zero s = s
+mixedPSimAppVarsAcc k (Succ n) s =
+    mixedPSimAppVarsAcc @(HApp h (HVar k)) @(PApp p (PVar k)) (Succ k) n (MPApp s MPVar)
+
+{- | A source application and the corresponding separately lowered groups.
+A leaf retains the exact tree and canonical bitstream for its own basis.
+The existing bit round-trip theorem identifies the decoder's tree with this leaf.
+-}
+type MixedBatch :: PTerm -> PTerm -> Type
+data MixedBatch source decoded where
+    MixedPart ::
+        foreach (tier :: Tier) (source :: PTerm) (tree :: BetaTree) (bits :: List Bit) ->
+        ClosedP source ->
+        lowerPTermToOnePoint tier source :~: Just tree ->
+        lowerPTermToOnePointBits tier source :~: Just bits ->
+        MixedBatch source (expandBetaTree (basisLeaf (tierBasis tier)) tree)
+    MixedApply ::
+        MixedBatch f df ->
+        MixedBatch a da ->
+        MixedBatch (PApp f a) (PApp df da)
+
+-- | Both layers of forward simulation through the same intermediate term.
+type MixedSimulation :: PTerm -> PTerm -> Type
+data MixedSimulation source decoded where
+    MixedSimulation ::
+        foreach (h :: HTerm) -> HSim source h -> MixedPSim h decoded -> MixedSimulation source decoded
+
+mixedBatchSimulation :: MixedBatch source decoded -> MixedSimulation source decoded
+mixedBatchSimulation (MixedPart tier source _ _ closed lower _) = case reveal (abstractPTerm tier source) of
+    Reveal Nothing eq -> case eq of Refl -> case lower of {}
+    Reveal (Just h) eq -> case eq of
+        Refl -> case lower of
+            Refl -> case expandOnePointClosed tier h (abstractPTermClosed tier source h closed eq) of
+                Refl ->
+                    MixedSimulation
+                        h
+                        (hsimInit tier source h eq)
+                        (liftPSim tier (compileOnePointPSim tier h (abstractPTermInBasis tier source h eq)))
+mixedBatchSimulation (MixedApply f a) = case (mixedBatchSimulation f, mixedBatchSimulation a) of
+    (MixedSimulation hf sf df, MixedSimulation ha sa da) ->
+        MixedSimulation (HApp hf ha) (HSApp sf sa) (MPApp df da)
+
+-- | Preserve termination to a lambda WHNF after linking groups in different bases.
+mixedBatchWhnf ::
+    foreach (source :: PTerm) (decoded :: PTerm) ->
+    MixedBatch source decoded ->
+    PWhnfStepsTo source (PLam body) ->
+    PWhnfToLam decoded
+mixedBatchWhnf source decoded batch steps = case mixedBatchSimulation batch of
+    MixedSimulation h fromSource fromTree ->
+        case hsimLamWhnf h (hsimSteps source h steps fromSource) of
+            MkHWhnfResult v trace whnf ->
+                mixedPSimWhnf v decoded (mixedPSimSteps h decoded trace fromTree) whnf
+
+-- | The decoded application selects the same inert probe as the source.
+mixedBatchProbe ::
+    foreach (source :: PTerm) (decoded :: PTerm) (n :: Nat) ->
+    MixedBatch source decoded ->
+    PWhnfStepsTo (appVarsP source n) (PVar i) ->
+    PWhnfStepsTo (appVarsP decoded n) (PVar i)
+mixedBatchProbe source decoded n batch steps = case mixedBatchSimulation batch of
+    MixedSimulation h fromSource fromTree ->
+        let probedH = appVarsH h n
+            probedP = appVarsP decoded n
+            trace = hsimVar probedH (hsimSteps (appVarsP source n) probedH steps (hsimAppVars n fromSource))
+         in mixedPSimVar (mixedPSimSteps probedH probedP trace (mixedPSimAppVarsAcc Zero n fromTree))
 
 --------------------------------------------------------------------------------
 -- Part 5: Lossless bridge with Data.Lambda.Binary.Properties.Dependent (PureLam <-> PTerm)
