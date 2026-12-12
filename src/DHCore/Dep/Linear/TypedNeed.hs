@@ -12,6 +12,7 @@ module DHCore.Dep.Linear.TypedNeed (
     NeedAppSpine (..),
     NeedBodyUse (..),
     letBodySpineErases,
+    matchNeedBodyType,
     needBodySpineNotUnused,
     NeedBodyStep (..),
     preserveManyNeedSpineDeref,
@@ -514,6 +515,30 @@ data NeedBodyUse sig g e a d where
         SubUsage u (UMult p) ->
         LetTermVarOk p body ->
         NeedBodyUse sig g (ELet mp dom rhs body) (lowerTy r) (addCtx db (scaleCtx p dr))
+
+-- | Lower both results after the inner typing and usage types agree.
+lowerNeedBodyType :: Maybe (a :~: b) -> Maybe (lowerTy a :~: lowerTy b)
+lowerNeedBodyType (Just Refl) = Just Refl
+lowerNeedBodyType Nothing = Nothing
+
+{- | Align the result type in mixed usage with the actual typing derivation.
+The admitted terms are ordinary lambda terms under live or spent lets.
+At a let, compare the body before lowering its type.
+-}
+matchNeedBodyType ::
+    foreach (g :: List Entry) (e :: Expr) ->
+    NeedBodyUse sig g e a d ->
+    HasType sig g e b ->
+    Maybe (a :~: b)
+matchNeedBodyType g (ELet _ dom _ body) (NeedBodyLive (TUOLet _ _ _ bodyUse _ _)) (TyLet _ _ _ typedBody _ _) =
+    lowerNeedBodyType (matchNeedBodyType (ETerm dom : g) body (NeedBodyLive bodyUse) typedBody)
+matchNeedBodyType g (ELet _ dom _ body) (NeedBodySpent (SpentOneBody _ _ bodyUse)) (TyLet _ _ _ typedBody _ _) =
+    lowerNeedBodyType (matchNeedBodyType (ETerm dom : g) body bodyUse typedBody)
+matchNeedBodyType g (ELet _ dom _ body) (NeedBodyLet _ _ _ bodyUse _ _) (TyLet _ _ _ typedBody _ _) =
+    lowerNeedBodyType (matchNeedBodyType (ETerm dom : g) body bodyUse typedBody)
+matchNeedBodyType g e (NeedBodyLive u) typing = case checkLambdaUsage True u of
+    Just ordinary -> Just (lambdaTypeMatches g e ordinary typing)
+    Nothing -> Nothing
 
 {- | A selected variable under function applications and ordinary lets.
 A let body increases the tracked slot. A let RHS keeps the tracked slot

@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLetBody, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLetBody, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -582,22 +582,30 @@ testNestedSpentNeedBody =
                      in case preserveNeedSpentLetBody arrowKind parentTyping RVLam (FreshTyFlag Zero oneBetaArrow Refl) targetIndex child of
                             NeedBodyStep
                                 typedTarget
-                                (NeedBodySpent (SpentOneBody _ _ (NeedBodySpent (SpentOneBody _ _ (NeedBodyLive _)))))
+                                used@(NeedBodySpent (SpentOneBody _ _ (NeedBodySpent (SpentOneBody _ _ (NeedBodyLive _)))))
                                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
                                 step ->
                                     case needStepTarget (RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (RVar Zero))) step of
                                         Is target ->
                                             target == RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (eraseTerm (shiftE Zero spentChildValue)))
-                                                && isNothing
-                                                    ( checkTypedUsage
-                                                        []
-                                                        [ETerm oneBetaArrow, ETerm oneBetaArrow]
-                                                        (ELet TMultOne oneBetaArrow spentParentValue (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue)))
-                                                        typedTarget
-                                                    )
+                                                && checkTarget
+                                                    [ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                                    (ELet TMultOne oneBetaArrow spentParentValue (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue)))
+                                                    typedTarget
+                                                    used
                             _ -> False
         _ -> False
   where
+    checkTarget ::
+        foreach (g :: List Entry) (e :: Expr) ->
+        HasType [] g e a ->
+        NeedBodyUse [] g e a d ->
+        Bool
+    checkTarget g e typing used =
+        isJust (matchNeedBodyType g e used typing)
+            && isNothing (checkTypedUsage [] g e typing)
+            && isNothing (matchNeedBodyType [] (EMatch Matchable) (NeedBodyLive (TUOMatch (Is []))) TyMatch)
+
     arrowKind :: HasKind sig g oneBetaArrow KType
     arrowKind = KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability
     parentTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow] spentParentValue oneBetaArrow
