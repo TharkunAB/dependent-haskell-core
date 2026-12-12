@@ -3450,7 +3450,8 @@ rigid mismatch. Masked coercion arguments must still be reflexive.
 maskOf :: TyCon -> [R.Type] -> [Maybe R.Type]
 maskOf tc args
     | [tag, carrier, _] <- args
-    , fixedRecordColumns tc tag carrier = [Just tag, Just carrier, Nothing]
+    , fixedRecordColumns tc tag carrier =
+        [Just tag, Just carrier, Nothing]
     | otherwise = go TySubst.emptySubst (tyConTyVars tc) args
   where
     go _ [] _ = []
