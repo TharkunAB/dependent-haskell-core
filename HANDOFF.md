@@ -10,13 +10,19 @@ For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the
 concrete preorder example. The terminal category's composition proof
 checks the operand equality even though the result ignores the operand.
-The abstract classifier case still needs
-a representation for kind arguments and repeated classifier variables.
-For typed call-by-need, One and Many dereference now cover finite
-ordinary application spines. An inner beta step can run under a spent
-One let. A live let can take a typed step in its right-hand side.
-The next step is to lift the resulting inner let and preserve its
-scope and usage budget.
+The abstract classifier case still needs a representation for kind
+arguments and repeated classifier variables.
+
+One and Many dereference require a ready application spine, an
+evaluated right-hand side and ordinary lambda usage evidence for
+both the right-hand side and the complete body. Forcing preserves
+typing and a usage bound when the caller supplies the corresponding
+step for the right-hand side. The open example supplies each step
+and reaches a nested lambda answer.
+A separate check can move an inner One let out of a live One or
+Many binding. It must recognize ordinary lambda usage for the inner
+and outer bodies. A general preservation proof for nested demand
+contexts remains open.
 
 Report self-import coverage and totality separately. Compare the same
 modules and optimization levels.

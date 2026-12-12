@@ -1235,22 +1235,29 @@ self-import before closing 8f.
     3. **Phase 2b — Full polymorphic `HasType`-layered graded usage checking and real-Core linear gate (done 2026-12-07):** Added `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` and single-pass `checkTypedUsage` over `HasType` derivations, handling polymorphic datatypes, multiplicity polymorphism, `ESubMult`, `LetIndexOk`, and absurd GADT branches via `IsAbsurdBranch`), path-free `-package-db` / `-package` and `--check-linear` CLI support, type-preserving `mutateLinear` controls (which preserve `HasType` while failing `TypedUsageOk`), self-contained `importer/examples/DepLinear.hs` gated at `-O0`/`-O1`/`-O2` and via GHC-free `.ohs` v9 in `scripts/check.sh`, and verification against real Core from `dependent-linear` (`Data.Linear.Dependent`, `Data.Vec.Linear.Dependent`, `Control.Linear.Region.Dependent`, `Control.Linear.Protocol.Dependent`) and `dependent-array`'s linear modules at `-O0` and `-O2`.
     4. **Phase 2c — Operational preservation for `TypedUsageOk` (strict extension):** Lift `DHCore.Dep.Linear.Preserve` and `DHCore.Dep.Linear.CallByNeed` from the monomorphic `LTy` skeleton onto full `Ty`/`HasType` derivations.
        For ordinary applications, `preserveNeedBeta` allocates a lazy
-       let with the original type and usage vector. It requires the
-       let-index premise. `NeedAppSpine` relates ordinary application
-       frames to their erased demand context. Dereference requires a
-       ready context and an evaluated right-hand side.
-       The One and Many proofs replace only the head and keep each
-       operand in place. A One binder has zero uses left. A Many
-       binder remains live. The original Many budget covers the copy.
-       The spent-binder proof rules out a second demand through any
-       ordinary application spine.
+       let with the original type and usage vector. It requires
+       `LetIndexOk` separately. `NeedAppSpine` relates ordinary application
+       frames to their erased demand context. Dereference requires
+       a ready context, an evaluated right-hand side and
+       `LambdaUsage True` for that expression and the entire body.
+       Both proofs replace the head and keep each operand in place.
+       The One proof preserves the exact budget. The binder has zero
+       uses left. With that lambda usage evidence, `SpentOneLet`
+       excludes a second demand through an ordinary application spine.
+       A Many binder remains live. The source budget bounds the new one.
 
-       The open trace composes allocation, dereference and beta
+       The open example composes allocation, dereference and beta
        reduction inside a spent let. The endpoint is a nested lambda
-       answer. A separate forcing rule lifts a typed step on the
-       right-hand side of a live let into the original demand context.
-       It preserves the body, type and usage bound. Let lifting and
-       more general demand contexts still need typed preservation.
+       answer. Its `SpentOneBody` records zero binder usage. Extending
+       the no-demand theorem to this larger fragment remains open.
+       For a live let with a ready demand spine, the forcing rule
+       requires a typed step on the right-hand side within its usage
+       budget. It preserves the body, type and usage bound. For
+       `let_p f = (let₁ x = e in v) in b`, the lift checker recognizes
+       literal One or Many for `p` and ordinary lambda usage for `v`
+       and `b`. On success, it moves `x` out with grade `p`, shifts
+       `b` below `f`, and returns a typed step with a usage bound.
+       General let lifting and nested demand contexts remain open.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
