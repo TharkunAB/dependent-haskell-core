@@ -1371,8 +1371,10 @@ outside the supported subset. See the [coverage counts](README.md).
        case composes its existing index evidence with a checked
        equality between the old and new scrutinee. A runtime step alone
        supplies no such equality. A matchability value selects its
-       arm within the joined branch budget. General constructor
-       selection and full typed preservation remain open in this layer.
+       arm within the joined branch budget. An ordinary nullary
+       constructor selects its corresponding arm within that join.
+       Selection with fields and full typed preservation remain open
+       in this layer.
 
        The typed machine-integer addition rule charges each operand
        at Many, matching GHC's wired primitive type. A left step

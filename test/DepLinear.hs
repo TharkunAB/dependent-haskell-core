@@ -24,15 +24,15 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
-import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), Sig, Slot (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), MultProd (MPOneL), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsNil), SlotsOk (SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsField, SlotMultsNil), SlotsOk (SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
@@ -1994,6 +1994,35 @@ testNeedCaseMatchSelection =
                 ) -> True
             _ -> False
 
+-- | Select constructor one after skipping a field-bearing constructor.
+testNeedCaseNullary :: Bool
+testNeedCaseNullary =
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [SField TMultOne TMatchability], MkCon []]] Zero [] [MkCon [SField TMultOne TMatchability], MkCon []]
+        fields = SlotMultsField MPOneL SlotMultsNil
+        fieldArm = TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl)
+        fieldUse = TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
+        nullaryArm = TyVar EHere
+        nullaryUse = TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere
+        armTypes = AltsCons fields fieldArm (AltsCons SlotMultsNil nullaryArm AltsNil)
+        armUses = TAUCons fields fieldUse (TAUOne SlotMultsNil nullaryUse)
+     in case preserveNeedCaseNullary
+            [ETerm TMatchability]
+            MOne
+            [ELam ModeP TMultOne TMatchability (EVar Zero), EVar Zero]
+            MOOne
+            declaration
+            KArgsNil
+            (LThere LHere)
+            (LThere LHere)
+            armTypes
+            armUses of
+            LiveNeedStep
+                (TyVar EHere)
+                (TUOVar _ (Is Zero) EHere)
+                (SCCons (UMult MOne) (UMult MMany) _ SCNil)
+                (NCase ReadyEnd (LThere LHere)) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -2208,6 +2237,7 @@ linearTests =
     , ("linear preservation: IntAdd values keep zero use and wrap at the target width", testIntAddValueWrap)
     , ("linear preservation: IntAdd demand paths keep the lifted slot", testIntAddDemandSpines)
     , ("linear preservation: both matchability flags select their branch and charge", testNeedCaseMatchSelection)
+    , ("linear preservation: the second nullary constructor selects its arm within the join", testNeedCaseNullary)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
