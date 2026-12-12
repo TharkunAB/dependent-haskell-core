@@ -1207,6 +1207,11 @@ outside the supported subset. See the [coverage counts](README.md).
     rightmost capture at index zero. A parameter or capture kind can
     refer to the leading declaration slots. Each slot kind can use
     the preceding slots.
+  * GHC can publish the equation table for a slot after it prepares
+    the Core bindings. For dependent source modules the importer can
+    recover that table from the partial interface that GHC returns
+    with those bindings. The importer keeps the original right-hand
+    side and checks it before exposing a definition.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
   * The importer can specialize an ordinary open family at a closed
     datatype such as `Nat`. It substitutes the classifier into the
@@ -1449,6 +1454,14 @@ For example, the first slot can supply `step :: Bool -> Bool`.
 A second slot can then supply a function that returns `Tag (step b)`
 for a retained argument `b`. Neither slot can refer to itself or to
 a later slot. The kernel checks the kinds again in `wfKinds`.
+
+For a concrete use, reducing `step True` can change the index of
+`'MkTag`. For one value parameter and fixed, closed field types,
+the importer builds a retained function that reconstructs the same
+constructor with its original fields at a supplied index. `CoCall`
+applies that function to the two sides of the actual index equality.
+A checked beta step at each end gives the corresponding promoted constructor.
+The kernel still requires identical parameters in `CoPro`.
 
 A parameter or capture kind can use the whole slot prefix.
 In `DepFormAFamBad`, both the family and the equation quantify

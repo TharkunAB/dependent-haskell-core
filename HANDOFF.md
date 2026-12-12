@@ -8,9 +8,14 @@ The simulation starts from a finite source reduction.
 
 Check each leading family slot kind under the preceding slots.
 For example, a second function can return `Tag (step b)` when the
-first slot supplies `step`. A concrete reduction under a promoted
-constructor can require a separate coercion between its parameters.
-The current `CoPro` rule requires identical parameters.
+first slot supplies `step`. Use the source table and the Core body
+from the same compiler invocation. An older interface can have the
+same name and type with a different body.
+
+For a concrete reduction under `'MkTag`, the importer uses `CoCall`
+and two beta steps to change one index while keeping the fields fixed.
+The field types must be closed. Leave the fixed-parameter `CoPro`
+rule in place.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the

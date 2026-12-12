@@ -295,6 +295,13 @@ branch, including a branch supplied by a default.
   an indexed result type; the bytecode backend ignores -O. The importer uses
   the native backend with an output directory. See
   `repros/NoBackendDependentCore/`.
+* **Equations published after Tidy.** GHC can add a source table to
+  the interface after it produces the Core binding. For a dependent
+  source module with an acyclic source graph, the importer can take
+  both from a single compiler invocation. It checks the module, owner
+  name, nominal table and type before it copies the table details. An old
+  target interface cannot supply this evidence. See Note [Source
+  tables published after Tidy] in `DHCoreHost.GhcExport`.
 * **Optimised Core is less regular.** At -O2, specialisation makes a
   mutually recursive group (`times` and `six_$stimes`). The importer encodes
   a group as the fixed point of a tuple, so all bindings of the demo are in
@@ -999,7 +1006,12 @@ Slice 6a gave `Kind` two constructors, `KType` and `KTy Ty`. Pico has the same t
 Three deviations and staging choices apply in slice 6a:
 
 * **Closed declaration kinds and retained fields (staging for slice 6b).** Parameter kinds (`WfKinds`), existential slot kinds (`WfSlotsEx`), and retained constructor field types (`WfSlotsFieldR`) were closed in slice 6a (`ClosedKind Zero` / `ClosedTy Zero`), and relaxed to dependent telescopes in slice 6b below.
-* **Parameterized promoted constructors (`TPro d i ts fs`, `CoPro d i ts kos`).** Any vanilla algebraic datatype (with zero or more type parameters, such as `List a` and `Maybe a`) can be promoted and matched with `ECaseR`. `CoPro` keeps the type arguments `ts` fixed and checks coercions on the field list `fs`; `CoNth` decomposes `fs`.
+* **Parameterized promoted constructors (`TPro d i ts fs`, `CoPro d i ts kos`).** Any vanilla algebraic datatype (with zero or more type parameters, such as `List a` and `Maybe a`) can be promoted and matched with `ECaseR`. `CoPro` keeps the type arguments `ts` fixed and checks coercions on the field list `fs`. `CoNth` decomposes `fs`.
+  The importer can also change one value index of a saturated vanilla
+  constructor with no declaration slots and with closed ordinary field
+  types. It keeps all fields fixed and uses the nominal index coercion
+  under a retained function. The kernel checks the application and both
+  beta steps.
 * **Pico `S_PushIrrel` at kind `KTy` (`CoAllDom`, `RCoInstK`, `SPushRTAppK`).** Pushing a representational cast across a type application `ETApp (ECastR (ETLam (KTy a1) b) rco) t` (where `rco :: TAll (KTy a1) b1 ~R TAll (KTy a2) b2`) extracts the nominal domain coercion `CoAllDom rco :: a1 ~ a2` (sound in `completeN` because `eraseKind (KTy a)` wraps `eraseTy a` in `UNom`), casts `unreflect t` from `a2` to `a1` via `CoSym (CoAllDom rco)`, and builds the result coercion with `RCoInstK rco t`. `RCoInst` remains homogeneous for GHC Core's `InstCo`, while `SPushRTApp` handles `KType` and `SPushRTAppK` handles `KTy` with zero-step erasure (`SimZero`).
 
 ### Slice 6b: Dependent parameter and slot telescopes, `irTcTyVars`/`irExTyVars`/`ir_fields` roles, and Pico `S_KPush`
