@@ -3641,7 +3641,8 @@ to the slots in that prefix. 'WfFamilyRules' checks the reconstructed LHS
 against the declaration telescope. 'CoFamily' checks the actual slot and
 capture arguments at the instantiated kinds in the same order.
 
-The importer still requires closed slot kinds for families.
+Check each slot kind with only its preceding slots in scope.
+This is the same prefix that 'WfKinds' checks in the declaration.
 -}
 
 {- | Collect 'R.AxiomCo' rule type constructors occurring inside 'R.CastTy' or
@@ -3665,10 +3666,6 @@ typeCoRuleTyCons t = case t of
     R.TyVarTy{} -> []
     R.TermVarTy{} -> []
     R.LitTy{} -> []
-
--- | Whether a translated kind has no free variables.
-isClosedKind :: Kind -> Bool
-isClosedKind k = isJust (I.elaborateTy Zero Zero (TAll ModeP unmatchableTy k TMatchability))
 
 -- | Parameter kinds of any kernel declaration.
 declParamKinds :: Decl -> [Kind]
@@ -5274,8 +5271,8 @@ trDeclMasked tc mask declSlots
         unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
         (slotKs, slotEnv) <- trDeclSlotKinds declSlots
         -- See Note [Form A family slot ordering].
-        unless (all isClosedKind slotKs) $
-            failM ("type family slot kind depends on an earlier slot (see PLAN.md Slice 9c): " ++ pp tc)
+        unless (and [isJust (I.elaborateK Zero depth k) | (depth, k) <- zip (iterate Succ Zero) slotKs]) $
+            failM ("family slot kind is outside its preceding slots: " ++ pp tc)
         (valKs, _) <- trParamKindsIn slotEnv (maskSubst mask tvs) (unmasked mask tvs)
         allRules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         rules <- case Fam.closedCoveringBranch decl of
