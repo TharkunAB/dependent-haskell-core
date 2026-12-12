@@ -24,12 +24,15 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
-import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
+import DHCore.Dep.Prim.IntAdd (IntWidth (Int64Bits))
+import DHCore.Dep.PrimCase (validKeys (..))
+import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), lowerTy (..), shiftE (..), shiftTy (..), unmatchableTy)
-import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..), WfDecls (WfDeclsNil))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsNil), SlotsOk (SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -1616,6 +1619,150 @@ testCallByNeedReusableMany =
             NeedStepResult _ (NULetLive (Is MMany) _ _ _) SCNil -> True
             NeedStepResult _ _ _ -> False
 
+-- | One closed datatype with one nullary constructor.
+type NeedCaseSig = [MkDecl [] [MkCon []]]
+
+-- | The selected constructor of the test datatype.
+type NeedCaseUnit = ECon Zero Zero [] [] [] [] []
+
+-- | An ordinary case that selects the same constructor.
+type NeedCaseRedex = ECase TMultOne NeedCaseUnit (TCon Zero) [NeedCaseUnit]
+
+-- | The result of the constructor case has the original datatype.
+needCaseUnitTyping :: HasType NeedCaseSig [] NeedCaseUnit (TCon Zero)
+needCaseUnitTyping = TyCon (LookupAlg LHere AlgInd) LHere KArgsNil SlotsNil
+
+-- | The source expression of the shared case step.
+needCaseRedexTyping :: HasType NeedCaseSig [] NeedCaseRedex (TCon Zero)
+needCaseRedexTyping =
+    TyCase
+        KMultOne
+        needCaseUnitTyping
+        (LookupAlg LHere AlgInd)
+        KArgsNil
+        (LiftedResult (KCon LHere))
+        (AltsCons SlotMultsNil needCaseUnitTyping AltsNil)
+
+-- | Reuse the same nullary constructor step under either outer case.
+needCaseUnitStep :: LiveNeedStep NeedCaseSig [] NeedCaseRedex NeedCaseUnit (TCon Zero) []
+needCaseUnitStep = LiveNeedStep needCaseUnitTyping (TUOCon (LookupAlg LHere AlgInd) LHere (TSUNil (Is []))) SCNil (NCase ReadyEnd LHere)
+
+-- | Preserve the arms of an ordinary constructor case.
+testNeedCaseScrut :: Bool
+testNeedCaseScrut =
+    case preserveNeedCaseScrut
+        MOne
+        KMultOne
+        MOOne
+        (LookupAlg LHere AlgInd)
+        KArgsNil
+        (LiftedResult (KCon LHere))
+        (AltsCons SlotMultsNil needCaseUnitTyping AltsNil)
+        (TAUOne SlotMultsNil (TUOCon (LookupAlg LHere AlgInd) LHere (TSUNil (Is []))))
+        needCaseUnitStep of
+        LiveNeedStep (TyCase _ (TyCon _ LHere _ _) _ _ _ (AltsCons _ (TyCon _ LHere _ _) AltsNil)) (TUOCase _ MOOne _ _ _) SCNil (NCaseScrut (NCase ReadyEnd LHere)) -> True
+
+-- | The retained arm keeps the original index. Its scrutinee changes.
+testNeedCaseRScrut :: Bool
+testNeedCaseRScrut =
+    let idx = KTm needCaseRedexTyping Refl
+        oldLink = CRefl idx
+        newLink = CStep (SCase ReadyEnd LHere) needCaseUnitTyping needCaseRedexTyping
+        arm = TyCoLam idx (KPro (LookupAlg LHere AlgInd) KArgsNil LHere FieldsOfNil KFieldsNil) KMatchability TyMatch
+        armUse = TUOCoLam (TUOMatch (Is [ECoer (TTm (ECase TMultOne (ECon Zero Zero [] [] [] [] []) (TCon Zero) [ECon Zero Zero [] [] [] [] []])) (TPro Zero Zero [] [])])) SUZero
+     in case preserveNeedCaseRScrut
+            MOne
+            KMultOne
+            MOOne
+            (LookupAlg LHere AlgInd)
+            KArgsNil
+            idx
+            oldLink
+            newLink
+            KMatchability
+            (AltsRCons FieldsOfNil FieldMultsNil arm AltsRNil)
+            (TARUOne FieldsOfNil FieldMultsNil armUse)
+            needCaseUnitStep of
+            LiveNeedStep
+                (TyCaseR _ (TyCon _ LHere _ _) _ (CTrans (CRefl _) (CStep (SCase ReadyEnd LHere) _ _)) _ _ _ (AltsRCons _ _ (TyCoLam _ _ _ TyMatch) AltsRNil))
+                (TUOCaseR _ MOOne _ _ _)
+                SCNil
+                (NCaseRScrut (NCase ReadyEnd LHere)) -> True
+
+-- | Both the scrutinee and the unchanged branches charge an open slot.
+testNeedCaseMatchScrut :: Bool
+testNeedCaseMatchScrut =
+    let scrut =
+            LiveNeedStep
+                (TyVar EHere)
+                (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere)
+                (subCtxRefl [UMult MOne, UZero])
+                (NCase ReadyEnd LHere) ::
+                LiveNeedStep
+                    []
+                    [ETerm TMatchability, ETerm TMatchability]
+                    (ECaseMatch (EMatch Matchable) TMatchability (EVar Zero) (EVar Zero))
+                    (EVar Zero)
+                    TMatchability
+                    [UMult MOne, UZero]
+        branch = TyVar (EThere EHere)
+        branchUse = TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
+     in case preserveNeedCaseMatchScrut MOne (LiftedResult KMatchability) branch branch branchUse branchUse scrut of
+            LiveNeedStep
+                (TyCaseMatch (TyVar EHere) _ (TyVar (EThere EHere)) (TyVar (EThere EHere)))
+                (TUOCaseMatch _ _ _ _)
+                (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                (NCaseScrut (NCase ReadyEnd LHere)) -> True
+            _ -> False
+
+-- | Keep the literal key, bound arm and default while adding two Int# values.
+testNeedCaseLitScrut :: Bool
+testNeedCaseLitScrut =
+    let scrut =
+            LiveNeedStep TyLit (TUOLit (Is [])) SCNil NIntAddValues ::
+                LiveNeedStep
+                    []
+                    []
+                    (EIntAdd Int64Bits (ELit (LInt (Nonnegative BZero))) (ELit (LInt (Nonnegative BZero))))
+                    (ELit (LInt (Nonnegative BZero)))
+                    (TPrim PInt)
+                    []
+        armUse = TUOVar (Is [ETerm (TPrim PInt)]) (Is Zero) EHere
+     in case preserveNeedCaseLitScrut
+            MOne
+            PrimitiveResult
+            (Refl :: validKeys PInt [LInt (Nonnegative BZero)] :~: True)
+            (LBCons (TyVar EHere) LBNil)
+            (TyVar EHere)
+            (TLUCons armUse (SUMult SMRefl) (TLUNil armUse (SUMult SMRefl)))
+            scrut of
+            LiveNeedStep (TyCaseLit TyLit _ Refl (LBCons (TyVar EHere) LBNil) (TyVar EHere)) (TUOCaseLit _ _ _) SCNil (NCaseLitScrut NIntAddValues) -> True
+            _ -> False
+
+-- | A strict Solo case steps the producer in the erased function position.
+testNeedCaseSoloScrut :: Bool
+testNeedCaseSoloScrut =
+    let scrut =
+            LiveNeedStep (TySolo KMatchability TyMatch) (TUOSolo (TUOMatch (Is []))) SCNil (NCase ReadyEnd LHere) ::
+                LiveNeedStep
+                    []
+                    []
+                    (ECaseMatch (EMatch Matchable) (TSolo TMatchability) (ESolo (EMatch Unmatchable)) (ESolo (EMatch Matchable)))
+                    (ESolo (EMatch Unmatchable))
+                    (TSolo TMatchability)
+                    []
+        armUse = TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl)
+     in case preserveNeedCaseSoloScrut
+            MOne
+            SoloOne
+            MOOne
+            (TyLam KMultOne KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl))
+            KMatchability
+            armUse
+            scrut of
+            LiveNeedStep (TyCaseSolo SoloOne (TySolo _ TyMatch) (TyLam _ _ (TyVar EHere) _) _) (TUOCaseSolo _ MOOne _ _) SCNil (NAppL (NCase ReadyEnd LHere)) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -1818,6 +1965,11 @@ linearTests =
     , ("linear preservation: nested demanded RHSs keep the free slot and its scaled charge", testNestedNeedRhsScope)
     , ("linear preservation: an inner Many let floats at Many under either literal grade", testOpenNeedLiftInnerMany)
     , ("linear preservation: symbolic lets retain the ordered grade product and charge", testOpenNeedLiftSymbolic)
+    , ("linear preservation: the ordinary case steps only its scrutinee", testNeedCaseScrut)
+    , ("linear preservation: the retained case composes the checked scrutinee link", testNeedCaseRScrut)
+    , ("linear preservation: matchability case scrutinee and arms keep distinct open charges", testNeedCaseMatchScrut)
+    , ("linear preservation: literal case preserves its keys and arms after a scrutinee step", testNeedCaseLitScrut)
+    , ("linear preservation: the Solo producer steps in function position", testNeedCaseSoloScrut)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

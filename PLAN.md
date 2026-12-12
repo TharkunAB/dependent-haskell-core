@@ -1362,8 +1362,15 @@ outside the supported subset. See the [coverage counts](README.md).
        usage for `v` and `b`. It moves `x` out with the ordered grade
        product `p · q`, simplifies literal One and Many, and preserves
        the lexical levels of the shifted grade. It shifts `b` below `f`
-       and bounds the new usage by the old one. General case contexts
-       and full typed preservation remain open.
+       and bounds the new usage by the old one.
+
+       Live typed congruence steps the scrutinee of ordinary and
+       retained constructor cases, matchability cases, literal cases,
+       and Solo cases. The arms keep their typing and usage. A retained
+       case composes its existing index evidence with a checked
+       equality between the old and new scrutinee. A runtime step alone
+       supplies no such equality. Case selection and full typed
+       preservation remain open in this layer.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of

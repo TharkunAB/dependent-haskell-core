@@ -25,6 +25,11 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedAppLeft,
     preserveNeedRetainedAppLeft,
     preserveNeedBeta,
+    preserveNeedCaseScrut,
+    preserveNeedCaseRScrut,
+    preserveNeedCaseMatchScrut,
+    preserveNeedCaseLitScrut,
+    preserveNeedCaseSoloScrut,
     preserveNeedHeadDeref,
     preserveNeedLetBody,
     preserveNeedLiftApp,
@@ -43,7 +48,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NDeref, NForce, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -70,7 +75,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk, TypedAltsUsageOk, TypedLitAltsUsageOk, TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
     LetTermVarOk,
@@ -96,15 +101,18 @@ import DHCore.Dep.Linear.Usage (
     subCtxScaleBF,
     subCtxScaleUMulAssocBF,
     subCtxTrans,
+    supCtx (..),
+    supCtxLen,
     usageAt (..),
     usageAtBF,
     zeroCtx (..),
  )
 import DHCore.Dep.Logical.WkInst (shiftTyInstTm, shiftTyLower)
+import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (Is (Is), Sig)
-import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), LookupEntry (EHere, EThere), lenCtx (..))
+import DHCore.Dep.Sig (Is (Is), LookupAlg, Sig)
+import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), shiftE (..), shiftTy (..), tConApp (..))
+import DHCore.Dep.Typing (AltsOk, AltsROk, CoHas (CTrans), Entry (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -366,6 +374,108 @@ preserveNeedRetainedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse 
                 (TUOAppR (Is p) grade fnUse argUse)
                 (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
                 (NAppL step)
+
+-- | Step the scrutinee of an ordinary constructor case.
+preserveNeedCaseScrut ::
+    foreach (m :: Mult) ->
+    HasKind sig g q (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) q m ->
+    LookupAlg sig d ks cs ->
+    KArgs sig g ts ks [] ->
+    RuntimeType sig g r ->
+    AltsOk sig g q alts cs ts r ->
+    TypedAltsUsageOk sig g q alts cs ts r da ->
+    LiveNeedStep sig g scrut scrut' (tConApp d ts) ds ->
+    LiveNeedStep sig g (ECase q scrut r alts) (ECase q scrut' r alts) r (addCtx (scaleCtx m ds) da)
+preserveNeedCaseScrut m kq grade l ka kr arms armUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (typedAltsUsageLen armUse) of
+        Is da ->
+            LiveNeedStep
+                (TyCase kq typing l ka kr arms)
+                (TUOCase (Is m) grade l use armUse)
+                (subCtxAdd (subCtxScaleBF m m (typedUsageBF use) SMRefl bound) (subCtxRefl da))
+                (NCaseScrut edge)
+
+-- | Keep the retained index and use a checked link to the new scrutinee.
+preserveNeedCaseRScrut ::
+    foreach (m :: Mult) ->
+    HasKind sig g q (KTy TMultiplicity) ->
+    MultOfTy (lenCtx g) q m ->
+    LookupAlg sig d ks cs ->
+    KArgs sig g ts ks [] ->
+    HasKind sig g idx (KTy (tConApp d ts)) ->
+    CoHas sig g co idx (reflect scrut) ->
+    CoHas sig g link (reflect scrut) (reflect scrut') ->
+    HasKind sig g r KType ->
+    AltsROk sig g q alts cs ts idx d Zero r ->
+    TypedAltsRUsageOk sig g q alts cs ts idx d Zero r da ->
+    LiveNeedStep sig g scrut scrut' (tConApp d ts) ds ->
+    LiveNeedStep sig g (ECaseR q idx scrut co r alts) (ECaseR q idx scrut' (CoTrans co link) r alts) r (addCtx (scaleCtx m ds) da)
+preserveNeedCaseRScrut m kq grade l ka ki old link kr arms armUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (typedAltsRUsageLen armUse) of
+        Is da ->
+            LiveNeedStep
+                (TyCaseR kq typing ki (CTrans old link) l ka kr arms)
+                (TUOCaseR (Is m) grade l use armUse)
+                (subCtxAdd (subCtxScaleBF m m (typedUsageBF use) SMRefl bound) (subCtxRefl da))
+                (NCaseRScrut edge)
+
+-- | Step the matchability test without changing either branch.
+preserveNeedCaseMatchScrut ::
+    foreach (m :: Mult) ->
+    RuntimeType sig g r ->
+    HasType sig g yes r ->
+    HasType sig g no r ->
+    TypedUsageOk sig g yes r dy ->
+    TypedUsageOk sig g no r dn ->
+    LiveNeedStep sig g scrut scrut' TMatchability ds ->
+    LiveNeedStep sig g (ECaseMatch scrut r yes no) (ECaseMatch scrut' r yes no) r (addCtx (scaleCtx m ds) (supCtx dy dn))
+preserveNeedCaseMatchScrut m kr yes no yesUse noUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (supCtxLen (typedUsageLen yesUse) (typedUsageLen noUse)) of
+        Is da ->
+            LiveNeedStep
+                (TyCaseMatch typing kr yes no)
+                (TUOCaseMatch (Is m) use yesUse noUse)
+                (subCtxAdd (subCtxScaleBF m m (typedUsageBF use) SMRefl bound) (subCtxRefl da))
+                (NCaseScrut edge)
+
+-- | Step a literal scrutinee without changing the keys, arms, or default.
+preserveNeedCaseLitScrut ::
+    foreach (m :: Mult) ->
+    RuntimeType sig g r ->
+    validKeys p ks :~: True ->
+    LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+    HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+    TypedLitAltsUsageOk sig g p m ks arms def r da ->
+    LiveNeedStep sig g scrut scrut' (TPrim p) ds ->
+    LiveNeedStep sig g (ECaseLit scrut r ks arms def) (ECaseLit scrut' r ks arms def) r (addCtx (scaleCtx m ds) da)
+preserveNeedCaseLitScrut m kr valid arms def armUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (typedLitAltsUsageLen armUse) of
+        Is da ->
+            LiveNeedStep
+                (TyCaseLit typing kr valid arms def)
+                (TUOCaseLit (Is m) use armUse)
+                (subCtxAdd (subCtxScaleBF m m (typedUsageBF use) SMRefl bound) (subCtxRefl da))
+                (NCaseLitScrut edge)
+
+-- | The erased Solo producer is the function tested by application.
+preserveNeedCaseSoloScrut ::
+    foreach (m :: Mult) ->
+    SoloArmMult q ->
+    MultOfTy (lenCtx g) q m ->
+    HasType sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) ->
+    HasKind sig g r KType ->
+    TypedUsageOk sig g arm (TArr ModeP (TTm (EMatch Unmatchable)) q field r) da ->
+    LiveNeedStep sig g scrut scrut' (TSolo field) ds ->
+    LiveNeedStep sig g (ECaseSolo scrut arm) (ECaseSolo scrut' arm) r (addCtx da (scaleCtx m ds))
+preserveNeedCaseSoloScrut m solo grade arm kr armUse (LiveNeedStep typing use bound edge) =
+    case sameLenR (typedUsageLen armUse) of
+        Is da ->
+            LiveNeedStep
+                (TyCaseSolo solo typing arm kr)
+                (TUOCaseSolo (Is m) grade use armUse)
+                (subCtxAdd (subCtxRefl da) (subCtxScaleBF m m (typedUsageBF use) SMRefl bound))
+                (NAppL edge)
 
 -- | A shifted argument preserves the binding's index premise.
 liftAppIndex :: foreach (arg :: Expr) -> LetIndexOk mp f -> LetIndexOk mp (EApp f (shiftE Zero arg))
