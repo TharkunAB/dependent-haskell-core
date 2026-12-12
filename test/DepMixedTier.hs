@@ -18,8 +18,8 @@ import DHCore.Dep.Hilbert.Substructural (
     whnfStepsPSound,
  )
 import Data.Kind (Type)
-import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..))
-import Data.Logic.Hilbert.OnePoint.Dependent (basisLeaf, decodeBetaBits, expandBetaTree)
+import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..), substP)
+import Data.Logic.Hilbert.OnePoint.Dependent (BetaTree, Bit, basisLeaf, decodeBetaBits, expandBetaTree)
 import Data.Logic.Hilbert.Substructural.Dependent (appVarsP, lowerPTermToOnePoint, lowerPTermToOnePointBits, tierBasis, whnfStepsP)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..))
@@ -38,17 +38,47 @@ type Lowered :: PTerm -> Type
 data Lowered source where
     Lowered :: foreach (decoded :: PTerm) -> MixedBatch source decoded -> Lowered source
 
-lowerPart :: foreach (tier :: Tier) (source :: PTerm) -> ClosedP source -> Maybe (Lowered source)
-lowerPart tier source closed = case reveal (lowerPTermToOnePoint tier source) of
+withLowered ::
+    forall out.
+    foreach (tier :: Tier) (source :: PTerm) ->
+    ( foreach (tree :: BetaTree) (bits :: List Bit) ->
+      lowerPTermToOnePoint tier source :~: Just tree ->
+      lowerPTermToOnePointBits tier source :~: Just bits ->
+      out
+    ) ->
+    Maybe out
+withLowered tier source use = case reveal (lowerPTermToOnePoint tier source) of
     Reveal Nothing _ -> Nothing
     Reveal (Just tree) lowerTree -> case reveal (lowerPTermToOnePointBits tier source) of
         Reveal Nothing _ -> Nothing
         Reveal (Just bits) lowerBits -> case reveal (decodeBetaBits bits) of
             Reveal Nothing _ -> Nothing
             Reveal (Just parsed) decoded -> case trans (sym decoded) (lowerOnePointBitsRoundTrip tier source tree bits lowerTree lowerBits) of
-                Refl ->
-                    Just
-                        (Lowered (expandBetaTree (basisLeaf (tierBasis tier)) parsed) (MixedPart tier source tree bits closed lowerTree lowerBits))
+                Refl -> Just (use parsed bits lowerTree lowerBits)
+
+lowerPart :: foreach (tier :: Tier) (source :: PTerm) -> ClosedP source -> Maybe (Lowered source)
+lowerPart tier source closed =
+    withLowered
+        tier
+        source
+        ( \tree bits lowerTree lowerBits ->
+            Lowered (expandBetaTree (basisLeaf (tierBasis tier)) tree) (MixedPart tier source tree bits closed lowerTree lowerBits)
+        )
+
+lowerLet ::
+    foreach (tier :: Tier) (body :: PTerm) (previous :: PTerm) (decodedPrevious :: PTerm) ->
+    ClosedP (PLam body) ->
+    MixedBatch previous decodedPrevious ->
+    Maybe (Lowered (substP Zero previous body))
+lowerLet tier body previous decodedPrevious closed predecessor =
+    withLowered
+        tier
+        (PLam body)
+        ( \tree bits lowerTree lowerBits ->
+            Lowered
+                (PApp (expandBetaTree (basisLeaf (tierBasis tier)) tree) decodedPrevious)
+                (MixedLet tier body tree bits previous closed lowerTree lowerBits predecessor)
+        )
 
 -- | Switch the two arguments given to the supplied function.
 swap :: PTerm
@@ -120,6 +150,30 @@ observeProbe source decoded expected batch =
                         )
             _ -> False
 
+-- | Substitute the two source callers, and preserve the lazy links on the decoded side.
+observeTwoLets ::
+    foreach (sndCode :: PTerm) (trueCode :: PTerm) ->
+    MixedBatch second sndCode ->
+    MixedBatch second trueCode ->
+    Bool
+observeTwoLets sndCode trueCode sndPart truePart = case reveal swap of
+    Reveal (PLam body) Refl ->
+        case lowerLet TierBCI body second sndCode closedSwap sndPart of
+            Nothing -> False
+            Just (Lowered firstLink firstBatch) ->
+                case lowerLet TierBCI (PVar Zero) (substP Zero second body) firstLink (VBPLam (VBPVar (LESucc LEZero))) firstBatch of
+                    Nothing -> False
+                    Just (Lowered lastLink lastBatch) ->
+                        case lowerPart TierBCIW (PApp selfApply selfApply) (VBPApp closedSelfApply closedSelfApply) of
+                            Nothing -> False
+                            Just (Lowered omegaCode omegaPart) ->
+                                observe
+                                    (PApp (PApp (substP Zero (substP Zero second body) (PVar Zero)) second) (PApp selfApply selfApply))
+                                    (PApp (PApp lastLink trueCode) omegaCode)
+                                    (Succ Zero)
+                                    (MixedApply (MixedApply lastBatch truePart) omegaPart)
+    _ -> False
+
 -- | Swap a lazy projection's arguments and distinguish the resulting probe.
 mixedTierTests :: List (Tuple2 String Bool)
 mixedTierTests =
@@ -147,5 +201,6 @@ mixedTierTests =
                             Zero
                             (MixedApply (MixedApply (MixedApply swapPart sndPart) falsePart) truePart)
                 )
+            , ("mixed tier: two source substitutions preserve the bound predecessor", observeTwoLets sndCode trueCode sndPart truePart)
             ]
         _ -> [("mixed tier: exact closed group lowering", False)]

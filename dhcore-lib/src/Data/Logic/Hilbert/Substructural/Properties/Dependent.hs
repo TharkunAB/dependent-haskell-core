@@ -4105,16 +4105,18 @@ impossibleVarComb :: CombInTier tier (HVar x) -> value
 impossibleVarComb c = case c of {}
 
 exposeMixedSpine :: foreach (p :: PTerm) -> PrimitiveHead n h -> MixedPSim h p -> ExposedSpine n h p
-exposeMixedSpine p (AtPrim _) (MPComb tier c) = ExposedSpine p StarRefl (MSPrim tier c)
-exposeMixedSpine _ (AtPrim c) (MPApp _ _) = impossibleAppComb c
-exposeMixedSpine _ (AtPrim c) MPVar = impossibleVarComb c
-exposeMixedSpine _ (AtApp _) (MPComb _ c) = impossibleAppComb c
-exposeMixedSpine (PApp f a) (AtApp headF) (MPApp sf sa) =
-    case exposeMixedSpine f headF sf of
-        ExposedSpine q steps spine -> ExposedSpine (PApp q a) (pWhnfStepsAppL steps) (MSArg a spine sa)
-exposeMixedSpine _ headH (MPWhnf q steps related) =
-    case exposeMixedSpine q headH related of
-        ExposedSpine end rest spine -> ExposedSpine end (starTrans steps rest) spine
+exposeMixedSpine p headH related = case related of
+    MPVar -> case headH of AtPrim c -> impossibleVarComb c
+    MPComb tier c -> case headH of
+        AtPrim _ -> ExposedSpine p StarRefl (MSPrim tier c)
+        AtApp _ -> impossibleAppComb c
+    MPApp sf sa -> case headH of
+        AtPrim c -> impossibleAppComb c
+        AtApp headF -> case p of
+            PApp f a -> case exposeMixedSpine f headF sf of
+                ExposedSpine q steps spine -> ExposedSpine (PApp q a) (pWhnfStepsAppL steps) (MSArg a spine sa)
+    MPWhnf q steps rest -> case exposeMixedSpine q headH rest of
+        ExposedSpine end restSteps spine -> ExposedSpine end (starTrans steps restSteps) spine
 
 -- | Lift one head step through primitive encodings drawn from different bases.
 mixedPSimStep ::
@@ -4256,9 +4258,11 @@ mixedPSimAppVarsAcc _ Zero s = s
 mixedPSimAppVarsAcc k (Succ n) s =
     mixedPSimAppVarsAcc @(HApp h (HVar k)) @(PApp p (PVar k)) (Succ k) n (MPApp s MPVar)
 
-{- | A source application and the corresponding separately lowered groups.
+{- | A source term and the corresponding separately lowered groups.
 A leaf retains the exact tree and canonical bitstream for its own basis.
-The existing bit round-trip theorem identifies the decoder's tree with this leaf.
+The bit round-trip theorem identifies the decoder's tree with this leaf.
+A let records the substituted source. Its decoded caller takes the predecessor
+as an argument and evaluates it only when the caller uses its value.
 -}
 type MixedBatch :: PTerm -> PTerm -> Type
 data MixedBatch source decoded where
@@ -4272,6 +4276,40 @@ data MixedBatch source decoded where
         MixedBatch f df ->
         MixedBatch a da ->
         MixedBatch (PApp f a) (PApp df da)
+    MixedLet ::
+        foreach (tier :: Tier) (body :: PTerm) (tree :: BetaTree) (bits :: List Bit) (previous :: PTerm) ->
+        ClosedP (PLam body) ->
+        lowerPTermToOnePoint tier (PLam body) :~: Just tree ->
+        lowerPTermToOnePointBits tier (PLam body) :~: Just bits ->
+        MixedBatch previous decodedPrevious ->
+        MixedBatch (substP Zero previous body) (PApp (expandBetaTree (basisLeaf (tierBasis tier)) tree) decodedPrevious)
+
+-- | Retain a caller's original basis through its exact compiled tree.
+mixedCompiledPart ::
+    foreach (tier :: Tier) (source :: PTerm) (h :: HTerm) ->
+    ClosedP source ->
+    abstractPTerm tier source :~: Just h ->
+    MixedPSim h (expandBetaTree (basisLeaf (tierBasis tier)) (compileOnePoint tier h))
+mixedCompiledPart tier source h closed eq =
+    case expandOnePointClosed tier h (abstractPTermClosed tier source h closed eq) of
+        Refl -> liftPSim tier (compileOnePointPSim tier h (abstractPTermInBasis tier source h eq))
+
+-- | Relate the substituted caller body to an application of the Hilbert caller.
+mixedLetHSim ::
+    foreach (tier :: Tier) (body :: PTerm) (hBody :: HTerm) (hCaller :: HTerm) (previous :: PTerm) (hPrevious :: HTerm) ->
+    abstractPTerm tier body :~: Just hBody ->
+    elimVarH tier Zero hBody :~: Just hCaller ->
+    HSim previous hPrevious ->
+    HSim (substP Zero previous body) (HApp hCaller hPrevious)
+mixedLetHSim tier body hBody hCaller previous hPrevious abstractBody abstractCaller fromPrevious =
+    case psubstPNil (Succ Zero) body of
+        Refl -> case psubstPCons Zero previous [] body of
+            Refl -> case psubstHNil hCaller of
+                Refl ->
+                    HSRef
+                        (Is (psubstH [hPrevious] hBody))
+                        (elimVarRef tier [] hBody hCaller hPrevious abstractCaller)
+                        (HSClos (Is tier) (Is [previous]) (Is [hPrevious]) (Is body) (Is hBody) (ACons2 fromPrevious ANil2) abstractBody)
 
 -- | Both layers of forward simulation through the same intermediate term.
 type MixedSimulation :: PTerm -> PTerm -> Type
@@ -4284,15 +4322,24 @@ mixedBatchSimulation (MixedPart tier source _ _ closed lower _) = case reveal (a
     Reveal Nothing eq -> case eq of Refl -> case lower of {}
     Reveal (Just h) eq -> case eq of
         Refl -> case lower of
-            Refl -> case expandOnePointClosed tier h (abstractPTermClosed tier source h closed eq) of
-                Refl ->
-                    MixedSimulation
-                        h
-                        (hsimInit tier source h eq)
-                        (liftPSim tier (compileOnePointPSim tier h (abstractPTermInBasis tier source h eq)))
+            Refl -> MixedSimulation h (hsimInit tier source h eq) (mixedCompiledPart tier source h closed eq)
 mixedBatchSimulation (MixedApply f a) = case (mixedBatchSimulation f, mixedBatchSimulation a) of
     (MixedSimulation hf sf df, MixedSimulation ha sa da) ->
         MixedSimulation (HApp hf ha) (HSApp sf sa) (MPApp df da)
+mixedBatchSimulation (MixedLet tier body _ _ previous closed lower _ predecessor) =
+    case reveal (abstractPTerm tier body) of
+        Reveal Nothing eqBody -> case eqBody of Refl -> case lower of {}
+        Reveal (Just hBody) eqBody -> case eqBody of
+            Refl -> case reveal (elimVarH tier Zero hBody) of
+                Reveal Nothing eqCaller -> case eqCaller of Refl -> case lower of {}
+                Reveal (Just hCaller) eqCaller -> case eqCaller of
+                    Refl -> case lower of
+                        Refl -> case mixedBatchSimulation predecessor of
+                            MixedSimulation hPrevious fromPrevious decodedPrevious ->
+                                MixedSimulation
+                                    (HApp hCaller hPrevious)
+                                    (mixedLetHSim tier body hBody hCaller previous hPrevious eqBody eqCaller fromPrevious)
+                                    (MPApp (mixedCompiledPart tier (PLam body) hCaller closed Refl) decodedPrevious)
 
 -- | Preserve termination to a lambda WHNF after linking groups in different bases.
 mixedBatchWhnf ::
