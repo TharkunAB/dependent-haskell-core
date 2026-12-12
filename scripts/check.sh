@@ -1504,6 +1504,41 @@ check_source_coherence() {
   grep -q '^SKIP change ' <<<"$report" && grep -q '^0 checked, 0 failed, 1 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
 }
 
+check_normalized_index_boxes() {
+  local opt cell artifact report polarity form literal family true_type=false
+  for opt in $(ex_opts 0 2); do
+    cell="$build_dir/normalized-index-boxes-O$opt"
+    artifact="$cell/IndexBoxWitnesses.ohs"
+    mkdir -p "$cell"
+    "$build_dir/dhcore-import-dep" --no-eval --check-linear --emit-ohs "$artifact" \
+      "$ohs_libdir" "$cell" "$opt" "$ROOT/importer/examples/normalized-index-family/IndexBoxWitnesses.hs" both >"$cell/import.log"
+    "$build_dir/dhcore-check" --no-eval --check-linear --show-assumptions "$artifact" both >"$cell/independent.log"
+    for report in "$cell/import.log" "$cell/independent.log"; do
+      grep -Fx '9 checked, 0 failed, 0 outside the subset' "$report"
+      grep -Fx '9 changed bindings rejected, 0 accepted, 0 not changed' "$report"
+      grep -E '^OK   mixedRoles :: .+\[linear\]$' "$report"
+      for polarity in True False; do
+        for form in Bare Applied; do
+          literal=$(sed -n "s/^OK   literal$form$polarity :: //p" "$report")
+          family=$(sed -n "s/^OK   family$form$polarity :: //p" "$report")
+          [[ -n "$literal" && "$family" == "$literal" ]] || { cat "$report"; exit 1; }
+        done
+        if [[ "$polarity" == True ]]; then
+          true_type=$literal
+        else
+          [[ "$literal" != "$true_type" ]] || { cat "$report"; exit 1; }
+        fi
+      done
+    done
+    for polarity in True False; do
+      for form in Bare Applied; do
+        grep -Fx "LOCAL ASSUMPTIONS family$form$polarity: none" "$cell/independent.log"
+      done
+    done
+  done
+  echo "PASS declared nominal companion casts and mixed constructor roles"
+}
+
 check_dep_rep_binders() {
   local lvl fixture report n
   # These workers receive primitive representational evidence through a boxed dictionary.
@@ -1536,6 +1571,7 @@ check_family_witnesses() {
     else
       grep -q '^9 checked, 0 failed, 4 outside the subset' <<<"$family"
     fi
+    check_normalized_index_family "$opt"
   done
   for check in stuck conflict; do
     extra=()
@@ -1555,6 +1591,100 @@ check_family_witnesses() {
     fi
   done
   echo "PASS saturated open and closed family equations"
+}
+
+# Register the provider as a package and keep its source out of the client path.
+prepare_normalized_index_provider() {
+  local opt=$1 cell=$2 variant=$3 unit=$4
+  local examples="$ROOT/importer/examples/normalized-index-family"
+  local pkg_dir="$cell/package" pkg_db="$cell/db"
+  local ghc_pkg base_id
+  ghc_pkg="$(dirname "$(command -v "$GHC")")/ghc-pkg"
+  base_id=$("$ghc_pkg" --global field base id --simple-output)
+  mkdir -p "$pkg_dir" "$cell/source" "$cell/import"
+  [[ -d "$pkg_db" ]] || "$ghc_pkg" init "$pkg_db"
+  local provider="$cell/source/IndexProvider.hs"
+  if [[ "$variant" == changed ]]; then
+    sed -e "s/^type instance Top @Form Ops = 'Bit 'True$/type instance Top @Form Ops = 'Bit 'False/" \
+      -e "s/^type ExpectedTop = 'Bit 'True$/type ExpectedTop = 'Bit 'False/" "$examples/IndexProvider.hs" > "$provider"
+  else
+    cp "$examples/IndexProvider.hs" "$provider"
+  fi
+  "$build_dir/dhcore-import-dep" --no-eval --emit-ohs "$cell/IndexProvider.ohs" \
+    "$ohs_libdir" "$cell/import" "$opt" "$provider" > "$cell/issuer.log" || { cat "$cell/issuer.log"; return 1; }
+  grep -F 'OK   providerTop :: ' "$cell/issuer.log"
+  local -a flags=(-v0 -package-env - -fforce-recomp "-O$opt" -c -dcore-lint -dstg-lint
+    -fno-zap-coercions -fno-erase-total-proofs -this-unit-id "$unit" -hidir "$pkg_dir" -odir "$pkg_dir")
+  "$GHC" "${flags[@]}" "$provider"
+  "$GHC" "${flags[@]}" "$examples/IndexTwin.hs"
+  mv "$provider" "$cell/IndexProvider.source"
+  ar rcs "$pkg_dir/libHS$unit.a" "$pkg_dir/IndexProvider.o" "$pkg_dir/IndexTwin.o"
+  cat > "$pkg_dir/package.conf" <<EOF_PKG
+name: ${unit%-0}
+version: 0
+id: $unit
+key: $unit
+exposed: True
+exposed-modules: IndexProvider IndexTwin
+import-dirs: $pkg_dir
+library-dirs: $pkg_dir
+hs-libraries: HS$unit
+depends: $base_id
+EOF_PKG
+  "$ghc_pkg" --package-db "$pkg_db" update "$pkg_dir/package.conf"
+}
+
+check_normalized_index_family() {
+  local opt=$1 out_dir binding cell
+  local unit=dhcore-normalized-index-family-0
+  local examples="$ROOT/importer/examples/normalized-index-family"
+  mkdir -p "$build_dir/normalized-index-family-O$opt"
+  out_dir=$(cd "$build_dir/normalized-index-family-O$opt" && pwd)
+  local original="$out_dir/original" changed="$out_dir/changed"
+  mkdir -p "$out_dir/client" "$out_dir/raw"
+  prepare_normalized_index_provider "$opt" "$original" original "$unit"
+  cp "$examples/IndexClient.hs" "$examples/IndexStaleClient.hs" "$out_dir/client/"
+  local client="$out_dir/client/IndexClient.hs" artifact="$out_dir/IndexClient.ohs"
+  "$build_dir/dhcore-import-dep" --no-eval --show-assumptions --package-db "$original/db" --package "$unit" \
+    --emit-ohs "$artifact" "$ohs_libdir" "$out_dir/client" "$opt" "$client" > "$out_dir/import.log"
+  "$build_dir/dhcore-check" --no-eval --show-assumptions "$artifact" > "$out_dir/independent.log"
+  for binding in checkTop checkOther checkBot checkMeet checkJoin checkImp checkNested checkLifted checkSynonym checkNestedRhs checkCaptureCong; do
+    grep -F "OK   $binding :: " "$out_dir/import.log"
+    grep -Fq "OK   $binding :: " "$out_dir/independent.log"
+    grep -Fxq "LOCAL ASSUMPTIONS $binding: none" "$out_dir/independent.log"
+  done
+  for binding in stuckOpen stuckAbsent stuckTwin classDiscriminator; do
+    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'no canonical promoted family equation at a closed discriminator'
+  done
+  for binding in paramCarrier abstractCarrier; do
+    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'fixed family requires a closed monomorphic result carrier'
+  done
+  for binding in nestedFamilyRhs nonlinearRhs unusedCapture; do
+    grep -F "SKIP $binding:" "$out_dir/import.log" | grep -F 'promoted family must have a linear constructor RHS'
+  done
+  grep -F 'SKIP compatibleOverlap:' "$out_dir/import.log" | grep -F 'open family equations have no rigid mismatch'
+  timeout 30 "$build_dir/raw-checks" --normalized-index "$ohs_libdir" "$opt" "$original/db" "$unit" \
+    "$out_dir/raw" "$client" "$artifact" "$out_dir/wrong-index.ohs"
+  expect_ohs_reject "$out_dir/wrong-index.log" '^FAIL checkBot:' \
+    timeout 30 "$build_dir/dhcore-check" --no-eval "$out_dir/wrong-index.ohs"
+
+  prepare_normalized_index_provider "$opt" "$changed" changed "$unit"
+  client="$out_dir/client/IndexStaleClient.hs"
+  for cell in "$original" "$changed"; do
+    "$build_dir/dhcore-import-dep" --no-eval --package-db "$cell/db" --package "$unit" \
+      --dep "$cell/IndexProvider.ohs" --emit-ohs "$cell/client.ohs" \
+      "$ohs_libdir" "$cell/import" "$opt" "$client" > "$cell/import.log"
+    grep -F 'OK   useProvider :: ' "$cell/import.log"
+    "$build_dir/dhcore-check" --no-eval --show-assumptions --dep "$cell/IndexProvider.ohs" \
+      "$cell/client.ohs" > "$cell/independent.log"
+    grep -Fx 'LOCAL ASSUMPTIONS useProvider: none' "$cell/independent.log"
+  done
+  "$build_dir/dhcore-import-dep" --no-eval --package-db "$changed/db" --package "$unit" \
+    --dep "$original/IndexProvider.ohs" "$ohs_libdir" "$changed/import" "$opt" "$client" > "$out_dir/stale-issuer.log"
+  grep -E '^SKIP useProvider(:| \(assumed :: )' "$out_dir/stale-issuer.log"
+  expect_ohs_reject "$out_dir/stale-reader.log" '^linking failed: ABI hash mismatch for imported global .*providerTop.*SlotVal' \
+    "$build_dir/dhcore-check" --no-eval --dep "$changed/IndexProvider.ohs" "$original/client.ohs"
+  echo "PASS promoted family results through hidden interfaces at -O$opt"
 }
 
 check_strict_primitive() {
@@ -3493,6 +3623,7 @@ batch_add "DepSoloWorker" check_solo_worker
 batch_add "NativeSoloWire" check_native_solo_wire
 batch_add "BigMagnitude" check_big_magnitude
 batch_add "FamilyWitnesses" check_family_witnesses
+batch_add "IndexBoxWitnesses" check_normalized_index_boxes
 batch_add "DepRepBinders" check_dep_rep_binders
 batch_add "SourceCoherence" check_source_coherence
 batch_add "DepPlus" check_dep_plus

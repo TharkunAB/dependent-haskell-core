@@ -62,6 +62,7 @@ main = do
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut] -> do
             withArgs [libdir, out, file, dictOut, dictFile] main
             withArgs [libdir, familyFile, familyOut] RawFamily.main
+        "--normalized-index" : rest -> withArgs ("--normalized-index" : rest) RawFamily.main
         [libdir, out, file, dictOut, dictFile] -> do
             withArgs [libdir] $ do
                 RawFunCoherence.main

@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check raw family indices, telescopes and declaration identities on real compiler axioms.
@@ -6,13 +7,16 @@ module RawFamily (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport.Family
+import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileToDependentCoreWithOpts)
+import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), readOhsFile, stampOhsAbiHashes, writeOhsFile)
 import Data.List (elemIndex, find)
 import FamilyConformance (checkFamilyKernel)
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, maybeTyCon)
 import qualified GHC.Core as Core
-import GHC.Core.Coercion (mkReflCo)
+import GHC.Core.Coercion (coercionLKind, mkReflCo)
 import GHC.Core.Coercion.Axiom
+import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import qualified GHC.Core.TyCo.Rep as R
 import GHC.Core.TyCon (FamTyConFlav (..), famTyConFlav_maybe, tyConName)
 import GHC.Core.Type (mkTyConApp, mkTyConTy, mkTyVarTy)
@@ -22,10 +26,21 @@ import GHC.Types.Name (getOccString)
 import GHC.Types.TypeEnv (typeEnvTyCons)
 import GHC.Utils.Outputable (ppr, showSDocUnsafe)
 import System.Environment (getArgs)
+import Text.Read (readMaybe)
 
 main :: IO ()
-main = do
-    [libdir, source, out] <- getArgs
+main =
+    getArgs >>= \case
+        [libdir, source, out] -> ordinaryFamilyControls libdir source out
+        ["--normalized-index", libdir, optText, db, package, out, source, artifact, wrongIndex]
+            | Just opt <- readMaybe optText -> do
+                normalizedIndexControls libdir opt db package out source
+                writeWrongIndex artifact wrongIndex
+        _ -> fail "expected an ordinary or source-hidden promoted family fixture"
+
+-- | Check ordinary lifted-result family controls.
+ordinaryFamilyControls :: FilePath -> FilePath -> FilePath -> IO ()
+ordinaryFamilyControls libdir source out = do
     (cm, env) <- runGhc (Just libdir) $ do
         df <- getSessionDynFlags
         let config = foldl gopt_unset (foldl gopt_set (updOptLevel 0 df{ghcLink = NoLink, objectDir = Just out, hiDir = Just out}) [Opt_DoCoreLinting, Opt_ExposeAllUnfoldings, Opt_PrintExplicitCoercions, Opt_NoTypeableBinds]) [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
@@ -94,6 +109,67 @@ main = do
         _ -> fail "expected a closed family declaration for Pick"
     checkFamilyKernel
     putStrLn "PASS 5 native family applications, 2 conservative boundaries, 9 forged applications rejected, open kind mask and authentic branch remap"
+
+-- | Check explicit nominal axioms from the real source-hidden client.
+normalizedIndexControls :: FilePath -> Int -> FilePath -> String -> FilePath -> FilePath -> IO ()
+normalizedIndexControls libdir opt db package out source = do
+    compiled <- compileToDependentCoreWithOpts (GhcCompileOpts [db] [package]) [] libdir out opt source
+    let families = ccFamilies compiled
+        acquire binding family =
+            case [ (axiom, args)
+                 | (name, rhs) <- Core.flattenBinds (ccBinds compiled)
+                 , getOccString name == binding
+                 , (UnbranchedAxiom axiom, args) <- exprAxioms rhs
+                 , getOccString (tyConName (coAxiomTyCon axiom)) == family
+                 ] of
+                use : _ -> pure use
+                [] -> fail ("missing native axiom in " ++ binding)
+        decode ax args = decodeFamily families (UnbranchedAxiom ax) args
+        reject expected result = case result of
+            Left actual -> unless (actual == expected) (fail actual)
+            Right _ -> fail ("accepted forged indexed axiom: " ++ expected)
+    (top, topArgs) <- acquire "checkTop" "Top"
+    (other, otherArgs) <- acquire "checkOther" "Top"
+    topUse <- either fail pure (decode top topArgs)
+    otherUse <- either fail pure (decode other otherArgs)
+    unless
+        (useBranch topUse /= useBranch otherUse && not (eqType (useRhs topUse) (useRhs otherUse)))
+        (fail "different Top discriminators did not select different branches and results")
+    let topBranch = coAxiomSingleBranch top
+        changed = top{co_ax_branches = unbranched topBranch{cab_rhs = coAxBranchRHS (coAxiomSingleBranch other)}}
+    reject "family endpoints disagree with the registered declaration" (decode changed topArgs)
+    reject "family axiom role or flavour mismatch" (decode top{co_ax_role = Representational} topArgs)
+    (meet, meetArgs) <- acquire "checkMeet" "Meet"
+    genuine <- either fail pure (decode meet meetArgs)
+    case meetArgs of
+        [x, y] -> do
+            swapped <- either fail pure (decode meet [y, x])
+            unless (not (eqTypes (useLhs genuine) (useLhs swapped)) && not (eqType (useRhs genuine) (useRhs swapped))) $
+                fail "swapping open captures did not change both native endpoints"
+            let family = familyTyCon (useDecl genuine)
+            (selected, _, _) <- either fail pure (promotedFamilyUse families family (useLhs genuine))
+            unless (useBranch genuine == useBranch selected && eqType (useRhs genuine) (useRhs selected)) $
+                fail "normalization selected a result different from the native axiom"
+            reject "family instantiation needs reflexive nominal arguments" (decode meet [mkReflCo Representational (coercionLKind x), y])
+        _ -> fail "Meet should have two nominal open captures"
+    putStrLn "PASS native indexed selection, exact capture order, altered RHS and role rejections"
+
+-- | Keep the checked Bot body and assign it the different normalized Top type.
+writeWrongIndex :: FilePath -> FilePath -> IO ()
+writeWrongIndex path out = do
+    artifact <- readOhsFile path >>= either fail pure
+    let rows = ohsBindings artifact
+        lookupType name = case find ((== name) . ohbName) rows of
+            Just row | Just ty <- ohbType row, Just _ <- ohbBody row -> pure ty
+            _ -> fail ("missing checked normalized output for " ++ name)
+    top <- lookupType "checkTop"
+    bot <- lookupType "checkBot"
+    unless (top /= bot) (fail "the normalized Top and Bot types have the same artifact syntax")
+    let changed row
+            | ohbName row == "checkBot" = row{ohbType = Just top}
+            | otherwise = row
+    forged <- either fail pure (stampOhsAbiHashes artifact{ohsBindings = map changed rows})
+    writeOhsFile out forged
 
 -- | These cast and application forms occur in the small source fixture.
 exprAxioms :: Core.CoreExpr -> [(CoAxiomRule, [R.Coercion])]
