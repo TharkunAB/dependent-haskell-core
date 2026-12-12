@@ -23,12 +23,12 @@ import DHCore.Dep.Linear.Bridge (
  )
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
-import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda)
-import DHCore.Dep.Linear.TypedNeed (preserveNeedBeta)
+import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
+import DHCore.Dep.Linear.TypedNeed (SpentOneLet (..), preserveNeedBeta, preserveNeedHeadDeref)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), unmatchableTy)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), shiftE (..), unmatchableTy)
 import DHCore.Dep.Typing (Entry (..), HasKind (..), HasType (..), LookupEntry (..), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -206,6 +206,51 @@ testOpenManyNeedAllocation =
                 case needStepTarget (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) step of
                     Is target -> target == RLet (RVar (Succ Zero)) (RVar (Succ Zero))
             _ -> False
+
+-- | Apply One identity to the closure that captures a free function.
+type OpenOneNeedDerefSource = EApp (ELam ModeP TMultOne oneBetaArrow (EVar Zero)) oneBetaBody
+
+{- | The value carries one free function. Dereference gives its entire
+budget to the copy and leaves the original RHS as a spent heap cell.
+-}
+testOpenOneNeedDeref :: Bool
+testOpenOneNeedDeref =
+    let typedValue :: HasType [] [ETerm oneBetaArrow] oneBetaBody oneBetaArrow
+        typedValue =
+            TyLam
+                KMultOne
+                KMatchability
+                (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                (FreshTyFlag Zero TMatchability Refl)
+        usedValue :: LambdaUsage True [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
+        usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        typed :: HasType [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow
+        typed = TyApp (TyLam KMultOne (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability) (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl)) typedValue
+        used :: TypedUsageOk [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow [UMult MOne]
+        used =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (TUOVar (Is [ETerm oneBetaArrow, ETerm oneBetaArrow]) (Is Zero) EHere) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm oneBetaArrow] oneBetaBody usedValue)
+     in case letIndexDec TMultOne (EVar Zero) of
+            Just index -> case preserveNeedBeta typed used index of
+                (allocated, TUOLet _ MOOne rhsUsage _ _ _, NBeta) ->
+                    case checkLambdaUsage True rhsUsage of
+                        Just rhs -> case preserveNeedHeadDeref [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody allocated rhs RVLam of
+                            (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyLam KMultOne _ _ _) _ _) bodyUsage, step) ->
+                                case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow] (shiftE Zero oneBetaBody) bodyUsage of
+                                    TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _ ->
+                                        case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RVar Zero)) step of
+                                            Is target ->
+                                                target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero)))
+                                                    && isNothing
+                                                        (checkTypedUsage [] [ETerm oneBetaArrow] (ELet TMultOne oneBetaArrow oneBetaBody (shiftE Zero oneBetaBody)) targetTyping)
+                                    _ -> False
+                            _ -> False
+                        Nothing -> False
+                _ -> False
+            Nothing -> False
 
 {- | The ordinary One application can use the binder in a type argument.
 The allocation rule requires a let premise that this body fails.
@@ -595,6 +640,7 @@ linearTests =
     , ("linear preservation: open One need-beta allocates the same graded argument", testOpenOneNeedAllocation)
     , ("linear preservation: open Many need-beta keeps an unused argument unevaluated", testOpenManyNeedAllocation)
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
+    , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)

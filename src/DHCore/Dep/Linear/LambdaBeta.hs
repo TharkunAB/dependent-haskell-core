@@ -14,6 +14,7 @@ module DHCore.Dep.Linear.LambdaBeta (
     cutLambdaChain,
     lambdaTypedUsage,
     preserveLambdaBeta,
+    weakenLambda,
 ) where
 
 import DHCore.Arith (LE (..), thickEq)
