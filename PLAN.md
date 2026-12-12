@@ -1190,7 +1190,15 @@ self-import before closing 8f.
 
     No skip names a form of steps 2 to 4 (typed `TCo`, heterogeneous binders and `KindCo`, `Co_Lam`/`Co_Fix`/`Co_Let`). They stay in 9b for generality (INSTRUCTIONS 02:48), in the order above.
 * **Slice 9c: Open and closed type/constraint families (`AxiomCo`).**
-  * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
+  * The kernel checks the family equations in the signature. An open
+    family needs pairwise apartness. A closed family needs ordered
+    selection. The importer can also translate one special case to a
+    single covering equation. The closed family must have two ordinary
+    lifted equations. The last must capture every argument. Its result,
+    instantiated with the first pattern, must equal the first result in
+    that pattern's scope. Both original branches and both instantiated
+    endpoints are checked. The importer checks any linked table against
+    the current declaration before reuse. General overlap remains open.
   * Align `DHCore.Dep.Family.Equation.patternArgs` left-to-right capture numbering with `paramCtx` right-to-left binder order so Form A type families (`Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`) accept dependent slot kinds and LHS parameter kinds mentioning earlier slots without failing closed.
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
@@ -1205,6 +1213,14 @@ self-import before closing 8f.
     2. **Phase 2a — Graded usage checking and preservation (`DHCore.Dep.Linear.*`, done 2026-12-06):** Kept the graded usage context `Δ` and usage-preservation proofs in a dedicated side-judgment (`UsageOk`) layered over `DHCore.Dep.Syntax`, proving graded substitution, call-by-name usage preservation (`DHCore.Dep.Linear.Preserve`), call-by-need `RLet` single-use preservation (`DHCore.Dep.Linear.CallByNeed`), and scoped selector usage preservation (`DHCore.Dep.Linear.ScopedSelector`).
     3. **Phase 2b — Full polymorphic `HasType`-layered graded usage checking and real-Core linear gate (done 2026-12-07):** Added `DHCore.Dep.Linear.TypedUsage` (`TypedUsageOk` and single-pass `checkTypedUsage` over `HasType` derivations, handling polymorphic datatypes, multiplicity polymorphism, `ESubMult`, `LetIndexOk`, and absurd GADT branches via `IsAbsurdBranch`), path-free `-package-db` / `-package` and `--check-linear` CLI support, type-preserving `mutateLinear` controls (which preserve `HasType` while failing `TypedUsageOk`), self-contained `importer/examples/DepLinear.hs` gated at `-O0`/`-O1`/`-O2` and via GHC-free `.ohs` v9 in `scripts/check.sh`, and verification against real Core from `dependent-linear` (`Data.Linear.Dependent`, `Data.Vec.Linear.Dependent`, `Control.Linear.Region.Dependent`, `Control.Linear.Protocol.Dependent`) and `dependent-array`'s linear modules at `-O0` and `-O2`.
     4. **Phase 2c — Operational preservation for `TypedUsageOk` (strict extension):** Lift `DHCore.Dep.Linear.Preserve` and `DHCore.Dep.Linear.CallByNeed` from the monomorphic `LTy` skeleton onto full `Ty`/`HasType` derivations.
+       For ordinary applications, `preserveNeedBeta` verifies allocation of a
+       lazy let with the original type and usage vector. It requires the
+       let-index premise. For a One let whose body immediately demands
+       that variable, `preserveNeedHeadDeref` checks the value in the
+       ordinary lambda fragment. The shifted copy receives the original
+       budget. The spent binder has zero remaining uses. This excludes
+       a second demand at the same head position. General demand contexts,
+       forcing and lifting still need typed preservation.
     5. **Phase 3 — Composition with `LogicalTypes`, `SizedTypes`, and `SystemDE` (done 2026-12-07):** Composed graded call-by-need linearity orthogonally with `LogicalHasType`, `DHCore.Dep.Sized`, and `DHCore.Dep.SystemDE` (`test/DepStatic.hs`).
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
