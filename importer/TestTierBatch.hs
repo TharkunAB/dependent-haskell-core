@@ -86,6 +86,16 @@ testTierBatch = do
     unless (reject "another worker reference" (checkOpaqueTierBatch [] (wrap extraCaller) (expected extraCaller))) (fail "a hidden worker reference was accepted")
     unless (reject "does not match the verified entry" (checkOpaqueTierBatch [] (wrap caller) RAbsurd)) (fail "a different closed root was accepted")
     unless (reject "unreachable from its root" (checkOpaqueTierBatch [] (wrap (withCaller orphanRoot)) (expectedRelay orphanRoot))) (fail "a dead group counted towards ownership")
+    let symbolic = TMultMul TMultOne TMultOne
+        symbolicTy = TArr ModeP unmatchableTy symbolic a a
+        symbolicWorkerTy = TArr ModeP unmatchableTy TMultMany symbolicTy t
+        symbolicWorker = ELam ModeP TMultMany symbolicTy identity
+        symbolicArg = ELam ModeP symbolic a (EVar Zero)
+        symbolicCaller = ELam ModeP TMultOne a (EApp (EApp (EVar (Succ Zero)) symbolicArg) (EVar Zero))
+        symbolicWrapper = ELet TMultMany symbolicWorkerTy symbolicWorker symbolicCaller
+        symbolicExpected = substRTerm Zero (eraseTerm symbolicWorker) (eraseTerm symbolicCaller)
+    unless (reject "typed opaque replay requires ordinary One/Many" (checkOpaqueTierBatch [] symbolicWrapper symbolicExpected)) $
+        fail "a symbolic multiplicity was admitted to typed opaque replay"
     chain <- failOnLeft (checkOpaqueTierBatch [] (wrap (withCaller relay)) (expectedRelay relay))
     unless (map groupConnection (batchGroups chain) == [Nothing, Just (1, [[(1, 3)]]), Just (2, [[(1, 1)]])]) (fail "the three-group chain has the wrong connections")
     let combineTy = TArr ModeP unmatchableTy TMultOne a t

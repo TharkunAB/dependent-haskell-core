@@ -12,18 +12,23 @@ module DHCoreHost.TierBatch (
 ) where
 
 import Control.Monad (unless, when)
-import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Check (Checked (..), Stepped (..), checkClosed, stepPure)
 import DHCore.Dep.Comb.Lambda (rtermToLam)
-import DHCore.Dep.EraseThm.Runtime (RTerm (..), substRTerm)
+import DHCore.Dep.EraseThm.Runtime (RTerm)
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier)
 import DHCore.Dep.Hilbert.SubstructuralSyntax (countFreeP, ltermToPTerm)
-import DHCore.Dep.Linear.Tier (checkLambdaPortOne)
+import DHCore.Dep.Linear.LambdaBeta (LambdaChain (..), checkLambdaChain)
+import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), preserveLambdaChainStep)
+import DHCore.Dep.Linear.Tier (LambdaUsage, checkLambdaPortOne)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), checkTypedUsageClosed)
+import DHCore.Dep.Linear.Usage (SubCtx (SCNil))
 import DHCore.Dep.Sig (Sig)
+import DHCore.Dep.Step (Star (..), StepsTo)
 import DHCore.Dep.Syntax (Expr (..), Ty (..))
-import DHCore.Dep.Typing (Entry (..))
+import DHCore.Dep.Typing (Entry (..), HasType, WfSig)
 import DHCoreHost.BLC (BLCTerm (..), lowerAutoBLCBits, rtermToBLC)
+import Data.Kind (Type)
 import Data.List (nub)
 import Data.Logic.Hilbert.Dependent (PTerm (..))
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -51,13 +56,19 @@ newtype TierBatch = TierBatch {batchGroups :: List TierGroup}
 checkOpaqueTierBatch :: foreach (sig :: Sig) (e :: Expr) -> RTerm -> Either String TierBatch
 checkOpaqueTierBatch sig e expected = case checkClosed sig e of
     Nothing -> Left "the opaque closure does not typecheck"
-    Just (Checked _ _ ht) -> case checkTypedUsageClosed sig e ht of
+    Just (Checked wf _ ht) -> case checkTypedUsageClosed sig e ht of
         Nothing -> Left "the closed entry does not satisfy graded usage"
         Just usage -> do
             (groups, reconstructed) <- checkOpaqueChain sig [] e usage []
+            batch <- case checkLambdaChain usage of
+                Just batch -> Right batch
+                Nothing -> Left "typed opaque replay requires ordinary One/Many lambda bodies and Many lets"
+            case replayOpaquePrefix sig e wf ht batch groups of
+                Right (OpaquePrefix entry _ _ _) ->
+                    unless (eraseTerm entry == expected) $
+                        Left "the opaque wrapper does not match the verified entry"
+                Left reason -> Left reason
             let wrapped = eraseTerm e
-            unless (applyOpaquePrefix groups wrapped == Just expected) $
-                Left "the opaque wrapper does not match the verified entry"
             original <- rtermToBLC sig wrapped
             unless (original == reconstructed) $
                 Left "the groups do not reconstruct the closed entry"
@@ -71,11 +82,37 @@ verifyOpaqueTierBatch sig e expected claimed = do
     canonical <- checkOpaqueTierBatch sig e expected
     unless (claimed == canonical) (Left "tier batch bits or connection differ from the checked entry")
 
--- | Compose the existing opaque-closure runtime substitutions in telescope order.
-applyOpaquePrefix :: List TierGroup -> RTerm -> Maybe RTerm
-applyOpaquePrefix [_] e = Just e
-applyOpaquePrefix (_ : groups@(_ : _)) (RLet rhs rest) = applyOpaquePrefix groups (substRTerm Zero rhs rest)
-applyOpaquePrefix _ _ = Nothing
+-- | The typed entry reached by the closed prefix, with its empty usage budget.
+type OpaquePrefix :: Sig -> Expr -> Ty -> Type
+data OpaquePrefix sig e a where
+    OpaquePrefix ::
+        foreach (entry :: Expr) ->
+        HasType sig [] entry a ->
+        LambdaUsage True [] entry a [] ->
+        StepsTo sig [] e entry ->
+        OpaquePrefix sig e a
+
+-- | Replay one typed Many-let step for each worker group before the entry.
+replayOpaquePrefix ::
+    foreach (sig :: Sig) (e :: Expr) ->
+    WfSig sig ->
+    HasType sig [] e a ->
+    LambdaChain [] e a [] ->
+    List TierGroup ->
+    Either String (OpaquePrefix sig e a)
+replayOpaquePrefix _ e _ typed (LambdaEntry entry) [_] =
+    Right (OpaquePrefix e typed entry StarRefl)
+replayOpaquePrefix sig e wf typed (LambdaLet rhs body use) (_ : group : groups) =
+    case stepPure sig e of
+        Just (Stepped next step) ->
+            case preserveLambdaChainStep sig [] e wf typed (LambdaLet rhs body use) step of
+                LambdaChainResult typed' shape' SCNil ->
+                    case replayOpaquePrefix sig next wf typed' shape' (group : groups) of
+                        Right (OpaquePrefix entry result usage rest) ->
+                            Right (OpaquePrefix entry result usage (StarStep step rest))
+                        Left reason -> Left reason
+        Nothing -> Left "typed opaque replay expected a Many let step"
+replayOpaquePrefix _ _ _ _ _ _ = Left "typed opaque replay differs from the checked group count"
 
 -- | Replay the ordinary BLC let structure from the original scoped parts.
 checkOpaqueChain ::
