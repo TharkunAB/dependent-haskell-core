@@ -355,6 +355,55 @@ testNeedLiftManyApplication =
                             Is target -> target == RLet (RVar Zero) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))
                 _ -> False
 
+-- | Float a One let out of an application with a symbolic argument charge.
+testNeedLiftSymbolicApplication :: Bool
+testNeedLiftSymbolicApplication =
+    case checkTypedUsage
+        []
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
+        (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+        typing of
+        Just (CheckedTypedUsage _ usage) ->
+            case preserveNeedLiftApp
+                []
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
+                TMultOne
+                (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability)
+                (EVar Zero)
+                (EVar Zero)
+                (EVar (Succ Zero))
+                typing
+                usage of
+                Just
+                    ( LiveNeedStep
+                            (TyLet KMultOne _ _ _ _ (LetIndexFresh _))
+                            (TUOLet _ MOOne _ (TUOApp (Is (MVar Zero)) MOVar _ _) _ _)
+                            (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult (MVar Zero)) (UMult (MVar Zero)) _ (SCCons UZero UZero _ SCNil)))
+                            step
+                        ) ->
+                        case needStepTarget (RApp (RLet (RVar Zero) (RVar Zero)) (RVar (Succ Zero))) step of
+                            Is (RLet (RVar Zero) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))) -> True
+                _ -> False
+        Nothing -> False
+  where
+    typing ::
+        HasType
+            []
+            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability TMatchability), ETerm TMatchability, EType (KTy TMultiplicity)]
+            (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+            TMatchability
+    typing =
+        TyApp
+            ( TyLet
+                KMultOne
+                (KArr (KTm TyMatch Refl) (KVarT (EThere (EThere EHere))) KMatchability KMatchability)
+                (TyVar EHere)
+                (TyVar EHere)
+                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) TMatchability TMatchability))
+                (LetIndexFresh TUVar)
+            )
+            (TyVar (EThere EHere))
+
 -- | Apply One identity to the closure that captures a free function.
 type OpenOneNeedDerefSource = EApp (ELam ModeP TMultOne oneBetaArrow (EVar Zero)) oneBetaBody
 
@@ -1754,6 +1803,7 @@ linearTests =
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
     , ("linear preservation: ordinary and retained application float the let and shift the open operand once", testOpenNeedAppLeft)
     , ("linear preservation: a floated One let keeps a fresh index under a Many application", testNeedLiftManyApplication)
+    , ("linear preservation: application lift preserves the symbolic operand charge", testNeedLiftSymbolicApplication)
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
     , ("linear preservation: open lazy trace reaches a nested answer with a spent outer cell", testOpenNeedAnswer)

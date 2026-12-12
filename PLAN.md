@@ -1347,9 +1347,10 @@ outside the supported subset. See the [coverage counts](README.md).
        the function side. The argument and its usage stay fixed.
        The retained result remains `instTm b arg` at that argument.
        A live let can also move outside either form of application.
-       Only the argument moves under the binder. This step requires
-       a literal application grade and ordinary lambda usage for the
-       function body and the argument. Its proof derives the new
+       Only the argument moves under the binder. The proof preserves
+       the lexical levels of the reflected application grade. It
+       requires ordinary lambda usage for the function body and the
+       argument. Its proof derives the new
        let-index constraint from the original one and the freshness
        of the shifted argument. In the retained case,
        `shiftTyInstTm` relates the shifted inner result to the original

@@ -68,7 +68,7 @@ import DHCore.Dep.Linear.Mult (
     uAddZeroR,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, usageAtAddCtx, usageAtScaleCtx)
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -372,14 +372,6 @@ liftAppIndex :: foreach (arg :: Expr) -> LetIndexOk mp f -> LetIndexOk mp (EApp 
 liftAppIndex _ LetIndexMany = LetIndexMany
 liftAppIndex arg (LetIndexFresh fn) = LetIndexFresh (TUApp fn (freshToTypeUnusedE (freshShiftedE Zero arg)))
 
--- | Transport a literal application grade across insertion.
-liftAppGrade ::
-    MultOfTy n mp p ->
-    Maybe (Tuple2 (MultOfTy (Succ n) (shiftTy Zero mp) p) (uScale p UZero :~: UZero))
-liftAppGrade MOOne = Just (MOOne, Refl)
-liftAppGrade MOMany = Just (MOMany, Refl)
-liftAppGrade _ = Nothing
-
 -- | Moving the application only exchanges its free charge with the RHS charge.
 liftAppBudget ::
     foreach (q :: Mult) (p :: Mult) ->
@@ -405,9 +397,9 @@ liftAppLowerShift result =
     substShiftTy Zero (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) result
 
 {- | Float a live let out of an application. The function body and argument
-must have ordinary lambda usage evidence, and the application grade must be
-a literal. Only the original argument moves under the binder. A retained
-result still instantiates its codomain at that argument.
+must have ordinary lambda usage evidence. Only the original argument moves
+under the binder. A retained result still instantiates its codomain at
+that argument.
 -}
 preserveNeedLiftApp ::
     forall r d.
@@ -425,8 +417,8 @@ preserveNeedLiftApp
     arg
     (TyApp typedLet@(TyLet kmp kdom typedRhs typedFn arrowFresh index) typedArg)
     (TUOApp (Is p) grade (TUOLet (Is q) letGrade rhsUse fnUse binderUse _) argUse) =
-        case (checkLambdaUsage True fnUse, checkLambdaUsage True argUse, liftAppGrade grade) of
-            (Just ordinaryFn, Just ordinaryArg, Just (shiftedGrade, scaleZero)) ->
+        case (checkLambdaUsage True fnUse, checkLambdaUsage True argUse) of
+            (Just ordinaryFn, Just ordinaryArg) ->
                 case (typeOfD sig (ETerm dom : g) f typedFn, typeOfD sig g (ELet mp dom rhs f) typedLet) of
                     (Is innerArrow, Is (TArr _ _ _ _ result)) ->
                         case lambdaTypeMatches (ETerm dom : g) f ordinaryFn typedFn of
@@ -435,7 +427,7 @@ preserveNeedLiftApp
                                     case ( eraseShift Zero arg
                                          , liftAppLowerShift result
                                          , typedUsageLen fnUse
-                                         , scaleZero
+                                         , uScaleZeroEq p
                                          ) of
                                         (Refl, Refl, SameLenCons _ headF lenF, Refl) -> case uAddZeroR headF of
                                             Refl ->
@@ -449,7 +441,7 @@ preserveNeedLiftApp
                                                                 (Is q)
                                                                 letGrade
                                                                 rhsUse
-                                                                (TUOApp (Is p) shiftedGrade fnUse (lambdaTypedUsage (ETerm dom : g) (shiftE Zero arg) shiftedUse))
+                                                                (TUOApp (Is p) (weakenGrade grade) fnUse (lambdaTypedUsage (ETerm dom : g) (shiftE Zero arg) shiftedUse))
                                                                 binderUse
                                                                 (letIndexToTermVarOk letGrade targetIndex)
                                                             )
@@ -467,8 +459,8 @@ preserveNeedLiftApp
     arg
     (TyAppR typedLet@(TyLet kmp kdom typedRhs typedFn arrowFresh index) typedArg)
     (TUOAppR (Is p) grade (TUOLet (Is q) letGrade rhsUse fnUse binderUse _) argUse) =
-        case (checkLambdaUsage True fnUse, checkLambdaUsage True argUse, liftAppGrade grade) of
-            (Just ordinaryFn, Just ordinaryArg, Just (shiftedGrade, scaleZero)) ->
+        case (checkLambdaUsage True fnUse, checkLambdaUsage True argUse) of
+            (Just ordinaryFn, Just ordinaryArg) ->
                 case (typeOfD sig (ETerm dom : g) f typedFn, typeOfD sig g (ELet mp dom rhs f) typedLet) of
                     (Is innerArrow, Is (TPi _ _ _ _ body)) ->
                         case lambdaTypeMatches (ETerm dom : g) f ordinaryFn typedFn of
@@ -477,7 +469,7 @@ preserveNeedLiftApp
                                     case ( eraseShift Zero arg
                                          , liftAppLowerShift (instTm body arg)
                                          , typedUsageLen fnUse
-                                         , scaleZero
+                                         , uScaleZeroEq p
                                          , shiftTyInstTm Zero body arg
                                          ) of
                                         (Refl, Refl, SameLenCons _ headF lenF, Refl, Refl) -> case uAddZeroR headF of
@@ -492,7 +484,7 @@ preserveNeedLiftApp
                                                                 (Is q)
                                                                 letGrade
                                                                 rhsUse
-                                                                (TUOAppR (Is p) shiftedGrade fnUse (lambdaTypedUsage (ETerm dom : g) (shiftE Zero arg) shiftedUse))
+                                                                (TUOAppR (Is p) (weakenGrade grade) fnUse (lambdaTypedUsage (ETerm dom : g) (shiftE Zero arg) shiftedUse))
                                                                 binderUse
                                                                 (letIndexToTermVarOk letGrade targetIndex)
                                                             )
@@ -908,11 +900,11 @@ floatedLetGrade TMultMany _ = TMultMany
 floatedLetGrade p q = TMultMul p q
 
 -- | Weaken a grade past a fresh entry at zero and preserve every level.
-weakenLetGrade :: MultOfTy n mp p -> MultOfTy (Succ n) (shiftTy Zero mp) p
-weakenLetGrade MOOne = MOOne
-weakenLetGrade MOMany = MOMany
-weakenLetGrade MOVar = MOVar
-weakenLetGrade (MOMul p q) = MOMul (weakenLetGrade p) (weakenLetGrade q)
+weakenGrade :: MultOfTy n mp p -> MultOfTy (Succ n) (shiftTy Zero mp) p
+weakenGrade MOOne = MOOne
+weakenGrade MOMany = MOMany
+weakenGrade MOVar = MOVar
+weakenGrade (MOMul p q) = MOMul (weakenGrade p) (weakenGrade q)
 
 -- | Derive the kinding and reflection witnesses for the simplified product.
 liftLetProduct ::
@@ -972,7 +964,7 @@ liftLetGrades ::
 liftLetGrades mp dom body kmp kmq p q index =
     case liftLetProduct kmp kmq p q of
         (kind, grade, productUsage) ->
-            (kind, grade, weakenLetGrade p, liftLetIndex mp dom body index grade, productUsage)
+            (kind, grade, weakenGrade p, liftLetIndex mp dom body index grade, productUsage)
 
 -- | Moving the inner RHS redistributes its original scaled charge.
 liftLetBudget ::
