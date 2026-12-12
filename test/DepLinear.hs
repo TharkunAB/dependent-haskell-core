@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchScrut, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Sig (AlgDecl (AlgInd), Con (..), Decl (..), FieldsOf (FieldsOfNil), Is (..), Lookup (..), LookupAlg (LookupAlg), Sig, Slot (..))
@@ -34,6 +34,7 @@ import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..
 import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CRefl, CStep, CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (..), HasType (..), KArgs (KArgsNil), KFields (KFieldsNil), LitBranches (..), LookupEntry (..), RuntimeType (..), SlotMultsOk (SlotMultsNil), SlotsOk (SlotsNil), SoloArmMult (SoloOne), WfDecls (WfDeclsNil))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -1773,6 +1774,53 @@ testNeedCaseSoloScrut =
             LiveNeedStep (TyCaseSolo SoloOne (TySolo _ TyMatch) (TyLam _ _ (TyVar EHere) _) _) (TUOCaseSolo _ MOOne _ _) SCNil (NAppL (NCase ReadyEnd LHere)) -> True
             _ -> False
 
+-- | The demanded variable is outside the nested let.
+type NeedNestedMatch =
+    ELet
+        TMultMany
+        TMatchability
+        (EMatch Matchable)
+        (ECaseMatch (EVar (Succ Zero)) TMatchability (EMatch Matchable) (EMatch Unmatchable))
+
+-- | Only the let changes the hole depth.
+type NeedNestedMatchCtx =
+    NCLet (RCon Zero Zero [] []) (NCCase NCHole [RCon Zero Zero [] [], RCon Zero (Succ Zero) [] []])
+
+-- | The matchability case keeps the let body's tracked slot.
+needNestedMatchSpine :: LetBodySpine Zero NeedNestedMatch NeedNestedMatchCtx
+needNestedMatchSpine = LetSpineLet (LetSpineCaseMatch LetSpineVar)
+
+-- | A spent cell cannot supply this nested typed demand.
+refuteSpentNestedMatch :: SpentOneBody [] [] TMatchability (EMatch Matchable) NeedNestedMatch TMatchability delta -> Void
+refuteSpentNestedMatch = spentOneBodyNotDemanded needNestedMatchSpine (NCRLet (NCRCase NCRHole))
+
+-- | The selected variable keeps its One charge under a let and a case.
+testNeedNestedMatchSpine :: Bool
+testNeedNestedMatchSpine =
+    case letBodySpineErases
+        Zero
+        (ELet TMultMany TMatchability (EMatch Matchable) (ECaseMatch (EVar (Succ Zero)) TMatchability (EMatch Matchable) (EMatch Unmatchable)))
+        (NCLet (RCon Zero Zero [] []) (NCCase NCHole [RCon Zero Zero [] [], RCon Zero (Succ Zero) [] []]))
+        needNestedMatchSpine of
+        Refl -> case checkTypedUsage
+            []
+            [ETerm TMatchability]
+            (ELet TMultMany TMatchability (EMatch Matchable) (ECaseMatch (EVar (Succ Zero)) TMatchability (EMatch Matchable) (EMatch Unmatchable)))
+            ( TyLet
+                KMultMany
+                KMatchability
+                TyMatch
+                (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) TyMatch TyMatch)
+                (FreshTyFlag Zero TMatchability Refl)
+                LetIndexMany
+            ) of
+            Just
+                ( CheckedTypedUsage
+                        [UMult MOne]
+                        (TUOLet _ MOMany _ (TUOCaseMatch (Is MOne) (TUOVar _ (Is (Succ Zero)) (EThere EHere)) _ _) _ _)
+                    ) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -1980,6 +2028,7 @@ linearTests =
     , ("linear preservation: matchability case scrutinee and arms keep distinct open charges", testNeedCaseMatchScrut)
     , ("linear preservation: literal case preserves its keys and arms after a scrutinee step", testNeedCaseLitScrut)
     , ("linear preservation: the Solo producer steps in function position", testNeedCaseSoloScrut)
+    , ("linear preservation: the nested case keeps the demanded outer slot", testNeedNestedMatchSpine)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

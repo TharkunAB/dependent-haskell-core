@@ -1336,7 +1336,8 @@ outside the supported subset. See the [coverage counts](README.md).
        a typed child step at each selected position.
 
        A typed path can select a variable through the function of an
-       application, a let body or a demanded right-hand side. Entering
+       application, a case scrutinee, a let body or a demanded
+       right-hand side. A case keeps the tracked slot. Entering
        the body increases the slot by one. Entering the right-hand side
        keeps the slot and requires a separate path from the body to
        its binder. This rules out a second demand for a spent One cell
