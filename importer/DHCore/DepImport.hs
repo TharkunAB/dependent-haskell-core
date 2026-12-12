@@ -77,7 +77,7 @@ import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
 import qualified GHC.Core.Subst as CoreSubst
-import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
+import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
@@ -257,7 +257,7 @@ Note [Retained Sigma specialization] for lexical type arguments.
 data DeclSlot
     = DeclSlotId !Id !ModuleName !String
     | DeclSlotUp !ModuleName !String !Ty
-    | DeclSlotType !Var
+    | DeclSlotType !Var !R.Type
 
 -- | The canonical key of a top-level value slot.
 declSlotKey :: DeclSlot -> Maybe (ModuleName, String)
@@ -269,7 +269,7 @@ declSlotKey DeclSlotType{} = Nothing
 declSlotBnd :: DeclSlot -> Bnd
 declSlotBnd (DeclSlotId v _ _) = BVar v
 declSlotBnd (DeclSlotUp m occ ty) = BUpSlot m occ ty
-declSlotBnd (DeclSlotType v) = BVar v
+declSlotBnd (DeclSlotType v _) = BVar v
 
 -- | The state of the importer, as in "DHCore.Import", keyed by canonical 'DeclKey'.
 data St = St
@@ -3477,15 +3477,16 @@ maskOf tc args
         _ -> False
 
 -- | Recognize a closed witness domain and at most one lifted type capture.
-retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, [Var])
+retainedSigmaMask :: TyCon -> R.Type -> R.Type -> Maybe (TyCon, [R.Type])
 retainedSigmaMask sigma a p = do
     guard (Fam.retainedSigmaHead sigma && isJust (Fam.monomorphicDatatype a))
     (tc, args) <- splitTyConApp_maybe (coreFullView p)
     guard (Fam.scopedSumHead tc && length (tyConTyVars tc) == length args + 1)
-    captures <- forM args $ \case
-        R.TyVarTy v | tcIsLiftedTypeKind (tyVarKind v) -> Just v
-        _ -> Nothing
-    pure (tc, captures)
+    guard (all captureType args)
+    pure (tc, args)
+  where
+    captureType (R.TyVarTy v) = tcIsLiftedTypeKind (tyVarKind v)
+    captureType t = isJust (Fam.monomorphicDatatype t)
 
 {- Note [Fixed carrier records]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3592,10 +3593,11 @@ maskOfCos tc cos = do
         failM ("mismatched Type instantiation in coercion for " ++ pp tc)
     case (lhsArgs, rhsArgs, cos) of
         ([a, p], [b, q], [domainCo, payloadCo])
-            | Just l <- retainedSigmaMask tc a p
-            , Just r <- retainedSigmaMask tc b q ->
+            | Just (l, ls) <- retainedSigmaMask tc a p
+            , Just (r, rs) <- retainedSigmaMask tc b q ->
                 unless
                     ( l == r
+                        && eqTypes ls rs
                         && isStrictReflNomCo domainCo
                         && isReflCo payloadCo
                         && coercionRole payloadCo `elem` [R.Nominal, R.Representational]
@@ -3774,9 +3776,7 @@ slotArgIn env (DeclSlotUp m occ _) =
     case findIndex (\case BUpSlot m' occ' _ -> m' == m && occ' == occ; _ -> False) env of
         Just i -> pure (TVar (nat i))
         Nothing -> failM ("upstream declaration slot not in scope: " ++ m ++ "." ++ occ)
-slotArgIn env (DeclSlotType v) = case bndOf v env of
-    Just (i, BVar w) | isTyVar w -> pure (TVar (nat i))
-    _ -> failM ("retained Sigma type parameter not in scope: " ++ pp v)
+slotArgIn env (DeclSlotType _ actual) = trTy env actual
 
 -- | Nominal bridge coercion for a Form A declaration slot across a sharing wrapper.
 slotBridgeCo :: [Bnd] -> [Bnd] -> DeclSlot -> M Co
@@ -4111,7 +4111,7 @@ computeDeclSlots rootTc rootMask = do
         slotWork (DeclSlotUp m occ ty) = case lookupUpIdx m occ of
             Just idx -> [DSWUpTy (idx + 1) ty]
             Nothing -> []
-        slotWork (DeclSlotType v) = [DSWType (tyVarKind v)]
+        slotWork (DeclSlotType v _) = [DSWType (tyVarKind v)]
         keyOfTcMask tc mask
             | all isNothing mask =
                 pure (Just (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) (replicate (length mask) Nothing)))
@@ -4412,9 +4412,10 @@ tyConInfoMasked tc mask = do
 {- Note [Retained Sigma specialization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 This slice uses the real Sigma declaration and its lazy Pair worker. Fix
-the closed witness domain and the checked codomain family. A lexical Type
-capture becomes one parameter at KType. Translate both runtime fields
-using the existing telescope. The payload refers to that witness and any
+the closed witness domain and the checked codomain family. A captured
+Type argument becomes one parameter at KType. The declaration uses the
+formal binder from that family. Each application translates its actual
+argument in scope. Translate both runtime fields using the existing telescope. The payload refers to that witness and any
 captured type. The kernel checks applications and branches by the
 ordinary constructor rules.
 
@@ -4425,7 +4426,7 @@ Distinct scoped sum owners have distinct keys.
 -}
 
 -- | Lower one checked codomain to an ordinary dependent field telescope.
-trRetainedSigma :: TyCon -> [Maybe R.Type] -> R.Type -> TyCon -> [Var] -> M (Int, [DeclSlot])
+trRetainedSigma :: TyCon -> [Maybe R.Type] -> R.Type -> TyCon -> [R.Type] -> M (Int, [DeclSlot])
 trRetainedSigma sigma mask domain family captures = do
     families <- M (\st -> Right (stFamily st, st))
     dc <- either failM pure (Fam.retainedSigmaCon families sigma)
@@ -4436,11 +4437,11 @@ trRetainedSigma sigma mask domain family captures = do
         _ -> failM "retained Sigma codomain needs a witness and at most one type capture"
     unless (eqType domain (tyVarKind witness)) $
         failM "retained Sigma witness domain differs from its codomain"
-    either failM pure (Fam.checkArgumentKinds params (map R.TyVarTy captures))
+    either failM pure (Fam.checkArgumentKinds params captures)
     md <- maybe (failM "scoped sum codomain has no defining module") pure (nameModule_maybe (tyConName family))
     sigMod <- maybe (failM "Sigma has no defining module") pure (nameModule_maybe (tyConName sigma))
     let modName = moduleNameString (moduleName md)
-        slots = map DeclSlotType captures
+        slots = zipWith DeclSlotType params captures
         tag = "retained-sigma:" ++ moduleStableString sigMod ++ ":" ++ moduleStableString md ++ ":" ++ getOccString (tyConName family)
         key = DKSynth modName tag
     fields <- trSlotsMasked slots mask dc
@@ -5633,15 +5634,22 @@ trSlotsFromFields declSlots mask dc args = do
         tc = dataConTyCon dc
     kSubst <- case mask of
         [Just a, Just p]
-            | isJust (retainedSigmaMask tc a p) -> do
+            | Just (family, actuals) <- retainedSigmaMask tc a p -> do
                 families <- M (\st -> Right (stFamily st, st))
                 canon <- either failM pure (Fam.retainedSigmaCon families tc)
+                (formals, slotArgs) <- fmap unzip $ forM declSlots $ \case
+                    DeclSlotType v actual -> pure (R.TyVarTy v, actual)
+                    _ -> failM "retained Sigma needs lexical type parameters"
+                unless (eqTypes actuals slotArgs) $
+                    failM "retained Sigma parameters differ from its codomain application"
+                let schematic = mkTyConApp family formals
+                    sigmaSubst = maskSubst [Just a, Just schematic] univ
                 case dataConRepArgBinders dc of
                     [Just witness, Nothing]
                         | dc == canon ->
                             -- Resolve the occurrence in p x to the same binder at the fixed domain.
-                            let witness' = setIdType witness (TySubst.substTy subst (idType witness))
-                             in pure (TySubst.extendSubstInScope subst witness')
+                            let witness' = setIdType witness (TySubst.substTy sigmaSubst (idType witness))
+                             in pure (TySubst.extendSubstInScope sigmaSubst witness')
                     _ -> failM "retained Sigma slots do not refer to Pair's witness"
         _ -> pure subst
     if retainedTele dc
