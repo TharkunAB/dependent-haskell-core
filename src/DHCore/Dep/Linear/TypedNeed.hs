@@ -30,6 +30,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedIntAddValues,
     preserveNeedCaseScrut,
     preserveNeedCaseNullary,
+    preserveNeedCaseRNullary,
     preserveNeedCaseRScrut,
     preserveNeedCaseMatchScrut,
     preserveNeedCaseMatchM,
@@ -54,7 +55,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCCase, NCCaseLit, NCCaseR, NCHole, NCIntAddLeft, NCIntAddRight, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NCase, NCaseLitScrut, NCaseR, NCaseRScrut, NCaseScrut, NDeref, NForce, NIntAddLeft, NIntAddRight, NIntAddValues, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseLookup, eraseShift, eraseTerm (..), eraseTerms (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -81,7 +82,7 @@ import DHCore.Dep.Linear.Mult (
  )
 import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, scaleZeroCtx, subCtxScaleAddDistRev, uScaleZeroEq, usageAtAddCtx, usageAtScaleCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
-import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk, TypedAltsUsageOk (..), TypedLitAltsUsageOk, TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
+import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedAltsRUsageOk (..), TypedAltsUsageOk (..), TypedLitAltsUsageOk, TypedUsageOk (..), letIndexToTermVarOk, typedAltsRUsageLen, typedAltsUsageLen, typedLitAltsUsageLen, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
     BotFreeCtx (BFCCons),
     LetTermVarOk,
@@ -121,10 +122,10 @@ import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth, addMachineInt (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
-import DHCore.Dep.Sig (Con (MkCon), Is (Is), Lookup (LHere, LThere), LookupAlg, Sig)
+import DHCore.Dep.Sig (Con (MkCon), FieldsOf (FieldsOfNil), Is (Is), Lookup (LHere, LThere), LookupAlg, Sig)
 import DHCore.Dep.StrictFields (FieldsReady (ReadyEnd))
 import DHCore.Dep.Syntax (Co (CoRefl, CoTrans), Expr (..), Kind (KTy, KType), MatchFlag (Matchable, Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), reflect (..), shiftE (..), shiftTy (..), tConApp (..))
-import DHCore.Dep.Typing (AltsOk (..), AltsROk, CoHas (CTrans), Entry (..), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsNil), SoloArmMult, lenCtx (..))
+import DHCore.Dep.Typing (AltsOk (..), AltsROk (..), CoHas (CTrans), Entry (..), FieldMultsOk (FieldMultsNil), HasKind (KMultMany, KMultMul, KMultOne), HasType (..), KArgs, LitBranches, LookupEntry (EHere, EThere), RuntimeType, SlotMultsOk (SlotMultsNil), SoloArmMult, lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
@@ -495,6 +496,47 @@ preserveNeedCaseNullary g m alts _ _ _ con arm armTypes armUse =
         Refl -> case addCtxZeroL (typedAltsUsageLen armUse) of
             Refl -> case lookupTypedNullaryArm con arm armTypes armUse of
                 TypedNullaryArm typing use bound -> LiveNeedStep typing use bound (NCase ReadyEnd (eraseLookup alts arm))
+
+-- | Find the retained arm with the coercion type for its absolute tag.
+lookupTypedNullaryRArm ::
+    foreach (start :: Nat) (i :: Nat) ->
+    Lookup cs i (MkCon []) ->
+    Lookup alts i arm ->
+    AltsROk sig g q alts cs ts idx d start r ->
+    TypedAltsRUsageOk sig g q alts cs ts idx d start r bound ->
+    TypedNullaryArm sig g arm (TCoArr idx (TPro d (plus i start) ts []) (shiftTy Zero r)) bound
+lookupTypedNullaryRArm _ _ con _ _ (TARUEmpty _ _) = case con of {}
+lookupTypedNullaryRArm _ _ (LThere con) _ _ (TARUOne _ _ _) = case con of {}
+lookupTypedNullaryRArm _ Zero LHere LHere (AltsRCons FieldsOfNil FieldMultsNil typing AltsRNil) (TARUOne FieldsOfNil FieldMultsNil use) =
+    case sameLenR (typedUsageLen use) of
+        Is usage -> TypedNullaryArm typing use (subCtxRefl usage)
+lookupTypedNullaryRArm _ Zero LHere LHere (AltsRCons FieldsOfNil FieldMultsNil typing _) (TARUCons FieldsOfNil FieldMultsNil use rest) =
+    TypedNullaryArm typing use (subCtxSupL (sameLenTrans (sameLenSym (typedUsageLen use)) (typedAltsRUsageLen rest)))
+lookupTypedNullaryRArm start (Succ i) (LThere con) (LThere arm) (AltsRCons _ _ _ tailTypes) (TARUCons _ _ headUse tailUse) =
+    case plusSuccR i start of
+        Refl -> case lookupTypedNullaryRArm (Succ start) i con arm tailTypes tailUse of
+            TypedNullaryArm typing use bound ->
+                TypedNullaryArm typing use (subCtxTrans bound (subCtxSupR (sameLenTrans (sameLenSym (typedUsageLen headUse)) (typedAltsRUsageLen tailUse))))
+
+-- | Select a nullary retained arm and apply the original index proof.
+preserveNeedCaseRNullary ::
+    foreach (g :: List Entry) (m :: Mult) (i :: Nat) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    MultOfTy (lenCtx g) q m ->
+    LookupAlg sig d ks cs ->
+    KArgs sig g ts ks [] ->
+    Lookup cs i (MkCon []) ->
+    Lookup alts i arm ->
+    CoHas sig g co idx (TPro d i ts []) ->
+    AltsROk sig g q alts cs ts idx d Zero r ->
+    TypedAltsRUsageOk sig g q alts cs ts idx d Zero r bound ->
+    LiveNeedStep sig g (ECaseR q idx (ECon d i ts [] [] [] []) co r alts) (ECoApp arm co) r (addCtx (scaleCtx m (zeroCtx g)) bound)
+preserveNeedCaseRNullary g m i co r alts _ _ _ con arm link armTypes armUse =
+    case scaleZeroCtx m g of
+        Refl -> case addCtxZeroL (typedAltsRUsageLen armUse) of
+            Refl -> case plusZeroR i of
+                Refl -> case substShiftTy Zero (coerRepl co) r of
+                    Refl -> case lookupTypedNullaryRArm Zero i con arm armTypes armUse of
+                        TypedNullaryArm typing use bound -> LiveNeedStep (TyCoApp typing link) (TUOCoApp use) bound (NCaseR ReadyEnd (eraseLookup alts arm))
 
 -- | Keep the retained index and use a checked link to the new scrutinee.
 preserveNeedCaseRScrut ::

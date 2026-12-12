@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, matchNeedBodyType, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedBeta, preserveNeedCaseLitScrut, preserveNeedCaseMatchM, preserveNeedCaseMatchScrut, preserveNeedCaseMatchU, preserveNeedCaseNullary, preserveNeedCaseRNullary, preserveNeedCaseRScrut, preserveNeedCaseScrut, preserveNeedCaseSoloScrut, preserveNeedHeadDeref, preserveNeedIntAddLeft, preserveNeedIntAddRight, preserveNeedIntAddValues, preserveNeedLift, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedRetainedAppLeft, preserveNeedSpentLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..), spentOneBodyNotDemanded, stepNeedBeta, stepNeedDeref, stepNeedLetBody)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..), eqPrimLit)
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -2023,6 +2023,49 @@ testNeedCaseNullary =
                 (NCase ReadyEnd (LThere LHere)) -> True
             _ -> False
 
+-- | The second retained arm receives the original proof at its exact tag.
+testNeedCaseRNullary :: Bool
+testNeedCaseRNullary =
+    let declaration = LookupAlg LHere AlgInd :: LookupAlg [MkDecl [] [MkCon [], MkCon []]] Zero [] [MkCon [], MkCon []]
+        other = KPro declaration KArgsNil LHere FieldsOfNil KFieldsNil
+        selected = KPro declaration KArgsNil (LThere LHere) FieldsOfNil KFieldsNil
+        sourceLink = CRefl selected
+        otherType = TyCoLam selected other KMatchability TyMatch
+        selectedType = TyCoLam selected selected KMatchability (TyVar (EThere EHere))
+        otherUse =
+            TUOCoLam
+                (TUOMatch (Is [ECoer (TPro Zero (Succ Zero) [] []) (TPro Zero Zero [] []), ETerm TMatchability]))
+                SUZero
+        selectedUse =
+            TUOCoLam
+                (TUOVar (Is [ECoer (TPro Zero (Succ Zero) [] []) (TPro Zero (Succ Zero) [] []), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+                SUZero
+        armTypes = AltsRCons FieldsOfNil FieldMultsNil otherType (AltsRCons FieldsOfNil FieldMultsNil selectedType AltsRNil)
+        armUses = TARUCons FieldsOfNil FieldMultsNil otherUse (TARUOne FieldsOfNil FieldMultsNil selectedUse)
+     in case preserveNeedCaseRNullary
+            [ETerm TMatchability]
+            MOne
+            (Succ Zero)
+            (CoRefl (TPro Zero (Succ Zero) [] []))
+            TMatchability
+            [ ECoLam (TPro Zero (Succ Zero) [] []) (TPro Zero Zero [] []) (EMatch Unmatchable)
+            , ECoLam (TPro Zero (Succ Zero) [] []) (TPro Zero (Succ Zero) [] []) (EVar (Succ Zero))
+            ]
+            MOOne
+            declaration
+            KArgsNil
+            (LThere LHere)
+            (LThere LHere)
+            sourceLink
+            armTypes
+            armUses of
+            LiveNeedStep
+                (TyCoApp (TyCoLam _ _ _ (TyVar (EThere EHere))) (CRefl _))
+                (TUOCoApp (TUOCoLam (TUOVar _ (Is (Succ Zero)) (EThere EHere)) SUZero))
+                (SCCons (UMult MOne) (UMult MMany) _ SCNil)
+                (NCaseR ReadyEnd (LThere LHere)) -> True
+            _ -> False
+
 -- | Phase 1 kernel signature with Bool (0), Nat (1), LPair (2), Ur (3), Tag (4), LTrans (5).
 phase1Sig :: Sig
 phase1Sig =
@@ -2238,6 +2281,7 @@ linearTests =
     , ("linear preservation: IntAdd demand paths keep the lifted slot", testIntAddDemandSpines)
     , ("linear preservation: both matchability flags select their branch and charge", testNeedCaseMatchSelection)
     , ("linear preservation: the second nullary constructor selects its arm within the join", testNeedCaseNullary)
+    , ("linear preservation: the second retained arm keeps the original coercion application", testNeedCaseRNullary)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

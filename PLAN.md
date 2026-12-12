@@ -1371,8 +1371,9 @@ outside the supported subset. See the [coverage counts](README.md).
        case composes its existing index evidence with a checked
        equality between the old and new scrutinee. A runtime step alone
        supplies no such equality. A matchability value selects its
-       arm within the joined branch budget. An ordinary nullary
-       constructor selects its corresponding arm within that join.
+       arm within the joined branch budget. A nullary constructor
+       selects its corresponding ordinary or retained arm within that
+       join. The retained target applies the original coercion.
        Selection with fields and full typed preservation remain open
        in this layer.
 
