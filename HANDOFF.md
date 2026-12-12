@@ -17,10 +17,14 @@ and two beta steps to change one index while keeping the fields fixed.
 The field types must be closed. Leave the fixed-parameter `CoPro`
 rule in place.
 
-The retained sum case checks a shared `Bool` witness type and a
-payload indexed by that witness. Reading the witness can leave the
-payload unevaluated. Keep both fields in the kernel telescope.
-The next cases are a dependent result and a captured parameter.
+A retained sum can bind one ordinary type parameter in addition to
+the runtime witness. For example, `packListVec :: [a] -> SomeVec a`
+returns a length and a vector indexed by that length. Reading the
+length can leave the vector unevaluated. At `-O2`,
+supply the checked `Data.List.Dependent` artifact for `size`.
+The same family can serve both `Bool` and `Nat` element types.
+A dependent result that uses `GHC.Sigma.first` still needs the
+projection body. A captured term needs a separate check.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the

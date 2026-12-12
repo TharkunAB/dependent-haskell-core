@@ -1244,14 +1244,21 @@ outside the supported subset. See the [coverage counts](README.md).
     record unchanged, so count the swap separately. The abstract laws
     and `propHeytingAlgebra` remain outside this check.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
-  * For a retained sum `some (w :: Bool) | Payload w`, check the
-    installed `GHC.Sigma.Pair` and the single equation of its scoped
-    family. The family must have no captures. Both lazy fields stay
-    in the constructor. The first field has multiplicity `Many`.
+  * For a retained sum, check the installed `GHC.Sigma.Pair` and the
+    single nominal equation of its scoped family. Both lazy fields
+    stay in the constructor. The first field has multiplicity `Many`.
     The second has multiplicity `One` and depends on the first.
     The importer checks both declarations again when linking. Two
-    different family owners cannot share a specialization. A result
-    indexed by the external `first` projection still needs its body.
+    different family owners cannot share a specialization.
+  * The witness domain can be a closed datatype such as `Bool` or
+    `Nat`. In `SomeVec a = some (n :: Nat) | Vec a n`, the equation
+    `F a n = Vec a n` has one captured type. The kernel declaration
+    binds that parameter at `KType`. Each use supplies its own type.
+    `SomeVec Bool` and `SomeVec Nat` use the same declaration.
+    A changed payload, element type or length must fail.
+    The optimized `packListVec` needs the checked `size` definition
+    from `Data.List.Dependent`. A result indexed by the external
+    `first` projection still needs its body.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
