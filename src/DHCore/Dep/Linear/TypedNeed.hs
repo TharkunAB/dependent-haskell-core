@@ -18,6 +18,8 @@ module DHCore.Dep.Linear.TypedNeed (
     SpentOneBody (..),
     SpentOneLet (..),
     preserveNeedAppHeadDeref,
+    preserveNeedAppLeft,
+    preserveNeedRetainedAppLeft,
     preserveNeedBeta,
     preserveNeedHeadDeref,
     preserveNeedLetBody,
@@ -34,7 +36,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -92,7 +94,7 @@ import DHCore.Dep.Linear.Usage (
 import DHCore.Dep.Logical.WkInst (shiftTyLower)
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), Sig)
-import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), lowerTy (..), shiftE (..), shiftTy (..))
+import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), instTm (..), lowerTy (..), shiftE (..), shiftTy (..))
 import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere, EThere), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
@@ -321,6 +323,40 @@ data LiveNeedStep sig g e e' a bound where
         SubCtx delta bound ->
         NeedStep (eraseTerm e) (eraseTerm e') ->
         LiveNeedStep sig g e e' a bound
+
+-- | Apply a checked function step without changing the ordinary argument.
+preserveNeedAppLeft ::
+    foreach (p :: Mult) ->
+    MultOfTy (lenCtx g) mp p ->
+    HasType sig g arg a ->
+    TypedUsageOk sig g arg a da ->
+    LiveNeedStep sig g f f' (TArr mode flag mp a b) df ->
+    LiveNeedStep sig g (EApp f arg) (EApp f' arg) b (addCtx df (scaleCtx p da))
+preserveNeedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse bound step) =
+    case sameLenR (typedUsageLen argUse) of
+        Is da ->
+            LiveNeedStep
+                (TyApp typedFn typedArg)
+                (TUOApp (Is p) grade fnUse argUse)
+                (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
+                (NAppL step)
+
+-- | The retained result uses the same syntactic argument after the step.
+preserveNeedRetainedAppLeft ::
+    foreach (p :: Mult) ->
+    MultOfTy (lenCtx g) mp p ->
+    HasType sig g arg a ->
+    TypedUsageOk sig g arg a da ->
+    LiveNeedStep sig g f f' (TPi mode vis mp a b) df ->
+    LiveNeedStep sig g (EApp f arg) (EApp f' arg) (instTm b arg) (addCtx df (scaleCtx p da))
+preserveNeedRetainedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse bound step) =
+    case sameLenR (typedUsageLen argUse) of
+        Is da ->
+            LiveNeedStep
+                (TyAppR typedFn typedArg)
+                (TUOAppR (Is p) grade fnUse argUse)
+                (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
+                (NAppL step)
 
 {- | A body may use ordinary typing, a spent One cell, or a live let
 whose body already contains spent cells.
