@@ -8,6 +8,7 @@
 module DHCore.Dep.Linear.LambdaStep (
     LambdaStepResult (..),
     LambdaChainResult (..),
+    lambdaTypeMatches,
     preserveLambdaChainStep,
     preserveLambdaChainSteps,
     preserveLambdaStep,

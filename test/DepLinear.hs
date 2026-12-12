@@ -9,7 +9,7 @@
 module DepLinear (linearTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..), needStepTarget)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (..), NeedCtxReady (..), NeedStep (..), fillNeedCtx, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
 import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), letIndexDec)
@@ -24,7 +24,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (SpentOneLet (..), preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref)
+import DHCore.Dep.Linear.TypedNeed (NeedAppSpine (..), SpentOneLet (..), preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedSpineDeref, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -302,6 +302,86 @@ testNeedAppDerefOveruse =
         body = EApp (EVar Zero) (EApp (EVar Zero) (EMatch Matchable))
         oneLet = ELet TMultOne oneBetaArrow value body
         manyLet = ELet TMultMany oneBetaArrow value body
+     in case (checkClosed [] oneLet, checkClosed [] manyLet) of
+            (Just (Checked _ _ typedOne), Just (Checked _ _ typedMany)) ->
+                isNothing (checkTypedUsageClosed [] oneLet typedOne) && isJust (checkTypedUsageClosed [] manyLet typedMany)
+            _ -> False
+
+-- | The second argument has grade Many; the first and third have grade One.
+needSpineTail :: Ty
+needSpineTail = TArr ModeP unmatchableTy TMultMany TMatchability oneBetaArrow
+
+-- | The type of the evaluated closure in the three-frame test.
+needSpineArrow :: Ty
+needSpineArrow = TArr ModeP unmatchableTy TMultOne TMatchability needSpineTail
+
+-- | Each operand has its own slot after the two function slots.
+needSpineBody :: Expr
+needSpineBody = EApp (EApp (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) (EVar (Succ (Succ (Succ Zero))))) (EVar (Succ (Succ (Succ (Succ Zero)))))
+
+-- | The actual erased application spine in operand order.
+needSpineCtx :: NeedCtx
+needSpineCtx = NCApp (NCApp (NCApp NCHole (RVar (Succ (Succ Zero)))) (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ (Succ (Succ Zero)))))
+
+-- | Open context for the value and three distinct operands.
+type NeedSpineEnv = [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+
+-- | The thunk and three operands retain their separate One/Many/One charges.
+testNeedSpineDeref :: Bool
+testNeedSpineDeref =
+    let valueTyping :: HasType [] NeedSpineEnv oneBetaBody needSpineArrow
+        valueTyping = TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero needSpineTail Refl)
+        bodyTyping :: HasType [] (ETerm needSpineArrow : NeedSpineEnv) needSpineBody TMatchability
+        bodyTyping =
+            TyApp
+                (TyApp (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere EHere)))))
+                (TyVar (EThere (EThere (EThere (EThere EHere)))))
+        valueUsage :: LambdaUsage True NeedSpineEnv oneBetaBody needSpineArrow [UMult MOne, UZero, UZero, UZero]
+        valueUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True (ETerm needSpineArrow : NeedSpineEnv) needSpineBody TMatchability [UMult MOne, UZero, UMult MOne, UMult MMany, UMult MOne]
+        bodyUsage =
+            LUApp
+                MOne
+                LambdaOne
+                (LUApp MMany LambdaMany (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))) (LUVar (EThere (EThere (EThere EHere)))))
+                (LUVar (EThere (EThere (EThere (EThere EHere)))))
+        kind = KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultMany KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+     in case letIndexDec TMultOne needSpineBody of
+            Nothing -> False
+            Just index ->
+                case preserveNeedSpineDeref
+                    []
+                    [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+                    needSpineArrow
+                    oneBetaBody
+                    needSpineBody
+                    (NCApp (NCApp (NCApp NCHole (RVar (Succ (Succ Zero)))) (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ (Succ (Succ Zero))))))
+                    (NeedSpineApp (NeedSpineApp (NeedSpineApp NeedSpineHole)))
+                    (NCRApp (NCRApp (NCRApp NCRHole)))
+                    (TyLet KMultOne kind valueTyping bodyTyping (FreshTyFlag Zero TMatchability Refl) index)
+                    valueUsage
+                    bodyUsage
+                    RVLam of
+                    (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping _, step) ->
+                        case needStepTarget (RLet (eraseTerm oneBetaBody) (eraseTerm needSpineBody)) step of
+                            Is target ->
+                                target == RLet (eraseTerm oneBetaBody) (fillNeedCtx needSpineCtx (eraseTerm (shiftE Zero oneBetaBody)))
+                                    && isNothing
+                                        ( checkTypedUsage
+                                            []
+                                            [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+                                            (ELet TMultOne needSpineArrow oneBetaBody (replaceNeedHead needSpineBody (shiftE Zero oneBetaBody)))
+                                            targetTyping
+                                        )
+                    _ -> False
+
+-- | Reusing the demanded closure in the third operand violates One usage.
+testNeedSpineDerefOveruse :: Bool
+testNeedSpineDerefOveruse =
+    let extraUse = EApp (EApp (EApp (EVar Zero) (EMatch Matchable)) (EMatch Unmatchable)) (EMatch Matchable)
+        body = EApp (EApp (EApp (EVar Zero) (EMatch Matchable)) (EMatch Unmatchable)) extraUse
+        oneLet = ELam ModeP TMultMany needSpineArrow (ELet TMultOne needSpineArrow oneBetaBody body)
+        manyLet = ELam ModeP TMultMany needSpineArrow (ELet TMultMany needSpineArrow oneBetaBody body)
      in case (checkClosed [] oneLet, checkClosed [] manyLet) of
             (Just (Checked _ _ typedOne), Just (Checked _ _ typedMany)) ->
                 isNothing (checkTypedUsageClosed [] oneLet typedOne) && isJust (checkTypedUsageClosed [] manyLet typedMany)
@@ -698,6 +778,8 @@ linearTests =
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
     , ("linear preservation: One function head dereference refuses reuse in the operand", testNeedAppDerefOveruse)
+    , ("linear preservation: One dereference keeps three graded operands in order", testNeedSpineDeref)
+    , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
