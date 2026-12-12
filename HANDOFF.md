@@ -29,8 +29,10 @@ projection body.
 A sum can also capture one value of a closed datatype. When a
 retained branch returns a pair indexed by its scrutinee, the
 importer uses the actual branch equality in the direction required
-by the cast. Keep the concrete wrapper and the general
-`unOpCatSpec` example separate.
+by the cast. In `unOpCatSpec`, the pair returns a morphism of type
+`hom b a`. Keep the four earlier arguments fixed while changing
+the index from the reconstructed constructor to the original input.
+The nested sums of `GenCatIso` remain a separate case.
 
 For open families, keep the exact live declaration check when using
 linked artifacts. The closed datatype specialization checks the

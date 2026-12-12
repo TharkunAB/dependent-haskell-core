@@ -1265,8 +1265,14 @@ outside the supported subset. See the [coverage counts](README.md).
     pair at `Wrap w` with payload `Refl`. To return it at `original`,
     the importer lifts the inverse branch equality through the pair
     declaration with `CoCon`. The outer cast uses `RCoSub`. Reversing
-    that equality alone must fail. The general `unOpCatSpec` also
-    needs an ordered prefix of four parameters and an open witness type.
+    that equality alone must fail.
+  * For `unOpCatSpec`, the family binds `obj`, `hom`, `a` and `b`
+    before the retained `x :: OpCat hom a b`. The pair returns a
+    witness `y :: hom b a` and a proof of `x :~: MkOpCat y`.
+    Check each kind under the preceding binders. Substitute the actual
+    prefix before checking the witness domain. In the transport,
+    the first four arguments must be reflexive. The last uses the
+    branch equality. Interchanging `a` and `b` in the proof must fail.
 * **Slice 9e: Levity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
