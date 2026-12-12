@@ -19,7 +19,7 @@ import GHC.Core.Coercion.Axiom
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import qualified GHC.Core.TyCo.Rep as R
 import GHC.Core.TyCon (FamTyConFlav (..), famTyConFlav_maybe, tyConName)
-import GHC.Core.Type (mkTyConApp, mkTyConTy, mkTyVarTy)
+import GHC.Core.Type (mkTyConApp, mkTyConTy, mkTyVarTy, typeKind)
 import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set, gopt_unset)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Types.Name (getOccString)
@@ -72,6 +72,7 @@ ordinaryFamilyControls libdir source out = do
     outside "openCompatible" "open family equations have no rigid mismatch"
     pick <- named "Pick"
     whole <- mkTyConTy <$> named "Whole"
+    otherConstraint <- (\tc -> mkTyConApp tc [boolTy]) <$> named "DifferentObject"
     case uses "haskObject" of
         [(UnbranchedAxiom ax, args)] -> do
             use <- either fail pure (red (UnbranchedAxiom ax) args)
@@ -80,13 +81,18 @@ ordinaryFamilyControls libdir source out = do
                 indices k = map fst (specializedBranches (mask k) decl)
                 original = useBranch use
                 b = coAxiomSingleBranch ax
-                forged = ax{co_ax_branches = unbranched b{cab_rhs = whole}}
+                withRhs rhs = ax{co_ax_branches = unbranched b{cab_rhs = rhs}}
+                forge rhs = red (UnbranchedAxiom (withRhs rhs)) args
             require "genuine axiom shifts after a rigid kind omission" (length (familyBranches decl) == 3 && length (indices liftedTypeKind) == 2 && maybe False (< original) (elemIndex original (indices liftedTypeKind)))
             require "family-headed mask cannot exclude an equation" (length (indices (mkTyConApp pick [boolTy])) == 3)
             case coAxBranchTyVars b of
                 v : _ -> require "open mask cannot exclude an equation" (length (indices (mkTyVarTy v)) == 3)
                 [] -> fail "expected an open branch variable"
-            reject "forged selected open RHS" "family endpoints disagree with the registered declaration" (red (UnbranchedAxiom forged) args)
+            require "forged open RHS has a different constraint of the declared kind" $
+                eqType (typeKind otherConstraint) (typeKind (useRhs use))
+                    && not (eqType otherConstraint (useRhs use))
+            reject "forged open RHS at the wrong kind" "family equation result kinds differ" (forge whole)
+            reject "forged selected open RHS" "family endpoints disagree with the registered declaration" (forge otherConstraint)
         _ -> fail "expected one native open axiom for HaskObj"
     case famTyConFlav_maybe pick of
         Just (ClosedTypeFamilyTyCon (CTF (Just ax))) -> do
@@ -108,7 +114,7 @@ ordinaryFamilyControls libdir source out = do
             reject "missing earlier equation" "family instantiation arity or role mismatch" (red (BranchedAxiom truncated 0) args)
         _ -> fail "expected a closed family declaration for Pick"
     checkFamilyKernel
-    putStrLn "PASS 5 native family applications, 2 conservative boundaries, 9 forged applications rejected, open kind mask and authentic branch remap"
+    putStrLn "PASS 5 native family applications, 2 conservative boundaries, 10 forged applications rejected, open kind mask and authentic branch remap"
 
 -- | Check explicit nominal axioms from the real source-hidden client.
 normalizedIndexControls :: FilePath -> Int -> FilePath -> String -> FilePath -> FilePath -> IO ()

@@ -24,6 +24,9 @@ type instance CatObj BoolObj a = ()
 type instance CatObj HaskObj a = ()
 type instance CatObj (Opp hom) a = CatObj hom a
 
+-- | A distinct, well-kinded RHS for the forged CatObj equation.
+class DifferentObject (a :: Type)
+
 haskObject :: forall (a :: Type). Proxy a -> Dict (CatObj HaskObj a)
 haskObject _ = Dict
 
