@@ -1406,48 +1406,33 @@ local assumption closure and the producer's Safe Haskell mode separately.
 Use the known unsafe provider, its transitive caller and the independent
 binding in `OpaqueDependency.hs` as controls. System DE follows Slice 9.
 
-**Binder order for dependent slot kinds (9c input, from Slice 13a).** Only
-`patternArgs` disagrees with the rest of the kernel:
+**Binder order for dependent slot kinds (9c).** Family captures now
+follow pattern order. For `F (n :: Nat) (v :: Vec n Bool)` and the
+equation `F n v = rhs`, the kind of `v` can refer to the earlier `n`.
+In the complete scope, `v` is `TVar 0` and `n` is `TVar 1`.
 
-* `patternArgs` (`Family/Equation.hs`) numbers captures left to right from
-  index 0, so the leftmost capture is `TVar 0`.
-* `paramCtx` (`Typing.hs`) conses kinds in source order, so the last
-  binder is index 0 and a kind can mention only binders to its left.
-  `CoFamily` checks the arguments in binder order (`KArgs`), and
-  `revTys ts` only turns them into the order that `nthTy` needs.
-  `VecSubstOk` has the outermost binder at the head and applies the items
-  outermost first, in the same order.
-* The importer reverses the captures (`binders = reverse captures` in
-  `trFamilyRule`) and refuses a capture kind that depends on a slot.
+`patternArgs` counts the captures before assigning indices.
+`trFamilyRule` puts the declaration slots before the captures and
+checks the capture kinds in order. `CoFamily` receives the slots and
+arguments in that order. Reversing the environment for de Bruijn
+lookup does not reverse the telescope. The current artifact format
+keeps this order for promoted patterns too.
 
-Example: for `F (n :: Nat) (v :: Vec n Bool)` with the equation
-`F n v = rhs`, `patternArgs` gives `n = TVar 0` and `v = TVar 1`. The
-telescope `[Nat, Vec n Bool]` needs `v = TVar 0` and `n = TVar 1`. The
-importer's reversal gives `v` a kind that mentions an inner binder, which
-`WfKinds` rejects.
+The importer still requires closed slot kinds and excludes references
+to slots in parameter and capture kinds. Check these three restrictions
+separately. Preserve the correspondence between a live declaration,
+its equations and the arguments used to instantiate them. A change to
+the scope of an earlier slot must never change which variable a later
+occurrence denotes.
 
-So the smallest change for 9c is to number the captures right to left in
-`patternArgs` (the RHS numbering changes with it) and to remove the
-reversals and the refusals in the importer. An audit of the importer
-found these sites, all with this one cause: the reversals
-`binders = reverse captures`, `slotEnv = reverse ...` and
-`ksWithSlots ++ reverse slotKs` in `trFamilyRule`, and
-`args ++ reverse slotArgs` in the `CoFamily` translation; `trFamilyRule`
-also builds `rhsEnv` in the other order than `slotEnv`. The refusals are
-"type family slot kind depends on an earlier slot" (with its
-`isClosedKind` test), "type family parameter kind depends on a declaration
-slot" and "type family branch capture kind depends on a declaration
-slot". Then `vecSubstKindThm`
-applies to dependent slot kinds without an adapter at the telescope
-level. This changes the meaning of family equations in `.ohs`. Decided
-(2026-12-09): make this change in 9c. The project is the only consumer of
-`.ohs`, so old files are regenerated and no compatibility path is kept.
-Not yet checked: whether `Hit` and
-`cohEvidence` need an adapter for capture entries. Also, PLAN.md gives
-the 309 self-host skips under two reasons (the census table above says
-"not an algebraic datatype: `TYPE`"; "Free type variables in types" in
-Slice 11 says free type variables). A new census must decide which is
-right.
+**A separate classifier limit.** The `PropInImage` constructor brings
+the `GenCat` superclass into the declaration closure of `PropElem`.
+The open `CatObj` table then needs `Type` as a family pattern.
+The importer can specialize a closed `Tag Type Bool`, but it cannot
+pass `Type` itself as an existential argument. See Slice 11e for this
+case. It requires no variable runtime representation. The old census
+of 309 skips uses two descriptions. Recount that sample before
+attributing all 309 to this cause.
 
 ## After slices 8 and 9
 
@@ -2294,10 +2279,8 @@ Rules for the whole slice:
    `foreach` type, and a `foreach` inside the argument kind of a family is
    not supported yet (GHC-43582, `repros/RetainedQuantInFamilyArg.hs`).
    Add the instance when the fork supports that position.
-5. **Binder order for Slice 9c**: compare the capture order of
-   `patternArgs` with the telescope order of `VecSubstOk` and with
-   `substParamsList (revTys ts)` in `CoFamily`. Write the result into
-   "Resume Slice 9" before Slice 9c starts.
+5. **Binder order for Slice 9c.** The capture-order correction is
+   complete. See "Resume Slice 9" for the remaining slot restrictions.
 6. **Stale instructions**: remove the references to the retired
    generator from `HANDOFF.md`, record that `--cert=system-t` is wired
    (Slice 12a), and add Priority #4 to this plan.
