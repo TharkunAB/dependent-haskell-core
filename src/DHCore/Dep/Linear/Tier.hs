@@ -6,7 +6,10 @@
 
 -- | Agreement between checked linear usage and pure lambda occurrence counts.
 module DHCore.Dep.Linear.Tier (
-    OneLambda (..),
+    LambdaMultiplicity (..),
+    LambdaUsage (..),
+    checkLambdaUsage,
+    OneLambda,
     checkOneLambda,
     LambdaProjection,
     oneLambdaUsage,
@@ -53,41 +56,83 @@ import Data.Nat.Dependent (Nat (..), eqNat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
--- | Ordinary variables, lambdas and applications with explicit One multiplicities.
-type OneLambda :: List Entry -> Expr -> Ty -> UsageCtx -> Type
-data OneLambda g e t d where
-    OLVar :: LookupEntry g x (ETerm a) -> OneLambda g (EVar x) a (singleCtx g x)
-    OLLam ::
-        OneLambda (ETerm a : g) body r (use : d) ->
-        SubUsage use (UMult MOne) ->
-        OneLambda g (ELam mode TMultOne a body) (TArr mode (TTm (EMatch Unmatchable)) TMultOne a (lowerTy r)) d
-    OLApp ::
-        OneLambda g f (TArr mode mf TMultOne a b) df ->
-        OneLambda g e a da ->
-        OneLambda g (EApp f e) b (addCtx df (scaleCtx MOne da))
+-- | A closed ordinary arrow multiplicity. The index controls whether Many is admitted.
+type LambdaMultiplicity :: Bool -> Ty -> Mult -> Type
+data LambdaMultiplicity allowMany mp p where
+    LambdaOne :: LambdaMultiplicity allowMany TMultOne MOne
+    LambdaMany :: LambdaMultiplicity True TMultMany MMany
 
--- | Select the One lambda fragment from an existing checked usage derivation.
-checkOneLambda :: TypedUsageOk sig g e a d -> Maybe (OneLambda g e a d)
-checkOneLambda (TUOVar _ _ at) = Just (OLVar at)
-checkOneLambda (TUOLam _ MOOne body use) = case checkOneLambda body of
-    Just checked -> Just (OLLam checked use)
-    Nothing -> Nothing
-checkOneLambda (TUOApp _ MOOne f a) = case checkOneLambda f of
-    Nothing -> Nothing
-    Just cf -> case checkOneLambda a of
+-- | Typed usage for the ordinary variable, lambda and application fragment.
+type LambdaUsage :: Bool -> List Entry -> Expr -> Ty -> UsageCtx -> Type
+data LambdaUsage allowMany g e t d where
+    LUVar :: LookupEntry g x (ETerm a) -> LambdaUsage allowMany g (EVar x) a (singleCtx g x)
+    LULam ::
+        forall allowMany g e t d mode mp a body r use.
+        foreach (p :: Mult) ->
+        (e ~ ELam mode mp a body, t ~ TArr mode (TTm (EMatch Unmatchable)) mp a (lowerTy r)) =>
+        LambdaMultiplicity allowMany mp p ->
+        LambdaUsage allowMany (ETerm a : g) body r (use : d) ->
+        SubUsage use (UMult p) ->
+        LambdaUsage allowMany g e t d
+    LUApp ::
+        forall allowMany g e t d f mode mf mp a arg df da.
+        foreach (p :: Mult) ->
+        (e ~ EApp f arg, d ~ addCtx df (scaleCtx p da)) =>
+        LambdaMultiplicity allowMany mp p ->
+        LambdaUsage allowMany g f (TArr mode mf mp a t) df ->
+        LambdaUsage allowMany g arg a da ->
+        LambdaUsage allowMany g e t d
+
+-- | The fragment in which every ordinary arrow has multiplicity One.
+type OneLambda :: List Entry -> Expr -> Ty -> UsageCtx -> Type
+type OneLambda = LambdaUsage False
+
+-- | Admit the exact closed multiplicity constructor selected by typed usage.
+selectLambdaMultiplicity ::
+    foreach (allowMany :: Bool) ->
+    MultOfTy depth mp p ->
+    Maybe (LambdaMultiplicity allowMany mp p)
+selectLambdaMultiplicity _ MOOne = Just LambdaOne
+selectLambdaMultiplicity True MOMany = Just LambdaMany
+selectLambdaMultiplicity _ _ = Nothing
+
+-- | Select ordinary lambdas and applications from a checked usage derivation.
+checkLambdaUsage ::
+    foreach (allowMany :: Bool) ->
+    TypedUsageOk sig g e a d ->
+    Maybe (LambdaUsage allowMany g e a d)
+checkLambdaUsage _ (TUOVar _ _ at) = Just (LUVar at)
+checkLambdaUsage allowMany (TUOLam (Is p) mult body use) =
+    case selectLambdaMultiplicity allowMany mult of
         Nothing -> Nothing
-        Just ca -> Just (OLApp cf ca)
-checkOneLambda _ = Nothing
+        Just allowed -> case checkLambdaUsage allowMany body of
+            Just checked -> Just (LULam p allowed checked use)
+            Nothing -> Nothing
+checkLambdaUsage allowMany (TUOApp (Is p) mult f a) =
+    case selectLambdaMultiplicity allowMany mult of
+        Nothing -> Nothing
+        Just allowed -> case checkLambdaUsage allowMany f of
+            Nothing -> Nothing
+            Just cf -> case checkLambdaUsage allowMany a of
+                Nothing -> Nothing
+                Just ca -> Just (LUApp p allowed cf ca)
+checkLambdaUsage _ _ = Nothing
+
+-- | Select the One specialization for exact occurrence counts.
+checkOneLambda :: TypedUsageOk sig g e a d -> Maybe (OneLambda g e a d)
+checkOneLambda = checkLambdaUsage False
 
 -- | The erased term and the existing lambda encoding used for tier certification.
 type LambdaProjection :: Sig -> Expr -> PTerm
 type LambdaProjection sig e = ltermToPTerm (rtermToLam sig (eraseTerm e))
 
-oneLambdaLen :: foreach (g :: List Entry) (e :: Expr) -> OneLambda g e t d -> SameLen g d
-oneLambdaLen g (EVar x) (OLVar _) = singleCtxLen g x
-oneLambdaLen g (ELam _ _ a b) (OLLam body _) = case oneLambdaLen (ETerm a : g) b body of
+-- | Recover the length of the fragment's usage context.
+lambdaUsageLen :: foreach (g :: List Entry) (e :: Expr) -> LambdaUsage allowMany g e t d -> SameLen g d
+lambdaUsageLen g (EVar x) (LUVar _) = singleCtxLen g x
+lambdaUsageLen g (ELam _ _ a b) (LULam _ _ body _) = case lambdaUsageLen (ETerm a : g) b body of
     SameLenCons _ _ l -> l
-oneLambdaLen g (EApp f a) (OLApp cf ca) = addCtxLen (oneLambdaLen g f cf) (scaleCtxLen MOne (oneLambdaLen g a ca))
+lambdaUsageLen g (EApp f a) (LUApp p _ cf ca) =
+    addCtxLen (lambdaUsageLen g f cf) (scaleCtxLen p (lambdaUsageLen g a ca))
 
 usageAtZero :: forall a. foreach (g :: List a) (x :: Nat) -> usageAt x (zeroCtx g) :~: UZero
 usageAtZero [] _ = Refl
@@ -163,12 +208,12 @@ oneLambdaUsage ::
     foreach (sig :: Sig) (g :: List Entry) (x :: Nat) (e :: Expr) ->
     OneLambda g e t d ->
     usageAt x d :~: countUsage (countFreeP x (LambdaProjection sig e))
-oneLambdaUsage _ g x (EVar v) (OLVar at) = usageAtSingle g x v at
-oneLambdaUsage sig g x (ELam _ _ a b) (OLLam body _) = case oneLambdaLen (ETerm a : g) b body of
+oneLambdaUsage _ g x (EVar v) (LUVar at) = usageAtSingle g x v at
+oneLambdaUsage sig g x (ELam _ _ a b) (LULam _ LambdaOne body _) = case lambdaUsageLen (ETerm a : g) b body of
     SameLenCons _ _ _ -> oneLambdaUsage sig (ETerm a : g) (Succ x) b body
-oneLambdaUsage sig g x (EApp f a) (OLApp cf ca) =
-    let lf = oneLambdaLen g f cf
-        la = oneLambdaLen g a ca
+oneLambdaUsage sig g x (EApp f a) (LUApp _ LambdaOne cf ca) =
+    let lf = lambdaUsageLen g f cf
+        la = lambdaUsageLen g a ca
      in appUsage
             sig
             MOne
@@ -186,11 +231,11 @@ oneLambdaInBCI ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     OneLambda g e t d ->
     InTier TierBCI (LambdaProjection sig e)
-oneLambdaInBCI _ _ (EVar _) (OLVar _) = ITVar
-oneLambdaInBCI sig g (ELam _ _ a b) (OLLam body use) = case oneLambdaUsage sig (ETerm a : g) Zero b body of
+oneLambdaInBCI _ _ (EVar _) (LUVar _) = ITVar
+oneLambdaInBCI sig g (ELam _ _ a b) (LULam _ LambdaOne body use) = case oneLambdaUsage sig (ETerm a : g) Zero b body of
     Refl -> case countUsageOne (countFreeP Zero (ltermToPTerm (rtermToLam sig (eraseTerm b)))) use of
         Refl -> ITLam BO_BCI (oneLambdaInBCI sig (ETerm a : g) b body)
-oneLambdaInBCI sig g (EApp f a) (OLApp cf ca) = ITApp (oneLambdaInBCI sig g f cf) (oneLambdaInBCI sig g a ca)
+oneLambdaInBCI sig g (EApp f a) (LUApp _ LambdaOne cf ca) = ITApp (oneLambdaInBCI sig g f cf) (oneLambdaInBCI sig g a ca)
 
 {- | Check count agreement for one port in the ordinary lambda fragment.
 An argument scaled by a multiplicity other than One must leave this port unused.

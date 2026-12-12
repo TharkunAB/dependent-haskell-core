@@ -21,9 +21,9 @@ import DHCore.Dep.Linear.Bridge (
     tyToMult,
     tyToMultMultToTy,
  )
-import DHCore.Dep.Linear.OneBeta (OneBetaResult (..), preserveOneBeta)
-import DHCore.Dep.Linear.OneStep (OneStepResult (..), preserveOneSteps)
-import DHCore.Dep.Linear.Tier (OneLambda (..))
+import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), preserveLambdaBeta)
+import DHCore.Dep.Linear.LambdaStep (LambdaStepResult (..), preserveLambdaStep, preserveLambdaSteps)
+import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -90,16 +90,16 @@ testOpenOneBeta =
             TyLam KMultOne KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere))
                 (FreshTyFlag Zero TMatchability Refl)
         bodyUsage :: OneLambda [ETerm oneBetaArrow, ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne, UZero]
-        bodyUsage = OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)
+        bodyUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
         argUsage :: OneLambda [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
-        argUsage = OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)
-     in case preserveOneBeta [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody oneBetaBody
+        argUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+     in case preserveLambdaBeta [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody oneBetaBody MOne
             (FreshTyFlag Zero oneBetaArrow Refl) typedArg bodyUsage (SUMult SMRefl) argUsage of
-            OneBetaResult
+            LambdaBetaResult
                 _
                 (TUOLam _ MOOne (TUOApp _ MOOne (TUOLam _ MOOne (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ EHere)) _)
                 (SCCons (UMult MOne) (UMult MOne) _ SCNil) -> True
-            OneBetaResult _ _ _ -> False
+            LambdaBetaResult _ _ _ -> False
 
 -- | A beta redex in function position, applied to another free variable.
 oneTraceSource :: Expr
@@ -127,18 +127,101 @@ testOpenOneTrace =
                 (TyVar EHere)
         sourceUsage :: OneLambda [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource TMatchability [UMult MOne, UMult MOne]
         sourceUsage =
-            OLApp
-                ( OLApp
-                    (OLLam (OLLam (OLApp (OLVar (EThere EHere)) (OLVar EHere)) (SUMult SMRefl)) (SUMult SMRefl))
-                    (OLVar (EThere EHere))
+            LUApp MOne LambdaOne
+                ( LUApp MOne LambdaOne
+                    (LULam MOne LambdaOne (LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)) (SUMult SMRefl))
+                    (LUVar (EThere EHere))
                 )
-                (OLVar EHere)
-     in case preserveOneSteps [] [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource
+                (LUVar EHere)
+     in case preserveLambdaSteps [] [ETerm TMatchability, ETerm oneBetaArrow] oneTraceSource
             WfDeclsNil sourceTyping sourceUsage (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
-            OneStepResult (TyApp (TyVar (EThere EHere)) (TyVar EHere))
-                (OLApp (OLVar (EThere EHere)) (OLVar EHere))
+            LambdaStepResult (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere))
                 (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) -> True
-            OneStepResult _ _ _ -> False
+            LambdaStepResult _ _ _ -> False
+
+-- | Apply a Many lambda that uses the first capture and discards the second.
+manyDropSource :: Expr
+manyDropSource = EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero))
+
+-- | The discarded argument has zero usage after beta and Many in the input bound.
+testOpenManyDrop :: Bool
+testOpenManyDrop =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability
+        sourceTyping =
+            TyApp
+                (TyLam KMultMany KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl))
+                (TyVar (EThere EHere))
+        sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
+        sourceUsage =
+            LUApp MMany LambdaMany
+                (LULam MMany LambdaMany (LUVar (EThere EHere)) (SUZeroMany SMRefl))
+                (LUVar (EThere EHere))
+     in case preserveLambdaStep [] [ETerm TMatchability, ETerm TMatchability] manyDropSource WfDeclsNil sourceTyping sourceUsage SBeta of
+            LambdaStepResult (TyVar EHere) (LUVar EHere)
+                (SCCons (UMult MOne) (UMult MOne) _ (SCCons UZero (UMult MMany) (SUZeroMany _) SCNil)) -> True
+            LambdaStepResult _ _ _ -> False
+
+-- | The function capture uses each of its two arguments once.
+twoOneArrows :: Ty
+twoOneArrows = TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability oneBetaArrow
+
+-- | First substitute the One function through a Many binder, then apply that binder.
+manyCopySource :: Expr
+manyCopySource =
+    EApp
+        ( EApp
+            ( ELam ModeP TMultOne twoOneArrows
+                ( ELam ModeP TMultMany TMatchability
+                    (EApp (EApp (EVar (Succ Zero)) (EVar Zero)) (EVar Zero))
+                )
+            )
+            (EVar (Succ Zero))
+        )
+        (EVar Zero)
+
+-- | A trace preserves the function capture and records the copied variable as Many.
+testOpenManyCopy :: Bool
+testOpenManyCopy =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm twoOneArrows] manyCopySource TMatchability
+        sourceTyping =
+            TyApp
+                ( TyApp
+                    ( TyLam KMultOne
+                        (KArr (KTm TyMatch Refl) KMultOne KMatchability (KArr (KTm TyMatch Refl) KMultOne KMatchability KMatchability))
+                        ( TyLam KMultMany KMatchability
+                            (TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar EHere))
+                            (FreshTyFlag Zero TMatchability Refl)
+                        )
+                        ( FreshTyFlag Zero
+                            (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
+                            Refl
+                        )
+                    )
+                    (TyVar (EThere EHere))
+                )
+                (TyVar EHere)
+        sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm twoOneArrows] manyCopySource TMatchability [UMult MMany, UMult MOne]
+        sourceUsage =
+            LUApp MMany LambdaMany
+                ( LUApp MOne LambdaOne
+                    ( LULam MOne LambdaOne
+                        ( LULam MMany LambdaMany
+                            (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (LUVar EHere))
+                            (SUMult SMRefl)
+                        )
+                        (SUMult SMRefl)
+                    )
+                    (LUVar (EThere EHere))
+                )
+                (LUVar EHere)
+     in case preserveLambdaSteps [] [ETerm TMatchability, ETerm twoOneArrows] manyCopySource
+            WfDeclsNil sourceTyping sourceUsage (StarStep (SAppL SBeta) (StarStep SBeta StarRefl)) of
+            LambdaStepResult
+                (TyApp (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (TyVar EHere))
+                (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (LUVar EHere))
+                (SCCons (UMult MMany) (UMult MMany) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil)) -> True
+            LambdaStepResult _ _ _ -> False
 
 -- | Force call-by-need single-use theorem: @NBeta@ then @NDeref@ lands in 'NULetSpent'.
 testCallByNeedSingleUse :: Bool
@@ -395,6 +478,8 @@ linearTests =
     , ("linear preservation: CBN usageStep on linear beta", testCbnUsageStep)
     , ("linear preservation: typed One beta preserves a capture under two binders", testOpenOneBeta)
     , ("linear preservation: open One trace preserves both captures", testOpenOneTrace)
+    , ("linear preservation: Many beta discards only its designated capture", testOpenManyDrop)
+    , ("linear preservation: One beta under Many and Many beta copying an open argument", testOpenManyCopy)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)
     , ("linear scoped selector: closeFramesUsageOk preserves graded usage", testCloseFramesUsage)
