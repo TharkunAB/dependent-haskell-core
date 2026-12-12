@@ -11,7 +11,7 @@ module DepLinear (linearTests) where
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
 import DHCore.Dep.EraseThm.CallByNeed (Answer (..), NeedCtx (..), NeedCtxReady (..), NeedSoundResult (..), NeedStep (..), fillNeedCtx, needSound, needStepTarget)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
-import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm)
+import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy (..), LetIndexOk (..), letIndexDec)
 import DHCore.Dep.Context (Insert (InsS, InsZ))
 import DHCore.Dep.Linear
@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -803,7 +803,6 @@ testOpenNeedFullAnswer =
                                                                         completeNeedAnswer MMany prefixBudget derefBudget finalBudget forceStep liftStep insideDeref insideBeta
                                                                     _ -> False
                                 _ -> False
-                    _ -> False
             _ -> False
 
 -- | The four erased edges agree on their endpoints and reach a lambda answer.
@@ -838,6 +837,32 @@ completeNeedAnswer p liftBudget derefBudget finalBudget forceStep liftStep deref
                                             && z == UMult MOne
                                             && oldZ == UMult MOne
         _ -> False
+
+-- | Actually demanding the old slot under the inner let charges it once.
+testNestedNeedScope :: Bool
+testNestedNeedScope =
+    case letBodySpineErases
+        Zero
+        (ELet TMultOne TMatchability (EVar (Succ Zero)) (EApp (EVar (Succ Zero)) (EVar Zero)))
+        (NCLet (RVar (Succ Zero)) (NCApp NCHole (RVar Zero)))
+        (LetSpineLet (LetSpineApp LetSpineVar)) of
+        Refl -> case letIndexDec TMultOne (EApp (EVar (Succ Zero)) (EVar Zero)) of
+            Nothing -> False
+            Just index ->
+                case checkTypedUsage
+                    []
+                    [ETerm oneBetaArrow, ETerm TMatchability]
+                    (ELet TMultOne TMatchability (EVar (Succ Zero)) (EApp (EVar (Succ Zero)) (EVar Zero)))
+                    ( TyLet
+                        KMultOne
+                        KMatchability
+                        (TyVar (EThere EHere))
+                        (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                        (FreshTyFlag Zero TMatchability Refl)
+                        index
+                    ) of
+                    Just (CheckedTypedUsage [UMult MOne, UMult MOne] _) -> True
+                    _ -> False
 
 -- | A second reference in the operand violates the live One let's usage.
 testNeedAppDerefOveruse :: Bool
@@ -1373,6 +1398,7 @@ linearTests =
     , ("linear preservation: live One and Many force the same typed RHS without moving the demand", testOpenNeedForce)
     , ("linear preservation: a forced One RHS floats with the original budget and shifted argument", testOpenNeedLiftLet)
     , ("linear preservation: force, lift, dereference and beta reach a lambda with live and spent cells", testOpenNeedFullAnswer)
+    , ("linear preservation: a nested ready spine charges the previous binder at depth one", testNestedNeedScope)
     , ("linear preservation: a later spine operand cannot reuse the One function", testNeedSpineDerefOveruse)
     , ("linear preservation: call-by-need NBeta + NDeref transitions to NULetSpent", testCallByNeedSingleUse)
     , ("linear preservation: call-by-need MMany NDeref stays NULetLive", testCallByNeedReusableMany)

@@ -7,9 +7,12 @@
 
 -- | Typed usage preservation for call-by-need allocation and head dereference.
 module DHCore.Dep.Linear.TypedNeed (
+    LetBodySpine (..),
     LiveNeedStep (..),
     NeedAppSpine (..),
     NeedBodyUse (..),
+    letBodySpineErases,
+    needBodySpineNotUnused,
     NeedBodyStep (..),
     preserveManyNeedSpineDeref,
     SpentOneBody (..),
@@ -23,13 +26,14 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedSpineForce,
     preserveSpentNeedBodyBeta,
     replaceNeedHead (..),
+    spentOneBodyNotDemanded,
     spentOneLetNotAppHeadDemanded,
     spentOneLetNotHeadDemanded,
     spentOneLetNotSpineDemanded,
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..))
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet), NeedCtxReady (NCRApp, NCRHole), NeedStep (NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -41,7 +45,7 @@ import DHCore.Dep.Linear.Mult (
     Mult (MMany, MOne),
     SubMult (SMRefl),
     SubUsage (SUMult),
-    Usage (UMult, UZero),
+    Usage (UBot, UMult, UZero),
     botFreeScale,
     subUsageMany,
     subUsageScaleBF,
@@ -51,7 +55,7 @@ import DHCore.Dep.Linear.Mult (
     uAddZeroL,
     uScale (..),
  )
-import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev)
+import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, usageAtAddCtx)
 import DHCore.Dep.Linear.Tier (LambdaUsage (..), checkLambdaUsage)
 import DHCore.Dep.Linear.TypedUsage (MultOfTy (..), TypedUsageOk (..), letIndexToTermVarOk, typedUsageBF, typedUsageLen)
 import DHCore.Dep.Linear.Usage (
@@ -63,26 +67,29 @@ import DHCore.Dep.Linear.Usage (
     addCtx (..),
     addCtxAssoc,
     addCtxComm,
+    addCtxLen,
     addCtxZeroL,
     sameLenSym,
     sameLenTrans,
     scaleCtx (..),
     scaleCtxLen,
     scaleUCtxMultEq,
+    singleCtx (..),
     subCtxAdd,
     subCtxAddManyAbsorb,
     subCtxRefl,
     subCtxScaleBF,
+    usageAt (..),
     zeroCtx (..),
  )
 import DHCore.Dep.Logical.WkInst (shiftTyLower)
 import DHCore.Dep.Retained (lowerFresh)
 import DHCore.Dep.Sig (Is (Is), Sig)
 import DHCore.Dep.Syntax (Co (CoRefl), Expr (..), Kind (KTy, KType), MatchFlag (Unmatchable), TermMode (ModeP), Ty (..), coerRepl (..), lowerTy (..), shiftE (..), shiftTy (..))
-import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere), lenCtx (..))
+import DHCore.Dep.Typing (Entry (..), HasKind (KMultMany, KMultOne), HasType (..), LookupEntry (EHere, EThere), lenCtx (..))
 import DHCore.Dep.Weaken (kindWk, tyWk)
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -325,6 +332,112 @@ data NeedBodyUse sig g e a d where
         SubUsage u (UMult p) ->
         LetTermVarOk p body ->
         NeedBodyUse sig g (ELet mp dom rhs body) (lowerTy r) (addCtx db (scaleCtx p dr))
+
+{- | A selected variable under function applications and ordinary let bodies.
+The tracked slot increases when a let binds a new local variable.
+-}
+type LetBodySpine :: Nat -> Expr -> NeedCtx -> Type
+data LetBodySpine x e q where
+    LetSpineVar :: LetBodySpine x (EVar x) NCHole
+    LetSpineApp :: LetBodySpine x f q -> LetBodySpine x (EApp f arg) (NCApp q (eraseTerm arg))
+    LetSpineLet :: LetBodySpine (Succ x) body q -> LetBodySpine x (ELet mp dom rhs body) (NCLet (eraseTerm rhs) q)
+
+-- | The erased hole selects the original slot, shifted by the context depth.
+letBodySpineErases ::
+    foreach (x :: Nat) (e :: Expr) (q :: NeedCtx) ->
+    LetBodySpine x e q ->
+    eraseTerm e :~: fillNeedCtx q (RVar (plus x (ctxDepth q)))
+letBodySpineErases x (EVar _) NCHole LetSpineVar = case plusZeroR x of Refl -> Refl
+letBodySpineErases x (EApp f _) (NCApp q _) (LetSpineApp inner) = case letBodySpineErases x f q inner of Refl -> Refl
+letBodySpineErases x (ELet _ _ _ body) (NCLet _ q) (LetSpineLet inner) =
+    case plusSuccR x (ctxDepth q) of
+        Refl -> case letBodySpineErases (Succ x) body q inner of Refl -> Refl
+
+-- | A checked variable charges its own lexical slot once.
+lookupUsageOne ::
+    foreach (g :: List Entry) (x :: Nat) ->
+    LookupEntry g x entry ->
+    usageAt x (singleCtx g x) :~: UMult MOne
+lookupUsageOne (_ : _) Zero EHere = Refl
+lookupUsageOne (_ : g) (Succ x) (EThere at) = lookupUsageOne g x at
+
+-- | Zero in a combined row implies zero in its unscaled left part.
+addUsageLeftZero :: foreach (u :: Usage) (v :: Usage) -> uAdd u v :~: UZero -> u :~: UZero
+addUsageLeftZero UZero _ _ = Refl
+addUsageLeftZero UBot UBot same = case same of {}
+addUsageLeftZero UBot UZero same = case same of {}
+addUsageLeftZero UBot (UMult _) same = case same of {}
+addUsageLeftZero (UMult _) UBot same = case same of {}
+addUsageLeftZero (UMult _) UZero same = case same of {}
+addUsageLeftZero (UMult _) (UMult _) same = case same of {}
+
+-- | An arbitrary scaled sibling cannot cancel a use from the selected path.
+spineUnscaledUsage ::
+    foreach (x :: Nat) (p :: Mult) ->
+    SameLen g df ->
+    SameLen g da ->
+    usageAt x (addCtx df (scaleCtx p da)) :~: UZero ->
+    usageAt x df :~: UZero
+spineUnscaledUsage x p fn arg zero =
+    case (sameLenR fn, sameLenR (scaleCtxLen p arg)) of
+        (Is lhs, Is rhs) ->
+            case usageAtAddCtx x (sameLenTrans (sameLenSym fn) (scaleCtxLen p arg)) of
+                Refl -> addUsageLeftZero (usageAt x lhs) (usageAt x rhs) zero
+
+-- | Invert actual usage along a demanded function or let body.
+typedLetSpineNotUnused ::
+    foreach (x :: Nat) ->
+    LetBodySpine x e q ->
+    TypedUsageOk sig g e a d ->
+    usageAt x d :~: UZero ->
+    Void
+typedLetSpineNotUnused x LetSpineVar (TUOVar (Is g) _ at) zero =
+    case lookupUsageOne g x at of Refl -> case zero of {}
+typedLetSpineNotUnused x LetSpineVar (TUOVarR (Is g) _ at) zero =
+    case lookupUsageOne g x at of Refl -> case zero of {}
+typedLetSpineNotUnused x LetSpineVar (TUOVarTR (Is g) _ at) zero =
+    case lookupUsageOne g x at of Refl -> case zero of {}
+typedLetSpineNotUnused x (LetSpineApp spine) (TUOApp (Is p) _ fn arg) zero =
+    typedLetSpineNotUnused x spine fn (spineUnscaledUsage x p (typedUsageLen fn) (typedUsageLen arg) zero)
+typedLetSpineNotUnused x (LetSpineApp spine) (TUOAppR (Is p) _ fn arg) zero =
+    typedLetSpineNotUnused x spine fn (spineUnscaledUsage x p (typedUsageLen fn) (typedUsageLen arg) zero)
+typedLetSpineNotUnused x (LetSpineLet spine) (TUOLet (Is p) _ rhs body _ _) zero =
+    case typedUsageLen body of
+        SameLenCons _ _ tailUsage ->
+            typedLetSpineNotUnused (Succ x) spine body (spineUnscaledUsage x p tailUsage (typedUsageLen rhs) zero)
+
+-- | Runtime body evidence keeps usage rows aligned with the lexical scope.
+needBodyUseLen :: NeedBodyUse sig g e a d -> SameLen g d
+needBodyUseLen (NeedBodyLive u) = typedUsageLen u
+needBodyUseLen (NeedBodySpent (SpentOneBody _ _ u)) = case typedUsageLen u of SameLenCons _ _ l -> l
+needBodyUseLen (NeedBodyLet (Is p) _ rhs body _ _) =
+    case needBodyUseLen body of SameLenCons _ _ l -> addCtxLen l (scaleCtxLen p (typedUsageLen rhs))
+
+-- | The same restriction applies to nested runtime usage with live or spent lets.
+needBodySpineNotUnused ::
+    foreach (x :: Nat) ->
+    LetBodySpine x e q ->
+    NeedBodyUse sig g e a d ->
+    usageAt x d :~: UZero ->
+    Void
+needBodySpineNotUnused x spine (NeedBodyLive u) zero = typedLetSpineNotUnused x spine u zero
+needBodySpineNotUnused x (LetSpineLet spine) (NeedBodySpent (SpentOneBody _ _ u)) zero =
+    typedLetSpineNotUnused (Succ x) spine u zero
+needBodySpineNotUnused x (LetSpineLet spine) (NeedBodyLet (Is p) _ rhs body _ _) zero =
+    case needBodyUseLen body of
+        SameLenCons _ _ tailUsage ->
+            needBodySpineNotUnused (Succ x) spine body (spineUnscaledUsage x p tailUsage (typedUsageLen rhs) zero)
+
+{- | The body of a spent One cell cannot demand it again through this ready
+spine, even after beta allocates an inner let. Erased contexts with other
+frames or other source forms fall outside the typed spine witness.
+-}
+spentOneBodyNotDemanded ::
+    LetBodySpine Zero body q ->
+    NeedCtxReady q ->
+    SpentOneBody sig g dom rhs body a d ->
+    Void
+spentOneBodyNotDemanded spine _ (SpentOneBody _ _ u) = typedLetSpineNotUnused Zero spine u Refl
 
 -- | A step under a let body can preserve a mixture of live and spent cells.
 type NeedBodyStep :: Sig -> List Entry -> Expr -> Expr -> Ty -> UsageCtx -> Type
