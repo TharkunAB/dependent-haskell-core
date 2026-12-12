@@ -23,6 +23,7 @@ module DHCore.Dep.Linear.TypedNeed (
     preserveNeedBeta,
     preserveNeedHeadDeref,
     preserveNeedLetBody,
+    preserveNeedLiftApp,
     preserveNeedLiftInnerMany,
     preserveNeedLiftInnerOne,
     preserveNeedSpineDeref,
@@ -36,7 +37,7 @@ module DHCore.Dep.Linear.TypedNeed (
 ) where
 
 import DHCore.Dep.Context (Insert (InsS, InsZ), typeOfD)
-import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NDeref, NForce, NLetBody, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
+import DHCore.Dep.EraseThm.CallByNeed (NeedCtx (NCApp, NCHole, NCLet, NCLetRhs), NeedCtxReady (NCRApp, NCRHole), NeedStep (NAppL, NBeta, NDeref, NForce, NLetBody, NLiftApp, NLiftLet), ctxDepth (..), fillNeedCtx (..), plusSuccR, plusZeroR)
 import DHCore.Dep.EraseThm.Runtime (RTerm (RApp, RVar))
 import DHCore.Dep.EraseThm.Step (RValue, eraseShift, eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy, LetIndexOk (LetIndexFresh, LetIndexMany), TypeUnusedE (TUApp, TULam, TULet), freshShiftTy, freshShiftedE, freshShiftedTy, freshToTypeUnusedE, letIndexShift)
@@ -58,6 +59,7 @@ import DHCore.Dep.Linear.Mult (
     uAddAssoc,
     uAddComm,
     uAddZeroL,
+    uAddZeroR,
     uScale (..),
  )
 import DHCore.Dep.Linear.Preserve (sameLenR, scaleUOneCtx, subCtxScaleAddDistRev, usageAtAddCtx, usageAtScaleCtx)
@@ -357,6 +359,92 @@ preserveNeedRetainedAppLeft p grade typedArg argUse (LiveNeedStep typedFn fnUse 
                 (TUOAppR (Is p) grade fnUse argUse)
                 (subCtxAdd bound (subCtxRefl (scaleCtx p da)))
                 (NAppL step)
+
+-- | A shifted argument preserves the binding's index premise.
+liftAppIndex :: foreach (arg :: Expr) -> LetIndexOk mp f -> LetIndexOk mp (EApp f (shiftE Zero arg))
+liftAppIndex _ LetIndexMany = LetIndexMany
+liftAppIndex arg (LetIndexFresh fn) = LetIndexFresh (TUApp fn (freshToTypeUnusedE (freshShiftedE Zero arg)))
+
+-- | Transport a literal application grade across insertion.
+liftAppGrade ::
+    MultOfTy n mp p ->
+    Maybe (Tuple2 (MultOfTy (Succ n) (shiftTy Zero mp) p) (uScale p UZero :~: UZero))
+liftAppGrade MOOne = Just (MOOne, Refl)
+liftAppGrade MOMany = Just (MOMany, Refl)
+liftAppGrade _ = Nothing
+
+-- | Moving the application only exchanges its free charge with the RHS charge.
+liftAppBudget ::
+    foreach (q :: Mult) (p :: Mult) ->
+    SameLen g df ->
+    SameLen g dr ->
+    SameLen g da ->
+    SubCtx
+        (addCtx (addCtx df (scaleCtx p da)) (scaleCtx q dr))
+        (addCtx (addCtx df (scaleCtx q dr)) (scaleCtx p da))
+liftAppBudget q p lenF lenR lenA =
+    let fa = sameLenTrans (sameLenSym lenF) (scaleCtxLen p lenA)
+        fr = sameLenTrans (sameLenSym lenF) (scaleCtxLen q lenR)
+        ar = sameLenTrans (sameLenSym fa) fr
+     in case addCtxAssoc fa ar of
+            Refl -> case addCtxAssoc fr (sameLenSym ar) of
+                Refl -> case addCtxComm ar of
+                    Refl -> case sameLenR (addCtxLen lenF (addCtxLen (scaleCtxLen p lenA) (scaleCtxLen q lenR))) of
+                        Is usage -> subCtxRefl usage
+
+{- | Float a live let out of an ordinary application. Both use derivations
+must have ordinary lambda evidence, and the application grade must be a
+literal. Only the original argument moves under the binder.
+-}
+preserveNeedLiftApp ::
+    forall r d.
+    foreach (sig :: Sig) (g :: List Entry) (mp :: Ty) (dom :: Ty) (rhs :: Expr) (f :: Expr) (arg :: Expr) ->
+    HasType sig g (EApp (ELet mp dom rhs f) arg) r ->
+    TypedUsageOk sig g (EApp (ELet mp dom rhs f) arg) r d ->
+    Maybe (LiveNeedStep sig g (EApp (ELet mp dom rhs f) arg) (ELet mp dom rhs (EApp f (shiftE Zero arg))) r d)
+preserveNeedLiftApp
+    sig
+    g
+    mp
+    dom
+    rhs
+    f
+    arg
+    (TyApp typedLet@(TyLet kmp kdom typedRhs typedFn arrowFresh index) typedArg)
+    (TUOApp (Is p) grade (TUOLet (Is q) letGrade rhsUse fnUse binderUse _) argUse) =
+        case (checkLambdaUsage True fnUse, checkLambdaUsage True argUse, liftAppGrade grade) of
+            (Just ordinaryFn, Just ordinaryArg, Just (shiftedGrade, scaleZero)) ->
+                case (typeOfD sig (ETerm dom : g) f typedFn, typeOfD sig g (ELet mp dom rhs f) typedLet) of
+                    (Is innerArrow, Is (TArr _ _ _ _ result)) ->
+                        case lambdaTypeMatches (ETerm dom : g) f ordinaryFn typedFn of
+                            Refl -> case lowerFresh innerArrow arrowFresh of
+                                Refl ->
+                                    case ( eraseShift Zero arg
+                                         , substShiftTy Zero (coerRepl (CoRefl (TAll ModeP (TTm (EMatch Unmatchable)) KType (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TVar Zero) (TVar Zero))))) result
+                                         , typedUsageLen fnUse
+                                         , scaleZero
+                                         ) of
+                                        (Refl, Refl, SameLenCons _ headF lenF, Refl) -> case uAddZeroR headF of
+                                            Refl ->
+                                                let shiftedArg = tyWk @(ETerm dom) sig Zero g arg InsZ typedArg
+                                                    shiftedUse = weakenLambda Zero g (ETerm dom : g) arg InsZ ordinaryArg
+                                                    targetIndex = liftAppIndex arg index
+                                                 in Just
+                                                        ( LiveNeedStep
+                                                            (TyLet kmp kdom typedRhs (TyApp typedFn shiftedArg) (freshShiftedTy Zero result) targetIndex)
+                                                            ( TUOLet
+                                                                (Is q)
+                                                                letGrade
+                                                                rhsUse
+                                                                (TUOApp (Is p) shiftedGrade fnUse (lambdaTypedUsage (ETerm dom : g) (shiftE Zero arg) shiftedUse))
+                                                                binderUse
+                                                                (letIndexToTermVarOk letGrade targetIndex)
+                                                            )
+                                                            (liftAppBudget q p lenF (typedUsageLen rhsUse) (typedUsageLen argUse))
+                                                            NLiftApp
+                                                        )
+            _ -> Nothing
+preserveNeedLiftApp _ _ _ _ _ _ _ _ _ = Nothing
 
 {- | A body may use ordinary typing, a spent One cell, or a live let
 whose body already contains spent cells.

@@ -25,7 +25,7 @@ import DHCore.Dep.Linear.Bridge (
 import DHCore.Dep.Linear.LambdaBeta (LambdaBetaResult (..), LambdaChain (..), checkLambdaChain, lambdaTypedUsage, preserveLambdaBeta)
 import DHCore.Dep.Linear.LambdaStep (LambdaChainResult (..), LambdaStepResult (..), lambdaTypeMatches, preserveLambdaChainStep, preserveLambdaChainSteps, preserveLambdaStep, preserveLambdaSteps)
 import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), OneLambda, checkLambdaUsage)
-import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedRetainedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
+import DHCore.Dep.Linear.TypedNeed (LetBodySpine (..), LiveNeedStep (..), NeedAppSpine (..), NeedBodyStep (..), NeedBodyUse (..), SpentOneBody (..), SpentOneLet (..), letBodySpineErases, preserveManyNeedSpineDeref, preserveNeedAppHeadDeref, preserveNeedAppLeft, preserveNeedRetainedAppLeft, preserveNeedBeta, preserveNeedHeadDeref, preserveNeedLiftApp, preserveNeedLiftInnerMany, preserveNeedLiftInnerOne, preserveNeedLetBody, preserveNeedSpineDeref, preserveNeedSpineForce, preserveSpentNeedBodyBeta, replaceNeedHead (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Step (Star (..), Step (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -241,7 +241,7 @@ needAllocateOpenFunction arrow Refl Refl =
 -- | Both application rules keep the third free slot and its One use.
 testOpenNeedAppLeft :: Bool
 testOpenNeedAppLeft =
-    check @TMatchability
+    checkOrdinary
         ( preserveNeedAppLeft
             MOne
             MOOne
@@ -258,6 +258,35 @@ testOpenNeedAppLeft =
                 (needAllocateOpenFunction (TPi ModeP Required TMultOne TMatchability (TCoArr (TVar Zero) (TVar Zero) TMatchability)) Refl Refl)
             )
   where
+    checkOrdinary ::
+        LiveNeedStep
+            []
+            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+            (EApp (EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            (EApp (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            TMatchability
+            [UMult MOne, UMult MMany, UMult MOne] ->
+        Bool
+    checkOrdinary original@(LiveNeedStep typing usage oldBudget _) =
+        check @TMatchability original
+            && case preserveNeedLiftApp
+                []
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+                TMultMany
+                TMatchability
+                (EVar (Succ Zero))
+                (EVar (Succ Zero))
+                (EVar (Succ (Succ Zero)))
+                typing
+                usage of
+                Just (LiveNeedStep _ _ nextBudget step) ->
+                    case subCtxTrans nextBudget oldBudget of
+                        SCCons (UMult MOne) _ _ (SCCons (UMult MMany) _ _ (SCCons (UMult MOne) _ _ SCNil)) ->
+                            case needStepTarget (RApp (RLet (RVar (Succ Zero)) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))) step of
+                                Is target -> target == RLet (RVar (Succ Zero)) (RApp (RVar (Succ Zero)) (RVar (Succ (Succ (Succ Zero)))))
+                        _ -> False
+                Nothing -> False
+
     check ::
         forall result g.
         LiveNeedStep
@@ -274,6 +303,55 @@ testOpenNeedAppLeft =
                 case needStepTarget (RApp (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))) step of
                     Is target -> target == RApp (RLet (RVar (Succ Zero)) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))
             _ -> False
+
+-- | A Many application preserves the One let's index constraint.
+testNeedLiftManyApplication :: Bool
+testNeedLiftManyApplication =
+    case letIndexDec TMultOne (EVar Zero) of
+        Nothing -> False
+        Just index ->
+            case preserveNeedLiftApp
+                []
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]
+                TMultOne
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability)
+                (EVar Zero)
+                (EVar Zero)
+                (EVar (Succ Zero))
+                ( TyApp
+                    ( TyLet
+                        KMultOne
+                        (KArr (KTm TyMatch Refl) KMultMany KMatchability KMatchability)
+                        (TyVar EHere)
+                        (TyVar EHere)
+                        (FreshTyFlag Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability) Refl)
+                        index
+                    )
+                    (TyVar (EThere EHere))
+                )
+                ( TUOApp
+                    (Is MMany)
+                    MOMany
+                    ( TUOLet
+                        (Is MOne)
+                        MOOne
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (SUMult SMRefl)
+                        (letIndexToTermVarOk MOOne index)
+                    )
+                    (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability TMatchability), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+                ) of
+                Just
+                    ( LiveNeedStep
+                            (TyLet KMultOne _ _ _ _ (LetIndexFresh _))
+                            (TUOLet _ MOOne _ (TUOApp _ MOMany _ _) _ _)
+                            (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))
+                            step
+                        ) ->
+                        case needStepTarget (RApp (RLet (RVar Zero) (RVar Zero)) (RVar (Succ Zero))) step of
+                            Is target -> target == RLet (RVar Zero) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))
+                _ -> False
 
 -- | Apply One identity to the closure that captures a free function.
 type OpenOneNeedDerefSource = EApp (ELam ModeP TMultOne oneBetaArrow (EVar Zero)) oneBetaBody
@@ -1563,7 +1641,8 @@ linearTests =
     , ("linear preservation: open One need-beta allocates the same graded argument", testOpenOneNeedAllocation)
     , ("linear preservation: open Many need-beta keeps an unused argument unevaluated", testOpenManyNeedAllocation)
     , ("linear preservation: need-beta refuses a One let whose body captures its index", testNeedAllocationIndexRefusal)
-    , ("linear preservation: ordinary and retained application keep the same open operand", testOpenNeedAppLeft)
+    , ("linear preservation: application keeps the open operand and let floating shifts it once", testOpenNeedAppLeft)
+    , ("linear preservation: a floated One let keeps a fresh index under a Many application", testNeedLiftManyApplication)
     , ("linear preservation: open One dereference spends the RHS without charging its capture twice", testOpenOneNeedDeref)
     , ("linear preservation: One function head dereference keeps both free usage slots", testOpenOneNeedAppDeref)
     , ("linear preservation: open lazy trace reaches a nested answer with a spent outer cell", testOpenNeedAnswer)
