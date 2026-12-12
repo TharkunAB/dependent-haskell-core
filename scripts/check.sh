@@ -1491,7 +1491,7 @@ check_dep_retained_subcast() {
 }
 
 check_source_coherence() {
-  local fixture lvl report
+  local fixture lvl report cell artifact
   for fixture in SourceFunCoherence SourceForAllBody SourceForAllCompose SourceForAllDomain; do
     for lvl in $(ex_opts 0 2); do
       report=$(run_dep_example "$ROOT/importer/examples/$fixture.hs" "$lvl") || { echo "$report"; exit 1; }
@@ -1501,8 +1501,20 @@ check_source_coherence() {
     done
   done
   echo "PASS higher-kinded coherence and the dependent forall body"
-  report=$(run_dep_example "$ROOT/importer/examples/SourceForAllDomainApplied.hs" 0)
-  grep -q '^SKIP change ' <<<"$report" && grep -q '^0 checked, 0 failed, 1 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+  for lvl in $(ex_opts 0 2); do
+    cell="$build_dir/source-coherence-applied-O$lvl"
+    mkdir -p "$cell"
+    artifact="$cell/Applied.ohs"
+    "$build_dir/dhcore-import-dep" --no-eval --show-assumptions --emit-ohs "$artifact" \
+      "$ohs_libdir" "$cell" "$lvl" "$ROOT/importer/examples/SourceForAllDomainApplied.hs" both >"$cell/import.log"
+    "$build_dir/dhcore-check" --no-eval --show-assumptions "$artifact" both >"$cell/reader.log"
+    for report in "$cell/import.log" "$cell/reader.log"; do
+      grep -Fx '1 checked, 0 failed, 0 outside the subset' "$report" || { cat "$report"; exit 1; }
+      grep -Fx '1 changed bindings rejected, 0 accepted, 0 not changed' "$report"
+      grep -Fx 'LOCAL ASSUMPTIONS change: none' "$report"
+    done
+  done
+  echo "PASS promoted constructor congruence in the applied forall domain"
 }
 
 check_normalized_index_boxes() {
